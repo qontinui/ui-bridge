@@ -29,14 +29,23 @@ function list(
   key: string,
   top: number,
   items: number,
-  opts: { kind?: Group['kind']; perCard?: number; itemCount?: number | null } = {}
+  opts: {
+    kind?: Group['kind'];
+    perCard?: number;
+    itemCount?: number | null;
+    nestedInList?: boolean;
+    pageChrome?: boolean;
+    rect?: Group['rect'];
+  } = {}
 ): ElementDesignData[] {
   const perCard = opts.perCard ?? 2;
   const group: Group = {
     key,
     kind: opts.kind ?? 'list',
-    rect: { x: 16, y: top, width: 328, height: items * 100 },
+    rect: opts.rect ?? { x: 16, y: top, width: 328, height: items * 100 },
     ...(opts.itemCount === null ? {} : { itemCount: opts.itemCount ?? items }),
+    ...(opts.nestedInList ? { nestedInList: true } : {}),
+    ...(opts.pageChrome ? { pageChrome: true } : {}),
   };
   const members: ElementDesignData[] = [];
   for (let i = 0; i < items; i++) {
@@ -126,5 +135,38 @@ describe('a list as the primary content', () => {
   it('a list group of any kind but list is not ranked as one', () => {
     // A region with an item count is not a list.
     expect(primaryKey([HEADING, ...list('box', 900, 8, { kind: 'region' })])).toBeUndefined();
+  });
+
+  it('a 6-item tag list inside each card of a 5-card results list is not the primary: the results list is', () => {
+    const results = list('results', 100, 5, { perCard: 1 });
+    const tags = [0, 1, 2, 3, 4].flatMap((i) =>
+      list(`tags${i}`, 110 + i * 100, 6, {
+        perCard: 1,
+        nestedInList: true,
+        rect: { x: 16, y: 110 + i * 100, width: 328, height: 60 },
+      })
+    );
+    expect(primaryKey([HEADING, ...results, ...tags])).toBe('results');
+    // The nested lists alone are no answer either.
+    expect(primaryKey([HEADING, ...tags])).toBeUndefined();
+  });
+
+  it('a 20-link footer list never outranks a 10-card results list, and is no primary on its own', () => {
+    const results = list('results', 100, 10, { perCard: 1 });
+    const footer = list('footer-links', 1400, 20, { perCard: 1, pageChrome: true });
+    expect(primaryKey([HEADING, ...results, ...footer])).toBe('results');
+    expect(primaryKey([HEADING, ...footer])).toBeUndefined();
+  });
+
+  it('a list in the page chrome is excluded even when only a small list sits in the main content', () => {
+    const footer = list('footer-links', 1400, 20, { perCard: 1, pageChrome: true });
+    expect(primaryKey([HEADING, ...list('few', 100, 3, { perCard: 1 }), ...footer])).toBe('few');
+  });
+
+  it('residual: a footer list no landmark marks (a plain div) is ranked by item count like any top-level list', () => {
+    const footer = list('footer-links', 1400, 20, { perCard: 1 });
+    expect(primaryKey([HEADING, ...list('results', 100, 10, { perCard: 1 }), ...footer])).toBe(
+      'footer-links'
+    );
   });
 });

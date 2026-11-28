@@ -9,7 +9,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { collectStructure } from '../design-structure';
+import { TEXT_BLOCK_SCREENS, collectStructure } from '../design-structure';
 import { collectDesignBatch, collectDesignData, evaluateRegisteredQuality } from '../../specs/quality-request';
 
 function box(el: Element, x: number, y: number, width: number, height: number): void {
@@ -290,6 +290,155 @@ describe('list groups', () => {
     build(`<ul><li><table><tr><th id="cell">Name</th></tr></table></li></ul>`);
     const { structure } = collectStructure(live('cell'));
     expect(structure.get('reg.cell')?.group).toMatchObject({ kind: 'table' });
+  });
+});
+
+describe('list groups: roles, item counts and where a list sits', () => {
+  let page: HTMLElement;
+
+  function build(html: string): void {
+    page = document.createElement('div');
+    page.innerHTML = html;
+    document.body.appendChild(page);
+    let y = 0;
+    for (const node of Array.from(page.querySelectorAll('*'))) {
+      box(node, 0, y, 600, 30);
+      y += 32;
+    }
+  }
+
+  const live = (...ids: string[]) =>
+    ids.map((id) => ({ id: `reg.${id}`, element: document.getElementById(id) as HTMLElement }));
+
+  afterEach(() => {
+    page?.remove();
+  });
+
+  it('ul[role=menu] and ul[role=tablist] are not list groups: their items resolve as before', () => {
+    build(`
+      <main id="m"><section aria-label="Bereich">
+        <ul role="menu"><li role="menuitem" id="mi">Öffnen</li><li role="menuitem">Schließen</li><li role="menuitem">Ende</li></ul>
+        <ul role="tablist"><li role="tab" id="tb">Eins</li><li role="tab">Zwei</li><li role="tab">Drei</li></ul>
+      </section></main>
+      <ul role="menu"><li role="menuitem" id="loose">Lose</li></ul>`);
+    const { structure } = collectStructure(live('mi', 'tb', 'loose'));
+    expect(structure.get('reg.mi')?.group).toMatchObject({ kind: 'region' });
+    expect(structure.get('reg.tb')?.group).toMatchObject({ kind: 'region' });
+    expect(structure.get('reg.loose')?.group).toBeUndefined();
+  });
+
+  it('role="" is no role (a list); role=presentation and role=none remove the list semantics (not a list)', () => {
+    build(`
+      <ul role="" id="empty"><li id="e1">a</li><li>b</li><li>c</li></ul>
+      <ul role="presentation"><li id="p1">a</li><li>b</li><li>c</li></ul>
+      <ol role="none"><li id="n1">a</li><li>b</li><li>c</li></ol>`);
+    const { structure } = collectStructure(live('e1', 'p1', 'n1'));
+    expect(structure.get('reg.e1')?.group).toMatchObject({ kind: 'list', itemCount: 3 });
+    expect(structure.get('reg.p1')?.group).toBeUndefined();
+    expect(structure.get('reg.n1')?.group).toBeUndefined();
+  });
+
+  it('counts only rendered items: display:none and zero-size ones are not items', () => {
+    build(`
+      <ul id="results">
+        <li id="a">A</li><li id="b">B</li>
+        <li style="display:none">hidden</li>
+        <li id="flat">flat</li>
+        <li style="visibility:hidden">invisible</li>
+      </ul>`);
+    box(document.getElementById('flat')!, 0, 0, 0, 0);
+    const { structure } = collectStructure(live('a', 'b'));
+    expect(structure.get('reg.a')?.group).toMatchObject({ kind: 'list', itemCount: 2 });
+  });
+
+  it('does not credit the items of a nested ul[role=menu] to the outer list', () => {
+    build(`
+      <ul id="results">
+        <li id="a">A<ul role="menu"><li role="menuitem">m1</li><li role="menuitem">m2</li><li role="menuitem">m3</li></ul></li>
+        <li id="b">B</li>
+      </ul>`);
+    const { structure } = collectStructure(live('a'));
+    expect(structure.get('reg.a')?.group).toMatchObject({ kind: 'list', itemCount: 2 });
+  });
+
+  it('counts a feed by its top-level children: its articles, else every child; a nested article is not one', () => {
+    build(`
+      <div role="feed" id="feed1">
+        <article id="f1">Beitrag<article>Antwort</article><article>Antwort</article></article>
+        <article>Beitrag</article>
+        <div>Werbung</div>
+        <article style="display:none">versteckt</article>
+      </div>
+      <div role="feed"><div id="g1"><article>a</article></div><div><article>b</article></div><div>c</div></div>`);
+    const { structure } = collectStructure(live('f1', 'g1'));
+    // Two top-level articles; the nested replies, the div and the hidden article are not items.
+    expect(structure.get('reg.f1')?.group).toMatchObject({ kind: 'list', itemCount: 2 });
+    // No direct article child: every child is an item.
+    expect(structure.get('reg.g1')?.group).toMatchObject({ kind: 'list', itemCount: 3 });
+  });
+
+  it('marks a list nested in another list group, and leaves a top-level one unmarked', () => {
+    build(`
+      <main><ul id="results">
+        ${[1, 2, 3, 4, 5]
+          .map(
+            (n) =>
+              `<li><article id="card${n}">Karte ${n}<ul id="tags${n}">${[1, 2, 3, 4, 5, 6]
+                .map((t) => `<li id="tag${n}_${t}">t${t}</li>`)
+                .join('')}</ul></article></li>`
+          )
+          .join('')}
+      </ul></main>`);
+    const { structure } = collectStructure(live('card1', 'tag1_1', 'tag2_3'));
+    expect(structure.get('reg.card1')?.group).toMatchObject({ kind: 'list', itemCount: 5 });
+    expect(structure.get('reg.card1')?.group?.nestedInList).toBeUndefined();
+    expect(structure.get('reg.tag1_1')?.group).toMatchObject({ kind: 'list', itemCount: 6, nestedInList: true });
+    expect(structure.get('reg.tag2_3')?.group).toMatchObject({ kind: 'list', itemCount: 6, nestedInList: true });
+  });
+
+  it('marks a list in a page footer, header or aside as page chrome, but not one scoped by main or an article', () => {
+    build(`
+      <header id="hd"><ul><li id="h1">a</li><li>b</li><li>c</li></ul></header>
+      <main>
+        <ul><li id="m1">a</li><li>b</li><li>c</li></ul>
+        <article><footer><ul><li id="a1">a</li><li>b</li><li>c</li></ul></footer></article>
+      </main>
+      <aside><ul><li id="s1">a</li><li>b</li><li>c</li></ul></aside>
+      <footer><ul><li id="f1">a</li><li>b</li><li>c</li></ul></footer>
+      <div role="contentinfo"><ul><li id="c1">a</li><li>b</li><li>c</li></ul></div>`);
+    const { structure } = collectStructure(live('h1', 'm1', 'a1', 's1', 'f1', 'c1'));
+    const chrome = (id: string) => structure.get(`reg.${id}`)?.group?.pageChrome === true;
+    expect(chrome('h1')).toBe(true);
+    expect(chrome('s1')).toBe(true);
+    expect(chrome('f1')).toBe(true);
+    expect(chrome('c1')).toBe(true);
+    expect(chrome('m1')).toBe(false);
+    expect(chrome('a1')).toBe(false);
+  });
+});
+
+describe('text blocks beyond the collector window are not collected (UNKNOWN to redundantText)', () => {
+  it('reads unregistered copy within TEXT_BLOCK_SCREENS viewport heights and none past them', () => {
+    const area = document.createElement('div');
+    area.innerHTML = `
+      <p class="near">Ihre Aufträge mit Lieferungen und Summen.</p>
+      <p class="edge">Ihre Aufträge und Lager: die Lieferungen und Summen.</p>
+      <p class="far">Ihre Aufträge, Lieferungen und die Summen je Auftrag.</p>`;
+    document.body.appendChild(area);
+    try {
+      const [near, edge, far] = Array.from(area.querySelectorAll('p'));
+      const H = window.innerHeight;
+      box(near, 0, 100, 600, 24);
+      box(edge, 0, H * TEXT_BLOCK_SCREENS - 40, 600, 24);
+      box(far, 0, H * TEXT_BLOCK_SCREENS + 40, 600, 24);
+      const { textBlocks } = collectStructure([]);
+      const ids = textBlocks.map((b) => b.id);
+      expect(ids).toContain('dom:p.near#1');
+      expect(ids).toContain('dom:p.edge#1');
+      expect(ids).not.toContain('dom:p.far#1');
+    } finally {
+      area.remove();
+    }
   });
 });
 

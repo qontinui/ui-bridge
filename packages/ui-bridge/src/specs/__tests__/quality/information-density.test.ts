@@ -126,7 +126,7 @@ describe('informationDensity: position-monotone as a whole', () => {
     ['a table primary', orderListPage],
     ['a list primary', listPrimaryPage],
   ] as const) {
-    it(`moving ${name} page down never raises any category or the score`, () => {
+    it(`${name}: shifting the whole page down (every element and group together) never raises a category or the score; shifting only the primary content and the controls above it is disproportionate-space's test, and the reach-time clipped-share residual is not asserted here`, () => {
       const names = ['redundantText', 'disproportionateSpace', 'primaryActionBelowFold'] as const;
       let previous: { total: number; parts: Array<number | null> } | undefined;
       let first: Array<number | null> | undefined;
@@ -153,5 +153,17 @@ describe('informationDensity: position-monotone as a whole', () => {
   it('a list primary below the fold is charged by the primary-below-fold hit', () => {
     const hits = category(informationDensity(shiftAll(listPrimaryPage(), 400), DESKTOP).rawData, 'disproportionateSpace').hits;
     expect(hits.some((h) => h.kind === 'primary-below-fold')).toBe(true);
+  });
+});
+
+describe('informationDensity: what the collector window leaves unknown', () => {
+  it('names unregistered copy beyond the collector window as UNKNOWN once page text blocks were collected', () => {
+    const page = [el('h', 'heading', { x: 0, y: 0, width: 400, height: 40 }, { tagName: 'h1', text: 'Aufträge' })];
+    const withBlocks = informationDensity(page, DESKTOP, { textBlocks: [] });
+    const entry = (withBlocks.rawData?.unmeasured as Array<{ input: string; reason: string }>).find(
+      (u) => u.input === 'textBeyondCollectorWindow'
+    );
+    expect(entry?.reason).toMatch(/UNKNOWN/);
+    expect(entry?.reason).toMatch(/not position-monotone/);
   });
 });

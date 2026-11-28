@@ -17,6 +17,10 @@ export interface FunctionalGroup {
   rect: Rect;
   /** A `list` group's item count (`ElementStructure.group.itemCount`); absent when not read. */
   itemCount?: number;
+  /** A `list` group inside another list group (`ElementStructure.group.nestedInList`). */
+  nestedInList?: boolean;
+  /** A `list` group in the page's own chrome (`ElementStructure.group.pageChrome`). */
+  pageChrome?: boolean;
   members: ElementDesignData[];
   fields: ElementDesignData[];
   buttons: ElementDesignData[];
@@ -119,6 +123,8 @@ export function collectGroups(rendered: readonly ElementDesignData[]): Map<strin
         label: g.label,
         rect: g.rect,
         itemCount: g.itemCount,
+        nestedInList: g.nestedInList,
+        pageChrome: g.pageChrome,
         members: [],
         fields: [],
         buttons: [],

@@ -27,8 +27,12 @@
  * first screen. So moving the primary content and the controls above it down
  * never raises the combined score beyond what category 2 allows above. The
  * residual is the collector's: unregistered text blocks are read only within
- * `TEXT_BLOCK_SCREENS` screens (`ai/design-structure.ts`), so copy pushed past
- * that window is UNKNOWN to category 1, not charged.
+ * `TEXT_BLOCK_SCREENS` (2) viewport heights and `TEXT_BLOCK_CAP` (200) blocks
+ * (`ai/design-structure.ts`), so copy pushed past that window is UNKNOWN to
+ * category 1 — neither charged nor clean — and on a live page category 1 is
+ * NOT position-monotone for it (the unmeasured list says so, as
+ * `textBeyondCollectorWindow`). The all-pairs comparison is bounded too
+ * (`REDUNDANCY_COMPARE_MAX_UNITS`; the units left out are `unitsSkipped`).
  *
  * The score is the weighted mean of the components that were measured
  * (`INFORMATION_DENSITY_WEIGHTS`, renormalised over them), and `null` when none
@@ -122,6 +126,12 @@ export const informationDensity: MetricFunction = (elements, viewport, page) => 
       input: 'unregisteredTextBlocks',
       reason: 'page text blocks were not collected',
     });
+  else
+    unmeasured.push({
+      input: 'textBeyondCollectorWindow',
+      reason:
+        'unregistered text is collected only within the first TEXT_BLOCK_SCREENS viewport heights and at most TEXT_BLOCK_CAP blocks: copy beyond that window is UNKNOWN to redundantText (neither redundant nor clean), so on a live page that category is not position-monotone for it',
+    });
 
   const score = combineComponents({
     redundantText: redundant.score,
@@ -172,6 +182,7 @@ export const informationDensity: MetricFunction = (elements, viewport, page) => 
         score: round(redundant.score),
         weight: INFORMATION_DENSITY_WEIGHTS.redundantText,
         unitsCompared: redundant.unitsCompared,
+        unitsSkipped: redundant.unitsSkipped,
         textChars: redundant.textChars,
         hits: redundant.hits,
       },

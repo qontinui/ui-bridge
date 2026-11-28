@@ -3635,13 +3635,25 @@ export interface ElementStructure {
     /** The group's accessible label, or its labelled section's, scrubbed. */
     label?: string;
     /**
-     * A `list` group's item count: the `li` / `role=listitem` children of a
-     * `ul`, `ol` or `role=list`, the `role=article` (else every) top-level
-     * children of a `role=feed`. Absent on every other kind, and on design
-     * data a caller built by hand — a list without it is not ranked as the
-     * primary content (its items were not read).
+     * A `list` group's item count, of rendered items only: the `li` /
+     * `role=listitem` elements whose nearest list is this one (a nested list's
+     * items, and those of a `ul[role=menu]` inside it, are not counted), or for
+     * a `role=feed` its top-level `article` / `role=article` children, else
+     * every top-level child. Absent on every other kind, and on design data a
+     * caller built by hand — a list without it is not ranked as the primary
+     * content (its items were not read).
      */
     itemCount?: number;
+    /** True on a `list` group that sits inside another list group (a tag list in a result card). */
+    nestedInList?: boolean;
+    /**
+     * True on a `list` group inside the page's own chrome: a `footer` /
+     * `header` / `aside` or a `contentinfo` / `banner` / `complementary`
+     * landmark (a `header`/`footer` scoped by `main`, `article`, `section`,
+     * `aside` or `nav` is not page chrome). A link list there is not the
+     * page's answer. A footer no landmark marks is not caught.
+     */
+    pageChrome?: boolean;
   };
 }
 

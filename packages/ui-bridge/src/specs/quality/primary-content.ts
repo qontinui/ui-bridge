@@ -44,6 +44,12 @@
  * A list is primary content only when the page has no table: a `ul`, `ol`,
  * `role=list` or `role=feed` group (kind `list`, collected apart from the
  * `nav`/`form` it may sit in) holding at least `PRIMARY_LIST_MIN_ITEMS` items.
+ * Not every such list competes: one nested inside another list group (a tag
+ * list in a result card) is a part of that list, and one in the page's own
+ * chrome (footer, header, aside, or a banner/contentinfo/complementary
+ * landmark) is navigation, so neither is ranked by item count. Among the rest
+ * the list with the most items wins. The residual: a footer or sidebar list
+ * that no landmark marks (a plain `div`) still competes by item count.
  */
 
 import type { ElementDesignData, ElementStructure } from '../../core/types';
@@ -106,9 +112,11 @@ export interface PrimaryContentReach {
 /**
  * The primary content: the table group with the most members (the first on a
  * tie), else the list group with the most items (then the most members, the
- * first on a tie) among those with at least `PRIMARY_LIST_MIN_ITEMS` items. A
- * table outranks any list, so a page that has one keeps it as its answer; a
- * list whose items were not read (no `itemCount`) is not ranked.
+ * first on a tie) among the top-level, non-chrome lists with at least
+ * `PRIMARY_LIST_MIN_ITEMS` items. A table outranks any list, so a page that
+ * has one keeps it as its answer; a list whose items were not read (no
+ * `itemCount`), one nested in another list group, and one in the page's chrome
+ * are not ranked.
  */
 export function selectPrimaryContent(
   groups: Map<string, FunctionalGroup>
@@ -118,7 +126,13 @@ export function selectPrimaryContent(
   if (tables.length > 0) return tables.sort((a, b) => b.members.length - a.members.length)[0];
   const items = (g: FunctionalGroup) => g.itemCount ?? 0;
   return all
-    .filter((g) => g.kind === 'list' && items(g) >= PRIMARY_LIST_MIN_ITEMS)
+    .filter(
+      (g) =>
+        g.kind === 'list' &&
+        !g.nestedInList &&
+        !g.pageChrome &&
+        items(g) >= PRIMARY_LIST_MIN_ITEMS
+    )
     .sort((a, b) => items(b) - items(a) || b.members.length - a.members.length)[0];
 }
 

@@ -78,7 +78,17 @@ const GROUP_SELECTOR = [
  * toolbar or dialog ancestor does, and it outranks the `article`/`section`
  * around its items (the cards of a result list are the list's members).
  */
-const LIST_SELECTOR = 'ul:not([role]),ol:not([role]),[role="list"],[role="feed"]';
+/**
+ * An explicit role other than `list`/`feed` takes the list semantics away
+ * (`menu`, `tablist`, `listbox`, `presentation`, `none`: a menu is not a result
+ * list), so `ul[role=menu]` is not a list group and its items resolve as they
+ * did before lists existed. An EMPTY role attribute is no role (ARIA ignores
+ * it), so `ul[role=""]` is still a list.
+ */
+const LIST_SELECTOR =
+  'ul:not([role]),ol:not([role]),ul[role=""],ol[role=""],[role="list"],[role="feed"]';
+/** Every element that holds items of its own, whatever its role: an item belongs to the nearest. */
+const ANY_LIST_SELECTOR = 'ul,ol,[role="list"],[role="feed"]';
 const REGION_SELECTOR = 'section,[role="region"],article,aside,main,[role="main"]';
 
 /** Elements whose content is never a text block of its own. */
@@ -102,20 +112,52 @@ function groupRootOf(el: Element): Element | null {
   return el.closest(GROUP_SELECTOR) ?? el.closest(LIST_SELECTOR) ?? el.closest(REGION_SELECTOR);
 }
 
+/** A list item counts when the collector would call it rendered (not hidden, not zero-size). */
+function isRenderedItem(item: Element): boolean {
+  const el = item as HTMLElement;
+  return renderVerdict(el, el.ownerDocument?.defaultView?.getComputedStyle(el)).visible;
+}
+
 /**
- * The items of a list: its `li` / `role=listitem` descendants, or for a
- * `role=feed` its `article` / `role=article` ones (else its top-level
- * children), counting only the items whose nearest list is this one — a nested
- * list's items are its own.
+ * The rendered items of a list: its `li` / `role=listitem` descendants whose
+ * nearest list-like ancestor (`ul`, `ol`, `role=list`, `role=feed`, whatever
+ * its role) is this one, so neither a nested list's items nor those of a
+ * `ul[role=menu]` inside it are credited to it; for a `role=feed`, its
+ * top-level `article` / `role=article` children, else every top-level child
+ * (a reply nested in an article is not an item).
  */
 function listItemCount(list: Element): number {
-  const own = (items: Iterable<Element>) =>
-    Array.from(items).filter((item) => item.closest(LIST_SELECTOR) === list).length;
   if ((list.getAttribute('role') ?? '').toLowerCase() === 'feed') {
-    const articles = own(list.querySelectorAll('article,[role="article"]'));
-    return articles > 0 ? articles : list.children.length;
+    const children = Array.from(list.children).filter(isRenderedItem);
+    const articles = children.filter(
+      (c) => c.tagName.toLowerCase() === 'article' || c.getAttribute('role') === 'article'
+    );
+    return articles.length > 0 ? articles.length : children.length;
   }
-  return own(list.querySelectorAll('li,[role="listitem"]'));
+  return Array.from(list.querySelectorAll('li,[role="listitem"]')).filter(
+    (item) => item.closest(ANY_LIST_SELECTOR) === list && isRenderedItem(item)
+  ).length;
+}
+
+/**
+ * The page's own chrome: below a `footer`/`header` that no `main`, `article`,
+ * `section`, `aside` or `nav` scopes (those are the page's banner and
+ * contentinfo landmarks only when unscoped), an `aside`, or an explicit
+ * `banner` / `contentinfo` / `complementary` role.
+ */
+function inPageChrome(el: Element): boolean {
+  for (let p: Element | null = el.parentElement; p; p = p.parentElement) {
+    const tag = p.tagName.toLowerCase();
+    const role = (p.getAttribute('role') ?? '').toLowerCase();
+    if (role === 'banner' || role === 'contentinfo' || role === 'complementary' || tag === 'aside')
+      return true;
+    if (
+      (tag === 'header' || tag === 'footer') &&
+      !p.parentElement?.closest('main,article,section,aside,nav,[role="main"],[role="article"],[role="region"]')
+    )
+      return true;
+  }
+  return false;
 }
 
 function labelOf(el: Element): string | undefined {
@@ -197,7 +239,13 @@ function buildGroupIndex(elements: readonly Element[], idOf: Map<Element, string
       kind,
       rect: rectOf(g),
       label: labelOf(g) ?? (region ? labelOf(region) : undefined),
-      ...(kind === 'list' ? { itemCount: listItemCount(g) } : {}),
+      ...(kind === 'list'
+        ? {
+            itemCount: listItemCount(g),
+            ...(g.parentElement?.closest(LIST_SELECTOR) ? { nestedInList: true } : {}),
+            ...(inPageChrome(g) ? { pageChrome: true } : {}),
+          }
+        : {}),
     });
   }
   return {

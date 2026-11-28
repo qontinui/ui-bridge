@@ -23,13 +23,23 @@
  * those are at least `REDUNDANCY_PAIR_MIN` of the smaller unit's stems; pairs
  * join into clusters, and each cluster of two or more units is one hit.
  *
- * What it can see is bounded by the collector, not by this module: registered
- * elements are all read, but unregistered text blocks are collected only
- * within the first `TEXT_BLOCK_SCREENS` (2) screens and at most
+ * The all-pairs comparison is bounded: at most `REDUNDANCY_COMPARE_MAX_UNITS`
+ * (300) units are compared, the LONGEST ones (they carry the redundant
+ * characters), ties broken by element id. The choice reads only length and id,
+ * never position or input order, so it keeps the category position-invariant
+ * and deterministic. The units left out (`unitsSkipped`) are UNKNOWN: neither
+ * redundant nor clean, though their characters stay in the denominator of the
+ * score. A page that big is not a normal one: a 3000-unit page is read in
+ * milliseconds instead of seconds.
+ *
+ * What it can see is bounded by the collector too, not only by this module:
+ * registered elements are all read, but unregistered text blocks are collected
+ * only within the first `TEXT_BLOCK_SCREENS` (2) viewport heights and at most
  * `TEXT_BLOCK_CAP` (200) per page (`ai/design-structure.ts`). Unregistered
- * copy beyond that window is UNKNOWN — absent from the comparison, neither
- * redundant nor clean — so on a live page the score is not position-monotone
- * for those blocks. Units handed to this function directly (as the tests do)
+ * copy beyond that window never reaches this function: it is UNKNOWN — neither
+ * redundant nor clean — so on a LIVE page the score is not position-monotone
+ * for those blocks (push a restating block past the window and its charge
+ * disappears). Units handed to this function directly (as the unit tests do)
  * are position-invariant.
  */
 
@@ -46,6 +56,8 @@ export const REDUNDANCY_PAIR_MIN = 0.5;
 export const REDUNDANCY_MIN_SHARED = 2;
 /** Tunable: how hard redundant characters cost against the page's text. */
 export const REDUNDANCY_PENALTY_SCALE = 2;
+/** Tunable: the most text units compared pairwise (the longest; see the header). */
+export const REDUNDANCY_COMPARE_MAX_UNITS = 300;
 
 const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 const PROSE_TAGS = new Set(['p', 'caption', 'figcaption']);
@@ -75,7 +87,10 @@ export interface RedundantTextResult {
   /** 0-100, or null when no candidate carried text. */
   score: number | null;
   hits: RedundancyHit[];
+  /** Units compared pairwise: at most `REDUNDANCY_COMPARE_MAX_UNITS`. */
   unitsCompared: number;
+  /** Units not compared (UNKNOWN, not clean) because the page held more than the bound. */
+  unitsSkipped: number;
   /** Characters of every compared unit, wherever it sits on the page. */
   textChars: number;
 }
@@ -99,7 +114,7 @@ export function redundantText(
   textBlocks: readonly QualityTextBlock[] = []
 ): RedundantTextResult {
   const H = viewport.height;
-  const units: TextUnit[] = [];
+  const collected: TextUnit[] = [];
   const labelSets = new Map<string, TextUnit>();
   let sawText = false;
 
@@ -133,10 +148,10 @@ export function redundantText(
       }
       const unit: TextUnit = { kind: 'labels', elementIds: [id], stems: [...stems], chars: text.length, top, rect };
       labelSets.set(setKey, unit);
-      units.push(unit);
+      collected.push(unit);
       return;
     }
-    units.push({ kind, elementIds: [id], stems, chars: text.length, top, rect });
+    collected.push({ kind, elementIds: [id], stems, chars: text.length, top, rect });
   };
 
   for (const el of elements) {
@@ -151,7 +166,19 @@ export function redundantText(
     add(HEADING_TAGS.has(b.tagName) ? 'heading' : 'prose', b.id, b.text, b.rect, b.id);
   }
 
-  if (!sawText || H <= 0) return { score: null, hits: [], unitsCompared: 0, textChars: 0 };
+  if (!sawText || H <= 0)
+    return { score: null, hits: [], unitsCompared: 0, unitsSkipped: 0, textChars: 0 };
+
+  // Bound the pairwise comparison: the longest units, by length then id only.
+  const byLength = [...collected.keys()].sort(
+    (a, b) =>
+      collected[b].chars - collected[a].chars ||
+      (collected[a].elementIds[0] < collected[b].elementIds[0] ? -1 : collected[a].elementIds[0] > collected[b].elementIds[0] ? 1 : 0)
+  );
+  const units = byLength
+    .slice(0, REDUNDANCY_COMPARE_MAX_UNITS)
+    .sort((a, b) => a - b)
+    .map((i) => collected[i]);
 
   // Pairs, then clusters (union-find).
   const parent = units.map((_, i) => i);
@@ -194,8 +221,14 @@ export function redundantText(
     };
   });
 
-  const total = units.reduce((s, u) => s + u.chars, 0);
+  const total = collected.reduce((s, u) => s + u.chars, 0);
   const redundant = hits.reduce((s, h) => s + h.redundantChars, 0);
   const score = total > 0 ? 100 * (1 - Math.min(1, (redundant / total) * REDUNDANCY_PENALTY_SCALE)) : 100;
-  return { score, hits, unitsCompared: units.length, textChars: total };
+  return {
+    score,
+    hits,
+    unitsCompared: units.length,
+    unitsSkipped: collected.length - units.length,
+    textChars: total,
+  };
 }

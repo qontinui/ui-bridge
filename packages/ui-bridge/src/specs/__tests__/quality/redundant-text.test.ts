@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { informationDensity } from '../../quality-metrics';
 import { DESKTOP, category, el, orderListPage } from './fixtures';
 import { shiftAll } from './table-shift';
+import { REDUNDANCY_COMPARE_MAX_UNITS } from '../../quality/redundant-text';
 
 const redundant = (elements: Parameters<typeof informationDensity>[0], page?: Parameters<typeof informationDensity>[2]) =>
   category(informationDensity(elements, DESKTOP, page).rawData, 'redundantText');
@@ -132,5 +133,63 @@ describe('informationDensity: redundant text', () => {
     const result = informationDensity([el('a', 'heading', { x: 0, y: 0, width: 10, height: 10 })], DESKTOP);
     expect(result.score).toBeNull();
     expect(category(result.rawData, 'redundantText').score).toBeNull();
+  });
+
+  describe('bounded comparison', () => {
+    /** Eight-letter words, distinct per index, none a prefix or suffix of another. */
+    const word = (n: number) => {
+      let w = '';
+      let v = n;
+      for (let i = 0; i < 8; i++) {
+        w += String.fromCharCode(97 + (v % 26));
+        v = Math.floor(v / 26);
+      }
+      return w;
+    };
+    const unit = (i: number, y: number, pad = '') =>
+      el(`u${i}`, 'paragraph', { x: 0, y, width: 800, height: 24 }, {
+        tagName: 'p',
+        text: `${word(i * 3 + 1000)} ${word(i * 3 + 1001)} ${word(i * 3 + 1002)}${pad}`,
+      });
+    type Raw = {
+      score: number;
+      hits: Array<{ elementIds: string[] }>;
+      unitsCompared: number;
+      unitsSkipped: number;
+    };
+    const raw = (p: ReturnType<typeof unit>[]) =>
+      category(informationDensity(p, DESKTOP).rawData, 'redundantText') as unknown as Raw;
+
+    it('compares at most REDUNDANCY_COMPARE_MAX_UNITS units, and 3000 units take well under a second', () => {
+      expect(REDUNDANCY_COMPARE_MAX_UNITS).toBe(300);
+      const page = Array.from({ length: 3000 }, (_, i) => unit(i, i * 30));
+      const started = performance.now();
+      const c = raw(page);
+      const elapsed = performance.now() - started;
+      expect(c.unitsCompared).toBe(300);
+      expect(c.unitsSkipped).toBe(2700);
+      expect(c.score).toBe(100);
+      expect(elapsed).toBeLessThan(1000);
+    });
+
+    it('which units are compared depends on neither position nor input order; skipped units are UNKNOWN, not charged', () => {
+      // 400 units, the longer the higher the index; the restating pair is the two SHORTEST.
+      const base = Array.from({ length: 400 }, (_, i) => unit(i, 100 + i * 30, ' ' + 'x'.repeat(i)));
+      const restating = [
+        el('r1', 'paragraph', { x: 0, y: 0, width: 800, height: 24 }, { tagName: 'p', text: 'Lager Summen Freigabe' }),
+        el('r2', 'paragraph', { x: 0, y: 30, width: 800, height: 24 }, { tagName: 'p', text: 'Lager Summen Freigabe' }),
+      ];
+      const page = [...restating, ...base];
+      const a = raw(page);
+      expect(a.unitsCompared).toBe(300);
+      expect(a.unitsSkipped).toBe(102);
+      expect(a.hits).toHaveLength(0);
+      // Position-invariant, and the same whatever the input order.
+      expect(raw(shiftAll(page, 7000))).toEqual(a);
+      expect(raw([...page].reverse())).toEqual(a);
+      // The same pair among the longest units IS compared and charged.
+      const long = restating.map((e) => ({ ...e, structure: { ...e.structure!, text: e.structure!.text + ' ' + 'y'.repeat(900) } }));
+      expect(raw([...long, ...base]).hits).toHaveLength(1);
+    });
   });
 });
