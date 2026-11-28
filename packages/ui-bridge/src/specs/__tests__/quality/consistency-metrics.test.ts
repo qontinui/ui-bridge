@@ -700,3 +700,160 @@ describe('spacingConsistency compares siblings and judges grids by alignment', (
     expect(result.rawData?.gapCount).toBe(2);
   });
 });
+
+// ============================================================================
+// Phase 6: a surface is a background, a border or a shadow; saturation per colour role
+// ============================================================================
+
+const TRANSPARENT = 'rgba(0, 0, 0, 0)';
+
+function box(id: string, x: number, y: number, extra: Record<string, string>) {
+  return el(
+    id,
+    'generic',
+    { x, y, width: 300, height: 200 },
+    { tagName: 'div' },
+    {
+      backgroundColor: TRANSPARENT,
+      borderRadius: '8px',
+      paddingTop: '16px',
+      paddingLeft: '16px',
+      border: '0px none rgb(0, 0, 0)',
+      boxShadow: 'none',
+      ...extra,
+    }
+  );
+}
+
+describe('surfaces: a background, a border or a shadow', () => {
+  it('four 1 px-bordered transparent cards are detected', () => {
+    const cards = [0, 1, 2, 3].map((i) =>
+      box(`card${i}`, 16, 16 + i * 220, { border: '1px solid rgb(229, 231, 235)' })
+    );
+    const result = cardConsistency(cards, DESKTOP);
+    expect(result.rawData?.cardCount).toBe(4);
+    expect(result.score).toBe(100);
+  });
+
+  it('a shadow alone makes a surface', () => {
+    const cards = [0, 1].map((i) =>
+      box(`card${i}`, 16, 16 + i * 220, { boxShadow: 'rgba(0, 0, 0, 0.1) 0px 1px 3px 0px' })
+    );
+    expect(cardConsistency(cards, DESKTOP).rawData?.cardCount).toBe(2);
+  });
+
+  it('a transparent, borderless, shadowless box is not a card; with no other candidate the score is null', () => {
+    const result = cardConsistency([box('plain', 16, 16, {})], DESKTOP);
+    expect(result.score).toBeNull();
+    expect(typeof result.rawData?.unmeasured).toBe('string');
+    expect(result.rawData?.cardCount).toBe(0);
+  });
+
+  it('an unreadable (empty) border shorthand is not a border, and is counted', () => {
+    const cards = [
+      box('uneven', 16, 16, { border: '' }),
+      box('ok', 16, 240, { border: '1px solid rgb(0, 0, 0)' }),
+    ];
+    const result = cardConsistency(cards, DESKTOP);
+    expect(result.rawData?.cardCount).toBe(1);
+    expect(result.rawData?.borderUnreadable).toBe(1);
+  });
+
+  it('a hidden bordered box is not a card', () => {
+    const cards = [0, 1].map((i) =>
+      el(
+        `card${i}`,
+        'generic',
+        { x: 16, y: 16 + i * 220, width: 300, height: 200 },
+        {
+          tagName: 'div',
+          visible: i === 0,
+          ...(i === 1 ? { hiddenReason: 'hidden' as const } : {}),
+        },
+        {
+          backgroundColor: TRANSPARENT,
+          borderRadius: '8px',
+          paddingTop: '16px',
+          border: '1px solid rgb(0, 0, 0)',
+        }
+      )
+    );
+    expect(cardConsistency(cards, DESKTOP).rawData?.cardCount).toBe(1);
+  });
+
+  it('containerEfficiency measures a bordered container', () => {
+    const container = box('panel', 0, 0, { border: '1px solid rgb(229, 231, 235)' });
+    const child = el(
+      'child',
+      'paragraph',
+      { x: 16, y: 16, width: 268, height: 168 },
+      { tagName: 'p', parentId: 'panel' }
+    );
+    const result = containerEfficiency([container, child], DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.containerCount).toBe(1);
+  });
+});
+
+describe('saturationConsistency compares distinct colours within a role', () => {
+  type Roles = Record<string, { colors: string[]; cv: number; score: number | null }>;
+
+  it('a palette whose text colours and fills are each consistent scores 100, whatever the tint', () => {
+    const page = [
+      el('t1', 'paragraph', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'hsl(220, 60%, 40%)',
+      }),
+      el('t2', 'paragraph', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'hsl(220, 60%, 30%)',
+      }),
+      el('f1', 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'rgb(255, 255, 255)',
+        backgroundColor: 'hsl(220, 90%, 50%)',
+      }),
+      el('f2', 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'rgb(255, 255, 255)',
+        backgroundColor: 'hsl(200, 90%, 45%)',
+      }),
+      el('tint', 'generic', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'hsl(220, 60%, 40%)',
+        backgroundColor: 'hsl(220, 30%, 95%)',
+      }),
+    ];
+    const result = saturationConsistency(page, DESKTOP);
+    expect(result.score).toBe(100);
+    const roles = result.rawData?.roles as Roles;
+    expect(roles.text.colors).toHaveLength(2);
+    expect(roles.fill.colors).toHaveLength(2);
+    expect(roles.tint.colors).toHaveLength(1);
+    expect(roles.tint.score).toBeNull();
+  });
+
+  it('one blue text colour, one blue fill and one pale-blue tint: no role has two colours, so null', () => {
+    const page = [
+      el('t', 'paragraph', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'hsl(220, 60%, 40%)',
+        backgroundColor: 'hsl(220, 90%, 50%)',
+      }),
+      el('tint', 'generic', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'hsl(220, 60%, 40%)',
+        backgroundColor: 'hsl(220, 30%, 95%)',
+      }),
+    ];
+    const result = saturationConsistency(page, DESKTOP);
+    expect(result.score).toBeNull();
+    expect(typeof result.rawData?.unmeasured).toBe('string');
+    expect(Object.keys(result.rawData?.roles as Roles).sort()).toEqual(['fill', 'text', 'tint']);
+  });
+
+  it('three action fills at saturation 0.9 / 0.5 / 0.1 score below 60', () => {
+    const page = [90, 50, 10].map((s, i) =>
+      el(`f${i}`, 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'rgb(255, 255, 255)',
+        backgroundColor: `hsl(220, ${s}%, 50%)`,
+      })
+    );
+    const result = saturationConsistency(page, DESKTOP);
+    expect(result.score).toBeLessThan(60);
+    expect(result.findings[0].message).toContain('fill');
+  });
+});
