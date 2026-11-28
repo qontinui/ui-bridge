@@ -1610,9 +1610,14 @@ function idsWithRenderedDescendant(elements: readonly ElementDesignData[]): Set<
 /**
  * Lines of content a button holds: its content height over its line height. A
  * line height that does not resolve to px (`normal`) falls back to 1.2 x the
- * font size, and says so (`fallback`).
+ * font size, and says so (`fallback`). A button whose rendered height is its
+ * `min-height` floor carries no reading of its content (a 44 px floor with 1 px
+ * padding and a 21 px line height reads 2.0 "lines" for one line of text), so
+ * it is read as one line.
  */
 function contentLines(el: ElementDesignData): { lines: number; fallback: boolean } | null {
+  const floor = parsePx(el.styles.minHeight);
+  if (floor > 0 && el.rect.height <= floor + 0.5) return { lines: 1, fallback: false };
   const content = el.rect.height - parsePx(el.styles.paddingTop) - parsePx(el.styles.paddingBottom);
   const lh = parsePx(el.styles.lineHeight);
   if (lh > 0) return { lines: content / lh, fallback: false };
