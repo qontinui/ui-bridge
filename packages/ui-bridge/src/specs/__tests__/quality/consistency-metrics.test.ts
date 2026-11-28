@@ -897,11 +897,11 @@ describe('surfaces: a background, a border or a shadow', () => {
 describe('saturationConsistency compares distinct colours within a role', () => {
   type Roles = Record<string, { colors: string[]; cv: number; score: number | null }>;
 
-  it('a palette whose text colours and fills are each consistent scores 98, whatever the tint', () => {
+  it('a palette whose text colours and fills are each consistent scores 98, whatever the light background', () => {
     // Relative chroma (C / max C at that lightness and hue) of the unrounded
     // hsl() channels: text 0.649 / 0.620 (role 97.8), fills 0.946 / 0.984
     // (role 98.0); mean weighted by 2 + 2 = 97.9, rounded 98.
-    // The pale tint (OKLCH C 0.016) is neutral and excluded.
+    // The pale background (OKLab L 0.958) is a near-neutral surface: excluded and counted.
     const page = [
       el('t1', 'paragraph', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
         color: 'hsl(220, 60%, 40%)',
@@ -927,11 +927,10 @@ describe('saturationConsistency compares distinct colours within a role', () => 
     const roles = result.rawData?.roles as Roles;
     expect(roles.text.colors).toHaveLength(2);
     expect(roles.fill.colors).toHaveLength(2);
-    expect(roles.tint.colors).toHaveLength(0);
-    expect(roles.tint.score).toBeNull();
+    expect(result.rawData?.excludedLightBackgrounds).toBe(1);
   });
 
-  it('one blue text colour, one blue fill and one pale-blue tint: no role has two colours, so null', () => {
+  it('one blue text colour, one blue fill and one pale-blue background: no role has two colours, so null', () => {
     const page = [
       el('t', 'paragraph', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
         color: 'hsl(220, 60%, 40%)',
@@ -945,7 +944,7 @@ describe('saturationConsistency compares distinct colours within a role', () => 
     const result = saturationConsistency(page, DESKTOP);
     expect(result.score).toBeNull();
     expect(typeof result.rawData?.unmeasured).toBe('string');
-    expect(Object.keys(result.rawData?.roles as Roles).sort()).toEqual(['fill', 'text', 'tint']);
+    expect(Object.keys(result.rawData?.roles as Roles).sort()).toEqual(['fill', 'text']);
   });
 
   it('three action fills at HSL saturation 0.9 / 0.5 / 0.25 score below 60', () => {
@@ -1399,7 +1398,8 @@ describe('headingHierarchy with headings all of one level', () => {
 });
 
 describe('saturationConsistency reads a translucent colour as it renders over white', () => {
-  it('rgba(59, 130, 246, 0.1) is a tint, not a saturated fill, and keeps its alpha in the key', () => {
+  it('a translucent fill that stays chromatic keeps its alpha in the key', () => {
+    // rgba(59, 130, 246, 0.6) over white: OKLab L 0.766, C 0.111 — a fill.
     const page = [
       el('f1', 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
         color: 'rgb(255, 255, 255)',
@@ -1411,15 +1411,16 @@ describe('saturationConsistency reads a translucent colour as it renders over wh
       }),
       el('soft', 'generic', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
         color: 'rgb(255, 255, 255)',
-        backgroundColor: 'rgba(59, 130, 246, 0.1)',
+        backgroundColor: 'rgba(59, 130, 246, 0.6)',
       }),
     ];
     const result = saturationConsistency(page, DESKTOP);
     const roles = result.rawData?.roles as Record<string, { colors: string[] }>;
-    expect(roles.fill.colors).toEqual(['rgb(59, 130, 246)', 'rgb(60, 131, 247)']);
-    // Composited over white it is a near-white (OKLCH C 0.018): neutral, not a fill.
-    expect(roles.tint.colors).toEqual([]);
-    expect(result.score).toBe(100);
+    expect(roles.fill.colors).toEqual([
+      'rgb(59, 130, 246)',
+      'rgb(60, 131, 247)',
+      'rgba(59, 130, 246, 0.6)',
+    ]);
   });
 });
 
@@ -1553,7 +1554,7 @@ describe('saturationConsistency excludes neutrals by OKLCH chroma and compares r
 
   it('a token-derived neutral + brand palette has no role with 2 chromatic colours: unmeasured', () => {
     // Slate neutrals rgb(31, 41, 51) and rgb(82, 96, 109) have OKLCH C 0.023 and
-    // 0.027; the tints C 0.005 / 0.015 / 0.006. Only the brand rgb(31, 78, 140)
+    // 0.027; the light backgrounds (OKLab L 0.96-0.98) are excluded surfaces. Only the brand rgb(31, 78, 140)
     // (C 0.115) is chromatic, once as text and once as a fill.
     const page = [
       swatch('t1', 'rgb(31, 78, 140)'),
@@ -1571,7 +1572,7 @@ describe('saturationConsistency excludes neutrals by OKLCH chroma and compares r
     const roles = result.rawData?.roles as Record<string, { colors: string[] }>;
     expect(roles.text.colors).toEqual(['rgb(31, 78, 140)']);
     expect(roles.fill.colors).toEqual(['rgb(31, 78, 140)']);
-    expect(roles.tint.colors).toEqual([]);
+    expect(result.rawData?.excludedLightBackgrounds).toBe(3);
   });
 
   it('two genuinely different brand fills (saturated blue + dull brown) score 61', () => {
@@ -1703,5 +1704,30 @@ describe('a composite button is one holding a rendered registered descendant (ru
     expect(buttonConsistency(page, DESKTOP).rawData?.excluded).toEqual([
       { elementId: 'icon-btn', reason: 'composite' },
     ]);
+  });
+});
+
+describe('saturationConsistency reads rendered elements only', () => {
+  it('a hidden element’s colour is not counted', () => {
+    const swatch = (id: string, backgroundColor: string, hidden = false) =>
+      el(
+        id,
+        'button',
+        { x: 0, y: 0, width: 40, height: 20 },
+        {
+          tagName: 'button',
+          ...(hidden ? { visible: false, hiddenReason: 'hidden' as const } : {}),
+        },
+        { color: 'rgb(255, 255, 255)', backgroundColor }
+      );
+    const page = [
+      swatch('a', 'rgb(59, 130, 246)'),
+      swatch('b', 'rgb(60, 131, 247)'),
+      swatch('ghost', 'rgb(139, 90, 43)', true),
+    ];
+    const result = saturationConsistency(page, DESKTOP);
+    const roles = result.rawData?.roles as Record<string, { colors: string[] }>;
+    expect(roles.fill.colors).toEqual(['rgb(59, 130, 246)', 'rgb(60, 131, 247)']);
+    expect(result.score).toBe(100);
   });
 });
