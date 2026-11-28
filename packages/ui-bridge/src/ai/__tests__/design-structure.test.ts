@@ -400,6 +400,16 @@ describe('list groups: roles, item counts and where a list sits', () => {
     expect(structure.get('reg.w1')?.group).toMatchObject({ kind: 'list', itemCount: 0 });
   });
 
+  it('a feed of plain cards with one hidden sentinel article counts the cards, not zero', () => {
+    build(`
+      <div role="feed">
+        ${Array.from({ length: 20 }, (_, i) => `<div id="c${i}">Karte ${i}</div>`).join('')}
+        <article style="display:none">Sentinel</article>
+      </div>`);
+    const { structure } = collectStructure(live('c0'));
+    expect(structure.get('reg.c0')?.group).toMatchObject({ kind: 'list', itemCount: 20 });
+  });
+
   it('a feed with no article at all counts its rendered top-level children', () => {
     build(`
       <div role="feed" id="plain"><div id="x1">eins</div><div>zwei</div><div style="display:none">drei</div></div>`);
@@ -437,12 +447,12 @@ describe('list groups: roles, item counts and where a list sits', () => {
     expect(structure.get('reg.in2_5')?.group?.nestedInList).toBeUndefined();
   });
 
-  it('walks outward past a small enclosing list to the first one that counts: facets in results, tags in facets', () => {
+  it('walks outward past a small enclosing list to the first one that counts: facets (2) in results (10), tags (12) in facets', () => {
     build(`
       <ul id="results">
         ${Array.from({ length: 10 }, (_, i) => `<li><span id="r${i}">Ergebnis ${i}</span>${
           i === 0
-            ? `<ul id="facets"><li><span id="f0">Filter</span><ul id="tags">${Array.from({ length: 5 }, (_, t) => `<li id="t${t}">Tag ${t}</li>`).join('')}</ul></li><li>Filter 2</li></ul>`
+            ? `<ul id="facets"><li><span id="f0">Filter</span><ul id="tags">${Array.from({ length: 12 }, (_, t) => `<li id="t${t}">Tag ${t}</li>`).join('')}</ul></li><li>Filter 2</li></ul>`
             : ''
         }</li>`).join('')}
       </ul>`);
@@ -454,8 +464,9 @@ describe('list groups: roles, item counts and where a list sits', () => {
     expect(structure.get('reg.r1')?.group).toMatchObject({ key: 'results', itemCount: 10 });
     expect(structure.get('reg.r1')?.group?.nestedInList).toBeUndefined();
     expect(structure.get('reg.f0')?.group).toMatchObject({ kind: 'list', itemCount: 2, nestedInList: true });
-    expect(structure.get('reg.t0')?.group).toMatchObject({ kind: 'list', itemCount: 5, nestedInList: true });
-    // The collected groups pick the results list: neither small list competes.
+    expect(structure.get('reg.t0')?.group).toMatchObject({ kind: 'list', itemCount: 12, nestedInList: true });
+    // The collected groups pick the results list: the tag list is longer (12 > 10) and
+    // wins unless the walk marks it nested.
     const data = sources.map(({ id }) =>
       el(id, 'generic', { x: 0, y: 0, width: 600, height: 30 }, structure.get(id)!)
     );

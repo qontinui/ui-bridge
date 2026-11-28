@@ -3644,7 +3644,12 @@ export interface ElementStructure {
      * content (its items were not read).
      */
     itemCount?: number;
-    /** True on a `list` group that sits inside another list group (a tag list in a result card). */
+    /**
+     * True on a `list` group that sits inside another list group (a tag list in a
+     * result card). The enclosing list is found by walking outward past lists too
+     * small to be primary content, so a tag list in a 2-item facet list in a
+     * 10-item results list is nested in the results, however far out they are.
+     */
     nestedInList?: boolean;
     /**
      * True on a `list` group inside the page's own chrome: a `footer` /

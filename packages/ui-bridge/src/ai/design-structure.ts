@@ -124,6 +124,9 @@ function isRenderedItem(item: Element): boolean {
   return renderVerdict(el, el.ownerDocument?.defaultView?.getComputedStyle(el)).visible;
 }
 
+const isArticle = (el: Element) =>
+  el.tagName.toLowerCase() === 'article' || el.getAttribute('role') === 'article';
+
 /**
  * The rendered items of a list: its `li` / `role=listitem` descendants whose
  * nearest list-like ancestor (`ul`, `ol`, `role=list`, `role=feed`, whatever
@@ -131,26 +134,27 @@ function isRenderedItem(item: Element): boolean {
  * `ul[role=menu]` inside it are credited to it; for a `role=feed`, its
  * `article` / `role=article` descendants (ARIA allows wrapper divs between the
  * feed and its articles) that no nested list owns and no other article
- * encloses and that render — a reply nested in an article is not an item —
- * else, when the feed has no such article at all (hidden or not), its rendered
+ * encloses and that render — a reply nested in an article is not an item.
+ * When the feed has owned articles but none renders, its items are its
+ * rendered top-level children that do not contain one (a visible wrapper
+ * around a hidden article is not an item; a plain card beside a hidden
+ * sentinel article is). A feed with no article at all counts its rendered
  * top-level children.
  */
-const isArticle = (el: Element) =>
-  el.tagName.toLowerCase() === 'article' || el.getAttribute('role') === 'article';
-
 function listItemCount(list: Element): number {
   if ((list.getAttribute('role') ?? '').toLowerCase() === 'feed') {
     // The feed's own articles, hidden ones included: whether it HAS articles
-    // does not depend on whether they render. Only a feed with none falls back
-    // to its children (a feed whose articles are all hidden has no items).
+    // does not depend on whether they render.
     const owned = Array.from(list.querySelectorAll('article,[role="article"]')).filter((a) => {
       if (a.closest(ANY_LIST_SELECTOR) !== list) return false;
       for (let p = a.parentElement; p && p !== list; p = p.parentElement) if (isArticle(p)) return false;
       return true;
     });
-    return owned.length > 0
-      ? owned.filter(isRenderedItem).length
-      : Array.from(list.children).filter(isRenderedItem).length;
+    const rendered = owned.filter(isRenderedItem).length;
+    if (rendered > 0) return rendered;
+    return Array.from(list.children).filter(
+      (child) => isRenderedItem(child) && !owned.some((a) => child.contains(a))
+    ).length;
   }
   return Array.from(list.querySelectorAll('li,[role="listitem"]')).filter(
     (item) => item.closest(ANY_LIST_SELECTOR) === list && isRenderedItem(item)

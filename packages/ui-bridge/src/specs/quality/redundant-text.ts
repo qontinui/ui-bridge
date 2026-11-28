@@ -31,15 +31,7 @@
  * exactly, so the result is identical to the loop's (`redundantPairs`; a
  * randomized test compares the two). The worst case is still O(n^2): when the
  * stems of all units share their first or last five characters, every pair is
- * a candidate. Measured once each under vitest, on random 5-12 letter words
- * from a 1500-word vocabulary (the same generator, not the same pages; the
- * whole `informationDensity` call): 3000 units of 8 words took tens of
- * milliseconds with the index against seconds with the all-pairs loop, and
- * 3000 units of 20 words took under a second against tens of seconds.
- * `redundantPairs` alone on 3000 units of 3 stems each, every stem ending in
- * the same five letters (so every pair is a candidate), took between 135 ms
- * and 938 ms in two runs by different people on different stems: of the order
- * of a second, not milliseconds.
+ * a candidate.
  *
  * What it can see is bounded by the collector too, not only by this module:
  * registered elements are all read, but unregistered text blocks are collected
@@ -80,12 +72,15 @@ const ID_CAP = 30;
  * randomized test checks that against the loop itself.
  */
 export function redundantPairs(
-  lists: readonly (readonly string[])[]
+  lists: readonly (readonly string[])[],
+  /** Counts the pairs handed to the exact `sharedStems` check, for tests. */
+  stats?: { exactChecks: number }
 ): Array<{ i: number; j: number; shared: string[] }> {
   const partners = candidatePartners(lists, REDUNDANCY_MIN_SHARED);
   const pairs: Array<{ i: number; j: number; shared: string[] }> = [];
   for (let i = 0; i < lists.length; i++) {
     for (const j of partners[i]) {
+      if (stats) stats.exactChecks++;
       const shared = sharedStems(lists[i], lists[j]);
       const smaller = Math.min(lists[i].length, lists[j].length);
       if (shared.length >= REDUNDANCY_MIN_SHARED && shared.length / smaller >= REDUNDANCY_PAIR_MIN)

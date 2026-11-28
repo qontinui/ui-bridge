@@ -164,10 +164,14 @@ describe('informationDensity: redundant text', () => {
       const c = raw(page);
       expect(c.unitsCompared).toBe(3002);
       expect(c.hits.map((h) => h.elementIds)).toEqual([['r1', 'r2']]);
-      // Cost, counted rather than timed: the pairs the index hands to the exact check.
+      // Cost, counted rather than timed, on the real path: how many pairs redundantPairs
+      // hands to the exact sharedStems check (the all-pairs loop would make 3002*3001/2).
       const lists = page.map((e) => termStems(e.structure!.text!));
-      const candidates = candidatePartners(lists, REDUNDANCY_MIN_SHARED).reduce((n, p) => n + p.length, 0);
-      expect(candidates).toBeLessThan((lists.length * lists.length) / 2 / 1000);
+      const stats = { exactChecks: 0 };
+      const pairs = redundantPairs(lists, stats);
+      expect(pairs.map((p) => [p.i, p.j])).toEqual([[0, 1]]);
+      expect(stats.exactChecks).toBeLessThan(50);
+      expect(candidatePartners(lists, REDUNDANCY_MIN_SHARED).flat().length).toBe(stats.exactChecks);
     });
 
     it('finds exactly the pairs the all-pairs loop finds, on random stems with shared prefixes, suffixes and compounds', () => {
