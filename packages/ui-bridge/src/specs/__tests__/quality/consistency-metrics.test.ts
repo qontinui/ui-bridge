@@ -710,7 +710,7 @@ describe('spacingConsistency compares siblings and judges grids by alignment', (
     expect(result.score).toBe(100);
     expect(result.rawData?.groupBy).toBe('parentId');
     expect(result.rawData?.grids as Grid[]).toEqual([
-      { parentId: 'list', columns: 2, misaligned: 0 },
+      { parentId: 'list', columns: 2, misaligned: 0, flowColumns: 0 },
     ]);
   });
 
@@ -720,7 +720,7 @@ describe('spacingConsistency compares siblings and judges grids by alignment', (
       DESKTOP
     );
     expect(result.rawData?.grids as Grid[]).toEqual([
-      { parentId: 'list', columns: 2, misaligned: 1 },
+      { parentId: 'list', columns: 2, misaligned: 1, flowColumns: 0 },
     ]);
     expect(result.score).toBeLessThan(100);
   });
@@ -1339,7 +1339,9 @@ describe('spacingConsistency needs a measured gap and real grid evidence', () =>
       ]),
     ];
     const result = spacingConsistency(page, DESKTOP);
-    expect(result.rawData?.grids).toEqual([{ parentId: 'form', columns: 2, misaligned: 1 }]);
+    expect(result.rawData?.grids).toEqual([
+      { parentId: 'form', columns: 2, misaligned: 1, flowColumns: 0 },
+    ]);
     expect(result.score).toBe(50);
   });
 });
@@ -1618,7 +1620,9 @@ describe('rows placed in a grid are judged by column alignment alone', () => {
       ]),
     ];
     const result = spacingConsistency(page, DESKTOP);
-    expect(result.rawData?.grids).toEqual([{ parentId: 'form', columns: 3, misaligned: 0 }]);
+    expect(result.rawData?.grids).toEqual([
+      { parentId: 'form', columns: 3, misaligned: 0, flowColumns: 0 },
+    ]);
     expect(result.score).toBe(100);
   });
 });
@@ -1741,5 +1745,59 @@ describe('a shadow whose colour cannot be read makes no surface', () => {
     const result = cardConsistency(cards, DESKTOP);
     expect(result.rawData?.cardCount).toBe(0);
     expect(result.rawData?.shadowUnreadable).toBe(2);
+  });
+});
+
+describe('a flow column (left edge = previous right edge + a constant gap) is not judged for alignment', () => {
+  const NAME_WIDTHS = [80, 120, 60, 100];
+  const listRows = (withPrice: boolean) => [
+    el('list', 'generic', { x: 0, y: 0, width: 600, height: 240 }, { tagName: 'ul' }),
+    ...NAME_WIDTHS.flatMap((w, r) => [
+      el(
+        `li${r}`,
+        'list-item',
+        { x: 0, y: r * 50, width: 600, height: 40 },
+        { tagName: 'li', parentId: 'list' }
+      ),
+      el(
+        `name${r}`,
+        'label',
+        { x: 16, y: r * 50 + 10, width: w, height: 20 },
+        { tagName: 'span', parentId: `li${r}` }
+      ),
+      el(
+        `badge${r}`,
+        'badge',
+        { x: 16 + w + 8, y: r * 50 + 10, width: 40, height: 20 },
+        {
+          tagName: 'span',
+          parentId: `li${r}`,
+        }
+      ),
+      ...(withPrice
+        ? [
+            el(
+              `price${r}`,
+              'paragraph',
+              { x: 400, y: r * 50 + 10, width: 80, height: 20 },
+              { tagName: 'span', parentId: `li${r}` }
+            ),
+          ]
+        : []),
+    ]),
+  ];
+
+  it('name + inline badge list items are not a grid, so nothing is misaligned', () => {
+    const result = spacingConsistency(listRows(false), DESKTOP);
+    expect(result.rawData?.grids ?? []).toEqual([]);
+    expect(result.score).toBeNull();
+  });
+
+  it('with an aligned price column the grid stays, the badge column is flow, and nothing is penalised', () => {
+    const result = spacingConsistency(listRows(true), DESKTOP);
+    expect(result.rawData?.grids).toEqual([
+      { parentId: 'list', columns: 3, misaligned: 0, flowColumns: 1 },
+    ]);
+    expect(result.score).toBe(100);
   });
 });
