@@ -497,6 +497,25 @@ describe('text blocks beyond the collector window are not collected (UNKNOWN to 
     }
   });
 
+  it('reaches the /design/evaluate report: the unmeasured list names the window only when blocks were cut', () => {
+    const sources = [{ id: 'reg.intro', element: byId('intro'), type: 'paragraph' }];
+    const unmeasured = () =>
+      (
+        evaluateRegisteredQuality(sources, {}, null).metrics.find((m) => m.metricId === 'informationDensity')
+          ?.rawData?.unmeasured as Array<{ input: string }>
+      ).map((u) => u.input);
+    expect(unmeasured()).not.toContain('textBeyondCollectorWindow');
+    const far = document.createElement('p');
+    far.textContent = 'Ihre Aufträge, Lieferungen und die Summen je Auftrag.';
+    document.body.appendChild(far);
+    try {
+      box(far, 0, window.innerHeight * TEXT_BLOCK_SCREENS + 40, 600, 24);
+      expect(unmeasured()).toContain('textBeyondCollectorWindow');
+    } finally {
+      far.remove();
+    }
+  });
+
   it('reports no truncation when every block lies within the window and under the cap', () => {
     expect(collectStructure([]).textBlocksTruncated).toBe(false);
   });
