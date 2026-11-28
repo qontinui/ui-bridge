@@ -1126,3 +1126,65 @@ describe('review round 2: touchTargetCompliance inline exception', () => {
     }
   });
 });
+
+describe('review round 2: the min-height floor reads one line only for a short floor', () => {
+  const BUTTON = {
+    paddingTop: '8px',
+    paddingBottom: '8px',
+    paddingLeft: '16px',
+    paddingRight: '16px',
+    borderRadius: '4px',
+    fontSize: '14px',
+    lineHeight: '21px',
+  };
+
+  it('A8: a 100 px min-height card holding 3+ lines stays composite', () => {
+    const page = [
+      ...[0, 1].map((i) =>
+        el(
+          `b${i}`,
+          'button',
+          { x: i * 150, y: 0, width: 120, height: 44 },
+          { tagName: 'button' },
+          {
+            ...BUTTON,
+            minHeight: '44px',
+          }
+        )
+      ),
+      el(
+        'card',
+        'button',
+        { x: 400, y: 0, width: 224, height: 100 },
+        { tagName: 'button' },
+        {
+          ...BUTTON,
+          minHeight: '100px',
+        }
+      ),
+    ];
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.rawData?.excluded).toEqual([{ elementId: 'card', reason: 'composite' }]);
+    expect(result.rawData?.buttonCount).toBe(2);
+  });
+
+  it('A8: a 44 px floor with a 21 px line is still one line', () => {
+    const page = [0, 1].map((i) =>
+      el(
+        `b${i}`,
+        'button',
+        { x: i * 150, y: 0, width: 120, height: 44 },
+        { tagName: 'button' },
+        {
+          ...BUTTON,
+          paddingTop: '1px',
+          paddingBottom: '1px',
+          minHeight: '44px',
+        }
+      )
+    );
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.rawData?.excluded).toEqual([]);
+    expect(result.rawData?.buttonCount).toBe(2);
+  });
+});
