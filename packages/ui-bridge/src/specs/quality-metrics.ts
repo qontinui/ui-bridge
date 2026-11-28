@@ -1026,13 +1026,16 @@ function judgeGrids(grids: ReadonlyArray<{ parentId: string; rows: SiblingRow[] 
  * count (2+) under one parent, or under parents that share a parent, form a
  * grid, judged by column alignment: a column whose left edges spread more
  * than 2 px across rows is misaligned (its gaps vary by design: labels differ
- * in width). Rows side by side (cards in a row) are not a grid. Row-to-row
- * spacing is vertical, not this metric's question.
+ * in width). A flow column — not aligned, but a constant gap after a
+ * neighbour of varying width, as an inline badge after a name — is not
+ * judged and leaves the denominator (`grids[].flowColumns`); a stack whose
+ * columns after the first are all flow is a list, not a grid. Rows side by
+ * side (cards in a row) are not a grid. Row-to-row spacing is vertical, not
+ * this metric's question.
  *
  * score = (gap-count-weighted mean of 100 − 100 × CV over the measured rows
- * outside grids,
- * or 100 when only grids are measured) × (1 − misaligned columns / grid
- * columns).
+ * outside grids, or 100 when only grids are measured) × (1 − misaligned
+ * columns / judged grid columns, flow columns excluded).
  */
 export const spacingConsistency: MetricFunction = (elements) => {
   const rendered = elements.filter(isRendered);
@@ -1607,7 +1610,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
     findings.push({
       severity: 'info',
       message: `Inconsistent saturation within a colour role: ${inconsistent.join(', ')}.`,
-      recommendation: 'Use one saturation level for the colours of each role (text, fills, tints).',
+      recommendation: 'Use one saturation level for the colours of each role (text, fills).',
     });
   }
 
@@ -1955,7 +1958,8 @@ function idsWithRenderedDescendant(elements: readonly ElementDesignData[]): Set<
  * reads no text for a span, so an icon and a label beside other text cannot be
  * told apart, and the live card-button is exactly such a span. It is not a
  * member of the button family. Height is the rendered `rect.height`; a
- * computed `height` is often `auto`.
+ * computed `height` can be `auto` (inline elements, display:none, native
+ * collection).
  */
 export const buttonConsistency: MetricFunction = (elements) => {
   const candidates = elements.filter((el) => {
