@@ -2064,15 +2064,23 @@ export const cardConsistency: MetricFunction = (elements) => {
   });
 };
 
+/**
+ * The styling consistency of the page's text inputs and selects, over
+ * rendered, reachable ones only (`targetPopulation`, whose leftovers are
+ * reported in `excluded`). Height is the rendered `rect.height`.
+ */
 export const inputConsistency: MetricFunction = (elements) => {
-  const inputs = elements.filter((el) => {
+  const candidates = elements.filter((el) => {
     const t = el.type.toLowerCase();
     return answersToNamedType(t, 'input') || t === 'textarea' || answersToNamedType(t, 'select');
   });
+  const { included: inputs, excluded } = targetPopulation(candidates);
 
   if (inputs.length < 2)
     return makeResult('inputConsistency', 'Input Consistency', 'consistency', null, [], {
-      unmeasured: 'fewer than 2 inputs',
+      unmeasured: 'fewer than 2 rendered inputs',
+      inputCount: inputs.length,
+      excluded,
     });
 
   const measured = computeConsistencyScore(inputs, (el) => [
@@ -2086,6 +2094,7 @@ export const inputConsistency: MetricFunction = (elements) => {
     return makeResult('inputConsistency', 'Input Consistency', 'consistency', null, [], {
       unmeasured: 'no property measured on 2+ elements',
       inputCount: inputs.length,
+      excluded,
     });
   const { score, cv } = measured;
 
@@ -2102,6 +2111,7 @@ export const inputConsistency: MetricFunction = (elements) => {
   return makeResult('inputConsistency', 'Input Consistency', 'consistency', score, findings, {
     inputCount: inputs.length,
     cv,
+    excluded,
   });
 };
 
