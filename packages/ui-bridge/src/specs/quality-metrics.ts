@@ -207,6 +207,23 @@ function isSurface(el: ElementDesignData): boolean {
 }
 
 /**
+ * The width of each side's border, from the `border` shorthand (uniform
+ * sides); 0 when the shorthand is unreadable or draws no border.
+ */
+function borderWidthPx(el: ElementDesignData): number {
+  const raw: unknown = el.styles.border;
+  if (typeof raw !== 'string' || raw.trim() === '') return 0;
+  let width = 0;
+  let style = '';
+  for (const token of cssTokens(raw)) {
+    const lower = token.toLowerCase();
+    if (!style && BORDER_STYLES.has(lower)) style = lower;
+    else if (!width && lower.endsWith('px')) width = parsePx(lower);
+  }
+  return style === 'none' || style === 'hidden' ? 0 : width;
+}
+
+/**
  * A surface candidate skipped only because its border could not be read:
  * no background, no shadow, and an empty `border` shorthand.
  */
@@ -1765,10 +1782,13 @@ function idsWithRenderedDescendant(elements: readonly ElementDesignData[]): Set<
 }
 
 /**
- * Lines of content a button holds: its content height over its line height. A
+ * Lines of content a button holds: its content height (less vertical padding
+ * and border widths) over its line height. A
  * line height that does not resolve to px (`normal`) falls back to 1.2 x the
  * font size, and says so (`fallback`). A button whose rendered height is its
- * `min-height` floor (a px value; a percentage or other unit is no floor)
+ * `min-height` floor (a px value; a percentage or other unit is no floor;
+ * compared with the content box under `box-sizing: content-box`, else the
+ * border box)
  * carries no reading of its content — the height is the floor's, one line or
  * three — so it is not read at all (null): composite rule (b) does not judge
  * it, and rule (a) still does.
@@ -1779,8 +1799,16 @@ function contentLines(el: ElementDesignData): { lines: number; fallback: boolean
     typeof minHeight === 'string' && minHeight.trim().toLowerCase().endsWith('px')
       ? parsePx(minHeight)
       : 0;
-  if (floor > 0 && el.rect.height <= floor + 0.5) return null;
-  const content = el.rect.height - parsePx(el.styles.paddingTop) - parsePx(el.styles.paddingBottom);
+  const padding = parsePx(el.styles.paddingTop) + parsePx(el.styles.paddingBottom);
+  const borders = 2 * borderWidthPx(el);
+  const content = el.rect.height - padding - borders;
+  // `min-height` bounds the content box under content-box, the border box otherwise.
+  const contentBox =
+    String(el.styles.boxSizing ?? '')
+      .trim()
+      .toLowerCase() === 'content-box';
+  const floored = contentBox ? content : el.rect.height;
+  if (floor > 0 && floored <= floor + 0.5) return null;
   const px = parsePx(el.styles.lineHeight);
   if (px > 0) return { lines: content / px, fallback: false };
   const fontSize = parsePx(el.styles.fontSize);
