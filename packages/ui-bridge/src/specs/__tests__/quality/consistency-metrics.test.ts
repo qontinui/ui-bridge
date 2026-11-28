@@ -1670,3 +1670,20 @@ describe('the inline exception reads redacted and truncated parent text as unkno
     expect(result.rawData?.undetermined).toEqual(['a0', 'a1']);
   });
 });
+
+describe('row gaps are measured from the furthest right edge so far', () => {
+  it('a kept wrapper with one nested item does not turn the next gap into a false outlier', () => {
+    // Without structure: the wrapper at 92..152 holds one item (96..116), so both stay.
+    // From the running right edge the gaps are 16, 16, 16 (one overlap).
+    const page = [
+      el('t0', 'button', { x: 16, y: 20, width: 60, height: 40 }),
+      el('wrap', 'generic', { x: 92, y: 20, width: 60, height: 40 }),
+      el('inner', 'generic', { x: 96, y: 21, width: 20, height: 20 }),
+      el('t2', 'button', { x: 168, y: 20, width: 60, height: 40 }),
+      el('t3', 'button', { x: 244, y: 20, width: 60, height: 40 }),
+    ];
+    const result = spacingConsistency(page, DESKTOP);
+    expect(result.rawData).toMatchObject({ gapCount: 3, overlaps: 1 });
+    expect(result.score).toBe(100);
+  });
+});
