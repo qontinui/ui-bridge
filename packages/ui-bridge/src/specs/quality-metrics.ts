@@ -953,7 +953,7 @@ function judgeGrids(grids: ReadonlyArray<{ parentId: string; rows: SiblingRow[] 
  * How evenly sibling elements are spaced. Siblings are elements of one
  * parent (`structure.parentId`; without collected structure, the elements of
  * one y band less any wrapper holding 2+ of them) in one 5 px y band. A row
- * of 3+ siblings is scored by the CV of its gaps (a two-item row has one gap
+ * of 3+ siblings not placed in a grid is scored by the CV of its gaps (a two-item row has one gap
  * and no variance of its own, e.g. a space-between header); an overlap is not
  * a gap, and is counted in `overlaps`. Vertically stacked rows of equal item
  * count (2+) under one parent, or under parents that share a parent, form a
@@ -962,7 +962,8 @@ function judgeGrids(grids: ReadonlyArray<{ parentId: string; rows: SiblingRow[] 
  * in width). Rows side by side (cards in a row) are not a grid. Row-to-row
  * spacing is vertical, not this metric's question.
  *
- * score = (gap-count-weighted mean of 100 − 100 × CV over the measured rows,
+ * score = (gap-count-weighted mean of 100 − 100 × CV over the measured rows
+ * outside grids,
  * or 100 when only grids are measured) × (1 − misaligned columns / grid
  * columns).
  */
@@ -971,7 +972,10 @@ export const spacingConsistency: MetricFunction = (elements) => {
   const haveStructure = rendered.length > 0 && rendered.every((el) => el.structure !== undefined);
   const rows = siblingRows(rendered, haveStructure);
   const grids = buildGrids(rows, rendered, haveStructure);
-  const measuredRows = rows.filter((r) => r.items.length >= 3);
+  // A row placed in a grid is judged by column alignment alone: its gaps vary
+  // by design (a label, an input and a button), so its CV says nothing.
+  const inGrid = new Set(grids.flatMap((g) => g.rows));
+  const measuredRows = rows.filter((r) => r.items.length >= 3 && !inGrid.has(r));
 
   if (measuredRows.length === 0 && grids.length === 0)
     return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', null, [], {
