@@ -27,7 +27,9 @@ import {
   verticalBalance,
   viewportUtilization,
   wcagContrastCompliance,
+  STRUCTURE_TEXT_CAP_MIRROR,
 } from '../../quality-metrics';
+import { STRUCTURE_TEXT_MAX } from '../../../ai/design-structure';
 import type { MetricResult } from '../../quality-types';
 import type { MetricFunction } from '../../quality-types';
 import { evaluateQuality } from '../../quality-evaluator';
@@ -1685,5 +1687,60 @@ describe('row gaps are measured from the furthest right edge so far', () => {
     const result = spacingConsistency(page, DESKTOP);
     expect(result.rawData).toMatchObject({ gapCount: 3, overlaps: 1 });
     expect(result.score).toBe(100);
+  });
+});
+
+describe('the inline exception strips redaction from link texts and reads near-cap parents as truncated', () => {
+  const links = (parentText: string, texts: string[]) => [
+    el(
+      'para',
+      'paragraph',
+      { x: 0, y: 0, width: 300, height: 60 },
+      { tagName: 'p', text: parentText }
+    ),
+    ...texts.map((text, i) =>
+      el(
+        `a${i}`,
+        'link',
+        { x: 0, y: 2 + i * 18, width: 60, height: 16 },
+        { tagName: 'a', parentId: 'para', text }
+      )
+    ),
+  ];
+
+  it('a links-only parent whose link texts are partly redacted is undetermined, not exempt', () => {
+    const result = touchTargetCompliance(
+      links('Tel. [REDACTED] Fax [REDACTED]', ['Tel. [REDACTED]', 'Fax [REDACTED]']),
+      DESKTOP
+    );
+    expect(result.rawData?.undetermined).toEqual(['a0', 'a1']);
+    expect(result.rawData?.exceptions).toEqual({ spacing: 0, inline: 0 });
+  });
+
+  it('a parent text of 299 code points (a cut on whitespace, trimmed) is read as truncated', () => {
+    const text = 'Impressum ' + 'x'.repeat(289);
+    expect([...text].length).toBe(299);
+    const result = touchTargetCompliance(links(text, ['Impressum', 'AGB']), DESKTOP);
+    expect(result.rawData?.undetermined).toEqual(['a0', 'a1']);
+  });
+
+  it('a parent text cut before a straddling sentinel (290 code points after the trim) is read as truncated', () => {
+    // truncateKeepingSentinel drops a sentinel starting past code point 290 whole,
+    // leaving at least 291 code points, less one trailing space the trim removes.
+    const text = 'Impressum ' + 'x'.repeat(280);
+    expect([...text].length).toBe(290);
+    const result = touchTargetCompliance(links(text, ['Impressum', 'AGB']), DESKTOP);
+    expect(result.rawData?.undetermined).toEqual(['a0', 'a1']);
+  });
+
+  it('a parent text of 289 code points cannot be a truncation and is read', () => {
+    const text = 'Impressum ' + 'x'.repeat(279);
+    expect([...text].length).toBe(289);
+    const result = touchTargetCompliance(links(text, ['Impressum', 'AGB']), DESKTOP);
+    expect(result.rawData?.exceptions).toEqual({ spacing: 0, inline: 2 });
+  });
+
+  it('the mirrored structure-text cap equals the collector’s', () => {
+    expect(STRUCTURE_TEXT_CAP_MIRROR).toBe(STRUCTURE_TEXT_MAX);
   });
 });

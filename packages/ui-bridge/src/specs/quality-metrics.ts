@@ -1986,6 +1986,25 @@ export const inputConsistency: MetricFunction = (elements) => {
  */
 const STRUCTURE_TEXT_MAX = 300;
 
+/** The mirrored cap, exported so a test can hold it equal to the collector's. */
+export const STRUCTURE_TEXT_CAP_MIRROR = STRUCTURE_TEXT_MAX;
+
+/**
+ * The shortest `structure.text` (in code points, after trimming) that may be a
+ * truncation. The collector normalises whitespace, then `truncateKeepingSentinel`
+ * either cuts at the cap (300 code points) or, when a sentinel straddles the
+ * cut, drops it whole — it then starts past code point 290, so at least 291
+ * code points remain. The metric trims, which removes at most one trailing
+ * space: a truncated text is at least 300 − 10 = 290 code points. A shorter
+ * text is whole.
+ */
+const POSSIBLY_TRUNCATED_AT = STRUCTURE_TEXT_MAX - REDACTED_VALUE.length;
+
+/** A text with every redaction sentinel removed and whitespace normalised. */
+function withoutSentinel(text: string): string {
+  return text.split(REDACTED_VALUE).join(' ').replace(/\s+/g, ' ').trim();
+}
+
 /** WCAG 2.2 SC 2.5.8 Target Size (Minimum), level AA: the pass bar. */
 const TARGET_AA = { level: 'WCAG 2.2 SC 2.5.8 (AA)', minPx: 24 } as const;
 /** WCAG SC 2.5.5 Target Size (Enhanced), level AAA: reported beside the score. */
@@ -2079,10 +2098,11 @@ function isLinkContainer(parent: ElementDesignData, links: readonly ElementDesig
  *   text, whatever its parent (false);
  * - a parent with no collected text is a link container when its links cover
  *   it (false: judged as any target), else unknown (null);
- * - a parent text at the collection cap (`STRUCTURE_TEXT_MAX`) is truncated,
- *   so what the rest of it says is unknown (null);
- * - every redaction sentinel and then every link child's text (longest first)
- *   is removed from the parent text: a letter or digit left over means other
+ * - a parent text that may have been truncated by the collector
+ *   (`POSSIBLY_TRUNCATED_AT`) says nothing certain about its rest (null);
+ * - every redaction sentinel is removed from the parent text and from each
+ *   link child's text (so "Tel. [REDACTED]" still matches), then every link
+ *   text (longest first) is removed from the parent text: a letter or digit left over means other
  *   text sits in the block (true). Nothing left is a links-only block (false),
  *   unless a sentinel was removed — then what it hid is unknown (null).
  */
@@ -2101,12 +2121,12 @@ function inlineException(
   const links = linkChildren.get(parentId) ?? [];
   const parentText = parent.structure?.text?.trim() ?? '';
   if (parentText === '') return isLinkContainer(parent, links) ? false : null;
-  if ([...parentText].length >= STRUCTURE_TEXT_MAX) return null;
+  if ([...parentText].length >= POSSIBLY_TRUNCATED_AT) return null;
   const redacted = parentText.includes(REDACTED_VALUE);
-  let rest = parentText.split(REDACTED_VALUE).join(' ');
+  let rest = withoutSentinel(parentText);
   const texts = links
-    .map((l) => (l.structure?.text ?? '').trim())
-    .filter((t) => t !== '' && t !== REDACTED_VALUE)
+    .map((l) => withoutSentinel(l.structure?.text ?? ''))
+    .filter((t) => t !== '')
     .sort((x, y) => y.length - x.length);
   for (const text of texts) rest = rest.replace(text, ' ');
   if (/[\p{L}\p{N}]/u.test(rest)) return true;
