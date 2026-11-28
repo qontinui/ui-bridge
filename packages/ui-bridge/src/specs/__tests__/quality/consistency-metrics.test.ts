@@ -160,9 +160,10 @@ describe('a metric with nothing to measure scores null with rawData.unmeasured',
   });
 
   it('the consistency metrics: two elements with no positive property value are unmeasured', () => {
-    const zero = { height: '0px', fontSize: '0px' };
+    // No box height (rect 0) and no font size: nothing positive to compare.
+    const zero = { fontSize: '0px' };
     const inputs = [0, 1].map((i) =>
-      el(`i${i}`, 'input', { x: 0, y: i * 60, width: 300, height: 40 }, undefined, zero)
+      el(`i${i}`, 'input', { x: 0, y: i * 60, width: 300, height: 0 }, undefined, zero)
     );
     const result = inputConsistency(inputs, DESKTOP);
     expectUnmeasured(result);
@@ -1842,5 +1843,21 @@ describe('a flow column (left edge = previous right edge + a constant gap) is no
       { parentId: 'list', columns: 3, misaligned: 0, flowColumns: 1 },
     ]);
     expect(result.score).toBe(100);
+  });
+});
+
+describe('inputConsistency reads the rendered height', () => {
+  it('inputs of rendered heights 32 and 48 under a computed `auto` height are inconsistent', () => {
+    const inputs = [32, 48].map((h, i) =>
+      el(
+        `in${i}`,
+        'input',
+        { x: 0, y: i * 60, width: 300, height: h },
+        { tagName: 'input' },
+        { height: 'auto' }
+      )
+    );
+    // Height CV 0.2 and font size CV 0 (the fixture's 16 px): mean 0.1, 100 - 200 x 0.1 = 80.
+    expect(inputConsistency(inputs, DESKTOP).score).toBe(80);
   });
 });

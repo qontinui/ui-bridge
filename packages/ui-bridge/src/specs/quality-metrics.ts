@@ -2102,7 +2102,7 @@ export const inputConsistency: MetricFunction = (elements) => {
     });
 
   const measured = computeConsistencyScore(inputs, (el) => [
-    parsePx(el.styles.height),
+    el.rect.height,
     parsePx(el.styles.paddingTop) + parsePx(el.styles.paddingBottom),
     parsePx(el.styles.paddingLeft) + parsePx(el.styles.paddingRight),
     parsePx(el.styles.borderRadius),
