@@ -1922,18 +1922,47 @@ function targetPopulation(elements: readonly ElementDesignData[]): {
   return { included, excluded };
 }
 
-/** The ids of every element that has a rendered registered descendant (by the `parentId` chain). */
-function idsWithRenderedDescendant(elements: readonly ElementDesignData[]): Set<string> {
-  const parentOf = new Map(elements.map((el) => [el.elementId, el.structure?.parentId]));
+/** A heading, by registered type or tag. */
+function isHeading(el: ElementDesignData): boolean {
+  const t = el.type.toLowerCase();
+  const tag = el.structure?.tagName ?? '';
+  return t === 'heading' || /^h[1-6]$/.test(t) || /^h[1-6]$/.test(tag);
+}
+
+/**
+ * Whether a rendered registered descendant makes its button an ancestor of
+ * content rather than a label: it is itself interactive, a heading, or it
+ * carries text while the button's own text holds more than it (another text
+ * block sits beside it, as a card-button's name beside its roles span). A
+ * text-less icon, or a single label span carrying all the button's text,
+ * does not. A button whose own text is not collected cannot be compared, so
+ * a texted descendant still makes it composite.
+ */
+function makesComposite(descendant: ElementDesignData, button: ElementDesignData): boolean {
+  if (isInteractive(descendant) || isHeading(descendant)) return true;
+  const inner = withoutSentinel(descendant.structure?.text ?? '');
+  if (inner === '') return false;
+  const own = button.structure?.text;
+  if (own === undefined) return true;
+  return /[\p{L}\p{N}]/u.test(withoutSentinel(own).replace(inner, ' '));
+}
+
+/**
+ * The ids of the buttons that are composites: an ancestor (by the
+ * `parentId` chain) of a rendered registered element that `makesComposite`.
+ */
+function compositeIds(elements: readonly ElementDesignData[]): Set<string> {
+  const byId = new Map(elements.map((el) => [el.elementId, el]));
   const out = new Set<string>();
   for (const el of elements) {
     if (!isRendered(el)) continue;
-    let parent = parentOf.get(el.elementId);
+    let parent = el.structure?.parentId;
     const seen = new Set<string>();
     while (parent && !seen.has(parent)) {
       seen.add(parent);
-      out.add(parent);
-      parent = parentOf.get(parent) ?? undefined;
+      const ancestor = byId.get(parent);
+      if (ancestor && makesComposite(el, ancestor)) out.add(parent);
+      parent = ancestor?.structure?.parentId;
     }
   }
   return out;
@@ -1942,10 +1971,12 @@ function idsWithRenderedDescendant(elements: readonly ElementDesignData[]): Set<
 /**
  * The styling consistency of the page's buttons. Reads rendered, reachable
  * buttons only (`targetPopulation`), and leaves out a composite — a button
- * that holds a rendered registered descendant (a card or disclosure styled as
- * a button, such as an account card-button holding a roles span; a button
- * holding a registered icon or label span counts too). It is not a member of
- * the button family. Height alone does not make a composite: a fixed height
+ * holding a rendered registered descendant that is interactive, a heading, or
+ * a text block beside other text of the button's own (`makesComposite`): a
+ * card or disclosure styled as a button, such as an account card-button
+ * whose roles span sits beside the account name. A registered icon or a
+ * single label span does not make a composite. It is not a member of the
+ * button family. Height alone does not make a composite: a fixed height
  * (Tailwind h-11, h-14) cannot be told from content height. Height is the rendered `rect.height`: a computed
  * `height` is often `auto`.
  */
@@ -1955,7 +1986,7 @@ export const buttonConsistency: MetricFunction = (elements) => {
     return t === 'button' || t === 'pressable';
   });
   const { included, excluded } = targetPopulation(candidates);
-  const parents = idsWithRenderedDescendant(elements);
+  const parents = compositeIds(elements);
   const buttons = included.filter((el) => {
     const composite = parents.has(el.elementId);
     if (composite) excluded.push({ elementId: el.elementId, reason: 'composite' });
