@@ -495,12 +495,36 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
     };
     const page = [
       ...[0, 1, 2].map((i) =>
-        el(`b${i}`, 'button', { x: i * 150, y: 0, width: 120, height: 44 }, { tagName: 'button' }, PAGE_BUTTON)
+        el(
+          `b${i}`,
+          'button',
+          { x: i * 150, y: 0, width: 120, height: 44 },
+          { tagName: 'button' },
+          PAGE_BUTTON
+        )
       ),
-      el('shell-menu', 'button', { x: 0, y: 100, width: 62, height: 44 }, { tagName: 'button' }, SHELL_BUTTON),
-      el('shell-account', 'button', { x: 100, y: 100, width: 76, height: 44 }, { tagName: 'button' }, SHELL_BUTTON),
+      el(
+        'shell-menu',
+        'button',
+        { x: 0, y: 100, width: 62, height: 44 },
+        { tagName: 'button' },
+        SHELL_BUTTON
+      ),
+      el(
+        'shell-account',
+        'button',
+        { x: 100, y: 100, width: 76, height: 44 },
+        { tagName: 'button' },
+        SHELL_BUTTON
+      ),
       // The same button grown past its floor to 60 px holds two lines: composite.
-      el('shell-card', 'button', { x: 300, y: 100, width: 224, height: 60 }, { tagName: 'button' }, SHELL_BUTTON),
+      el(
+        'shell-card',
+        'button',
+        { x: 300, y: 100, width: 224, height: 60 },
+        { tagName: 'button' },
+        SHELL_BUTTON
+      ),
     ];
     const result = buttonConsistency(page, DESKTOP);
     expect(result.rawData?.buttonCount).toBe(5);
@@ -913,7 +937,13 @@ describe('evaluateQuality on a 320 px single-column page (bauhaus /projekte shap
       el(`row${i}`, 'text', { x: 16, y: 40 + i * 50, width: 288, height: 40 }, { tagName: 'p' })
     ),
     ...[0, 1, 2].map((i) =>
-      el(`b${i}`, 'button', { x: 16, y: 500 + i * 60, width: 120, height: 44 }, { tagName: 'button' }, BUTTON)
+      el(
+        `b${i}`,
+        'button',
+        { x: 16, y: 500 + i * 60, width: 120, height: 44 },
+        { tagName: 'button' },
+        BUTTON
+      )
     ),
     el(
       'menu',
@@ -922,8 +952,18 @@ describe('evaluateQuality on a 320 px single-column page (bauhaus /projekte shap
       { tagName: 'button', visible: false, hiddenReason: 'no-layout' },
       BUTTON
     ),
-    el('nav-link', 'link', { x: 0, y: 0, width: 0, height: 0 }, { tagName: 'a', visible: false, hiddenReason: 'no-layout' }),
-    el('skip', 'link', { x: 8, y: 8, width: 33, height: 17 }, { tagName: 'a', visible: true, occludedPct: 100 }),
+    el(
+      'nav-link',
+      'link',
+      { x: 0, y: 0, width: 0, height: 0 },
+      { tagName: 'a', visible: false, hiddenReason: 'no-layout' }
+    ),
+    el(
+      'skip',
+      'link',
+      { x: 8, y: 8, width: 33, height: 17 },
+      { tagName: 'a', visible: true, occludedPct: 100 }
+    ),
   ];
 
   it('scores the centred column balanced, fails no unrendered target, and reads unmeasured cards as null', () => {
