@@ -17,6 +17,7 @@ import { elementDensity, whitespaceRatio } from './quality/coverage';
 import { isInteractive } from './quality/functional-groups';
 import {
   clip,
+  contains,
   exclusionReason,
   isRendered,
   renderedLeaves,
@@ -260,19 +261,6 @@ function isContainerElement(el: ElementDesignData): boolean {
   return isRendered(el) && isSurface(el) && hasBoxShape(el);
 }
 
-function rectContains(
-  outer: { x: number; y: number; width: number; height: number },
-  inner: { x: number; y: number; width: number; height: number },
-  tolerance = 2
-): boolean {
-  return (
-    inner.x >= outer.x - tolerance &&
-    inner.y >= outer.y - tolerance &&
-    inner.x + inner.width <= outer.x + outer.width + tolerance &&
-    inner.y + inner.height <= outer.y + outer.height + tolerance
-  );
-}
-
 // ============================================================================
 // UX (5 metrics)
 // ============================================================================
@@ -337,8 +325,8 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
     }
     let best: ElementDesignData | undefined;
     for (const c of containers) {
-      if (c === el || !rectContains(c.rect, el.rect)) continue;
-      if (rectContains(el.rect, c.rect)) continue; // the same box
+      if (c === el || !contains(c.rect, el.rect)) continue;
+      if (contains(el.rect, c.rect)) continue; // the same box
       if (!best || elementArea(c) < elementArea(best)) best = c;
     }
     return best?.elementId;
@@ -346,7 +334,10 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
   const childrenOf = new Map<string, ElementDesignData[]>();
   for (const el of rendered) {
     const p = parentOf(el);
-    if (p) childrenOf.set(p, [...(childrenOf.get(p) ?? []), el]);
+    if (!p) continue;
+    const list = childrenOf.get(p);
+    if (list) list.push(el);
+    else childrenOf.set(p, [el]);
   }
 
   const efficiencies: number[] = [];
@@ -791,7 +782,9 @@ function siblingRows(rendered: readonly ElementDesignData[], haveStructure: bool
     const byParent = new Map<string, ElementDesignData[]>();
     for (const el of rendered) {
       const p = el.structure?.parentId ?? '';
-      byParent.set(p, [...(byParent.get(p) ?? []), el]);
+      const list = byParent.get(p);
+      if (list) list.push(el);
+      else byParent.set(p, [el]);
     }
     return [...byParent].flatMap(([parentId, children]) =>
       yBands(children).map((items) => ({ parentId, items }))
@@ -800,7 +793,7 @@ function siblingRows(rendered: readonly ElementDesignData[], haveStructure: bool
   return yBands(rendered).map((band) => ({
     parentId: '',
     items: band.filter(
-      (el) => band.filter((other) => other !== el && rectContains(el.rect, other.rect)).length < 2
+      (el) => band.filter((other) => other !== el && contains(el.rect, other.rect)).length < 2
     ),
   }));
 }
@@ -878,7 +871,12 @@ function buildGrids(
 
   const groupBy = (list: readonly SiblingRow[], key: (r: SiblingRow) => string) => {
     const out = new Map<string, SiblingRow[]>();
-    for (const r of list) out.set(key(r), [...(out.get(key(r)) ?? []), r]);
+    for (const r of list) {
+      const k = key(r);
+      const group = out.get(k);
+      if (group) group.push(r);
+      else out.set(k, [r]);
+    }
     return out;
   };
   const loose: SiblingRow[] = [];
@@ -1507,10 +1505,10 @@ function inSrgbGamut(L: number, a: number, b: number): boolean {
 
 /**
  * Chroma relative to the gamut edge at the colour's OKLCH lightness and hue: a
- * perceptual saturation. The bisection finds the chroma at which the colour
- * first leaves the sRGB gamut along that hue and lightness (the edge is not
- * monotone everywhere, e.g. near pure blue, so it is that crossing, not a
- * true maximum); the min(1, …) clamp keeps colours at the edge at 1. Unlike
+ * perceptual saturation. The bisection finds a gamut crossing along chroma at
+ * that hue and lightness (not necessarily the first where membership is
+ * non-monotone, e.g. near pure blue); the min(1, …) clamp keeps colours at the
+ * edge at 1. Unlike
  * absolute chroma it does not penalise a ramp of one hue (brand-500 and
  * brand-700 differ in lightness, so in absolute chroma, but not in how
  * saturated they read).
@@ -1976,9 +1974,8 @@ function compositeIds(elements: readonly ElementDesignData[]): Set<string> {
  * card or disclosure styled as a button, such as an account card-button
  * whose roles span sits beside the account name. A registered icon or a
  * single label span does not make a composite. It is not a member of the
- * button family. Height alone does not make a composite: a fixed height
- * (Tailwind h-11, h-14) cannot be told from content height. Height is the rendered `rect.height`: a computed
- * `height` is often `auto`.
+ * button family. Height is the rendered `rect.height`; a
+ * computed `height` is often `auto`.
  */
 export const buttonConsistency: MetricFunction = (elements) => {
   const candidates = elements.filter((el) => {
@@ -2215,7 +2212,9 @@ function linkChildrenByParent(
   for (const el of elements) {
     const parentId = el.structure?.parentId;
     if (!parentId || !isLink(el)) continue;
-    out.set(parentId, [...(out.get(parentId) ?? []), el]);
+    const list = out.get(parentId);
+    if (list) list.push(el);
+    else out.set(parentId, [el]);
   }
   return out;
 }
