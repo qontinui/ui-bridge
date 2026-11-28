@@ -14,7 +14,11 @@ import { collectGroups } from '../../specs/quality/functional-groups';
 import { isRendered } from '../../specs/quality/geometry';
 import { selectPrimaryContent } from '../../specs/quality/primary-content';
 import { el } from '../../specs/__tests__/quality/fixtures';
-import { collectDesignBatch, collectDesignData, evaluateRegisteredQuality } from '../../specs/quality-request';
+import {
+  collectDesignBatch,
+  collectDesignData,
+  evaluateRegisteredQuality,
+} from '../../specs/quality-request';
 
 function box(el: Element, x: number, y: number, width: number, height: number): void {
   (el as HTMLElement).getBoundingClientRect = () => new DOMRect(x, y, width, height);
@@ -71,9 +75,39 @@ describe('collectStructure', () => {
       { id: 'reg.col', element: byId('col') },
     ];
     const { structure } = collectStructure(live);
-    expect(structure.get('reg.name')?.group).toMatchObject({ key: 'form#1', kind: 'form', label: 'Liste' });
+    expect(structure.get('reg.name')?.group).toMatchObject({
+      key: 'form#1',
+      kind: 'form',
+      label: 'Liste',
+    });
     expect(structure.get('reg.go')?.group?.key).toBe('form#1');
     expect(structure.get('reg.col')?.group).toMatchObject({ key: 'table#1', kind: 'table' });
+  });
+
+  it('a <nav> whose explicit role overrides navigation is no group: the search goes on above it', () => {
+    const page = document.createElement('div');
+    page.innerHTML = `
+      <form id="ng-form"><nav role="none"><input id="ng-in" type="text"></nav></form>
+      <nav id="ng-nav" role="main"><a id="ng-link" href="#">Start</a></nav>
+      <div role="navigation"><a id="ng-role-link" href="#">Start</a></div>
+      <nav><a id="ng-plain-link" href="#">Start</a></nav>`;
+    document.body.appendChild(page);
+    try {
+      const { structure } = collectStructure([
+        { id: 'reg.in', element: byId('ng-in') },
+        { id: 'reg.link', element: byId('ng-link') },
+        { id: 'reg.role', element: byId('ng-role-link') },
+        { id: 'reg.plain', element: byId('ng-plain-link') },
+      ]);
+      // The enclosing form is the group, not the role-less nav inside it.
+      expect(structure.get('reg.in')?.group?.kind).toBe('form');
+      // A nav with role="main" is the main region, not a nav group.
+      expect(structure.get('reg.link')?.group?.kind).toBe('region');
+      expect(structure.get('reg.role')?.group?.kind).toBe('nav');
+      expect(structure.get('reg.plain')?.group?.kind).toBe('nav');
+    } finally {
+      page.remove();
+    }
   });
 
   it('keys a registered group by its registered id', () => {
@@ -105,9 +139,14 @@ describe('collectStructure', () => {
   it('collects an unregistered text block under a synthetic id', () => {
     const { textBlocks } = collectStructure([{ id: 'reg.intro', element: byId('intro') }]);
     const block = textBlocks.find((b) => b.tagName === 'span');
-    expect(block).toMatchObject({ id: 'dom:span.page-context#1', text: 'Ihre Aufträge mit Lieferungen und Summen.' });
+    expect(block).toMatchObject({
+      id: 'dom:span.page-context#1',
+      text: 'Ihre Aufträge mit Lieferungen und Summen.',
+    });
     // The registered paragraph is not a block of its own, and neither is the redacted one's text.
-    expect(textBlocks.some((b) => b.text.includes('Ihre Aufträge und die Lieferungen'))).toBe(false);
+    expect(textBlocks.some((b) => b.text.includes('Ihre Aufträge und die Lieferungen'))).toBe(
+      false
+    );
     expect(textBlocks.some((b) => b.text.includes('Kontonummer'))).toBe(false);
   });
 
@@ -164,7 +203,11 @@ describe('collectStructure', () => {
     Object.defineProperty(pane, 'clientWidth', { configurable: true, value: 1280 });
     Object.defineProperty(pane, 'scrollHeight', { configurable: true, value: 2400 });
     Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 800 });
-    for (const [n, y] of [[card, 600], [item, 700]] as const) box(n, 0, y, 300, 40);
+    for (const [n, y] of [
+      [card, 600],
+      [item, 700],
+    ] as const)
+      box(n, 0, y, 300, 40);
     const { structure } = collectStructure([
       { id: 'reg.card', element: card },
       { id: 'reg.item', element: item },
@@ -198,7 +241,12 @@ describe('collectStructure', () => {
     const cell = document.createElement('div');
     grid.appendChild(cell);
     byId('main').append(grid);
-    for (const [k, v] of Object.entries({ scrollWidth: 1200, clientWidth: 400, scrollHeight: 900, clientHeight: 300 }))
+    for (const [k, v] of Object.entries({
+      scrollWidth: 1200,
+      clientWidth: 400,
+      scrollHeight: 900,
+      clientHeight: 300,
+    }))
       Object.defineProperty(grid, k, { configurable: true, value: v });
     box(cell, 0, 760, 300, 40);
     const { structure } = collectStructure([{ id: 'reg.cell', element: cell }]);
@@ -243,7 +291,7 @@ describe('list groups', () => {
     expect(structure.get('reg.lab')?.group).toMatchObject({ key: 'form#1', kind: 'form' });
   });
 
-  it('makes the cards of a ul the list\'s members, not their article\'s or section\'s', () => {
+  it("makes the cards of a ul the list's members, not their article's or section's", () => {
     build(`
       <section aria-label="Ergebnisse"><ul id="results">
         ${[1, 2, 3, 4, 5, 6, 7, 8]
@@ -261,7 +309,7 @@ describe('list groups', () => {
     }
   });
 
-  it('keys a registered list by its id and counts only its own items, not a nested list\'s', () => {
+  it("keys a registered list by its id and counts only its own items, not a nested list's", () => {
     build(`
       <ul id="results">
         <li id="a">A<ul id="tags"><li id="x">x</li><li>y</li></ul></li>
@@ -272,8 +320,16 @@ describe('list groups', () => {
       ...live('a', 'b'),
       { id: 'results', element: document.getElementById('results')! },
     ]);
-    expect(structure.get('reg.a')?.group).toMatchObject({ key: 'results', kind: 'list', itemCount: 3 });
-    expect(structure.get('results')?.group).toMatchObject({ key: 'results', kind: 'list', itemCount: 3 });
+    expect(structure.get('reg.a')?.group).toMatchObject({
+      key: 'results',
+      kind: 'list',
+      itemCount: 3,
+    });
+    expect(structure.get('results')?.group).toMatchObject({
+      key: 'results',
+      kind: 'list',
+      itemCount: 3,
+    });
   });
 
   it('reads ol, role=list and role=feed as lists, with their items counted', () => {
@@ -283,11 +339,27 @@ describe('list groups', () => {
       <div role="feed"><div role="article" id="f1">a</div><div role="article">b</div><div role="article">c</div></div>
       <div role="feed"><div id="g1">a</div><div>b</div><div>c</div><div>d</div><div>e</div></div>`);
     const { structure } = collectStructure(live('o1', 'r1', 'f1', 'g1'));
-    expect(structure.get('reg.o1')?.group).toMatchObject({ key: 'list#1', kind: 'list', itemCount: 2 });
-    expect(structure.get('reg.r1')?.group).toMatchObject({ key: 'list#2', kind: 'list', itemCount: 4 });
-    expect(structure.get('reg.f1')?.group).toMatchObject({ key: 'list#3', kind: 'list', itemCount: 3 });
+    expect(structure.get('reg.o1')?.group).toMatchObject({
+      key: 'list#1',
+      kind: 'list',
+      itemCount: 2,
+    });
+    expect(structure.get('reg.r1')?.group).toMatchObject({
+      key: 'list#2',
+      kind: 'list',
+      itemCount: 4,
+    });
+    expect(structure.get('reg.f1')?.group).toMatchObject({
+      key: 'list#3',
+      kind: 'list',
+      itemCount: 3,
+    });
     // A feed whose children are not articles: its top-level children are the items.
-    expect(structure.get('reg.g1')?.group).toMatchObject({ key: 'list#4', kind: 'list', itemCount: 5 });
+    expect(structure.get('reg.g1')?.group).toMatchObject({
+      key: 'list#4',
+      kind: 'list',
+      itemCount: 5,
+    });
   });
 
   it('a table inside a list item stays the table', () => {
@@ -450,11 +522,15 @@ describe('list groups: roles, item counts and where a list sits', () => {
   it('walks outward past a small enclosing list to the first one that counts: facets (2) in results (10), tags (12) in facets', () => {
     build(`
       <ul id="results">
-        ${Array.from({ length: 10 }, (_, i) => `<li><span id="r${i}">Ergebnis ${i}</span>${
-          i === 0
-            ? `<ul id="facets"><li><span id="f0">Filter</span><ul id="tags">${Array.from({ length: 12 }, (_, t) => `<li id="t${t}">Tag ${t}</li>`).join('')}</ul></li><li>Filter 2</li></ul>`
-            : ''
-        }</li>`).join('')}
+        ${Array.from(
+          { length: 10 },
+          (_, i) =>
+            `<li><span id="r${i}">Ergebnis ${i}</span>${
+              i === 0
+                ? `<ul id="facets"><li><span id="f0">Filter</span><ul id="tags">${Array.from({ length: 12 }, (_, t) => `<li id="t${t}">Tag ${t}</li>`).join('')}</ul></li><li>Filter 2</li></ul>`
+                : ''
+            }</li>`
+        ).join('')}
       </ul>`);
     const sources = ['results', 'r0', 'r1', 'f0', 't0', 't4'].map((id) => ({
       id: id === 'results' ? 'results' : `reg.${id}`,
@@ -463,8 +539,16 @@ describe('list groups: roles, item counts and where a list sits', () => {
     const { structure } = collectStructure(sources);
     expect(structure.get('reg.r1')?.group).toMatchObject({ key: 'results', itemCount: 10 });
     expect(structure.get('reg.r1')?.group?.nestedInList).toBeUndefined();
-    expect(structure.get('reg.f0')?.group).toMatchObject({ kind: 'list', itemCount: 2, nestedInList: true });
-    expect(structure.get('reg.t0')?.group).toMatchObject({ kind: 'list', itemCount: 12, nestedInList: true });
+    expect(structure.get('reg.f0')?.group).toMatchObject({
+      kind: 'list',
+      itemCount: 2,
+      nestedInList: true,
+    });
+    expect(structure.get('reg.t0')?.group).toMatchObject({
+      kind: 'list',
+      itemCount: 12,
+      nestedInList: true,
+    });
     // The collected groups pick the results list: the tag list is longer (12 > 10) and
     // wins unless the walk marks it nested.
     const data = sources.map(({ id }) =>
@@ -495,8 +579,16 @@ describe('list groups: roles, item counts and where a list sits', () => {
     const { structure } = collectStructure(live('card1', 'tag1_1', 'tag2_3'));
     expect(structure.get('reg.card1')?.group).toMatchObject({ kind: 'list', itemCount: 5 });
     expect(structure.get('reg.card1')?.group?.nestedInList).toBeUndefined();
-    expect(structure.get('reg.tag1_1')?.group).toMatchObject({ kind: 'list', itemCount: 6, nestedInList: true });
-    expect(structure.get('reg.tag2_3')?.group).toMatchObject({ kind: 'list', itemCount: 6, nestedInList: true });
+    expect(structure.get('reg.tag1_1')?.group).toMatchObject({
+      kind: 'list',
+      itemCount: 6,
+      nestedInList: true,
+    });
+    expect(structure.get('reg.tag2_3')?.group).toMatchObject({
+      kind: 'list',
+      itemCount: 6,
+      nestedInList: true,
+    });
   });
 
   it('marks a list in a page footer, header or aside as page chrome, but not one scoped by main or an article', () => {
@@ -517,6 +609,48 @@ describe('list groups: roles, item counts and where a list sits', () => {
     expect(chrome('c1')).toBe(true);
     expect(chrome('m1')).toBe(false);
     expect(chrome('a1')).toBe(false);
+  });
+
+  it('page chrome is the collected landmark: roles scope and strip header/footer chrome as they do the landmark', () => {
+    build(`
+      <header role="presentation"><ul><li id="hp1">a</li><li>b</li><li>c</li></ul></header>
+      <article role="none"><footer><ul><li id="an1">a</li><li>b</li><li>c</li></ul></footer></article>
+      <div role="main"><footer><ul><li id="rm1">a</li><li>b</li><li>c</li></ul></footer></div>
+      <div role="x-custom complementary"><ul><li id="tc1">a</li><li>b</li><li>c</li></ul></div>`);
+    const { structure } = collectStructure(live('hp1', 'an1', 'rm1', 'tc1'));
+    const s = (id: string) => structure.get(`reg.${id}`);
+    // A header whose role strips it is no banner, so its list is not chrome.
+    expect(s('hp1')?.landmark).toBeNull();
+    expect(s('hp1')?.group?.pageChrome).toBeUndefined();
+    // role=none on the article removes its scoping: the footer is the contentinfo.
+    expect(s('an1')?.landmark).toBe('contentinfo');
+    expect(s('an1')?.group?.pageChrome).toBe(true);
+    // An ancestor's explicit main role scopes the footer.
+    expect(s('rm1')?.landmark).toBe('main');
+    expect(s('rm1')?.group?.pageChrome).toBeUndefined();
+    // A token-list role falls back to its first recognised role.
+    expect(s('tc1')?.landmark).toBe('complementary');
+    expect(s('tc1')?.group?.pageChrome).toBe(true);
+  });
+
+  it('list roles read through explicitRole: an unrecognised role keeps the list, a token-list role makes one', () => {
+    build(`
+      <ul role="x-custom"><li id="u1">a</li><li>b</li><li>c</li></ul>
+      <ul role="generic"><li id="g1">a</li><li>b</li><li>c</li></ul>
+      <div role="x-custom list"><div role="listitem" id="t1">a</div><div role="listitem">b</div><div role="listitem">c</div></div>
+      <ul role="x-custom menu"><li role="menuitem" id="m1">a</li><li role="menuitem">b</li><li role="menuitem">c</li></ul>`);
+    const { structure } = collectStructure(live('u1', 'g1', 't1', 'm1'));
+    expect(structure.get('reg.u1')?.group).toMatchObject({ kind: 'list', itemCount: 3 });
+    expect(structure.get('reg.g1')?.group).toMatchObject({ kind: 'list', itemCount: 3 });
+    expect(structure.get('reg.t1')?.group).toMatchObject({ kind: 'list', itemCount: 3 });
+    expect(structure.get('reg.m1')?.group).toBeUndefined();
+  });
+
+  it('a list inside a <nav role="none"> is a list group, not a nav group', () => {
+    build(`<nav role="none"><ul><li id="nn1">a</li><li>b</li><li>c</li></ul></nav>`);
+    const { structure } = collectStructure(live('nn1'));
+    expect(structure.get('reg.nn1')?.group).toMatchObject({ kind: 'list', itemCount: 3 });
+    expect(structure.get('reg.nn1')?.group?.pageChrome).toBeUndefined();
   });
 });
 
@@ -550,8 +684,9 @@ describe('text blocks beyond the collector window are not collected (UNKNOWN to 
     const sources = [{ id: 'reg.intro', element: byId('intro'), type: 'paragraph' }];
     const unmeasured = () =>
       (
-        evaluateRegisteredQuality(sources, {}, null).metrics.find((m) => m.metricId === 'informationDensity')
-          ?.rawData?.unmeasured as Array<{ input: string }>
+        evaluateRegisteredQuality(sources, {}, null).metrics.find(
+          (m) => m.metricId === 'informationDensity'
+        )?.rawData?.unmeasured as Array<{ input: string }>
       ).map((u) => u.input);
     expect(unmeasured()).not.toContain('textBeyondCollectorWindow');
     const far = document.createElement('p');
@@ -616,6 +751,246 @@ describe('text blocks beyond the collector window are not collected (UNKNOWN to 
   });
 });
 
+describe('collectStructure: the nearest DOM landmark, registered or not', () => {
+  let page: HTMLElement;
+
+  /** Mount `html` at page level (outside the fixture's <main>) and box every node. */
+  function mount(html: string): void {
+    page?.remove();
+    page = document.createElement('div');
+    page.innerHTML = html;
+    document.body.appendChild(page);
+    let y = 0;
+    for (const node of Array.from(page.querySelectorAll('*'))) {
+      box(node, 0, y, 600, 30);
+      y += 32;
+    }
+  }
+
+  afterEach(() => {
+    page?.remove();
+  });
+
+  const landmarkAt = (id: string) =>
+    collectStructure([{ id: 'reg.x', element: byId(id) }]).structure.get('reg.x')?.landmark;
+
+  it('an element inside an unregistered page-level <header> is in the banner', () => {
+    mount('<header><div><span id="brand">Shop</span></div></header>');
+    expect(landmarkAt('brand')).toBe('banner');
+  });
+
+  it('a <header> inside an <article> or a <section> is not the banner', () => {
+    mount(`
+      <article><header><span id="in-article">Titel</span></header></article>
+      <section><header><span id="in-section">Titel</span></header></section>`);
+    expect(landmarkAt('in-article')).toBeNull();
+    expect(landmarkAt('in-section')).toBeNull();
+  });
+
+  it('a <header> inside <main> is not the banner: the element is in main', () => {
+    mount('<main><header><span id="in-main">Titel</span></header></main>');
+    expect(landmarkAt('in-main')).toBe('main');
+  });
+
+  it('role="navigation" on a div is a navigation landmark', () => {
+    mount('<div role="navigation"><div><a id="nav-link" href="#">Start</a></div></div>');
+    expect(landmarkAt('nav-link')).toBe('navigation');
+  });
+
+  it('a page-level <footer> is the contentinfo', () => {
+    mount('<footer><p id="legal">Impressum</p></footer>');
+    expect(landmarkAt('legal')).toBe('contentinfo');
+  });
+
+  it('an explicit role="banner" inside a section is the banner', () => {
+    mount('<section><div role="banner"><span id="explicit">Shop</span></div></section>');
+    expect(landmarkAt('explicit')).toBe('banner');
+  });
+
+  it('an explicit non-landmark role on a <header> overrides its implicit banner', () => {
+    mount('<header role="group"><span id="grouped">Shop</span></header>');
+    expect(landmarkAt('grouped')).toBeNull();
+  });
+
+  it('a <header> under an ancestor with role="main" is not the banner', () => {
+    mount('<div role="main"><header><span id="role-main-leaf">Titel</span></header></div>');
+    expect(landmarkAt('role-main-leaf')).not.toBe('banner');
+    expect(landmarkAt('role-main-leaf')).toBe('main');
+  });
+
+  it('a <footer> under an ancestor with role="article" is not the contentinfo', () => {
+    mount('<div role="article"><footer><span id="role-article-leaf">Fuss</span></footer></div>');
+    expect(landmarkAt('role-article-leaf')).toBeNull();
+  });
+
+  it('role="none" or "presentation" on an ancestor removes its scoping: the <header> is the banner', () => {
+    mount(
+      '<article role="none"><header><span id="none-article-leaf">Shop</span></header></article>'
+    );
+    expect(landmarkAt('none-article-leaf')).toBe('banner');
+    mount(
+      '<section role="presentation"><header><span id="pres-section-leaf">Shop</span></header></section>'
+    );
+    expect(landmarkAt('pres-section-leaf')).toBe('banner');
+    // A plain <article> still scopes it.
+    mount('<article><header><span id="plain-article-leaf">Shop</span></header></article>');
+    expect(landmarkAt('plain-article-leaf')).toBeNull();
+  });
+
+  it('an element outside every landmark has none (null, not absent)', () => {
+    mount('<div><div><span id="plain">Text</span></div></div>');
+    const s = collectStructure([{ id: 'reg.x', element: byId('plain') }]).structure.get('reg.x');
+    expect(s).toHaveProperty('landmark', null);
+  });
+
+  it('the element itself counts: a registered <nav> is in the navigation landmark', () => {
+    mount('<nav id="own-nav"><a href="#">Start</a></nav>');
+    expect(landmarkAt('own-nav')).toBe('navigation');
+  });
+
+  it('every element of a batch carries its own landmark, across unregistered wrappers', () => {
+    mount(`
+      <header><div class="bar"><span id="b-brand">Shop</span></div></header>
+      <div><p id="b-plain">Text</p></div>
+      <footer><p id="b-legal">Impressum</p></footer>`);
+    const { structure } = collectStructure([
+      { id: 'reg.brand', element: byId('b-brand') },
+      { id: 'reg.plain', element: byId('b-plain') },
+      { id: 'reg.legal', element: byId('b-legal') },
+      { id: 'reg.intro', element: byId('intro') },
+    ]);
+    expect(structure.get('reg.brand')?.landmark).toBe('banner');
+    expect(structure.get('reg.plain')?.landmark).toBeNull();
+    expect(structure.get('reg.legal')?.landmark).toBe('contentinfo');
+    // The fixture's intro sits in <main> > <section>.
+    expect(structure.get('reg.intro')?.landmark).toBe('main');
+  });
+
+  it('a text block inside an unregistered <header> carries landmark banner', () => {
+    mount('<header><div class="tagline">Ihr Shop für Werkzeug und Zubehör</div></header>');
+    const { textBlocks } = collectStructure([{ id: 'reg.intro', element: byId('intro') }]);
+    const block = textBlocks.find((b) => b.id === 'dom:div.tagline#1');
+    expect(block).toMatchObject({ tagName: 'div', landmark: 'banner' });
+    // The fixture's unregistered span sits in <main>.
+    expect(textBlocks.find((b) => b.id === 'dom:span.page-context#1')?.landmark).toBe('main');
+  });
+});
+
+describe('collectStructure: landmarks across a shadow root, and role fallback', () => {
+  let page: HTMLElement;
+
+  afterEach(() => {
+    page?.remove();
+  });
+
+  /** Mount `outer` at page level, attach a shadow root holding `inner` to `#host`. */
+  function mountShadow(outer: string, inner: string): ShadowRoot {
+    page = document.createElement('div');
+    page.innerHTML = outer;
+    document.body.appendChild(page);
+    const shadow = page.querySelector('#host')!.attachShadow({ mode: 'open' });
+    shadow.innerHTML = inner;
+    let y = 0;
+    for (const node of [
+      ...Array.from(page.querySelectorAll('*')),
+      ...Array.from(shadow.querySelectorAll('*')),
+    ]) {
+      box(node, 0, y, 600, 30);
+      y += 32;
+    }
+    return shadow;
+  }
+
+  const landmarkOfEl = (element: Element) =>
+    collectStructure([{ id: 'reg.x', element: element as HTMLElement }]).structure.get('reg.x')
+      ?.landmark;
+
+  it('a <header> in a shadow tree hosted in an <article> is not the banner', () => {
+    const shadow = mountShadow(
+      '<article><div id="host"></div></article>',
+      '<header><span id="leaf">Titel</span></header>'
+    );
+    expect(landmarkOfEl(shadow.querySelector('#leaf')!)).toBeNull();
+  });
+
+  it('a leaf in a shadow tree hosted inside a page-level <header> is in the banner', () => {
+    const shadow = mountShadow(
+      '<header><div id="host"></div></header>',
+      '<span id="leaf">Shop</span>'
+    );
+    expect(landmarkOfEl(shadow.querySelector('#leaf')!)).toBe('banner');
+  });
+
+  it('a light-DOM child slotted into a shadow <header><slot> at page level is in the banner', () => {
+    // The light-DOM parent is the host (a plain div); only the flat tree reaches the <header>.
+    const shadow = mountShadow(
+      '<div id="host"><span id="slotted">Shop</span></div>',
+      '<header><slot></slot></header>'
+    );
+    const slotted = byId('slotted');
+    expect(slotted.assignedSlot).toBe(shadow.querySelector('slot'));
+    expect(landmarkOfEl(slotted)).toBe('banner');
+  });
+
+  it('a role token list falls back to the first recognised role', () => {
+    page = document.createElement('div');
+    page.innerHTML =
+      '<div role="x-custom navigation"><a id="fallback-link" href="#">Start</a></div>';
+    document.body.appendChild(page);
+    expect(landmarkOfEl(byId('fallback-link'))).toBe('navigation');
+  });
+});
+
+describe('collection to metric: an unregistered page header above the primary table', () => {
+  let page: HTMLElement;
+
+  afterEach(() => {
+    page?.remove();
+  });
+
+  it('its registered leaves are chrome in the primary-below-fold hit, not prose', () => {
+    // Only this page in the document: the fixture's root would add its own text above the table.
+    root.remove();
+    page = document.createElement('div');
+    page.innerHTML = `
+      <header id="c1-header"><div class="bar">
+        <p id="c1-brand">Werkzeug Shop</p>
+        <p id="c1-claim">Alles für die Werkstatt</p>
+      </div></header>
+      <table id="c1-table"><tr><th id="c1-col">Auftragsname</th></tr></table>`;
+    document.body.appendChild(page);
+    box(byId('c1-header'), 0, 0, 600, 100);
+    box(page.querySelector('.bar')!, 0, 0, 600, 100);
+    box(byId('c1-brand'), 0, 10, 300, 30);
+    box(byId('c1-claim'), 0, 50, 300, 30);
+    box(byId('c1-table'), 0, 900, 600, 400);
+    box(byId('c1-col'), 0, 900, 600, 40);
+    const sources = [
+      { id: 'reg.brand', element: byId('c1-brand'), type: 'paragraph' },
+      { id: 'reg.claim', element: byId('c1-claim'), type: 'paragraph' },
+      { id: 'reg.table', element: byId('c1-table'), type: 'generic' },
+      { id: 'reg.col', element: byId('c1-col'), type: 'generic' },
+    ];
+    const report = evaluateRegisteredQuality(
+      sources,
+      { viewport: { width: 800, height: 600 } },
+      null
+    );
+    const density = report.metrics.find((m) => m.metricId === 'informationDensity');
+    const raw = density?.rawData as {
+      categories: { disproportionateSpace: { hits: Array<Record<string, unknown>> } };
+    };
+    const hit = raw.categories.disproportionateSpace.hits.find(
+      (h) => h.kind === 'primary-below-fold'
+    ) as { above: { chromePx: number; prosePx: number; elementIds: string[] } } | undefined;
+    expect(hit).toBeDefined();
+    // 10-40 and 50-80: the two leaves, chrome through the unregistered header's banner landmark.
+    expect(hit!.above.chromePx).toBe(60);
+    expect(hit!.above.prosePx).toBe(0);
+    expect(hit!.above.elementIds).toEqual(['reg.brand', 'reg.claim']);
+  });
+});
+
 describe('structure reaches only /design/evaluate', () => {
   const sources = () => [
     { id: 'reg.intro', element: byId('intro'), type: 'paragraph' },
@@ -626,7 +1001,9 @@ describe('structure reaches only /design/evaluate', () => {
     for (const data of collectDesignData(sources(), undefined, { customProperties: false })) {
       expect(data).not.toHaveProperty('structure');
     }
-    expect(collectDesignBatch(sources(), undefined, { customProperties: false })).not.toHaveProperty('textBlocks');
+    expect(
+      collectDesignBatch(sources(), undefined, { customProperties: false })
+    ).not.toHaveProperty('textBlocks');
   });
 
   it('is collected for /design/evaluate, whose report carries no element payload', () => {

@@ -9,23 +9,37 @@
  * the first screen while a whole 32 px empty-state table is. A zero-height
  * primary content reaches when its top is on the first screen.
  *
+ * Position known: a primary content whose document rect lies entirely above
+ * 0 (`top + height <= 0`; at zero height, `top < 0`) was placed without a
+ * measured scroll offset, so where it sits relative to the first screen is
+ * unknown. `positionKnown` is then false, and the caller judges nothing that
+ * needs its position, and judges `out-of-proportion` as if there were no
+ * primary content (`disproportionate-space.ts`). This holds for a list as for
+ * a table. A zero-height primary content at document 0 is on the first
+ * screen, so it is known.
+ *
  * What stands above: the band directly above the primary content — the
  * vertical interval `[0, top)` above its document top, over its own columns
  * (its x-span). It is partitioned role-free. The rendered LEAVES (never the
  * containers: a page root or region wrapper starting at 0 would swallow the
  * interval) outside the primary group, and the page's unregistered text
- * blocks, whose rect starts inside the interval AND overlaps the primary content's
+ * blocks, whose rect overlaps the interval AND overlaps the primary content's
  * x-span (a side nav beside it is not above it), are each put in
  * exactly one class, checked in the order controls > prose > chrome > other:
  *
  *  - controls — in a `search`, `form` or `toolbar` group;
  *  - prose — text-bearing (`structure.text`, or tag `p`/`h1`-`h6`/`label`/
  *    `figcaption`), not itself a control or a link, and not chrome; or an
- *    unregistered text block outside navigation;
- *  - chrome — in a `nav` group, or the leaf or any ancestor (the `parentId`
- *    chain through every evaluated element; for a text block, from its
- *    nearest registered ancestor) is tag `header`/`nav` or role
- *    `banner`/`navigation`;
+ *    unregistered text block that is not chrome (outside a nav group and
+ *    outside a banner or navigation landmark);
+ *  - chrome — in a `nav` group; or its `landmark` (the nearest landmark ancestor in the
+ *    DOM, the element itself included, registered or not, collected per
+ *    element and per text block by `ai/design-structure.ts`) is `banner` or
+ *    `navigation`. A `header` leaf is chrome through its landmark only, which
+ *    is scoped (a `<header>` in an `<article>` has none). A `main`,
+ *    `contentinfo` or `complementary` landmark is not chrome here. Data built
+ *    by hand without `landmark` is classified by its own tag (`header`/`nav`),
+ *    role (`banner`/`navigation`) and group only;
  *  - other — everything else.
  *
  * `elementIds` lists the leaves top to bottom; `regionIds` the group keys and
@@ -37,6 +51,15 @@
  * classes, so overlapping boxes count once and
  * `chromePx + controlsPx + prosePx + otherPx + blankPx === topPx`.
  *
+ * This partition DESCRIBES what occupies the band over the primary content's columns,
+ * so it needs horizontal overlap. It is deliberately not the rule
+ * `disproportionateSpace` uses to decide which control clusters to CHARGE as
+ * standing above the primary content (`abovePrimary`, vertical only): a sidebar beside
+ * the primary content is not over its columns, yet it still delays the answer and moves
+ * down with it, and judging it there keeps that category's score monotone as
+ * content moves down. So a sidebar cluster can be charged and still be absent
+ * from `above`.
+ *
  * Page text blocks are collected only within the first two screens, so for a
  * primary content starting below that some unregistered prose is counted as
  * blank.
@@ -46,13 +69,17 @@
  * `nav`/`form` it may sit in) holding at least `PRIMARY_LIST_MIN_ITEMS` items.
  * Not every such list competes: one nested inside another list group (a tag
  * list in a result card) is a part of that list, and one in the page's own
- * chrome (footer, header, aside, or a banner/contentinfo/complementary
- * landmark) is navigation, so neither is ranked by item count. Among the rest
+ * chrome (`group.pageChrome`: its collected landmark is any but `main`, so an
+ * unscoped footer/header, an aside, or a banner/navigation/contentinfo/
+ * complementary role) is navigation, so neither is ranked by item count. The
+ * position rules above (`positionKnown`, reach, what stands above) apply to a
+ * list exactly as to a table. Among the rest
  * the list with the most items wins. The residual: a footer or sidebar list
  * that no landmark marks (a plain `div`) still competes by item count.
  */
 
 import type { ElementDesignData, ElementStructure } from '../../core/types';
+import type { DensityLandmark } from '../../density/schema';
 import type { QualityTextBlock, ViewportDimensions } from '../quality-types';
 import { contains, documentTop, firstScreenHeight, renderedLeaves } from './geometry';
 import type { Rect } from './geometry';
@@ -104,6 +131,12 @@ export interface PrimaryContentReach {
   /** Px of the primary content inside the first screen, floored (never overstated). */
   firstScreenPx: number;
   reaches: boolean;
+  /**
+   * False when the primary content's document rect lies entirely above 0
+   * (`top + height <= 0`, or `top < 0` at zero height): its position was not measured (no `scrollY`), so
+   * neither "reaches" nor "below the fold" is a fact about it.
+   */
+  positionKnown: boolean;
   /** `max(0, (top - H) / H)`, two decimals. */
   screensBelow: number;
   above: AboveThePrimaryContent;
@@ -128,10 +161,7 @@ export function selectPrimaryContent(
   return all
     .filter(
       (g) =>
-        g.kind === 'list' &&
-        !g.nestedInList &&
-        !g.pageChrome &&
-        items(g) >= PRIMARY_LIST_MIN_ITEMS
+        g.kind === 'list' && !g.nestedInList && !g.pageChrome && items(g) >= PRIMARY_LIST_MIN_ITEMS
     )
     .sort((a, b) => items(b) - items(a) || b.members.length - a.members.length)[0];
 }
@@ -162,31 +192,32 @@ function union(intervals: readonly Interval[]): Interval[] {
 const length = (intervals: readonly Interval[]) =>
   intervals.reduce((sum, [s, e]) => sum + (e - s), 0);
 
-/** A box that is page chrome by itself: in a nav group, tag header/nav, or role banner/navigation. */
-function isChromeBox(el: ElementDesignData): boolean {
-  const s = el.structure;
-  const tag = s?.tagName ?? '';
-  const role = s?.role ?? '';
-  return (
-    s?.group?.kind === 'nav' ||
-    tag === 'header' ||
-    tag === 'nav' ||
-    role === 'banner' ||
-    role === 'navigation'
-  );
+/** The page-chrome landmarks: the banner and navigation. */
+function isChromeLandmark(landmark: DensityLandmark | null | undefined): boolean {
+  return landmark === 'banner' || landmark === 'navigation';
 }
 
-/** The leaf or any ancestor on its `parentId` chain (through every element) is chrome. */
-function inChrome(el: ElementDesignData, byId: ReadonlyMap<string, ElementDesignData>): boolean {
-  const seen = new Set<string>();
-  let node: ElementDesignData | undefined = el;
-  while (node && !seen.has(node.elementId)) {
-    if (isChromeBox(node)) return true;
-    seen.add(node.elementId);
-    const parentId: string | undefined = node.structure?.parentId;
-    node = parentId ? byId.get(parentId) : undefined;
-  }
-  return false;
+/**
+ * Page chrome: in a nav group, or inside a banner/navigation landmark
+ * (registered or not, the element itself included).
+ *
+ * The collected `landmark` includes the element itself and is already
+ * resolved: a `header` is the banner only when HTML-AAM's ancestor scoping
+ * says so (a `<header>` inside an `<article>` is not), and an explicit
+ * non-landmark role overrides a tag's implicit one (`<nav role="none">` is not
+ * navigation). So when `landmark` is present (a value or `null`) it alone
+ * decides. The bare own-tag/role fallback (tag `nav` / `header`, role
+ * `navigation` / `banner`) is kept only for data built by hand without
+ * `landmark` (undefined), where no resolution is possible. A nav group is
+ * chrome either way.
+ */
+function isChrome(el: ElementDesignData): boolean {
+  const s = el.structure;
+  if (s?.group?.kind === 'nav') return true;
+  if (s?.landmark !== undefined) return isChromeLandmark(s.landmark);
+  const tag = s?.tagName ?? '';
+  const role = s?.role ?? '';
+  return tag === 'nav' || tag === 'header' || role === 'navigation' || role === 'banner';
 }
 
 function classifyLeaf(el: ElementDesignData, chrome: boolean): Klass {
@@ -200,16 +231,10 @@ function classifyLeaf(el: ElementDesignData, chrome: boolean): Klass {
   return 'other';
 }
 
-function classifyBlock(
-  block: QualityTextBlock,
-  byId: ReadonlyMap<string, ElementDesignData>
-): Klass {
+function classifyBlock(block: QualityTextBlock): Klass {
   const groupKind = block.group?.kind;
   if (groupKind && CONTROL_GROUPS.has(groupKind)) return 'controls';
-  if (groupKind === 'nav') return 'chrome';
-  // The nearest registered ancestor, and its chain, decide chrome as for a leaf.
-  const parent = block.parentId ? byId.get(block.parentId) : undefined;
-  if (parent && inChrome(parent, byId)) return 'chrome';
+  if (groupKind === 'nav' || isChromeLandmark(block.landmark)) return 'chrome';
   return 'prose';
 }
 
@@ -233,6 +258,8 @@ export function primaryContentReach(
     primary.rect.height > 0
       ? onScreen > 0 && onScreen >= Math.min(PRIMARY_REACH_MIN_PX, primary.rect.height)
       : top >= 0 && top < H;
+  // A zero-height primary content has no extent to lie above 0: it is known from its top.
+  const positionKnown = primary.rect.height > 0 ? top + primary.rect.height > 0 : top >= 0;
   const screensBelow = H > 0 ? Number(Math.max(0, (top - H) / H).toFixed(2)) : 0;
 
   const end = Math.max(0, top);
@@ -248,7 +275,6 @@ export function primaryContentReach(
     if (t >= end || t + rect.height <= 0) return null;
     return [Math.max(0, t), Math.min(end, t + rect.height)];
   };
-  const byId = new Map(elements.map((e) => [e.elementId, e]));
   /** A group's key, unless the group wraps the primary content (it is not "above" it). */
   const listedGroup = (g: ElementStructure['group']) =>
     g && !contains(g.rect, primary.rect) ? g.key : undefined;
@@ -257,7 +283,7 @@ export function primaryContentReach(
     const interval = inside(leaf.rect);
     if (!interval) continue;
     items.push({
-      klass: classifyLeaf(leaf, inChrome(leaf, byId)),
+      klass: classifyLeaf(leaf, isChrome(leaf)),
       interval,
       elementId: leaf.elementId,
       regionId: listedGroup(leaf.structure?.group),
@@ -267,7 +293,7 @@ export function primaryContentReach(
     if (block.group?.key === primary.key) continue;
     const interval = inside(block.rect);
     if (!interval) continue;
-    items.push({ klass: classifyBlock(block, byId), interval, regionId: block.id });
+    items.push({ klass: classifyBlock(block), interval, regionId: block.id });
   }
   items.sort((a, b) => a.interval[0] - b.interval[0]);
 
@@ -297,6 +323,7 @@ export function primaryContentReach(
     topPx,
     firstScreenPx: Math.floor(onScreen),
     reaches,
+    positionKnown,
     screensBelow,
     above: {
       chromePx: px.chrome,
