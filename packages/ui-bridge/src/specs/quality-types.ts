@@ -217,7 +217,9 @@ export interface QualityPageData {
   textBlocks?: QualityTextBlock[];
   /**
    * True when the collector cut text blocks (past its window or its cap): copy
-   * beyond them is UNKNOWN to the text metrics. Absent or false: nothing cut.
+   * beyond them is UNKNOWN to the text metrics. An explicit `false`: it cut
+   * nothing. ABSENT, with `textBlocks` supplied: whether anything was cut is
+   * itself UNKNOWN, and is reported as such. The collector always sets it.
    */
   textBlocksTruncated?: boolean;
 }

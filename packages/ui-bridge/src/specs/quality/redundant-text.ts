@@ -31,12 +31,15 @@
  * exactly, so the result is identical to the loop's (`redundantPairs`; a
  * randomized test compares the two). The worst case is still O(n^2): when the
  * stems of all units share their first or last five characters, every pair is
- * a candidate. Measured once each under vitest (random 5-12 letter words from
- * a 1500-word vocabulary, the same generator but not the same pages, whole
- * `informationDensity` call): 3000 units of 8 words took about 55 ms with the
- * index against 3256 ms with the all-pairs loop; 3000 units of 20 words took
- * about 675 ms against 25943 ms. A 3000-unit page of 3-word units whose words
- * all end alike took about 1.3 s through the index.
+ * a candidate. Measured once each under vitest, on random 5-12 letter words
+ * from a 1500-word vocabulary (the same generator, not the same pages; the
+ * whole `informationDensity` call): 3000 units of 8 words took tens of
+ * milliseconds with the index against seconds with the all-pairs loop, and
+ * 3000 units of 20 words took under a second against tens of seconds.
+ * `redundantPairs` alone on 3000 units of 3 stems each, every stem ending in
+ * the same five letters (so every pair is a candidate), took between 135 ms
+ * and 938 ms in two runs by different people on different stems: of the order
+ * of a second, not milliseconds.
  *
  * What it can see is bounded by the collector too, not only by this module:
  * registered elements are all read, but unregistered text blocks are collected

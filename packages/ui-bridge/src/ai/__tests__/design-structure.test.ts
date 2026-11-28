@@ -10,6 +10,10 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TEXT_BLOCK_CAP, TEXT_BLOCK_SCREENS, collectStructure } from '../design-structure';
+import { collectGroups } from '../../specs/quality/functional-groups';
+import { isRendered } from '../../specs/quality/geometry';
+import { selectPrimaryContent } from '../../specs/quality/primary-content';
+import { el } from '../../specs/__tests__/quality/fixtures';
 import { collectDesignBatch, collectDesignData, evaluateRegisteredQuality } from '../../specs/quality-request';
 
 function box(el: Element, x: number, y: number, width: number, height: number): void {
@@ -387,6 +391,15 @@ describe('list groups: roles, item counts and where a list sits', () => {
     expect(structure.get('reg.a19')?.group).toMatchObject({ kind: 'list', itemCount: 20 });
   });
 
+  it('a feed whose articles are all hidden has no items: it does not fall back to its visible wrapper divs', () => {
+    build(`
+      <div role="feed">
+        ${[1, 2, 3, 4, 5].map((n) => `<div id="w${n}">Hülle ${n}<article style="display:none">versteckt ${n}</article></div>`).join('')}
+      </div>`);
+    const { structure } = collectStructure(live('w1'));
+    expect(structure.get('reg.w1')?.group).toMatchObject({ kind: 'list', itemCount: 0 });
+  });
+
   it('a feed with no article at all counts its rendered top-level children', () => {
     build(`
       <div role="feed" id="plain"><div id="x1">eins</div><div>zwei</div><div style="display:none">drei</div></div>`);
@@ -422,6 +435,31 @@ describe('list groups: roles, item counts and where a list sits', () => {
     expect(structure.get('reg.in1_0')?.group).toMatchObject({ kind: 'list', itemCount: 40 });
     expect(structure.get('reg.in1_0')?.group?.nestedInList).toBeUndefined();
     expect(structure.get('reg.in2_5')?.group?.nestedInList).toBeUndefined();
+  });
+
+  it('walks outward past a small enclosing list to the first one that counts: facets in results, tags in facets', () => {
+    build(`
+      <ul id="results">
+        ${Array.from({ length: 10 }, (_, i) => `<li><span id="r${i}">Ergebnis ${i}</span>${
+          i === 0
+            ? `<ul id="facets"><li><span id="f0">Filter</span><ul id="tags">${Array.from({ length: 5 }, (_, t) => `<li id="t${t}">Tag ${t}</li>`).join('')}</ul></li><li>Filter 2</li></ul>`
+            : ''
+        }</li>`).join('')}
+      </ul>`);
+    const sources = ['results', 'r0', 'r1', 'f0', 't0', 't4'].map((id) => ({
+      id: id === 'results' ? 'results' : `reg.${id}`,
+      element: document.getElementById(id) as HTMLElement,
+    }));
+    const { structure } = collectStructure(sources);
+    expect(structure.get('reg.r1')?.group).toMatchObject({ key: 'results', itemCount: 10 });
+    expect(structure.get('reg.r1')?.group?.nestedInList).toBeUndefined();
+    expect(structure.get('reg.f0')?.group).toMatchObject({ kind: 'list', itemCount: 2, nestedInList: true });
+    expect(structure.get('reg.t0')?.group).toMatchObject({ kind: 'list', itemCount: 5, nestedInList: true });
+    // The collected groups pick the results list: neither small list competes.
+    const data = sources.map(({ id }) =>
+      el(id, 'generic', { x: 0, y: 0, width: 600, height: 30 }, structure.get(id)!)
+    );
+    expect(selectPrimaryContent(collectGroups(data.filter(isRendered)))?.key).toBe('results');
   });
 
   it('a bare ul > li > ul wrapper does not make the inner list nested', () => {

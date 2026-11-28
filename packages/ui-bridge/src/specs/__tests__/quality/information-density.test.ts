@@ -170,9 +170,15 @@ describe('informationDensity: what the collector window leaves unknown', () => {
     expect(entries[0].reason).toMatch(/not position-monotone/);
   });
 
-  it('says nothing about the window when the collector cut nothing, or did not run', () => {
+  it('says nothing about the window when the collector explicitly reports that it cut nothing, or did not run', () => {
     expect(unmeasured({ textBlocks: [], textBlocksTruncated: false })).toEqual([]);
-    expect(unmeasured({ textBlocks: [] })).toEqual([]);
     expect(unmeasured(undefined)).toEqual([]);
+  });
+
+  it('text blocks supplied without a truncation flag are UNKNOWN, not complete', () => {
+    const entries = unmeasured({ textBlocks: [] });
+    expect(entries).toHaveLength(1);
+    expect(entries[0].reason).toMatch(/not reported/);
+    expect(entries[0].reason).toMatch(/UNKNOWN/);
   });
 });

@@ -131,20 +131,26 @@ function isRenderedItem(item: Element): boolean {
  * `ul[role=menu]` inside it are credited to it; for a `role=feed`, its
  * `article` / `role=article` descendants (ARIA allows wrapper divs between the
  * feed and its articles) that no nested list owns and no other article
- * encloses — a reply nested in an article is not an item — else, when the feed
- * has no article, its rendered top-level children.
+ * encloses and that render — a reply nested in an article is not an item —
+ * else, when the feed has no such article at all (hidden or not), its rendered
+ * top-level children.
  */
 const isArticle = (el: Element) =>
   el.tagName.toLowerCase() === 'article' || el.getAttribute('role') === 'article';
 
 function listItemCount(list: Element): number {
   if ((list.getAttribute('role') ?? '').toLowerCase() === 'feed') {
-    const articles = Array.from(list.querySelectorAll('article,[role="article"]')).filter((a) => {
+    // The feed's own articles, hidden ones included: whether it HAS articles
+    // does not depend on whether they render. Only a feed with none falls back
+    // to its children (a feed whose articles are all hidden has no items).
+    const owned = Array.from(list.querySelectorAll('article,[role="article"]')).filter((a) => {
       if (a.closest(ANY_LIST_SELECTOR) !== list) return false;
       for (let p = a.parentElement; p && p !== list; p = p.parentElement) if (isArticle(p)) return false;
-      return isRenderedItem(a);
+      return true;
     });
-    return articles.length > 0 ? articles.length : Array.from(list.children).filter(isRenderedItem).length;
+    return owned.length > 0
+      ? owned.filter(isRenderedItem).length
+      : Array.from(list.children).filter(isRenderedItem).length;
   }
   return Array.from(list.querySelectorAll('li,[role="listitem"]')).filter(
     (item) => item.closest(ANY_LIST_SELECTOR) === list && isRenderedItem(item)
@@ -174,19 +180,23 @@ function inPageChrome(el: Element): boolean {
 
 /**
  * Whether `list` sits inside another list that is itself big enough to be
- * primary content (`PRIMARY_LIST_MIN_ITEMS` items). A tag list in a result card
- * is part of the results; a list in a two-item `ul.sections`, or in a bare
- * `ul > li` wrapper, is not part of anything that could be the answer.
+ * primary content (`PRIMARY_LIST_MIN_ITEMS` items), at any distance outward
+ * through lists that are not. A tag list in a result card is part of the
+ * results; a list in a two-item `ul.sections`, or in a bare `ul > li` wrapper,
+ * is not part of anything that could be the answer.
  */
 function enclosingListCounts(list: Element, memo: Map<Element, number>): boolean {
-  const outer = list.parentElement?.closest(LIST_SELECTOR);
-  if (!outer) return false;
-  let n = memo.get(outer);
-  if (n === undefined) {
-    n = listItemCount(outer);
-    memo.set(outer, n);
+  // Walk outward past enclosing lists too small to count (a 2-item facet list
+  // between a tag list and the results) to the first one that does.
+  for (let outer = list.parentElement?.closest(LIST_SELECTOR); outer; outer = outer.parentElement?.closest(LIST_SELECTOR)) {
+    let n = memo.get(outer);
+    if (n === undefined) {
+      n = listItemCount(outer);
+      memo.set(outer, n);
+    }
+    if (n >= PRIMARY_LIST_MIN_ITEMS) return true;
   }
-  return n >= PRIMARY_LIST_MIN_ITEMS;
+  return false;
 }
 
 function labelOf(el: Element): string | undefined {

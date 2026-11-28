@@ -31,8 +31,8 @@
  * (`ai/design-structure.ts`), so copy pushed past that window is UNKNOWN to
  * category 1 — neither charged nor clean — and on a live page category 1 is
  * NOT position-monotone for it (the unmeasured list says so, as
- * `textBeyondCollectorWindow`, present only when the collector reported that it
- * cut blocks).
+ * `textBeyondCollectorWindow`, present unless the collector explicitly reported
+ * that it cut nothing).
  *
  * The score is the weighted mean of the components that were measured
  * (`INFORMATION_DENSITY_WEIGHTS`, renormalised over them), and `null` when none
@@ -126,11 +126,14 @@ export const informationDensity: MetricFunction = (elements, viewport, page) => 
       input: 'unregisteredTextBlocks',
       reason: 'page text blocks were not collected',
     });
-  else if (page?.textBlocksTruncated)
+  else if (page.textBlocksTruncated !== false)
+    // Only an explicit `false` says the collector cut nothing; absent is UNKNOWN too.
     unmeasured.push({
       input: 'textBeyondCollectorWindow',
       reason:
-        'the collector cut unregistered text blocks (past its TEXT_BLOCK_SCREENS viewport heights or its TEXT_BLOCK_CAP): copy beyond that window is UNKNOWN to redundantText (neither redundant nor clean), so on a live page that category is not position-monotone for it',
+        page.textBlocksTruncated === true
+          ? 'the collector cut unregistered text blocks (past its TEXT_BLOCK_SCREENS viewport heights or its TEXT_BLOCK_CAP): copy beyond that window is UNKNOWN to redundantText (neither redundant nor clean), so on a live page that category is not position-monotone for it'
+          : 'whether the collector cut unregistered text blocks (past its TEXT_BLOCK_SCREENS viewport heights or its TEXT_BLOCK_CAP) was not reported: copy beyond that window is UNKNOWN to redundantText (neither redundant nor clean), so on a live page that category is not position-monotone for it',
     });
 
   const score = combineComponents({

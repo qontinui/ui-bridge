@@ -8,7 +8,7 @@ import { informationDensity } from '../../quality-metrics';
 import { DESKTOP, category, el, orderListPage } from './fixtures';
 import { shiftAll } from './table-shift';
 import { REDUNDANCY_MIN_SHARED, REDUNDANCY_PAIR_MIN, redundantPairs } from '../../quality/redundant-text';
-import { sharedStems } from '../../quality/text-terms';
+import { candidatePartners, sharedStems, termStems } from '../../quality/text-terms';
 
 const redundant = (elements: Parameters<typeof informationDensity>[0], page?: Parameters<typeof informationDensity>[2]) =>
   category(informationDensity(elements, DESKTOP, page).rawData, 'redundantText');
@@ -155,18 +155,19 @@ describe('informationDensity: redundant text', () => {
     const raw = (p: ReturnType<typeof unit>[]) =>
       category(informationDensity(p, DESKTOP).rawData, 'redundantText') as unknown as Raw;
 
-    it('compares all 3000 units, and a restating pair of the SHORTEST units among them is still charged', () => {
+    it('compares all 3000 units, the index tests far fewer than n^2/2 pairs, and a restating pair of the SHORTEST units is still charged', () => {
       const restating = [
         el('r1', 'paragraph', { x: 0, y: 0, width: 800, height: 24 }, { tagName: 'p', text: 'Lager Summen Freigabe' }),
         el('r2', 'paragraph', { x: 0, y: 30, width: 800, height: 24 }, { tagName: 'p', text: 'Lager Summen Freigabe' }),
       ];
       const page = [...restating, ...Array.from({ length: 3000 }, (_, i) => unit(i, 100 + i * 30, ' x'.repeat(i % 5)))];
-      const started = performance.now();
       const c = raw(page);
-      const elapsed = performance.now() - started;
       expect(c.unitsCompared).toBe(3002);
       expect(c.hits.map((h) => h.elementIds)).toEqual([['r1', 'r2']]);
-      expect(elapsed).toBeLessThan(1000);
+      // Cost, counted rather than timed: the pairs the index hands to the exact check.
+      const lists = page.map((e) => termStems(e.structure!.text!));
+      const candidates = candidatePartners(lists, REDUNDANCY_MIN_SHARED).reduce((n, p) => n + p.length, 0);
+      expect(candidates).toBeLessThan((lists.length * lists.length) / 2 / 1000);
     });
 
     it('finds exactly the pairs the all-pairs loop finds, on random stems with shared prefixes, suffixes and compounds', () => {
