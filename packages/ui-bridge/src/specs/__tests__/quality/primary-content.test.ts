@@ -160,6 +160,33 @@ describe('primary content: reach and what stands above it', () => {
     expect(r.above.regionIds).toEqual(['dom:div.intro#1']);
   });
 
+  it('text and links inside a registered header are chrome, not prose or other', () => {
+    const elements = [
+      el('shell.header', 'generic', { x: 0, y: 0, width: 360, height: 80 }, { tagName: 'header', role: 'banner' }),
+      el('shell.title', 'generic', { x: 16, y: 10, width: 200, height: 30 }, { tagName: 'span', parentId: 'shell.header', text: 'Shop' }),
+      el('shell.home', 'link', { x: 16, y: 40, width: 120, height: 30 }, { tagName: 'a', role: 'link', parentId: 'shell.header', text: 'Start' }),
+      ...table(760),
+    ];
+    const a = reach(elements)!.above;
+    expect(a.chromePx).toBe(60);
+    expect(a.prosePx).toBe(0);
+    expect(a.otherPx).toBe(0);
+    expect(a.elementIds).toEqual(['shell.title', 'shell.home']);
+  });
+
+  it('a region that wraps the table is not listed as standing above it; a region above it is', () => {
+    const page: Group = { key: 'view.region', kind: 'region', rect: { x: 0, y: 0, width: 360, height: 1550 } };
+    const intro: Group = { key: 'intro', kind: 'region', rect: { x: 0, y: 80, width: 360, height: 180 } };
+    const elements = [
+      el('view.heading', 'heading', { x: 16, y: 20, width: 328, height: 40 }, { tagName: 'h1', group: page, text: 'Projekte' }),
+      el('view.intro', 'paragraph', { x: 16, y: 80, width: 328, height: 180 }, { tagName: 'p', group: intro, text: 'Einleitung' }),
+      ...table(760),
+    ];
+    const a = reach(elements)!.above;
+    expect(a.regionIds).toEqual(['intro']);
+    expect(a.prosePx).toBe(220);
+  });
+
   it('is null without a table', () => {
     expect(reach(page(760).filter((e) => e.structure?.group?.kind !== 'table'))).toBeNull();
   });

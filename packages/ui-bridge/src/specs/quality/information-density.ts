@@ -10,8 +10,11 @@
  *  2. `disproportionateSpace` — first-screen space spent out of proportion:
  *     a control group too large for its fields, or the primary content (the
  *     largest table) pushed off the first screen by what stands above it,
- *     with a penalty that grows with distance so pushing content further down
- *     never pays (`disproportionate-space.ts`, `primary-content.ts`);
+ *     with a penalty that grows with distance (`disproportionate-space.ts`,
+ *     `primary-content.ts`). This component never rises as the primary
+ *     content and the controls above it move further down; the combined
+ *     score inherits that only while the other two components hold
+ *     constant, since neither of them is position-monotone;
  *  3. `primaryActionBelowFold` — a primary function entirely below the first
  *     screen while other groups sit on it (`primary-action.ts`).
  *

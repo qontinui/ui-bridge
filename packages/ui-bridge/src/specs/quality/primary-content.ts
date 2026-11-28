@@ -16,11 +16,16 @@
  *
  *  - controls — in a `search`, `form` or `toolbar` group;
  *  - prose — text-bearing (`structure.text`, or tag `p`/`h1`-`h6`/`label`/
- *    `figcaption`) and not itself a control or a link, outside navigation; or
- *    an unregistered text block;
- *  - chrome — in a `nav` group, tag `header`/`nav`, or role
+ *    `figcaption`), not itself a control or a link, and not chrome; or an
+ *    unregistered text block outside navigation;
+ *  - chrome — in a `nav` group, or the leaf or any ancestor (the `parentId`
+ *    chain through every evaluated element) is tag `header`/`nav` or role
  *    `banner`/`navigation`;
  *  - other — everything else.
+ *
+ * `elementIds` lists the leaves top to bottom; `regionIds` the group keys and
+ * text-block ids that are not already leaf ids, leaving out a `region` group
+ * whose rect contains the table's (a page-spanning wrapper is not "above" it).
  *
  * Each class reports the length of the union of its members' vertical
  * intervals clipped to `[0, top)`, minus the union of the higher-priority
@@ -33,9 +38,9 @@
  * Lists are not primary content: there is no `list` group kind at collection.
  */
 
-import type { ElementDesignData } from '../../core/types';
+import type { ElementDesignData, ElementStructure } from '../../core/types';
 import type { QualityTextBlock, ViewportDimensions } from '../quality-types';
-import { documentTop, firstScreenHeight, renderedLeaves } from './geometry';
+import { contains, documentTop, firstScreenHeight, renderedLeaves } from './geometry';
 import type { Rect } from './geometry';
 import type { FunctionalGroup } from './functional-groups';
 import { isButton, isField, isInteractive } from './functional-groups';
@@ -59,7 +64,7 @@ export interface AboveThePrimaryContent {
   blankPx: number;
   /** Registered element ids of what stands above, top to bottom (capped at 30). */
   elementIds: string[];
-  /** Group keys and text-block ids of what stands above (capped at 30). */
+  /** Group keys and text-block ids of what stands above, none repeating an `elementIds` entry (capped at 30). */
   regionIds: string[];
 }
 
@@ -104,13 +109,32 @@ function union(intervals: readonly Interval[]): Interval[] {
 
 const length = (intervals: readonly Interval[]) => intervals.reduce((sum, [s, e]) => sum + (e - s), 0);
 
-function classifyLeaf(el: ElementDesignData): Klass {
+/** A box that is page chrome by itself: in a nav group, tag header/nav, or role banner/navigation. */
+function isChromeBox(el: ElementDesignData): boolean {
+  const s = el.structure;
+  const tag = s?.tagName ?? '';
+  const role = s?.role ?? '';
+  return s?.group?.kind === 'nav' || tag === 'header' || tag === 'nav' || role === 'banner' || role === 'navigation';
+}
+
+/** The leaf or any ancestor on its `parentId` chain (through every element) is chrome. */
+function inChrome(el: ElementDesignData, byId: ReadonlyMap<string, ElementDesignData>): boolean {
+  const seen = new Set<string>();
+  let node: ElementDesignData | undefined = el;
+  while (node && !seen.has(node.elementId)) {
+    if (isChromeBox(node)) return true;
+    seen.add(node.elementId);
+    const parentId: string | undefined = node.structure?.parentId;
+    node = parentId ? byId.get(parentId) : undefined;
+  }
+  return false;
+}
+
+function classifyLeaf(el: ElementDesignData, chrome: boolean): Klass {
   const s = el.structure;
   const groupKind = s?.group?.kind;
   if (groupKind && CONTROL_GROUPS.has(groupKind)) return 'controls';
   const tag = s?.tagName ?? '';
-  const role = s?.role ?? '';
-  const chrome = groupKind === 'nav' || tag === 'header' || tag === 'nav' || role === 'banner' || role === 'navigation';
   const control = isInteractive(el) || isField(el) || isButton(el) || tag === 'a';
   if (!chrome && !control && (s?.text !== undefined || PROSE_TAGS.has(tag))) return 'prose';
   if (chrome) return 'chrome';
@@ -151,11 +175,20 @@ export function primaryContentReach(
     if (t >= end || t + rect.height <= 0) return null;
     return [Math.max(0, t), Math.min(end, t + rect.height)];
   };
+  const byId = new Map(elements.map((e) => [e.elementId, e]));
+  /** A group's key, unless it is a region wrapping the table (not "above" it). */
+  const listedGroup = (g: ElementStructure['group']) =>
+    g &&!(g.kind === 'region' && contains(g.rect, primary.rect)) ? g.key : undefined;
   for (const leaf of renderedLeaves(elements)) {
     if (members.has(leaf.elementId) || leaf.structure?.group?.key === primary.key) continue;
     const interval = inside(leaf.rect);
     if (!interval) continue;
-    items.push({ klass: classifyLeaf(leaf), interval, elementId: leaf.elementId, regionId: leaf.structure?.group?.key });
+    items.push({
+      klass: classifyLeaf(leaf, inChrome(leaf, byId)),
+      interval,
+      elementId: leaf.elementId,
+      regionId: listedGroup(leaf.structure?.group),
+    });
   }
   for (const block of textBlocks ?? []) {
     if (block.group?.key === primary.key) continue;
@@ -182,7 +215,11 @@ export function primaryContentReach(
   const regionIds: string[] = [];
   for (const item of items) {
     if (item.elementId && !elementIds.includes(item.elementId)) elementIds.push(item.elementId);
-    if (item.regionId && !regionIds.includes(item.regionId)) regionIds.push(item.regionId);
+  }
+  // A group key that is also a leaf's registered id is named once, as the leaf.
+  for (const item of items) {
+    if (item.regionId && !regionIds.includes(item.regionId) && !elementIds.includes(item.regionId))
+      regionIds.push(item.regionId);
   }
 
   return {

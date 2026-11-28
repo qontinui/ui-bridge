@@ -9,6 +9,7 @@ import { informationDensity } from '../../quality-metrics';
 import type { ElementDesignData } from '../../../core/types';
 import type { ViewportDimensions } from '../../quality-types';
 import { DESKTOP, category, el, orderListPage, type Group } from './fixtures';
+import { shiftTable } from './table-shift';
 
 const space = (elements: ElementDesignData[], viewport: ViewportDimensions = DESKTOP) =>
   category(informationDensity(elements, viewport).rawData, 'disproportionateSpace');
@@ -23,18 +24,24 @@ type PrimaryHit = ReturnType<typeof space>['hits'][number] & {
   above: { chromePx: number; controlsPx: number; prosePx: number; otherPx: number; blankPx: number };
 };
 
-/** Move every member of the `list.table` group down so the group starts at `top`. */
-function shiftTable(page: ElementDesignData[], top: number): ElementDesignData[] {
-  return page.map((e) => {
-    const g = e.structure?.group;
-    if (!e.structure || g?.key !== 'list.table') return e;
-    const dy = top - g.rect.y;
-    return {
-      ...e,
-      rect: { ...e.rect, y: e.rect.y + dy },
-      structure: { ...e.structure, group: { ...g, rect: { ...g.rect, y: top } } },
-    };
-  });
+/**
+ * At 1280x800: a form (x 0-640) and a search (x 640-1280) side by side at
+ * y 100-700, each 37.5% of the first screen and each its own cluster, and a
+ * full-width table at `tableTop`. While the table reaches, both clusters are
+ * out of proportion to it.
+ */
+function twoCrowdingClusters(tableTop: number): ElementDesignData[] {
+  const form: Group = { key: 'filters', kind: 'form', rect: { x: 0, y: 100, width: 640, height: 600 } };
+  const search: Group = { key: 'search#1', kind: 'search', rect: { x: 640, y: 100, width: 640, height: 600 } };
+  const table: Group = { key: 'table#1', kind: 'table', rect: { x: 0, y: tableTop, width: 1280, height: 400 } };
+  return [
+    el('f.a', 'input', { x: 0, y: 120, width: 640, height: 44 }, { tagName: 'input', controlType: 'text', group: form }),
+    el('f.b', 'input', { x: 0, y: 400, width: 640, height: 44 }, { tagName: 'input', controlType: 'text', group: form }),
+    el('s.q', 'input', { x: 640, y: 120, width: 640, height: 44 }, { tagName: 'input', controlType: 'search', group: search }),
+    el('s.go', 'button', { x: 640, y: 400, width: 640, height: 44 }, { tagName: 'button', controlType: 'submit', group: search }),
+    el('t', 'generic', table.rect, { tagName: 'table', group: table }),
+    el('t.row', 'generic', { x: 0, y: tableTop, width: 1280, height: 40 }, { tagName: 'tr', group: table }),
+  ];
 }
 
 /** A table group `table#1` (not a registered id) at `top`, 400 px tall. */
@@ -232,6 +239,46 @@ describe('informationDensity: disproportionate space on the first screen', () =>
     // At shift 480 every control is below the fold and the cluster is still
     // judged: 100 - 20 - (35 + round(30 * 0.43)).
     expect(scores[scores.length - 1]).toBe(32);
+  });
+
+  it('crossing the reach boundary never lowers the charge when two clusters crowd the table', () => {
+    const scores: number[] = [];
+    for (let top = 720; top <= 860; top += 5) scores.push(space(twoCrowdingClusters(top)).score!);
+    for (let i = 1; i < scores.length; i++) {
+      expect(scores[i], `disproportionateSpace with the table at ${720 + i * 5}`).toBeLessThanOrEqual(scores[i - 1]);
+    }
+    // Reached (760: 40 px on screen): one out-of-proportion charge for the page, naming both clusters.
+    const reached = space(twoCrowdingClusters(760));
+    expect(reached.hits.map((h) => h.kind)).toEqual(['out-of-proportion']);
+    expect(reached.hits[0].regionIds).toEqual(['filters', 'search#1']);
+    expect(reached.score).toBe(65);
+    // Unreached (770): primary-below-fold at the base penalty, no out-of-proportion.
+    const unreached = space(twoCrowdingClusters(770));
+    expect(unreached.hits.map((h) => h.kind)).toEqual(['primary-below-fold']);
+    expect(unreached.score).toBe(65);
+  });
+
+  it('a table just past the fold is described by its px offset, not "0 screens"', () => {
+    const hit = space(twoCrowdingClusters(805)).hits.find((h) => h.kind === 'primary-below-fold') as PrimaryHit;
+    expect(hit.screensBelow).toBe(0.01);
+    const atFold = space(twoCrowdingClusters(802)).hits.find((h) => h.kind === 'primary-below-fold') as PrimaryHit;
+    expect(atFold.screensBelow).toBe(0);
+    expect(atFold.reason).toContain('starts at 802px, 2px below the end of the 800px first screen');
+    expect(atFold.reason).not.toMatch(/\b0(\.0+)? screens/);
+  });
+
+  it('names each id once, and at most 30 ids in all', () => {
+    // A registered nav that is its own group: its id is both a leaf id and a group key.
+    const nav: Group = { key: 'shell.nav', kind: 'nav', rect: { x: 0, y: 0, width: 1280, height: 60 } };
+    const prose = Array.from({ length: 40 }, (_, i) =>
+      el(`p-${i}`, 'paragraph', { x: 40, y: 80 + i * 20, width: 600, height: 18 }, { tagName: 'p', text: `Absatz ${i}` })
+    );
+    const page = [el('shell.nav', 'generic', nav.rect, { tagName: 'nav', group: nav }), ...prose, ...twoCrowdingClusters(1000).slice(4)];
+    const hit = space(page).hits.find((h) => h.kind === 'primary-below-fold')!;
+    const ids = [...hit.elementIds, ...hit.regionIds];
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.length).toBe(30);
+    expect(hit.elementIds).toContain('shell.nav');
   });
 
   it('does not judge a control group whose controls are all below the first screen', () => {

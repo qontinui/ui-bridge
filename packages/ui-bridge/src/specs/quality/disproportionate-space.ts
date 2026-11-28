@@ -17,29 +17,36 @@
  *    side by side in one row of the cluster's width (the general form of "the
  *    search and the status filter could share a row");
  *  - `out-of-proportion` — the primary content reaches the first screen (or
- *    there is none), and the cluster covers at least `CONTROL_SHARE_MAX` of
- *    the first screen and `CONTROL_TO_PRIMARY_RATIO` times the primary
- *    content's share (any share, when there is no table);
+ *    there is none), and a cluster covers at least `CONTROL_SHARE_MAX` of the
+ *    first screen and `CONTROL_TO_PRIMARY_RATIO` times the primary content's
+ *    share (any share, when there is no table). ONE hit per page, naming
+ *    every such cluster: "controls crowd out the primary content" is one
+ *    fact, charged once however many clusters do the crowding;
  *  - `primary-below-fold` — the primary content does not reach the first
  *    screen. One hit per page, with what stands above it by class (chrome,
  *    controls, prose, other, blank). It replaces `out-of-proportion` there,
- *    so one fact is charged once. Its penalty is `PRIMARY_BELOW_FOLD_BASE`
- *    plus `PRIMARY_BELOW_FOLD_PER_SCREEN` per screen the table starts below
- *    the fold.
+ *    so the same fact is still charged once. Its penalty is
+ *    `PRIMARY_BELOW_FOLD_BASE` (equal to the one `out-of-proportion` charge
+ *    it replaces) plus `PRIMARY_BELOW_FOLD_PER_SCREEN` per screen the table
+ *    starts below the fold.
  *
- * Why the last two rules: a share clipped to the first screen falls as a
- * cluster moves below the fold, and a cluster entirely below it was skipped,
- * so pushing content down used to raise the score. With them, moving the
- * primary content and the clusters above it further down can only add or grow
- * penalties. A data-entry form below the table is a separate subject
- * (`primaryActionBelowFold`), so both may fire.
+ * What is guaranteed, and why these rules: a share clipped to the first
+ * screen falls as a cluster moves below the fold, and a cluster entirely
+ * below it was skipped, so pushing content down used to raise the score. Now,
+ * moving the primary content and the clusters that start above it further
+ * down never raises THIS category's score: crossing the reach boundary swaps
+ * at most one 35-point `out-of-proportion` for a `primary-below-fold` of at
+ * least 35, the clusters above unreached content stay judged, and the
+ * penalty grows with distance. Clusters that start below the table's top are
+ * outside that guarantee. A data-entry form below the table is a separate
+ * subject (`primaryActionBelowFold`), so both may fire.
  *
  * The score is `max(0, 100 - Σ hit.penalty)`.
  */
 
 import type { ElementDesignData } from '../../core/types';
 import type { QualityTextBlock, ViewportDimensions } from '../quality-types';
-import { clip, documentTop, viewportRect } from './geometry';
+import { clip, documentTop, unionArea, viewportRect } from './geometry';
 import type { Rect } from './geometry';
 import type { FunctionalGroup } from './functional-groups';
 import { bandRows, describeGroup, unionRect } from './functional-groups';
@@ -109,6 +116,8 @@ function horizontalOverlap(a: Rect, b: Rect): number {
 }
 
 const round3 = (n: number) => Number(n.toFixed(3));
+/** The most ids a `primary-below-fold` hit names, as `primary-action.ts`. */
+const ID_CAP = 30;
 
 /** "96px chrome, 140px prose, 346px controls, 120px blank" (non-zero classes only). */
 function describeAbove(above: AboveThePrimaryContent): string {
@@ -182,6 +191,7 @@ export function disproportionateSpace(
   }
 
   const hits: DisproportionHit[] = [];
+  const crowding: Array<{ groupKeys: string[]; elementIds: string[]; names: string; rect: Rect; fields: number }> = [];
   for (const cluster of clusters) {
     const rect = cluster.map((g) => g.rect).reduce(unionRect);
     const share = firstScreenShare(rect, viewport);
@@ -241,28 +251,45 @@ export function disproportionateSpace(
       share >= CONTROL_SHARE_MAX &&
       (!primary || share >= CONTROL_TO_PRIMARY_RATIO * primaryShare)
     ) {
-      const versus = primary
-        ? `the ${describeGroup(primary)} gets ${(primaryShare * 100).toFixed(0)}%`
-        : 'there is no table';
-      hits.push({
-        ...base,
-        kind: 'out-of-proportion',
-        elementIds,
-        penalty: DISPROPORTION_PENALTIES['out-of-proportion'],
-        reason: `${names} covers ${(share * 100).toFixed(0)}% of the first screen for ${fields.length} field(s), while ${versus}.`,
-      });
+      crowding.push({ groupKeys, elementIds, names, rect, fields: fields.length });
     }
+  }
+
+  // One out-of-proportion charge per page, naming every crowding cluster.
+  if (crowding.length > 0) {
+    const vp = viewportRect(viewport);
+    const clipped = crowding
+      .map((c) => clip({ ...c.rect, y: documentTop(c.rect, viewport) }, vp))
+      .filter((r): r is Rect => r !== null);
+    const area = viewport.width * viewport.height;
+    const share = area > 0 ? unionArea(clipped) / area : 0;
+    const versus = primary
+      ? `the ${describeGroup(primary)} gets ${(primaryShare * 100).toFixed(0)}%`
+      : 'there is no table';
+    const fieldCount = crowding.reduce((s, c) => s + c.fields, 0);
+    hits.push({
+      kind: 'out-of-proportion',
+      groupKeys: crowding.flatMap((c) => c.groupKeys),
+      elementIds: crowding.flatMap((c) => c.elementIds),
+      firstScreenShare: round3(share),
+      rect: crowding.map((c) => c.rect).reduce(unionRect),
+      penalty: DISPROPORTION_PENALTIES['out-of-proportion'],
+      reason: `${crowding.map((c) => c.names).join(' and ')} ${crowding.length === 1 ? 'covers' : 'cover'} ${(share * 100).toFixed(0)}% of the first screen for ${fieldCount} field(s), while ${versus}.`,
+    });
   }
 
   if (reach && !reach.reaches) {
     const where =
-      reach.topPx >= H
-        ? `${reach.screensBelow} screens below the ${H}px first screen`
-        : `with only ${reach.firstScreenPx}px of it on the ${H}px first screen`;
+      reach.topPx < H
+        ? `with only ${reach.firstScreenPx}px of it on the ${H}px first screen`
+        : reach.screensBelow > 0
+          ? `${reach.screensBelow} screens below the ${H}px first screen`
+          : `${reach.topPx - H}px below the end of the ${H}px first screen`;
+    const ids = Array.from(new Set([reach.primary.key, ...reach.above.regionIds, ...reach.above.elementIds]));
     hits.push({
       kind: 'primary-below-fold',
       groupKeys: [reach.primary.key],
-      elementIds: [reach.primary.key, ...reach.above.regionIds, ...reach.above.elementIds],
+      elementIds: ids.slice(0, ID_CAP),
       firstScreenShare: round3(primaryShare),
       rect: reach.primary.rect,
       penalty: primaryBelowFoldPenalty(reach.screensBelow),

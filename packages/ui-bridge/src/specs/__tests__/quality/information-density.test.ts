@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { informationDensity } from '../../quality-metrics';
 import { combineComponents } from '../../quality/information-density';
 import { DESKTOP, category, el, orderListPage } from './fixtures';
+import { shiftTable } from './table-shift';
 
 describe('informationDensity: the combined score', () => {
   it('is 100 when every component is clean', () => {
@@ -42,15 +43,7 @@ describe('informationDensity: the combined score', () => {
 
   it('reports primary content below the fold as a finding with the same ids as its rawData hit', () => {
     // The order list with its table moved to 980 on the 800 px first screen.
-    const page = orderListPage().map((e) => {
-      const g = e.structure?.group;
-      if (!e.structure || g?.key !== 'list.table') return e;
-      return {
-        ...e,
-        rect: { ...e.rect, y: e.rect.y + 400 },
-        structure: { ...e.structure, group: { ...g, rect: { ...g.rect, y: 980 } } },
-      };
-    });
+    const page = shiftTable(orderListPage(), 980);
     const result = informationDensity(page, DESKTOP);
     const hits = category(result.rawData, 'disproportionateSpace').hits as Array<
       ReturnType<typeof category>['hits'][number] & { topPx?: number; above?: { blankPx: number } }
