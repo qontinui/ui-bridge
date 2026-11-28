@@ -195,7 +195,8 @@ function cssLayers(value: string): string[] {
  * shadow-none layers). A layer whose colour token the parser cannot read
  * (`color-mix()`, a `var()` fallback) is never drawn in the text colour: it
  * makes no surface, and when no other layer paints the shadow is `unreadable`
- * (counted, like an unreadable border).
+ * (counted, like an unreadable border) — unless every length of that layer is
+ * 0, when it paints nothing either way.
  */
 function readShadow(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
   const shadow: unknown = el.styles.boxShadow;
@@ -213,11 +214,13 @@ function readShadow(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
       } else if (parseColor(token) !== null) colour = token;
       else unknown = true;
     }
+    // A layer with every length 0 paints nothing, readable colour or not.
+    if (!paints) continue;
     if (unknown) {
       unreadable = true;
       continue;
     }
-    if (paints && isVisibleColor(parseColor(colour ?? el.styles.color))) return 'visible';
+    if (isVisibleColor(parseColor(colour ?? el.styles.color))) return 'visible';
   }
   return unreadable ? 'unreadable' : 'none';
 }

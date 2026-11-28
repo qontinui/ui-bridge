@@ -1887,3 +1887,14 @@ describe('inputConsistency reads rendered, reachable inputs', () => {
     expect(result.rawData?.excluded).toEqual([{ elementId: 'ghost', reason: 'hidden' }]);
   });
 });
+
+describe('an all-zero shadow layer paints nothing, whatever its colour token', () => {
+  it('a zero-length layer with an unparseable colour does not raise shadowUnreadable', () => {
+    const cards = [0, 1].map((i) =>
+      box(`card${i}`, 16, 16 + i * 220, { boxShadow: 'var(--tw-ring-color) 0px 0px 0px 0px' })
+    );
+    const result = cardConsistency(cards, DESKTOP);
+    expect(result.rawData?.cardCount).toBe(0);
+    expect(result.rawData?.shadowUnreadable).toBe(0);
+  });
+});
