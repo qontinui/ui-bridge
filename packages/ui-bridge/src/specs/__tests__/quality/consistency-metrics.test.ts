@@ -868,10 +868,23 @@ describe('surfaces: a background, a border or a shadow', () => {
       box('named', 16, 16, { border: '1px solid red' }),
       box('clear', 16, 240, { border: '1px solid transparent' }),
       box('alpha', 16, 464, { border: '1px solid #0000001a' }),
-      box('current', 16, 688, { border: '1px solid currentcolor' }),
+      box('current', 16, 688, { border: '1px solid currentColor' }),
     ];
     const result = cardConsistency(cards, DESKTOP);
     expect(result.rawData?.borderUnreadable).toBe(0);
+    // named, alpha and currentColor (drawn in the fixture's #111111 text colour)
+    // are borders; transparent is no border.
+    expect(result.rawData?.cardCount).toBe(3);
+  });
+
+  it('a currentColor box-shadow is drawn in the text colour, not counted unreadable', () => {
+    const cards = [
+      box('s1', 16, 16, { boxShadow: '0px 1px 3px currentColor' }),
+      box('s2', 16, 240, { boxShadow: '0px 1px 3px currentColor' }),
+    ];
+    const result = cardConsistency(cards, DESKTOP);
+    expect(result.rawData?.shadowUnreadable).toBe(0);
+    expect(result.rawData?.cardCount).toBe(2);
   });
 
   it('a hidden bordered box is not a card', () => {
