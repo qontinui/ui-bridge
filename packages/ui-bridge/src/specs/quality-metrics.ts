@@ -1820,12 +1820,17 @@ function contentLines(el: ElementDesignData): { lines: number; fallback: boolean
   return null;
 }
 
+/** Composite rule (b): content of this many line heights is more than two lines. */
+const COMPOSITE_MIN_LINES = 2.5;
+
 /**
  * The styling consistency of the page's buttons. Reads rendered, reachable
  * buttons only (`targetPopulation`), and leaves out a composite — a button
  * that holds a rendered registered element (rule a; a registered icon or
- * label span inside a button counts too), or more than 1.5 lines of content
- * (rule b) — which is a card or disclosure styled as a button, not a member
+ * label span inside a button counts too), or, for a button with text of its
+ * own, content of at least 2.5 line heights (rule b: clearly more than two
+ * lines, since a fixed height such as Tailwind's h-11 can hold one line in
+ * 2.2) — which is a card or disclosure styled as a button, not a member
  * of the button family. Height is the rendered `rect.height`: a computed
  * `height` is often `auto`.
  */
@@ -1838,9 +1843,14 @@ export const buttonConsistency: MetricFunction = (elements) => {
   const parents = idsWithRenderedDescendant(elements);
   let lineHeightFallback = 0;
   const buttons = included.filter((el) => {
-    const lines = contentLines(el);
+    // Rule (b) reads only a button with text of its own: a text-less (icon)
+    // button's height says nothing about lines, and without structure there
+    // is no text to read.
+    const texted = (el.structure?.text ?? '').trim() !== '';
+    const lines = texted ? contentLines(el) : null;
     if (lines?.fallback) lineHeightFallback++;
-    const composite = parents.has(el.elementId) || (lines !== null && lines.lines > 1.5);
+    const composite =
+      parents.has(el.elementId) || (lines !== null && lines.lines >= COMPOSITE_MIN_LINES);
     if (composite) excluded.push({ elementId: el.elementId, reason: 'composite' });
     return !composite;
   });
