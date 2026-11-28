@@ -1444,8 +1444,8 @@ describe('review round 3: spacingConsistency evidence', () => {
   });
 });
 
-describe('review round 3: a shadow is a surface only when a layer is visible', () => {
-  it('A6: an all-transparent shadow (Tailwind shadow-none / ring-0) is not a surface', () => {
+describe('a box shadow is a surface only when a layer paints', () => {
+  it('an all-transparent shadow is not a surface', () => {
     const cards = [0, 1].map((i) =>
       box(`card${i}`, 16, 16 + i * 220, {
         boxShadow: 'rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px',
@@ -1454,7 +1454,24 @@ describe('review round 3: a shadow is a surface only when a layer is visible', (
     expect(cardConsistency(cards, DESKTOP).rawData?.cardCount).toBe(0);
   });
 
-  it('A6: a shadow with one visible layer is a surface', () => {
+  it('a zero-length coloured shadow (Tailwind ring-0, v4 and v3 forms) is not a surface', () => {
+    for (const boxShadow of [
+      'rgb(17, 24, 39) 0px 0px 0px 0px',
+      'rgb(255, 255, 255) 0px 0px 0px 0px, rgb(59, 130, 246) 0px 0px 0px 0px',
+    ]) {
+      const cards = [0, 1].map((i) => box(`card${i}`, 16, 16 + i * 220, { boxShadow }));
+      expect(cardConsistency(cards, DESKTOP).rawData?.cardCount).toBe(0);
+    }
+  });
+
+  it('an inset shadow with a spread paints', () => {
+    const cards = [0, 1].map((i) =>
+      box(`card${i}`, 16, 16 + i * 220, { boxShadow: 'rgb(229, 231, 235) 0px 0px 0px 1px inset' })
+    );
+    expect(cardConsistency(cards, DESKTOP).rawData?.cardCount).toBe(2);
+  });
+
+  it('a shadow with one visible layer is a surface', () => {
     const cards = [0, 1].map((i) =>
       box(`card${i}`, 16, 16 + i * 220, {
         boxShadow: 'rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0.1) 0px 1px 3px 0px',

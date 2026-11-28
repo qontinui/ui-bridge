@@ -175,16 +175,22 @@ function cssLayers(value: string): string[] {
 
 /**
  * Whether a `box-shadow` paints anything: at least one layer with a visible
- * colour (a layer with no colour token is drawn in the text colour). An
- * all-transparent shadow — Tailwind's `shadow-none` / `ring-0` compute to
- * `rgba(0, 0, 0, 0) 0px 0px 0px 0px` layers — is no shadow.
+ * colour (a layer with no colour token is drawn in the text colour) AND a
+ * non-zero length — x or y offset, blur or spread (`inset` still counts). A
+ * zero-length layer paints nothing whatever its colour: Tailwind's `ring-0`
+ * computes to `<text colour> 0px 0px 0px 0px` (v3 adds a white `0 0 0 0`
+ * offset layer), and `shadow-none` to transparent layers.
  */
 function hasVisibleShadow(el: ElementDesignData): boolean {
   const shadow: unknown = el.styles.boxShadow;
   if (typeof shadow !== 'string' || shadow.trim().toLowerCase() === 'none') return false;
   return cssLayers(shadow).some((layer) => {
-    const colour = cssTokens(layer).find((token) => parseColor(token) !== null);
-    return isVisibleColor(parseColor(colour ?? el.styles.color));
+    const tokens = cssTokens(layer);
+    const colour = tokens.find((token) => parseColor(token) !== null);
+    if (!isVisibleColor(parseColor(colour ?? el.styles.color))) return false;
+    return tokens.some(
+      (token) => token !== colour && parseFloat(token) !== 0 && !isNaN(parseFloat(token))
+    );
   });
 }
 
