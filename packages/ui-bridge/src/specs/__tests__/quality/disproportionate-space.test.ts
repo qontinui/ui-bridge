@@ -10,25 +10,26 @@ import type { ElementDesignData } from '../../../core/types';
 import type { ViewportDimensions } from '../../quality-types';
 import { DESKTOP, category, el, orderListPage, type Group } from './fixtures';
 import { shiftTable } from './table-shift';
+import { DISPROPORTION_PENALTIES } from '../../quality/disproportionate-space';
+import type { DisproportionHit } from '../../quality/disproportionate-space';
+import { PRIMARY_BELOW_FOLD_BASE } from '../../quality/primary-content';
 
+/** A hit as `informationDensity` reports it (ids split into elementIds and regionIds). */
+type ReportedHit = DisproportionHit & { regionIds: string[] };
+type PrimaryHit = Extract<ReportedHit, { kind: 'primary-below-fold' }>;
+
+/** The category from a result's rawData; rawData is untyped, so the one cast is here. */
+const spaceOf = (rawData: Record<string, unknown> | undefined) => {
+  const c = category(rawData, 'disproportionateSpace');
+  return { score: c.score, hits: c.hits as unknown as ReportedHit[] };
+};
 const space = (elements: ElementDesignData[], viewport: ViewportDimensions = DESKTOP) =>
-  category(informationDensity(elements, viewport).rawData, 'disproportionateSpace');
+  spaceOf(informationDensity(elements, viewport).rawData);
+const primaryHit = (hits: ReportedHit[]) =>
+  hits.find((h): h is PrimaryHit => h.kind === 'primary-below-fold');
 
 const PHONE_360: ViewportDimensions = { width: 360, height: 740 };
 const PHONE_320: ViewportDimensions = { width: 320, height: 568 };
-
-type PrimaryHit = ReturnType<typeof space>['hits'][number] & {
-  penalty: number;
-  topPx: number;
-  screensBelow: number;
-  above: {
-    chromePx: number;
-    controlsPx: number;
-    prosePx: number;
-    otherPx: number;
-    blankPx: number;
-  };
-};
 
 /**
  * At 1280x800: a form (x 0-640) and a search (x 640-1280) side by side at
@@ -448,7 +449,7 @@ describe('informationDensity: disproportionate space on the first screen', () =>
     const c = space(shiftTable(orderListPage(), 980));
     expect(c.hits.map((h) => h.kind)).toEqual(['stacked-singletons', 'primary-below-fold']);
     expect(c.hits.map((h) => h.kind)).not.toContain('out-of-proportion');
-    const hit = c.hits.find((h) => h.kind === 'primary-below-fold') as PrimaryHit;
+    const hit = primaryHit(c.hits)!;
     // The table's group key is a registered element id here, so the split puts it in elementIds.
     expect(hit.elementIds).toContain('list.table');
     expect(hit.regionIds).toContain('search#1');
@@ -465,7 +466,7 @@ describe('informationDensity: disproportionate space on the first screen', () =>
     // whole screen (640 x 1600 / 1280 x 800 = 1.0); clipped it is 640 x 700.
     const c = space(sidebarBlock(100));
     expect(c.hits.map((h) => h.kind)).toEqual(['out-of-proportion']);
-    const hit = c.hits[0] as PrimaryHit & { firstScreenShare: number };
+    const hit = c.hits[0];
     expect(hit.firstScreenShare).toBe(0.438);
     expect(hit.reason).toContain('covers 44% of the first screen');
     expect(c.score).toBe(65);
@@ -503,39 +504,60 @@ describe('informationDensity: disproportionate space on the first screen', () =>
     expect(reached.find((s) => s.top === 260)?.score).toBe(100);
   });
 
-  it('a cluster that starts above a still-reaching table is judged even when its controls are below the fold', () => {
-    // A form starting at 500 beside a table at 550 (250 px on screen); its three
-    // full-width fields sit at 820-1024, all below the 800 px fold.
-    const form: Group = {
-      key: 'side',
-      kind: 'form',
-      rect: { x: 0, y: 500, width: 640, height: 600 },
-    };
-    const table: Group = {
-      key: 'table#1',
-      kind: 'table',
-      rect: { x: 700, y: 550, width: 320, height: 400 },
-    };
-    const page = [
-      ...[0, 1, 2].map((i) =>
+  it('a cluster stands above the table by its earliest control, not by its group rect', () => {
+    /** A form group at `groupTop` (height `groupHeight`), three full-width fields from `fieldTop`, a table at `tableTop`. */
+    const shape = (groupTop: number, groupHeight: number, fieldTop: number, tableTop: number) => {
+      const form: Group = {
+        key: 'f',
+        kind: 'form',
+        rect: { x: 0, y: groupTop, width: 1280, height: groupHeight },
+      };
+      const table: Group = {
+        key: 'table#1',
+        kind: 'table',
+        rect: { x: 0, y: tableTop, width: 1280, height: 400 },
+      };
+      return [
+        ...[0, 1, 2].map((i) =>
+          el(
+            `f.${i}`,
+            'input',
+            { x: 0, y: fieldTop + i * 80, width: 1280, height: 44 },
+            { tagName: 'input', controlType: 'text', group: form }
+          )
+        ),
+        el('t', 'generic', table.rect, { tagName: 'table', group: table }),
         el(
-          `side.f${i}`,
-          'input',
-          { x: 0, y: 820 + i * 80, width: 640, height: 44 },
-          { tagName: 'input', controlType: 'text', group: form }
-        )
-      ),
-      el('t', 'generic', table.rect, { tagName: 'table', group: table }),
-      el(
-        't.row',
-        'generic',
-        { x: 700, y: 550, width: 320, height: 40 },
-        { tagName: 'tr', group: table }
-      ),
-    ];
-    const c = space(page);
-    expect(c.hits.map((h) => h.kind)).toEqual(['stacked-singletons']);
-    expect(c.score).toBe(75);
+          't.row',
+          'generic',
+          { x: 0, y: tableTop, width: 1280, height: 40 },
+          { tagName: 'tr', group: table }
+        ),
+      ];
+    };
+    // A form wrapping the page (0-2000) whose controls all sit below the
+    // reaching table (300) and the fold: not on the first screen, not above.
+    expect(space(shape(0, 2000, 1200, 300)).score).toBe(100);
+    // Controls below the fold but above an unreached table (1500) are judged:
+    // 100 - 25 (stacked) - (35 + round(30 * 0.88)).
+    const above = space(shape(500, 900, 900, 1500));
+    expect(above.hits.map((h) => h.kind)).toEqual(['stacked-singletons', 'primary-below-fold']);
+    expect(above.score).toBe(14);
+  });
+
+  it('the reason never overstates what is on screen, and branches on the unrounded top', () => {
+    const reason = (top: number) =>
+      space(twoCrowdingClusters(top)).hits.find((h) => h.kind === 'primary-below-fold')!.reason;
+    // 39.6 px on screen does not reach, and reads as 39, not 40.
+    expect(reason(760.4)).toContain('with only 39px of it on the 800px first screen');
+    // 799.6 rounds to 800, but the table is still (barely) on the first screen.
+    expect(reason(799.6)).toContain('with only 0px of it on the 800px first screen');
+  });
+
+  it('the base penalty of primary-below-fold is at least the out-of-proportion charge it replaces', () => {
+    expect(PRIMARY_BELOW_FOLD_BASE).toBeGreaterThanOrEqual(
+      DISPROPORTION_PENALTIES['out-of-proportion']
+    );
   });
 
   it('the same page narrowed so its controls fall below the fold scores no better', () => {
@@ -547,7 +569,7 @@ describe('informationDensity: disproportionate space on the first screen', () =>
     expect(narrow.hits.map((h) => h.kind)).toEqual(['mergeable-rows', 'primary-below-fold']);
     // 100 - 20 - (35 + round(30 * 0.48)).
     expect(narrow.score).toBe(31);
-    const hit = narrow.hits.find((h) => h.kind === 'primary-below-fold') as PrimaryHit;
+    const hit = primaryHit(narrow.hits)!;
     expect(hit.regionIds).toContain('table#1');
     expect(hit.screensBelow).toBe(0.48);
     expect(hit.above.controlsPx).toBeGreaterThan(0);
@@ -563,14 +585,14 @@ describe('informationDensity: disproportionate space on the first screen', () =>
     let firstUnreached: PrimaryHit | undefined;
     for (let shift = 0; shift <= 480; shift += 20) {
       const result = informationDensity(shiftedBlock(shift), PHONE_360);
-      const c = category(result.rawData, 'disproportionateSpace');
+      const c = spaceOf(result.rawData);
       scores.push(c.score!);
       totals.push(result.score!);
       steady.push([
         category(result.rawData, 'redundantText').score,
         category(result.rawData, 'primaryActionBelowFold').score,
       ]);
-      const hit = c.hits.find((h) => h.kind === 'primary-below-fold') as PrimaryHit | undefined;
+      const hit = primaryHit(c.hits);
       if (hit && !firstUnreached) firstUnreached = hit;
     }
     // Reaching at shift 0 (mergeable rows only); the table crosses H - 40 at shift 140.
@@ -610,13 +632,9 @@ describe('informationDensity: disproportionate space on the first screen', () =>
   });
 
   it('a table just past the fold is described by its px offset, not "0 screens"', () => {
-    const hit = space(twoCrowdingClusters(805)).hits.find(
-      (h) => h.kind === 'primary-below-fold'
-    ) as PrimaryHit;
+    const hit = primaryHit(space(twoCrowdingClusters(805)).hits)!;
     expect(hit.screensBelow).toBe(0.01);
-    const atFold = space(twoCrowdingClusters(802)).hits.find(
-      (h) => h.kind === 'primary-below-fold'
-    ) as PrimaryHit;
+    const atFold = primaryHit(space(twoCrowdingClusters(802)).hits)!;
     expect(atFold.screensBelow).toBe(0);
     expect(atFold.reason).toContain('starts at 802px, 2px below the end of the 800px first screen');
     expect(atFold.reason).not.toMatch(/\b0(\.0+)? screens/);

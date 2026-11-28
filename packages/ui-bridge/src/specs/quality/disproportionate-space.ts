@@ -6,9 +6,11 @@
  *
  * Adjacent control groups (a search above a filter form) are judged as one
  * CLUSTER. A cluster is judged when at least one of its controls is on the
- * first screen, or when it starts above the primary content's top (reached
- * or not): such a cluster stands between the reader and the answer, wherever
- * its controls sit. Four hit kinds, each naming
+ * first screen, or when its earliest control starts above the primary
+ * content's top (reached or not): such a cluster stands between the reader
+ * and the answer. Its controls decide that, not its group rect — a form that
+ * wraps the whole page with every control below the table is not above it.
+ * Four hit kinds, each naming
  * the groups and elements involved and carrying its own `penalty`:
  *
  *  - `stacked-singletons` — at least `STACK_MIN_CONTROLS` fields, each alone
@@ -63,6 +65,7 @@ import type { FunctionalGroup } from './functional-groups';
 import { bandRows, describeGroup, unionRect } from './functional-groups';
 import type { AboveThePrimaryContent } from './primary-content';
 import {
+  PRIMARY_CONTENT_ID_CAP,
   primaryBelowFoldPenalty,
   primaryContentReach,
   selectPrimaryContent,
@@ -92,8 +95,7 @@ export const DISPROPORTION_PENALTIES = {
 
 export type DisproportionKind = keyof typeof DISPROPORTION_PENALTIES | 'primary-below-fold';
 
-export interface DisproportionHit {
-  kind: DisproportionKind;
+interface DisproportionHitBase {
   groupKeys: string[];
   elementIds: string[];
   firstScreenShare: number;
@@ -101,13 +103,25 @@ export interface DisproportionHit {
   /** The points this hit costs. */
   penalty: number;
   reason: string;
-  /** `primary-below-fold` only: the primary content's document top, rounded. */
-  topPx?: number;
-  /** `primary-below-fold` only: screens the primary content starts below the fold. */
-  screensBelow?: number;
-  /** `primary-below-fold` only: what stands above the primary content, by class. */
-  above?: AboveThePrimaryContent;
 }
+
+/** A hit of one of the fixed-penalty kinds. */
+export interface ControlDisproportionHit extends DisproportionHitBase {
+  kind: keyof typeof DISPROPORTION_PENALTIES;
+}
+
+/** The primary content does not reach the first screen. */
+export interface PrimaryBelowFoldHit extends DisproportionHitBase {
+  kind: 'primary-below-fold';
+  /** The primary content's document top, rounded. */
+  topPx: number;
+  /** Screens the primary content starts below the fold. */
+  screensBelow: number;
+  /** What stands above the primary content, by class. */
+  above: AboveThePrimaryContent;
+}
+
+export type DisproportionHit = ControlDisproportionHit | PrimaryBelowFoldHit;
 
 export interface DisproportionResult {
   score: number | null;
@@ -138,8 +152,6 @@ function horizontalOverlap(a: Rect, b: Rect): number {
 }
 
 const round3 = (n: number) => Number(n.toFixed(3));
-/** The most ids a `primary-below-fold` hit names, as `primary-action.ts`. */
-const ID_CAP = 30;
 
 /** "96px chrome, 140px prose, 346px controls, 120px blank" (non-zero classes only). */
 function describeAbove(above: AboveThePrimaryContent): string {
@@ -226,12 +238,12 @@ export function disproportionateSpace(
     const fields = cluster.flatMap((g) => g.fields);
     const buttons = cluster.flatMap((g) => g.buttons);
     // A cluster with a control ON the first screen spends first-screen space;
-    // one that starts above the primary content stands between the reader and
-    // it, reached or not, wherever its controls sit (document coordinates,
-    // never clipped).
-    const onFirstScreen =
-      share > 0 && [...fields, ...buttons].some((c) => documentTop(c.rect, viewport) < H);
-    const abovePrimary = primary !== undefined && documentTop(rect, viewport) < primaryTop;
+    // one whose earliest control starts above the primary content stands
+    // between the reader and it, reached or not (document coordinates, never
+    // clipped; the controls decide, not the group rect).
+    const controlTops = [...fields, ...buttons].map((c) => documentTop(c.rect, viewport));
+    const onFirstScreen = share > 0 && controlTops.some((t) => t < H);
+    const abovePrimary = primary !== undefined && Math.min(...controlTops) < primaryTop;
     if (!onFirstScreen && !abovePrimary) continue;
     const groupKeys = cluster.map((g) => g.key);
     const elementIds = [
@@ -313,8 +325,9 @@ export function disproportionateSpace(
   }
 
   if (reach && !reach.reaches) {
+    // Branch on the unrounded top; the on-screen px is floored, never overstated.
     const where =
-      reach.topPx < H
+      primaryTop < H
         ? `with only ${reach.firstScreenPx}px of it on the ${H}px first screen`
         : reach.screensBelow > 0
           ? `${reach.screensBelow} screens below the ${H}px first screen`
@@ -326,7 +339,7 @@ export function disproportionateSpace(
     hits.push({
       kind: 'primary-below-fold',
       groupKeys: [reach.primary.key],
-      elementIds: ids.slice(0, ID_CAP),
+      elementIds: ids.slice(0, PRIMARY_CONTENT_ID_CAP),
       firstScreenShare: round3(primaryShare),
       rect: reach.primary.rect,
       penalty: primaryBelowFoldPenalty(reach.screensBelow),

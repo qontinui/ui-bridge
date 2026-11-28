@@ -333,6 +333,161 @@ describe('primary content: reach and what stands above it', () => {
     expect(a.prosePx).toBe(220);
   });
 
+  it('a side nav beside the table is not above it: only what overlaps its columns counts', () => {
+    const DESK: ViewportDimensions = { width: 1280, height: 800 };
+    const nav: Group = { key: 'side', kind: 'nav', rect: { x: 0, y: 0, width: 200, height: 1600 } };
+    const group: Group = {
+      key: 'list.table',
+      kind: 'table',
+      rect: { x: 220, y: 900, width: 1040, height: 400 },
+    };
+    const elements = [
+      el('side.nav', 'generic', nav.rect, { tagName: 'nav', group: nav }),
+      el(
+        'view.heading',
+        'heading',
+        { x: 220, y: 100, width: 600, height: 40 },
+        { tagName: 'h1', text: 'Projekte' }
+      ),
+      el('list.table', 'generic', group.rect, { tagName: 'table', group }),
+      el(
+        'list.row',
+        'generic',
+        { x: 220, y: 900, width: 1040, height: 40 },
+        { tagName: 'tr', group }
+      ),
+    ];
+    const r = reach(elements, DESK)!;
+    const a = r.above;
+    expect(a.chromePx).toBe(0);
+    expect(a.prosePx).toBe(40);
+    expect(a.blankPx).toBe(860);
+    expect(a.chromePx + a.controlsPx + a.prosePx + a.otherPx + a.blankPx).toBe(r.topPx);
+    expect(a.elementIds).toEqual(['view.heading']);
+    expect(a.regionIds).toEqual([]);
+  });
+
+  it('a zero-height table on the first screen reaches it; below the fold it does not', () => {
+    const zero = (top: number) => {
+      const group: Group = {
+        key: 'list.table',
+        kind: 'table',
+        rect: { x: 16, y: top, width: 328, height: 0 },
+      };
+      return [
+        el(
+          'list.table',
+          'generic',
+          { x: 16, y: top, width: 328, height: 1 },
+          { tagName: 'table', group }
+        ),
+        el(
+          'list.row',
+          'generic',
+          { x: 16, y: top, width: 328, height: 1 },
+          { tagName: 'tr', parentId: 'list.table', group }
+        ),
+      ];
+    };
+    expect(reach(zero(100))!.reaches).toBe(true);
+    expect(reach(zero(900))!.reaches).toBe(false);
+  });
+
+  it('any group wrapping the table is not listed as standing above it, though its leaves still count', () => {
+    const wrapper: Group = {
+      key: 'page-form',
+      kind: 'form',
+      rect: { x: 0, y: 0, width: 360, height: 1550 },
+    };
+    const elements = [
+      el(
+        'filter.q',
+        'input',
+        { x: 16, y: 300, width: 328, height: 44 },
+        { tagName: 'input', controlType: 'search', group: wrapper }
+      ),
+      ...table(760),
+    ];
+    const a = reach(elements)!.above;
+    expect(a.regionIds).toEqual([]);
+    expect(a.elementIds).toEqual(['filter.q']);
+    expect(a.controlsPx).toBe(44);
+  });
+
+  it('a parentId cycle above a leaf ends the chrome walk', () => {
+    const elements = [
+      el(
+        'a',
+        'generic',
+        { x: 0, y: 0, width: 360, height: 200 },
+        { tagName: 'div', parentId: 'b' }
+      ),
+      el(
+        'b',
+        'generic',
+        { x: 0, y: 0, width: 360, height: 200 },
+        { tagName: 'div', parentId: 'a' }
+      ),
+      el(
+        'leaf',
+        'paragraph',
+        { x: 16, y: 100, width: 328, height: 40 },
+        { tagName: 'p', parentId: 'a', text: 'Text' }
+      ),
+      ...table(760),
+    ];
+    const a = reach(elements)!.above;
+    expect(a.prosePx).toBe(40);
+    expect(a.chromePx).toBe(0);
+  });
+
+  it('a parentId naming no evaluated element ends the walk at the leaf', () => {
+    const elements = [
+      el(
+        'leaf',
+        'paragraph',
+        { x: 16, y: 100, width: 328, height: 40 },
+        { tagName: 'p', parentId: 'gone', text: 'Text' }
+      ),
+      ...table(760),
+    ];
+    expect(reach(elements)!.above.prosePx).toBe(40);
+  });
+
+  it('the chrome walk passes through a hidden ancestor to a rendered header', () => {
+    const elements = [
+      el('shell.header', 'generic', { x: 0, y: 0, width: 360, height: 80 }, { tagName: 'header' }),
+      el(
+        'shell.wrap',
+        'generic',
+        { x: 0, y: 0, width: 360, height: 80 },
+        {
+          tagName: 'div',
+          parentId: 'shell.header',
+          visible: false,
+          hiddenReason: 'no-layout',
+        }
+      ),
+      el(
+        'shell.title',
+        'generic',
+        { x: 16, y: 10, width: 200, height: 30 },
+        { tagName: 'span', parentId: 'shell.wrap', text: 'Shop' }
+      ),
+      ...table(760),
+    ];
+    const a = reach(elements)!.above;
+    // The header is a container (through the hidden wrapper), so only the title is a leaf.
+    expect(a.elementIds).toEqual(['shell.title']);
+    expect(a.chromePx).toBe(30);
+    expect(a.prosePx).toBe(0);
+  });
+
+  it('two tables with as many members: the first collected is the primary content', () => {
+    const elements = [...table(100, 40, 'first'), ...table(300, 400, 'second')];
+    expect(selectPrimaryContent(collectGroups(elements))?.key).toBe('first');
+  });
+
   it('is null without a table', () => {
     expect(reach(page(760).filter((e) => e.structure?.group?.kind !== 'table'))).toBeNull();
   });

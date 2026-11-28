@@ -5,14 +5,17 @@
  * Reach: the table "reaches" the first screen when at least
  * `min(PRIMARY_REACH_MIN_PX, its height)` of it lies inside the first screen
  * (document coordinates), so a 4 px sliver of a header is not the answer on
- * the first screen while a whole 32 px empty-state table is.
+ * the first screen while a whole 32 px empty-state table is. A zero-height
+ * table reaches when its top is on the first screen.
  *
- * What stands above: the interval `[0, top)` above the table's document top is
- * partitioned role-free. The rendered LEAVES (never the containers: a page
- * root or region wrapper starting at 0 would swallow the interval) outside the
- * primary group, and the page's unregistered text blocks, whose document rect
- * starts inside the interval, are each put in exactly one class, checked in
- * the order controls > prose > chrome > other:
+ * What stands above: the band directly above the table — the vertical
+ * interval `[0, top)` above its document top, over the table's own columns
+ * (its x-span). It is partitioned role-free. The rendered LEAVES (never the
+ * containers: a page root or region wrapper starting at 0 would swallow the
+ * interval) outside the primary group, and the page's unregistered text
+ * blocks, whose rect starts inside the interval AND overlaps the table's
+ * x-span (a side nav beside the table is not above it), are each put in
+ * exactly one class, checked in the order controls > prose > chrome > other:
  *
  *  - controls — in a `search`, `form` or `toolbar` group;
  *  - prose — text-bearing (`structure.text`, or tag `p`/`h1`-`h6`/`label`/
@@ -25,8 +28,8 @@
  *  - other — everything else.
  *
  * `elementIds` lists the leaves top to bottom; `regionIds` the group keys and
- * text-block ids that are not already leaf ids, leaving out a `region` group
- * whose rect contains the table's (a page-spanning wrapper is not "above" it).
+ * text-block ids that are not already leaf ids, leaving out any group whose
+ * rect contains the table's (a page-spanning wrapper is not "above" it).
  *
  * Each class reports the length of the union of its members' vertical
  * intervals clipped to `[0, top)`, minus the union of the higher-priority
@@ -48,12 +51,19 @@ import { isButton, isField, isInteractive } from './functional-groups';
 
 /** Tunable: px of the primary content that must be on the first screen (about one table row). */
 export const PRIMARY_REACH_MIN_PX = 40;
-/** Tunable: points a primary content that misses the first screen costs at least. */
+/**
+ * Tunable: points a primary content that misses the first screen costs at
+ * least. It must stay >= `DISPROPORTION_PENALTIES['out-of-proportion']`
+ * (`disproportionate-space.ts`), the charge it replaces at the reach boundary,
+ * or crossing that boundary would lower the charge; a test asserts it. It is
+ * not imported from there because that module imports this one.
+ */
 export const PRIMARY_BELOW_FOLD_BASE = 35;
 /** Tunable: further points per screen the primary content starts below the fold. */
 export const PRIMARY_BELOW_FOLD_PER_SCREEN = 30;
 
-const ID_CAP = 30;
+/** The most ids a list about the primary content names (as `primary-action.ts` does). */
+export const PRIMARY_CONTENT_ID_CAP = 30;
 const PROSE_TAGS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'label', 'figcaption']);
 const CONTROL_GROUPS = new Set(['search', 'form', 'toolbar']);
 
@@ -73,7 +83,7 @@ export interface PrimaryContentReach {
   primary: FunctionalGroup;
   /** The primary content's document top, rounded. */
   topPx: number;
-  /** Px of the primary content inside the first screen, rounded. */
+  /** Px of the primary content inside the first screen, floored (never overstated). */
   firstScreenPx: number;
   reaches: boolean;
   /** `max(0, (top - H) / H)`, two decimals. */
@@ -182,22 +192,29 @@ export function primaryContentReach(
   const H = viewport.height;
   const top = documentTop(primary.rect, viewport);
   const onScreen = firstScreenHeight(primary.rect, viewport);
-  const reaches = onScreen > 0 && onScreen >= Math.min(PRIMARY_REACH_MIN_PX, primary.rect.height);
+  const reaches =
+    primary.rect.height > 0
+      ? onScreen > 0 && onScreen >= Math.min(PRIMARY_REACH_MIN_PX, primary.rect.height)
+      : top >= 0 && top < H;
   const screensBelow = H > 0 ? Number(Math.max(0, (top - H) / H).toFixed(2)) : 0;
 
   const end = Math.max(0, top);
   const members = new Set(primary.members.map((m) => m.elementId));
   const items: Array<{ klass: Klass; interval: Interval; elementId?: string; regionId?: string }> =
     [];
+  const left = primary.rect.x;
+  const right = primary.rect.x + primary.rect.width;
   const inside = (rect: Rect): Interval | null => {
+    // Over the table's columns only: a box entirely left or right of it is beside it.
+    if (Math.min(right, rect.x + rect.width) - Math.max(left, rect.x) <= 0) return null;
     const t = documentTop(rect, viewport);
     if (t >= end || t + rect.height <= 0) return null;
     return [Math.max(0, t), Math.min(end, t + rect.height)];
   };
   const byId = new Map(elements.map((e) => [e.elementId, e]));
-  /** A group's key, unless it is a region wrapping the table (not "above" it). */
+  /** A group's key, unless the group wraps the table (it is not "above" it). */
   const listedGroup = (g: ElementStructure['group']) =>
-    g && !(g.kind === 'region' && contains(g.rect, primary.rect)) ? g.key : undefined;
+    g && !contains(g.rect, primary.rect) ? g.key : undefined;
   for (const leaf of renderedLeaves(elements)) {
     if (members.has(leaf.elementId) || leaf.structure?.group?.key === primary.key) continue;
     const interval = inside(leaf.rect);
@@ -241,7 +258,7 @@ export function primaryContentReach(
   return {
     primary,
     topPx,
-    firstScreenPx: Math.round(onScreen),
+    firstScreenPx: Math.floor(onScreen),
     reaches,
     screensBelow,
     above: {
@@ -250,8 +267,8 @@ export function primaryContentReach(
       prosePx: px.prose,
       otherPx: px.other,
       blankPx: topPx - coveredPx,
-      elementIds: Array.from(elementIds).slice(0, ID_CAP),
-      regionIds: Array.from(regionIds).slice(0, ID_CAP),
+      elementIds: Array.from(elementIds).slice(0, PRIMARY_CONTENT_ID_CAP),
+      regionIds: Array.from(regionIds).slice(0, PRIMARY_CONTENT_ID_CAP),
     },
   };
 }
