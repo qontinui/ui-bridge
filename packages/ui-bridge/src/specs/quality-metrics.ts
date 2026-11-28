@@ -9,7 +9,6 @@
 import type { ElementDesignData, TokenAttribution } from '../core/types';
 import { answersToNamedType } from '../core/element-kind';
 import { REDACTED_VALUE } from '../core/redaction';
-import { STRUCTURE_TEXT_MAX } from '../ai/design-structure';
 import type { MetricFinding, MetricFunction, QualityMetricId } from './quality-types';
 import { makeResult } from './quality/metric-result';
 import { contentOverflow } from './quality/overflow';
@@ -1978,6 +1977,14 @@ export const inputConsistency: MetricFunction = (elements) => {
     cv,
   });
 };
+
+/**
+ * The collector's `structure.text` cap in code points (`STRUCTURE_TEXT_MAX`,
+ * `ai/design-structure.ts`). Mirrored rather than imported: that module is
+ * DOM-side, and this one is loaded by the relay server and ui-bridge-native
+ * through the evaluator. Keep the two equal.
+ */
+const STRUCTURE_TEXT_MAX = 300;
 
 /** WCAG 2.2 SC 2.5.8 Target Size (Minimum), level AA: the pass bar. */
 const TARGET_AA = { level: 'WCAG 2.2 SC 2.5.8 (AA)', minPx: 24 } as const;
