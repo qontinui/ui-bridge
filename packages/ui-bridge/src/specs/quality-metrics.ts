@@ -187,23 +187,38 @@ function cssLayers(value: string): string[] {
 }
 
 /**
- * Whether a `box-shadow` paints anything: at least one layer with a visible
- * colour (a layer with no colour token is drawn in the text colour) AND a
- * non-zero length — x or y offset, blur or spread (`inset` still counts). A
- * layer with every length 0 paints nothing, whatever its colour (e.g.
- * Tailwind's ring-0 / shadow-none layers).
+ * What a `box-shadow` paints: `visible` when a layer has a visible colour (a
+ * layer with no colour token is drawn in the text colour) AND a non-zero
+ * length — x or y offset, blur or spread (`inset` still counts); a layer with
+ * every length 0 paints nothing, whatever its colour (e.g. Tailwind's ring-0 /
+ * shadow-none layers). A layer whose colour token the parser cannot read
+ * (`color-mix()`, a `var()` fallback) is never drawn in the text colour: it
+ * makes no surface, and when no other layer paints the shadow is `unreadable`
+ * (counted, like an unreadable border).
  */
-function hasVisibleShadow(el: ElementDesignData): boolean {
+function readShadow(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
   const shadow: unknown = el.styles.boxShadow;
-  if (typeof shadow !== 'string' || shadow.trim().toLowerCase() === 'none') return false;
-  return cssLayers(shadow).some((layer) => {
-    const tokens = cssTokens(layer);
-    const colour = tokens.find((token) => parseColor(token) !== null);
-    if (!isVisibleColor(parseColor(colour ?? el.styles.color))) return false;
-    return tokens.some(
-      (token) => token !== colour && parseFloat(token) !== 0 && !isNaN(parseFloat(token))
-    );
-  });
+  if (typeof shadow !== 'string' || shadow.trim().toLowerCase() === 'none') return 'none';
+  let unreadable = false;
+  for (const layer of cssLayers(shadow)) {
+    let colour: string | undefined;
+    let paints = false;
+    let unknown = false;
+    for (const token of cssTokens(layer)) {
+      if (token.toLowerCase() === 'inset') continue;
+      const n = parseFloat(token);
+      if (!isNaN(n)) {
+        if (n !== 0) paints = true;
+      } else if (parseColor(token) !== null) colour = token;
+      else unknown = true;
+    }
+    if (unknown) {
+      unreadable = true;
+      continue;
+    }
+    if (paints && isVisibleColor(parseColor(colour ?? el.styles.color))) return 'visible';
+  }
+  return unreadable ? 'unreadable' : 'none';
 }
 
 /**
@@ -215,7 +230,7 @@ function hasVisibleShadow(el: ElementDesignData): boolean {
 function isSurface(el: ElementDesignData): boolean {
   if (isVisibleColor(parseColor(el.styles.backgroundColor))) return true;
   if (readBorder(el) === 'visible') return true;
-  return hasVisibleShadow(el);
+  return readShadow(el) === 'visible';
 }
 
 /**
@@ -224,6 +239,11 @@ function isSurface(el: ElementDesignData): boolean {
  */
 function borderUnreadable(el: ElementDesignData): boolean {
   return !isSurface(el) && readBorder(el) === 'unreadable';
+}
+
+/** A surface candidate whose shadow colour could not be read, and that paints nothing else. */
+function shadowUnreadable(el: ElementDesignData): boolean {
+  return !isSurface(el) && readShadow(el) === 'unreadable';
 }
 
 function isLargeEnoughBox(el: ElementDesignData): boolean {
@@ -298,10 +318,14 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
   const containerBorderUnreadable = rendered.filter(
     (el) => hasBoxShape(el) && borderUnreadable(el)
   ).length;
+  const containerShadowUnreadable = rendered.filter(
+    (el) => hasBoxShape(el) && shadowUnreadable(el)
+  ).length;
   if (containers.length === 0)
     return makeResult('containerEfficiency', 'Container Efficiency', 'ux', null, [], {
       unmeasured: 'no surface element detected',
       borderUnreadable: containerBorderUnreadable,
+      shadowUnreadable: containerShadowUnreadable,
     });
 
   const containerIds = new Set(containers.map((c) => c.elementId));
@@ -349,6 +373,7 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
     return makeResult('containerEfficiency', 'Container Efficiency', 'ux', null, [], {
       unmeasured: 'no detected container has a rendered child',
       borderUnreadable: containerBorderUnreadable,
+      shadowUnreadable: containerShadowUnreadable,
     });
 
   const avgEfficiency = efficiencies.reduce((s, v) => s + v, 0) / efficiencies.length;
@@ -370,6 +395,7 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
     containerCount: efficiencies.length,
     inefficientCount: inefficientContainers.length,
     borderUnreadable: containerBorderUnreadable,
+    shadowUnreadable: containerShadowUnreadable,
   });
 };
 
@@ -1435,10 +1461,14 @@ function inSrgbGamut(L: number, a: number, b: number): boolean {
 }
 
 /**
- * Chroma relative to the most sRGB allows at the colour's OKLCH lightness and
- * hue (bisection): a perceptual saturation. Unlike absolute chroma it does not
- * penalise a ramp of one hue (brand-500 and brand-700 differ in lightness, so
- * in absolute chroma, but not in how saturated they read).
+ * Chroma relative to the gamut edge at the colour's OKLCH lightness and hue: a
+ * perceptual saturation. The bisection finds the chroma at which the colour
+ * first leaves the sRGB gamut along that hue and lightness (the edge is not
+ * monotone everywhere, e.g. near pure blue, so it is that crossing, not a
+ * true maximum); the min(1, …) clamp keeps colours at the edge at 1. Unlike
+ * absolute chroma it does not penalise a ramp of one hue (brand-500 and
+ * brand-700 differ in lightness, so in absolute chroma, but not in how
+ * saturated they read).
  */
 function relativeChroma(lch: { l: number; c: number; h: number }): number {
   let lo = 0;
@@ -1938,6 +1968,9 @@ export const cardConsistency: MetricFunction = (elements) => {
   const cardBorderUnreadable = elements.filter(
     (el) => cardShape(el) && borderUnreadable(el)
   ).length;
+  const cardShadowUnreadable = elements.filter(
+    (el) => cardShape(el) && shadowUnreadable(el)
+  ).length;
 
   if (cards.length < 2)
     return makeResult('cardConsistency', 'Card Consistency', 'consistency', null, [], {
@@ -1945,6 +1978,7 @@ export const cardConsistency: MetricFunction = (elements) => {
         cards.length === 0 ? 'no surface element detected' : 'fewer than 2 cards detected',
       cardCount: cards.length,
       borderUnreadable: cardBorderUnreadable,
+      shadowUnreadable: cardShadowUnreadable,
     });
 
   const measured = computeConsistencyScore(cards, (el) => [
@@ -1958,6 +1992,7 @@ export const cardConsistency: MetricFunction = (elements) => {
       unmeasured: 'no property measured on 2+ elements',
       cardCount: cards.length,
       borderUnreadable: cardBorderUnreadable,
+      shadowUnreadable: cardShadowUnreadable,
     });
   const { score, cv } = measured;
 
@@ -1975,6 +2010,7 @@ export const cardConsistency: MetricFunction = (elements) => {
     cardCount: cards.length,
     cv,
     borderUnreadable: cardBorderUnreadable,
+    shadowUnreadable: cardShadowUnreadable,
   });
 };
 

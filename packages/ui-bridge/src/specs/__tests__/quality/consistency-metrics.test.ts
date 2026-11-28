@@ -1731,3 +1731,15 @@ describe('saturationConsistency reads rendered elements only', () => {
     expect(result.score).toBe(100);
   });
 });
+
+describe('a shadow whose colour cannot be read makes no surface', () => {
+  it('color-mix() and var() shadow colours are counted unreadable, not drawn in the text colour', () => {
+    const cards = [
+      box('mix', 16, 16, { boxShadow: 'color-mix(in srgb, red 50%, blue) 0px 4px 8px 0px' }),
+      box('var', 16, 236, { boxShadow: 'var(--shadow-colour) 0px 4px 8px 0px' }),
+    ];
+    const result = cardConsistency(cards, DESKTOP);
+    expect(result.rawData?.cardCount).toBe(0);
+    expect(result.rawData?.shadowUnreadable).toBe(2);
+  });
+});
