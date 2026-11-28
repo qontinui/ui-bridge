@@ -1003,11 +1003,11 @@ describe('evaluateQuality on a 320 px single-column page (bauhaus /projekte shap
 });
 
 // ============================================================================
-// Review round 2
+// Spacing evidence, the inline exception, and composite buttons
 // ============================================================================
 
-describe('review round 2: spacingConsistency', () => {
-  it('A1: three cards side by side, each holding a title + price line, form no grid and score 100', () => {
+describe('spacingConsistency reads stacked grids, innermost row items and real gaps', () => {
+  it('three cards side by side, each holding a title + price line, form no grid and score 100', () => {
     const page = [
       el('cards', 'generic', { x: 0, y: 96, width: 1280, height: 128 }, { tagName: 'div' }),
       ...[16, 316, 616].flatMap((x, i) => [
@@ -1042,7 +1042,7 @@ describe('review round 2: spacingConsistency', () => {
     expect(result.score).toBe(100);
   });
 
-  it('A2: without structure, a wrapper sharing its row band does not delete the row', () => {
+  it('without structure, a wrapper sharing its row band does not delete the row', () => {
     // A zero-padding nav at y 20 holding four evenly spaced buttons at y 20.
     const page = [
       el('nav', 'generic', { x: 0, y: 20, width: 1280, height: 40 }),
@@ -1056,7 +1056,7 @@ describe('review round 2: spacingConsistency', () => {
     expect(result.rawData?.gapCount).toBe(3);
   });
 
-  it('A3: an overlap between siblings is not a 0 px gap; it is counted apart', () => {
+  it('an overlap between siblings is not a 0 px gap; it is counted apart', () => {
     // x 16 (to 76), 60 (overlaps the first), then gaps of 16 and 16.
     const result = spacingConsistency(row('toolbar', [16, 60, 136, 212]), DESKTOP);
     expect(result.score).toBe(100);
@@ -1065,8 +1065,8 @@ describe('review round 2: spacingConsistency', () => {
   });
 });
 
-describe('review round 2: touchTargetCompliance inline exception', () => {
-  it('A4: links in a redacted paragraph are undetermined, not failing', () => {
+describe('touchTargetCompliance inline exception and the AAA reading', () => {
+  it('links in a redacted paragraph are undetermined, not failing', () => {
     const page = [
       el(
         'para',
@@ -1093,7 +1093,7 @@ describe('review round 2: touchTargetCompliance inline exception', () => {
     expect(result.rawData?.failing).toEqual([]);
   });
 
-  it('A4: an icon link with no text of its own is not exempted by its parent’s text', () => {
+  it('an icon link with no text of its own is not exempted by its parent’s text', () => {
     const page = [
       el(
         'para',
@@ -1119,7 +1119,7 @@ describe('review round 2: touchTargetCompliance inline exception', () => {
     expect(result.score).toBe(0);
   });
 
-  it('A5: through evaluateQuality (mobile), no finding names the AAA size when AA passes', () => {
+  it('through evaluateQuality (mobile), no finding names the AAA size when AA passes', () => {
     const page = [
       el(
         't1',
@@ -1146,8 +1146,8 @@ describe('review round 2: touchTargetCompliance inline exception', () => {
   });
 });
 
-describe('review round 3: the inline exception', () => {
-  it('A1: an icon link with no own text under an untexted parent fails, it is not undetermined', () => {
+describe('the inline exception needs own text and non-link parent text', () => {
+  it('an icon link with no own text under an untexted parent fails, it is not undetermined', () => {
     const page = [
       el('toolbar', 'generic', { x: 0, y: 0, width: 300, height: 40 }, { tagName: 'div' }),
       el(
@@ -1169,7 +1169,7 @@ describe('review round 3: the inline exception', () => {
     expect(result.score).toBe(0);
   });
 
-  it('A2: a parent made only of links (a footer line) exempts none of them', () => {
+  it('a parent made only of links (a footer line) exempts none of them', () => {
     const page = [
       el(
         'footer',
@@ -1204,7 +1204,7 @@ describe('review round 3: the inline exception', () => {
     expect(result.score).toBe(0);
   });
 
-  it('A2: links in a sentence are still exempt', () => {
+  it('links in a sentence are still exempt', () => {
     const page = [
       el(
         'para',
@@ -1238,7 +1238,7 @@ describe('review round 3: the inline exception', () => {
   });
 });
 
-describe('review round 3: a height at the min-height floor is not read as content', () => {
+describe('a height at the min-height floor is not read as content', () => {
   const BUTTON = {
     paddingTop: '8px',
     paddingBottom: '8px',
@@ -1261,7 +1261,7 @@ describe('review round 3: a height at the min-height floor is not read as conten
     )
   );
 
-  it('A3: a 100 px min-height card AT its floor with no registered descendant is not composite by lines', () => {
+  it('a 100 px min-height card AT its floor with no registered descendant is not composite by lines', () => {
     // The height at the floor is not evidence of content: it may hold one line or three.
     const page = [
       ...pair,
@@ -1281,7 +1281,7 @@ describe('review round 3: a height at the min-height floor is not read as conten
     expect(result.rawData?.buttonCount).toBe(3);
   });
 
-  it('A3: the same 100 px card above a 44 px floor holds 4 lines and stays composite', () => {
+  it('the same 100 px card above a 44 px floor holds 4 lines and stays composite', () => {
     const page = [
       ...pair,
       el(
@@ -1300,7 +1300,7 @@ describe('review round 3: a height at the min-height floor is not read as conten
     expect(result.rawData?.buttonCount).toBe(2);
   });
 
-  it('A3: a one-line button at min-height 48 / padding 0 / line-height 20, at its floor, is not composite', () => {
+  it('a one-line button at min-height 48 / padding 0 / line-height 20, at its floor, is not composite', () => {
     const page = [0, 1].map((i) =>
       el(
         `b${i}`,
@@ -1321,7 +1321,7 @@ describe('review round 3: a height at the min-height floor is not read as conten
     expect(result.rawData?.buttonCount).toBe(2);
   });
 
-  it('A10: a percentage min-height is not a floor', () => {
+  it('a percentage min-height is not a floor', () => {
     // 44 px high, 1 px padding, 21 px line: 2.0 lines, judged as such.
     const page = [
       ...pair,
@@ -1357,7 +1357,7 @@ describe('review round 3: a height at the min-height floor is not read as conten
     ]);
   });
 
-  it('A11: a button holding a registered icon or label element is composite (rule a)', () => {
+  it('a button holding a registered icon or label element is composite (rule a)', () => {
     const page = [
       ...pair,
       el(
@@ -1379,21 +1379,21 @@ describe('review round 3: a height at the min-height floor is not read as conten
   });
 });
 
-describe('review round 3: spacingConsistency evidence', () => {
-  it('A4: a row whose siblings all overlap (an avatar stack) is unmeasured, not 100', () => {
+describe('spacingConsistency needs a measured gap and real grid evidence', () => {
+  it('a row whose siblings all overlap (an avatar stack) is unmeasured, not 100', () => {
     const result = spacingConsistency(row('avatars', [16, 46, 76, 106]), DESKTOP);
     expect(result.score).toBeNull();
     expect(result.rawData?.unmeasured).toBe('no gap between siblings measured');
     expect(result.rawData?.overlaps).toBe(3);
   });
 
-  it('A9: the uneven-row finding counts only rows that contributed a gap', () => {
+  it('the uneven-row finding counts only rows that contributed a gap', () => {
     const page = [...row('avatars', [16, 46, 76]), ...row('toolbar', [16, 84, 168, 268], 100)];
     const result = spacingConsistency(page, DESKTOP);
     expect(result.findings[0].message).toContain('in 1 of 1 row(s)');
   });
 
-  it('A5: a header over a hero (two equal-count rows) is not a grid', () => {
+  it('a header over a hero (two equal-count rows) is not a grid', () => {
     // Without structure: logo x16 + login x1180 over hero title x16 + CTA x1100.
     const page = [
       el('logo', 'generic', { x: 16, y: 20, width: 120, height: 40 }),
@@ -1406,7 +1406,7 @@ describe('review round 3: spacingConsistency evidence', () => {
     expect(result.score).toBeNull();
   });
 
-  it('A5: two stacked rows of one form group are a grid', () => {
+  it('two stacked rows of one form group are a grid', () => {
     const FORM = {
       key: 'form#1',
       kind: 'form' as const,
@@ -1495,7 +1495,7 @@ describe('a box shadow is a surface only when a layer paints', () => {
   });
 });
 
-describe('review round 3: headingHierarchy same-level arm', () => {
+describe('headingHierarchy with headings all of one level', () => {
   it('two or more headings all of one level are unmeasured', () => {
     const page = [0, 1, 2].map((i) =>
       el(`h${i}`, 'h2', { x: 0, y: i * 100, width: 400, height: 30 }, undefined, {
