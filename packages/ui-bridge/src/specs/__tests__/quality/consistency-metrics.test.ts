@@ -453,7 +453,6 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
     paddingRight: '16px',
     borderRadius: '4px',
     fontSize: '16px',
-    lineHeight: '24px',
     height: 'auto',
   };
 
@@ -486,7 +485,6 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
           paddingBottom: '1px',
           border: '1px solid rgb(209, 213, 219)',
           fontSize: '14px',
-          lineHeight: '21px',
         }
       ),
       // The live card-button holds a registered roles span (generic, span,
@@ -514,8 +512,7 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
   it('differently styled shell buttons are measured; the card-button holding a registered span is composite', () => {
     // Source: plan 2026-11-28-ui-bridge-balance-and-consistency-metrics-read-what-renders-and-score-nothing-measured-as-null,
     // Phase 1 reading (bauhaus /projekte at 320 px): the shell menu and account
-    // buttons are 44 px high from `min-height: 44px` with `padding: 1px 12px`
-    // and a 21 px line height.
+    // buttons are 44 px high with `padding: 1px 12px` and 14 px type.
     const SHELL_BUTTON = {
       ...PAGE_BUTTON,
       paddingTop: '1px',
@@ -523,8 +520,6 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
       paddingLeft: '12px',
       paddingRight: '12px',
       fontSize: '14px',
-      lineHeight: '21px',
-      minHeight: '44px',
     };
     const page = [
       ...[0, 1, 2].map((i) =>
@@ -621,7 +616,6 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
         { x: i * 150, y: 0, width: 120, height: h },
         { tagName: 'button' },
         {
-          // 8 px padding keeps the 48 px one at 1.33 lines: single-line, not composite.
           ...PAGE_BUTTON,
           borderRadius: ['2px', '8px', '16px'][i],
         }
@@ -1639,7 +1633,6 @@ describe('a composite button is one holding a rendered registered descendant (ru
     paddingRight: '16px',
     borderRadius: '4px',
     fontSize: '14px',
-    lineHeight: '20px',
   };
   const pair = [0, 1].map((i) =>
     el(
@@ -1651,7 +1644,7 @@ describe('a composite button is one holding a rendered registered descendant (ru
     )
   );
 
-  it('one-line texted fixed-height buttons (h-14: 56 px, h-11: 44 px, 20 px line) are not composite', () => {
+  it('guards against a height-based composite rule: fixed-height h-14 (56 px) and h-11 (44 px) one-line buttons are not composite', () => {
     const page = [
       ...pair,
       el(
@@ -1672,7 +1665,7 @@ describe('a composite button is one holding a rendered registered descendant (ru
     expect(buttonConsistency(page, DESKTOP).rawData?.excluded).toEqual([]);
   });
 
-  it('a 100 px card-button with no registered descendant is not composite', () => {
+  it('guards against a height-based composite rule: a 100 px card-button with no registered descendant is not composite', () => {
     const page = [
       ...pair,
       el(
