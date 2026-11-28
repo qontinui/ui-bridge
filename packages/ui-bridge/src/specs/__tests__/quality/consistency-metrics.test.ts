@@ -478,7 +478,7 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
         'account',
         'button',
         { x: 1000, y: 0, width: 224, height: 60 },
-        { tagName: 'button', text: 'Max Mustermann Inhaber' },
+        { tagName: 'button', text: 'Mein Konto Musterfirma GmbH' },
         {
           ...PAGE_BUTTON,
           paddingTop: '1px',
@@ -487,16 +487,14 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
           fontSize: '14px',
         }
       ),
-      // The live card-button holds a registered roles span (generic, span,
-      // "Inhaber", 50x21) beside other text of its own: composite.
+      // The live card-button holds a registered roles span: composite by rule (a).
       el(
         'account-roles',
         'generic',
-        { x: 1010, y: 34, width: 50, height: 21 },
+        { x: 1010, y: 34, width: 120, height: 20 },
         {
           tagName: 'span',
           parentId: 'account',
-          text: 'Inhaber',
         }
       ),
     ];
@@ -550,17 +548,16 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
         'shell-card',
         'button',
         { x: 300, y: 100, width: 224, height: 60 },
-        { tagName: 'button', text: 'Max Mustermann Inhaber' },
+        { tagName: 'button', text: 'Mein Konto Musterfirma GmbH' },
         SHELL_BUTTON
       ),
       el(
         'shell-card-roles',
         'generic',
-        { x: 310, y: 134, width: 50, height: 21 },
+        { x: 310, y: 134, width: 120, height: 20 },
         {
           tagName: 'span',
           parentId: 'shell-card',
-          text: 'Inhaber',
         }
       ),
     ];
@@ -1685,14 +1682,14 @@ describe('a composite button is one holding a rendered registered descendant (ru
     expect(result.rawData?.buttonCount).toBe(3);
   });
 
-  it('a button holding a registered icon (no text) is not composite', () => {
+  it('a button holding a registered icon or label element is composite', () => {
     const page = [
       ...pair,
       el(
         'icon-btn',
         'button',
         { x: 400, y: 0, width: 120, height: 44 },
-        { tagName: 'button', text: 'Speichern' },
+        { tagName: 'button' },
         BUTTON
       ),
       el(
@@ -1702,48 +1699,8 @@ describe('a composite button is one holding a rendered registered descendant (ru
         { tagName: 'span', parentId: 'icon-btn' }
       ),
     ];
-    expect(buttonConsistency(page, DESKTOP).rawData?.excluded).toEqual([]);
-  });
-
-  it('a button holding a single label span carrying all its text is not composite', () => {
-    const page = [
-      ...pair,
-      el(
-        'label-btn',
-        'button',
-        { x: 400, y: 0, width: 120, height: 44 },
-        { tagName: 'button', text: 'Speichern' },
-        BUTTON
-      ),
-      el(
-        'label',
-        'generic',
-        { x: 420, y: 12, width: 80, height: 20 },
-        { tagName: 'span', parentId: 'label-btn', text: 'Speichern' }
-      ),
-    ];
-    expect(buttonConsistency(page, DESKTOP).rawData?.excluded).toEqual([]);
-  });
-
-  it('a button holding a registered interactive element is composite', () => {
-    const page = [
-      ...pair,
-      el(
-        'outer',
-        'button',
-        { x: 400, y: 0, width: 200, height: 44 },
-        { tagName: 'button', text: 'Mehr Details' },
-        BUTTON
-      ),
-      el(
-        'inner',
-        'link',
-        { x: 420, y: 12, width: 80, height: 20 },
-        { tagName: 'a', parentId: 'outer', text: 'Details' }
-      ),
-    ];
     expect(buttonConsistency(page, DESKTOP).rawData?.excluded).toEqual([
-      { elementId: 'outer', reason: 'composite' },
+      { elementId: 'icon-btn', reason: 'composite' },
     ]);
   });
 });
