@@ -1861,3 +1861,15 @@ describe('inputConsistency reads the rendered height', () => {
     expect(inputConsistency(inputs, DESKTOP).score).toBe(80);
   });
 });
+
+describe('excluded light backgrounds are counted as distinct colours', () => {
+  it('three elements on one white and one pale-grey background count 2', () => {
+    const page = ['rgb(255, 255, 255)', 'rgb(255, 255, 255)', 'rgb(245, 247, 250)'].map((bg, i) =>
+      el(`s${i}`, 'generic', { x: 0, y: i * 20, width: 10, height: 10 }, undefined, {
+        color: 'rgb(31, 41, 51)',
+        backgroundColor: bg,
+      })
+    );
+    expect(saturationConsistency(page, DESKTOP).rawData?.excludedLightBackgrounds).toBe(2);
+  });
+});
