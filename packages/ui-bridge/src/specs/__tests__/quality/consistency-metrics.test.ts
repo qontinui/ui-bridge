@@ -1520,3 +1520,87 @@ describe('saturationConsistency reads a translucent colour as it renders over wh
     expect(result.score).toBe(100);
   });
 });
+
+describe('the min-height floor and line count respect box-sizing and borders', () => {
+  const BUTTON = {
+    paddingTop: '8px',
+    paddingBottom: '8px',
+    paddingLeft: '16px',
+    paddingRight: '16px',
+    borderRadius: '4px',
+    fontSize: '14px',
+    lineHeight: '21px',
+  };
+  const pair = [0, 1].map((i) =>
+    el(
+      `b${i}`,
+      'button',
+      { x: i * 150, y: 0, width: 120, height: 44 },
+      { tagName: 'button' },
+      {
+        ...BUTTON,
+        boxSizing: 'border-box',
+        minHeight: '44px',
+      }
+    )
+  );
+
+  it('a content-box 44 px floor with 8/8 padding renders 60 px tall: at its floor, not composite', () => {
+    const page = [
+      ...pair,
+      el(
+        'cb',
+        'button',
+        { x: 400, y: 0, width: 120, height: 60 },
+        { tagName: 'button' },
+        {
+          ...BUTTON,
+          boxSizing: 'content-box',
+          minHeight: '44px',
+        }
+      ),
+    ];
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.rawData?.excluded).toEqual([]);
+  });
+
+  it('the same 60 px button under border-box is above its floor and read by lines (composite)', () => {
+    const page = [
+      ...pair,
+      el(
+        'bb',
+        'button',
+        { x: 400, y: 0, width: 120, height: 60 },
+        { tagName: 'button' },
+        {
+          ...BUTTON,
+          boxSizing: 'border-box',
+          minHeight: '44px',
+        }
+      ),
+    ];
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.rawData?.excluded).toEqual([{ elementId: 'bb', reason: 'composite' }]);
+  });
+
+  it('border widths are not content: a 34 px button with 2 px borders holds one 21 px line', () => {
+    // (34 - 2 - 2) / 21 = 1.43 lines; counting the borders read 1.62.
+    const page = [
+      ...pair,
+      el(
+        'bordered',
+        'button',
+        { x: 400, y: 0, width: 120, height: 34 },
+        { tagName: 'button' },
+        {
+          ...BUTTON,
+          paddingTop: '0px',
+          paddingBottom: '0px',
+          border: '2px solid rgb(0, 0, 0)',
+        }
+      ),
+    ];
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.rawData?.excluded).toEqual([]);
+  });
+});
