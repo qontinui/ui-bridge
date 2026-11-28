@@ -78,7 +78,7 @@ const GROUP_SELECTOR = [
  * toolbar or dialog ancestor does, and it outranks the `article`/`section`
  * around its items (the cards of a result list are the list's members).
  */
-const LIST_SELECTOR = 'ul,ol,[role="list"],[role="feed"]';
+const LIST_SELECTOR = 'ul:not([role]),ol:not([role]),[role="list"],[role="feed"]';
 const REGION_SELECTOR = 'section,[role="region"],article,aside,main,[role="main"]';
 
 /** Elements whose content is never a text block of its own. */
