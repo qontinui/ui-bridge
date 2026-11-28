@@ -1823,3 +1823,38 @@ describe('excluded light backgrounds are counted as distinct colours', () => {
     expect(saturationConsistency(page, DESKTOP).rawData?.excludedLightBackgrounds).toBe(2);
   });
 });
+
+describe('a shifted row of equal-width cells is misaligned, not flow', () => {
+  it('3 rows of three 100 px cells, middle row shifted 10 px: every column is misaligned', () => {
+    const page = [
+      el('table', 'generic', { x: 0, y: 0, width: 600, height: 200 }, { tagName: 'div' }),
+      ...[0, 1, 2].flatMap((r) => {
+        const shift = r === 1 ? 10 : 0;
+        return [
+          el(
+            `row${r}`,
+            'generic',
+            { x: 0, y: r * 60, width: 600, height: 50 },
+            { tagName: 'div', parentId: 'table' }
+          ),
+          ...[0, 1, 2].map((c) =>
+            el(
+              `cell${r}-${c}`,
+              'paragraph',
+              { x: 16 + shift + c * 120, y: r * 60 + 10, width: 100, height: 20 },
+              {
+                tagName: 'span',
+                parentId: `row${r}`,
+              }
+            )
+          ),
+        ];
+      }),
+    ];
+    const result = spacingConsistency(page, DESKTOP);
+    expect(result.rawData?.grids).toEqual([
+      { parentId: 'table', columns: 3, misaligned: 3, flowColumns: 0 },
+    ]);
+    expect(result.score).toBeLessThan(100);
+  });
+});

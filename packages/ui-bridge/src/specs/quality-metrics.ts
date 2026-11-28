@@ -942,13 +942,19 @@ function columnSpread(rows: readonly SiblingRow[], c: number): number {
 
 /**
  * A flow column: not aligned, but each row's item starts a constant gap after
- * the previous item's right edge (spread of left − previous right ≤ 2 px), as
- * an inline badge after a name of varying width does. It follows its
+ * the previous item's right edge (spread of left − previous right ≤ 2 px)
+ * while that previous item's width varies (spread > 2 px), as an inline badge
+ * after a name of varying width does. Equal neighbour widths with a constant
+ * offset are a shifted row, judged as misaligned. It follows its
  * neighbour, not a column line, so it is not judged for alignment. Column 0
  * has no previous item and is never flow.
  */
 function isFlowColumn(rows: readonly SiblingRow[], c: number): boolean {
   if (c === 0 || columnSpread(rows, c) <= ALIGN_TOLERANCE) return false;
+  // With equal neighbour widths a constant offset means the whole row moved:
+  // judge the column. Flow needs a neighbour whose width actually varies.
+  const widths = rows.map((r) => r.items[c - 1].rect.width);
+  if (Math.max(...widths) - Math.min(...widths) <= ALIGN_TOLERANCE) return false;
   const offsets = rows.map(
     (r) => r.items[c].rect.x - (r.items[c - 1].rect.x + r.items[c - 1].rect.width)
   );
