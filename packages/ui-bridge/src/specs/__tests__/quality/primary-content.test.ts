@@ -575,6 +575,8 @@ describe('primary content: reach and what stands above it', () => {
   it('collected: the leaves of a <nav role="none"> or role="presentation" are not chrome', () => {
     expect(collectedNavAbove('role="none"')).toMatchObject({ chromePx: 0, prosePx: 60 });
     expect(collectedNavAbove('role="presentation"')).toMatchObject({ chromePx: 0, prosePx: 60 });
+    // role="generic" overrides it too: neither a navigation landmark nor a nav group.
+    expect(collectedNavAbove('role="generic"')).toMatchObject({ chromePx: 0, prosePx: 60 });
     // Another landmark role overrides the nav's navigation as well.
     expect(collectedNavAbove('role="complementary"')).toMatchObject({ chromePx: 0, prosePx: 60 });
   });

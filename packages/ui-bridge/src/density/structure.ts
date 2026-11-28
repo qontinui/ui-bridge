@@ -413,7 +413,8 @@ export function resolveDensityStructure(
     // the item (0 is the item itself). At one distance a `[role="…"]` hint of
     // the semantic path beats a tag, because an explicit role overrides it.
     let lm: DensityLandmark | null = landmarkOfRole(item.role);
-    if (lm === null && (item.role === null || item.role === 'generic')) {
+    // Any explicit role, `generic` included, overrides the tag's implicit landmark.
+    if (lm === null && item.role === null) {
       lm = landmarkOfTag(item.tag, own, full);
     }
     if (lm === null) {

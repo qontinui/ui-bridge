@@ -93,8 +93,8 @@ const NON_TEXT_BLOCK = 'script,style,noscript,template,svg,button,a,select,optio
 /**
  * Whether an element is a navigation group by its role: an explicit
  * `navigation` role makes any element one, and a `<nav>` is one only while no
- * other explicit role overrides its implicit navigation (none, `generic`, or
- * `navigation` itself). So `<nav role="none">` / `role="presentation"`, and a
+ * other recognised explicit role overrides its implicit navigation. So
+ * `<nav role="none">` / `role="presentation"` / `role="generic"`, and a
  * `<nav>` given another landmark role (`role="main"`) or any other role, is
  * not a nav group, read through the same `explicitRole` the landmark
  * resolver uses. Only nav and list groups (`isListGroup`) are role-aware:
@@ -106,7 +106,7 @@ const NON_TEXT_BLOCK = 'script,style,noscript,template,svg,button,a,select,optio
 function isNavigationGroup(el: Element): boolean {
   const role = explicitRole(el);
   if (role === 'navigation') return true;
-  return el.tagName.toLowerCase() === 'nav' && (role === null || role === 'generic');
+  return el.tagName.toLowerCase() === 'nav' && role === null;
 }
 
 function groupKind(el: Element): QualityGroupKind {
@@ -126,9 +126,8 @@ function groupKind(el: Element): QualityGroupKind {
  * Whether an element is a list group, read through the same `explicitRole`
  * the nav groups and the landmark resolver use: an explicit `list` / `feed`
  * role makes any element one, and a `ul` / `ol` is one only while no
- * recognised explicit role overrides its implicit list (none, or `generic`,
- * which keeps the tag's semantics as it does for landmarks). So `ul[role=menu]`
- * / `tablist` / `listbox` / `presentation` / `none` is not a list group (a menu
+ * recognised explicit role overrides its implicit list. So `ul[role=menu]`
+ * / `tablist` / `listbox` / `presentation` / `none` / `generic` is not a list group (a menu
  * is not a result list) and its items resolve as they did before lists
  * existed, while an empty or unrecognised role (`ul[role=""]`,
  * `ul[role="x-custom"]`) falls back to the list, as ARIA's role fallback does.
@@ -137,7 +136,7 @@ function isListGroup(el: Element): boolean {
   const role = explicitRole(el);
   if (role === 'list' || role === 'feed') return true;
   const tag = el.tagName.toLowerCase();
-  return (tag === 'ul' || tag === 'ol') && (role === null || role === 'generic');
+  return (tag === 'ul' || tag === 'ol') && role === null;
 }
 
 /** Every element that holds items of its own, whatever its role: an item belongs to the nearest. */
@@ -454,11 +453,12 @@ const ARIA_ROLES: ReadonlySet<string> = new Set([
  * recognised ARIA role, as the ARIA role-fallback rule reads a token list
  * (`role="x-custom navigation"` is navigation), or null when none is.
  *
- * `generic` is returned like any other recognised role, and the resolver
- * below lets it keep the tag's implicit landmark (`<nav role="generic">` is
- * still navigation). That is deliberate: it matches density's own resolver
- * (`density/structure.ts`, which treats `generic` as no role), so the quality
- * metrics and the density metric answer the same landmark for one element.
+ * `generic` is a recognised role like any other, and like any other it
+ * overrides the tag's implicit role: `<nav role="generic">` is not navigation,
+ * as ARIA's explicit-role rule says and Chromium's accessibility tree computes
+ * (`<nav role="generic">` and `<header role="generic">` are both `generic`
+ * there). Density's resolver (`density/structure.ts`) reads it the same way, so
+ * the quality metrics and the density metric still answer one landmark.
  */
 function explicitRole(el: Element): string | null {
   const tokens = (el.getAttribute('role') ?? '').trim().toLowerCase().split(/\s+/);
@@ -497,21 +497,32 @@ const SCOPING_ROLE_TAG: Readonly<Record<string, string>> = {
   article: 'article',
 };
 
-/** The tag an ancestor contributes to a `header` / `footer`'s ancestry. */
+/**
+ * The tag an ancestor contributes to a `header` / `footer`'s ancestry. Any
+ * recognised explicit role replaces the ancestor's tag, as it does in `own`
+ * below: a scoping role contributes its tag equivalent, and every other role
+ * (`none`, `presentation`, `generic`, `button`, `list`, `group`, ...) strips the
+ * tag's scoping (an empty tag scopes nothing). So `<article role="button">
+ * <header>` is the banner, as `<article role="none"><header>` is. Settled
+ * against Chromium's accessibility tree (147): `<article role="none|button|
+ * generic">`, `<section role="group">` and `<main role="list">` each leave the
+ * `<header>` a `banner`, while `<div role="main|navigation|complementary|
+ * article">` scope it to a section header. One divergence is kept on purpose:
+ * Chromium does not scope by `role="region"` on a `div`, which HTML-AAM lists
+ * beside the others; this follows HTML-AAM.
+ */
 function scopingTagOf(el: Element): string {
   const role = explicitRole(el);
-  // `none` / `presentation` strips the ancestor's semantics, its scoping
-  // included: `<article role="none"><header>` is scoped as if the article
-  // were a plain `div` (an empty tag scopes nothing).
-  if (role === 'none' || role === 'presentation') return '';
-  return (role !== null && SCOPING_ROLE_TAG[role]) || el.tagName.toLowerCase();
+  if (role !== null) return SCOPING_ROLE_TAG[role] ?? '';
+  return el.tagName.toLowerCase();
 }
 
 /**
  * The nearest landmark of an element in the live DOM, the element itself
  * included, registered or not, starting from the density metric's rule
  * (`density/structure.ts` `landmarkOfRole` / `landmarkOfTag`): an explicit
- * landmark role wins; with no role (or `generic`) the tag decides, and a
+ * landmark role wins, any other recognised role (`generic` included) means no
+ * landmark of its own; with no role the tag decides, and a
  * `header` / `footer` is scoped by its ancestors' tags and scoping roles
  * (HTML-AAM; see `SCOPING_ROLE_TAG`). The walk follows the flat tree: a
  * slotted element steps to its slot, and the top of a shadow tree steps to its
@@ -528,8 +539,8 @@ function landmarkResolver(): (el: Element) => DensityLandmark | null {
     const role = explicitRole(el);
     const byRole = landmarkOfRole(role);
     if (byRole !== null) return byRole;
-    // Any other explicit role overrides the tag's implicit one.
-    if (role !== null && role !== 'generic') return null;
+    // Any other explicit role, `generic` included, overrides the tag's implicit one.
+    if (role !== null) return null;
     const tag = el.tagName.toLowerCase();
     const above: string[] = [];
     if (tag === 'header' || tag === 'footer') {

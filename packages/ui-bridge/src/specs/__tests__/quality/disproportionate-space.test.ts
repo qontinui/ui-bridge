@@ -695,6 +695,14 @@ describe('informationDensity: disproportionate space on the first screen', () =>
       'starts above the page, with only 20px of it on the 800px first screen'
     );
     expect(aboveZeroVisible.reason).not.toContain('starts at 0px');
+    // A fractional top above document 0 floors its on-screen px (19.5 is 19),
+    // and exactly 1px on screen is said as such.
+    expect(primaryHit(space(twoCrowdingClusters(-380.5)).hits)!.reason).toContain(
+      'starts above the page, with only 19px of it on the 800px first screen'
+    );
+    expect(primaryHit(space(twoCrowdingClusters(-399)).hits)!.reason).toContain(
+      'starts above the page, with only 1px of it on the 800px first screen'
+    );
     // Exactly at the fold: no px offset at all.
     const exact = primaryHit(space(twoCrowdingClusters(800)).hits)!;
     expect(exact.reason).toContain('starts at the end of the 800px first screen');
@@ -703,6 +711,21 @@ describe('informationDensity: disproportionate space on the first screen', () =>
     expect(justPast.penalty).toBe(35);
     expect(exact.penalty).toBe(35);
     expect(atFold.reason).not.toMatch(/\b0(\.0+)? screens/);
+  });
+
+  it('screens below: one screen is singular, and the printed top agrees with the offset on a short first screen', () => {
+    const one = primaryHit(space(twoCrowdingClusters(1600)).hits)!;
+    expect(one.screensBelow).toBe(1);
+    expect(one.reason).toContain('starts at 1600px, 1 screen below the 800px first screen');
+    expect(one.reason).not.toContain('1 screens');
+    const two = primaryHit(space(twoCrowdingClusters(2400)).hits)!;
+    expect(two.reason).toContain('2 screens below');
+    // A 50px first screen: 50.3 is 0.01 screens past it, and prints 51px, never
+    // the rounded 50px that would read as on the fold.
+    const short = primaryHit(space(twoCrowdingClusters(50.3), { width: 1280, height: 50 }).hits)!;
+    expect(short.screensBelow).toBe(0.01);
+    expect(short.topPx).toBe(50);
+    expect(short.reason).toContain('starts at 51px, 0.01 screens below the 50px first screen');
   });
 
   it('a table entirely above document 0 is an unmeasured position: out-of-proportion is judged as with no table', () => {
