@@ -477,6 +477,37 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
     ]);
   });
 
+  it('a single-line button held at its min-height is not composite, however little padding it has', () => {
+    // Measured live on bauhaus /projekte at 320 px: the shell menu and account
+    // buttons are 44 px high from `min-height: 44px` with `padding: 1px 12px`
+    // and a 21 px line height. Box height over line height reads 2.0 "lines",
+    // but the height is the floor, not the content.
+    const SHELL_BUTTON = {
+      ...PAGE_BUTTON,
+      paddingTop: '1px',
+      paddingBottom: '1px',
+      paddingLeft: '12px',
+      paddingRight: '12px',
+      fontSize: '14px',
+      lineHeight: '21px',
+      minHeight: '44px',
+    };
+    const page = [
+      ...[0, 1, 2].map((i) =>
+        el(`b${i}`, 'button', { x: i * 150, y: 0, width: 120, height: 44 }, { tagName: 'button' }, PAGE_BUTTON)
+      ),
+      el('shell-menu', 'button', { x: 0, y: 100, width: 62, height: 44 }, { tagName: 'button' }, SHELL_BUTTON),
+      el('shell-account', 'button', { x: 100, y: 100, width: 76, height: 44 }, { tagName: 'button' }, SHELL_BUTTON),
+      // The same button grown past its floor to 60 px holds two lines: composite.
+      el('shell-card', 'button', { x: 300, y: 100, width: 224, height: 60 }, { tagName: 'button' }, SHELL_BUTTON),
+    ];
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.rawData?.buttonCount).toBe(5);
+    expect(result.rawData?.excluded).toEqual([{ elementId: 'shell-card', reason: 'composite' }]);
+    // The shell buttons really are styled differently (14 px type, 1/12 padding).
+    expect(result.score).toBeLessThan(100);
+  });
+
   it('a button holding a rendered registered element is composite', () => {
     const page = [
       ...[0, 1].map((i) =>
