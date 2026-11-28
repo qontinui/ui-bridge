@@ -880,7 +880,11 @@ describe('surfaces: a background, a border or a shadow', () => {
 describe('saturationConsistency compares distinct colours within a role', () => {
   type Roles = Record<string, { colors: string[]; cv: number; score: number | null }>;
 
-  it('a palette whose text colours and fills are each consistent scores 100, whatever the tint', () => {
+  it('a palette whose text colours and fills are each consistent scores 98, whatever the tint', () => {
+    // Relative chroma (C / max C at that lightness and hue) of the unrounded
+    // hsl() channels: text 0.649 / 0.620 (role 97.8), fills 0.946 / 0.984
+    // (role 98.0); mean weighted by 2 + 2 = 97.9, rounded 98.
+    // The pale tint (OKLCH C 0.016) is neutral and excluded.
     const page = [
       el('t1', 'paragraph', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
         color: 'hsl(220, 60%, 40%)',
@@ -902,11 +906,11 @@ describe('saturationConsistency compares distinct colours within a role', () => 
       }),
     ];
     const result = saturationConsistency(page, DESKTOP);
-    expect(result.score).toBe(100);
+    expect(result.score).toBe(98);
     const roles = result.rawData?.roles as Roles;
     expect(roles.text.colors).toHaveLength(2);
     expect(roles.fill.colors).toHaveLength(2);
-    expect(roles.tint.colors).toHaveLength(1);
+    expect(roles.tint.colors).toHaveLength(0);
     expect(roles.tint.score).toBeNull();
   });
 
@@ -927,8 +931,9 @@ describe('saturationConsistency compares distinct colours within a role', () => 
     expect(Object.keys(result.rawData?.roles as Roles).sort()).toEqual(['fill', 'text', 'tint']);
   });
 
-  it('three action fills at saturation 0.9 / 0.5 / 0.1 score below 60', () => {
-    const page = [90, 50, 10].map((s, i) =>
+  it('three action fills at HSL saturation 0.9 / 0.5 / 0.25 score below 60', () => {
+    // Relative chroma 0.945 / 0.550 / 0.292. (At 0.1 the third is a neutral, OKLCH C 0.028.)
+    const page = [90, 50, 25].map((s, i) =>
       el(`f${i}`, 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
         color: 'rgb(255, 255, 255)',
         backgroundColor: `hsl(220, ${s}%, 50%)`,
@@ -1536,7 +1541,8 @@ describe('saturationConsistency reads a translucent colour as it renders over wh
     const result = saturationConsistency(page, DESKTOP);
     const roles = result.rawData?.roles as Record<string, { colors: string[] }>;
     expect(roles.fill.colors).toEqual(['rgb(59, 130, 246)', 'rgb(60, 131, 247)']);
-    expect(roles.tint.colors).toEqual(['rgba(59, 130, 246, 0.1)']);
+    // Composited over white it is a near-white (OKLCH C 0.018): neutral, not a fill.
+    expect(roles.tint.colors).toEqual([]);
     expect(result.score).toBe(100);
   });
 });
@@ -1821,5 +1827,42 @@ describe('composite rule (b) reads only a texted button, and only past 2.5 lines
       el('tall', 'button', { x: 400, y: 0, width: 160, height: 66 }, undefined, FIXED),
     ];
     expect(buttonConsistency(page, DESKTOP).rawData?.excluded).toEqual([]);
+  });
+});
+
+describe('saturationConsistency excludes neutrals by OKLCH chroma and compares relative chroma', () => {
+  const swatch = (id: string, color: string, backgroundColor = 'rgba(0, 0, 0, 0)') =>
+    el(id, 'generic', { x: 0, y: 0, width: 10, height: 10 }, undefined, { color, backgroundColor });
+
+  it('a token-derived neutral + brand palette has no role with 2 chromatic colours: unmeasured', () => {
+    // Slate neutrals rgb(31, 41, 51) and rgb(82, 96, 109) have OKLCH C 0.023 and
+    // 0.027; the tints C 0.005 / 0.015 / 0.006. Only the brand rgb(31, 78, 140)
+    // (C 0.115) is chromatic, once as text and once as a fill.
+    const page = [
+      swatch('t1', 'rgb(31, 78, 140)'),
+      swatch('t2', 'rgb(31, 41, 51)'),
+      swatch('t3', 'rgb(82, 96, 109)'),
+      swatch('f1', 'rgb(255, 255, 255)', 'rgb(31, 78, 140)'),
+      swatch('f2', 'rgb(255, 255, 255)', 'rgb(82, 96, 109)'),
+      swatch('n1', 'rgb(31, 41, 51)', 'rgb(245, 247, 250)'),
+      swatch('n2', 'rgb(31, 41, 51)', 'rgb(234, 241, 251)'),
+      swatch('n3', 'rgb(31, 41, 51)', 'rgb(238, 241, 245)'),
+    ];
+    const result = saturationConsistency(page, DESKTOP);
+    expect(result.score).toBeNull();
+    expect(result.rawData?.unmeasured).toBe('no colour role has 2+ distinct chromatic colours');
+    const roles = result.rawData?.roles as Record<string, { colors: string[] }>;
+    expect(roles.text.colors).toEqual(['rgb(31, 78, 140)']);
+    expect(roles.fill.colors).toEqual(['rgb(31, 78, 140)']);
+    expect(roles.tint.colors).toEqual([]);
+  });
+
+  it('two genuinely different brand fills (saturated blue + dull brown) score 61', () => {
+    // Relative chroma 0.857 and 0.379: CV 0.387, score 61.
+    const page = [
+      swatch('blue', 'rgb(255, 255, 255)', 'rgb(37, 99, 235)'),
+      swatch('brown', 'rgb(255, 255, 255)', 'rgb(140, 115, 90)'),
+    ];
+    expect(saturationConsistency(page, DESKTOP).score).toBe(61);
   });
 });

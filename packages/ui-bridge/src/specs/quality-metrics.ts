@@ -1378,17 +1378,85 @@ function checkTriadic(hues: number[]): number {
 
 type ColourRole = 'text' | 'fill' | 'tint';
 
+/**
+ * OKLCH chroma below which a colour is a neutral. HSL saturation calls cool
+ * greys chromatic (slate rgb(31, 41, 51) is HSL s 24%) and is ill-conditioned
+ * near white and black; OKLCH chroma is perceptual. Measured: those slate
+ * greys are C 0.023 and 0.027 (rgb(82, 96, 109)), Tailwind slate-500 0.041,
+ * pale tints 0.005-0.018, while a muted earth tone such as rgb(140, 115, 90)
+ * is 0.048 and brand colours 0.09-0.22. 0.045 sits just above the greys.
+ */
+const NEUTRAL_CHROMA = 0.045;
+
+/** sRGB channel (0-255) to linear light. */
+function srgbToLinear(c: number): number {
+  const v = c / 255;
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+}
+
+/** OKLab (Ottosson) from an opaque sRGB colour. */
+function oklab(c: RGBA): { L: number; a: number; b: number } {
+  const r = srgbToLinear(c.r);
+  const g = srgbToLinear(c.g);
+  const b = srgbToLinear(c.b);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return {
+    L: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    a: 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    b: 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  };
+}
+
+/** OKLCH lightness, chroma and hue (radians). */
+function oklch(c: RGBA): { l: number; c: number; h: number } {
+  const lab = oklab(c);
+  return { l: lab.L, c: Math.hypot(lab.a, lab.b), h: Math.atan2(lab.b, lab.a) };
+}
+
+/** Whether an OKLab colour lies inside the sRGB gamut. */
+function inSrgbGamut(L: number, a: number, b: number): boolean {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const rgb = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+  return rgb.every((v) => v >= -1e-6 && v <= 1 + 1e-6);
+}
+
+/**
+ * Chroma relative to the most sRGB allows at the colour's OKLCH lightness and
+ * hue (bisection): a perceptual saturation. Unlike absolute chroma it does not
+ * penalise a ramp of one hue (brand-500 and brand-700 differ in lightness, so
+ * in absolute chroma, but not in how saturated they read).
+ */
+function relativeChroma(lch: { l: number; c: number; h: number }): number {
+  let lo = 0;
+  let hi = 0.5;
+  for (let i = 0; i < 30; i++) {
+    const mid = (lo + hi) / 2;
+    if (inSrgbGamut(lch.l, mid * Math.cos(lch.h), mid * Math.sin(lch.h))) lo = mid;
+    else hi = mid;
+  }
+  return lo > 0 ? Math.min(1, lch.c / lo) : 0;
+}
+
 const WHITE: RGBA = { r: 255, g: 255, b: 255, a: 1 };
 
 /**
  * How consistent the palette's saturation is, compared within a colour role:
  * `text` (`color`), `fill` (`backgroundColor` with HSL lightness <= 85%) and
- * `tint` (`backgroundColor` lighter than that). Each role with 2+ DISTINCT
- * non-grey colours is scored 100 - 100 x CV of their saturation; the score is
- * the mean of those, weighted by distinct-colour count. A text colour and a
- * pale tint are not promised the same saturation, so they are never compared.
- * A translucent colour is composited over white before its role and
- * saturation are read; its alpha stays in its dedup key.
+ * `tint` (`backgroundColor` lighter than that). A translucent colour is first
+ * composited over white (its alpha stays in its dedup key). Neutrals — OKLCH
+ * chroma below `NEUTRAL_CHROMA` — are excluded. Each role with 2+ DISTINCT
+ * chromatic colours is scored 100 - 100 x CV of their relative chroma (chroma
+ * over the most sRGB allows at that lightness and hue); the score is the mean
+ * of those, weighted by distinct-colour count. A text colour and a pale tint
+ * are not promised the same saturation, so they are never compared.
  */
 export const saturationConsistency: MetricFunction = (elements) => {
   const colours: Record<ColourRole, Map<string, number>> = {
@@ -1404,13 +1472,14 @@ export const saturationConsistency: MetricFunction = (elements) => {
       // A translucent colour is read as it renders: composited over white (the
       // backdrop wcagContrastCompliance assumes), so a 10% blue is a tint.
       const shown = parsed.a < 1 ? compositeOver(parsed, WHITE) : parsed;
-      if (isGrayscale(shown)) continue;
+      const lch = oklch(shown);
+      if (lch.c < NEUTRAL_CHROMA) continue;
       const hsl = rgbToHsl(shown);
       const role: ColourRole = prop === 'color' ? 'text' : hsl.l <= 85 ? 'fill' : 'tint';
       const rgb = `${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)}`;
       const key =
         parsed.a < 1 ? `rgba(${rgb}, ${Math.round(parsed.a * 100) / 100})` : `rgb(${rgb})`;
-      colours[role].set(key, hsl.s);
+      colours[role].set(key, relativeChroma(lch));
     }
   }
 
@@ -1437,7 +1506,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
 
   if (weight === 0)
     return makeResult('saturationConsistency', 'Saturation Consistency', 'color', null, [], {
-      unmeasured: 'no colour role has 2+ distinct non-grey colours',
+      unmeasured: 'no colour role has 2+ distinct chromatic colours',
       roles,
     });
 
