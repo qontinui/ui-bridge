@@ -1866,3 +1866,41 @@ describe('saturationConsistency excludes neutrals by OKLCH chroma and compares r
     expect(saturationConsistency(page, DESKTOP).score).toBe(61);
   });
 });
+
+describe('rows placed in a grid are judged by column alignment alone', () => {
+  it('an aligned 3-column grid (label, input, button over 3 rows) scores 100', () => {
+    // Gaps per row are 144 and 20: as rows they would score 22.
+    const page = [
+      el('form', 'generic', { x: 0, y: 0, width: 600, height: 200 }, { tagName: 'form' }),
+      ...[0, 1, 2].flatMap((r) => [
+        el(
+          `row${r}`,
+          'generic',
+          { x: 0, y: r * 60, width: 600, height: 50 },
+          { tagName: 'div', parentId: 'form' }
+        ),
+        el(
+          `lbl${r}`,
+          'label',
+          { x: 16, y: r * 60 + 10, width: 40, height: 20 },
+          { tagName: 'label', parentId: `row${r}` }
+        ),
+        el(
+          `in${r}`,
+          'input',
+          { x: 200, y: r * 60 + 5, width: 180, height: 40 },
+          { tagName: 'input', parentId: `row${r}` }
+        ),
+        el(
+          `btn${r}`,
+          'button',
+          { x: 400, y: r * 60 + 5, width: 80, height: 40 },
+          { tagName: 'button', parentId: `row${r}` }
+        ),
+      ]),
+    ];
+    const result = spacingConsistency(page, DESKTOP);
+    expect(result.rawData?.grids).toEqual([{ parentId: 'form', columns: 3, misaligned: 0 }]);
+    expect(result.score).toBe(100);
+  });
+});
