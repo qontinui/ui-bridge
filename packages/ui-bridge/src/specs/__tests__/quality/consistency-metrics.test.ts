@@ -456,7 +456,7 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
     height: 'auto',
   };
 
-  it('three identical 44 px buttons plus a 0x0 button and a 224x60 two-line button score 100, both excluded', () => {
+  it('three identical 44 px buttons plus a 0x0 button and a 224x60 card-button holding a registered span score 100, both excluded', () => {
     const page = [
       ...[0, 1, 2].map((i) =>
         el(
@@ -481,12 +481,21 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
         { tagName: 'button', text: 'Mein Konto Musterfirma GmbH' },
         {
           ...PAGE_BUTTON,
-          // (60 - 1 - 1 - 1 - 1) / 21 = 2.67 lines: clearly more than two.
           paddingTop: '1px',
           paddingBottom: '1px',
           border: '1px solid rgb(209, 213, 219)',
           fontSize: '14px',
           lineHeight: '21px',
+        }
+      ),
+      // The live card-button holds a registered roles span: composite by rule (a).
+      el(
+        'account-roles',
+        'generic',
+        { x: 1010, y: 34, width: 120, height: 20 },
+        {
+          tagName: 'span',
+          parentId: 'account',
         }
       ),
     ];
@@ -499,12 +508,11 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
     ]);
   });
 
-  it('a single-line button held at its min-height is not composite, however little padding it has', () => {
+  it('differently styled shell buttons are measured; the card-button holding a registered span is composite', () => {
     // Source: plan 2026-11-28-ui-bridge-balance-and-consistency-metrics-read-what-renders-and-score-nothing-measured-as-null,
     // Phase 1 reading (bauhaus /projekte at 320 px): the shell menu and account
     // buttons are 44 px high from `min-height: 44px` with `padding: 1px 12px`
-    // and a 21 px line height. Box height over line height reads 2.0 "lines",
-    // but the height is the floor, not the content.
+    // and a 21 px line height.
     const SHELL_BUTTON = {
       ...PAGE_BUTTON,
       paddingTop: '1px',
@@ -539,13 +547,22 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
         { tagName: 'button' },
         SHELL_BUTTON
       ),
-      // The same button grown past its floor to 60 px: (60 - 2) / 21 = 2.76 lines, composite.
+      // The 1280 card-button holds a registered span: composite by rule (a).
       el(
         'shell-card',
         'button',
         { x: 300, y: 100, width: 224, height: 60 },
         { tagName: 'button', text: 'Mein Konto Musterfirma GmbH' },
         SHELL_BUTTON
+      ),
+      el(
+        'shell-card-roles',
+        'generic',
+        { x: 310, y: 134, width: 120, height: 20 },
+        {
+          tagName: 'span',
+          parentId: 'shell-card',
+        }
       ),
     ];
     const result = buttonConsistency(page, DESKTOP);
@@ -1249,147 +1266,6 @@ describe('the inline exception needs own text and non-link parent text', () => {
   });
 });
 
-describe('a height at the min-height floor is not read as content', () => {
-  const BUTTON = {
-    paddingTop: '8px',
-    paddingBottom: '8px',
-    paddingLeft: '16px',
-    paddingRight: '16px',
-    borderRadius: '4px',
-    fontSize: '14px',
-    lineHeight: '21px',
-  };
-  const pair = [0, 1].map((i) =>
-    el(
-      `b${i}`,
-      'button',
-      { x: i * 150, y: 0, width: 120, height: 44 },
-      { tagName: 'button' },
-      {
-        ...BUTTON,
-        minHeight: '44px',
-      }
-    )
-  );
-
-  it('a 100 px min-height card AT its floor with no registered descendant is not composite by lines', () => {
-    // The height at the floor is not evidence of content: it may hold one line or three.
-    const page = [
-      ...pair,
-      el(
-        'card',
-        'button',
-        { x: 400, y: 0, width: 224, height: 100 },
-        { tagName: 'button' },
-        {
-          ...BUTTON,
-          minHeight: '100px',
-        }
-      ),
-    ];
-    const result = buttonConsistency(page, DESKTOP);
-    expect(result.rawData?.excluded).toEqual([]);
-    expect(result.rawData?.buttonCount).toBe(3);
-  });
-
-  it('the same 100 px card above a 44 px floor holds 4 lines and stays composite', () => {
-    const page = [
-      ...pair,
-      el(
-        'card',
-        'button',
-        { x: 400, y: 0, width: 224, height: 100 },
-        { tagName: 'button', text: 'Projekt Nordhafen Lager drei' },
-        {
-          ...BUTTON,
-          minHeight: '44px',
-        }
-      ),
-    ];
-    const result = buttonConsistency(page, DESKTOP);
-    expect(result.rawData?.excluded).toEqual([{ elementId: 'card', reason: 'composite' }]);
-    expect(result.rawData?.buttonCount).toBe(2);
-  });
-
-  it('a one-line button at min-height 48 / padding 0 / line-height 20, at its floor, is not composite', () => {
-    const page = [0, 1].map((i) =>
-      el(
-        `b${i}`,
-        'button',
-        { x: i * 150, y: 0, width: 120, height: 48 },
-        { tagName: 'button' },
-        {
-          ...BUTTON,
-          paddingTop: '0px',
-          paddingBottom: '0px',
-          lineHeight: '20px',
-          minHeight: '48px',
-        }
-      )
-    );
-    const result = buttonConsistency(page, DESKTOP);
-    expect(result.rawData?.excluded).toEqual([]);
-    expect(result.rawData?.buttonCount).toBe(2);
-  });
-
-  it('a percentage min-height is not a floor', () => {
-    // 60 px high, 1 px padding, 21 px line: 2.76 lines, judged as such.
-    const page = [
-      ...pair,
-      el(
-        'pct',
-        'button',
-        { x: 400, y: 0, width: 224, height: 60 },
-        { tagName: 'button', text: 'Projekt Nordhafen Lager drei' },
-        {
-          ...BUTTON,
-          paddingTop: '1px',
-          paddingBottom: '1px',
-          minHeight: '60%',
-        }
-      ),
-      el(
-        'half',
-        'button',
-        { x: 700, y: 0, width: 224, height: 60 },
-        { tagName: 'button', text: 'Projekt Nordhafen Lager drei' },
-        {
-          ...BUTTON,
-          paddingTop: '1px',
-          paddingBottom: '1px',
-          minHeight: '50%',
-        }
-      ),
-    ];
-    const result = buttonConsistency(page, DESKTOP);
-    expect(result.rawData?.excluded).toEqual([
-      { elementId: 'pct', reason: 'composite' },
-      { elementId: 'half', reason: 'composite' },
-    ]);
-  });
-
-  it('a button holding a registered icon or label element is composite (rule a)', () => {
-    const page = [
-      ...pair,
-      el(
-        'icon-btn',
-        'button',
-        { x: 400, y: 0, width: 120, height: 44 },
-        { tagName: 'button' },
-        BUTTON
-      ),
-      el(
-        'icon',
-        'generic',
-        { x: 410, y: 12, width: 20, height: 20 },
-        { tagName: 'span', parentId: 'icon-btn' }
-      ),
-    ];
-    const result = buttonConsistency(page, DESKTOP);
-    expect(result.rawData?.excluded).toEqual([{ elementId: 'icon-btn', reason: 'composite' }]);
-  });
-});
-
 describe('spacingConsistency needs a measured gap and real grid evidence', () => {
   it('a row whose siblings all overlap (an avatar stack) is unmeasured, not 100', () => {
     const result = spacingConsistency(row('avatars', [16, 46, 76, 106]), DESKTOP);
@@ -1547,91 +1423,6 @@ describe('saturationConsistency reads a translucent colour as it renders over wh
   });
 });
 
-describe('the min-height floor and line count respect box-sizing and borders', () => {
-  const BUTTON = {
-    paddingTop: '8px',
-    paddingBottom: '8px',
-    paddingLeft: '16px',
-    paddingRight: '16px',
-    borderRadius: '4px',
-    fontSize: '14px',
-    lineHeight: '21px',
-  };
-  const pair = [0, 1].map((i) =>
-    el(
-      `b${i}`,
-      'button',
-      { x: i * 150, y: 0, width: 120, height: 44 },
-      { tagName: 'button' },
-      {
-        ...BUTTON,
-        boxSizing: 'border-box',
-        minHeight: '44px',
-      }
-    )
-  );
-
-  it('a content-box 44 px floor with 8/8 padding renders 60 px tall: at its floor, not composite', () => {
-    const page = [
-      ...pair,
-      el(
-        'cb',
-        'button',
-        { x: 400, y: 0, width: 120, height: 60 },
-        { tagName: 'button' },
-        {
-          ...BUTTON,
-          boxSizing: 'content-box',
-          minHeight: '44px',
-        }
-      ),
-    ];
-    const result = buttonConsistency(page, DESKTOP);
-    expect(result.rawData?.excluded).toEqual([]);
-  });
-
-  it('an 80 px button under border-box is above its 44 px floor and read by lines (composite)', () => {
-    // (80 - 16) / 21 = 3.05 lines.
-    const page = [
-      ...pair,
-      el(
-        'bb',
-        'button',
-        { x: 400, y: 0, width: 120, height: 80 },
-        { tagName: 'button', text: 'Projekt Nordhafen Lager drei' },
-        {
-          ...BUTTON,
-          boxSizing: 'border-box',
-          minHeight: '44px',
-        }
-      ),
-    ];
-    const result = buttonConsistency(page, DESKTOP);
-    expect(result.rawData?.excluded).toEqual([{ elementId: 'bb', reason: 'composite' }]);
-  });
-
-  it('border widths are not content: a 56 px button with 2 px borders stays under 2.5 lines', () => {
-    // (56 - 2 - 2) / 21 = 2.48 lines; counting the borders read 2.67.
-    const page = [
-      ...pair,
-      el(
-        'bordered',
-        'button',
-        { x: 400, y: 0, width: 120, height: 56 },
-        { tagName: 'button', text: 'Speichern' },
-        {
-          ...BUTTON,
-          paddingTop: '0px',
-          paddingBottom: '0px',
-          border: '2px solid rgb(0, 0, 0)',
-        }
-      ),
-    ];
-    const result = buttonConsistency(page, DESKTOP);
-    expect(result.rawData?.excluded).toEqual([]);
-  });
-});
-
 describe('the inline exception reads redacted and truncated parent text as unknown', () => {
   const links = (parentText: string, texts: string[]) => [
     el(
@@ -1756,80 +1547,6 @@ describe('the inline exception strips redaction from link texts and reads near-c
   });
 });
 
-describe('composite rule (b) reads only a texted button, and only past 2.5 lines', () => {
-  const FIXED = {
-    paddingTop: '0px',
-    paddingBottom: '0px',
-    paddingLeft: '16px',
-    paddingRight: '16px',
-    borderRadius: '4px',
-    fontSize: '14px',
-    lineHeight: '20px',
-  };
-  const pair = [0, 1].map((i) =>
-    el(
-      `b${i}`,
-      'button',
-      { x: i * 150, y: 0, width: 120, height: 44 },
-      { tagName: 'button', text: 'OK' },
-      FIXED
-    )
-  );
-
-  it('a one-line fixed-height h-11 button (44 px, no padding, 20 px line: 2.2) is not composite', () => {
-    const page = [
-      ...pair,
-      el(
-        'save',
-        'button',
-        { x: 400, y: 0, width: 120, height: 44 },
-        { tagName: 'button', text: 'Speichern' },
-        FIXED
-      ),
-    ];
-    expect(buttonConsistency(page, DESKTOP).rawData?.excluded).toEqual([]);
-  });
-
-  it('a text-less h-10 icon button (40 px, 20 px line: 2.0) is not composite', () => {
-    const page = [
-      ...pair,
-      el(
-        'icon',
-        'button',
-        { x: 400, y: 0, width: 40, height: 40 },
-        { tagName: 'button', text: '' },
-        FIXED
-      ),
-    ];
-    expect(buttonConsistency(page, DESKTOP).rawData?.excluded).toEqual([]);
-  });
-
-  it('a three-line texted button above any floor is composite', () => {
-    // (66 - 0) / 20 = 3.3 lines.
-    const page = [
-      ...pair,
-      el(
-        'three',
-        'button',
-        { x: 400, y: 0, width: 160, height: 66 },
-        { tagName: 'button', text: 'Projekt Nordhafen Lager drei' },
-        FIXED
-      ),
-    ];
-    expect(buttonConsistency(page, DESKTOP).rawData?.excluded).toEqual([
-      { elementId: 'three', reason: 'composite' },
-    ]);
-  });
-
-  it('without collected structure rule (b) does not apply', () => {
-    const page = [
-      ...pair,
-      el('tall', 'button', { x: 400, y: 0, width: 160, height: 66 }, undefined, FIXED),
-    ];
-    expect(buttonConsistency(page, DESKTOP).rawData?.excluded).toEqual([]);
-  });
-});
-
 describe('saturationConsistency excludes neutrals by OKLCH chroma and compares relative chroma', () => {
   const swatch = (id: string, color: string, backgroundColor = 'rgba(0, 0, 0, 0)') =>
     el(id, 'generic', { x: 0, y: 0, width: 10, height: 10 }, undefined, { color, backgroundColor });
@@ -1902,5 +1619,89 @@ describe('rows placed in a grid are judged by column alignment alone', () => {
     const result = spacingConsistency(page, DESKTOP);
     expect(result.rawData?.grids).toEqual([{ parentId: 'form', columns: 3, misaligned: 0 }]);
     expect(result.score).toBe(100);
+  });
+});
+
+describe('a composite button is one holding a rendered registered descendant (rule a only)', () => {
+  const BUTTON = {
+    paddingTop: '0px',
+    paddingBottom: '0px',
+    paddingLeft: '16px',
+    paddingRight: '16px',
+    borderRadius: '4px',
+    fontSize: '14px',
+    lineHeight: '20px',
+  };
+  const pair = [0, 1].map((i) =>
+    el(
+      `b${i}`,
+      'button',
+      { x: i * 150, y: 0, width: 120, height: 44 },
+      { tagName: 'button', text: 'OK' },
+      BUTTON
+    )
+  );
+
+  it('one-line texted fixed-height buttons (h-14: 56 px, h-11: 44 px, 20 px line) are not composite', () => {
+    const page = [
+      ...pair,
+      el(
+        'h14',
+        'button',
+        { x: 400, y: 0, width: 120, height: 56 },
+        { tagName: 'button', text: 'Speichern' },
+        BUTTON
+      ),
+      el(
+        'h11',
+        'button',
+        { x: 600, y: 0, width: 120, height: 44 },
+        { tagName: 'button', text: 'Abbrechen' },
+        BUTTON
+      ),
+    ];
+    expect(buttonConsistency(page, DESKTOP).rawData?.excluded).toEqual([]);
+  });
+
+  it('a 100 px card-button with no registered descendant is not composite', () => {
+    const page = [
+      ...pair,
+      el(
+        'card',
+        'button',
+        { x: 400, y: 0, width: 224, height: 100 },
+        { tagName: 'button', text: 'Projekt Nordhafen Lager drei' },
+        {
+          ...BUTTON,
+          paddingTop: '8px',
+          paddingBottom: '8px',
+        }
+      ),
+    ];
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.rawData?.excluded).toEqual([]);
+    expect(result.rawData?.buttonCount).toBe(3);
+  });
+
+  it('a button holding a registered icon or label element is composite', () => {
+    const page = [
+      ...pair,
+      el(
+        'icon-btn',
+        'button',
+        { x: 400, y: 0, width: 120, height: 44 },
+        { tagName: 'button' },
+        BUTTON
+      ),
+      el(
+        'icon',
+        'generic',
+        { x: 410, y: 12, width: 20, height: 20 },
+        { tagName: 'span', parentId: 'icon-btn' }
+      ),
+    ];
+    expect(buttonConsistency(page, DESKTOP).rawData?.excluded).toEqual([
+      { elementId: 'icon-btn', reason: 'composite' },
+    ]);
   });
 });

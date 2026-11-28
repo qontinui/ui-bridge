@@ -149,9 +149,8 @@ function readBorder(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
 }
 
 /**
- * The `border` shorthand's width (px), style and colour tokens — the one
- * tokenizer `readBorder` and `borderWidthPx` share, so both read a width by
- * the same grammar (`<number>px`). Null when the shorthand is absent or empty.
+ * The `border` shorthand's width (`<number>px`), style and colour tokens.
+ * Null when the shorthand is absent or empty.
  */
 function parseBorderShorthand(
   el: ElementDesignData
@@ -217,16 +216,6 @@ function isSurface(el: ElementDesignData): boolean {
   if (isVisibleColor(parseColor(el.styles.backgroundColor))) return true;
   if (readBorder(el) === 'visible') return true;
   return hasVisibleShadow(el);
-}
-
-/**
- * The width of each side's border, from the `border` shorthand (uniform
- * sides); 0 when the shorthand is unreadable or draws no border.
- */
-function borderWidthPx(el: ElementDesignData): number {
-  const border = parseBorderShorthand(el);
-  if (!border || border.style === 'none' || border.style === 'hidden') return 0;
-  return border.width;
 }
 
 /**
@@ -1865,52 +1854,13 @@ function idsWithRenderedDescendant(elements: readonly ElementDesignData[]): Set<
 }
 
 /**
- * Lines of content a button holds: its content height (less vertical padding
- * and border widths) over its line height. A
- * line height that does not resolve to px (`normal`) falls back to 1.2 x the
- * font size, and says so (`fallback`). A button whose rendered height is its
- * `min-height` floor (a px value; a percentage or other unit is no floor;
- * compared with the content box under `box-sizing: content-box`, else the
- * border box)
- * carries no reading of its content — the height is the floor's, one line or
- * three — so it is not read at all (null): composite rule (b) does not judge
- * it, and rule (a) still does.
- */
-function contentLines(el: ElementDesignData): { lines: number; fallback: boolean } | null {
-  const minHeight: unknown = el.styles.minHeight;
-  const floor =
-    typeof minHeight === 'string' && minHeight.trim().toLowerCase().endsWith('px')
-      ? parsePx(minHeight)
-      : 0;
-  const padding = parsePx(el.styles.paddingTop) + parsePx(el.styles.paddingBottom);
-  const borders = 2 * borderWidthPx(el);
-  const content = el.rect.height - padding - borders;
-  // `min-height` bounds the content box under content-box, the border box otherwise.
-  const contentBox =
-    String(el.styles.boxSizing ?? '')
-      .trim()
-      .toLowerCase() === 'content-box';
-  const floored = contentBox ? content : el.rect.height;
-  if (floor > 0 && floored <= floor + 0.5) return null;
-  const px = parsePx(el.styles.lineHeight);
-  if (px > 0) return { lines: content / px, fallback: false };
-  const fontSize = parsePx(el.styles.fontSize);
-  if (fontSize > 0) return { lines: content / (1.2 * fontSize), fallback: true };
-  return null;
-}
-
-/** Composite rule (b): content of this many line heights is more than two lines. */
-const COMPOSITE_MIN_LINES = 2.5;
-
-/**
  * The styling consistency of the page's buttons. Reads rendered, reachable
  * buttons only (`targetPopulation`), and leaves out a composite — a button
- * that holds a rendered registered element (rule a; a registered icon or
- * label span inside a button counts too), or, for a button with text of its
- * own, content of at least 2.5 line heights (rule b: clearly more than two
- * lines, since a fixed height such as Tailwind's h-11 can hold one line in
- * 2.2) — which is a card or disclosure styled as a button, not a member
- * of the button family. Height is the rendered `rect.height`: a computed
+ * that holds a rendered registered descendant (a card or disclosure styled as
+ * a button, such as an account card-button holding a roles span; a button
+ * holding a registered icon or label span counts too). It is not a member of
+ * the button family. Height alone does not make a composite: a fixed height
+ * (Tailwind h-11, h-14) cannot be told from content height. Height is the rendered `rect.height`: a computed
  * `height` is often `auto`.
  */
 export const buttonConsistency: MetricFunction = (elements) => {
@@ -1920,16 +1870,8 @@ export const buttonConsistency: MetricFunction = (elements) => {
   });
   const { included, excluded } = targetPopulation(candidates);
   const parents = idsWithRenderedDescendant(elements);
-  let lineHeightFallback = 0;
   const buttons = included.filter((el) => {
-    // Rule (b) reads only a button with text of its own: a text-less (icon)
-    // button's height says nothing about lines, and without structure there
-    // is no text to read.
-    const texted = (el.structure?.text ?? '').trim() !== '';
-    const lines = texted ? contentLines(el) : null;
-    if (lines?.fallback) lineHeightFallback++;
-    const composite =
-      parents.has(el.elementId) || (lines !== null && lines.lines >= COMPOSITE_MIN_LINES);
+    const composite = parents.has(el.elementId);
     if (composite) excluded.push({ elementId: el.elementId, reason: 'composite' });
     return !composite;
   });
@@ -1970,7 +1912,6 @@ export const buttonConsistency: MetricFunction = (elements) => {
     buttonCount: buttons.length,
     cv,
     excluded,
-    ...(lineHeightFallback > 0 ? { lineHeightFallback } : {}),
   });
 };
 
