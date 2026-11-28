@@ -981,3 +981,66 @@ describe('evaluateQuality on a 320 px single-column page (bauhaus /projekte shap
     expect(metric('containerEfficiency')?.score).toBeNull();
   });
 });
+
+// ============================================================================
+// Review round 2
+// ============================================================================
+
+describe('review round 2: spacingConsistency', () => {
+  it('A1: three cards side by side, each holding a title + price line, form no grid and score 100', () => {
+    const page = [
+      el('cards', 'generic', { x: 0, y: 96, width: 1280, height: 128 }, { tagName: 'div' }),
+      ...[16, 316, 616].flatMap((x, i) => [
+        el(
+          `card${i}`,
+          'generic',
+          { x, y: 100, width: 280, height: 120 },
+          { tagName: 'article', parentId: 'cards' }
+        ),
+        el(
+          `title${i}`,
+          'heading',
+          { x: x + 16, y: 116, width: 120, height: 24 },
+          {
+            tagName: 'h3',
+            parentId: `card${i}`,
+          }
+        ),
+        el(
+          `price${i}`,
+          'paragraph',
+          { x: x + 200, y: 116, width: 60, height: 24 },
+          {
+            tagName: 'p',
+            parentId: `card${i}`,
+          }
+        ),
+      ]),
+    ];
+    const result = spacingConsistency(page, DESKTOP);
+    expect(result.rawData?.grids).toEqual([]);
+    expect(result.score).toBe(100);
+  });
+
+  it('A2: without structure, a wrapper sharing its row band does not delete the row', () => {
+    // A zero-padding nav at y 20 holding four evenly spaced buttons at y 20.
+    const page = [
+      el('nav', 'generic', { x: 0, y: 20, width: 1280, height: 40 }),
+      ...[16, 92, 168, 244].map((x, i) =>
+        el(`t${i}`, 'button', { x, y: 20, width: 60, height: 40 })
+      ),
+    ];
+    const result = spacingConsistency(page, DESKTOP);
+    expect(result.rawData?.groupBy).toBe('geometry');
+    expect(result.score).toBe(100);
+    expect(result.rawData?.gapCount).toBe(3);
+  });
+
+  it('A3: an overlap between siblings is not a 0 px gap; it is counted apart', () => {
+    // x 16 (to 76), 60 (overlaps the first), then gaps of 16 and 16.
+    const result = spacingConsistency(row('toolbar', [16, 60, 136, 212]), DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.gapCount).toBe(2);
+    expect(result.rawData?.overlaps).toBe(1);
+  });
+});

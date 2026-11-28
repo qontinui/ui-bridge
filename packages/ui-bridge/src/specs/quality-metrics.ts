@@ -668,100 +668,104 @@ function yBands(elements: readonly ElementDesignData[], tolerance = 5): ElementD
   return bands.map((b) => b.sort((a, c) => a.rect.x - c.rect.x));
 }
 
-/** Horizontal gaps between consecutive items of a row (an overlap counts as 0). */
-function rowGaps(items: readonly ElementDesignData[]): number[] {
+/**
+ * Horizontal gaps between consecutive items of a row. An overlap is not a
+ * gap (a 0 would pull the CV of a regular row down), so it is left out and
+ * counted.
+ */
+function rowGaps(items: readonly ElementDesignData[]): { gaps: number[]; overlaps: number } {
   const gaps: number[] = [];
+  let overlaps = 0;
   for (let i = 1; i < items.length; i++) {
     const prev = items[i - 1];
-    gaps.push(Math.max(0, items[i].rect.x - (prev.rect.x + prev.rect.width)));
+    const gap = items[i].rect.x - (prev.rect.x + prev.rect.width);
+    if (gap < 0) overlaps++;
+    else gaps.push(gap);
   }
-  return gaps;
+  return { gaps, overlaps };
+}
+
+/** The x and y extent of a row's items. */
+function rowExtent(r: SiblingRow): { x1: number; x2: number; y1: number; y2: number } {
+  return {
+    x1: Math.min(...r.items.map((el) => el.rect.x)),
+    x2: Math.max(...r.items.map((el) => el.rect.x + el.rect.width)),
+    y1: Math.min(...r.items.map((el) => el.rect.y)),
+    y2: Math.max(...r.items.map((el) => el.rect.y + el.rect.height)),
+  };
 }
 
 /**
- * How evenly sibling elements are spaced. Siblings are elements of one
- * parent (`structure.parentId`; without collected structure, elements of one
- * y band that no other element of the band contains) in one 5 px y band. A
- * row of 3+ siblings is scored by the CV of its gaps (a two-item row has one
- * gap and no variance of its own, e.g. a space-between header). Rows of equal
- * item count (2+) under one parent, or under parents that share a parent,
- * form a grid, judged by column alignment: a column whose left edges spread
- * more than 2 px across rows is misaligned (its gaps vary by design: labels
- * differ in width). Row-to-row spacing is vertical, not this metric's
- * question.
- *
- * score = (gap-count-weighted mean of 100 − 100 × CV over the measured rows,
- * or 100 when only grids are measured) × (1 − misaligned columns / grid
- * columns).
+ * Sibling rows: by `structure.parentId` when every rendered element carries
+ * structure, else by geometry — the y band's elements less any that contains
+ * 2+ other members of the band (a wrapper sharing its row's band, e.g. a
+ * zero-padding nav, is dropped; its items stay).
  */
-export const spacingConsistency: MetricFunction = (elements) => {
-  const rendered = elements.filter(isRendered);
-  const haveStructure = rendered.length > 0 && rendered.every((el) => el.structure !== undefined);
-
-  // Sibling rows, in y order per parent.
-  const rowsByParent = new Map<string, SiblingRow[]>();
-  const geometryRows: SiblingRow[] = [];
+function siblingRows(rendered: readonly ElementDesignData[], haveStructure: boolean): SiblingRow[] {
   if (haveStructure) {
     const byParent = new Map<string, ElementDesignData[]>();
     for (const el of rendered) {
       const p = el.structure?.parentId ?? '';
       byParent.set(p, [...(byParent.get(p) ?? []), el]);
     }
-    for (const [parentId, children] of byParent) {
-      rowsByParent.set(
-        parentId,
-        yBands(children).map((items) => ({ parentId, items }))
-      );
-    }
-  } else {
-    for (const band of yBands(rendered)) {
-      const items = band.filter(
-        (el) =>
-          !band.some(
-            (other) =>
-              other !== el &&
-              rectContains(other.rect, el.rect) &&
-              !rectContains(el.rect, other.rect)
-          )
-      );
-      geometryRows.push({ parentId: '', items });
-    }
+    return [...byParent].flatMap(([parentId, children]) =>
+      yBands(children).map((items) => ({ parentId, items }))
+    );
   }
+  return yBands(rendered).map((band) => ({
+    parentId: '',
+    items: band.filter(
+      (el) => band.filter((other) => other !== el && rectContains(el.rect, other.rect)).length < 2
+    ),
+  }));
+}
 
-  // Grids: runs of rows with an equal item count (2+). By structure, rows of
-  // one parent first, then rows whose parents share a parent; by geometry,
-  // consecutive rows.
+/**
+ * Split candidate rows into vertical stacks: a row joins a stack when it lies
+ * below every row in it (no y overlap) and overlaps the stack horizontally.
+ * Rows side by side (cards in a row) are never one stack, so their absolute
+ * left edges are never compared.
+ */
+function verticalStacks(rows: readonly SiblingRow[]): SiblingRow[][] {
+  const stacks: Array<{ rows: SiblingRow[]; x1: number; x2: number; y2: number }> = [];
+  const sorted = [...rows].sort((a, b) => rowExtent(a).y1 - rowExtent(b).y1);
+  for (const r of sorted) {
+    const e = rowExtent(r);
+    const stack = stacks.find((s) => e.y1 >= s.y2 && e.x1 < s.x2 && e.x2 > s.x1);
+    if (stack) {
+      stack.rows.push(r);
+      stack.x1 = Math.min(stack.x1, e.x1);
+      stack.x2 = Math.max(stack.x2, e.x2);
+      stack.y2 = Math.max(stack.y2, e.y2);
+    } else stacks.push({ rows: [r], x1: e.x1, x2: e.x2, y2: e.y2 });
+  }
+  return stacks.map((s) => s.rows);
+}
+
+/**
+ * Grids: vertically stacked rows of an equal item count (2+). By structure,
+ * rows of one parent first, then rows whose parents share a parent; by
+ * geometry, consecutive rows.
+ */
+function buildGrids(
+  rows: readonly SiblingRow[],
+  rendered: readonly ElementDesignData[],
+  haveStructure: boolean
+): Array<{ parentId: string; rows: SiblingRow[] }> {
   const grids: Array<{ parentId: string; rows: SiblingRow[] }> = [];
-  if (haveStructure) {
-    const parentOf = new Map(rendered.map((el) => [el.elementId, el.structure?.parentId ?? '']));
-    const loose: SiblingRow[] = [];
-    for (const [parentId, rows] of rowsByParent) {
-      const byCount = new Map<number, SiblingRow[]>();
-      for (const r of rows) {
-        if (r.items.length < 2) continue;
-        byCount.set(r.items.length, [...(byCount.get(r.items.length) ?? []), r]);
-      }
-      for (const group of byCount.values()) {
-        if (group.length >= 2) grids.push({ parentId, rows: group });
-        else loose.push(...group);
-      }
+  const addStacks = (parentId: string, group: SiblingRow[], loose?: SiblingRow[]): void => {
+    for (const stack of verticalStacks(group)) {
+      if (stack.length >= 2) grids.push({ parentId, rows: stack });
+      else loose?.push(...stack);
     }
-    const byGrandparent = new Map<string, SiblingRow[]>();
-    for (const r of loose) {
-      const key = `${r.items.length}|${parentOf.get(r.parentId) ?? ''}`;
-      byGrandparent.set(key, [...(byGrandparent.get(key) ?? []), r]);
-    }
-    for (const [key, group] of byGrandparent) {
-      const grandparent = key.slice(key.indexOf('|') + 1);
-      if (group.length >= 2 && grandparent) grids.push({ parentId: grandparent, rows: group });
-    }
-  } else {
+  };
+  if (!haveStructure) {
     let run: SiblingRow[] = [];
     const flush = (): void => {
-      if (run.length >= 2) grids.push({ parentId: '', rows: run });
+      if (run.length >= 2) addStacks('', run);
       run = [];
     };
-    for (const r of geometryRows) {
+    for (const r of rows) {
       if (r.items.length < 2) {
         flush();
         continue;
@@ -770,36 +774,73 @@ export const spacingConsistency: MetricFunction = (elements) => {
       run.push(r);
     }
     flush();
+    return grids;
   }
 
-  const allRows = haveStructure ? [...rowsByParent.values()].flat() : geometryRows;
-  const measuredRows = allRows.filter((r) => r.items.length >= 3);
+  const groupBy = (list: readonly SiblingRow[], key: (r: SiblingRow) => string) => {
+    const out = new Map<string, SiblingRow[]>();
+    for (const r of list) out.set(key(r), [...(out.get(key(r)) ?? []), r]);
+    return out;
+  };
+  const loose: SiblingRow[] = [];
+  const multi = rows.filter((r) => r.items.length >= 2);
+  for (const group of groupBy(multi, (r) => `${r.items.length}|${r.parentId}`).values())
+    addStacks(group[0].parentId, group, loose);
+  const parentOf = new Map(rendered.map((el) => [el.elementId, el.structure?.parentId ?? '']));
+  for (const group of groupBy(
+    loose,
+    (r) => `${r.items.length}|${parentOf.get(r.parentId) ?? ''}`
+  ).values()) {
+    const grandparent = parentOf.get(group[0].parentId) ?? '';
+    if (grandparent) addStacks(grandparent, group);
+  }
+  return grids;
+}
 
-  if (measuredRows.length === 0 && grids.length === 0)
-    return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', null, [], {
-      unmeasured: 'no row of 3+ siblings and no grid',
-      groupBy: haveStructure ? 'parentId' : 'geometry',
-    });
-
+/** The gap-count-weighted mean row score (100 − 100 × CV) over rows of 3+ siblings. */
+function scoreRows(measuredRows: readonly SiblingRow[]): {
+  score: number;
+  gapCount: number;
+  overlaps: number;
+  unevenRowCount: number;
+  unevenIds: string[];
+} {
   let weighted = 0;
   let gapCount = 0;
-  const unevenRows: string[] = [];
+  let overlaps = 0;
   let unevenRowCount = 0;
+  const unevenIds: string[] = [];
   for (const r of measuredRows) {
-    const gaps = rowGaps(r.items);
-    const cv = coefficientOfVariation(gaps);
-    const rowScore = Math.max(0, 100 - cv * 100);
-    weighted += rowScore * gaps.length;
-    gapCount += gaps.length;
+    const g = rowGaps(r.items);
+    overlaps += g.overlaps;
+    if (g.gaps.length === 0) continue;
+    const rowScore = Math.max(0, 100 - coefficientOfVariation(g.gaps) * 100);
+    weighted += rowScore * g.gaps.length;
+    gapCount += g.gaps.length;
     if (rowScore < 60) {
       unevenRowCount++;
-      unevenRows.push(...r.items.map((el) => el.elementId));
+      unevenIds.push(...r.items.map((el) => el.elementId));
     }
   }
-  const rowScore = gapCount > 0 ? weighted / gapCount : 100;
+  return {
+    score: gapCount > 0 ? weighted / gapCount : 100,
+    gapCount,
+    overlaps,
+    unevenRowCount,
+    unevenIds,
+  };
+}
 
-  const ALIGN_TOLERANCE = 2;
-  const gridReport: Array<{ parentId: string; columns: number; misaligned: number }> = [];
+const ALIGN_TOLERANCE = 2;
+
+/** Column alignment of each grid: a column whose left edges spread more than 2 px is misaligned. */
+function judgeGrids(grids: ReadonlyArray<{ parentId: string; rows: SiblingRow[] }>): {
+  report: Array<{ parentId: string; columns: number; misaligned: number }>;
+  columns: number;
+  misaligned: number;
+  misalignedIds: string[];
+} {
+  const report: Array<{ parentId: string; columns: number; misaligned: number }> = [];
   let columns = 0;
   let misaligned = 0;
   const misalignedIds: string[] = [];
@@ -813,19 +854,55 @@ export const spacingConsistency: MetricFunction = (elements) => {
         misalignedIds.push(...g.rows.map((r) => r.items[c].elementId));
       }
     }
-    gridReport.push({ parentId: g.parentId, columns: n, misaligned: gridMisaligned });
+    report.push({ parentId: g.parentId, columns: n, misaligned: gridMisaligned });
     columns += n;
     misaligned += gridMisaligned;
   }
+  return { report, columns, misaligned, misalignedIds };
+}
 
-  const score = rowScore * (columns > 0 ? 1 - misaligned / columns : 1);
+/**
+ * How evenly sibling elements are spaced. Siblings are elements of one
+ * parent (`structure.parentId`; without collected structure, the elements of
+ * one y band less any wrapper holding 2+ of them) in one 5 px y band. A row
+ * of 3+ siblings is scored by the CV of its gaps (a two-item row has one gap
+ * and no variance of its own, e.g. a space-between header); an overlap is not
+ * a gap, and is counted in `overlaps`. Vertically stacked rows of equal item
+ * count (2+) under one parent, or under parents that share a parent, form a
+ * grid, judged by column alignment: a column whose left edges spread more
+ * than 2 px across rows is misaligned (its gaps vary by design: labels differ
+ * in width). Rows side by side (cards in a row) are not a grid. Row-to-row
+ * spacing is vertical, not this metric's question.
+ *
+ * score = (gap-count-weighted mean of 100 − 100 × CV over the measured rows,
+ * or 100 when only grids are measured) × (1 − misaligned columns / grid
+ * columns).
+ */
+export const spacingConsistency: MetricFunction = (elements) => {
+  const rendered = elements.filter(isRendered);
+  const haveStructure = rendered.length > 0 && rendered.every((el) => el.structure !== undefined);
+  const rows = siblingRows(rendered, haveStructure);
+  const grids = buildGrids(rows, rendered, haveStructure);
+  const measuredRows = rows.filter((r) => r.items.length >= 3);
+
+  if (measuredRows.length === 0 && grids.length === 0)
+    return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', null, [], {
+      unmeasured: 'no row of 3+ siblings and no grid',
+      groupBy: haveStructure ? 'parentId' : 'geometry',
+    });
+
+  const rowResult = scoreRows(measuredRows);
+  const gridResult = judgeGrids(grids);
+  const { columns, misaligned } = gridResult;
+  const score = rowResult.score * (columns > 0 ? 1 - misaligned / columns : 1);
+
   const findings: MetricFinding[] = [];
-  if (unevenRows.length > 0) {
+  if (rowResult.unevenRowCount > 0) {
     findings.push({
       severity: 'warning',
-      message: `Uneven horizontal spacing between siblings in ${unevenRowCount} of ${measuredRows.length} row(s).`,
+      message: `Uneven horizontal spacing between siblings in ${rowResult.unevenRowCount} of ${measuredRows.length} row(s).`,
       recommendation: 'Use uniform gap values between sibling elements of the same row.',
-      elementIds: unevenRows.slice(0, 10),
+      elementIds: rowResult.unevenIds.slice(0, 10),
     });
   }
   if (misaligned > 0) {
@@ -833,15 +910,16 @@ export const spacingConsistency: MetricFunction = (elements) => {
       severity: 'warning',
       message: `${misaligned} of ${columns} grid column(s) are misaligned (left edges spread more than ${ALIGN_TOLERANCE}px across rows).`,
       recommendation: 'Align each column of a repeated row layout to one left edge.',
-      elementIds: misalignedIds.slice(0, 10),
+      elementIds: gridResult.misalignedIds.slice(0, 10),
     });
   }
 
   return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', score, findings, {
     groupBy: haveStructure ? 'parentId' : 'geometry',
     rows: measuredRows.length,
-    grids: gridReport,
-    gapCount,
+    grids: gridResult.report,
+    gapCount: rowResult.gapCount,
+    overlaps: rowResult.overlaps,
   });
 };
 
