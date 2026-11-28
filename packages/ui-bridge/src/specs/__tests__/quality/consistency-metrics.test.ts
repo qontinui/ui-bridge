@@ -160,14 +160,14 @@ describe('a metric with nothing to measure scores null with rawData.unmeasured',
   });
 
   it('the consistency metrics: two elements with no positive property value are unmeasured', () => {
-    // No box height (rect 0) and no font size: nothing positive to compare.
+    // Two inputs with no box are not rendered: fewer than 2 rendered inputs.
     const zero = { fontSize: '0px' };
     const inputs = [0, 1].map((i) =>
       el(`i${i}`, 'input', { x: 0, y: i * 60, width: 300, height: 0 }, undefined, zero)
     );
     const result = inputConsistency(inputs, DESKTOP);
     expectUnmeasured(result);
-    expect(result.rawData?.unmeasured).toBe('no property measured on 2+ elements');
+    expect(result.rawData?.unmeasured).toBe('fewer than 2 rendered inputs');
   });
 });
 
@@ -1856,5 +1856,34 @@ describe('a shifted row of equal-width cells is misaligned, not flow', () => {
       { parentId: 'table', columns: 3, misaligned: 3, flowColumns: 0 },
     ]);
     expect(result.score).toBeLessThan(100);
+  });
+});
+
+describe('inputConsistency reads rendered, reachable inputs', () => {
+  it('a hidden input’s padding, radius and font no longer affect the CV, and it is reported excluded', () => {
+    const FIELD = {
+      paddingTop: '8px',
+      paddingBottom: '8px',
+      borderRadius: '4px',
+      fontSize: '16px',
+    };
+    const page = [
+      el('a', 'input', { x: 0, y: 0, width: 300, height: 40 }, { tagName: 'input' }, FIELD),
+      el('b', 'input', { x: 0, y: 60, width: 300, height: 40 }, { tagName: 'input' }, FIELD),
+      el(
+        'ghost',
+        'input',
+        { x: 0, y: 120, width: 300, height: 40 },
+        {
+          tagName: 'input',
+          visible: false,
+          hiddenReason: 'hidden',
+        },
+        { paddingTop: '2px', paddingBottom: '2px', borderRadius: '16px', fontSize: '12px' }
+      ),
+    ];
+    const result = inputConsistency(page, DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.excluded).toEqual([{ elementId: 'ghost', reason: 'hidden' }]);
   });
 });
