@@ -146,8 +146,9 @@ function readBorder(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
   if (width <= 0 || !style || style === 'none' || style === 'hidden') return 'none';
   // No colour in the shorthand: the border is drawn in the text colour. A
   // colour token that cannot be parsed is unreadable, as for a shadow layer.
-  const c = parseColor(colour ?? el.styles.color);
-  if (colour !== undefined && c === null) return 'unreadable';
+  const token = colour?.toLowerCase() === 'currentcolor' ? undefined : colour;
+  const c = parseColor(token ?? el.styles.color);
+  if (token !== undefined && c === null) return 'unreadable';
   return isVisibleColor(c) ? 'visible' : 'none';
 }
 
@@ -241,7 +242,8 @@ function isSurface(el: ElementDesignData): boolean {
 
 /**
  * A surface candidate skipped only because its border could not be read:
- * no background, no shadow, and an empty `border` shorthand.
+ * no background, no shadow, and an empty `border` shorthand or a border
+ * colour token that cannot be parsed.
  */
 function borderUnreadable(el: ElementDesignData): boolean {
   return !isSurface(el) && readBorder(el) === 'unreadable';
@@ -1466,9 +1468,12 @@ type ColourRole = 'text' | 'fill';
  * fill, so it is excluded (and counted) rather than compared. Lightness alone
  * does not make a colour neutral: bright fills sit above the lightness line
  * with brand-level chroma (Tailwind yellow-400 L 0.861 C 0.173, lime-300
- * L 0.897 C 0.179, cyan-300 L 0.865 C 0.115), while pale tints stay well below
+ * L 0.897 C 0.179, cyan-300 L 0.865 C 0.115), while the -50/-100 pale tints stay below
  * the chroma bound (blue-100 C 0.032, amber-100 C 0.058, the bauhaus tints
- * 0.005-0.018).
+ * 0.005-0.018; Tailwind v3 values). An absolute bound depends on hue: the
+ * sRGB gamut at high lightness is wider for yellow and green, so some -200
+ * shades (green-200 C 0.081, amber-200 0.115) are compared as fills while
+ * others (orange-200 0.073, sky-200 0.055) stay excluded.
  */
 const LIGHT_BACKGROUND_L = 0.85;
 const LIGHT_TINT_MAX_CHROMA = 0.08;
@@ -1550,8 +1555,8 @@ const WHITE: RGBA = { r: 255, g: 255, b: 255, a: 1 };
  * How consistent the palette's saturation is, compared within a colour role:
  * `text` (`color`) and `fill` (`backgroundColor`), over rendered elements
  * only. A translucent colour is first composited over white (its alpha stays
- * in its dedup key). A background lighter than OKLab L 0.85 is a near-neutral
- * surface: excluded, and its distinct colours counted in `excludedLightBackgrounds`. Neutrals —
+ * in its dedup key). A background lighter than OKLab L 0.85 with OKLCH chroma
+ * below `LIGHT_TINT_MAX_CHROMA` is a near-neutral surface or pale tint: excluded, and its distinct colours counted in `excludedLightBackgrounds`. Neutrals —
  * OKLCH chroma below `NEUTRAL_CHROMA` — are excluded. Each role with 2+
  * DISTINCT chromatic colours is scored 100 - 100 x CV of their relative
  * chroma (`relativeChroma`); the score is the mean of those, weighted by
