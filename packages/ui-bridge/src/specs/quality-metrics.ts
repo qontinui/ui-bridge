@@ -50,6 +50,11 @@ function elementArea(el: ElementDesignData): number {
   return el.rect.width * el.rect.height;
 }
 
+/** The area of a rect, 0 for none (a `clip` that did not overlap). */
+function areaOf(rect: { width: number; height: number } | null): number {
+  return rect ? rect.width * rect.height : 0;
+}
+
 // ============================================================================
 // UX Helpers
 // ============================================================================
@@ -350,15 +355,19 @@ export const horizontalBalance: MetricFunction = (allElements, viewport) => {
       unmeasured: 'no rendered leaf in the viewport',
     });
 
+  // Each leaf's (viewport-clipped) area is split at the midline, so a
+  // full-width leaf weighs the same on both sides and a 1 px shift moves the
+  // balance by 1 px of area, not by the whole leaf.
+  // The leaves are already clipped to the viewport, so its halves bound them.
   const midX = viewport.width / 2;
+  const leftHalf = { x: 0, y: 0, width: midX, height: viewport.height };
+  const rightHalf = { x: midX, y: 0, width: viewport.width - midX, height: viewport.height };
   let leftArea = 0;
   let rightArea = 0;
 
   for (const el of elements) {
-    const elMidX = el.rect.x + el.rect.width / 2;
-    const area = elementArea(el);
-    if (elMidX < midX) leftArea += area;
-    else rightArea += area;
+    leftArea += areaOf(clip(el.rect, leftHalf));
+    rightArea += areaOf(clip(el.rect, rightHalf));
   }
 
   const total = leftArea + rightArea;
@@ -388,6 +397,7 @@ export const horizontalBalance: MetricFunction = (allElements, viewport) => {
     ratio,
     leftArea,
     rightArea,
+    method: 'area-split-at-midline',
     leafCount: elements.length,
   });
 };
@@ -401,15 +411,17 @@ export const verticalBalance: MetricFunction = (allElements, viewport) => {
       unmeasured: 'no rendered leaf in the viewport',
     });
 
+  // Each leaf's (viewport-clipped) area is split at the midline, as in
+  // horizontalBalance; the viewport's halves bound the clipped leaves.
   const midY = viewport.height / 2;
+  const topHalf = { x: 0, y: 0, width: viewport.width, height: midY };
+  const bottomHalf = { x: 0, y: midY, width: viewport.width, height: viewport.height - midY };
   let topArea = 0;
   let bottomArea = 0;
 
   for (const el of elements) {
-    const elMidY = el.rect.y + el.rect.height / 2;
-    const area = elementArea(el);
-    if (elMidY < midY) topArea += area;
-    else bottomArea += area;
+    topArea += areaOf(clip(el.rect, topHalf));
+    bottomArea += areaOf(clip(el.rect, bottomHalf));
   }
 
   const total = topArea + bottomArea;
@@ -438,6 +450,7 @@ export const verticalBalance: MetricFunction = (allElements, viewport) => {
     ratio,
     topArea,
     bottomArea,
+    method: 'area-split-at-midline',
     leafCount: elements.length,
   });
 };
