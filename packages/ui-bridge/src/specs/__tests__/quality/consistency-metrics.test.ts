@@ -853,6 +853,16 @@ describe('surfaces: a background, a border or a shadow', () => {
     expect(result.rawData?.borderUnreadable).toBe(1);
   });
 
+  it('a border whose colour token cannot be parsed is unreadable, not "no border", and is counted', () => {
+    const cards = [
+      box('mixed', 16, 16, { border: '1px solid color-mix(in srgb, red 50%, blue)' }),
+      box('ok', 16, 240, { border: '1px solid rgb(0, 0, 0)' }),
+    ];
+    const result = cardConsistency(cards, DESKTOP);
+    expect(result.rawData?.cardCount).toBe(1);
+    expect(result.rawData?.borderUnreadable).toBe(1);
+  });
+
   it('a hidden bordered box is not a card', () => {
     const cards = [0, 1].map((i) =>
       el(
@@ -886,6 +896,30 @@ describe('surfaces: a background, a border or a shadow', () => {
     const result = containerEfficiency([container, child], DESKTOP);
     expect(result.score).toBe(100);
     expect(result.rawData?.containerCount).toBe(1);
+  });
+});
+
+describe('saturationConsistency keeps a bright chromatic fill even above the light-background line', () => {
+  it('a yellow-400 fill (OKLab L 0.861, C 0.173) is a fill, not an excluded light background', () => {
+    const page = [
+      el('f1', 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'rgb(17, 17, 17)',
+        backgroundColor: 'rgb(250, 204, 21)',
+      }),
+      el('f2', 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'rgb(17, 17, 17)',
+        backgroundColor: 'rgb(37, 99, 235)',
+      }),
+      el('surface', 'generic', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'rgb(17, 17, 17)',
+        backgroundColor: 'rgb(239, 246, 255)',
+      }),
+    ];
+    const result = saturationConsistency(page, DESKTOP);
+    const roles = result.rawData?.roles as Record<string, { colors: string[] }>;
+    expect(roles.fill.colors).toEqual(['rgb(250, 204, 21)', 'rgb(37, 99, 235)']);
+    // blue-50 (C about 0.015) is still a pale surface: excluded and counted.
+    expect(result.rawData?.excludedLightBackgrounds).toBe(1);
   });
 });
 
@@ -1855,7 +1889,8 @@ describe('a shifted row of equal-width cells is misaligned, not flow', () => {
     expect(result.rawData?.grids).toEqual([
       { parentId: 'table', columns: 3, misaligned: 3, flowColumns: 0 },
     ]);
-    expect(result.score).toBeLessThan(100);
+    // No measured row, 3 of 3 columns misaligned: 100 x (1 - 3/3).
+    expect(result.score).toBe(0);
   });
 });
 

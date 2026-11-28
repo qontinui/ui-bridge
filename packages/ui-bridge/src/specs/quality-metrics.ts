@@ -144,8 +144,10 @@ function readBorder(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
   if (!border) return 'unreadable';
   const { width, style, colour } = border;
   if (width <= 0 || !style || style === 'none' || style === 'hidden') return 'none';
-  // No colour in the shorthand: the border is drawn in the text colour.
+  // No colour in the shorthand: the border is drawn in the text colour. A
+  // colour token that cannot be parsed is unreadable, as for a shadow layer.
   const c = parseColor(colour ?? el.styles.color);
+  if (colour !== undefined && c === null) return 'unreadable';
   return isVisibleColor(c) ? 'visible' : 'none';
 }
 
@@ -1459,11 +1461,17 @@ function checkTriadic(hues: number[]): number {
 type ColourRole = 'text' | 'fill';
 
 /**
- * OKLab lightness above which a background is a near-neutral surface, not a
- * fill: its chroma is tiny and ill-conditioned, so it is excluded (and
- * counted) rather than compared.
+ * A light background (OKLab lightness above `LIGHT_BACKGROUND_L`) with chroma
+ * below `LIGHT_TINT_MAX_CHROMA` is a near-neutral surface or pale tint, not a
+ * fill, so it is excluded (and counted) rather than compared. Lightness alone
+ * does not make a colour neutral: bright fills sit above the lightness line
+ * with brand-level chroma (Tailwind yellow-400 L 0.861 C 0.173, lime-300
+ * L 0.897 C 0.179, cyan-300 L 0.865 C 0.115), while pale tints stay well below
+ * the chroma bound (blue-100 C 0.032, amber-100 C 0.058, the bauhaus tints
+ * 0.005-0.018).
  */
 const LIGHT_BACKGROUND_L = 0.85;
+const LIGHT_TINT_MAX_CHROMA = 0.08;
 
 /**
  * OKLCH chroma below which a colour is a neutral. HSL saturation calls cool
@@ -1567,7 +1575,11 @@ export const saturationConsistency: MetricFunction = (elements) => {
       const rgb = `${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)}`;
       const key =
         parsed.a < 1 ? `rgba(${rgb}, ${Math.round(parsed.a * 100) / 100})` : `rgb(${rgb})`;
-      if (prop === 'backgroundColor' && lch.l > LIGHT_BACKGROUND_L) {
+      if (
+        prop === 'backgroundColor' &&
+        lch.l > LIGHT_BACKGROUND_L &&
+        lch.c < LIGHT_TINT_MAX_CHROMA
+      ) {
         lightBackgrounds.add(key);
         continue;
       }
