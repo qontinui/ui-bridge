@@ -139,8 +139,25 @@ const BORDER_STYLES = new Set([
  * never detects a surface.
  */
 function readBorder(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
+  const border = parseBorderShorthand(el);
+  if (!border) return 'unreadable';
+  const { width, style, colour } = border;
+  if (width <= 0 || !style || style === 'none' || style === 'hidden') return 'none';
+  // No colour in the shorthand: the border is drawn in the text colour.
+  const c = parseColor(colour ?? el.styles.color);
+  return isVisibleColor(c) ? 'visible' : 'none';
+}
+
+/**
+ * The `border` shorthand's width (px), style and colour tokens — the one
+ * tokenizer `readBorder` and `borderWidthPx` share, so both read a width by
+ * the same grammar (`<number>px`). Null when the shorthand is absent or empty.
+ */
+function parseBorderShorthand(
+  el: ElementDesignData
+): { width: number; style: string; colour: string | undefined } | null {
   const raw: unknown = el.styles.border;
-  if (typeof raw !== 'string' || raw.trim() === '') return 'unreadable';
+  if (typeof raw !== 'string' || raw.trim() === '') return null;
   let width = 0;
   let style = '';
   const colour: string[] = [];
@@ -150,10 +167,7 @@ function readBorder(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
     else if (!width && /^[\d.]+px$/.test(lower)) width = parsePx(lower);
     else colour.push(token);
   }
-  if (width <= 0 || !style || style === 'none' || style === 'hidden') return 'none';
-  // No colour in the shorthand: the border is drawn in the text colour.
-  const c = parseColor(colour.length > 0 ? colour.join(' ') : el.styles.color);
-  return isVisibleColor(c) ? 'visible' : 'none';
+  return { width, style, colour: colour.length > 0 ? colour.join(' ') : undefined };
 }
 
 /** Split a CSS list on commas outside parentheses (`box-shadow` layers). */
@@ -177,9 +191,8 @@ function cssLayers(value: string): string[] {
  * Whether a `box-shadow` paints anything: at least one layer with a visible
  * colour (a layer with no colour token is drawn in the text colour) AND a
  * non-zero length — x or y offset, blur or spread (`inset` still counts). A
- * zero-length layer paints nothing whatever its colour: Tailwind's `ring-0`
- * computes to `<text colour> 0px 0px 0px 0px` (v3 adds a white `0 0 0 0`
- * offset layer), and `shadow-none` to transparent layers.
+ * layer with every length 0 paints nothing, whatever its colour (e.g.
+ * Tailwind's ring-0 / shadow-none layers).
  */
 function hasVisibleShadow(el: ElementDesignData): boolean {
   const shadow: unknown = el.styles.boxShadow;
@@ -211,16 +224,9 @@ function isSurface(el: ElementDesignData): boolean {
  * sides); 0 when the shorthand is unreadable or draws no border.
  */
 function borderWidthPx(el: ElementDesignData): number {
-  const raw: unknown = el.styles.border;
-  if (typeof raw !== 'string' || raw.trim() === '') return 0;
-  let width = 0;
-  let style = '';
-  for (const token of cssTokens(raw)) {
-    const lower = token.toLowerCase();
-    if (!style && BORDER_STYLES.has(lower)) style = lower;
-    else if (!width && lower.endsWith('px')) width = parsePx(lower);
-  }
-  return style === 'none' || style === 'hidden' ? 0 : width;
+  const border = parseBorderShorthand(el);
+  if (!border || border.style === 'none' || border.style === 'hidden') return 0;
+  return border.width;
 }
 
 /**
