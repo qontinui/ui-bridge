@@ -2,14 +2,20 @@
  * `informationDensity` category 2 — disproportionate space on the first
  * screen: a group of controls (a search, a filter form, a toolbar) that takes
  * more of it than the fields it holds can justify, and primary content (the
- * largest table, `primary-content.ts`) pushed off it by what stands above.
+ * largest table, else the longest list, `primary-content.ts`) pushed off it by what stands above.
  *
  * Adjacent control groups (a search above a filter form) are judged as one
  * CLUSTER. A cluster is judged when at least one of its controls is on the
  * first screen, or when its earliest control starts above the primary
  * content's top (reached or not): such a cluster stands between the reader
  * and the answer. Its controls decide that, not its group rect — a form that
- * wraps the whole page with every control below the table is not above it.
+ * wraps the whole page with every control below the primary content is not above it.
+ * "Above" here is vertical only, on purpose: a control cluster BESIDE the
+ * primary content (a sidebar) whose earliest control starts above the primary content's top is
+ * judged, although `primaryContentReach` leaves it out of the band it
+ * describes over the primary content's columns. Requiring horizontal overlap here
+ * would drop such a sidebar's charges once its controls leave the first
+ * screen, and the score would rise as content moves down (guarantee 2).
  * Four hit kinds, each naming
  * the groups and elements involved and carrying its own `penalty`:
  *
@@ -21,7 +27,7 @@
  *  - `out-of-proportion` — the primary content reaches the first screen (or
  *    there is none), and a cluster covers at least `CONTROL_SHARE_MAX` of the
  *    first screen and `CONTROL_TO_PRIMARY_RATIO` times the primary content's
- *    share (any share, when there is no table). ONE hit per page, naming
+ *    share (any share, when there is no primary content). ONE hit per page, naming
  *    every such cluster: "controls crowd out the primary content" is one
  *    fact, charged once however many clusters do the crowding;
  *  - `primary-below-fold` — the primary content does not reach the first
@@ -29,7 +35,7 @@
  *    controls, prose, other, blank). It replaces `out-of-proportion` there,
  *    so the same fact is still charged once. Its penalty is
  *    `PRIMARY_BELOW_FOLD_BASE` (equal to the one `out-of-proportion` charge
- *    it replaces) plus `PRIMARY_BELOW_FOLD_PER_SCREEN` per screen the table
+ *    it replaces) plus `PRIMARY_BELOW_FOLD_PER_SCREEN` per screen the primary content
  *    starts below the fold.
  *
  * Why these rules: a share clipped to the first screen falls as a cluster
@@ -44,14 +50,25 @@
  *  2. once the primary content does not reach, moving further down never
  *     raises this category's score: those clusters stay judged and the
  *     penalty grows with distance;
- *  3. when the clusters sit entirely above the table, the score never rises
+ *  3. when the clusters sit entirely above the primary content, the score never rises
  *     at any position.
  *
- * The residual, kept deliberately: while the table reaches,
+ * Unmeasured position: when the primary content's document rect lies entirely above 0
+ * (`positionKnown: false`, hand-built data with no `scrollY`), nothing that
+ * needs where the primary content is gets judged: no `primary-below-fold`, and no
+ * cluster judged for standing above it. `out-of-proportion` is judged exactly
+ * as when there is no primary content (any share of at least `CONTROL_SHARE_MAX`), never
+ * more leniently: an unmeasured primary content has no share to compare against, so it
+ * cannot excuse a cluster that would be charged on the same page with no
+ * primary content at all. `primaryContent.positionKnown` says the position is
+ * unmeasured. Clusters with a control on the first screen are still judged
+ * for `stacked-singletons` and `mergeable-rows`.
+ *
+ * The residual, kept deliberately: while the primary content reaches,
  * `out-of-proportion` is judged by the cluster's CLIPPED first-screen share,
- * so a cluster running past the fold beside the table (a tall sidebar) can
- * lose that charge as it moves down. Clusters that start below the table's
- * top are outside all three. A data-entry form below the table is a separate
+ * so a cluster running past the fold beside the primary content (a tall sidebar) can
+ * lose that charge as it moves down. Clusters that start below the primary content's
+ * top are outside all three. A data-entry form below the primary content is a separate
  * subject (`primaryActionBelowFold`), so both may fire.
  *
  * The score is `max(0, 100 - Σ hit.penalty)`.
@@ -134,7 +151,7 @@ export interface DisproportionResult {
     fields: number;
     buttons: number;
   }>;
-  primaryContent: { key: string; firstScreenShare: number } | null;
+  primaryContent: { key: string; firstScreenShare: number; positionKnown: boolean } | null;
 }
 
 /** The share of the first screen's area a rect covers (document coordinates). */
@@ -199,7 +216,11 @@ export function disproportionateSpace(
   const primary = selectPrimaryContent(groups);
   const primaryShare = primary ? firstScreenShare(primary.rect, viewport) : 0;
   const reach = primary ? primaryContentReach(elements, groups, viewport, textBlocks) : null;
-  const unreached = reach !== null && !reach.reaches;
+  // An unmeasured primary-content position judges nothing that needs it: no
+  // primary-below-fold, no cluster above it; out-of-proportion is judged as
+  // with no primary content.
+  const positionKnown = reach?.positionKnown ?? true;
+  const unreached = reach !== null && positionKnown && !reach.reaches;
   const primaryTop = primary ? documentTop(primary.rect, viewport) : 0;
 
   const controlGroups = all
@@ -243,7 +264,8 @@ export function disproportionateSpace(
     // clipped; the controls decide, not the group rect).
     const controlTops = [...fields, ...buttons].map((c) => documentTop(c.rect, viewport));
     const onFirstScreen = share > 0 && controlTops.some((t) => t < H);
-    const abovePrimary = primary !== undefined && Math.min(...controlTops) < primaryTop;
+    const abovePrimary =
+      primary !== undefined && positionKnown && Math.min(...controlTops) < primaryTop;
     if (!onFirstScreen && !abovePrimary) continue;
     const groupKeys = cluster.map((g) => g.key);
     const elementIds = [
@@ -291,7 +313,11 @@ export function disproportionateSpace(
       });
     }
 
-    // Unreached primary content is reported once, by `primary-below-fold`.
+    // Unreached primary content is reported once, by `primary-below-fold`;
+    // an unmeasured one is not `unreached` (that is gated on a known
+    // position), and its clipped share is 0, so the ratio test below reduces to
+    // the no-primary-content rule (any share at least CONTROL_SHARE_MAX), never more
+    // leniently.
     if (
       !unreached &&
       share >= CONTROL_SHARE_MAX &&
@@ -309,9 +335,11 @@ export function disproportionateSpace(
       .filter((r): r is Rect => r !== null);
     const area = viewport.width * viewport.height;
     const share = area > 0 ? unionArea(clipped) / area : 0;
-    const versus = primary
-      ? `the ${describeGroup(primary)} gets ${(primaryShare * 100).toFixed(0)}%`
-      : 'there is no table';
+    const versus = !primary
+      ? 'there is no primary content'
+      : positionKnown
+        ? `the ${describeGroup(primary)} gets ${(primaryShare * 100).toFixed(0)}%`
+        : `the ${describeGroup(primary)} has no measured position`;
     const fieldCount = crowding.reduce((s, c) => s + c.fields, 0);
     hits.push({
       kind: 'out-of-proportion',
@@ -324,15 +352,50 @@ export function disproportionateSpace(
     });
   }
 
-  if (reach && !reach.reaches) {
-    // Branch on the unrounded top; the on-screen px is floored, never overstated.
-    const where =
+  if (reach && reach.positionKnown && !reach.reaches) {
+    // Branch on the unrounded top. A primary content below the fold is never "0px
+    // below" it, and one that starts on the first screen never has "0px of it
+    // on" it. Either side of the fold the offset from H is rounded once (past
+    // the fold to the nearest px, at least 1; on it floored, so the on-screen
+    // px is never overstated: 39.6 is 39, not the 40 that would reach, and
+    // under 1px on screen, above document 0 too, is said as "less than 1px"
+    // rather than printed as 0 or rounded up to 1), and the
+    // printed top is derived from it (H + offset past the fold, H - offset on
+    // it), so the two numbers agree: 800.3 prints "801px, 1px below", never
+    // "800px, 1px below", and 799.7 prints "starts less than 1px above the
+    // end", never "800px, with only 0px". A primary content that starts on the
+    // first screen and fails to reach it crosses the fold (one wholly on screen
+    // reaches), so its on-screen px is H - top, unless its top is above
+    // document 0, where it "starts above the page" (no printed top: the reach's
+    // top is clamped to 0, which would be false) with the reach's own
+    // on-screen px. Exactly at the fold
+    // there is no offset. The hit's `topPx` field stays the rounded top, which
+    // the band partition telescopes to. So the reason's printed top and
+    // `hit.topPx` may differ by 1px, on either side of the fold: on it the
+    // printed top is H - floor(H - top), i.e. ceil(top) (700.3 prints 701,
+    // topPx 700), past it H + max(1, round(top - H))
+    // (800.3 prints 801, topPx 800). Both are deliberate: `topPx` must stay what the above-it
+    // partition sums to, and the reason must never print "0px" of the primary content
+    // on, or below, the first screen.
+    const pastFold = Math.max(1, Math.round(primaryTop - H));
+    const onFold = Math.floor(H - primaryTop);
+    const onScreen =
+      primaryTop < 0
+        ? reach.firstScreenPx < 1
+          ? `starts above the page, with less than 1px of it on the ${H}px first screen`
+          : `starts above the page, with only ${reach.firstScreenPx}px of it on the ${H}px first screen`
+        : onFold < 1
+          ? `starts less than 1px above the end of the ${H}px first screen`
+          : `starts at ${H - onFold}px, with only ${onFold}px of it on the ${H}px first screen`;
+    const starts =
       primaryTop < H
-        ? `with only ${reach.firstScreenPx}px of it on the ${H}px first screen`
-        : reach.screensBelow > 0
-          ? `${reach.screensBelow} screens below the ${H}px first screen`
-          : `${reach.topPx - H}px below the end of the ${H}px first screen`;
-    // The table first, then the registered elements above it, then the regions.
+        ? onScreen
+        : primaryTop === H
+          ? `starts at the end of the ${H}px first screen`
+          : reach.screensBelow > 0
+            ? `starts at ${reach.topPx}px, ${reach.screensBelow} screens below the ${H}px first screen`
+            : `starts at ${H + pastFold}px, ${pastFold}px below the end of the ${H}px first screen`;
+    // The primary content first, then the registered elements above it, then the regions.
     const ids = Array.from(
       new Set([reach.primary.key, ...reach.above.elementIds, ...reach.above.regionIds])
     );
@@ -346,7 +409,7 @@ export function disproportionateSpace(
       topPx: reach.topPx,
       screensBelow: reach.screensBelow,
       above: reach.above,
-      reason: `The ${describeGroup(reach.primary)} starts at ${reach.topPx}px, ${where}; above it: ${describeAbove(reach.above)}.`,
+      reason: `The ${describeGroup(reach.primary)} ${starts}; above it: ${describeAbove(reach.above)}.`,
     });
   }
 
@@ -355,6 +418,8 @@ export function disproportionateSpace(
     score: Math.max(0, 100 - penalty),
     hits,
     groups: summary,
-    primaryContent: primary ? { key: primary.key, firstScreenShare: round3(primaryShare) } : null,
+    primaryContent: primary
+      ? { key: primary.key, firstScreenShare: round3(primaryShare), positionKnown }
+      : null,
   };
 }

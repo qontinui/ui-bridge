@@ -9,6 +9,9 @@
  *  - the nearest REGISTERED ancestor (`parentId`), across unregistered wrappers;
  *  - the nearest functional group ancestor (form, search, table, toolbar,
  *    dialog, nav, else a list, else a sectioning region), registered or not;
+ *  - the nearest landmark ancestor (banner, navigation, main, contentinfo,
+ *    complementary), registered or not, starting from the density metric's
+ *    rule plus role-aware ancestor scoping;
  *  - scroll extent, tag, computed role, a button/input `type`;
  *  - the text of text-bearing elements, through the redaction-safe reader only.
  *
@@ -24,6 +27,8 @@ import { readElementVisibility, withVisibilityPass } from '../core/element-state
 import { pageViewportContext } from '../control/page-scroll-container';
 import type { QualityTextBlock, ViewportDimensions } from '../specs/quality-types';
 import { PRIMARY_LIST_MIN_ITEMS } from '../specs/quality/primary-content';
+import { landmarkOfRole, landmarkOfTag } from '../density/structure';
+import type { DensityLandmark } from '../density/schema';
 
 /** Tunable: the longest text read per element. */
 export const STRUCTURE_TEXT_MAX = 300;
@@ -73,28 +78,36 @@ const GROUP_SELECTOR = [
   '[role="navigation"]',
 ].join(',');
 /**
- * Lists. Kept apart from `GROUP_SELECTOR` on purpose: `closest` returns the
- * nearest match of the whole selector, so a `ul` in it would beat the `nav`
- * or `form` around it. A list claims an element only when no table, form, nav,
+ * Lists are kept apart from `GROUP_SELECTOR` on purpose: `closest` returns the
+ * nearest match of the whole selector, so a `ul` in it would beat the `nav` or
+ * `form` around it. A list claims an element only when no table, form, nav,
  * toolbar or dialog ancestor does, and it outranks the `article`/`section`
- * around its items (the cards of a result list are the list's members).
+ * around its items (the cards of a result list are the list's members). See
+ * `isListGroup` for which elements are lists.
  */
-/**
- * An explicit role other than `list`/`feed` takes the list semantics away
- * (`menu`, `tablist`, `listbox`, `presentation`, `none`: a menu is not a result
- * list), so `ul[role=menu]` is not a list group and its items resolve as they
- * did before lists existed. An EMPTY role attribute is treated as no role by
- * convention here (not verified against a browser's role mapping), so
- * `ul[role=""]` is still a list.
- */
-const LIST_SELECTOR =
-  'ul:not([role]),ol:not([role]),ul[role=""],ol[role=""],[role="list"],[role="feed"]';
-/** Every element that holds items of its own, whatever its role: an item belongs to the nearest. */
-const ANY_LIST_SELECTOR = 'ul,ol,[role="list"],[role="feed"]';
 const REGION_SELECTOR = 'section,[role="region"],article,aside,main,[role="main"]';
 
 /** Elements whose content is never a text block of its own. */
 const NON_TEXT_BLOCK = 'script,style,noscript,template,svg,button,a,select,option,textarea,input';
+
+/**
+ * Whether an element is a navigation group by its role: an explicit
+ * `navigation` role makes any element one, and a `<nav>` is one only while no
+ * other explicit role overrides its implicit navigation (none, `generic`, or
+ * `navigation` itself). So `<nav role="none">` / `role="presentation"`, and a
+ * `<nav>` given another landmark role (`role="main"`) or any other role, is
+ * not a nav group, read through the same `explicitRole` the landmark
+ * resolver uses. Only nav and list groups (`isListGroup`) are role-aware:
+ * form / table / dialog groups still match by tag and exact role string
+ * (`GROUP_SELECTOR`), and a token-list
+ * role such as `role="x navigation"` is a navigation landmark but not a nav
+ * group (the landmark already makes such a leaf chrome).
+ */
+function isNavigationGroup(el: Element): boolean {
+  const role = explicitRole(el);
+  if (role === 'navigation') return true;
+  return el.tagName.toLowerCase() === 'nav' && (role === null || role === 'generic');
+}
 
 function groupKind(el: Element): QualityGroupKind {
   const tag = el.tagName.toLowerCase();
@@ -104,14 +117,59 @@ function groupKind(el: Element): QualityGroupKind {
   if (tag === 'table' || role === 'table' || role === 'grid' || role === 'treegrid') return 'table';
   if (role === 'toolbar') return 'toolbar';
   if (tag === 'dialog' || role === 'dialog' || role === 'alertdialog') return 'dialog';
-  if (tag === 'nav' || role === 'navigation') return 'nav';
-  if (tag === 'ul' || tag === 'ol' || role === 'list' || role === 'feed') return 'list';
+  if (isNavigationGroup(el)) return 'nav';
+  if (isListGroup(el)) return 'list';
   return 'region';
 }
 
-/** The group root of an element: a functional ancestor, else a list, else a sectioning region. */
+/**
+ * Whether an element is a list group, read through the same `explicitRole`
+ * the nav groups and the landmark resolver use: an explicit `list` / `feed`
+ * role makes any element one, and a `ul` / `ol` is one only while no
+ * recognised explicit role overrides its implicit list (none, or `generic`,
+ * which keeps the tag's semantics as it does for landmarks). So `ul[role=menu]`
+ * / `tablist` / `listbox` / `presentation` / `none` is not a list group (a menu
+ * is not a result list) and its items resolve as they did before lists
+ * existed, while an empty or unrecognised role (`ul[role=""]`,
+ * `ul[role="x-custom"]`) falls back to the list, as ARIA's role fallback does.
+ */
+function isListGroup(el: Element): boolean {
+  const role = explicitRole(el);
+  if (role === 'list' || role === 'feed') return true;
+  const tag = el.tagName.toLowerCase();
+  return (tag === 'ul' || tag === 'ol') && (role === null || role === 'generic');
+}
+
+/** Every element that holds items of its own, whatever its role: an item belongs to the nearest. */
+function isListLike(el: Element): boolean {
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'ul' || tag === 'ol') return true;
+  const role = explicitRole(el);
+  return role === 'list' || role === 'feed';
+}
+
+/** The nearest of `el` and its ancestors that `pred` accepts. */
+function closestWhere(el: Element | null, pred: (e: Element) => boolean): Element | null {
+  for (let p = el; p; p = p.parentElement) if (pred(p)) return p;
+  return null;
+}
+
+/**
+ * The element's functional group: the nearest `GROUP_SELECTOR` ancestor that
+ * is a group by its role (a `<nav>` whose explicit role overrides navigation
+ * is skipped, and the search continues above it), else the nearest list group,
+ * else the nearest region.
+ */
 function groupRootOf(el: Element): Element | null {
-  return el.closest(GROUP_SELECTOR) ?? el.closest(LIST_SELECTOR) ?? el.closest(REGION_SELECTOR);
+  for (
+    let g = el.closest(GROUP_SELECTOR);
+    g;
+    g = g.parentElement?.closest(GROUP_SELECTOR) ?? null
+  ) {
+    const kind = groupKind(g);
+    if (kind !== 'region' && kind !== 'list') return g;
+  }
+  return closestWhere(el, isListGroup) ?? el.closest(REGION_SELECTOR);
 }
 
 /**
@@ -125,7 +183,9 @@ function isRenderedItem(item: Element): boolean {
 }
 
 const isArticle = (el: Element) =>
-  el.tagName.toLowerCase() === 'article' || el.getAttribute('role') === 'article';
+  el.tagName.toLowerCase() === 'article' || explicitRole(el) === 'article';
+const isListItem = (el: Element) =>
+  el.tagName.toLowerCase() === 'li' || explicitRole(el) === 'listitem';
 
 /**
  * The rendered items of a list: its `li` / `role=listitem` descendants whose
@@ -142,12 +202,14 @@ const isArticle = (el: Element) =>
  * top-level children.
  */
 function listItemCount(list: Element): number {
-  if ((list.getAttribute('role') ?? '').toLowerCase() === 'feed') {
+  const ownedHere = (e: Element) => closestWhere(e.parentElement, isListLike) === list;
+  if (explicitRole(list) === 'feed') {
     // The feed's own articles, hidden ones included: whether it HAS articles
     // does not depend on whether they render.
-    const owned = Array.from(list.querySelectorAll('article,[role="article"]')).filter((a) => {
-      if (a.closest(ANY_LIST_SELECTOR) !== list) return false;
-      for (let p = a.parentElement; p && p !== list; p = p.parentElement) if (isArticle(p)) return false;
+    const owned = Array.from(list.querySelectorAll('article,[role]')).filter((a) => {
+      if (!isArticle(a) || !ownedHere(a)) return false;
+      for (let p = a.parentElement; p && p !== list; p = p.parentElement)
+        if (isArticle(p)) return false;
       return true;
     });
     const rendered = owned.filter(isRenderedItem).length;
@@ -156,30 +218,22 @@ function listItemCount(list: Element): number {
       (child) => isRenderedItem(child) && !owned.some((a) => child.contains(a))
     ).length;
   }
-  return Array.from(list.querySelectorAll('li,[role="listitem"]')).filter(
-    (item) => item.closest(ANY_LIST_SELECTOR) === list && isRenderedItem(item)
+  return Array.from(list.querySelectorAll('li,[role]')).filter(
+    (item) => isListItem(item) && ownedHere(item) && isRenderedItem(item)
   ).length;
 }
 
 /**
- * The page's own chrome: below a `footer`/`header` that no `main`, `article`,
- * `section`, `aside` or `nav` scopes (those are the page's banner and
- * contentinfo landmarks only when unscoped), an `aside`, or an explicit
- * `banner` / `contentinfo` / `complementary` role.
+ * Whether a list's collected landmark (`landmarkResolver`) is the page's own
+ * chrome: every landmark but `main`. So a `header` / `footer` is chrome only
+ * when HTML-AAM's scoping makes it the banner / contentinfo (one inside
+ * `main`, `article`, `section`, `aside`, `nav`, or an ancestor with such a
+ * role, is not), an `aside` is complementary, and an explicit role decides
+ * over the tag — the same landmark that decides chrome above the primary
+ * content (`specs/quality/primary-content.ts` `isChrome`).
  */
-function inPageChrome(el: Element): boolean {
-  for (let p: Element | null = el.parentElement; p; p = p.parentElement) {
-    const tag = p.tagName.toLowerCase();
-    const role = (p.getAttribute('role') ?? '').toLowerCase();
-    if (role === 'banner' || role === 'contentinfo' || role === 'complementary' || tag === 'aside')
-      return true;
-    if (
-      (tag === 'header' || tag === 'footer') &&
-      !p.parentElement?.closest('main,article,section,aside,nav,[role="main"],[role="article"],[role="region"]')
-    )
-      return true;
-  }
-  return false;
+function isPageChromeLandmark(landmark: DensityLandmark | null): boolean {
+  return landmark !== null && landmark !== 'main';
 }
 
 /**
@@ -192,7 +246,11 @@ function inPageChrome(el: Element): boolean {
 function enclosingListCounts(list: Element, memo: Map<Element, number>): boolean {
   // Walk outward past enclosing lists too small to count (a 2-item facet list
   // between a tag list and the results) to the first one that does.
-  for (let outer = list.parentElement?.closest(LIST_SELECTOR); outer; outer = outer.parentElement?.closest(LIST_SELECTOR)) {
+  for (
+    let outer = closestWhere(list.parentElement, isListGroup);
+    outer;
+    outer = closestWhere(outer.parentElement, isListGroup)
+  ) {
     let n = memo.get(outer);
     if (n === undefined) {
       n = listItemCount(outer);
@@ -259,7 +317,11 @@ interface GroupIndex {
 }
 
 /** Groups, keyed by their registered id or numbered per kind in document order. */
-function buildGroupIndex(elements: readonly Element[], idOf: Map<Element, string>): GroupIndex {
+function buildGroupIndex(
+  elements: readonly Element[],
+  idOf: Map<Element, string>,
+  landmarkOf: (el: Element) => DensityLandmark | null
+): GroupIndex {
   const groupEls = new Set<Element>();
   const groupOfEl = new Map<Element, Element | null>();
   for (const element of elements) {
@@ -287,7 +349,7 @@ function buildGroupIndex(elements: readonly Element[], idOf: Map<Element, string
         ? {
             itemCount: listItemCount(g),
             ...(enclosingListCounts(g, itemCounts) ? { nestedInList: true } : {}),
-            ...(inPageChrome(g) ? { pageChrome: true } : {}),
+            ...(isPageChromeLandmark(landmarkOf(g)) ? { pageChrome: true } : {}),
           }
         : {}),
     });
@@ -298,6 +360,194 @@ function buildGroupIndex(elements: readonly Element[], idOf: Map<Element, string
       return g ? info.get(g) : undefined;
     },
   };
+}
+
+/** The non-abstract WAI-ARIA 1.2 roles (plus the 1.3 `image` synonym). */
+const ARIA_ROLES: ReadonlySet<string> = new Set([
+  'alert',
+  'alertdialog',
+  'application',
+  'article',
+  'banner',
+  'blockquote',
+  'button',
+  'caption',
+  'cell',
+  'checkbox',
+  'code',
+  'columnheader',
+  'combobox',
+  'complementary',
+  'contentinfo',
+  'definition',
+  'deletion',
+  'dialog',
+  'directory',
+  'document',
+  'emphasis',
+  'feed',
+  'figure',
+  'form',
+  'generic',
+  'grid',
+  'gridcell',
+  'group',
+  'heading',
+  'image',
+  'img',
+  'insertion',
+  'link',
+  'list',
+  'listbox',
+  'listitem',
+  'log',
+  'main',
+  'marquee',
+  'math',
+  'menu',
+  'menubar',
+  'menuitem',
+  'menuitemcheckbox',
+  'menuitemradio',
+  'meter',
+  'navigation',
+  'none',
+  'note',
+  'option',
+  'paragraph',
+  'presentation',
+  'progressbar',
+  'radio',
+  'radiogroup',
+  'region',
+  'row',
+  'rowgroup',
+  'rowheader',
+  'scrollbar',
+  'search',
+  'searchbox',
+  'separator',
+  'slider',
+  'spinbutton',
+  'status',
+  'strong',
+  'subscript',
+  'superscript',
+  'switch',
+  'tab',
+  'table',
+  'tablist',
+  'tabpanel',
+  'term',
+  'textbox',
+  'time',
+  'timer',
+  'toolbar',
+  'tooltip',
+  'tree',
+  'treegrid',
+  'treeitem',
+]);
+
+/**
+ * The element's explicit `role` (lower-cased): the first token that is a
+ * recognised ARIA role, as the ARIA role-fallback rule reads a token list
+ * (`role="x-custom navigation"` is navigation), or null when none is.
+ *
+ * `generic` is returned like any other recognised role, and the resolver
+ * below lets it keep the tag's implicit landmark (`<nav role="generic">` is
+ * still navigation). That is deliberate: it matches density's own resolver
+ * (`density/structure.ts`, which treats `generic` as no role), so the quality
+ * metrics and the density metric answer the same landmark for one element.
+ */
+function explicitRole(el: Element): string | null {
+  const tokens = (el.getAttribute('role') ?? '').trim().toLowerCase().split(/\s+/);
+  return tokens.find((t) => ARIA_ROLES.has(t)) ?? null;
+}
+
+/**
+ * The element's parent in the flat tree: the `<slot>` it is assigned to when
+ * it is slotted into a shadow tree, else its parent element, else, at the top
+ * of a shadow tree, the shadow root's host. A slotted light-DOM child renders
+ * inside the slot, so its landmark ancestry is the shadow tree's, not its
+ * light-DOM parent's (the host).
+ */
+function parentAcrossShadow(el: Element): Element | null {
+  const slot = el.assignedSlot;
+  if (slot) return slot;
+  if (el.parentElement) return el.parentElement;
+  const root = el.getRootNode();
+  return root.nodeType === Node.DOCUMENT_FRAGMENT_NODE && 'host' in root
+    ? ((root as ShadowRoot).host ?? null)
+    : null;
+}
+
+/**
+ * The implicit-tag equivalent of an explicit role that scopes a `header` /
+ * `footer` under HTML-AAM (an ancestor with role main, navigation,
+ * complementary, region or article scopes it as its tag would). Mapping the
+ * role onto a tag lets the walk reuse density's single sectioning rule in
+ * `landmarkOfTag` rather than keep a second set here.
+ */
+const SCOPING_ROLE_TAG: Readonly<Record<string, string>> = {
+  main: 'main',
+  navigation: 'nav',
+  complementary: 'aside',
+  region: 'section',
+  article: 'article',
+};
+
+/** The tag an ancestor contributes to a `header` / `footer`'s ancestry. */
+function scopingTagOf(el: Element): string {
+  const role = explicitRole(el);
+  // `none` / `presentation` strips the ancestor's semantics, its scoping
+  // included: `<article role="none"><header>` is scoped as if the article
+  // were a plain `div` (an empty tag scopes nothing).
+  if (role === 'none' || role === 'presentation') return '';
+  return (role !== null && SCOPING_ROLE_TAG[role]) || el.tagName.toLowerCase();
+}
+
+/**
+ * The nearest landmark of an element in the live DOM, the element itself
+ * included, registered or not, starting from the density metric's rule
+ * (`density/structure.ts` `landmarkOfRole` / `landmarkOfTag`): an explicit
+ * landmark role wins; with no role (or `generic`) the tag decides, and a
+ * `header` / `footer` is scoped by its ancestors' tags and scoping roles
+ * (HTML-AAM; see `SCOPING_ROLE_TAG`). The walk follows the flat tree: a
+ * slotted element steps to its slot, and the top of a shadow tree steps to its
+ * host, so the ancestry is complete and the scoping is always decidable
+ * (a `<header>` in a shadow tree hosted inside an `<article>` is not the
+ * banner). One exception: a node slotted into a CLOSED shadow root has no
+ * `assignedSlot`, so it walks its light-DOM ancestry (via the host), not the
+ * flat tree. Memoised for one
+ * collection: ancestry and roles may change between reports.
+ */
+function landmarkResolver(): (el: Element) => DensityLandmark | null {
+  const memo = new Map<Element, DensityLandmark | null>();
+  const own = (el: Element): DensityLandmark | null => {
+    const role = explicitRole(el);
+    const byRole = landmarkOfRole(role);
+    if (byRole !== null) return byRole;
+    // Any other explicit role overrides the tag's implicit one.
+    if (role !== null && role !== 'generic') return null;
+    const tag = el.tagName.toLowerCase();
+    const above: string[] = [];
+    if (tag === 'header' || tag === 'footer') {
+      for (let p = parentAcrossShadow(el); p; p = parentAcrossShadow(p)) {
+        above.unshift(scopingTagOf(p));
+      }
+    }
+    return landmarkOfTag(tag, above, true);
+  };
+  const landmarkOf = (el: Element): DensityLandmark | null => {
+    const known = memo.get(el);
+    if (known !== undefined) return known;
+    const parent = parentAcrossShadow(el);
+    const lm = own(el) ?? (parent ? landmarkOf(parent) : null);
+    memo.set(el, lm);
+    return lm;
+  };
+  return landmarkOf;
 }
 
 function nearestRegistered(el: Element, idOf: Map<Element, string>): string | undefined {
@@ -327,8 +577,12 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
     for (const { id, element } of live) if (!idOf.has(element)) idOf.set(element, id);
 
     const scan = textScan(idOf);
-    const { elements: blockEls, truncated: textBlocksTruncated } = findTextBlockElements(idOf, scan);
-    const groups = buildGroupIndex([...live.map((l) => l.element), ...blockEls], idOf);
+    const { elements: blockEls, truncated: textBlocksTruncated } = findTextBlockElements(
+      idOf,
+      scan
+    );
+    const landmarkOf = landmarkResolver();
+    const groups = buildGroupIndex([...live.map((l) => l.element), ...blockEls], idOf, landmarkOf);
 
     const structure = new Map<string, ElementStructure>();
     const scrollerMemo = new Map<Element, boolean>();
@@ -371,6 +625,7 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
             ? (element.getAttribute('type') ?? '').toLowerCase()
             : undefined,
         group: groups.groupOf(element),
+        landmark: landmarkOf(element),
       });
     }
 
@@ -394,6 +649,7 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
         rect: rectOf(el),
         parentId: nearestRegistered(el, idOf),
         group: groups.groupOf(el),
+        landmark: landmarkOf(el),
       });
     }
     return { structure, textBlocks, textBlocksTruncated };
@@ -487,7 +743,8 @@ function textScan(idOf: Map<Element, string>): TextScan {
   for (const el of idOf.keys()) if (isTextBearing(el)) registeredText.add(el);
   const wrapsRegisteredText = new Set<Element>();
   for (const el of registeredText) {
-    for (let p = el.parentElement; p && !wrapsRegisteredText.has(p); p = p.parentElement) wrapsRegisteredText.add(p);
+    for (let p = el.parentElement; p && !wrapsRegisteredText.has(p); p = p.parentElement)
+      wrapsRegisteredText.add(p);
   }
   const insideRegisteredText = (el: Element) => {
     for (let p = el.parentElement; p; p = p.parentElement) if (registeredText.has(p)) return true;
@@ -515,9 +772,14 @@ function scrollsOrClipsX(el: Element, view: Window, vp: ViewportDimensions): boo
   // scroller.
   if (CLIPS_X.has(style.overflowY) || el.scrollHeight <= el.clientHeight + 1) return true;
   const holdsGrid = holdsGridDirectly(el);
-  const landmark = el.tagName.toLowerCase() === 'main' || el.getAttribute('role') === 'main';
+  const isMainLandmark = el.tagName.toLowerCase() === 'main' || el.getAttribute('role') === 'main';
   return !isMainPane(
-    { landmark, holdsGrid, clientWidth: el.clientWidth, clientHeight: el.clientHeight },
+    {
+      landmark: isMainLandmark,
+      holdsGrid,
+      clientWidth: el.clientWidth,
+      clientHeight: el.clientHeight,
+    },
     vp.width,
     vp.height
   );
@@ -564,7 +826,7 @@ export function measuredViewport(): ViewportDimensions {
   const root =
     ctx.container === 'viewport'
       ? document.documentElement
-      : (document.body as HTMLElement | null) ?? document.documentElement;
+      : ((document.body as HTMLElement | null) ?? document.documentElement);
   return {
     width: ctx.viewportWidth,
     height: ctx.viewportHeight,

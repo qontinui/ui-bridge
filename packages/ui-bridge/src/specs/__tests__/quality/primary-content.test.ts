@@ -7,13 +7,14 @@
 import { describe, expect, it } from 'vitest';
 import type { ElementDesignData } from '../../../core/types';
 import type { QualityTextBlock, ViewportDimensions } from '../../quality-types';
-import { isRendered } from '../../quality/geometry';
+import { isRendered, renderedLeaves } from '../../quality/geometry';
 import { collectGroups } from '../../quality/functional-groups';
 import {
   primaryBelowFoldPenalty,
   primaryContentReach,
   selectPrimaryContent,
 } from '../../quality/primary-content';
+import { evaluateRegisteredQuality } from '../../quality-request';
 import { el, type Group } from './fixtures';
 
 const PHONE: ViewportDimensions = { width: 360, height: 740 };
@@ -250,24 +251,31 @@ describe('primary content: reach and what stands above it', () => {
   });
 
   it('text and links inside a registered header are chrome, not prose or other', () => {
+    // As collected: the header's descendants carry its banner landmark.
     const elements = [
       el(
         'shell.header',
         'generic',
         { x: 0, y: 0, width: 360, height: 80 },
-        { tagName: 'header', role: 'banner' }
+        { tagName: 'header', role: 'banner', landmark: 'banner' }
       ),
       el(
         'shell.title',
         'generic',
         { x: 16, y: 10, width: 200, height: 30 },
-        { tagName: 'span', parentId: 'shell.header', text: 'Shop' }
+        { tagName: 'span', parentId: 'shell.header', text: 'Shop', landmark: 'banner' }
       ),
       el(
         'shell.home',
         'link',
         { x: 16, y: 40, width: 120, height: 30 },
-        { tagName: 'a', role: 'link', parentId: 'shell.header', text: 'Start' }
+        {
+          tagName: 'a',
+          role: 'link',
+          parentId: 'shell.header',
+          text: 'Start',
+          landmark: 'banner',
+        }
       ),
       ...table(760),
     ];
@@ -294,12 +302,92 @@ describe('primary content: reach and what stands above it', () => {
         tagName: 'span',
         text: 'Shop',
         parentId: 'shell.header',
+        landmark: 'banner',
         rect: { x: 16, y: 10, width: 200, height: 30 },
       },
     ];
     const a = reach(elements, PHONE, blocks)!.above;
     expect(a.chromePx).toBe(80);
     expect(a.prosePx).toBe(0);
+  });
+
+  it('leaves and a text block whose only chrome evidence is the banner landmark are chrome', () => {
+    // No registered header at all: the shell header is an unregistered
+    // <header>, known only through each leaf's collected landmark.
+    const elements = [
+      el(
+        'shell.title',
+        'generic',
+        { x: 16, y: 10, width: 200, height: 30 },
+        { tagName: 'span', text: 'Shop', landmark: 'banner' }
+      ),
+      el(
+        'shell.home',
+        'link',
+        { x: 16, y: 40, width: 120, height: 30 },
+        { tagName: 'a', role: 'link', text: 'Start', landmark: 'banner' }
+      ),
+      el(
+        'view.intro',
+        'paragraph',
+        { x: 16, y: 120, width: 328, height: 40 },
+        { tagName: 'p', text: 'Einleitung', landmark: 'main' }
+      ),
+      ...table(760),
+    ];
+    const blocks: QualityTextBlock[] = [
+      {
+        id: 'dom:div.tagline#1',
+        tagName: 'div',
+        text: 'Ihr Shop',
+        landmark: 'banner',
+        rect: { x: 16, y: 70, width: 200, height: 20 },
+      },
+    ];
+    const a = reach(elements, PHONE, blocks)!.above;
+    // 10-70 (the two leaves) + 70-90 (the block).
+    expect(a.chromePx).toBe(80);
+    // The intro sits in the main landmark: prose, not chrome.
+    expect(a.prosePx).toBe(40);
+    expect(a.otherPx).toBe(0);
+    expect(a.elementIds).toEqual(['shell.title', 'shell.home', 'view.intro']);
+  });
+
+  it('a main, contentinfo or complementary landmark is not chrome', () => {
+    const elements = [
+      el(
+        'view.note',
+        'generic',
+        { x: 16, y: 100, width: 328, height: 40 },
+        { tagName: 'span', text: 'Hinweis', landmark: 'main' }
+      ),
+      el(
+        'view.aside',
+        'generic',
+        { x: 16, y: 200, width: 328, height: 40 },
+        { tagName: 'span', text: 'Seitenleiste', landmark: 'complementary' }
+      ),
+      ...table(760),
+    ];
+    const blocks: QualityTextBlock[] = [
+      {
+        id: 'dom:div.legal#1',
+        tagName: 'div',
+        text: 'Impressum',
+        landmark: 'contentinfo',
+        rect: { x: 16, y: 300, width: 328, height: 40 },
+      },
+      {
+        id: 'dom:div.intro#1',
+        tagName: 'div',
+        text: 'Einleitung',
+        landmark: 'main',
+        rect: { x: 16, y: 400, width: 328, height: 40 },
+      },
+    ];
+    const a = reach(elements, PHONE, blocks)!.above;
+    expect(a.chromePx).toBe(0);
+    expect(a.prosePx).toBe(160);
   });
 
   it('a region that wraps the table is not listed as standing above it; a region above it is', () => {
@@ -393,6 +481,146 @@ describe('primary content: reach and what stands above it', () => {
     expect(reach(zero(900))!.reaches).toBe(false);
   });
 
+  it('a zero-height table at document 0 has a known position; at -10 it does not', () => {
+    const zero = (top: number) => {
+      const group: Group = {
+        key: 'list.table',
+        kind: 'table',
+        rect: { x: 16, y: top, width: 328, height: 0 },
+      };
+      return [el('list.table', 'generic', group.rect, { tagName: 'table', group })];
+    };
+    const atZero = reach(zero(0))!;
+    expect(atZero.positionKnown).toBe(true);
+    expect(atZero.reaches).toBe(true);
+    expect(reach(zero(-10))!.positionKnown).toBe(false);
+  });
+
+  it('a leaf <header> whose collected landmark is null (inside an article) is not chrome', () => {
+    const elements = [
+      el(
+        'card.header',
+        'generic',
+        { x: 16, y: 100, width: 328, height: 40 },
+        { tagName: 'header', text: 'Bestellung 42', landmark: null }
+      ),
+      ...table(760),
+    ];
+    const a = reach(elements)!.above;
+    expect(a.chromePx).toBe(0);
+    expect(a.prosePx).toBe(40);
+    // Hand-built data with no landmark keeps the own-tag fallback.
+    const handBuilt = [
+      el(
+        'card.header',
+        'generic',
+        { x: 16, y: 100, width: 328, height: 40 },
+        { tagName: 'header', text: 'Bestellung 42' }
+      ),
+      ...table(760),
+    ];
+    expect(reach(handBuilt)!.above.chromePx).toBe(40);
+  });
+
+  /**
+   * Through collection to the metric (jsdom): a `<nav>` holding two
+   * registered paragraphs at 10-40 and 50-80, above a table at 900 on an
+   * 800x600 screen, with `navAttrs` on the nav. Returns the
+   * primary-below-fold hit's `above` partition.
+   */
+  function collectedNavAbove(navAttrs: string): { chromePx: number; prosePx: number } {
+    const page = document.createElement('div');
+    page.innerHTML = `
+      <nav id="pc-nav" ${navAttrs}>
+        <p id="pc-a">Seite 1 von 3</p>
+        <p id="pc-b">Weiter zur nächsten Seite</p>
+      </nav>
+      <table id="pc-table"><tr><th id="pc-col">Auftragsname</th></tr></table>`;
+    document.body.appendChild(page);
+    try {
+      const at = (id: string, y: number, w: number, h: number) => {
+        (document.getElementById(id) as HTMLElement).getBoundingClientRect = () =>
+          new DOMRect(0, y, w, h);
+      };
+      at('pc-nav', 0, 600, 100);
+      at('pc-a', 10, 300, 30);
+      at('pc-b', 50, 300, 30);
+      at('pc-table', 900, 600, 400);
+      at('pc-col', 900, 600, 40);
+      const byId = (id: string) => document.getElementById(id) as HTMLElement;
+      const report = evaluateRegisteredQuality(
+        [
+          { id: 'reg.a', element: byId('pc-a'), type: 'paragraph' },
+          { id: 'reg.b', element: byId('pc-b'), type: 'paragraph' },
+          { id: 'reg.table', element: byId('pc-table'), type: 'generic' },
+          { id: 'reg.col', element: byId('pc-col'), type: 'generic' },
+        ],
+        { viewport: { width: 800, height: 600 } },
+        null
+      );
+      const density = report.metrics.find((m) => m.metricId === 'informationDensity');
+      const raw = density?.rawData as {
+        categories: { disproportionateSpace: { hits: Array<Record<string, unknown>> } };
+      };
+      const hit = raw.categories.disproportionateSpace.hits.find(
+        (h) => h.kind === 'primary-below-fold'
+      ) as { above: { chromePx: number; prosePx: number } } | undefined;
+      expect(hit).toBeDefined();
+      return hit!.above;
+    } finally {
+      page.remove();
+    }
+  }
+
+  it('collected: the leaves of a <nav role="none"> or role="presentation" are not chrome', () => {
+    expect(collectedNavAbove('role="none"')).toMatchObject({ chromePx: 0, prosePx: 60 });
+    expect(collectedNavAbove('role="presentation"')).toMatchObject({ chromePx: 0, prosePx: 60 });
+    // Another landmark role overrides the nav's navigation as well.
+    expect(collectedNavAbove('role="complementary"')).toMatchObject({ chromePx: 0, prosePx: 60 });
+  });
+
+  it('collected: the leaves of a plain <nav> (or role="navigation") are chrome', () => {
+    expect(collectedNavAbove('')).toMatchObject({ chromePx: 60, prosePx: 0 });
+    expect(collectedNavAbove('role="navigation"')).toMatchObject({ chromePx: 60, prosePx: 0 });
+  });
+
+  it('hand-built data with no landmark keeps the own-tag fallback: a leaf <nav> is chrome', () => {
+    const handBuilt = [
+      el(
+        'card.nav',
+        'none',
+        { x: 16, y: 100, width: 328, height: 40 },
+        { tagName: 'nav', role: 'none', text: 'Seite 1 von 3' }
+      ),
+      ...table(760),
+    ];
+    expect(reach(handBuilt)!.above.chromePx).toBe(40);
+  });
+
+  it('a parentId cycle ends the leaf walk: both elements of the cycle are containers', () => {
+    const elements = [
+      el(
+        'a',
+        'generic',
+        { x: 0, y: 0, width: 360, height: 200 },
+        { tagName: 'div', parentId: 'b' }
+      ),
+      el(
+        'b',
+        'generic',
+        { x: 0, y: 0, width: 360, height: 200 },
+        { tagName: 'div', parentId: 'a' }
+      ),
+      el(
+        'leaf',
+        'paragraph',
+        { x: 16, y: 100, width: 328, height: 40 },
+        { tagName: 'p', parentId: 'a', text: 'Text' }
+      ),
+    ];
+    expect(renderedLeaves(elements).map((e) => e.elementId)).toEqual(['leaf']);
+  });
+
   it('any group wrapping the table is not listed as standing above it, though its leaves still count', () => {
     const wrapper: Group = {
       key: 'page-form',
@@ -414,49 +642,14 @@ describe('primary content: reach and what stands above it', () => {
     expect(a.controlsPx).toBe(44);
   });
 
-  it('a parentId cycle above a leaf ends the chrome walk', () => {
+  it('a leaf under a hidden wrapper inside a rendered header is chrome by its landmark', () => {
     const elements = [
       el(
-        'a',
+        'shell.header',
         'generic',
-        { x: 0, y: 0, width: 360, height: 200 },
-        { tagName: 'div', parentId: 'b' }
+        { x: 0, y: 0, width: 360, height: 80 },
+        { tagName: 'header', landmark: 'banner' }
       ),
-      el(
-        'b',
-        'generic',
-        { x: 0, y: 0, width: 360, height: 200 },
-        { tagName: 'div', parentId: 'a' }
-      ),
-      el(
-        'leaf',
-        'paragraph',
-        { x: 16, y: 100, width: 328, height: 40 },
-        { tagName: 'p', parentId: 'a', text: 'Text' }
-      ),
-      ...table(760),
-    ];
-    const a = reach(elements)!.above;
-    expect(a.prosePx).toBe(40);
-    expect(a.chromePx).toBe(0);
-  });
-
-  it('a parentId naming no evaluated element ends the walk at the leaf', () => {
-    const elements = [
-      el(
-        'leaf',
-        'paragraph',
-        { x: 16, y: 100, width: 328, height: 40 },
-        { tagName: 'p', parentId: 'gone', text: 'Text' }
-      ),
-      ...table(760),
-    ];
-    expect(reach(elements)!.above.prosePx).toBe(40);
-  });
-
-  it('the chrome walk passes through a hidden ancestor to a rendered header', () => {
-    const elements = [
-      el('shell.header', 'generic', { x: 0, y: 0, width: 360, height: 80 }, { tagName: 'header' }),
       el(
         'shell.wrap',
         'generic',
@@ -466,13 +659,14 @@ describe('primary content: reach and what stands above it', () => {
           parentId: 'shell.header',
           visible: false,
           hiddenReason: 'no-layout',
+          landmark: 'banner',
         }
       ),
       el(
         'shell.title',
         'generic',
         { x: 16, y: 10, width: 200, height: 30 },
-        { tagName: 'span', parentId: 'shell.wrap', text: 'Shop' }
+        { tagName: 'span', parentId: 'shell.wrap', text: 'Shop', landmark: 'banner' }
       ),
       ...table(760),
     ];
@@ -481,6 +675,64 @@ describe('primary content: reach and what stands above it', () => {
     expect(a.elementIds).toEqual(['shell.title']);
     expect(a.chromePx).toBe(30);
     expect(a.prosePx).toBe(0);
+  });
+
+  it('overlapping boxes of different classes: the higher class keeps the overlap', () => {
+    const elements = [
+      // A control at 100-220 and a paragraph at 180-300: 40 px of overlap.
+      el(
+        'list.search',
+        'input',
+        { x: 16, y: 100, width: 328, height: 120 },
+        { tagName: 'input', controlType: 'search', group: SEARCH }
+      ),
+      el(
+        'view.intro',
+        'paragraph',
+        { x: 16, y: 180, width: 328, height: 120 },
+        { tagName: 'p', text: 'Einleitung' }
+      ),
+      ...table(760),
+    ];
+    const r = reach(elements)!;
+    expect(r.above.controlsPx).toBe(120);
+    expect(r.above.prosePx).toBe(80);
+    expect(r.above.chromePx).toBe(0);
+    expect(r.above.otherPx).toBe(0);
+    expect(r.above.blankPx).toBe(560);
+    expect(r.topPx).toBe(760);
+  });
+
+  it('fractional edges: the parts are rounded cumulatively and sum to the rounded top exactly', () => {
+    const elements = [
+      el(
+        'shell.nav',
+        'generic',
+        { x: 0, y: 0, width: 360, height: 63.6 },
+        {
+          tagName: 'nav',
+          role: 'navigation',
+          group: { ...NAV, rect: { x: 0, y: 0, width: 360, height: 63.6 } },
+        }
+      ),
+      el(
+        'view.intro',
+        'paragraph',
+        { x: 16, y: 63.6, width: 328, height: 76.6 },
+        { tagName: 'p', text: 'Einleitung' }
+      ),
+      ...table(300.4),
+    ];
+    const r = reach(elements)!;
+    const a = r.above;
+    expect(r.topPx).toBe(300);
+    // prose round(76.6) = 77; prose + chrome round(140.2) = 140, so chrome 63.
+    expect(a.prosePx).toBe(77);
+    expect(a.chromePx).toBe(63);
+    expect(a.blankPx).toBe(160);
+    expect(Number.isInteger(a.blankPx)).toBe(true);
+    expect(a.blankPx).toBeGreaterThanOrEqual(0);
+    expect(a.chromePx + a.controlsPx + a.prosePx + a.otherPx + a.blankPx).toBe(300);
   });
 
   it('two tables with as many members: the first collected is the primary content', () => {

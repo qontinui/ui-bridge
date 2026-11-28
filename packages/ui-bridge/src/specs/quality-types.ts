@@ -6,6 +6,7 @@
  */
 
 import type { ElementDesignData, ElementStructure } from '../core/types';
+import type { DensityLandmark } from '../density/schema';
 
 // ============================================================================
 // Viewport
@@ -209,6 +210,8 @@ export interface QualityTextBlock {
   /** The nearest registered ancestor, when one exists. */
   parentId?: string;
   group?: ElementStructure['group'];
+  /** The nearest landmark ancestor in the DOM (the block itself included), registered or not; null when none. */
+  landmark?: DensityLandmark | null;
 }
 
 /** Page-level data beside the registered elements (`/design/evaluate` collects it). */

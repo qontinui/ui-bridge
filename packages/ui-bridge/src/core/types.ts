@@ -23,6 +23,7 @@ import type { SnapshotUndoContext } from '../undo/types';
 import type { SnapshotShortcutContext } from '../shortcuts/types';
 import type { Scrubbed } from './redaction';
 import type { Observation } from '../observation/observation';
+import type { DensityLandmark } from '../density/schema';
 // Snapshot identity (plan `2026-08-20-ui-bridge-snapshot-identity-and-selector-candidates`
 // Phase 1). `snapshot-signature` imports nothing, so this creates no cycle.
 import type { SnapshotFreshness, SnapshotSignature } from './snapshot-signature';
@@ -3626,6 +3627,18 @@ export interface ElementStructure {
   text?: string;
   /** The `type` attribute of a `button` or `input`. */
   controlType?: string;
+  /**
+   * The nearest landmark ancestor in the DOM (the element itself included),
+   * registered or not; null when none. Starts from the density metric's rule
+   * (`density/structure.ts` `landmarkOfRole` / `landmarkOfTag`: an explicit
+   * landmark role wins; a `header` / `footer` is banner / contentinfo only
+   * outside `article`/`aside`/`main`/`nav`/`section`), plus role-aware
+   * ancestor scoping that density's tag-only input cannot see (an ancestor's
+   * explicit sectioning role scopes; `none` / `presentation` removes scoping).
+   * Collection sets it on every element, so absent means "not collected",
+   * never "no landmark".
+   */
+  landmark?: DensityLandmark | null;
   /** The nearest functional group ancestor (or the element itself). */
   group?: {
     /** The group element's registered id, else `<kind>#<n>` in document order. */
@@ -3652,11 +3665,13 @@ export interface ElementStructure {
      */
     nestedInList?: boolean;
     /**
-     * True on a `list` group inside the page's own chrome: a `footer` /
-     * `header` / `aside` or a `contentinfo` / `banner` / `complementary`
-     * landmark (a `header`/`footer` scoped by `main`, `article`, `section`,
-     * `aside` or `nav` is not page chrome). A link list there is not the
-     * page's answer. A footer no landmark marks is not caught.
+     * True on a `list` group inside the page's own chrome, decided by the
+     * list's collected landmark (the same resolver as `landmark`): any
+     * landmark but `main` — `banner`, `navigation`, `contentinfo`,
+     * `complementary`. So a `header` / `footer` counts only when unscoped (one
+     * inside `main`, `article`, `section`, `aside`, `nav` or an ancestor with
+     * such a role is not a landmark), and an `aside` always does. A link list
+     * there is not the page's answer. A footer no landmark marks is not caught.
      */
     pageChrome?: boolean;
   };

@@ -150,7 +150,11 @@ function parseXPath(xpath: string): (ParsedChain & { ownId: boolean }) | null {
   return { keys, tags, ownId: false };
 }
 
-function landmarkOfRole(role: string | null): DensityLandmark | null {
+/**
+ * The landmark an ARIA role names, or null when the role is not a landmark.
+ * Shared with the quality metrics' collection (`ai/design-structure.ts`).
+ */
+export function landmarkOfRole(role: string | null): DensityLandmark | null {
   return role !== null && (LANDMARK_ROLES as readonly string[]).includes(role)
     ? (role as DensityLandmark)
     : null;
@@ -160,8 +164,9 @@ function landmarkOfRole(role: string | null): DensityLandmark | null {
  * The landmark a tag opens, given the tags above it (outermost first) and
  * whether they are every ancestor. A `header` / `footer` is scoped by its
  * ancestors, so with an incomplete ancestry it is unknown, and answers `null`.
+ * Shared with the quality metrics' collection (`ai/design-structure.ts`).
  */
-function landmarkOfTag(
+export function landmarkOfTag(
   tag: string,
   above: readonly string[] | null,
   complete: boolean

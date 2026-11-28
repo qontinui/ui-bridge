@@ -25,6 +25,16 @@ const spaceOf = (rawData: Record<string, unknown> | undefined) => {
 };
 const space = (elements: ElementDesignData[], viewport: ViewportDimensions = DESKTOP) =>
   spaceOf(informationDensity(elements, viewport).rawData);
+/** `disproportionateSpace.primaryContent` from rawData (untyped, so the one cast is here). */
+const primaryContentOf = (elements: ElementDesignData[], viewport: ViewportDimensions = DESKTOP) =>
+  (
+    category(
+      informationDensity(elements, viewport).rawData,
+      'disproportionateSpace'
+    ) as unknown as {
+      primaryContent: unknown;
+    }
+  ).primaryContent;
 const primaryHit = (hits: ReportedHit[]) =>
   hits.find((h): h is PrimaryHit => h.kind === 'primary-below-fold');
 
@@ -549,9 +559,14 @@ describe('informationDensity: disproportionate space on the first screen', () =>
     const reason = (top: number) =>
       space(twoCrowdingClusters(top)).hits.find((h) => h.kind === 'primary-below-fold')!.reason;
     // 39.6 px on screen does not reach, and reads as 39, not 40.
-    expect(reason(760.4)).toContain('with only 39px of it on the 800px first screen');
-    // 799.6 rounds to 800, but the table is still (barely) on the first screen.
-    expect(reason(799.6)).toContain('with only 0px of it on the 800px first screen');
+    expect(reason(760.4)).toContain(
+      'starts at 761px, with only 39px of it on the 800px first screen'
+    );
+    // 799.6 rounds to 800, but the table is still (barely) on the first screen:
+    // under 1px of it, which is said as such rather than overstated as 1px.
+    expect(reason(799.6)).toContain('starts less than 1px above the end of the 800px first screen');
+    expect(reason(799.6)).not.toContain('1px of it on');
+    expect(reason(799.6)).not.toContain('only 0px');
   });
 
   it('the base penalty of primary-below-fold is at least the out-of-proportion charge it replaces', () => {
@@ -637,7 +652,163 @@ describe('informationDensity: disproportionate space on the first screen', () =>
     const atFold = primaryHit(space(twoCrowdingClusters(802)).hits)!;
     expect(atFold.screensBelow).toBe(0);
     expect(atFold.reason).toContain('starts at 802px, 2px below the end of the 800px first screen');
+    // Under half a px past the fold is still 1px below it, never 0, and the
+    // printed top agrees with the offset (801 - 800 = 1), never "800px, 1px below".
+    const justPast = primaryHit(space(twoCrowdingClusters(800.3)).hits)!;
+    expect(justPast.reason).toContain(
+      'starts at 801px, 1px below the end of the 800px first screen'
+    );
+    expect(justPast.reason).not.toContain('0px below');
+    expect(justPast.reason).not.toContain('starts at 800px');
+    // A fractional offset rounds once, for both numbers.
+    const fractional = primaryHit(space(twoCrowdingClusters(802.4)).hits)!;
+    expect(fractional.reason).toContain(
+      'starts at 802px, 2px below the end of the 800px first screen'
+    );
+    // Just above the fold: the table starts on the first screen, so it is
+    // never "0px of it on" it, and the printed top agrees with the on-screen px.
+    const justAbove = primaryHit(space(twoCrowdingClusters(799.7)).hits)!;
+    expect(justAbove.reason).toContain(
+      'starts less than 1px above the end of the 800px first screen'
+    );
+    expect(justAbove.reason).not.toContain('only 0px');
+    expect(justAbove.reason).not.toContain('starts at 800px');
+    const aboveByMore = primaryHit(space(twoCrowdingClusters(799.4)).hits)!;
+    expect(aboveByMore.reason).toContain(
+      'starts less than 1px above the end of the 800px first screen'
+    );
+    // 1px or more on screen is a whole-px count: 798.9 has 1.1px on it.
+    expect(primaryHit(space(twoCrowdingClusters(798.9)).hits)!.reason).toContain(
+      'starts at 799px, with only 1px of it on the 800px first screen'
+    );
+    expect(aboveByMore.reason).not.toContain('only 0px');
+    // Above document 0 with under 1px on screen (top -399.6, height 400: 0.4px
+    // on): known, unreached, and never "0px of it on".
+    const aboveZero = primaryHit(space(twoCrowdingClusters(-399.6)).hits)!;
+    expect(aboveZero.reason).toContain(
+      'starts above the page, with less than 1px of it on the 800px first screen'
+    );
+    expect(aboveZero.reason).not.toContain('only 0px');
+    // Above document 0 with 20px on screen (top -380): no false "starts at 0px".
+    const aboveZeroVisible = primaryHit(space(twoCrowdingClusters(-380)).hits)!;
+    expect(aboveZeroVisible.reason).toContain(
+      'starts above the page, with only 20px of it on the 800px first screen'
+    );
+    expect(aboveZeroVisible.reason).not.toContain('starts at 0px');
+    // Exactly at the fold: no px offset at all.
+    const exact = primaryHit(space(twoCrowdingClusters(800)).hits)!;
+    expect(exact.reason).toContain('starts at the end of the 800px first screen');
+    expect(exact.reason).not.toContain('px below');
+    // The wording moves no points.
+    expect(justPast.penalty).toBe(35);
+    expect(exact.penalty).toBe(35);
     expect(atFold.reason).not.toMatch(/\b0(\.0+)? screens/);
+  });
+
+  it('a table entirely above document 0 is an unmeasured position: out-of-proportion is judged as with no table', () => {
+    // Two clusters crowd the first screen; the table at y -900 (height 400)
+    // with no scrollY: top + height = -500 <= 0.
+    const unknown = space(twoCrowdingClusters(-900));
+    // The same page with no table at all.
+    const noTable = space(
+      twoCrowdingClusters(-900).filter((e) => e.structure?.group?.kind !== 'table')
+    );
+    expect(noTable.hits.map((h) => h.kind)).toEqual(['out-of-proportion']);
+    expect(noTable.score).toBe(65);
+    // Unmeasured is never more lenient than no table: the same one charge.
+    expect(unknown.hits.map((h) => h.kind)).toEqual(['out-of-proportion']);
+    expect(unknown.score).toBe(65);
+    expect(unknown.score).toBe(noTable.score);
+    const strip = ({ reason: _reason, ...rest }: ReportedHit) => rest;
+    expect(unknown.hits.map(strip)).toEqual(noTable.hits.map(strip));
+    expect(unknown.hits[0].penalty).toBe(DISPROPORTION_PENALTIES['out-of-proportion']);
+    expect(unknown.hits[0].reason).toMatch(/has no measured position\.$/);
+    expect(noTable.hits[0].reason).toMatch(/there is no primary content\.$/);
+    expect(primaryContentOf(twoCrowdingClusters(-900))).toEqual({
+      key: 'table#1',
+      firstScreenShare: 0,
+      positionKnown: false,
+    });
+
+    // A table at y -300 (height 400): 100 px of it is on screen, measured as before.
+    const known = space(twoCrowdingClusters(-300));
+    expect(known.hits.map((h) => h.kind)).toEqual(['out-of-proportion']);
+    expect(known.score).toBe(65);
+    expect(primaryContentOf(twoCrowdingClusters(-300))).toEqual({
+      key: 'table#1',
+      firstScreenShare: 0.125,
+      positionKnown: true,
+    });
+  });
+
+  it('an unmeasured table position judges no cluster for standing above it', () => {
+    // Three stacked full-width fields at y -1500..-1296, none on the first
+    // screen; the table at y -900. Measured, they would stand above it.
+    const form: Group = {
+      key: 'f',
+      kind: 'form',
+      rect: { x: 0, y: -1500, width: 1280, height: 300 },
+    };
+    const fields = [0, 1, 2].map((i) =>
+      el(
+        `f.${i}`,
+        'input',
+        { x: 0, y: -1500 + i * 80, width: 1280, height: 44 },
+        { tagName: 'input', controlType: 'text', group: form }
+      )
+    );
+    const c = space([...fields, ...tableAt(-900, 0, 1280)]);
+    expect(c.hits.map((h) => h.kind)).toEqual([]);
+    expect(c.score).toBe(100);
+  });
+
+  it('a sidebar beside an unreached table is judged, and is not counted above it', () => {
+    // A sidebar form (x 0-640) with two 300 px fields on consecutive rows that
+    // would share one row; the table (x 700-1020) starts at 950, unreached.
+    const form: Group = {
+      key: 'sidebar',
+      kind: 'form',
+      rect: { x: 0, y: 900, width: 640, height: 1600 },
+    };
+    const table: Group = {
+      key: 'table#1',
+      kind: 'table',
+      rect: { x: 700, y: 950, width: 320, height: 400 },
+    };
+    const page = [
+      el(
+        'side.a',
+        'input',
+        { x: 0, y: 920, width: 300, height: 44 },
+        { tagName: 'input', controlType: 'text', group: form }
+      ),
+      el(
+        'side.b',
+        'input',
+        { x: 0, y: 980, width: 300, height: 44 },
+        { tagName: 'input', controlType: 'text', group: form }
+      ),
+      el('t', 'generic', table.rect, { tagName: 'table', group: table }),
+      el(
+        't.row',
+        'generic',
+        { x: 700, y: 950, width: 320, height: 40 },
+        { tagName: 'tr', group: table }
+      ),
+    ];
+    const c = space(page);
+    expect(c.hits.map((h) => h.kind)).toEqual(['mergeable-rows', 'primary-below-fold']);
+    const merge = c.hits.find((h) => h.kind === 'mergeable-rows')!;
+    expect(merge.elementIds).toEqual(['side.a', 'side.b']);
+    expect(merge.regionIds).toEqual(['sidebar']);
+    const hit = primaryHit(c.hits)!;
+    expect(hit.above.elementIds).not.toContain('side.a');
+    expect(hit.above.elementIds).not.toContain('side.b');
+    expect(hit.above.elementIds).toEqual([]);
+    expect(hit.above.controlsPx).toBe(0);
+    expect(hit.above.blankPx).toBe(950);
+    // 100 - 20 (mergeable) - (35 + round(30 * 0.19)).
+    expect(c.score).toBe(39);
   });
 
   it('names each id once, and at most 30 ids in all', () => {
