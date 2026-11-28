@@ -2127,6 +2127,50 @@ function judgeTarget(
 }
 
 /**
+ * Judge every reachable target (`judgeTarget`) and assemble the result's
+ * rawData: the AA level and bar, the determined total, compliant and failing
+ * targets, the excluded and undetermined ones, how many passed by each
+ * exception, and the AAA reading beside them.
+ */
+function tallyTargets(
+  elements: readonly ElementDesignData[],
+  included: readonly ElementDesignData[],
+  excluded: readonly ExcludedTarget[]
+) {
+  const small = included.filter(isUndersized);
+  const byId = new Map(elements.map((el) => [el.elementId, el]));
+  const linkChildren = linkChildrenByParent(elements);
+  let compliant = 0;
+  let bySpacing = 0;
+  let byInline = 0;
+  const failing: string[] = [];
+  const undetermined: string[] = [];
+  for (const el of included) {
+    const verdict = judgeTarget(el, included, small, byId, linkChildren);
+    if (verdict === 'failing') failing.push(el.elementId);
+    else if (verdict === 'undetermined') undetermined.push(el.elementId);
+    else {
+      compliant++;
+      if (verdict === 'spacing') bySpacing++;
+      if (verdict === 'inline') byInline++;
+    }
+  }
+  const aaaCompliant = included.filter(
+    (el) => el.rect.width >= TARGET_AAA.minPx && el.rect.height >= TARGET_AAA.minPx
+  ).length;
+  return {
+    ...TARGET_AA,
+    total: included.length - undetermined.length,
+    compliant,
+    failing,
+    excluded,
+    undetermined,
+    exceptions: { spacing: bySpacing, inline: byInline },
+    aaa: { ...TARGET_AAA, compliant: aaaCompliant, total: included.length },
+  };
+}
+
+/**
  * Whether a target meets SC 2.5.8 (AA): 24 x 24 CSS px, or the spacing
  * exception — a 24 px circle centred on its box intersects no other target
  * and no other undersized target's circle — or, for a link, the inline
@@ -2144,42 +2188,9 @@ export const touchTargetCompliance: MetricFunction = (elements) => {
       excluded,
     });
 
+  const rawData = tallyTargets(elements, included, excluded);
+  const { total, compliant, failing } = rawData;
   const minPx = TARGET_AA.minPx;
-  const small = included.filter(isUndersized);
-  const byId = new Map(elements.map((el) => [el.elementId, el]));
-  const linkChildren = linkChildrenByParent(elements);
-
-  let compliant = 0;
-  let bySpacing = 0;
-  let byInline = 0;
-  const failing: string[] = [];
-  const undetermined: string[] = [];
-  for (const el of included) {
-    const verdict = judgeTarget(el, included, small, byId, linkChildren);
-    if (verdict === 'failing') failing.push(el.elementId);
-    else if (verdict === 'undetermined') undetermined.push(el.elementId);
-    else {
-      compliant++;
-      if (verdict === 'spacing') bySpacing++;
-      if (verdict === 'inline') byInline++;
-    }
-  }
-
-  const aaaCompliant = included.filter(
-    (el) => el.rect.width >= TARGET_AAA.minPx && el.rect.height >= TARGET_AAA.minPx
-  ).length;
-  const aaa = { ...TARGET_AAA, compliant: aaaCompliant, total: included.length };
-  const total = included.length - undetermined.length;
-  const rawData = {
-    ...TARGET_AA,
-    total,
-    compliant,
-    failing,
-    excluded,
-    undetermined,
-    exceptions: { spacing: bySpacing, inline: byInline },
-    aaa,
-  };
 
   if (total === 0)
     return makeResult('touchTargetCompliance', 'Touch Target Compliance', 'consistency', null, [], {
