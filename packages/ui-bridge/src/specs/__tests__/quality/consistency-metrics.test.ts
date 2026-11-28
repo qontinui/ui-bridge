@@ -1193,3 +1193,95 @@ describe('review round 2: the min-height floor reads one line only for a short f
     expect(result.rawData?.buttonCount).toBe(2);
   });
 });
+
+describe('review round 3: the inline exception', () => {
+  it('A1: an icon link with no own text under an untexted parent fails, it is not undetermined', () => {
+    const page = [
+      el('toolbar', 'generic', { x: 0, y: 0, width: 300, height: 40 }, { tagName: 'div' }),
+      el(
+        'i1',
+        'link',
+        { x: 0, y: 0, width: 16, height: 16 },
+        { tagName: 'a', parentId: 'toolbar', text: '' }
+      ),
+      el(
+        'i2',
+        'link',
+        { x: 0, y: 18, width: 16, height: 16 },
+        { tagName: 'a', parentId: 'toolbar', text: '' }
+      ),
+    ];
+    const result = touchTargetCompliance(page, DESKTOP);
+    expect(result.rawData?.failing).toEqual(['i1', 'i2']);
+    expect(result.rawData?.undetermined).toEqual([]);
+    expect(result.score).toBe(0);
+  });
+
+  it('A2: a parent made only of links (a footer line) exempts none of them', () => {
+    const page = [
+      el(
+        'footer',
+        'paragraph',
+        { x: 0, y: 0, width: 400, height: 60 },
+        {
+          tagName: 'p',
+          text: 'Impressum · Datenschutz · AGB',
+        }
+      ),
+      el(
+        'l1',
+        'link',
+        { x: 0, y: 2, width: 70, height: 16 },
+        { tagName: 'a', parentId: 'footer', text: 'Impressum' }
+      ),
+      el(
+        'l2',
+        'link',
+        { x: 0, y: 20, width: 80, height: 16 },
+        { tagName: 'a', parentId: 'footer', text: 'Datenschutz' }
+      ),
+      el(
+        'l3',
+        'link',
+        { x: 0, y: 38, width: 30, height: 16 },
+        { tagName: 'a', parentId: 'footer', text: 'AGB' }
+      ),
+    ];
+    const result = touchTargetCompliance(page, DESKTOP);
+    expect(result.rawData?.failing).toEqual(['l1', 'l2', 'l3']);
+    expect(result.score).toBe(0);
+  });
+
+  it('A2: links in a sentence are still exempt', () => {
+    const page = [
+      el(
+        'para',
+        'paragraph',
+        { x: 0, y: 0, width: 300, height: 40 },
+        {
+          tagName: 'p',
+          text: 'Read the terms and the privacy notice before ordering.',
+        }
+      ),
+      el(
+        'terms',
+        'link',
+        { x: 60, y: 2, width: 40, height: 16 },
+        { tagName: 'a', parentId: 'para', text: 'terms' }
+      ),
+      el(
+        'privacy',
+        'link',
+        { x: 60, y: 20, width: 90, height: 16 },
+        {
+          tagName: 'a',
+          parentId: 'para',
+          text: 'privacy notice',
+        }
+      ),
+    ];
+    const result = touchTargetCompliance(page, DESKTOP);
+    expect(result.rawData?.failing).toEqual([]);
+    expect(result.rawData?.exceptions).toEqual({ spacing: 0, inline: 2 });
+  });
+});
