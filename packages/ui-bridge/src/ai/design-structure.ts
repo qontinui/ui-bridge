@@ -23,6 +23,7 @@ import { readScrubbedText, scrubContent } from '../core/redaction';
 import { readElementVisibility, withVisibilityPass } from '../core/element-state';
 import { pageViewportContext } from '../control/page-scroll-container';
 import type { QualityTextBlock, ViewportDimensions } from '../specs/quality-types';
+import { PRIMARY_LIST_MIN_ITEMS } from '../specs/quality/primary-content';
 
 /** Tunable: the longest text read per element. */
 export const STRUCTURE_TEXT_MAX = 300;
@@ -31,7 +32,7 @@ export const TEXT_BLOCK_MIN_CHARS = 12;
 /** Tunable: unregistered text blocks are read down to this many viewport heights. */
 export const TEXT_BLOCK_SCREENS = 2;
 /** Text blocks read per page, at most. */
-const TEXT_BLOCK_CAP = 200;
+export const TEXT_BLOCK_CAP = 200;
 
 /** Elements whose own text the metrics read. */
 const TEXT_TAGS = new Set([
@@ -82,8 +83,9 @@ const GROUP_SELECTOR = [
  * An explicit role other than `list`/`feed` takes the list semantics away
  * (`menu`, `tablist`, `listbox`, `presentation`, `none`: a menu is not a result
  * list), so `ul[role=menu]` is not a list group and its items resolve as they
- * did before lists existed. An EMPTY role attribute is no role (ARIA ignores
- * it), so `ul[role=""]` is still a list.
+ * did before lists existed. An EMPTY role attribute is treated as no role by
+ * convention here (not verified against a browser's role mapping), so
+ * `ul[role=""]` is still a list.
  */
 const LIST_SELECTOR =
   'ul:not([role]),ol:not([role]),ul[role=""],ol[role=""],[role="list"],[role="feed"]';
@@ -112,7 +114,11 @@ function groupRootOf(el: Element): Element | null {
   return el.closest(GROUP_SELECTOR) ?? el.closest(LIST_SELECTOR) ?? el.closest(REGION_SELECTOR);
 }
 
-/** A list item counts when the collector would call it rendered (not hidden, not zero-size). */
+/**
+ * A list item counts when the collector would call it rendered (not hidden, not
+ * zero-size). Known limitation: an `li` with `display: contents` has no box of
+ * its own, so it reads as zero-size and is not counted.
+ */
 function isRenderedItem(item: Element): boolean {
   const el = item as HTMLElement;
   return renderVerdict(el, el.ownerDocument?.defaultView?.getComputedStyle(el)).visible;
@@ -123,16 +129,22 @@ function isRenderedItem(item: Element): boolean {
  * nearest list-like ancestor (`ul`, `ol`, `role=list`, `role=feed`, whatever
  * its role) is this one, so neither a nested list's items nor those of a
  * `ul[role=menu]` inside it are credited to it; for a `role=feed`, its
- * top-level `article` / `role=article` children, else every top-level child
- * (a reply nested in an article is not an item).
+ * `article` / `role=article` descendants (ARIA allows wrapper divs between the
+ * feed and its articles) that no nested list owns and no other article
+ * encloses — a reply nested in an article is not an item — else, when the feed
+ * has no article, its rendered top-level children.
  */
+const isArticle = (el: Element) =>
+  el.tagName.toLowerCase() === 'article' || el.getAttribute('role') === 'article';
+
 function listItemCount(list: Element): number {
   if ((list.getAttribute('role') ?? '').toLowerCase() === 'feed') {
-    const children = Array.from(list.children).filter(isRenderedItem);
-    const articles = children.filter(
-      (c) => c.tagName.toLowerCase() === 'article' || c.getAttribute('role') === 'article'
-    );
-    return articles.length > 0 ? articles.length : children.length;
+    const articles = Array.from(list.querySelectorAll('article,[role="article"]')).filter((a) => {
+      if (a.closest(ANY_LIST_SELECTOR) !== list) return false;
+      for (let p = a.parentElement; p && p !== list; p = p.parentElement) if (isArticle(p)) return false;
+      return isRenderedItem(a);
+    });
+    return articles.length > 0 ? articles.length : Array.from(list.children).filter(isRenderedItem).length;
   }
   return Array.from(list.querySelectorAll('li,[role="listitem"]')).filter(
     (item) => item.closest(ANY_LIST_SELECTOR) === list && isRenderedItem(item)
@@ -158,6 +170,23 @@ function inPageChrome(el: Element): boolean {
       return true;
   }
   return false;
+}
+
+/**
+ * Whether `list` sits inside another list that is itself big enough to be
+ * primary content (`PRIMARY_LIST_MIN_ITEMS` items). A tag list in a result card
+ * is part of the results; a list in a two-item `ul.sections`, or in a bare
+ * `ul > li` wrapper, is not part of anything that could be the answer.
+ */
+function enclosingListCounts(list: Element, memo: Map<Element, number>): boolean {
+  const outer = list.parentElement?.closest(LIST_SELECTOR);
+  if (!outer) return false;
+  let n = memo.get(outer);
+  if (n === undefined) {
+    n = listItemCount(outer);
+    memo.set(outer, n);
+  }
+  return n >= PRIMARY_LIST_MIN_ITEMS;
 }
 
 function labelOf(el: Element): string | undefined {
@@ -228,6 +257,7 @@ function buildGroupIndex(elements: readonly Element[], idOf: Map<Element, string
     a === b ? 0 : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
   );
   const counters = new Map<QualityGroupKind, number>();
+  const itemCounts = new Map<Element, number>();
   const info = new Map<Element, NonNullable<ElementStructure['group']>>();
   for (const g of ordered) {
     const kind = groupKind(g);
@@ -242,7 +272,7 @@ function buildGroupIndex(elements: readonly Element[], idOf: Map<Element, string
       ...(kind === 'list'
         ? {
             itemCount: listItemCount(g),
-            ...(g.parentElement?.closest(LIST_SELECTOR) ? { nestedInList: true } : {}),
+            ...(enclosingListCounts(g, itemCounts) ? { nestedInList: true } : {}),
             ...(inPageChrome(g) ? { pageChrome: true } : {}),
           }
         : {}),
@@ -271,13 +301,19 @@ function nearestRegistered(el: Element, idOf: Map<Element, string>): string | un
 export function collectStructure(live: ReadonlyArray<{ id: string; element: HTMLElement }>): {
   structure: Map<string, ElementStructure>;
   textBlocks: QualityTextBlock[];
+  /**
+   * True when the collector cut text blocks it would otherwise have read: ones
+   * past `TEXT_BLOCK_SCREENS` viewport heights, or past `TEXT_BLOCK_CAP`.
+   * Copy past the window is UNKNOWN to the metrics.
+   */
+  textBlocksTruncated: boolean;
 } {
   return withVisibilityPass(() => {
     const idOf = new Map<Element, string>();
     for (const { id, element } of live) if (!idOf.has(element)) idOf.set(element, id);
 
     const scan = textScan(idOf);
-    const blockEls = findTextBlockElements(idOf, scan);
+    const { elements: blockEls, truncated: textBlocksTruncated } = findTextBlockElements(idOf, scan);
     const groups = buildGroupIndex([...live.map((l) => l.element), ...blockEls], idOf);
 
     const structure = new Map<string, ElementStructure>();
@@ -346,7 +382,7 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
         group: groups.groupOf(el),
       });
     }
-    return { structure, textBlocks };
+    return { structure, textBlocks, textBlocksTruncated };
   });
 }
 
@@ -367,15 +403,21 @@ function ownTextLength(el: Element): number {
  * order. Skipped: an element inside a control; one inside, or wrapping, a
  * registered text-bearing element (whose text already counts — a wrapper's own
  * text is then not read at all, the trade against reading text twice); one
- * inside a block already kept.
+ * inside a block already kept. `truncated` is true when an element that
+ * passed every one of those tests was cut only by the window (it starts at or
+ * past `TEXT_BLOCK_SCREENS` viewport heights) or by `TEXT_BLOCK_CAP`.
  */
-function findTextBlockElements(idOf: Map<Element, string>, scan: TextScan): Element[] {
-  if (typeof document === 'undefined' || !document.body) return [];
+function findTextBlockElements(
+  idOf: Map<Element, string>,
+  scan: TextScan
+): { elements: Element[]; truncated: boolean } {
+  if (typeof document === 'undefined' || !document.body) return { elements: [], truncated: false };
   const limit = window.innerHeight * TEXT_BLOCK_SCREENS;
   const out: Element[] = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
   let lastKept: Element | null = null;
-  for (let node = walker.nextNode(); node && out.length < TEXT_BLOCK_CAP; node = walker.nextNode()) {
+  let truncated = false;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node as HTMLElement;
     // A block's text already includes every descendant's (document order puts
     // descendants right after their ancestor).
@@ -386,12 +428,18 @@ function findTextBlockElements(idOf: Map<Element, string>, scan: TextScan): Elem
     // Its text would include a registered text element's, read on its own.
     if (scan.wrapsRegisteredText.has(el)) continue;
     const rect = el.getBoundingClientRect();
-    if (rect.y >= limit || rect.width <= 2 || rect.height <= 2) continue;
+    if (rect.width <= 2 || rect.height <= 2) continue;
     if (!renderVerdict(el, el.ownerDocument?.defaultView?.getComputedStyle(el)).visible) continue;
+    // A real block, cut by the window or the cap: UNKNOWN to the metrics.
+    if (rect.y >= limit || out.length >= TEXT_BLOCK_CAP) {
+      truncated = true;
+      if (out.length >= TEXT_BLOCK_CAP) break;
+      continue;
+    }
     out.push(el);
     lastKept = el;
   }
-  return out;
+  return { elements: out, truncated };
 }
 
 interface TextScan {

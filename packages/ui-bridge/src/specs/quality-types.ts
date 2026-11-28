@@ -215,6 +215,11 @@ export interface QualityTextBlock {
 export interface QualityPageData {
   /** Unregistered text blocks within the first two screens. Absent: not collected. */
   textBlocks?: QualityTextBlock[];
+  /**
+   * True when the collector cut text blocks (past its window or its cap): copy
+   * beyond them is UNKNOWN to the text metrics. Absent or false: nothing cut.
+   */
+  textBlocksTruncated?: boolean;
 }
 
 export type MetricFunction = (

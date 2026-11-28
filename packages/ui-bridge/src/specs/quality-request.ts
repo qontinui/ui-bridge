@@ -283,7 +283,11 @@ export function collectDesignBatch(
   elements: readonly QualityElementSource[],
   elementIds?: readonly string[],
   options: DesignCollectOptions = {}
-): { elements: ElementDesignData[]; textBlocks?: QualityTextBlock[] } & ReportedTokens {
+): {
+  elements: ElementDesignData[];
+  textBlocks?: QualityTextBlock[];
+  textBlocksTruncated?: boolean;
+} & ReportedTokens {
   const wanted = elementIds ? new Set(elementIds) : null;
   const live: Array<QualityElementSource & { element: HTMLElement }> = [];
   for (const el of elements) {
@@ -314,7 +318,9 @@ export function collectDesignBatch(
     });
     return {
       elements: designData,
-      ...(structure ? { textBlocks: structure.textBlocks } : {}),
+      ...(structure
+        ? { textBlocks: structure.textBlocks, textBlocksTruncated: structure.textBlocksTruncated }
+        : {}),
       // After the elements: the scopes they sit in are registered as they are read.
       ...(customProperties ? reportedTokensOf(customProperties.tokens) : noReportedTokens()),
     };
@@ -360,6 +366,7 @@ export function evaluateRegisteredQuality(
   // extent belongs to the window's, so it is attached only then.
   return evaluateQuality(batch.elements, viewport ?? measuredViewport(), context, {
     textBlocks: batch.textBlocks,
+    textBlocksTruncated: batch.textBlocksTruncated,
   });
 }
 

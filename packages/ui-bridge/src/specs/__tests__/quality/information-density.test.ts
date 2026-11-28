@@ -157,13 +157,22 @@ describe('informationDensity: position-monotone as a whole', () => {
 });
 
 describe('informationDensity: what the collector window leaves unknown', () => {
-  it('names unregistered copy beyond the collector window as UNKNOWN once page text blocks were collected', () => {
-    const page = [el('h', 'heading', { x: 0, y: 0, width: 400, height: 40 }, { tagName: 'h1', text: 'Aufträge' })];
-    const withBlocks = informationDensity(page, DESKTOP, { textBlocks: [] });
-    const entry = (withBlocks.rawData?.unmeasured as Array<{ input: string; reason: string }>).find(
+  const page = [el('h', 'heading', { x: 0, y: 0, width: 400, height: 40 }, { tagName: 'h1', text: 'Aufträge' })];
+  const unmeasured = (data: Parameters<typeof informationDensity>[2]) =>
+    (informationDensity(page, DESKTOP, data).rawData?.unmeasured as Array<{ input: string; reason: string }>).filter(
       (u) => u.input === 'textBeyondCollectorWindow'
     );
-    expect(entry?.reason).toMatch(/UNKNOWN/);
-    expect(entry?.reason).toMatch(/not position-monotone/);
+
+  it('names copy beyond the collector window as UNKNOWN when the collector cut blocks', () => {
+    const entries = unmeasured({ textBlocks: [], textBlocksTruncated: true });
+    expect(entries).toHaveLength(1);
+    expect(entries[0].reason).toMatch(/UNKNOWN/);
+    expect(entries[0].reason).toMatch(/not position-monotone/);
+  });
+
+  it('says nothing about the window when the collector cut nothing, or did not run', () => {
+    expect(unmeasured({ textBlocks: [], textBlocksTruncated: false })).toEqual([]);
+    expect(unmeasured({ textBlocks: [] })).toEqual([]);
+    expect(unmeasured(undefined)).toEqual([]);
   });
 });

@@ -23,14 +23,20 @@
  * those are at least `REDUNDANCY_PAIR_MIN` of the smaller unit's stems; pairs
  * join into clusters, and each cluster of two or more units is one hit.
  *
- * The all-pairs comparison is bounded: at most `REDUNDANCY_COMPARE_MAX_UNITS`
- * (300) units are compared, the LONGEST ones (they carry the redundant
- * characters), ties broken by element id. The choice reads only length and id,
- * never position or input order, so it keeps the category position-invariant
- * and deterministic. The units left out (`unitsSkipped`) are UNKNOWN: neither
- * redundant nor clean, though their characters stay in the denominator of the
- * score. A page that big is not a normal one: a 3000-unit page is read in
- * milliseconds instead of seconds.
+ * Every unit is compared with every other, with no cap on the number of
+ * units: a cap would evict the short restatements that carry the charge. To
+ * keep that affordable the pairs are found through an edge index
+ * (`candidatePartners` in `text-terms.ts`) that returns a superset of the
+ * pairs the all-pairs loop would find, which `sharedStems` then filters
+ * exactly, so the result is identical to the loop's (`redundantPairs`; a
+ * randomized test compares the two). The worst case is still O(n^2): when the
+ * stems of all units share their first or last five characters, every pair is
+ * a candidate. Measured once each under vitest (random 5-12 letter words from
+ * a 1500-word vocabulary, the same generator but not the same pages, whole
+ * `informationDensity` call): 3000 units of 8 words took about 55 ms with the
+ * index against 3256 ms with the all-pairs loop; 3000 units of 20 words took
+ * about 675 ms against 25943 ms. A 3000-unit page of 3-word units whose words
+ * all end alike took about 1.3 s through the index.
  *
  * What it can see is bounded by the collector too, not only by this module:
  * registered elements are all read, but unregistered text blocks are collected
@@ -48,7 +54,7 @@ import { REDACTED_VALUE } from '../../core/redaction';
 import type { QualityTextBlock, ViewportDimensions } from '../quality-types';
 import { documentTop, isRendered } from './geometry';
 import type { Rect } from './geometry';
-import { sharedStems, termStems } from './text-terms';
+import { candidatePartners, sharedStems, termStems } from './text-terms';
 
 /** Tunable: a pair is redundant at this share of the smaller unit's stems... */
 export const REDUNDANCY_PAIR_MIN = 0.5;
@@ -56,13 +62,35 @@ export const REDUNDANCY_PAIR_MIN = 0.5;
 export const REDUNDANCY_MIN_SHARED = 2;
 /** Tunable: how hard redundant characters cost against the page's text. */
 export const REDUNDANCY_PENALTY_SCALE = 2;
-/** Tunable: the most text units compared pairwise (the longest; see the header). */
-export const REDUNDANCY_COMPARE_MAX_UNITS = 300;
 
 const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 const PROSE_TAGS = new Set(['p', 'caption', 'figcaption']);
 const LABEL_TAGS = new Set(['label', 'legend', 'dt']);
 const ID_CAP = 30;
+
+/**
+ * The redundant pairs among lists of stems, in `(i, j)` order: `i < j`, the
+ * stems of `i` that match some stem of `j` number at least
+ * `REDUNDANCY_MIN_SHARED` and at least `REDUNDANCY_PAIR_MIN` of the smaller
+ * list. Found through an edge index (`candidatePartners`) that is a superset of
+ * what the all-pairs loop would test, so the result is identical to it — a
+ * randomized test checks that against the loop itself.
+ */
+export function redundantPairs(
+  lists: readonly (readonly string[])[]
+): Array<{ i: number; j: number; shared: string[] }> {
+  const partners = candidatePartners(lists, REDUNDANCY_MIN_SHARED);
+  const pairs: Array<{ i: number; j: number; shared: string[] }> = [];
+  for (let i = 0; i < lists.length; i++) {
+    for (const j of partners[i]) {
+      const shared = sharedStems(lists[i], lists[j]);
+      const smaller = Math.min(lists[i].length, lists[j].length);
+      if (shared.length >= REDUNDANCY_MIN_SHARED && shared.length / smaller >= REDUNDANCY_PAIR_MIN)
+        pairs.push({ i, j, shared });
+    }
+  }
+  return pairs;
+}
 
 export type TextUnitKind = 'heading' | 'prose' | 'labels';
 
@@ -87,10 +115,7 @@ export interface RedundantTextResult {
   /** 0-100, or null when no candidate carried text. */
   score: number | null;
   hits: RedundancyHit[];
-  /** Units compared pairwise: at most `REDUNDANCY_COMPARE_MAX_UNITS`. */
   unitsCompared: number;
-  /** Units not compared (UNKNOWN, not clean) because the page held more than the bound. */
-  unitsSkipped: number;
   /** Characters of every compared unit, wherever it sits on the page. */
   textChars: number;
 }
@@ -114,7 +139,7 @@ export function redundantText(
   textBlocks: readonly QualityTextBlock[] = []
 ): RedundantTextResult {
   const H = viewport.height;
-  const collected: TextUnit[] = [];
+  const units: TextUnit[] = [];
   const labelSets = new Map<string, TextUnit>();
   let sawText = false;
 
@@ -148,10 +173,10 @@ export function redundantText(
       }
       const unit: TextUnit = { kind: 'labels', elementIds: [id], stems: [...stems], chars: text.length, top, rect };
       labelSets.set(setKey, unit);
-      collected.push(unit);
+      units.push(unit);
       return;
     }
-    collected.push({ kind, elementIds: [id], stems, chars: text.length, top, rect });
+    units.push({ kind, elementIds: [id], stems, chars: text.length, top, rect });
   };
 
   for (const el of elements) {
@@ -166,36 +191,18 @@ export function redundantText(
     add(HEADING_TAGS.has(b.tagName) ? 'heading' : 'prose', b.id, b.text, b.rect, b.id);
   }
 
-  if (!sawText || H <= 0)
-    return { score: null, hits: [], unitsCompared: 0, unitsSkipped: 0, textChars: 0 };
-
-  // Bound the pairwise comparison: the longest units, by length then id only.
-  const byLength = [...collected.keys()].sort(
-    (a, b) =>
-      collected[b].chars - collected[a].chars ||
-      (collected[a].elementIds[0] < collected[b].elementIds[0] ? -1 : collected[a].elementIds[0] > collected[b].elementIds[0] ? 1 : 0)
-  );
-  const units = byLength
-    .slice(0, REDUNDANCY_COMPARE_MAX_UNITS)
-    .sort((a, b) => a - b)
-    .map((i) => collected[i]);
+  if (!sawText || H <= 0) return { score: null, hits: [], unitsCompared: 0, textChars: 0 };
 
   // Pairs, then clusters (union-find).
   const parent = units.map((_, i) => i);
   const rootOf = (i: number): number => (parent[i] === i ? i : (parent[i] = rootOf(parent[i])));
   const termsOf = new Map<number, Set<string>>();
-  for (let i = 0; i < units.length; i++) {
-    for (let j = i + 1; j < units.length; j++) {
-      const shared = sharedStems(units[i].stems, units[j].stems);
-      const smaller = Math.min(units[i].stems.length, units[j].stems.length);
-      if (shared.length >= REDUNDANCY_MIN_SHARED && shared.length / smaller >= REDUNDANCY_PAIR_MIN) {
-        parent[rootOf(i)] = rootOf(j);
-        for (const k of [i, j]) {
-          const set = termsOf.get(k) ?? new Set<string>();
-          for (const s of shared) set.add(s);
-          termsOf.set(k, set);
-        }
-      }
+  for (const { i, j, shared } of redundantPairs(units.map((u) => u.stems))) {
+    parent[rootOf(i)] = rootOf(j);
+    for (const k of [i, j]) {
+      const set = termsOf.get(k) ?? new Set<string>();
+      for (const s of shared) set.add(s);
+      termsOf.set(k, set);
     }
   }
   const clusters = new Map<number, number[]>();
@@ -221,14 +228,8 @@ export function redundantText(
     };
   });
 
-  const total = collected.reduce((s, u) => s + u.chars, 0);
+  const total = units.reduce((s, u) => s + u.chars, 0);
   const redundant = hits.reduce((s, h) => s + h.redundantChars, 0);
   const score = total > 0 ? 100 * (1 - Math.min(1, (redundant / total) * REDUNDANCY_PENALTY_SCALE)) : 100;
-  return {
-    score,
-    hits,
-    unitsCompared: units.length,
-    unitsSkipped: collected.length - units.length,
-    textChars: total,
-  };
+  return { score, hits, unitsCompared: units.length, textChars: total };
 }

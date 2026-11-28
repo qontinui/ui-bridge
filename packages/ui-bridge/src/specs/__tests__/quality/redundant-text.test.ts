@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { informationDensity } from '../../quality-metrics';
 import { DESKTOP, category, el, orderListPage } from './fixtures';
 import { shiftAll } from './table-shift';
-import { REDUNDANCY_COMPARE_MAX_UNITS } from '../../quality/redundant-text';
+import { REDUNDANCY_MIN_SHARED, REDUNDANCY_PAIR_MIN, redundantPairs } from '../../quality/redundant-text';
+import { sharedStems } from '../../quality/text-terms';
 
 const redundant = (elements: Parameters<typeof informationDensity>[0], page?: Parameters<typeof informationDensity>[2]) =>
   category(informationDensity(elements, DESKTOP, page).rawData, 'redundantText');
@@ -135,61 +136,62 @@ describe('informationDensity: redundant text', () => {
     expect(category(result.rawData, 'redundantText').score).toBeNull();
   });
 
-  describe('bounded comparison', () => {
-    /** Eight-letter words, distinct per index, none a prefix or suffix of another. */
-    const word = (n: number) => {
-      let w = '';
-      let v = n;
-      for (let i = 0; i < 8; i++) {
-        w += String.fromCharCode(97 + (v % 26));
-        v = Math.floor(v / 26);
-      }
-      return w;
+  describe('every unit is compared, through an index that finds exactly the all-pairs matches', () => {
+    // Seeded random eight-letter words: no two units share a term in practice, and the
+    // words' edges are as spread as real text's (a generator whose words all end alike
+    // would send every pair through the exact check and time the all-pairs loop).
+    let seed = 20261128;
+    const nextInt = (n: number) => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return Math.floor((seed / 4294967296) * n);
     };
+    const word = () => Array.from({ length: 8 }, () => String.fromCharCode(97 + nextInt(26))).join('');
     const unit = (i: number, y: number, pad = '') =>
       el(`u${i}`, 'paragraph', { x: 0, y, width: 800, height: 24 }, {
         tagName: 'p',
-        text: `${word(i * 3 + 1000)} ${word(i * 3 + 1001)} ${word(i * 3 + 1002)}${pad}`,
+        text: `${word()} ${word()} ${word()}${pad}`,
       });
-    type Raw = {
-      score: number;
-      hits: Array<{ elementIds: string[] }>;
-      unitsCompared: number;
-      unitsSkipped: number;
-    };
+    type Raw = { score: number; hits: Array<{ elementIds: string[] }>; unitsCompared: number };
     const raw = (p: ReturnType<typeof unit>[]) =>
       category(informationDensity(p, DESKTOP).rawData, 'redundantText') as unknown as Raw;
 
-    it('compares at most REDUNDANCY_COMPARE_MAX_UNITS units, and 3000 units take well under a second', () => {
-      expect(REDUNDANCY_COMPARE_MAX_UNITS).toBe(300);
-      const page = Array.from({ length: 3000 }, (_, i) => unit(i, i * 30));
-      const started = performance.now();
-      const c = raw(page);
-      const elapsed = performance.now() - started;
-      expect(c.unitsCompared).toBe(300);
-      expect(c.unitsSkipped).toBe(2700);
-      expect(c.score).toBe(100);
-      expect(elapsed).toBeLessThan(1000);
-    });
-
-    it('which units are compared depends on neither position nor input order; skipped units are UNKNOWN, not charged', () => {
-      // 400 units, the longer the higher the index; the restating pair is the two SHORTEST.
-      const base = Array.from({ length: 400 }, (_, i) => unit(i, 100 + i * 30, ' ' + 'x'.repeat(i)));
+    it('compares all 3000 units, and a restating pair of the SHORTEST units among them is still charged', () => {
       const restating = [
         el('r1', 'paragraph', { x: 0, y: 0, width: 800, height: 24 }, { tagName: 'p', text: 'Lager Summen Freigabe' }),
         el('r2', 'paragraph', { x: 0, y: 30, width: 800, height: 24 }, { tagName: 'p', text: 'Lager Summen Freigabe' }),
       ];
-      const page = [...restating, ...base];
-      const a = raw(page);
-      expect(a.unitsCompared).toBe(300);
-      expect(a.unitsSkipped).toBe(102);
-      expect(a.hits).toHaveLength(0);
-      // Position-invariant, and the same whatever the input order.
-      expect(raw(shiftAll(page, 7000))).toEqual(a);
-      expect(raw([...page].reverse())).toEqual(a);
-      // The same pair among the longest units IS compared and charged.
-      const long = restating.map((e) => ({ ...e, structure: { ...e.structure!, text: e.structure!.text + ' ' + 'y'.repeat(900) } }));
-      expect(raw([...long, ...base]).hits).toHaveLength(1);
+      const page = [...restating, ...Array.from({ length: 3000 }, (_, i) => unit(i, 100 + i * 30, ' x'.repeat(i % 5)))];
+      const started = performance.now();
+      const c = raw(page);
+      const elapsed = performance.now() - started;
+      expect(c.unitsCompared).toBe(3002);
+      expect(c.hits.map((h) => h.elementIds)).toEqual([['r1', 'r2']]);
+      expect(elapsed).toBeLessThan(1000);
+    });
+
+    it('finds exactly the pairs the all-pairs loop finds, on random stems with shared prefixes, suffixes and compounds', () => {
+      let seed = 987654321;
+      const rnd = (n: number) => {
+        seed = (seed * 1664525 + 1013904223) % 4294967296;
+        return Math.floor((seed / 4294967296) * n);
+      };
+      // Roots, with compounds built from them, so prefix/suffix matches are common.
+      const roots = ['liefer', 'adress', 'auftrag', 'summe', 'projekt', 'bestell', 'nummer', 'konto', 'rechnung', 'kunde'];
+      const piece = () => (rnd(3) === 0 ? roots[rnd(roots.length)] : Array.from({ length: 4 + rnd(4) }, () => String.fromCharCode(97 + rnd(6))).join(''));
+      const stemList = () => Array.from(new Set(Array.from({ length: 1 + rnd(7) }, () => (rnd(2) === 0 ? piece() + piece() : piece()))));
+      for (let round = 0; round < 40; round++) {
+        const lists = Array.from({ length: 5 + rnd(60) }, stemList);
+        const expected: Array<[number, number, string[]]> = [];
+        for (let i = 0; i < lists.length; i++) {
+          for (let j = i + 1; j < lists.length; j++) {
+            const shared = sharedStems(lists[i], lists[j]);
+            const smaller = Math.min(lists[i].length, lists[j].length);
+            if (shared.length >= REDUNDANCY_MIN_SHARED && shared.length / smaller >= REDUNDANCY_PAIR_MIN)
+              expected.push([i, j, shared]);
+          }
+        }
+        expect(redundantPairs(lists).map((p) => [p.i, p.j, p.shared])).toEqual(expected);
+      }
     });
   });
 });

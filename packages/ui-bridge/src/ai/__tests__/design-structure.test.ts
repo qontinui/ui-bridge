@@ -9,7 +9,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { TEXT_BLOCK_SCREENS, collectStructure } from '../design-structure';
+import { TEXT_BLOCK_CAP, TEXT_BLOCK_SCREENS, collectStructure } from '../design-structure';
 import { collectDesignBatch, collectDesignData, evaluateRegisteredQuality } from '../../specs/quality-request';
 
 function box(el: Element, x: number, y: number, width: number, height: number): void {
@@ -361,7 +361,7 @@ describe('list groups: roles, item counts and where a list sits', () => {
     expect(structure.get('reg.a')?.group).toMatchObject({ kind: 'list', itemCount: 2 });
   });
 
-  it('counts a feed by its top-level children: its articles, else every child; a nested article is not one', () => {
+  it('counts a feed by its articles, found through wrapper divs; a nested article is not one', () => {
     build(`
       <div role="feed" id="feed1">
         <article id="f1">Beitrag<article>Antwort</article><article>Antwort</article></article>
@@ -373,8 +373,62 @@ describe('list groups: roles, item counts and where a list sits', () => {
     const { structure } = collectStructure(live('f1', 'g1'));
     // Two top-level articles; the nested replies, the div and the hidden article are not items.
     expect(structure.get('reg.f1')?.group).toMatchObject({ kind: 'list', itemCount: 2 });
-    // No direct article child: every child is an item.
-    expect(structure.get('reg.g1')?.group).toMatchObject({ kind: 'list', itemCount: 3 });
+    // No direct article child, but two articles inside wrappers: those are the items.
+    expect(structure.get('reg.g1')?.group).toMatchObject({ kind: 'list', itemCount: 2 });
+  });
+
+  it('counts the articles of a feed that wraps them in a scroller div', () => {
+    build(`
+      <div role="feed"><div class="scroller">
+        ${Array.from({ length: 20 }, (_, i) => `<article id="a${i}">Beitrag ${i}</article>`).join('')}
+      </div></div>`);
+    const { structure } = collectStructure(live('a0', 'a19'));
+    expect(structure.get('reg.a0')?.group).toMatchObject({ kind: 'list', itemCount: 20 });
+    expect(structure.get('reg.a19')?.group).toMatchObject({ kind: 'list', itemCount: 20 });
+  });
+
+  it('a feed with no article at all counts its rendered top-level children', () => {
+    build(`
+      <div role="feed" id="plain"><div id="x1">eins</div><div>zwei</div><div style="display:none">drei</div></div>`);
+    const { structure } = collectStructure(live('x1'));
+    expect(structure.get('reg.x1')?.group).toMatchObject({ kind: 'list', itemCount: 2 });
+  });
+
+  it('an article inside a feed article is not credited to the feed even through wrappers', () => {
+    build(`
+      <div role="feed"><div class="scroller">
+        <article id="t1">Beitrag<div><article>Antwort</article></div></article>
+        <article>Beitrag</article>
+      </div></div>`);
+    const { structure } = collectStructure(live('t1'));
+    expect(structure.get('reg.t1')?.group).toMatchObject({ itemCount: 2 });
+  });
+
+  it('a list inside an outer list that is too small to be primary content stays top-level', () => {
+    build(`
+      <ul class="sections" id="outer">
+        ${[1, 2]
+          .map(
+            (n) =>
+              `<li><h3 id="h${n}">Abschnitt ${n}</h3><ul id="in${n}">${Array.from(
+                { length: 40 },
+                (_, i) => `<li id="in${n}_${i}">Eintrag ${i}</li>`
+              ).join('')}</ul></li>`
+          )
+          .join('')}
+      </ul>`);
+    const { structure } = collectStructure(live('h1', 'in1_0', 'in2_5'));
+    expect(structure.get('reg.h1')?.group).toMatchObject({ kind: 'list', itemCount: 2 });
+    expect(structure.get('reg.in1_0')?.group).toMatchObject({ kind: 'list', itemCount: 40 });
+    expect(structure.get('reg.in1_0')?.group?.nestedInList).toBeUndefined();
+    expect(structure.get('reg.in2_5')?.group?.nestedInList).toBeUndefined();
+  });
+
+  it('a bare ul > li > ul wrapper does not make the inner list nested', () => {
+    build(`<ul><li><ul id="inner"><li id="w1">a</li><li>b</li><li>c</li><li>d</li></ul></li></ul>`);
+    const { structure } = collectStructure(live('w1'));
+    expect(structure.get('reg.w1')?.group).toMatchObject({ kind: 'list', itemCount: 4 });
+    expect(structure.get('reg.w1')?.group?.nestedInList).toBeUndefined();
   });
 
   it('marks a list nested in another list group, and leaves a top-level one unmarked', () => {
@@ -431,11 +485,63 @@ describe('text blocks beyond the collector window are not collected (UNKNOWN to 
       box(near, 0, 100, 600, 24);
       box(edge, 0, H * TEXT_BLOCK_SCREENS - 40, 600, 24);
       box(far, 0, H * TEXT_BLOCK_SCREENS + 40, 600, 24);
-      const { textBlocks } = collectStructure([]);
+      const { textBlocks, textBlocksTruncated } = collectStructure([]);
       const ids = textBlocks.map((b) => b.id);
       expect(ids).toContain('dom:p.near#1');
       expect(ids).toContain('dom:p.edge#1');
       expect(ids).not.toContain('dom:p.far#1');
+      // The collector says it cut something: the block past the window.
+      expect(textBlocksTruncated).toBe(true);
+    } finally {
+      area.remove();
+    }
+  });
+
+  it('reports no truncation when every block lies within the window and under the cap', () => {
+    expect(collectStructure([]).textBlocksTruncated).toBe(false);
+  });
+
+  it('ignores what is past the window but would not have been a block anyway (hidden, tiny, short)', () => {
+    const area = document.createElement('div');
+    area.innerHTML = `
+      <p class="short">kurz</p>
+      <p class="tiny">Ihre Aufträge mit Lieferungen und Summen.</p>
+      <p class="hidden" style="display:none">Ihre Aufträge mit Lieferungen und Summen.</p>`;
+    document.body.appendChild(area);
+    try {
+      const [short, tiny, hidden] = Array.from(area.querySelectorAll('p'));
+      const far = window.innerHeight * TEXT_BLOCK_SCREENS + 40;
+      box(short, 0, far, 600, 24);
+      box(tiny, 0, far, 1, 1);
+      box(hidden, 0, far, 600, 24);
+      expect(collectStructure([]).textBlocksTruncated).toBe(false);
+    } finally {
+      area.remove();
+    }
+  });
+
+  it('reports truncation when blocks beyond TEXT_BLOCK_CAP are cut, and none at exactly the cap', () => {
+    const baseline = collectStructure([]).textBlocks.length;
+    const area = document.createElement('div');
+    document.body.appendChild(area);
+    try {
+      const add = (n: number) => {
+        for (let i = 0; i < n; i++) {
+          const p = document.createElement('p');
+          p.className = 'cap';
+          p.textContent = `Absatz mit genug Text, Nummer ${i}.`;
+          area.appendChild(p);
+          box(p, 0, 50 + (i % 20) * 10, 600, 24);
+        }
+      };
+      add(TEXT_BLOCK_CAP - baseline);
+      const exact = collectStructure([]);
+      expect(exact.textBlocks).toHaveLength(TEXT_BLOCK_CAP);
+      expect(exact.textBlocksTruncated).toBe(false);
+      add(1);
+      const over = collectStructure([]);
+      expect(over.textBlocks).toHaveLength(TEXT_BLOCK_CAP);
+      expect(over.textBlocksTruncated).toBe(true);
     } finally {
       area.remove();
     }
