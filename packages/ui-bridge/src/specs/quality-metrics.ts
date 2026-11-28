@@ -156,18 +156,48 @@ function readBorder(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
   return isVisibleColor(c) ? 'visible' : 'none';
 }
 
+/** Split a CSS list on commas outside parentheses (`box-shadow` layers). */
+function cssLayers(value: string): string[] {
+  const layers: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of value) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ',' && depth === 0) {
+      layers.push(current);
+      current = '';
+    } else current += ch;
+  }
+  layers.push(current);
+  return layers.map((l) => l.trim()).filter((l) => l !== '');
+}
+
+/**
+ * Whether a `box-shadow` paints anything: at least one layer with a visible
+ * colour (a layer with no colour token is drawn in the text colour). An
+ * all-transparent shadow — Tailwind's `shadow-none` / `ring-0` compute to
+ * `rgba(0, 0, 0, 0) 0px 0px 0px 0px` layers — is no shadow.
+ */
+function hasVisibleShadow(el: ElementDesignData): boolean {
+  const shadow: unknown = el.styles.boxShadow;
+  if (typeof shadow !== 'string' || shadow.trim().toLowerCase() === 'none') return false;
+  return cssLayers(shadow).some((layer) => {
+    const colour = cssTokens(layer).find((token) => parseColor(token) !== null);
+    return isVisibleColor(parseColor(colour ?? el.styles.color));
+  });
+}
+
 /**
  * A surface: an element that paints a box — a visible background, a visible
- * border, or a box shadow. (A computed transparent background is
- * `rgba(0, 0, 0, 0)`, which parses: only a VISIBLE background counts.)
+ * border, or a box shadow with a visible layer. (A computed transparent
+ * background is `rgba(0, 0, 0, 0)`, which parses: only a VISIBLE background
+ * counts.)
  */
 function isSurface(el: ElementDesignData): boolean {
   if (isVisibleColor(parseColor(el.styles.backgroundColor))) return true;
   if (readBorder(el) === 'visible') return true;
-  const shadow: unknown = el.styles.boxShadow;
-  return (
-    typeof shadow === 'string' && shadow.trim() !== '' && shadow.trim().toLowerCase() !== 'none'
-  );
+  return hasVisibleShadow(el);
 }
 
 /**

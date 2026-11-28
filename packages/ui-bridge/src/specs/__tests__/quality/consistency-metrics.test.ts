@@ -1443,3 +1443,23 @@ describe('review round 3: spacingConsistency evidence', () => {
     expect(result.score).toBe(50);
   });
 });
+
+describe('review round 3: a shadow is a surface only when a layer is visible', () => {
+  it('A6: an all-transparent shadow (Tailwind shadow-none / ring-0) is not a surface', () => {
+    const cards = [0, 1].map((i) =>
+      box(`card${i}`, 16, 16 + i * 220, {
+        boxShadow: 'rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px',
+      })
+    );
+    expect(cardConsistency(cards, DESKTOP).rawData?.cardCount).toBe(0);
+  });
+
+  it('A6: a shadow with one visible layer is a surface', () => {
+    const cards = [0, 1].map((i) =>
+      box(`card${i}`, 16, 16 + i * 220, {
+        boxShadow: 'rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0.1) 0px 1px 3px 0px',
+      })
+    );
+    expect(cardConsistency(cards, DESKTOP).rawData?.cardCount).toBe(2);
+  });
+});
