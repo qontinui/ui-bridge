@@ -9,6 +9,7 @@
 import type { ElementDesignData, TokenAttribution } from '../core/types';
 import { answersToNamedType } from '../core/element-kind';
 import { REDACTED_VALUE } from '../core/redaction';
+import { STRUCTURE_TEXT_MAX } from '../ai/design-structure';
 import type { MetricFinding, MetricFunction, QualityMetricId } from './quality-types';
 import { makeResult } from './quality/metric-result';
 import { contentOverflow } from './quality/overflow';
@@ -2023,45 +2024,82 @@ function isLink(el: ElementDesignData): boolean {
   return t === 'link' || t === 'a';
 }
 
-/** The texts of each parent's registered link children, by parent id. */
-function linkTextsByParent(elements: readonly ElementDesignData[]): Map<string, string[]> {
-  const out = new Map<string, string[]>();
+/** Each parent's registered link children, by parent id. */
+function linkChildrenByParent(
+  elements: readonly ElementDesignData[]
+): Map<string, ElementDesignData[]> {
+  const out = new Map<string, ElementDesignData[]>();
   for (const el of elements) {
     const parentId = el.structure?.parentId;
-    const text = el.structure?.text?.trim();
-    if (!parentId || !text || !isLink(el)) continue;
-    out.set(parentId, [...(out.get(parentId) ?? []), text]);
+    if (!parentId || !isLink(el)) continue;
+    out.set(parentId, [...(out.get(parentId) ?? []), el]);
   }
   return out;
 }
 
 /**
+ * Share of the parent's box below which its links do not make it a
+ * link container (a menu row, breadcrumb or footer line).
+ */
+const LINK_CONTAINER_COVERAGE = 0.9;
+
+/**
+ * Whether a parent with no collected text is a link container: the union of
+ * its rendered link children's boxes covers >= 90% of its own. Parent text is
+ * collected for text tags only (`ai/design-structure.ts` TEXT_TAGS), so an
+ * `li` or `nav` parent carries none; its links filling it are the evidence
+ * that it holds links, not a sentence.
+ */
+function isLinkContainer(parent: ElementDesignData, links: readonly ElementDesignData[]): boolean {
+  const area = parent.rect.width * parent.rect.height;
+  if (!(area > 0)) return false;
+  const inside = links
+    .filter(isRendered)
+    .map((l) => clip(l.rect, parent.rect))
+    .filter((r): r is Rect => r !== null);
+  return unionArea(inside) / area >= LINK_CONTAINER_COVERAGE;
+}
+
+/**
  * The SC 2.5.8 inline exception for a link: true exempt, false not exempt,
  * null when it cannot be read. In order:
- * - a link with no collected structure cannot be read (null);
- * - a link with no text of its own (an icon link) is not inline text, whatever
- *   its parent (false);
- * - a parent with no text, or a redacted text (the sentinel `REDACTED_VALUE`)
- *   on the link or its parent, cannot be read (null);
- * - exempt only when the parent's text, less the text of every registered link
- *   child of that parent, still holds a letter or digit: other text sits in
- *   the same block. A footer line or breadcrumb made only of links is not.
+ * - a link with no collected structure, or a redacted own text, cannot be
+ *   read (null); a link with no text of its own (an icon link) is not inline
+ *   text, whatever its parent (false);
+ * - a parent with no collected text is a link container when its links cover
+ *   it (false: judged as any target), else unknown (null);
+ * - a parent text at the collection cap (`STRUCTURE_TEXT_MAX`) is truncated,
+ *   so what the rest of it says is unknown (null);
+ * - every redaction sentinel and then every link child's text (longest first)
+ *   is removed from the parent text: a letter or digit left over means other
+ *   text sits in the block (true). Nothing left is a links-only block (false),
+ *   unless a sentinel was removed — then what it hid is unknown (null).
  */
 function inlineException(
   el: ElementDesignData,
   byId: ReadonlyMap<string, ElementDesignData>,
-  linkTexts: ReadonlyMap<string, readonly string[]>
+  linkChildren: ReadonlyMap<string, readonly ElementDesignData[]>
 ): boolean | null {
   if (!el.structure) return null;
   const ownText = (el.structure.text ?? '').trim();
+  if (ownText === REDACTED_VALUE) return null;
   if (ownText === '') return false;
   const parentId = el.structure.parentId;
-  const parentText = parentId ? byId.get(parentId)?.structure?.text?.trim() : undefined;
-  if (parentText === undefined || parentText === '') return null;
-  if (parentText === REDACTED_VALUE || ownText === REDACTED_VALUE) return null;
-  let rest = parentText;
-  for (const text of linkTexts.get(parentId ?? '') ?? []) rest = rest.replace(text, ' ');
-  return /[\p{L}\p{N}]/u.test(rest);
+  const parent = parentId ? byId.get(parentId) : undefined;
+  if (!parent || !parentId) return null;
+  const links = linkChildren.get(parentId) ?? [];
+  const parentText = parent.structure?.text?.trim() ?? '';
+  if (parentText === '') return isLinkContainer(parent, links) ? false : null;
+  if ([...parentText].length >= STRUCTURE_TEXT_MAX) return null;
+  const redacted = parentText.includes(REDACTED_VALUE);
+  let rest = parentText.split(REDACTED_VALUE).join(' ');
+  const texts = links
+    .map((l) => (l.structure?.text ?? '').trim())
+    .filter((t) => t !== '' && t !== REDACTED_VALUE)
+    .sort((x, y) => y.length - x.length);
+  for (const text of texts) rest = rest.replace(text, ' ');
+  if (/[\p{L}\p{N}]/u.test(rest)) return true;
+  return redacted ? null : false;
 }
 
 /**
@@ -2074,12 +2112,12 @@ function judgeTarget(
   targets: readonly ElementDesignData[],
   undersized: readonly ElementDesignData[],
   byId: ReadonlyMap<string, ElementDesignData>,
-  linkTexts: ReadonlyMap<string, readonly string[]>
+  linkChildren: ReadonlyMap<string, readonly ElementDesignData[]>
 ): 'size' | 'spacing' | 'inline' | 'undetermined' | 'failing' {
   if (!isUndersized(el)) return 'size';
   if (passesSpacingException(el, targets, undersized)) return 'spacing';
   if (!isLink(el)) return 'failing';
-  const exempt = inlineException(el, byId, linkTexts);
+  const exempt = inlineException(el, byId, linkChildren);
   if (exempt === null) return 'undetermined';
   return exempt ? 'inline' : 'failing';
 }
@@ -2105,7 +2143,7 @@ export const touchTargetCompliance: MetricFunction = (elements) => {
   const minPx = TARGET_AA.minPx;
   const small = included.filter(isUndersized);
   const byId = new Map(elements.map((el) => [el.elementId, el]));
-  const linkTexts = linkTextsByParent(elements);
+  const linkChildren = linkChildrenByParent(elements);
 
   let compliant = 0;
   let bySpacing = 0;
@@ -2113,7 +2151,7 @@ export const touchTargetCompliance: MetricFunction = (elements) => {
   const failing: string[] = [];
   const undetermined: string[] = [];
   for (const el of included) {
-    const verdict = judgeTarget(el, included, small, byId, linkTexts);
+    const verdict = judgeTarget(el, included, small, byId, linkChildren);
     if (verdict === 'failing') failing.push(el.elementId);
     else if (verdict === 'undetermined') undetermined.push(el.elementId);
     else {
