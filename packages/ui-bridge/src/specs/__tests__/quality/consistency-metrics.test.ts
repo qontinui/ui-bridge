@@ -1496,3 +1496,27 @@ describe('review round 3: headingHierarchy same-level arm', () => {
     });
   });
 });
+
+describe('saturationConsistency reads a translucent colour as it renders over white', () => {
+  it('rgba(59, 130, 246, 0.1) is a tint, not a saturated fill, and keeps its alpha in the key', () => {
+    const page = [
+      el('f1', 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'rgb(255, 255, 255)',
+        backgroundColor: 'rgb(59, 130, 246)',
+      }),
+      el('f2', 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'rgb(255, 255, 255)',
+        backgroundColor: 'rgb(60, 131, 247)',
+      }),
+      el('soft', 'generic', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'rgb(255, 255, 255)',
+        backgroundColor: 'rgba(59, 130, 246, 0.1)',
+      }),
+    ];
+    const result = saturationConsistency(page, DESKTOP);
+    const roles = result.rawData?.roles as Record<string, { colors: string[] }>;
+    expect(roles.fill.colors).toEqual(['rgb(59, 130, 246)', 'rgb(60, 131, 247)']);
+    expect(roles.tint.colors).toEqual(['rgba(59, 130, 246, 0.1)']);
+    expect(result.score).toBe(100);
+  });
+});

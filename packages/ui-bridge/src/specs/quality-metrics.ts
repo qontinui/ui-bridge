@@ -1357,6 +1357,8 @@ function checkTriadic(hues: number[]): number {
 
 type ColourRole = 'text' | 'fill' | 'tint';
 
+const WHITE: RGBA = { r: 255, g: 255, b: 255, a: 1 };
+
 /**
  * How consistent the palette's saturation is, compared within a colour role:
  * `text` (`color`), `fill` (`backgroundColor` with HSL lightness <= 85%) and
@@ -1364,6 +1366,8 @@ type ColourRole = 'text' | 'fill' | 'tint';
  * non-grey colours is scored 100 - 100 x CV of their saturation; the score is
  * the mean of those, weighted by distinct-colour count. A text colour and a
  * pale tint are not promised the same saturation, so they are never compared.
+ * A translucent colour is composited over white before its role and
+ * saturation are read; its alpha stays in its dedup key.
  */
 export const saturationConsistency: MetricFunction = (elements) => {
   const colours: Record<ColourRole, Map<string, number>> = {
@@ -1375,10 +1379,16 @@ export const saturationConsistency: MetricFunction = (elements) => {
   for (const el of elements) {
     for (const prop of ['color', 'backgroundColor'] as const) {
       const parsed = parseColor(el.styles[prop]);
-      if (!isVisibleColor(parsed) || isGrayscale(parsed)) continue;
-      const hsl = rgbToHsl(parsed);
+      if (!isVisibleColor(parsed)) continue;
+      // A translucent colour is read as it renders: composited over white (the
+      // backdrop wcagContrastCompliance assumes), so a 10% blue is a tint.
+      const shown = parsed.a < 1 ? compositeOver(parsed, WHITE) : parsed;
+      if (isGrayscale(shown)) continue;
+      const hsl = rgbToHsl(shown);
       const role: ColourRole = prop === 'color' ? 'text' : hsl.l <= 85 ? 'fill' : 'tint';
-      const key = `rgb(${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)})`;
+      const rgb = `${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)}`;
+      const key =
+        parsed.a < 1 ? `rgba(${rgb}, ${Math.round(parsed.a * 100) / 100})` : `rgb(${rgb})`;
       colours[role].set(key, hsl.s);
     }
   }
