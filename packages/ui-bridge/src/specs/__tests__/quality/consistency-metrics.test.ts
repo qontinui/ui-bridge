@@ -863,6 +863,17 @@ describe('surfaces: a background, a border or a shadow', () => {
     expect(result.rawData?.borderUnreadable).toBe(1);
   });
 
+  it('real border colour tokens (named, transparent, hex with alpha, currentcolor) are never counted unreadable', () => {
+    const cards = [
+      box('named', 16, 16, { border: '1px solid red' }),
+      box('clear', 16, 240, { border: '1px solid transparent' }),
+      box('alpha', 16, 464, { border: '1px solid #0000001a' }),
+      box('current', 16, 688, { border: '1px solid currentcolor' }),
+    ];
+    const result = cardConsistency(cards, DESKTOP);
+    expect(result.rawData?.borderUnreadable).toBe(0);
+  });
+
   it('a hidden bordered box is not a card', () => {
     const cards = [0, 1].map((i) =>
       el(
@@ -919,6 +930,19 @@ describe('saturationConsistency keeps a bright chromatic fill even above the lig
     const roles = result.rawData?.roles as Record<string, { colors: string[] }>;
     expect(roles.fill.colors).toEqual(['rgb(250, 204, 21)', 'rgb(37, 99, 235)']);
     // blue-50 (C about 0.015) is still a pale surface: excluded and counted.
+    expect(result.rawData?.excludedLightBackgrounds).toBe(1);
+  });
+
+  it('an amber-100 background (L 0.962, C 0.058, between the neutral cut and the tint bound) is an excluded pale tint', () => {
+    const page = [
+      el('f1', 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'rgb(17, 17, 17)',
+        backgroundColor: 'rgb(254, 243, 199)',
+      }),
+    ];
+    const result = saturationConsistency(page, DESKTOP);
+    const roles = result.rawData?.roles as Record<string, { colors: string[] }>;
+    expect(roles.fill.colors).toEqual([]);
     expect(result.rawData?.excludedLightBackgrounds).toBe(1);
   });
 });
