@@ -1916,25 +1916,51 @@ function passesSpacingException(
   return true;
 }
 
+/** A link, by registered type. */
+function isLink(el: ElementDesignData): boolean {
+  const t = el.type.toLowerCase();
+  return t === 'link' || t === 'a';
+}
+
+/** The texts of each parent's registered link children, by parent id. */
+function linkTextsByParent(elements: readonly ElementDesignData[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const el of elements) {
+    const parentId = el.structure?.parentId;
+    const text = el.structure?.text?.trim();
+    if (!parentId || !text || !isLink(el)) continue;
+    out.set(parentId, [...(out.get(parentId) ?? []), text]);
+  }
+  return out;
+}
+
 /**
  * The SC 2.5.8 inline exception for a link: true exempt, false not exempt,
- * null when it cannot be read. Exempt when its registered parent carries more
- * text than the link (other text sits in the same block). A redacted text
- * (the sentinel `REDACTED_VALUE`) on the link or its parent is unreadable; a
- * link with no text of its own (an icon link) is not inline text, whatever its
- * parent says.
+ * null when it cannot be read. In order:
+ * - a link with no collected structure cannot be read (null);
+ * - a link with no text of its own (an icon link) is not inline text, whatever
+ *   its parent (false);
+ * - a parent with no text, or a redacted text (the sentinel `REDACTED_VALUE`)
+ *   on the link or its parent, cannot be read (null);
+ * - exempt only when the parent's text, less the text of every registered link
+ *   child of that parent, still holds a letter or digit: other text sits in
+ *   the same block. A footer line or breadcrumb made only of links is not.
  */
 function inlineException(
   el: ElementDesignData,
-  byId: ReadonlyMap<string, ElementDesignData>
+  byId: ReadonlyMap<string, ElementDesignData>,
+  linkTexts: ReadonlyMap<string, readonly string[]>
 ): boolean | null {
-  const parentId = el.structure?.parentId;
-  const parentText = parentId ? byId.get(parentId)?.structure?.text : undefined;
-  const ownText = (el.structure?.text ?? '').trim();
-  if (parentText === undefined) return null;
-  if (parentText.trim() === REDACTED_VALUE || ownText === REDACTED_VALUE) return null;
+  if (!el.structure) return null;
+  const ownText = (el.structure.text ?? '').trim();
   if (ownText === '') return false;
-  return parentText.trim().length > ownText.length;
+  const parentId = el.structure.parentId;
+  const parentText = parentId ? byId.get(parentId)?.structure?.text?.trim() : undefined;
+  if (parentText === undefined || parentText === '') return null;
+  if (parentText === REDACTED_VALUE || ownText === REDACTED_VALUE) return null;
+  let rest = parentText;
+  for (const text of linkTexts.get(parentId ?? '') ?? []) rest = rest.replace(text, ' ');
+  return /[\p{L}\p{N}]/u.test(rest);
 }
 
 /**
@@ -1946,13 +1972,13 @@ function judgeTarget(
   el: ElementDesignData,
   targets: readonly ElementDesignData[],
   undersized: readonly ElementDesignData[],
-  byId: ReadonlyMap<string, ElementDesignData>
+  byId: ReadonlyMap<string, ElementDesignData>,
+  linkTexts: ReadonlyMap<string, readonly string[]>
 ): 'size' | 'spacing' | 'inline' | 'undetermined' | 'failing' {
   if (!isUndersized(el)) return 'size';
   if (passesSpacingException(el, targets, undersized)) return 'spacing';
-  const t = el.type.toLowerCase();
-  if (t !== 'link' && t !== 'a') return 'failing';
-  const exempt = inlineException(el, byId);
+  if (!isLink(el)) return 'failing';
+  const exempt = inlineException(el, byId, linkTexts);
   if (exempt === null) return 'undetermined';
   return exempt ? 'inline' : 'failing';
 }
@@ -1961,9 +1987,9 @@ function judgeTarget(
  * Whether a target meets SC 2.5.8 (AA): 24 x 24 CSS px, or the spacing
  * exception — a 24 px circle centred on its box intersects no other target
  * and no other undersized target's circle — or, for a link, the inline
- * exception (the link sits in a sentence: its registered parent carries more
- * text than the link). A link the first two miss whose parent text cannot be
- * read is `undetermined`, never failing.
+ * exception (the link sits in a sentence: its registered parent carries text
+ * beyond its link children). A link the first two miss whose parent text
+ * cannot be read is `undetermined`, never failing.
  */
 export const touchTargetCompliance: MetricFunction = (elements) => {
   const { included, excluded } = targetPopulation(elements.filter(isInteractive));
@@ -1978,6 +2004,7 @@ export const touchTargetCompliance: MetricFunction = (elements) => {
   const minPx = TARGET_AA.minPx;
   const small = included.filter(isUndersized);
   const byId = new Map(elements.map((el) => [el.elementId, el]));
+  const linkTexts = linkTextsByParent(elements);
 
   let compliant = 0;
   let bySpacing = 0;
@@ -1985,7 +2012,7 @@ export const touchTargetCompliance: MetricFunction = (elements) => {
   const failing: string[] = [];
   const undetermined: string[] = [];
   for (const el of included) {
-    const verdict = judgeTarget(el, included, small, byId);
+    const verdict = judgeTarget(el, included, small, byId, linkTexts);
     if (verdict === 'failing') failing.push(el.elementId);
     else if (verdict === 'undetermined') undetermined.push(el.elementId);
     else {
