@@ -381,26 +381,18 @@ describe('touchTargetCompliance judges rendered targets at SC 2.5.8 (AA)', () =>
     expect(result.rawData?.undetermined).toEqual([]);
   });
 
-  it('a link that is the only content of its list-item is not exempt', () => {
+  it('a link filling a text-less list-item (a link container) is judged, and fails undersized', () => {
+    // Parent text is collected for text tags only, so an `li` carries none; its
+    // link child covering it is the evidence it is a menu row, not a sentence.
     const page = [
-      el(
-        'li1',
-        'list-item',
-        { x: 0, y: 0, width: 60, height: 18 },
-        { tagName: 'li', text: 'Home' }
-      ),
+      el('li1', 'list-item', { x: 0, y: 0, width: 60, height: 18 }, { tagName: 'li' }),
       el(
         'home',
         'link',
         { x: 0, y: 0, width: 60, height: 18 },
         { tagName: 'a', parentId: 'li1', text: 'Home' }
       ),
-      el(
-        'li2',
-        'list-item',
-        { x: 0, y: 20, width: 60, height: 18 },
-        { tagName: 'li', text: 'Shop' }
-      ),
+      el('li2', 'list-item', { x: 0, y: 20, width: 60, height: 18 }, { tagName: 'li' }),
       el(
         'shop',
         'link',
@@ -411,6 +403,28 @@ describe('touchTargetCompliance judges rendered targets at SC 2.5.8 (AA)', () =>
     const result = touchTargetCompliance(page, DESKTOP);
     expect(result.rawData?.failing).toEqual(['home', 'shop']);
     expect(result.score).toBe(0);
+  });
+
+  it('a link in a text-less parent its links do not cover is undetermined', () => {
+    const page = [
+      el('box1', 'generic', { x: 0, y: 0, width: 300, height: 18 }, { tagName: 'div' }),
+      el(
+        'home',
+        'link',
+        { x: 0, y: 0, width: 60, height: 18 },
+        { tagName: 'a', parentId: 'box1', text: 'Home' }
+      ),
+      el('box2', 'generic', { x: 0, y: 20, width: 300, height: 18 }, { tagName: 'div' }),
+      el(
+        'shop',
+        'link',
+        { x: 0, y: 20, width: 60, height: 18 },
+        { tagName: 'a', parentId: 'box2', text: 'Shop' }
+      ),
+    ];
+    const result = touchTargetCompliance(page, DESKTOP);
+    expect(result.rawData?.undetermined).toEqual(['home', 'shop']);
+    expect(result.rawData?.failing).toEqual([]);
   });
 
   it('a small link without structure is undetermined, not failing', () => {
@@ -1602,5 +1616,57 @@ describe('the min-height floor and line count respect box-sizing and borders', (
     ];
     const result = buttonConsistency(page, DESKTOP);
     expect(result.rawData?.excluded).toEqual([]);
+  });
+});
+
+describe('the inline exception reads redacted and truncated parent text as unknown', () => {
+  const links = (parentText: string, texts: string[]) => [
+    el(
+      'para',
+      'paragraph',
+      { x: 0, y: 0, width: 300, height: 60 },
+      { tagName: 'p', text: parentText }
+    ),
+    ...texts.map((text, i) =>
+      el(
+        `a${i}`,
+        'link',
+        { x: 0, y: 2 + i * 18, width: 60, height: 16 },
+        { tagName: 'a', parentId: 'para', text }
+      )
+    ),
+  ];
+
+  it('a partly redacted parent made of links is undetermined', () => {
+    const result = touchTargetCompliance(
+      links('Impressum [REDACTED] AGB', ['Impressum', 'AGB']),
+      DESKTOP
+    );
+    expect(result.rawData?.undetermined).toEqual(['a0', 'a1']);
+    expect(result.rawData?.failing).toEqual([]);
+  });
+
+  it('a partly redacted sentence with other words is still exempt', () => {
+    const result = touchTargetCompliance(
+      links('Contact [REDACTED] or read the terms before ordering', ['terms', 'Contact']),
+      DESKTOP
+    );
+    expect(result.rawData?.exceptions).toEqual({ spacing: 0, inline: 2 });
+  });
+
+  it('link texts are removed longest first, so a short text inside a longer one leaves nothing', () => {
+    // "AGB" removed first would leave "Die  Seite" from "Die AGB Seite"; longest first empties it.
+    const result = touchTargetCompliance(
+      links('Die AGB Seite AGB', ['AGB', 'Die AGB Seite']),
+      DESKTOP
+    );
+    expect(result.rawData?.failing).toEqual(['a0', 'a1']);
+  });
+
+  it('a parent text at the collection cap (truncated) is undetermined', () => {
+    const long = 'Impressum ' + 'x'.repeat(290);
+    expect(long.length).toBe(300);
+    const result = touchTargetCompliance(links(long, ['Impressum', 'AGB']), DESKTOP);
+    expect(result.rawData?.undetermined).toEqual(['a0', 'a1']);
   });
 });
