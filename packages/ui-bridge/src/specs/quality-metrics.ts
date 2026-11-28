@@ -1375,7 +1375,14 @@ function checkTriadic(hues: number[]): number {
   return bestScore;
 }
 
-type ColourRole = 'text' | 'fill' | 'tint';
+type ColourRole = 'text' | 'fill';
+
+/**
+ * OKLab lightness above which a background is a near-neutral surface, not a
+ * fill: its chroma is tiny and ill-conditioned, so it is excluded (and
+ * counted) rather than compared.
+ */
+const LIGHT_BACKGROUND_L = 0.85;
 
 /**
  * OKLCH chroma below which a colour is a neutral. HSL saturation calls cool
@@ -1448,33 +1455,36 @@ const WHITE: RGBA = { r: 255, g: 255, b: 255, a: 1 };
 
 /**
  * How consistent the palette's saturation is, compared within a colour role:
- * `text` (`color`), `fill` (`backgroundColor` with HSL lightness <= 85%) and
- * `tint` (`backgroundColor` lighter than that). A translucent colour is first
- * composited over white (its alpha stays in its dedup key). Neutrals — OKLCH
- * chroma below `NEUTRAL_CHROMA` — are excluded. Each role with 2+ DISTINCT
- * chromatic colours is scored 100 - 100 x CV of their relative chroma (chroma
- * over the most sRGB allows at that lightness and hue); the score is the mean
- * of those, weighted by distinct-colour count. A text colour and a pale tint
- * are not promised the same saturation, so they are never compared.
+ * `text` (`color`) and `fill` (`backgroundColor`), over rendered elements
+ * only. A translucent colour is first composited over white (its alpha stays
+ * in its dedup key). A background lighter than OKLab L 0.85 is a near-neutral
+ * surface: excluded and counted in `excludedLightBackgrounds`. Neutrals —
+ * OKLCH chroma below `NEUTRAL_CHROMA` — are excluded. Each role with 2+
+ * DISTINCT chromatic colours is scored 100 - 100 x CV of their relative
+ * chroma (`relativeChroma`); the score is the mean of those, weighted by
+ * distinct-colour count. Text and fill colours are never compared.
  */
 export const saturationConsistency: MetricFunction = (elements) => {
   const colours: Record<ColourRole, Map<string, number>> = {
     text: new Map(),
     fill: new Map(),
-    tint: new Map(),
   };
+  let excludedLightBackgrounds = 0;
 
-  for (const el of elements) {
+  for (const el of elements.filter(isRendered)) {
     for (const prop of ['color', 'backgroundColor'] as const) {
       const parsed = parseColor(el.styles[prop]);
       if (!isVisibleColor(parsed)) continue;
       // A translucent colour is read as it renders: composited over white (the
-      // backdrop wcagContrastCompliance assumes), so a 10% blue is a tint.
+      // backdrop wcagContrastCompliance assumes).
       const shown = parsed.a < 1 ? compositeOver(parsed, WHITE) : parsed;
       const lch = oklch(shown);
+      if (prop === 'backgroundColor' && lch.l > LIGHT_BACKGROUND_L) {
+        excludedLightBackgrounds++;
+        continue;
+      }
       if (lch.c < NEUTRAL_CHROMA) continue;
-      const hsl = rgbToHsl(shown);
-      const role: ColourRole = prop === 'color' ? 'text' : hsl.l <= 85 ? 'fill' : 'tint';
+      const role: ColourRole = prop === 'color' ? 'text' : 'fill';
       const rgb = `${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)}`;
       const key =
         parsed.a < 1 ? `rgba(${rgb}, ${Math.round(parsed.a * 100) / 100})` : `rgb(${rgb})`;
@@ -1485,12 +1495,11 @@ export const saturationConsistency: MetricFunction = (elements) => {
   const roles: Record<ColourRole, { colors: string[]; cv: number | null; score: number | null }> = {
     text: { colors: [], cv: null, score: null },
     fill: { colors: [], cv: null, score: null },
-    tint: { colors: [], cv: null, score: null },
   };
   let weighted = 0;
   let weight = 0;
   const inconsistent: string[] = [];
-  for (const role of ['text', 'fill', 'tint'] as const) {
+  for (const role of ['text', 'fill'] as const) {
     const map = colours[role];
     roles[role].colors = [...map.keys()];
     if (map.size < 2) continue;
@@ -1507,6 +1516,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
     return makeResult('saturationConsistency', 'Saturation Consistency', 'color', null, [], {
       unmeasured: 'no colour role has 2+ distinct chromatic colours',
       roles,
+      excludedLightBackgrounds,
     });
 
   const score = weighted / weight;
@@ -1521,6 +1531,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
 
   return makeResult('saturationConsistency', 'Saturation Consistency', 'color', score, findings, {
     roles,
+    excludedLightBackgrounds,
   });
 };
 
