@@ -30,6 +30,7 @@ import {
 } from '../../quality-metrics';
 import type { MetricResult } from '../../quality-types';
 import type { MetricFunction } from '../../quality-types';
+import { evaluateQuality } from '../../quality-evaluator';
 import { DESKTOP, el } from './fixtures';
 
 /** A null score that says what was absent. */
@@ -886,5 +887,57 @@ describe('saturationConsistency compares distinct colours within a role', () => 
     const result = saturationConsistency(page, DESKTOP);
     expect(result.score).toBeLessThan(60);
     expect(result.findings[0].message).toContain('fill');
+  });
+});
+
+// ============================================================================
+// Arming: the population reaches these metrics through evaluateQuality (the
+// /design/evaluate path ui-bridge-inject and the runner relay call), so this
+// test enters there rather than calling each metric function.
+// ============================================================================
+
+describe('evaluateQuality on a 320 px single-column page (bauhaus /projekte shape)', () => {
+  const PHONE = { width: 320, height: 568 };
+  const BUTTON = {
+    paddingTop: '8px',
+    paddingBottom: '8px',
+    paddingLeft: '16px',
+    paddingRight: '16px',
+    borderRadius: '4px',
+    fontSize: '16px',
+    lineHeight: '24px',
+    height: 'auto',
+  };
+  const page = () => [
+    ...[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) =>
+      el(`row${i}`, 'text', { x: 16, y: 40 + i * 50, width: 288, height: 40 }, { tagName: 'p' })
+    ),
+    ...[0, 1, 2].map((i) =>
+      el(`b${i}`, 'button', { x: 16, y: 500 + i * 60, width: 120, height: 44 }, { tagName: 'button' }, BUTTON)
+    ),
+    el(
+      'menu',
+      'button',
+      { x: 0, y: 0, width: 0, height: 0 },
+      { tagName: 'button', visible: false, hiddenReason: 'no-layout' },
+      BUTTON
+    ),
+    el('nav-link', 'link', { x: 0, y: 0, width: 0, height: 0 }, { tagName: 'a', visible: false, hiddenReason: 'no-layout' }),
+    el('skip', 'link', { x: 8, y: 8, width: 33, height: 17 }, { tagName: 'a', visible: true, occludedPct: 100 }),
+  ];
+
+  it('scores the centred column balanced, fails no unrendered target, and reads unmeasured cards as null', () => {
+    const report = evaluateQuality(page(), PHONE, 'general');
+    const metric = (id: string) => report.metrics.find((m) => m.metricId === id);
+    expect(metric('horizontalBalance')?.score).toBeGreaterThanOrEqual(80);
+    const touch = metric('touchTargetCompliance');
+    const failing = (touch?.rawData?.failing ?? []) as string[];
+    expect(failing).not.toContain('menu');
+    expect(failing).not.toContain('nav-link');
+    expect(failing).not.toContain('skip');
+    expect(touch?.rawData?.level).toBe('WCAG 2.2 SC 2.5.8 (AA)');
+    expect(metric('buttonConsistency')?.score).toBe(100);
+    expect(metric('cardConsistency')?.score).toBeNull();
+    expect(metric('containerEfficiency')?.score).toBeNull();
   });
 });
