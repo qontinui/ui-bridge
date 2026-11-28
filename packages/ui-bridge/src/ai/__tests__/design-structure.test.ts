@@ -633,7 +633,7 @@ describe('list groups: roles, item counts and where a list sits', () => {
     expect(s('tc1')?.group?.pageChrome).toBe(true);
   });
 
-  it('list roles read through explicitRole: an unrecognised role keeps the list, a token-list role makes one', () => {
+  it('list roles read through explicitRole: an unrecognised role keeps the list, generic removes it, a token-list role makes one', () => {
     build(`
       <ul role="x-custom"><li id="u1">a</li><li>b</li><li>c</li></ul>
       <ul role="generic"><li id="g1">a</li><li>b</li><li>c</li></ul>
@@ -641,7 +641,8 @@ describe('list groups: roles, item counts and where a list sits', () => {
       <ul role="x-custom menu"><li role="menuitem" id="m1">a</li><li role="menuitem">b</li><li role="menuitem">c</li></ul>`);
     const { structure } = collectStructure(live('u1', 'g1', 't1', 'm1'));
     expect(structure.get('reg.u1')?.group).toMatchObject({ kind: 'list', itemCount: 3 });
-    expect(structure.get('reg.g1')?.group).toMatchObject({ kind: 'list', itemCount: 3 });
+    // role="generic" overrides the ul's implicit list, as any recognised role does.
+    expect(structure.get('reg.g1')?.group).toBeUndefined();
     expect(structure.get('reg.t1')?.group).toMatchObject({ kind: 'list', itemCount: 3 });
     expect(structure.get('reg.m1')?.group).toBeUndefined();
   });
@@ -835,6 +836,33 @@ describe('collectStructure: the nearest DOM landmark, registered or not', () => 
     // A plain <article> still scopes it.
     mount('<article><header><span id="plain-article-leaf">Shop</span></header></article>');
     expect(landmarkAt('plain-article-leaf')).toBeNull();
+  });
+
+  it('any other explicit role on an ancestor removes its scoping, as Chromium computes it', () => {
+    mount(
+      '<article role="button"><header><span id="btn-article-leaf">Shop</span></header></article>'
+    );
+    expect(landmarkAt('btn-article-leaf')).toBe('banner');
+    mount(
+      '<section role="group"><header><span id="grp-section-leaf">Shop</span></header></section>'
+    );
+    expect(landmarkAt('grp-section-leaf')).toBe('banner');
+    mount(
+      '<article role="generic"><header><span id="gen-article-leaf">Shop</span></header></article>'
+    );
+    expect(landmarkAt('gen-article-leaf')).toBe('banner');
+    mount('<main role="list"><header><span id="list-main-leaf">Shop</span></header></main>');
+    expect(landmarkAt('list-main-leaf')).toBe('banner');
+    // A scoping role on a plain element still scopes.
+    mount('<div role="navigation"><header><span id="nav-div-leaf">Shop</span></header></div>');
+    expect(landmarkAt('nav-div-leaf')).toBe('navigation');
+  });
+
+  it('role="generic" overrides the implicit landmark of the tag (ARIA; Chromium computes generic)', () => {
+    mount('<nav role="generic"><a id="gen-nav-leaf" href="#">Start</a></nav>');
+    expect(landmarkAt('gen-nav-leaf')).toBeNull();
+    mount('<header role="generic"><span id="gen-header-leaf">Shop</span></header>');
+    expect(landmarkAt('gen-header-leaf')).toBeNull();
   });
 
   it('an element outside every landmark has none (null, not absent)', () => {

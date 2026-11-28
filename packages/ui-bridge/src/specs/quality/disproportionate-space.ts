@@ -372,9 +372,11 @@ export function disproportionateSpace(
     // there is no offset. The hit's `topPx` field stays the rounded top, which
     // the band partition telescopes to. So the reason's printed top and
     // `hit.topPx` may differ by 1px, on either side of the fold: on it the
-    // printed top is H - floor(H - top), i.e. ceil(top) (700.3 prints 701,
-    // topPx 700), past it H + max(1, round(top - H))
-    // (800.3 prints 801, topPx 800). Both are deliberate: `topPx` must stay what the above-it
+    // printed top is H - floor(H - top), i.e. ceil(top) (770.3 prints 771,
+    // topPx 770), past it H + max(1, round(top - H))
+    // (800.3 prints 801, topPx 800), in the screens-below wording too (so on a
+    // first screen under 100px, 50.3 at H 50 prints "51px, 0.01 screens
+    // below", never "50px", which would read as on the fold). Both are deliberate: `topPx` must stay what the above-it
     // partition sums to, and the reason must never print "0px" of the primary content
     // on, or below, the first screen.
     const pastFold = Math.max(1, Math.round(primaryTop - H));
@@ -393,7 +395,7 @@ export function disproportionateSpace(
         : primaryTop === H
           ? `starts at the end of the ${H}px first screen`
           : reach.screensBelow > 0
-            ? `starts at ${reach.topPx}px, ${reach.screensBelow} screens below the ${H}px first screen`
+            ? `starts at ${H + pastFold}px, ${reach.screensBelow} ${reach.screensBelow === 1 ? 'screen' : 'screens'} below the ${H}px first screen`
             : `starts at ${H + pastFold}px, ${pastFold}px below the end of the ${H}px first screen`;
     // The primary content first, then the registered elements above it, then the regions.
     const ids = Array.from(

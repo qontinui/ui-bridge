@@ -935,6 +935,39 @@ describe('density structure: review round 1', () => {
     expect(c['app.h-scoped'].landmark).toBe(null);
   });
 
+  it('an explicit role="generic" overrides the tag: no implicit landmark', () => {
+    const c = byId(
+      capture([
+        {
+          id: 'app.gen-nav',
+          tag: 'nav',
+          role: 'generic',
+          xpath: '/html/body/nav',
+          rect: [0, 0, 400, 40],
+          text: 'x',
+        },
+        {
+          id: 'app.gen-header',
+          tag: 'header',
+          role: 'generic',
+          xpath: '/html/body/header',
+          rect: [0, 100, 400, 40],
+          text: 'y',
+        },
+        {
+          id: 'app.nav',
+          tag: 'nav',
+          xpath: '/html/body/div/nav',
+          rect: [0, 200, 400, 40],
+          text: 'z',
+        },
+      ])
+    );
+    expect(c['app.gen-nav'].landmark).toBe(null);
+    expect(c['app.gen-header'].landmark).toBe(null);
+    expect(c['app.nav'].landmark).toBe('navigation');
+  });
+
   it("a redacted child makes its parent's ownChars unknown, and the parent an unknown leaf", () => {
     const cap = capture([
       { id: 'app.p', tag: 'div', xpath: '/html/body/div', text: 'Total 42' },

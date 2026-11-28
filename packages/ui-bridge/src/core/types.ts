@@ -3634,9 +3634,21 @@ export interface ElementStructure {
    * landmark role wins; a `header` / `footer` is banner / contentinfo only
    * outside `article`/`aside`/`main`/`nav`/`section`), plus role-aware
    * ancestor scoping that density's tag-only input cannot see (an ancestor's
-   * explicit sectioning role scopes; `none` / `presentation` removes scoping).
+   * explicit sectioning role scopes; any other explicit role, `none` /
+   * `presentation` / `generic` included, removes its tag's scoping).
    * Collection sets it on every element, so absent means "not collected",
    * never "no landmark".
+   *
+   * Contract for design data built or posted by a producer other than this
+   * package's collection: set `landmark` on every element whose ancestry you
+   * know. It is the ONLY ancestry the quality metrics read for page chrome —
+   * `parentId` is not walked (the primary-content and disproportionate-space
+   * metrics stopped deriving chrome from the registered parent chain). So a
+   * leaf posted with `parentId` pointing into a registered `header` / `nav`
+   * but no `landmark` is classified by its own tag, role and group alone, and
+   * counts as prose / other, not chrome, in `primary-below-fold`'s `above`
+   * partition (the score is unaffected). Send `null` for a known "no
+   * landmark"; leave it absent only when the ancestry is genuinely unknown.
    */
   landmark?: DensityLandmark | null;
   /** The nearest functional group ancestor (or the element itself). */
