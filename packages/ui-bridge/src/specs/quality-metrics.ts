@@ -95,14 +95,94 @@ function isContentBearing(el: ElementDesignData): boolean {
   return CONTENT_BEARING_TYPES.has(el.type.toLowerCase());
 }
 
-function isContainerElement(el: ElementDesignData): boolean {
-  // A computed transparent background is `rgba(0, 0, 0, 0)`, which parses:
-  // only a VISIBLE background counts.
-  const hasBg = isVisibleColor(parseColor(el.styles.backgroundColor));
+/** Split a CSS value on whitespace outside parentheses (`1px solid rgb(0, 0, 0)` -> 3 tokens). */
+function cssTokens(value: string): string[] {
+  const tokens: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of value.trim()) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth = Math.max(0, depth - 1);
+    if (depth === 0 && (ch === ' ' || ch === '\t' || ch === '\n')) {
+      if (current) tokens.push(current);
+      current = '';
+    } else current += ch;
+  }
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+const BORDER_STYLES = new Set([
+  'none',
+  'hidden',
+  'dotted',
+  'dashed',
+  'solid',
+  'double',
+  'groove',
+  'ridge',
+  'inset',
+  'outset',
+]);
+
+/**
+ * The `border` shorthand as a surface edge: `visible` (a non-zero width, a
+ * drawn style and a visible colour), `none`, or `unreadable` — only the
+ * shorthand is collected, and a computed shorthand is `""` when the four
+ * sides differ, so an empty value says nothing about the border.
+ */
+function readBorder(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
+  const raw: unknown = el.styles.border;
+  if (typeof raw !== 'string' || raw.trim() === '') return 'unreadable';
+  let width = 0;
+  let style = '';
+  const colour: string[] = [];
+  for (const token of cssTokens(raw)) {
+    const lower = token.toLowerCase();
+    if (!style && BORDER_STYLES.has(lower)) style = lower;
+    else if (!width && /^[\d.]+px$/.test(lower)) width = parsePx(lower);
+    else colour.push(token);
+  }
+  if (width <= 0 || !style || style === 'none' || style === 'hidden') return 'none';
+  // No colour in the shorthand: the border is drawn in the text colour.
+  const c = parseColor(colour.length > 0 ? colour.join(' ') : el.styles.color);
+  return isVisibleColor(c) ? 'visible' : 'none';
+}
+
+/**
+ * A surface: an element that paints a box — a visible background, a visible
+ * border, or a box shadow. (A computed transparent background is
+ * `rgba(0, 0, 0, 0)`, which parses: only a VISIBLE background counts.)
+ */
+function isSurface(el: ElementDesignData): boolean {
+  if (isVisibleColor(parseColor(el.styles.backgroundColor))) return true;
+  if (readBorder(el) === 'visible') return true;
+  const shadow: unknown = el.styles.boxShadow;
+  return (
+    typeof shadow === 'string' && shadow.trim() !== '' && shadow.trim().toLowerCase() !== 'none'
+  );
+}
+
+/**
+ * A surface candidate skipped only because its border could not be read:
+ * no background, no shadow, and an empty `border` shorthand.
+ */
+function borderUnreadable(el: ElementDesignData): boolean {
+  return !isSurface(el) && readBorder(el) === 'unreadable';
+}
+
+function isLargeEnoughBox(el: ElementDesignData): boolean {
+  return el.rect.width >= 100 && el.rect.height >= 80;
+}
+
+function hasBoxShape(el: ElementDesignData): boolean {
   const hasRadius = parsePx(el.styles.borderRadius) > 0;
   const hasPadding = parsePx(el.styles.paddingTop) > 0 || parsePx(el.styles.paddingLeft) > 0;
-  const largeEnough = el.rect.width >= 100 && el.rect.height >= 80;
-  return hasBg && (hasRadius || hasPadding) && largeEnough;
+  return (hasRadius || hasPadding) && isLargeEnoughBox(el);
+}
+
+function isContainerElement(el: ElementDesignData): boolean {
+  return isRendered(el) && isSurface(el) && hasBoxShape(el);
 }
 
 function rectContains(
@@ -160,9 +240,13 @@ export const aboveFoldRatio: MetricFunction = (elements, viewport) => {
 export const containerEfficiency: MetricFunction = (elements, _viewport) => {
   const rendered = elements.filter(isRendered);
   const containers = rendered.filter(isContainerElement);
+  const containerBorderUnreadable = rendered.filter(
+    (el) => hasBoxShape(el) && borderUnreadable(el)
+  ).length;
   if (containers.length === 0)
     return makeResult('containerEfficiency', 'Container Efficiency', 'ux', null, [], {
       unmeasured: 'no surface element detected',
+      borderUnreadable: containerBorderUnreadable,
     });
 
   const containerIds = new Set(containers.map((c) => c.elementId));
@@ -209,6 +293,7 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
   if (efficiencies.length === 0)
     return makeResult('containerEfficiency', 'Container Efficiency', 'ux', null, [], {
       unmeasured: 'no detected container has a rendered child',
+      borderUnreadable: containerBorderUnreadable,
     });
 
   const avgEfficiency = efficiencies.reduce((s, v) => s + v, 0) / efficiencies.length;
@@ -229,6 +314,7 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
     avgEfficiency,
     containerCount: efficiencies.length,
     inefficientCount: inefficientContainers.length,
+    borderUnreadable: containerBorderUnreadable,
   });
 };
 
@@ -1122,39 +1208,73 @@ function checkTriadic(hues: number[]): number {
   return bestScore;
 }
 
+type ColourRole = 'text' | 'fill' | 'tint';
+
+/**
+ * How consistent the palette's saturation is, compared within a colour role:
+ * `text` (`color`), `fill` (`backgroundColor` with HSL lightness <= 85%) and
+ * `tint` (`backgroundColor` lighter than that). Each role with 2+ DISTINCT
+ * non-grey colours is scored 100 - 100 x CV of their saturation; the score is
+ * the mean of those, weighted by distinct-colour count. A text colour and a
+ * pale tint are not promised the same saturation, so they are never compared.
+ */
 export const saturationConsistency: MetricFunction = (elements) => {
-  const saturations: number[] = [];
+  const colours: Record<ColourRole, Map<string, number>> = {
+    text: new Map(),
+    fill: new Map(),
+    tint: new Map(),
+  };
 
   for (const el of elements) {
     for (const prop of ['color', 'backgroundColor'] as const) {
       const parsed = parseColor(el.styles[prop]);
-      if (isVisibleColor(parsed) && !isGrayscale(parsed)) {
-        const hsl = rgbToHsl(parsed);
-        saturations.push(hsl.s);
-      }
+      if (!isVisibleColor(parsed) || isGrayscale(parsed)) continue;
+      const hsl = rgbToHsl(parsed);
+      const role: ColourRole = prop === 'color' ? 'text' : hsl.l <= 85 ? 'fill' : 'tint';
+      const key = `rgb(${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)})`;
+      colours[role].set(key, hsl.s);
     }
   }
 
-  if (saturations.length < 2)
+  const roles: Record<ColourRole, { colors: string[]; cv: number | null; score: number | null }> = {
+    text: { colors: [], cv: null, score: null },
+    fill: { colors: [], cv: null, score: null },
+    tint: { colors: [], cv: null, score: null },
+  };
+  let weighted = 0;
+  let weight = 0;
+  const inconsistent: string[] = [];
+  for (const role of ['text', 'fill', 'tint'] as const) {
+    const map = colours[role];
+    roles[role].colors = [...map.keys()];
+    if (map.size < 2) continue;
+    const cv = coefficientOfVariation([...map.values()]);
+    const roleScore = Math.max(0, 100 - cv * 100);
+    roles[role].cv = cv;
+    roles[role].score = Math.round(roleScore);
+    weighted += roleScore * map.size;
+    weight += map.size;
+    if (roleScore < 60) inconsistent.push(`${role} (CV=${cv.toFixed(2)})`);
+  }
+
+  if (weight === 0)
     return makeResult('saturationConsistency', 'Saturation Consistency', 'color', null, [], {
-      unmeasured: 'fewer than 2 non-grey colours',
+      unmeasured: 'no colour role has 2+ distinct non-grey colours',
+      roles,
     });
 
-  const cv = coefficientOfVariation(saturations);
-  const score = Math.max(0, 100 - cv * 100);
+  const score = weighted / weight;
   const findings: MetricFinding[] = [];
-
-  if (score < 60) {
+  if (inconsistent.length > 0) {
     findings.push({
       severity: 'info',
-      message: `Inconsistent color saturation levels (CV=${cv.toFixed(2)}).`,
-      recommendation: 'Use a consistent saturation level across your color palette.',
+      message: `Inconsistent saturation within a colour role: ${inconsistent.join(', ')}.`,
+      recommendation: 'Use one saturation level for the colours of each role (text, fills, tints).',
     });
   }
 
   return makeResult('saturationConsistency', 'Saturation Consistency', 'color', score, findings, {
-    cv,
-    count: saturations.length,
+    roles,
   });
 };
 
@@ -1566,21 +1686,24 @@ export const buttonConsistency: MetricFunction = (elements) => {
 };
 
 export const cardConsistency: MetricFunction = (elements) => {
-  // Heuristic: elements with background + borderRadius + padding + area > 100x80
-  const cards = elements.filter((el) => {
-    // A computed transparent background is `rgba(0, 0, 0, 0)`, which parses:
-    // only a VISIBLE background counts.
-    const hasBg = isVisibleColor(parseColor(el.styles.backgroundColor));
-    const hasRadius = parsePx(el.styles.borderRadius) > 0;
-    const hasPadding = parsePx(el.styles.paddingTop) > 0 || parsePx(el.styles.paddingLeft) > 0;
-    const largeEnough = el.rect.width >= 100 && el.rect.height >= 80;
-    return hasBg && hasRadius && hasPadding && largeEnough;
-  });
+  // Heuristic: a rendered surface (background, border or shadow) with a
+  // border radius, padding and an area of at least 100 x 80.
+  const cardShape = (el: ElementDesignData): boolean =>
+    isRendered(el) &&
+    parsePx(el.styles.borderRadius) > 0 &&
+    (parsePx(el.styles.paddingTop) > 0 || parsePx(el.styles.paddingLeft) > 0) &&
+    isLargeEnoughBox(el);
+  const cards = elements.filter((el) => cardShape(el) && isSurface(el));
+  const cardBorderUnreadable = elements.filter(
+    (el) => cardShape(el) && borderUnreadable(el)
+  ).length;
 
   if (cards.length < 2)
     return makeResult('cardConsistency', 'Card Consistency', 'consistency', null, [], {
-      unmeasured: 'fewer than 2 cards detected',
+      unmeasured:
+        cards.length === 0 ? 'no surface element detected' : 'fewer than 2 cards detected',
       cardCount: cards.length,
+      borderUnreadable: cardBorderUnreadable,
     });
 
   const measured = computeConsistencyScore(cards, (el) => [
@@ -1593,6 +1716,7 @@ export const cardConsistency: MetricFunction = (elements) => {
     return makeResult('cardConsistency', 'Card Consistency', 'consistency', null, [], {
       unmeasured: 'no property measured on 2+ elements',
       cardCount: cards.length,
+      borderUnreadable: cardBorderUnreadable,
     });
   const { score, cv } = measured;
 
@@ -1609,6 +1733,7 @@ export const cardConsistency: MetricFunction = (elements) => {
   return makeResult('cardConsistency', 'Card Consistency', 'consistency', score, findings, {
     cardCount: cards.length,
     cv,
+    borderUnreadable: cardBorderUnreadable,
   });
 };
 
