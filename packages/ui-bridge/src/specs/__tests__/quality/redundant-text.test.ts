@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { informationDensity } from '../../quality-metrics';
 import { DESKTOP, category, el, orderListPage } from './fixtures';
+import { shiftAll } from './table-shift';
 
 const redundant = (elements: Parameters<typeof informationDensity>[0], page?: Parameters<typeof informationDensity>[2]) =>
   category(informationDensity(elements, DESKTOP, page).rawData, 'redundantText');
@@ -55,12 +56,52 @@ describe('informationDensity: redundant text', () => {
     expect(redundant(pair('Aufträge', 'Alle Aufträge der Woche')).hits).toHaveLength(0);
   });
 
-  it('ignores text below the first screen', () => {
-    const page = [
-      el('a', 'paragraph', { x: 0, y: 900, width: 800, height: 24 }, { tagName: 'p', text: 'Lager Summen Freigabe' }),
-      el('b', 'paragraph', { x: 0, y: 930, width: 800, height: 24 }, { tagName: 'p', text: 'Lager Summen Freigabe' }),
+  it('compares text below the first screen exactly as text on it', () => {
+    const at = (y: number) => [
+      el('a', 'paragraph', { x: 0, y, width: 800, height: 24 }, { tagName: 'p', text: 'Lager Summen Freigabe' }),
+      el('b', 'paragraph', { x: 0, y: y + 30, width: 800, height: 24 }, { tagName: 'p', text: 'Lager Summen Freigabe' }),
     ];
-    expect(redundant(page).hits).toHaveLength(0);
+    const above = redundant(at(0));
+    const below = redundant(at(900));
+    expect(below.hits).toHaveLength(1);
+    expect(below.hits[0].elementIds).toEqual(['a', 'b']);
+    expect(below.score).toBe(above.score);
+    // A pair straddling the fold is the same cluster too.
+    expect(redundant(at(780)).hits).toHaveLength(1);
+  });
+
+  it('moving the text down never raises the score: it is the same at every position', () => {
+    const scores: Array<number | null> = [];
+    const hitCounts: number[] = [];
+    for (let shift = 0; shift <= 2400; shift += 100) {
+      const c = redundant(shiftAll(orderListPage(), shift));
+      scores.push(c.score);
+      hitCounts.push(c.hits.length);
+    }
+    // 118 redundant of 295 characters (every unit, the create heading below the fold included), x2.
+    expect(scores[0]).toBe(20);
+    for (let i = 1; i < scores.length; i++) {
+      expect(scores[i], `redundantText at shift ${i * 100}`).toBeLessThanOrEqual(scores[i - 1]!);
+    }
+    // Position-invariant by construction: charged, not dropped, below the fold.
+    expect(new Set(scores).size).toBe(1);
+    expect(hitCounts.every((n) => n === 1)).toBe(true);
+  });
+
+  it('a restating pair pushed from the first screen to far below it is still charged', () => {
+    const intro = (y: number) =>
+      el('intro', 'paragraph', { x: 0, y, width: 800, height: 24 }, {
+        tagName: 'p', text: 'Ihre Aufträge und Lager: die Lieferungen und die Summen je Auftrag.',
+      });
+    const block = (y: number) => ({
+      id: 'dom:span.page-context#1', tagName: 'span',
+      text: 'Ihre Aufträge mit Lieferungen, Rechnungen und Summen.',
+      rect: { x: 0, y, width: 800, height: 24 },
+    });
+    const near = redundant([intro(80)], { textBlocks: [block(50)] });
+    const far = redundant([intro(3080)], { textBlocks: [block(3050)] });
+    expect(far.hits).toHaveLength(1);
+    expect(far.score).toBe(near.score);
   });
 
   it('never reads redacted text', () => {

@@ -22,3 +22,21 @@ export function shiftTable(
     };
   });
 }
+
+/** Move every element, and every group rect, down by `dy` (up when negative). */
+export function shiftAll(page: ElementDesignData[], dy: number): ElementDesignData[] {
+  return page.map((e) => ({
+    ...e,
+    rect: { ...e.rect, y: e.rect.y + dy },
+    ...(e.structure
+      ? {
+          structure: {
+            ...e.structure,
+            ...(e.structure.group
+              ? { group: { ...e.structure.group, rect: { ...e.structure.group.rect, y: e.structure.group.rect.y + dy } } }
+              : {}),
+          },
+        }
+      : {}),
+  }));
+}

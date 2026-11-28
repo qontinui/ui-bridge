@@ -6,11 +6,12 @@ import { describe, expect, it } from 'vitest';
 import { informationDensity } from '../../quality-metrics';
 import type { ElementDesignData } from '../../../core/types';
 import { CREATE, DESKTOP, category, el, orderListPage, type Group } from './fixtures';
+import { shiftAll } from './table-shift';
 
 const fold = (elements: ElementDesignData[]) =>
   category(informationDensity(elements, DESKTOP).rawData, 'primaryActionBelowFold');
 
-type Hit = { elementIds: string[]; kind?: string; screensBelow?: number };
+type Hit = { elementIds: string[]; kind?: string; screensBelow?: number; groupsAbove: string[]; reason: string };
 
 /** Move every member of a group (and the group's rect) down by `dy`. */
 function shiftGroup(page: ElementDesignData[], key: string, dy: number): ElementDesignData[] {
@@ -76,8 +77,55 @@ describe('informationDensity: primary action below the fold', () => {
     expect(fold(page).hits).toHaveLength(0);
   });
 
-  it('does not flag anything when no other group is on the first screen', () => {
+  it('flags a primary action below the fold even when no other group is on the first screen', () => {
     const page = orderListPage().filter((e) => e.structure?.group?.key === CREATE.key);
-    expect(fold(page).hits).toHaveLength(0);
+    const c = fold(page);
+    expect(c.hits).toHaveLength(1);
+    const hit = c.hits[0] as Hit;
+    expect(hit.kind).toBe('form');
+    expect(hit.groupsAbove).toEqual([]);
+    expect(hit.reason).toContain('no other group on the first screen');
+    expect(c.score).toBe(60);
+  });
+
+  it('flags a prominent button below the fold when nothing else is on the first screen', () => {
+    const region: Group = { key: 'region#9', kind: 'region', rect: { x: 0, y: 1200, width: 1280, height: 80 } };
+    const page = [
+      el('new-order', 'button', { x: 40, y: 1220, width: 200, height: 40 }, {
+        tagName: 'button', controlType: 'button', group: region, text: 'Neu',
+      }, { backgroundColor: 'rgb(200, 30, 30)' }),
+      el('other', 'button', { x: 300, y: 1220, width: 200, height: 40 }, {
+        tagName: 'button', controlType: 'button', group: region, text: 'Alt',
+      }, { backgroundColor: 'rgb(230, 230, 230)' }),
+      el('other2', 'button', { x: 520, y: 1220, width: 200, height: 40 }, {
+        tagName: 'button', controlType: 'button', group: region, text: 'Alt2',
+      }, { backgroundColor: 'rgb(230, 230, 230)' }),
+    ];
+    const hits = fold(page).hits as Hit[];
+    expect(hits.map((h) => [h.kind, h.elementIds, h.groupsAbove])).toEqual([['prominent-button', ['new-order'], []]]);
+  });
+
+  it('moving everything down never raises the score, and a hit stays once the first screen is empty', () => {
+    // Start with the create form reaching the first screen: nothing to flag.
+    const start = orderListPage().map((e) =>
+      e.structure?.group?.key === CREATE.key
+        ? { ...e, rect: { ...e.rect, y: e.rect.y - 700 }, structure: { ...e.structure!, group: { ...e.structure!.group!, rect: { ...e.structure!.group!.rect, y: e.structure!.group!.rect.y - 700 } } } }
+        : e
+    );
+    const scores: number[] = [];
+    const hits: number[] = [];
+    for (let shift = 0; shift <= 2400; shift += 100) {
+      const c = fold(shiftAll(start, shift));
+      scores.push(c.score!);
+      hits.push(c.hits.length);
+    }
+    expect(scores[0]).toBe(100);
+    for (let i = 1; i < scores.length; i++) {
+      expect(scores[i], `primaryActionBelowFold at shift ${i * 100}`).toBeLessThanOrEqual(scores[i - 1]);
+      expect(hits[i], `hits at shift ${i * 100}`).toBeGreaterThanOrEqual(hits[i - 1]);
+    }
+    // Everything is below the fold at the end, and the form is still flagged.
+    expect(hits[hits.length - 1]).toBe(1);
+    expect(scores[scores.length - 1]).toBe(60);
   });
 });

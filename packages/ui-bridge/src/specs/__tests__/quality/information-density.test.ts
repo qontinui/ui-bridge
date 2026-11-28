@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { informationDensity } from '../../quality-metrics';
 import { combineComponents } from '../../quality/information-density';
 import { DESKTOP, category, el, orderListPage } from './fixtures';
-import { shiftTable } from './table-shift';
+import { shiftAll, shiftTable } from './table-shift';
+import type { ElementDesignData } from '../../../core/types';
 import type { DisproportionHit } from '../../quality/disproportionate-space';
 
 describe('informationDensity: the combined score', () => {
@@ -60,10 +61,11 @@ describe('informationDensity: the combined score', () => {
     );
     expect(result.findings.map((f) => f.elementIds)).toEqual(ids);
     expect(result.findings).toHaveLength(4);
-    // Redundant text: 118 redundant of 274 first-screen characters, x2 -> 13.87;
-    // disproportionate space 40; below the fold 60. 0.4*13.87 + 0.35*40 + 0.25*60 = 34.55.
-    expect(category(raw, 'redundantText').score).toBe(14);
-    expect(result.score).toBe(35);
+    // Redundant text: 118 redundant of 295 page characters (the 21 of the create
+    // heading below the fold are compared too, where they used to be dropped), x2 -> 19.97;
+    // disproportionate space 40; below the fold 60. 0.4*19.97 + 0.35*40 + 0.25*60 = 36.99.
+    expect(category(raw, 'redundantText').score).toBe(20);
+    expect(result.score).toBe(37);
   });
 
   it('reports primary content below the fold as a finding with the same ids as its rawData hit', () => {
@@ -102,5 +104,54 @@ describe('informationDensity: the combined score', () => {
     expect((result.rawData?.unmeasured as Array<{ input: string }>).map((u) => u.input)).toContain(
       'redundantText'
     );
+  });
+});
+
+/** The order list with its table replaced by a list of six cards (a list primary). */
+function listPrimaryPage(): ElementDesignData[] {
+  const group = { key: 'list.results', kind: 'list' as const, rect: { x: 40, y: 580, width: 1200, height: 540 }, itemCount: 6 };
+  return [
+    ...orderListPage().filter((e) => e.structure?.group?.key !== 'list.table'),
+    el('list.results', 'generic', group.rect, { tagName: 'ul', role: 'list', parentId: 'view.root', group }),
+    ...[0, 1, 2, 3, 4, 5].map((i) =>
+      el(`list.card-${i}`, 'generic', { x: 40, y: 590 + i * 90, width: 1200, height: 80 }, {
+        tagName: 'article', parentId: 'list.results', group, text: `Karte ${i}`,
+      })
+    ),
+  ];
+}
+
+describe('informationDensity: position-monotone as a whole', () => {
+  for (const [name, build] of [
+    ['a table primary', orderListPage],
+    ['a list primary', listPrimaryPage],
+  ] as const) {
+    it(`moving ${name} page down never raises any category or the score`, () => {
+      const names = ['redundantText', 'disproportionateSpace', 'primaryActionBelowFold'] as const;
+      let previous: { total: number; parts: Array<number | null> } | undefined;
+      let first: Array<number | null> | undefined;
+      for (let shift = 0; shift <= 2400; shift += 100) {
+        const result = informationDensity(shiftAll(build(), shift), DESKTOP);
+        const parts = names.map((n) => category(result.rawData, n).score);
+        const total = result.score!;
+        if (previous) {
+          expect(total, `informationDensity at shift ${shift}`).toBeLessThanOrEqual(previous.total);
+          names.forEach((n, i) =>
+            expect(parts[i]!, `${n} at shift ${shift}`).toBeLessThanOrEqual(previous!.parts[i]!)
+          );
+        }
+        first ??= parts;
+        previous = { total, parts };
+      }
+      // Everything is below the fold at the end, and every penalty still stands:
+      // the redundant text is charged as at shift 0, the create form is still flagged.
+      expect(previous!.parts[0]).toBe(first![0]);
+      expect(previous!.parts[2]).toBe(60);
+    });
+  }
+
+  it('a list primary below the fold is charged by the primary-below-fold hit', () => {
+    const hits = category(informationDensity(shiftAll(listPrimaryPage(), 400), DESKTOP).rawData, 'disproportionateSpace').hits;
+    expect(hits.some((h) => h.kind === 'primary-below-fold')).toBe(true);
   });
 });

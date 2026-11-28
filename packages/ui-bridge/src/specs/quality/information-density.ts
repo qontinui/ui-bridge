@@ -16,11 +16,19 @@
  *     component's charge, and once the content is off the first screen the
  *     component never rises; while the content still reaches, a control
  *     cluster running past the fold beside it is judged by its clipped
- *     share and can lose that charge (see the module's header). The
- *     combined score inherits only what holds here, and only while the
- *     other two components hold constant: neither is position-monotone;
+ *     share and can lose that charge (see the module's header). The primary
+ *     content is the largest table, else the longest list;
  *  3. `primaryActionBelowFold` — a primary function entirely below the first
- *     screen while other groups sit on it (`primary-action.ts`).
+ *     screen (`primary-action.ts`), whether or not other groups sit on it.
+ *
+ * Categories 1 and 3 are position-monotone: `redundantText` is position-
+ * invariant (it compares every text unit, wherever it sits) and a primary
+ * function below the fold stays a hit when the last other group leaves the
+ * first screen. So moving the primary content and the controls above it down
+ * never raises the combined score beyond what category 2 allows above. The
+ * residual is the collector's: unregistered text blocks are read only within
+ * `TEXT_BLOCK_SCREENS` screens (`ai/design-structure.ts`), so copy pushed past
+ * that window is UNKNOWN to category 1, not charged.
  *
  * The score is the weighted mean of the components that were measured
  * (`INFORMATION_DENSITY_WEIGHTS`, renormalised over them), and `null` when none
@@ -164,7 +172,7 @@ export const informationDensity: MetricFunction = (elements, viewport, page) => 
         score: round(redundant.score),
         weight: INFORMATION_DENSITY_WEIGHTS.redundantText,
         unitsCompared: redundant.unitsCompared,
-        firstViewportTextChars: redundant.firstViewportTextChars,
+        textChars: redundant.textChars,
         hits: redundant.hits,
       },
       disproportionateSpace: {

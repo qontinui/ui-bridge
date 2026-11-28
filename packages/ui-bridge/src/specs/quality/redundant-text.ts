@@ -1,22 +1,36 @@
 /**
  * `informationDensity` category 1 — redundant text: headings, intro and
- * subtitle copy, and structural labels (table column headers, form labels) on
- * the first screen that state the same terms again.
+ * subtitle copy, and structural labels (table column headers, form labels)
+ * that state the same terms again.
  *
- * Candidates are rendered text units whose top lies within the first screen:
- * headings; paragraphs, captions and descriptions; and labels — where the
+ * Position-invariant by construction: where a unit sits does not decide
+ * whether it is read, so moving copy down the page never changes the score
+ * (a unit dropped for lying below the fold would let pushing restated copy
+ * down RAISE it). Redundancy is charged wherever it is.
+ *
+ * Candidates are rendered text units: headings; paragraphs, captions and
+ * descriptions; and labels — where the
  * column headers of one table, or the labels of one form, are ONE unit (a
  * header set), every member still named. A `rowheader` is a data cell, not a
  * label. Unregistered text blocks the page collected (`QualityPageData`) are
  * candidates too, under their synthetic `dom:` ids, so a subtitle in a bare
  * `<span>` is read like a registered paragraph.
  *
- * Every pair of units is compared on the whole first screen — not only within
- * one region: restating a page's subtitle in its intro and its table headers is
+ * Every pair of units is compared across the whole page — not only within one
+ * region: restating a page's subtitle in its intro and its table headers is
  * exactly the redundancy across regions this category exists to find. A pair
  * is redundant when it shares at least `REDUNDANCY_MIN_SHARED` term stems and
  * those are at least `REDUNDANCY_PAIR_MIN` of the smaller unit's stems; pairs
  * join into clusters, and each cluster of two or more units is one hit.
+ *
+ * What it can see is bounded by the collector, not by this module: registered
+ * elements are all read, but unregistered text blocks are collected only
+ * within the first `TEXT_BLOCK_SCREENS` (2) screens and at most
+ * `TEXT_BLOCK_CAP` (200) per page (`ai/design-structure.ts`). Unregistered
+ * copy beyond that window is UNKNOWN — absent from the comparison, neither
+ * redundant nor clean — so on a live page the score is not position-monotone
+ * for those blocks. Units handed to this function directly (as the tests do)
+ * are position-invariant.
  */
 
 import type { ElementDesignData } from '../../core/types';
@@ -30,7 +44,7 @@ import { sharedStems, termStems } from './text-terms';
 export const REDUNDANCY_PAIR_MIN = 0.5;
 /** Tunable: ...and at least this many shared stems. */
 export const REDUNDANCY_MIN_SHARED = 2;
-/** Tunable: how hard redundant characters cost against first-screen text. */
+/** Tunable: how hard redundant characters cost against the page's text. */
 export const REDUNDANCY_PENALTY_SCALE = 2;
 
 const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
@@ -62,7 +76,8 @@ export interface RedundantTextResult {
   score: number | null;
   hits: RedundancyHit[];
   unitsCompared: number;
-  firstViewportTextChars: number;
+  /** Characters of every compared unit, wherever it sits on the page. */
+  textChars: number;
 }
 
 function textKind(el: ElementDesignData): 'heading' | 'prose' | 'label' | null {
@@ -97,7 +112,6 @@ export function redundantText(
   ) => {
     sawText = true;
     const top = documentTop(rect, viewport);
-    if (top >= H) return;
     const stems = termStems(text);
     if (stems.length === 0) return;
     if (kind === 'label') {
@@ -137,7 +151,7 @@ export function redundantText(
     add(HEADING_TAGS.has(b.tagName) ? 'heading' : 'prose', b.id, b.text, b.rect, b.id);
   }
 
-  if (!sawText || H <= 0) return { score: null, hits: [], unitsCompared: 0, firstViewportTextChars: 0 };
+  if (!sawText || H <= 0) return { score: null, hits: [], unitsCompared: 0, textChars: 0 };
 
   // Pairs, then clusters (union-find).
   const parent = units.map((_, i) => i);
@@ -176,12 +190,12 @@ export function redundantText(
       units: members.map((m) => ({ kind: units[m].kind, elementIds: units[m].elementIds, rect: units[m].rect })),
       sharedTerms: Array.from(terms),
       redundantChars,
-      reason: `${members.length} text blocks on the first screen (${kinds.join(', ')}) state the same terms again: ${Array.from(terms).join(', ')}.`,
+      reason: `${members.length} text blocks (${kinds.join(', ')}) state the same terms again: ${Array.from(terms).join(', ')}.`,
     };
   });
 
   const total = units.reduce((s, u) => s + u.chars, 0);
   const redundant = hits.reduce((s, h) => s + h.redundantChars, 0);
   const score = total > 0 ? 100 * (1 - Math.min(1, (redundant / total) * REDUNDANCY_PENALTY_SCALE)) : 100;
-  return { score, hits, unitsCompared: units.length, firstViewportTextChars: total };
+  return { score, hits, unitsCompared: units.length, textChars: total };
 }

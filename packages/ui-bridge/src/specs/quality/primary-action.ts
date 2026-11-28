@@ -1,7 +1,7 @@
 /**
  * `informationDensity` category 3 — a primary action below the fold: a
- * function the page exists to offer that lies ENTIRELY below the first screen
- * while other functional groups sit on it, so a user must scroll to find it.
+ * function the page exists to offer that lies ENTIRELY below the first screen,
+ * so a user must scroll to find it.
  *
  * Candidates, by structure alone (no words are read):
  *
@@ -13,8 +13,11 @@
  *    such a form.
  *
  * A candidate is a hit when every one of its rendered members starts at or
- * below the first screen's end (document coordinates) and at least one other
- * non-navigation group has a member on the first screen.
+ * below the first screen's end (document coordinates). Whether other
+ * non-navigation groups have a member on the first screen does not decide it:
+ * it only names them (`groupsAbove`, and the reason), and with none the reason
+ * says so. That keeps the category position-monotone — pushing every other
+ * group off the first screen never removes a hit.
  */
 
 import type { ElementDesignData } from '../../core/types';
@@ -77,7 +80,10 @@ export function primaryActionBelowFold(
     what: string
   ) => {
     const others = above.filter((a) => a.key !== groupKey);
-    if (others.length === 0) return;
+    const standing =
+      others.length === 0
+        ? 'with no other group on the first screen'
+        : `while ${others.slice(0, 3).map(describeGroup).join(', ')} ${others.length === 1 ? 'is' : 'are'} on it`;
     hits.push({
       kind,
       groupKey,
@@ -85,10 +91,7 @@ export function primaryActionBelowFold(
       groupsAbove: others.map((g) => g.key),
       topPx: Math.round(top),
       screensBelow: Number(((top - H) / H).toFixed(2)),
-      reason: `${what} starts at ${Math.round(top)}px, entirely below the ${H}px first screen, while ${others
-        .slice(0, 3)
-        .map(describeGroup)
-        .join(', ')} ${others.length === 1 ? 'is' : 'are'} on it.`,
+      reason: `${what} starts at ${Math.round(top)}px, entirely below the ${H}px first screen, ${standing}.`,
     });
   };
 
