@@ -129,9 +129,11 @@ const BORDER_STYLES = new Set([
 
 /**
  * The `border` shorthand as a surface edge: `visible` (a non-zero width, a
- * drawn style and a visible colour), `none`, or `unreadable` — only the
- * shorthand is collected, and a computed shorthand is `""` when the four
- * sides differ, so an empty value says nothing about the border.
+ * drawn style and a visible colour), `none`, or `unreadable`. Unreadable is
+ * an empty shorthand (only the shorthand is collected, and a computed
+ * shorthand is `""` when the four sides differ, so an empty value says
+ * nothing about the border) or a colour token that cannot be parsed.
+ * `currentcolor` is the text colour.
  *
  * Known inflation: ui-bridge-native's `borderToCss` also emits `""` when no
  * border is set at all, and `ExtendedComputedStyles` carries no other border
@@ -210,7 +212,8 @@ function readShadow(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
     let paints = false;
     let unknown = false;
     for (const token of cssTokens(layer)) {
-      if (token.toLowerCase() === 'inset') continue;
+      // `currentcolor` is the text colour, the same as no colour token.
+      if (token.toLowerCase() === 'inset' || token.toLowerCase() === 'currentcolor') continue;
       const n = parseFloat(token);
       if (!isNaN(n)) {
         if (n !== 0) paints = true;
