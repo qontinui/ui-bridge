@@ -1463,3 +1463,19 @@ describe('review round 3: a shadow is a surface only when a layer is visible', (
     expect(cardConsistency(cards, DESKTOP).rawData?.cardCount).toBe(2);
   });
 });
+
+describe('review round 3: headingHierarchy same-level arm', () => {
+  it('two or more headings all of one level are unmeasured', () => {
+    const page = [0, 1, 2].map((i) =>
+      el(`h${i}`, 'h2', { x: 0, y: i * 100, width: 400, height: 30 }, undefined, {
+        fontSize: '24px',
+      })
+    );
+    const result = headingHierarchy(page, DESKTOP);
+    expect(result.score).toBeNull();
+    expect(result.rawData).toMatchObject({
+      unmeasured: 'every heading has the same level',
+      headingCount: 3,
+    });
+  });
+});
