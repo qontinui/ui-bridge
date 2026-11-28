@@ -131,6 +131,12 @@ const BORDER_STYLES = new Set([
  * drawn style and a visible colour), `none`, or `unreadable` — only the
  * shorthand is collected, and a computed shorthand is `""` when the four
  * sides differ, so an empty value says nothing about the border.
+ *
+ * Known inflation: ui-bridge-native's `borderToCss` also emits `""` when no
+ * border is set at all, and `ExtendedComputedStyles` carries no other border
+ * signal to tell the two apart, so on native design data `borderUnreadable`
+ * counts borderless candidates too. It stays a count beside the score; it
+ * never detects a surface.
  */
 function readBorder(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
   const raw: unknown = el.styles.border;
@@ -1883,6 +1889,74 @@ function centreOf(r: Rect): { x: number; y: number } {
   return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
 }
 
+/** Below the SC 2.5.8 (AA) size on either axis. */
+function isUndersized(el: ElementDesignData): boolean {
+  return el.rect.width < TARGET_AA.minPx || el.rect.height < TARGET_AA.minPx;
+}
+
+/**
+ * The SC 2.5.8 spacing exception: a 24 px circle centred on the target's box
+ * intersects no other target and no other undersized target's circle.
+ */
+function passesSpacingException(
+  el: ElementDesignData,
+  targets: readonly ElementDesignData[],
+  undersized: readonly ElementDesignData[]
+): boolean {
+  const minPx = TARGET_AA.minPx;
+  const c = centreOf(el.rect);
+  for (const other of targets) {
+    if (other !== el && distanceToRect(c.x, c.y, other.rect) < minPx / 2) return false;
+  }
+  for (const other of undersized) {
+    if (other === el) continue;
+    const o = centreOf(other.rect);
+    if (Math.hypot(c.x - o.x, c.y - o.y) < minPx) return false;
+  }
+  return true;
+}
+
+/**
+ * The SC 2.5.8 inline exception for a link: true exempt, false not exempt,
+ * null when it cannot be read. Exempt when its registered parent carries more
+ * text than the link (other text sits in the same block). A redacted text
+ * (the sentinel `REDACTED_VALUE`) on the link or its parent is unreadable; a
+ * link with no text of its own (an icon link) is not inline text, whatever its
+ * parent says.
+ */
+function inlineException(
+  el: ElementDesignData,
+  byId: ReadonlyMap<string, ElementDesignData>
+): boolean | null {
+  const parentId = el.structure?.parentId;
+  const parentText = parentId ? byId.get(parentId)?.structure?.text : undefined;
+  const ownText = (el.structure?.text ?? '').trim();
+  if (parentText === undefined) return null;
+  if (parentText.trim() === REDACTED_VALUE || ownText === REDACTED_VALUE) return null;
+  if (ownText === '') return false;
+  return parentText.trim().length > ownText.length;
+}
+
+/**
+ * One target's SC 2.5.8 (AA) verdict, in order: big enough (`size`), the
+ * spacing exception, then for a link the inline exception; a link whose
+ * inline exception cannot be read is `undetermined`, never failing.
+ */
+function judgeTarget(
+  el: ElementDesignData,
+  targets: readonly ElementDesignData[],
+  undersized: readonly ElementDesignData[],
+  byId: ReadonlyMap<string, ElementDesignData>
+): 'size' | 'spacing' | 'inline' | 'undetermined' | 'failing' {
+  if (!isUndersized(el)) return 'size';
+  if (passesSpacingException(el, targets, undersized)) return 'spacing';
+  const t = el.type.toLowerCase();
+  if (t !== 'link' && t !== 'a') return 'failing';
+  const exempt = inlineException(el, byId);
+  if (exempt === null) return 'undetermined';
+  return exempt ? 'inline' : 'failing';
+}
+
 /**
  * Whether a target meets SC 2.5.8 (AA): 24 x 24 CSS px, or the spacing
  * exception — a 24 px circle centred on its box intersects no other target
@@ -1902,41 +1976,8 @@ export const touchTargetCompliance: MetricFunction = (elements) => {
     });
 
   const minPx = TARGET_AA.minPx;
-  const radius = minPx / 2;
-  const undersized = (el: ElementDesignData): boolean =>
-    el.rect.width < minPx || el.rect.height < minPx;
-  const small = included.filter(undersized);
+  const small = included.filter(isUndersized);
   const byId = new Map(elements.map((el) => [el.elementId, el]));
-
-  const passesSpacing = (el: ElementDesignData): boolean => {
-    const c = centreOf(el.rect);
-    for (const other of included) {
-      if (other === el) continue;
-      if (distanceToRect(c.x, c.y, other.rect) < radius) return false;
-    }
-    for (const other of small) {
-      if (other === el) continue;
-      const o = centreOf(other.rect);
-      if (Math.hypot(c.x - o.x, c.y - o.y) < minPx) return false;
-    }
-    return true;
-  };
-
-  /**
-   * true: exempt; false: not exempt; null: the exception cannot be read. A
-   * redacted text (the sentinel `REDACTED_VALUE`) on the link or its parent
-   * is unreadable; a link with no text of its own (an icon link) is not
-   * inline text, whatever its parent says.
-   */
-  const inlineExempt = (el: ElementDesignData): boolean | null => {
-    const parentId = el.structure?.parentId;
-    const parentText = parentId ? byId.get(parentId)?.structure?.text : undefined;
-    const ownText = (el.structure?.text ?? '').trim();
-    if (parentText === undefined) return null;
-    if (parentText.trim() === REDACTED_VALUE || ownText === REDACTED_VALUE) return null;
-    if (ownText === '') return false;
-    return parentText.trim().length > ownText.length;
-  };
 
   let compliant = 0;
   let bySpacing = 0;
@@ -1944,29 +1985,14 @@ export const touchTargetCompliance: MetricFunction = (elements) => {
   const failing: string[] = [];
   const undetermined: string[] = [];
   for (const el of included) {
-    if (!undersized(el)) {
+    const verdict = judgeTarget(el, included, small, byId);
+    if (verdict === 'failing') failing.push(el.elementId);
+    else if (verdict === 'undetermined') undetermined.push(el.elementId);
+    else {
       compliant++;
-      continue;
+      if (verdict === 'spacing') bySpacing++;
+      if (verdict === 'inline') byInline++;
     }
-    if (passesSpacing(el)) {
-      compliant++;
-      bySpacing++;
-      continue;
-    }
-    const t = el.type.toLowerCase();
-    if (t === 'link' || t === 'a') {
-      const exempt = inlineExempt(el);
-      if (exempt === null) {
-        undetermined.push(el.elementId);
-        continue;
-      }
-      if (exempt) {
-        compliant++;
-        byInline++;
-        continue;
-      }
-    }
-    failing.push(el.elementId);
   }
 
   const aaaCompliant = included.filter(
