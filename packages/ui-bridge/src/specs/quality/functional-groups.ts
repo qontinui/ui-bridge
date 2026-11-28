@@ -1,6 +1,6 @@
 /**
- * Functional groups — the forms, searches, tables, toolbars, dialogs, navs and
- * sectioning regions a page is built from, read from `structure.group` (the
+ * Functional groups — the forms, searches, tables, toolbars, dialogs, navs,
+ * lists and sectioning regions a page is built from, read from `structure.group` (the
  * nearest functional ancestor `/design/evaluate` collected, registered or not),
  * with the element classes the information-density categories share: fields,
  * buttons, interactive controls, and row banding.
@@ -15,6 +15,8 @@ export interface FunctionalGroup {
   kind: QualityGroupKind;
   label?: string;
   rect: Rect;
+  /** A `list` group's item count (`ElementStructure.group.itemCount`); absent when not read. */
+  itemCount?: number;
   members: ElementDesignData[];
   fields: ElementDesignData[];
   buttons: ElementDesignData[];
@@ -111,7 +113,16 @@ export function collectGroups(rendered: readonly ElementDesignData[]): Map<strin
     if (!g) continue;
     let group = groups.get(g.key);
     if (!group) {
-      group = { key: g.key, kind: g.kind, label: g.label, rect: g.rect, members: [], fields: [], buttons: [] };
+      group = {
+        key: g.key,
+        kind: g.kind,
+        label: g.label,
+        rect: g.rect,
+        itemCount: g.itemCount,
+        members: [],
+        fields: [],
+        buttons: [],
+      };
       groups.set(g.key, group);
     }
     group.members.push(el);

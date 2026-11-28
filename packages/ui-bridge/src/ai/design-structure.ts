@@ -8,7 +8,7 @@
  *    snapshot means by it — with off-screen counted as rendered;
  *  - the nearest REGISTERED ancestor (`parentId`), across unregistered wrappers;
  *  - the nearest functional group ancestor (form, search, table, toolbar,
- *    dialog, nav, else a sectioning region), registered or not;
+ *    dialog, nav, else a list, else a sectioning region), registered or not;
  *  - scroll extent, tag, computed role, a button/input `type`;
  *  - the text of text-bearing elements, through the redaction-safe reader only.
  *
@@ -71,6 +71,14 @@ const GROUP_SELECTOR = [
   'nav',
   '[role="navigation"]',
 ].join(',');
+/**
+ * Lists. Kept apart from `GROUP_SELECTOR` on purpose: `closest` returns the
+ * nearest match of the whole selector, so a `ul` in it would beat the `nav`
+ * or `form` around it. A list claims an element only when no table, form, nav,
+ * toolbar or dialog ancestor does, and it outranks the `article`/`section`
+ * around its items (the cards of a result list are the list's members).
+ */
+const LIST_SELECTOR = 'ul,ol,[role="list"],[role="feed"]';
 const REGION_SELECTOR = 'section,[role="region"],article,aside,main,[role="main"]';
 
 /** Elements whose content is never a text block of its own. */
@@ -85,7 +93,29 @@ function groupKind(el: Element): QualityGroupKind {
   if (role === 'toolbar') return 'toolbar';
   if (tag === 'dialog' || role === 'dialog' || role === 'alertdialog') return 'dialog';
   if (tag === 'nav' || role === 'navigation') return 'nav';
+  if (tag === 'ul' || tag === 'ol' || role === 'list' || role === 'feed') return 'list';
   return 'region';
+}
+
+/** The group root of an element: a functional ancestor, else a list, else a sectioning region. */
+function groupRootOf(el: Element): Element | null {
+  return el.closest(GROUP_SELECTOR) ?? el.closest(LIST_SELECTOR) ?? el.closest(REGION_SELECTOR);
+}
+
+/**
+ * The items of a list: its `li` / `role=listitem` descendants, or for a
+ * `role=feed` its `article` / `role=article` ones (else its top-level
+ * children), counting only the items whose nearest list is this one — a nested
+ * list's items are its own.
+ */
+function listItemCount(list: Element): number {
+  const own = (items: Iterable<Element>) =>
+    Array.from(items).filter((item) => item.closest(LIST_SELECTOR) === list).length;
+  if ((list.getAttribute('role') ?? '').toLowerCase() === 'feed') {
+    const articles = own(list.querySelectorAll('article,[role="article"]'));
+    return articles > 0 ? articles : list.children.length;
+  }
+  return own(list.querySelectorAll('li,[role="listitem"]'));
 }
 
 function labelOf(el: Element): string | undefined {
@@ -148,7 +178,7 @@ function buildGroupIndex(elements: readonly Element[], idOf: Map<Element, string
   const groupEls = new Set<Element>();
   const groupOfEl = new Map<Element, Element | null>();
   for (const element of elements) {
-    const g = element.closest(GROUP_SELECTOR) ?? element.closest(REGION_SELECTOR);
+    const g = groupRootOf(element);
     groupOfEl.set(element, g);
     if (g) groupEls.add(g);
   }
@@ -167,6 +197,7 @@ function buildGroupIndex(elements: readonly Element[], idOf: Map<Element, string
       kind,
       rect: rectOf(g),
       label: labelOf(g) ?? (region ? labelOf(region) : undefined),
+      ...(kind === 'list' ? { itemCount: listItemCount(g) } : {}),
     });
   }
   return {

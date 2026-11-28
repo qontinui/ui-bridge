@@ -1,20 +1,21 @@
 /**
- * The page's primary content — the largest `table` functional group — and
- * whether it reaches the first screen, with what stands above it.
+ * The page's primary content — the largest `table` functional group, else the
+ * list with the most items (see `selectPrimaryContent`) — and whether it
+ * reaches the first screen, with what stands above it.
  *
- * Reach: the table "reaches" the first screen when at least
+ * Reach: the primary content "reaches" the first screen when at least
  * `min(PRIMARY_REACH_MIN_PX, its height)` of it lies inside the first screen
  * (document coordinates), so a 4 px sliver of a header is not the answer on
  * the first screen while a whole 32 px empty-state table is. A zero-height
- * table reaches when its top is on the first screen.
+ * primary content reaches when its top is on the first screen.
  *
- * What stands above: the band directly above the table — the vertical
- * interval `[0, top)` above its document top, over the table's own columns
+ * What stands above: the band directly above the primary content — the
+ * vertical interval `[0, top)` above its document top, over its own columns
  * (its x-span). It is partitioned role-free. The rendered LEAVES (never the
  * containers: a page root or region wrapper starting at 0 would swallow the
  * interval) outside the primary group, and the page's unregistered text
- * blocks, whose rect starts inside the interval AND overlaps the table's
- * x-span (a side nav beside the table is not above it), are each put in
+ * blocks, whose rect starts inside the interval AND overlaps the primary content's
+ * x-span (a side nav beside it is not above it), are each put in
  * exactly one class, checked in the order controls > prose > chrome > other:
  *
  *  - controls — in a `search`, `form` or `toolbar` group;
@@ -29,7 +30,7 @@
  *
  * `elementIds` lists the leaves top to bottom; `regionIds` the group keys and
  * text-block ids that are not already leaf ids, leaving out any group whose
- * rect contains the table's (a page-spanning wrapper is not "above" it).
+ * rect contains the primary content's (a page-spanning wrapper is not "above" it).
  *
  * Each class reports the length of the union of its members' vertical
  * intervals clipped to `[0, top)`, minus the union of the higher-priority
@@ -37,9 +38,12 @@
  * `chromePx + controlsPx + prosePx + otherPx + blankPx === topPx`.
  *
  * Page text blocks are collected only within the first two screens, so for a
- * table starting below that some unregistered prose is counted as blank.
+ * primary content starting below that some unregistered prose is counted as
+ * blank.
  *
- * Lists are not primary content: there is no `list` group kind at collection.
+ * A list is primary content only when the page has no table: a `ul`, `ol`,
+ * `role=list` or `role=feed` group (kind `list`, collected apart from the
+ * `nav`/`form` it may sit in) holding at least `PRIMARY_LIST_MIN_ITEMS` items.
  */
 
 import type { ElementDesignData, ElementStructure } from '../../core/types';
@@ -61,6 +65,14 @@ export const PRIMARY_REACH_MIN_PX = 40;
 export const PRIMARY_BELOW_FOLD_BASE = 35;
 /** Tunable: further points per screen the primary content starts below the fold. */
 export const PRIMARY_BELOW_FOLD_PER_SCREEN = 30;
+
+/**
+ * Tunable: items a `list` group needs to be primary content. 3 is the smallest
+ * count that reads as a repeated collection rather than a pair, so a 2-item
+ * link list in a sidebar is never the page's answer. Items, not members: a
+ * 2-card list already has four or more members.
+ */
+export const PRIMARY_LIST_MIN_ITEMS = 3;
 
 /** The most ids a list about the primary content names (as `primary-action.ts` does). */
 export const PRIMARY_CONTENT_ID_CAP = 30;
@@ -91,12 +103,23 @@ export interface PrimaryContentReach {
   above: AboveThePrimaryContent;
 }
 
-/** The primary content: the table group with the most members (the first on a tie). */
+/**
+ * The primary content: the table group with the most members (the first on a
+ * tie), else the list group with the most items (then the most members, the
+ * first on a tie) among those with at least `PRIMARY_LIST_MIN_ITEMS` items. A
+ * table outranks any list, so a page that has one keeps it as its answer; a
+ * list whose items were not read (no `itemCount`) is not ranked.
+ */
 export function selectPrimaryContent(
   groups: Map<string, FunctionalGroup>
 ): FunctionalGroup | undefined {
-  const tables = Array.from(groups.values()).filter((g) => g.kind === 'table');
-  return tables.sort((a, b) => b.members.length - a.members.length)[0];
+  const all = Array.from(groups.values());
+  const tables = all.filter((g) => g.kind === 'table');
+  if (tables.length > 0) return tables.sort((a, b) => b.members.length - a.members.length)[0];
+  const items = (g: FunctionalGroup) => g.itemCount ?? 0;
+  return all
+    .filter((g) => g.kind === 'list' && items(g) >= PRIMARY_LIST_MIN_ITEMS)
+    .sort((a, b) => items(b) - items(a) || b.members.length - a.members.length)[0];
 }
 
 /** The points a primary content that does not reach the first screen costs (an integer). */
@@ -178,7 +201,7 @@ function classifyBlock(
 
 /**
  * The primary content's reach and what stands above it, or null when the page
- * has no table. `elements` may include unrendered ones: the leaves are read
+ * has no primary content. `elements` may include unrendered ones: the leaves are read
  * from the rendered elements, through the full parent chain.
  */
 export function primaryContentReach(
@@ -205,14 +228,14 @@ export function primaryContentReach(
   const left = primary.rect.x;
   const right = primary.rect.x + primary.rect.width;
   const inside = (rect: Rect): Interval | null => {
-    // Over the table's columns only: a box entirely left or right of it is beside it.
+    // Over the primary content's columns only: a box entirely left or right of it is beside it.
     if (Math.min(right, rect.x + rect.width) - Math.max(left, rect.x) <= 0) return null;
     const t = documentTop(rect, viewport);
     if (t >= end || t + rect.height <= 0) return null;
     return [Math.max(0, t), Math.min(end, t + rect.height)];
   };
   const byId = new Map(elements.map((e) => [e.elementId, e]));
-  /** A group's key, unless the group wraps the table (it is not "above" it). */
+  /** A group's key, unless the group wraps the primary content (it is not "above" it). */
   const listedGroup = (g: ElementStructure['group']) =>
     g && !contains(g.rect, primary.rect) ? g.key : undefined;
   for (const leaf of renderedLeaves(elements)) {

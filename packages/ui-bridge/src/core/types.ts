@@ -3566,6 +3566,7 @@ export type QualityGroupKind =
   | 'toolbar'
   | 'dialog'
   | 'nav'
+  | 'list'
   | 'region';
 
 /**
@@ -3633,6 +3634,14 @@ export interface ElementStructure {
     rect: { x: number; y: number; width: number; height: number };
     /** The group's accessible label, or its labelled section's, scrubbed. */
     label?: string;
+    /**
+     * A `list` group's item count: the `li` / `role=listitem` children of a
+     * `ul`, `ol` or `role=list`, the `role=article` (else every) top-level
+     * children of a `role=feed`. Absent on every other kind, and on design
+     * data a caller built by hand — a list without it is not ranked as the
+     * primary content (its items were not read).
+     */
+    itemCount?: number;
   };
 }
 

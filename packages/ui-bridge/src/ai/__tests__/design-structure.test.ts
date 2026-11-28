@@ -208,6 +208,91 @@ describe('collectStructure', () => {
   });
 });
 
+describe('list groups', () => {
+  /** A page of its own: the shared fixture's `main > section` would own every element. */
+  let page: HTMLElement;
+
+  function build(html: string): void {
+    page = document.createElement('div');
+    page.innerHTML = html;
+    document.body.appendChild(page);
+    let y = 0;
+    for (const node of Array.from(page.querySelectorAll('*'))) {
+      box(node, 0, y, 600, 30);
+      y += 32;
+    }
+  }
+
+  const live = (...ids: string[]) =>
+    ids.map((id) => ({ id: `reg.${id}`, element: document.getElementById(id) as HTMLElement }));
+
+  afterEach(() => {
+    page?.remove();
+  });
+
+  it('keeps a list inside a nav as the nav, and a list inside a form as the form', () => {
+    build(`
+      <nav id="topnav"><ul><li><a id="home" href="/">Start</a></li><li><a id="docs" href="/d">Docs</a></li><li><a id="api" href="/a">API</a></li></ul></nav>
+      <form id="filters"><ul><li><label id="lab">Status</label></li><li><input id="fld" type="text"></li><li><input id="fld2" type="text"></li></ul></form>`);
+    const { structure } = collectStructure(live('home', 'lab'));
+    expect(structure.get('reg.home')?.group).toMatchObject({ key: 'nav#1', kind: 'nav' });
+    expect(structure.get('reg.lab')?.group).toMatchObject({ key: 'form#1', kind: 'form' });
+  });
+
+  it('makes the cards of a ul the list\'s members, not their article\'s or section\'s', () => {
+    build(`
+      <section aria-label="Ergebnisse"><ul id="results">
+        ${[1, 2, 3, 4, 5, 6, 7, 8]
+          .map((n) => `<li><article id="card${n}"><h3 id="t${n}">Karte ${n}</h3></article></li>`)
+          .join('')}
+      </ul></section>`);
+    const { structure } = collectStructure(live('card1', 't1', 'card8'));
+    for (const id of ['card1', 't1', 'card8']) {
+      expect(structure.get(`reg.${id}`)?.group).toMatchObject({
+        key: 'list#1',
+        kind: 'list',
+        itemCount: 8,
+        label: 'Ergebnisse',
+      });
+    }
+  });
+
+  it('keys a registered list by its id and counts only its own items, not a nested list\'s', () => {
+    build(`
+      <ul id="results">
+        <li id="a">A<ul id="tags"><li id="x">x</li><li>y</li></ul></li>
+        <li id="b">B</li>
+        <li id="c">C</li>
+      </ul>`);
+    const { structure } = collectStructure([
+      ...live('a', 'b'),
+      { id: 'results', element: document.getElementById('results')! },
+    ]);
+    expect(structure.get('reg.a')?.group).toMatchObject({ key: 'results', kind: 'list', itemCount: 3 });
+    expect(structure.get('results')?.group).toMatchObject({ key: 'results', kind: 'list', itemCount: 3 });
+  });
+
+  it('reads ol, role=list and role=feed as lists, with their items counted', () => {
+    build(`
+      <ol><li id="o1">eins</li><li>zwei</li></ol>
+      <div role="list"><div role="listitem" id="r1">a</div><div role="listitem">b</div><div role="listitem">c</div><div role="listitem">d</div></div>
+      <div role="feed"><div role="article" id="f1">a</div><div role="article">b</div><div role="article">c</div></div>
+      <div role="feed"><div id="g1">a</div><div>b</div><div>c</div><div>d</div><div>e</div></div>`);
+    const { structure } = collectStructure(live('o1', 'r1', 'f1', 'g1'));
+    expect(structure.get('reg.o1')?.group).toMatchObject({ key: 'list#1', kind: 'list', itemCount: 2 });
+    expect(structure.get('reg.r1')?.group).toMatchObject({ key: 'list#2', kind: 'list', itemCount: 4 });
+    expect(structure.get('reg.f1')?.group).toMatchObject({ key: 'list#3', kind: 'list', itemCount: 3 });
+    // A feed whose children are not articles: its top-level children are the items.
+    expect(structure.get('reg.g1')?.group).toMatchObject({ key: 'list#4', kind: 'list', itemCount: 5 });
+  });
+
+  it('a table inside a list item stays the table', () => {
+    build(`<ul><li><table><tr><th id="cell">Name</th></tr></table></li></ul>`);
+    const { structure } = collectStructure(live('cell'));
+    expect(structure.get('reg.cell')?.group).toMatchObject({ kind: 'table' });
+  });
+});
+
 describe('structure reaches only /design/evaluate', () => {
   const sources = () => [
     { id: 'reg.intro', element: byId('intro'), type: 'paragraph' },
