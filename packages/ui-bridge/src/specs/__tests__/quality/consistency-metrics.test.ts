@@ -1132,68 +1132,6 @@ describe('review round 2: touchTargetCompliance inline exception', () => {
   });
 });
 
-describe('review round 2: the min-height floor reads one line only for a short floor', () => {
-  const BUTTON = {
-    paddingTop: '8px',
-    paddingBottom: '8px',
-    paddingLeft: '16px',
-    paddingRight: '16px',
-    borderRadius: '4px',
-    fontSize: '14px',
-    lineHeight: '21px',
-  };
-
-  it('A8: a 100 px min-height card holding 3+ lines stays composite', () => {
-    const page = [
-      ...[0, 1].map((i) =>
-        el(
-          `b${i}`,
-          'button',
-          { x: i * 150, y: 0, width: 120, height: 44 },
-          { tagName: 'button' },
-          {
-            ...BUTTON,
-            minHeight: '44px',
-          }
-        )
-      ),
-      el(
-        'card',
-        'button',
-        { x: 400, y: 0, width: 224, height: 100 },
-        { tagName: 'button' },
-        {
-          ...BUTTON,
-          minHeight: '100px',
-        }
-      ),
-    ];
-    const result = buttonConsistency(page, DESKTOP);
-    expect(result.rawData?.excluded).toEqual([{ elementId: 'card', reason: 'composite' }]);
-    expect(result.rawData?.buttonCount).toBe(2);
-  });
-
-  it('A8: a 44 px floor with a 21 px line is still one line', () => {
-    const page = [0, 1].map((i) =>
-      el(
-        `b${i}`,
-        'button',
-        { x: i * 150, y: 0, width: 120, height: 44 },
-        { tagName: 'button' },
-        {
-          ...BUTTON,
-          paddingTop: '1px',
-          paddingBottom: '1px',
-          minHeight: '44px',
-        }
-      )
-    );
-    const result = buttonConsistency(page, DESKTOP);
-    expect(result.rawData?.excluded).toEqual([]);
-    expect(result.rawData?.buttonCount).toBe(2);
-  });
-});
-
 describe('review round 3: the inline exception', () => {
   it('A1: an icon link with no own text under an untexted parent fails, it is not undetermined', () => {
     const page = [
@@ -1283,5 +1221,146 @@ describe('review round 3: the inline exception', () => {
     const result = touchTargetCompliance(page, DESKTOP);
     expect(result.rawData?.failing).toEqual([]);
     expect(result.rawData?.exceptions).toEqual({ spacing: 0, inline: 2 });
+  });
+});
+
+describe('review round 3: a height at the min-height floor is not read as content', () => {
+  const BUTTON = {
+    paddingTop: '8px',
+    paddingBottom: '8px',
+    paddingLeft: '16px',
+    paddingRight: '16px',
+    borderRadius: '4px',
+    fontSize: '14px',
+    lineHeight: '21px',
+  };
+  const pair = [0, 1].map((i) =>
+    el(
+      `b${i}`,
+      'button',
+      { x: i * 150, y: 0, width: 120, height: 44 },
+      { tagName: 'button' },
+      {
+        ...BUTTON,
+        minHeight: '44px',
+      }
+    )
+  );
+
+  it('A3: a 100 px min-height card AT its floor with no registered descendant is not composite by lines', () => {
+    // The height at the floor is not evidence of content: it may hold one line or three.
+    const page = [
+      ...pair,
+      el(
+        'card',
+        'button',
+        { x: 400, y: 0, width: 224, height: 100 },
+        { tagName: 'button' },
+        {
+          ...BUTTON,
+          minHeight: '100px',
+        }
+      ),
+    ];
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.rawData?.excluded).toEqual([]);
+    expect(result.rawData?.buttonCount).toBe(3);
+  });
+
+  it('A3: the same 100 px card above a 44 px floor holds 4 lines and stays composite', () => {
+    const page = [
+      ...pair,
+      el(
+        'card',
+        'button',
+        { x: 400, y: 0, width: 224, height: 100 },
+        { tagName: 'button' },
+        {
+          ...BUTTON,
+          minHeight: '44px',
+        }
+      ),
+    ];
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.rawData?.excluded).toEqual([{ elementId: 'card', reason: 'composite' }]);
+    expect(result.rawData?.buttonCount).toBe(2);
+  });
+
+  it('A3: a one-line button at min-height 48 / padding 0 / line-height 20, at its floor, is not composite', () => {
+    const page = [0, 1].map((i) =>
+      el(
+        `b${i}`,
+        'button',
+        { x: i * 150, y: 0, width: 120, height: 48 },
+        { tagName: 'button' },
+        {
+          ...BUTTON,
+          paddingTop: '0px',
+          paddingBottom: '0px',
+          lineHeight: '20px',
+          minHeight: '48px',
+        }
+      )
+    );
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.rawData?.excluded).toEqual([]);
+    expect(result.rawData?.buttonCount).toBe(2);
+  });
+
+  it('A10: a percentage min-height is not a floor', () => {
+    // 44 px high, 1 px padding, 21 px line: 2.0 lines, judged as such.
+    const page = [
+      ...pair,
+      el(
+        'pct',
+        'button',
+        { x: 400, y: 0, width: 224, height: 44 },
+        { tagName: 'button' },
+        {
+          ...BUTTON,
+          paddingTop: '1px',
+          paddingBottom: '1px',
+          minHeight: '44%',
+        }
+      ),
+      el(
+        'half',
+        'button',
+        { x: 700, y: 0, width: 224, height: 44 },
+        { tagName: 'button' },
+        {
+          ...BUTTON,
+          paddingTop: '1px',
+          paddingBottom: '1px',
+          minHeight: '50%',
+        }
+      ),
+    ];
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.rawData?.excluded).toEqual([
+      { elementId: 'pct', reason: 'composite' },
+      { elementId: 'half', reason: 'composite' },
+    ]);
+  });
+
+  it('A11: a button holding a registered icon or label element is composite (rule a)', () => {
+    const page = [
+      ...pair,
+      el(
+        'icon-btn',
+        'button',
+        { x: 400, y: 0, width: 120, height: 44 },
+        { tagName: 'button' },
+        BUTTON
+      ),
+      el(
+        'icon',
+        'generic',
+        { x: 410, y: 12, width: 20, height: 20 },
+        { tagName: 'span', parentId: 'icon-btn' }
+      ),
+    ];
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.rawData?.excluded).toEqual([{ elementId: 'icon-btn', reason: 'composite' }]);
   });
 });

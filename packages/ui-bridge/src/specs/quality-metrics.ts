@@ -1695,32 +1695,33 @@ function idsWithRenderedDescendant(elements: readonly ElementDesignData[]): Set<
 /**
  * Lines of content a button holds: its content height over its line height. A
  * line height that does not resolve to px (`normal`) falls back to 1.2 x the
- * font size, and says so (`fallback`). A button whose rendered height is a
- * SHORT `min-height` floor (the floor less vertical padding holds at most 2
- * line heights) carries no reading of its content (a 44 px floor with 1 px padding and a 21 px line height reads
- * 2.0 "lines" for one line of text), so it is read as one line. A tall floor
- * (a 100 px min-height card) can hold several lines, so its content height is
- * read as usual.
+ * font size, and says so (`fallback`). A button whose rendered height is its
+ * `min-height` floor (a px value; a percentage or other unit is no floor)
+ * carries no reading of its content — the height is the floor's, one line or
+ * three — so it is not read at all (null): composite rule (b) does not judge
+ * it, and rule (a) still does.
  */
 function contentLines(el: ElementDesignData): { lines: number; fallback: boolean } | null {
-  const padding = parsePx(el.styles.paddingTop) + parsePx(el.styles.paddingBottom);
-  const content = el.rect.height - padding;
+  const minHeight: unknown = el.styles.minHeight;
+  const floor =
+    typeof minHeight === 'string' && minHeight.trim().toLowerCase().endsWith('px')
+      ? parsePx(minHeight)
+      : 0;
+  if (floor > 0 && el.rect.height <= floor + 0.5) return null;
+  const content = el.rect.height - parsePx(el.styles.paddingTop) - parsePx(el.styles.paddingBottom);
   const px = parsePx(el.styles.lineHeight);
+  if (px > 0) return { lines: content / px, fallback: false };
   const fontSize = parsePx(el.styles.fontSize);
-  const fallback = !(px > 0);
-  const lh = px > 0 ? px : 1.2 * fontSize;
-  if (!(lh > 0)) return null;
-  const floor = parsePx(el.styles.minHeight);
-  if (floor > 0 && floor - padding <= 2 * lh && el.rect.height <= floor + 0.5)
-    return { lines: 1, fallback };
-  return { lines: content / lh, fallback };
+  if (fontSize > 0) return { lines: content / (1.2 * fontSize), fallback: true };
+  return null;
 }
 
 /**
  * The styling consistency of the page's buttons. Reads rendered, reachable
  * buttons only (`targetPopulation`), and leaves out a composite — a button
- * that holds a rendered registered element, or more than 1.5 lines of
- * content — which is a card or disclosure styled as a button, not a member
+ * that holds a rendered registered element (rule a; a registered icon or
+ * label span inside a button counts too), or more than 1.5 lines of content
+ * (rule b) — which is a card or disclosure styled as a button, not a member
  * of the button family. Height is the rendered `rect.height`: a computed
  * `height` is often `auto`.
  */
