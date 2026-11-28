@@ -132,7 +132,8 @@ const BORDER_STYLES = new Set([
  * drawn style and a visible colour), `none`, or `unreadable`. Unreadable is
  * an empty shorthand (only the shorthand is collected, and a computed
  * shorthand is `""` when the four sides differ, so an empty value says
- * nothing about the border) or a colour token that cannot be parsed.
+ * nothing about the border) or a colour that cannot be parsed (the token, or
+ * the text colour a colourless or `currentcolor` border falls back to).
  * `currentcolor` is the text colour.
  *
  * Known inflation: ui-bridge-native's `borderToCss` also emits `""` when no
@@ -149,8 +150,10 @@ function readBorder(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
   // No colour in the shorthand: the border is drawn in the text colour. A
   // colour token that cannot be parsed is unreadable, as for a shadow layer.
   const token = colour?.toLowerCase() === 'currentcolor' ? undefined : colour;
+  // A colour that cannot be parsed, whether the token or the text colour it
+  // falls back to, is unreadable rather than "no border".
   const c = parseColor(token ?? el.styles.color);
-  if (token !== undefined && c === null) return 'unreadable';
+  if (c === null) return 'unreadable';
   return isVisibleColor(c) ? 'visible' : 'none';
 }
 
@@ -194,7 +197,8 @@ function cssLayers(value: string): string[] {
 
 /**
  * What a `box-shadow` paints: `visible` when a layer has a visible colour (a
- * layer with no colour token is drawn in the text colour) AND a non-zero
+ * layer with no colour token, or a `currentcolor` one, is drawn in the text
+ * colour; an unreadable text colour makes the layer unreadable) AND a non-zero
  * length — x or y offset, blur or spread (`inset` still counts); a layer with
  * every length 0 paints nothing, whatever its colour (e.g. Tailwind's ring-0 /
  * shadow-none layers). A layer whose colour token the parser cannot read
@@ -226,7 +230,14 @@ function readShadow(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
       unreadable = true;
       continue;
     }
-    if (isVisibleColor(parseColor(colour ?? el.styles.color))) return 'visible';
+    const c = parseColor(colour ?? el.styles.color);
+    // The text colour a colourless or currentcolor layer falls back to may
+    // itself be unreadable (absent on native data, var(), color(display-p3)).
+    if (c === null) {
+      unreadable = true;
+      continue;
+    }
+    if (isVisibleColor(c)) return 'visible';
   }
   return unreadable ? 'unreadable' : 'none';
 }

@@ -877,6 +877,19 @@ describe('surfaces: a background, a border or a shadow', () => {
     expect(result.rawData?.cardCount).toBe(3);
   });
 
+  it('a currentColor border or shadow over an unreadable text colour is unreadable, not "none"', () => {
+    const cards = [
+      box('b', 16, 16, { color: 'var(--fg)', border: '1px solid currentColor' }),
+      box('s', 16, 240, { color: 'var(--fg)', boxShadow: '0px 1px 3px currentColor' }),
+      box('t', 16, 464, { color: 'transparent', border: '1px solid currentColor' }),
+    ];
+    const result = cardConsistency(cards, DESKTOP);
+    expect(result.rawData?.borderUnreadable).toBe(1);
+    expect(result.rawData?.shadowUnreadable).toBe(1);
+    // A transparent text colour is read, and draws nothing: no surface, not unreadable.
+    expect(result.rawData?.cardCount).toBe(0);
+  });
+
   it('a currentColor box-shadow is drawn in the text colour, not counted unreadable', () => {
     const cards = [
       box('s1', 16, 16, { boxShadow: '0px 1px 3px currentColor' }),
