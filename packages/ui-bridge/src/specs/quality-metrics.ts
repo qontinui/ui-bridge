@@ -14,7 +14,16 @@ import { contentOverflow } from './quality/overflow';
 import { informationDensity } from './quality/information-density';
 import { elementDensity, whitespaceRatio } from './quality/coverage';
 import { isInteractive } from './quality/functional-groups';
-import { clip, isRendered, renderedLeaves, unionArea, visibleLeaves } from './quality/geometry';
+import {
+  clip,
+  exclusionReason,
+  isRendered,
+  renderedLeaves,
+  unionArea,
+  visibleLeaves,
+  type ExclusionReason,
+  type Rect,
+} from './quality/geometry';
 
 export { contentOverflow, informationDensity, elementDensity, whitespaceRatio };
 import {
@@ -1290,19 +1299,106 @@ function computeConsistencyScore(
   return { score: Math.max(0, 100 - avgCv * 200), cv: avgCv };
 }
 
+/**
+ * Why a target is left out of the touch-target and button populations: the
+ * rendered verdict's reasons (`exclusionReason`), `occluded` for an element
+ * another element paints over entirely (it cannot be tapped), and, for
+ * `buttonConsistency`, `composite` for a card or disclosure styled as a
+ * button. Local to this file: `geometry.ts`'s `ExclusionReason` is shared.
+ */
+export type TargetExclusionReason = ExclusionReason | 'occluded' | 'composite';
+
+export interface ExcludedTarget {
+  elementId: string;
+  reason: TargetExclusionReason;
+}
+
+/**
+ * The targets a person can reach: rendered (`isRendered`) and not fully
+ * occluded (`structure.occludedPct` 100; without collected structure there is
+ * no occlusion reading, so the element is kept). Every element left out is
+ * named, with its reason.
+ */
+function targetPopulation(elements: readonly ElementDesignData[]): {
+  included: ElementDesignData[];
+  excluded: ExcludedTarget[];
+} {
+  const included: ElementDesignData[] = [];
+  const excluded: ExcludedTarget[] = [];
+  for (const el of elements) {
+    const hidden = exclusionReason(el);
+    if (hidden) excluded.push({ elementId: el.elementId, reason: hidden });
+    else if ((el.structure?.occludedPct ?? 0) >= 100)
+      excluded.push({ elementId: el.elementId, reason: 'occluded' });
+    else included.push(el);
+  }
+  return { included, excluded };
+}
+
+/** The ids of every element that has a rendered registered descendant (by the `parentId` chain). */
+function idsWithRenderedDescendant(elements: readonly ElementDesignData[]): Set<string> {
+  const parentOf = new Map(elements.map((el) => [el.elementId, el.structure?.parentId]));
+  const out = new Set<string>();
+  for (const el of elements) {
+    if (!isRendered(el)) continue;
+    let parent = parentOf.get(el.elementId);
+    const seen = new Set<string>();
+    while (parent && !seen.has(parent)) {
+      seen.add(parent);
+      out.add(parent);
+      parent = parentOf.get(parent) ?? undefined;
+    }
+  }
+  return out;
+}
+
+/**
+ * Lines of content a button holds: its content height over its line height. A
+ * line height that does not resolve to px (`normal`) falls back to 1.2 x the
+ * font size, and says so (`fallback`).
+ */
+function contentLines(el: ElementDesignData): { lines: number; fallback: boolean } | null {
+  const content = el.rect.height - parsePx(el.styles.paddingTop) - parsePx(el.styles.paddingBottom);
+  const lh = parsePx(el.styles.lineHeight);
+  if (lh > 0) return { lines: content / lh, fallback: false };
+  const fontSize = parsePx(el.styles.fontSize);
+  if (fontSize > 0) return { lines: content / (1.2 * fontSize), fallback: true };
+  return null;
+}
+
+/**
+ * The styling consistency of the page's buttons. Reads rendered, reachable
+ * buttons only (`targetPopulation`), and leaves out a composite — a button
+ * that holds a rendered registered element, or more than 1.5 lines of
+ * content — which is a card or disclosure styled as a button, not a member
+ * of the button family. Height is the rendered `rect.height`: a computed
+ * `height` is often `auto`.
+ */
 export const buttonConsistency: MetricFunction = (elements) => {
-  const buttons = elements.filter((el) => {
+  const candidates = elements.filter((el) => {
     const t = el.type.toLowerCase();
     return t === 'button' || t === 'pressable';
+  });
+  const { included, excluded } = targetPopulation(candidates);
+  const parents = idsWithRenderedDescendant(elements);
+  let lineHeightFallback = 0;
+  const buttons = included.filter((el) => {
+    const lines = contentLines(el);
+    if (lines?.fallback) lineHeightFallback++;
+    const composite = parents.has(el.elementId) || (lines !== null && lines.lines > 1.5);
+    if (composite) excluded.push({ elementId: el.elementId, reason: 'composite' });
+    return !composite;
   });
 
   if (buttons.length < 2)
     return makeResult('buttonConsistency', 'Button Consistency', 'consistency', null, [], {
-      unmeasured: 'fewer than 2 buttons',
+      unmeasured: 'fewer than 2 rendered buttons',
+      buttonCount: buttons.length,
+      excluded,
     });
 
   const measured = computeConsistencyScore(buttons, (el) => [
-    parsePx(el.styles.height),
+    el.rect.height,
     parsePx(el.styles.paddingTop) + parsePx(el.styles.paddingBottom),
     parsePx(el.styles.paddingLeft) + parsePx(el.styles.paddingRight),
     parsePx(el.styles.borderRadius),
@@ -1312,6 +1408,7 @@ export const buttonConsistency: MetricFunction = (elements) => {
     return makeResult('buttonConsistency', 'Button Consistency', 'consistency', null, [], {
       unmeasured: 'no property measured on 2+ elements',
       buttonCount: buttons.length,
+      excluded,
     });
   const { score, cv } = measured;
 
@@ -1328,6 +1425,8 @@ export const buttonConsistency: MetricFunction = (elements) => {
   return makeResult('buttonConsistency', 'Button Consistency', 'consistency', score, findings, {
     buttonCount: buttons.length,
     cv,
+    excluded,
+    ...(lineHeightFallback > 0 ? { lineHeightFallback } : {}),
   });
 };
 
@@ -1419,35 +1518,143 @@ export const inputConsistency: MetricFunction = (elements) => {
   });
 };
 
-export const touchTargetCompliance: MetricFunction = (elements) => {
-  const interactive = elements.filter(isInteractive);
+/** WCAG 2.2 SC 2.5.8 Target Size (Minimum), level AA: the pass bar. */
+const TARGET_AA = { level: 'WCAG 2.2 SC 2.5.8 (AA)', minPx: 24 } as const;
+/** WCAG SC 2.5.5 Target Size (Enhanced), level AAA: reported beside the score. */
+const TARGET_AAA = { criterion: 'SC 2.5.5 (AAA)', minPx: 44 } as const;
 
-  if (interactive.length === 0)
+/** Distance from a point to the nearest point of a rect (0 inside it). */
+function distanceToRect(px: number, py: number, r: Rect): number {
+  const dx = Math.max(r.x - px, 0, px - (r.x + r.width));
+  const dy = Math.max(r.y - py, 0, py - (r.y + r.height));
+  return Math.hypot(dx, dy);
+}
+
+function centreOf(r: Rect): { x: number; y: number } {
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+}
+
+/**
+ * Whether a target meets SC 2.5.8 (AA): 24 x 24 CSS px, or the spacing
+ * exception — a 24 px circle centred on its box intersects no other target
+ * and no other undersized target's circle — or, for a link, the inline
+ * exception (the link sits in a sentence: its registered parent carries more
+ * text than the link). A link the first two miss whose parent text cannot be
+ * read is `undetermined`, never failing.
+ */
+export const touchTargetCompliance: MetricFunction = (elements) => {
+  const { included, excluded } = targetPopulation(elements.filter(isInteractive));
+
+  if (included.length === 0)
     return makeResult('touchTargetCompliance', 'Touch Target Compliance', 'consistency', null, [], {
-      unmeasured: 'no interactive element',
+      unmeasured: 'no rendered interactive element',
+      ...TARGET_AA,
+      excluded,
     });
 
-  const minSize = 44; // WCAG 2.5.8 minimum
-  let compliant = 0;
-  const failingElements: string[] = [];
+  const minPx = TARGET_AA.minPx;
+  const radius = minPx / 2;
+  const undersized = (el: ElementDesignData): boolean =>
+    el.rect.width < minPx || el.rect.height < minPx;
+  const small = included.filter(undersized);
+  const byId = new Map(elements.map((el) => [el.elementId, el]));
 
-  for (const el of interactive) {
-    if (el.rect.width >= minSize && el.rect.height >= minSize) {
-      compliant++;
-    } else {
-      failingElements.push(el.elementId);
+  const passesSpacing = (el: ElementDesignData): boolean => {
+    const c = centreOf(el.rect);
+    for (const other of included) {
+      if (other === el) continue;
+      if (distanceToRect(c.x, c.y, other.rect) < radius) return false;
     }
+    for (const other of small) {
+      if (other === el) continue;
+      const o = centreOf(other.rect);
+      if (Math.hypot(c.x - o.x, c.y - o.y) < minPx) return false;
+    }
+    return true;
+  };
+
+  /** true: exempt; false: not exempt; null: the exception cannot be read. */
+  const inlineExempt = (el: ElementDesignData): boolean | null => {
+    const parentId = el.structure?.parentId;
+    const parentText = parentId ? byId.get(parentId)?.structure?.text : undefined;
+    if (parentText === undefined) return null;
+    return parentText.trim().length > (el.structure?.text ?? '').trim().length;
+  };
+
+  let compliant = 0;
+  let bySpacing = 0;
+  let byInline = 0;
+  const failing: string[] = [];
+  const undetermined: string[] = [];
+  for (const el of included) {
+    if (!undersized(el)) {
+      compliant++;
+      continue;
+    }
+    if (passesSpacing(el)) {
+      compliant++;
+      bySpacing++;
+      continue;
+    }
+    const t = el.type.toLowerCase();
+    if (t === 'link' || t === 'a') {
+      const exempt = inlineExempt(el);
+      if (exempt === null) {
+        undetermined.push(el.elementId);
+        continue;
+      }
+      if (exempt) {
+        compliant++;
+        byInline++;
+        continue;
+      }
+    }
+    failing.push(el.elementId);
   }
 
-  const score = (compliant / interactive.length) * 100;
+  const aaaCompliant = included.filter(
+    (el) => el.rect.width >= TARGET_AAA.minPx && el.rect.height >= TARGET_AAA.minPx
+  ).length;
+  const aaa = { ...TARGET_AAA, compliant: aaaCompliant, total: included.length };
+  const total = included.length - undetermined.length;
+  const rawData = {
+    ...TARGET_AA,
+    total,
+    compliant,
+    failing,
+    excluded,
+    undetermined,
+    exceptions: { spacing: bySpacing, inline: byInline },
+    aaa,
+  };
+
+  if (total === 0)
+    return makeResult('touchTargetCompliance', 'Touch Target Compliance', 'consistency', null, [], {
+      unmeasured: 'every undersized target has an exception that could not be read',
+      ...rawData,
+    });
+
+  const score = (compliant / total) * 100;
   const findings: MetricFinding[] = [];
 
-  if (failingElements.length > 0) {
+  if (failing.length > 0) {
     findings.push({
       severity: 'error',
-      message: `${failingElements.length} interactive elements are smaller than ${minSize}x${minSize}px.`,
-      recommendation: `Ensure all interactive elements are at least ${minSize}x${minSize}px for accessibility.`,
-      elementIds: failingElements.slice(0, 10),
+      message: `${failing.length} interactive element(s) fail ${TARGET_AA.level}: smaller than ${minPx}x${minPx}px with no spacing or inline exception.`,
+      recommendation: `Make each target at least ${minPx}x${minPx}px, or keep a ${minPx}px circle around it clear of other targets.`,
+      elementIds: failing.slice(0, 10),
+    });
+  }
+  const aaaMisses = included.length - aaaCompliant;
+  if (aaaMisses > 0) {
+    findings.push({
+      severity: 'info',
+      message: `${aaaMisses} of ${included.length} target(s) are smaller than ${TARGET_AAA.minPx}x${TARGET_AAA.minPx}px, the ${TARGET_AAA.criterion} size.`,
+      recommendation: `For a touch-first surface, aim for ${TARGET_AAA.minPx}x${TARGET_AAA.minPx}px targets.`,
+      elementIds: included
+        .filter((el) => el.rect.width < TARGET_AAA.minPx || el.rect.height < TARGET_AAA.minPx)
+        .map((el) => el.elementId)
+        .slice(0, 10),
     });
   }
 
@@ -1457,10 +1664,7 @@ export const touchTargetCompliance: MetricFunction = (elements) => {
     'consistency',
     score,
     findings,
-    {
-      total: interactive.length,
-      compliant,
-    }
+    rawData
   );
 };
 

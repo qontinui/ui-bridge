@@ -240,3 +240,315 @@ describe('verticalBalance splits area at the midline', () => {
     expect(result.rawData).toMatchObject({ topArea: 20000, bottomArea: 10000, ratio: 0.5 });
   });
 });
+
+// ============================================================================
+// Phase 4: touch targets and buttons read rendered, reachable, non-composite elements
+// ============================================================================
+
+type Excluded = Array<{ elementId: string; reason: string }>;
+
+describe('touchTargetCompliance judges rendered targets at SC 2.5.8 (AA)', () => {
+  it('names the level and its 24 px bar', () => {
+    const ok = el('ok', 'button', { x: 0, y: 0, width: 48, height: 48 }, { tagName: 'button' });
+    const result = touchTargetCompliance([ok], DESKTOP);
+    expect(result.rawData).toMatchObject({ level: 'WCAG 2.2 SC 2.5.8 (AA)', minPx: 24 });
+  });
+
+  it('excludes 0x0, clipped and fully occluded elements, with reasons; a partly occluded one is judged', () => {
+    const page = [
+      el('ok', 'button', { x: 0, y: 0, width: 48, height: 48 }, { tagName: 'button' }),
+      el(
+        'menu-link',
+        'link',
+        { x: 0, y: 0, width: 0, height: 0 },
+        { tagName: 'a', visible: false, hiddenReason: 'no-layout' }
+      ),
+      el(
+        'sr-only',
+        'link',
+        { x: 0, y: 0, width: 1, height: 1 },
+        { tagName: 'a', visible: false, hiddenReason: 'clipped' }
+      ),
+      el('skip', 'link', { x: 8, y: 8, width: 33, height: 17 }, { tagName: 'a', occludedPct: 100 }),
+      el(
+        'half',
+        'button',
+        { x: 400, y: 400, width: 33, height: 17 },
+        { tagName: 'button', occludedPct: 40 }
+      ),
+      el('near', 'button', { x: 400, y: 419, width: 48, height: 48 }, { tagName: 'button' }),
+    ];
+    const result = touchTargetCompliance(page, DESKTOP);
+    expect(result.rawData?.excluded as Excluded).toEqual([
+      { elementId: 'menu-link', reason: 'no-layout' },
+      { elementId: 'sr-only', reason: 'clipped' },
+      { elementId: 'skip', reason: 'occluded' },
+    ]);
+    // The partly occluded link is judged: 17 px high with a target 2 px below it.
+    expect(result.rawData?.total).toBe(3);
+    expect(result.rawData?.failing).toEqual(['half']);
+  });
+
+  it('a design-data element with no box is excluded without structure too', () => {
+    const page = [
+      el('ok', 'button', { x: 0, y: 0, width: 48, height: 48 }),
+      el('zero', 'button', { x: 0, y: 0, width: 0, height: 0 }),
+    ];
+    const result = touchTargetCompliance(page, DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.excluded).toEqual([{ elementId: 'zero', reason: 'no-layout' }]);
+  });
+
+  it('a 30x30 target passes AA and counts as an AAA miss', () => {
+    const t = el('t', 'button', { x: 0, y: 0, width: 30, height: 30 }, { tagName: 'button' });
+    const result = touchTargetCompliance([t], DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.aaa).toEqual({
+      criterion: 'SC 2.5.5 (AAA)',
+      minPx: 44,
+      compliant: 0,
+      total: 1,
+    });
+    expect(result.findings.map((f) => f.severity)).toEqual(['info']);
+    expect(result.findings[0].message).toContain('SC 2.5.5 (AAA)');
+  });
+
+  it('a 20x20 target with no neighbour within 24 px passes by spacing', () => {
+    const page = [
+      el('small', 'button', { x: 100, y: 100, width: 20, height: 20 }, { tagName: 'button' }),
+      el('far', 'button', { x: 300, y: 100, width: 48, height: 48 }, { tagName: 'button' }),
+    ];
+    const result = touchTargetCompliance(page, DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.failing).toEqual([]);
+  });
+
+  it('two 20x20 targets 2 px apart both fail: their 24 px circles intersect', () => {
+    // Centres 22 px apart: the two 24 px circles overlap.
+    const page = [
+      el('a', 'button', { x: 100, y: 100, width: 20, height: 20 }, { tagName: 'button' }),
+      el('b', 'button', { x: 122, y: 100, width: 20, height: 20 }, { tagName: 'button' }),
+    ];
+    const result = touchTargetCompliance(page, DESKTOP);
+    expect(result.score).toBe(0);
+    expect(result.rawData?.failing).toEqual(['a', 'b']);
+    expect(result.findings[0].message).toContain('SC 2.5.8 (AA)');
+  });
+
+  it('two 20x20 targets 10 px apart both pass: centres 30 px apart leave the circles clear', () => {
+    const page = [
+      el('a', 'button', { x: 100, y: 100, width: 20, height: 20 }, { tagName: 'button' }),
+      el('b', 'button', { x: 130, y: 100, width: 20, height: 20 }, { tagName: 'button' }),
+    ];
+    expect(touchTargetCompliance(page, DESKTOP).score).toBe(100);
+  });
+
+  it('an inline link whose parent carries more text than the link is exempt', () => {
+    // Two small links on consecutive lines of one sentence, 2 px apart:
+    // spacing fails, the inline exception holds.
+    const page = [
+      el(
+        'para',
+        'paragraph',
+        { x: 0, y: 0, width: 300, height: 40 },
+        {
+          tagName: 'p',
+          text: 'Read the terms and the privacy notice before ordering.',
+        }
+      ),
+      el(
+        'terms',
+        'link',
+        { x: 60, y: 2, width: 40, height: 16 },
+        { tagName: 'a', parentId: 'para', text: 'terms' }
+      ),
+      el(
+        'privacy',
+        'link',
+        { x: 60, y: 20, width: 90, height: 16 },
+        {
+          tagName: 'a',
+          parentId: 'para',
+          text: 'privacy notice',
+        }
+      ),
+    ];
+    const result = touchTargetCompliance(page, DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.failing).toEqual([]);
+    expect(result.rawData?.undetermined).toEqual([]);
+  });
+
+  it('a link that is the only content of its list-item is not exempt', () => {
+    const page = [
+      el(
+        'li1',
+        'list-item',
+        { x: 0, y: 0, width: 60, height: 18 },
+        { tagName: 'li', text: 'Home' }
+      ),
+      el(
+        'home',
+        'link',
+        { x: 0, y: 0, width: 60, height: 18 },
+        { tagName: 'a', parentId: 'li1', text: 'Home' }
+      ),
+      el(
+        'li2',
+        'list-item',
+        { x: 0, y: 20, width: 60, height: 18 },
+        { tagName: 'li', text: 'Shop' }
+      ),
+      el(
+        'shop',
+        'link',
+        { x: 0, y: 20, width: 60, height: 18 },
+        { tagName: 'a', parentId: 'li2', text: 'Shop' }
+      ),
+    ];
+    const result = touchTargetCompliance(page, DESKTOP);
+    expect(result.rawData?.failing).toEqual(['home', 'shop']);
+    expect(result.score).toBe(0);
+  });
+
+  it('a small link without structure is undetermined, not failing', () => {
+    const page = [
+      el('link', 'link', { x: 0, y: 0, width: 40, height: 16 }),
+      el('btn', 'button', { x: 0, y: 18, width: 48, height: 48 }),
+    ];
+    const result = touchTargetCompliance(page, DESKTOP);
+    expect(result.rawData?.undetermined).toEqual(['link']);
+    expect(result.rawData?.failing).toEqual([]);
+    // Scored over the determined targets only.
+    expect(result.rawData?.total).toBe(1);
+    expect(result.score).toBe(100);
+    expect(result.findings.some((f) => f.severity === 'error')).toBe(false);
+  });
+});
+
+describe('buttonConsistency reads rendered, non-composite buttons', () => {
+  const PAGE_BUTTON = {
+    paddingTop: '8px',
+    paddingBottom: '8px',
+    paddingLeft: '16px',
+    paddingRight: '16px',
+    borderRadius: '4px',
+    fontSize: '16px',
+    lineHeight: '24px',
+    height: 'auto',
+  };
+
+  it('three identical 44 px buttons plus a 0x0 button and a 224x60 two-line button score 100, both excluded', () => {
+    const page = [
+      ...[0, 1, 2].map((i) =>
+        el(
+          `b${i}`,
+          'button',
+          { x: i * 150, y: 0, width: 120, height: 44 },
+          { tagName: 'button' },
+          PAGE_BUTTON
+        )
+      ),
+      el(
+        'menu',
+        'button',
+        { x: 0, y: 0, width: 0, height: 0 },
+        { tagName: 'button', visible: false, hiddenReason: 'no-layout' },
+        PAGE_BUTTON
+      ),
+      el(
+        'account',
+        'button',
+        { x: 1000, y: 0, width: 224, height: 60 },
+        { tagName: 'button' },
+        {
+          ...PAGE_BUTTON,
+          fontSize: '14px',
+          lineHeight: '21px',
+        }
+      ),
+    ];
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.buttonCount).toBe(3);
+    expect(result.rawData?.excluded).toEqual([
+      { elementId: 'menu', reason: 'no-layout' },
+      { elementId: 'account', reason: 'composite' },
+    ]);
+  });
+
+  it('a button holding a rendered registered element is composite', () => {
+    const page = [
+      ...[0, 1].map((i) =>
+        el(
+          `b${i}`,
+          'button',
+          { x: i * 150, y: 0, width: 120, height: 44 },
+          { tagName: 'button' },
+          PAGE_BUTTON
+        )
+      ),
+      el(
+        'card',
+        'button',
+        { x: 400, y: 0, width: 120, height: 44 },
+        { tagName: 'button' },
+        {
+          ...PAGE_BUTTON,
+          borderRadius: '16px',
+        }
+      ),
+      el(
+        'card-title',
+        'heading',
+        { x: 410, y: 10, width: 100, height: 24 },
+        { tagName: 'span', parentId: 'card' }
+      ),
+    ];
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.excluded).toEqual([{ elementId: 'card', reason: 'composite' }]);
+  });
+
+  it('three buttons of heights 32 / 40 / 48 and radii 2 / 8 / 16 score below 70 (rendered height, not `auto`)', () => {
+    const page = [32, 40, 48].map((h, i) =>
+      el(
+        `b${i}`,
+        'button',
+        { x: i * 150, y: 0, width: 120, height: h },
+        { tagName: 'button' },
+        {
+          // 8 px padding keeps the 48 px one at 1.33 lines: single-line, not composite.
+          ...PAGE_BUTTON,
+          borderRadius: ['2px', '8px', '16px'][i],
+        }
+      )
+    );
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.score).toBeLessThan(70);
+    expect(result.rawData?.buttonCount).toBe(3);
+  });
+
+  it('fewer than 2 rendered buttons is unmeasured', () => {
+    const page = [
+      el(
+        'b0',
+        'button',
+        { x: 0, y: 0, width: 120, height: 44 },
+        { tagName: 'button' },
+        PAGE_BUTTON
+      ),
+      el(
+        'menu',
+        'button',
+        { x: 0, y: 0, width: 0, height: 0 },
+        { tagName: 'button', visible: false, hiddenReason: 'no-layout' },
+        PAGE_BUTTON
+      ),
+    ];
+    const result = buttonConsistency(page, DESKTOP);
+    expect(result.score).toBeNull();
+    expect(result.rawData?.unmeasured).toBe('fewer than 2 rendered buttons');
+    expect(result.rawData?.excluded).toEqual([{ elementId: 'menu', reason: 'no-layout' }]);
+  });
+});
