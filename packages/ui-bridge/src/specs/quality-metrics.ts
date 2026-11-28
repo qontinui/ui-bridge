@@ -50,7 +50,6 @@ function elementArea(el: ElementDesignData): number {
   return el.rect.width * el.rect.height;
 }
 
-
 // ============================================================================
 // UX Helpers
 // ============================================================================
@@ -112,7 +111,9 @@ function rectContains(
 export const aboveFoldRatio: MetricFunction = (elements, viewport) => {
   const contentElements = elements.filter(isContentBearing);
   if (contentElements.length === 0)
-    return makeResult('aboveFoldRatio', 'Above Fold Ratio', 'ux', 100, []);
+    return makeResult('aboveFoldRatio', 'Above Fold Ratio', 'ux', null, [], {
+      unmeasured: 'no content-bearing element',
+    });
 
   const visibleCount = contentElements.filter(
     (el) => el.rect.y + el.rect.height <= viewport.height
@@ -146,7 +147,9 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
   const rendered = elements.filter(isRendered);
   const containers = rendered.filter(isContainerElement);
   if (containers.length === 0)
-    return makeResult('containerEfficiency', 'Container Efficiency', 'ux', 100, []);
+    return makeResult('containerEfficiency', 'Container Efficiency', 'ux', null, [], {
+      unmeasured: 'no surface element detected',
+    });
 
   const containerIds = new Set(containers.map((c) => c.elementId));
   const haveStructure = rendered.every((el) => el.structure);
@@ -190,7 +193,9 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
   }
 
   if (efficiencies.length === 0)
-    return makeResult('containerEfficiency', 'Container Efficiency', 'ux', 100, []);
+    return makeResult('containerEfficiency', 'Container Efficiency', 'ux', null, [], {
+      unmeasured: 'no detected container has a rendered child',
+    });
 
   const avgEfficiency = efficiencies.reduce((s, v) => s + v, 0) / efficiencies.length;
   // Ideal: avg >= 0.3
@@ -218,7 +223,9 @@ export const viewportUtilization: MetricFunction = (allElements, viewport) => {
   // larger than its content, does not use the viewport.
   const elements = renderedLeaves(allElements);
   if (elements.length === 0)
-    return makeResult('viewportUtilization', 'Viewport Utilization', 'ux', 100, []);
+    return makeResult('viewportUtilization', 'Viewport Utilization', 'ux', null, [], {
+      unmeasured: 'no rendered leaf',
+    });
 
   // Compute bounding box of all elements
   const minX = Math.max(0, Math.min(...elements.map((el) => el.rect.x)));
@@ -273,7 +280,9 @@ export const localDensityBalance: MetricFunction = (allElements, viewport) => {
   // and content below the first screen carry no weight of their own.
   const elements = visibleLeaves(allElements, viewport);
   if (elements.length < 4)
-    return makeResult('localDensityBalance', 'Local Density Balance', 'density', 100, []);
+    return makeResult('localDensityBalance', 'Local Density Balance', 'density', null, [], {
+      unmeasured: 'fewer than 4 rendered leaves in the viewport',
+    });
 
   const gridCols = 4;
   const gridRows = 4;
@@ -337,7 +346,9 @@ export const horizontalBalance: MetricFunction = (allElements, viewport) => {
   // and content below the first screen carry no weight of their own.
   const elements = visibleLeaves(allElements, viewport);
   if (elements.length === 0)
-    return makeResult('horizontalBalance', 'Horizontal Balance', 'density', 100, []);
+    return makeResult('horizontalBalance', 'Horizontal Balance', 'density', null, [], {
+      unmeasured: 'no rendered leaf in the viewport',
+    });
 
   const midX = viewport.width / 2;
   let leftArea = 0;
@@ -351,7 +362,10 @@ export const horizontalBalance: MetricFunction = (allElements, viewport) => {
   }
 
   const total = leftArea + rightArea;
-  if (total === 0) return makeResult('horizontalBalance', 'Horizontal Balance', 'density', 100, []);
+  if (total === 0)
+    return makeResult('horizontalBalance', 'Horizontal Balance', 'density', null, [], {
+      unmeasured: 'the rendered leaves in the viewport have no area',
+    });
 
   const ratio = Math.min(leftArea, rightArea) / Math.max(leftArea, rightArea);
   const findings: MetricFinding[] = [];
@@ -383,7 +397,9 @@ export const verticalBalance: MetricFunction = (allElements, viewport) => {
   // and content below the first screen carry no weight of their own.
   const elements = visibleLeaves(allElements, viewport);
   if (elements.length === 0)
-    return makeResult('verticalBalance', 'Vertical Balance', 'density', 100, []);
+    return makeResult('verticalBalance', 'Vertical Balance', 'density', null, [], {
+      unmeasured: 'no rendered leaf in the viewport',
+    });
 
   const midY = viewport.height / 2;
   let topArea = 0;
@@ -397,7 +413,10 @@ export const verticalBalance: MetricFunction = (allElements, viewport) => {
   }
 
   const total = topArea + bottomArea;
-  if (total === 0) return makeResult('verticalBalance', 'Vertical Balance', 'density', 100, []);
+  if (total === 0)
+    return makeResult('verticalBalance', 'Vertical Balance', 'density', null, [], {
+      unmeasured: 'the rendered leaves in the viewport have no area',
+    });
 
   const ratio = Math.min(topArea, bottomArea) / Math.max(topArea, bottomArea);
   const findings: MetricFinding[] = [];
@@ -425,7 +444,9 @@ export const verticalBalance: MetricFunction = (allElements, viewport) => {
 
 export const alignmentConsistency: MetricFunction = (elements, _viewport) => {
   if (elements.length < 3)
-    return makeResult('alignmentConsistency', 'Alignment Consistency', 'density', 100, []);
+    return makeResult('alignmentConsistency', 'Alignment Consistency', 'density', null, [], {
+      unmeasured: 'fewer than 3 elements',
+    });
 
   const tolerance = 2; // px
   const xEdges = elements.map((el) => el.rect.x);
@@ -492,7 +513,9 @@ export const spacingScaleAdherence: MetricFunction = (elements) => {
   }
 
   if (spacingValues.length === 0)
-    return makeResult('spacingScaleAdherence', 'Spacing Scale Adherence', 'spacing', 100, []);
+    return makeResult('spacingScaleAdherence', 'Spacing Scale Adherence', 'spacing', null, [], {
+      unmeasured: 'no non-zero margin or padding',
+    });
 
   const onGrid = spacingValues.filter((v) => v % 4 === 0).length;
   const ratio = onGrid / spacingValues.length;
@@ -521,7 +544,9 @@ export const spacingScaleAdherence: MetricFunction = (elements) => {
 
 export const spacingConsistency: MetricFunction = (elements) => {
   if (elements.length < 3)
-    return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', 100, []);
+    return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', null, [], {
+      unmeasured: 'fewer than 3 elements',
+    });
 
   // Group elements by shared Y band (horizontal siblings)
   const yTolerance = 5;
@@ -540,7 +565,9 @@ export const spacingConsistency: MetricFunction = (elements) => {
   if (currentRow.length >= 2) rows.push(currentRow);
 
   if (rows.length === 0)
-    return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', 100, []);
+    return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', null, [], {
+      unmeasured: 'no row of 2+ elements',
+    });
 
   // Compute gap variance within each row
   const allGaps: number[] = [];
@@ -553,7 +580,9 @@ export const spacingConsistency: MetricFunction = (elements) => {
   }
 
   if (allGaps.length < 2)
-    return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', 100, []);
+    return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', null, [], {
+      unmeasured: 'fewer than 2 positive gaps',
+    });
 
   const cv = coefficientOfVariation(allGaps);
   const score = Math.max(0, 100 - cv * 100);
@@ -588,7 +617,9 @@ export const lineHeightRatio: MetricFunction = (elements) => {
   }
 
   if (ratios.length === 0)
-    return makeResult('lineHeightRatio', 'Line Height Ratio', 'spacing', 100, []);
+    return makeResult('lineHeightRatio', 'Line Height Ratio', 'spacing', null, [], {
+      unmeasured: 'no element with a px font size and line height',
+    });
 
   const inRange = ratios.filter((r) => r >= 1.2 && r <= 1.8).length;
   const score = (inRange / ratios.length) * 100;
@@ -611,7 +642,9 @@ export const lineHeightRatio: MetricFunction = (elements) => {
 
 export const interGroupSpacingRatio: MetricFunction = (elements) => {
   if (elements.length < 4)
-    return makeResult('interGroupSpacingRatio', 'Inter-Group Spacing Ratio', 'spacing', 100, []);
+    return makeResult('interGroupSpacingRatio', 'Inter-Group Spacing Ratio', 'spacing', null, [], {
+      unmeasured: 'fewer than 4 elements',
+    });
 
   // Compute all pairwise distances (center-to-center)
   const distances: number[] = [];
@@ -630,7 +663,9 @@ export const interGroupSpacingRatio: MetricFunction = (elements) => {
   }
 
   if (distances.length === 0)
-    return makeResult('interGroupSpacingRatio', 'Inter-Group Spacing Ratio', 'spacing', 100, []);
+    return makeResult('interGroupSpacingRatio', 'Inter-Group Spacing Ratio', 'spacing', null, [], {
+      unmeasured: 'no pairwise distance',
+    });
 
   distances.sort((a, b) => a - b);
   const median = distances[Math.floor(distances.length / 2)];
@@ -639,8 +674,11 @@ export const interGroupSpacingRatio: MetricFunction = (elements) => {
   const intraGroup = distances.filter((d) => d <= threshold);
   const interGroup = distances.filter((d) => d > threshold);
 
+  // One cluster: the inter/intra ratio is undefined, so there is nothing to score.
   if (intraGroup.length === 0 || interGroup.length === 0)
-    return makeResult('interGroupSpacingRatio', 'Inter-Group Spacing Ratio', 'spacing', 100, []);
+    return makeResult('interGroupSpacingRatio', 'Inter-Group Spacing Ratio', 'spacing', null, [], {
+      unmeasured: 'one spacing cluster',
+    });
 
   const avgIntra = intraGroup.reduce((s, d) => s + d, 0) / intraGroup.length;
   const avgInter = interGroup.reduce((s, d) => s + d, 0) / interGroup.length;
@@ -683,7 +721,9 @@ export const uniqueColorCount: MetricFunction = (elements) => {
   }
 
   if (colors.length === 0)
-    return makeResult('uniqueColorCount', 'Unique Color Count', 'color', 100, []);
+    return makeResult('uniqueColorCount', 'Unique Color Count', 'color', null, [], {
+      unmeasured: 'no visible colour',
+    });
 
   const clusters = clusterColors(colors, 25);
   const count = clusters.length;
@@ -767,26 +807,17 @@ export const wcagContrastCompliance: MetricFunction = (elements) => {
   }
 
   if (total === 0) {
-    // Nothing measured is not a perfect score: say so. The score stays 100
-    // (no element failed), and rawData.total is 0 so a caller can tell.
-    return makeResult(
-      'wcagContrastCompliance',
-      'WCAG Contrast Compliance',
-      'color',
-      100,
-      [
-        {
-          severity: 'info',
-          message:
-            unreadableBackground > 0
-              ? `No contrast was measured: ${unreadableBackground} text element(s) sit over a background that could not be read, and no other had a readable, painted foreground colour.`
-              : 'No text element had a readable, painted foreground colour, so no contrast was measured.',
-          recommendation:
-            'Treat this metric as not measured for this page (rawData.total is 0), not as a pass.',
-        },
-      ],
-      { passing: 0, total: 0, assumedWhiteBackdrop: 0, unreadableBackground }
-    );
+    // Nothing measured is not a perfect score: null, with the reason.
+    return makeResult('wcagContrastCompliance', 'WCAG Contrast Compliance', 'color', null, [], {
+      passing: 0,
+      total: 0,
+      assumedWhiteBackdrop: 0,
+      unreadableBackground,
+      unmeasured:
+        unreadableBackground > 0
+          ? `No contrast was measured: ${unreadableBackground} text element(s) sit over a background that could not be read, and no other had a readable, painted foreground colour.`
+          : 'No text element had a readable, painted foreground colour, so no contrast was measured.',
+    });
   }
 
   const score = (passing / total) * 100;
@@ -828,11 +859,19 @@ export const colorHarmony: MetricFunction = (elements) => {
     }
   }
 
-  if (hues.length < 2) return makeResult('colorHarmony', 'Color Harmony', 'color', 100, []);
+  if (hues.length === 0)
+    return makeResult('colorHarmony', 'Color Harmony', 'color', null, [], {
+      unmeasured: 'no non-grey colour',
+    });
 
-  // Cluster hues to find distinct hue groups
+  // Cluster hues to find distinct hue groups. A single hue group is measured:
+  // it is monochromatic.
   const uniqueHues = [...new Set(hues.map((h) => Math.round(h / 10) * 10))];
-  if (uniqueHues.length < 2) return makeResult('colorHarmony', 'Color Harmony', 'color', 100, []);
+  if (uniqueHues.length < 2)
+    return makeResult('colorHarmony', 'Color Harmony', 'color', 100, [], {
+      bestPattern: 'monochromatic',
+      distinctHues: uniqueHues.length,
+    });
 
   // Test harmony patterns
   const patterns = [
@@ -940,7 +979,9 @@ export const saturationConsistency: MetricFunction = (elements) => {
   }
 
   if (saturations.length < 2)
-    return makeResult('saturationConsistency', 'Saturation Consistency', 'color', 100, []);
+    return makeResult('saturationConsistency', 'Saturation Consistency', 'color', null, [], {
+      unmeasured: 'fewer than 2 non-grey colours',
+    });
 
   const cv = coefficientOfVariation(saturations);
   const score = Math.max(0, 100 - cv * 100);
@@ -973,8 +1014,17 @@ export const typeScaleAdherence: MetricFunction = (elements) => {
   }
 
   const sizes = [...fontSizes].sort((a, b) => a - b);
-  if (sizes.length < 2)
-    return makeResult('typeScaleAdherence', 'Type Scale Adherence', 'typography', 100, []);
+  if (sizes.length === 0)
+    return makeResult('typeScaleAdherence', 'Type Scale Adherence', 'typography', null, [], {
+      unmeasured: 'no font size',
+    });
+  // A single size is measured: trivially on any scale.
+  if (sizes.length === 1)
+    return makeResult('typeScaleAdherence', 'Type Scale Adherence', 'typography', 100, [], {
+      bestScale: 'none',
+      distinctSizes: 1,
+      sizes,
+    });
 
   // Common type scales
   const scales = [
@@ -1100,7 +1150,9 @@ export const headingHierarchy: MetricFunction = (elements) => {
   }
 
   if (headings.length < 2)
-    return makeResult('headingHierarchy', 'Heading Hierarchy', 'typography', 100, []);
+    return makeResult('headingHierarchy', 'Heading Hierarchy', 'typography', null, [], {
+      unmeasured: 'fewer than 2 headings',
+    });
 
   // Sort by level
   const sorted = [...headings].sort((a, b) => a.level - b.level);
@@ -1133,7 +1185,14 @@ export const headingHierarchy: MetricFunction = (elements) => {
     }
   }
 
-  const score = checks > 0 ? (passing / checks) * 100 : 100;
+  // Headings all of one level: no hierarchy to judge.
+  if (checks === 0)
+    return makeResult('headingHierarchy', 'Heading Hierarchy', 'typography', null, [], {
+      unmeasured: 'every heading has the same level',
+      headingCount: headings.length,
+      levels,
+    });
+  const score = (passing / checks) * 100;
   const findings: MetricFinding[] = [];
 
   if (issues.length > 0) {
@@ -1195,15 +1254,16 @@ export const fontFamilyCount: MetricFunction = (elements) => {
 // Consistency (4 metrics)
 // ============================================================================
 
+/** The average CV of each property measured (> 0) on 2+ elements; null when none is. */
 function computeConsistencyScore(
   elements: ElementDesignData[],
   getValues: (el: ElementDesignData) => number[]
-): { score: number; cv: number } {
-  if (elements.length < 2) return { score: 100, cv: 0 };
+): { score: number; cv: number } | null {
+  if (elements.length < 2) return null;
 
   const allValues = elements.map(getValues);
   const numProps = allValues[0]?.length ?? 0;
-  if (numProps === 0) return { score: 100, cv: 0 };
+  if (numProps === 0) return null;
 
   const cvs: number[] = [];
   for (let p = 0; p < numProps; p++) {
@@ -1211,7 +1271,7 @@ function computeConsistencyScore(
     if (vals.length >= 2) cvs.push(coefficientOfVariation(vals));
   }
 
-  if (cvs.length === 0) return { score: 100, cv: 0 };
+  if (cvs.length === 0) return null;
 
   const avgCv = cvs.reduce((s, v) => s + v, 0) / cvs.length;
   return { score: Math.max(0, 100 - avgCv * 200), cv: avgCv };
@@ -1224,15 +1284,23 @@ export const buttonConsistency: MetricFunction = (elements) => {
   });
 
   if (buttons.length < 2)
-    return makeResult('buttonConsistency', 'Button Consistency', 'consistency', 100, []);
+    return makeResult('buttonConsistency', 'Button Consistency', 'consistency', null, [], {
+      unmeasured: 'fewer than 2 buttons',
+    });
 
-  const { score, cv } = computeConsistencyScore(buttons, (el) => [
+  const measured = computeConsistencyScore(buttons, (el) => [
     parsePx(el.styles.height),
     parsePx(el.styles.paddingTop) + parsePx(el.styles.paddingBottom),
     parsePx(el.styles.paddingLeft) + parsePx(el.styles.paddingRight),
     parsePx(el.styles.borderRadius),
     parsePx(el.styles.fontSize),
   ]);
+  if (!measured)
+    return makeResult('buttonConsistency', 'Button Consistency', 'consistency', null, [], {
+      unmeasured: 'no property measured on 2+ elements',
+      buttonCount: buttons.length,
+    });
+  const { score, cv } = measured;
 
   const findings: MetricFinding[] = [];
   if (score < 70) {
@@ -1263,14 +1331,23 @@ export const cardConsistency: MetricFunction = (elements) => {
   });
 
   if (cards.length < 2)
-    return makeResult('cardConsistency', 'Card Consistency', 'consistency', 100, []);
+    return makeResult('cardConsistency', 'Card Consistency', 'consistency', null, [], {
+      unmeasured: 'fewer than 2 cards detected',
+      cardCount: cards.length,
+    });
 
-  const { score, cv } = computeConsistencyScore(cards, (el) => [
+  const measured = computeConsistencyScore(cards, (el) => [
     parsePx(el.styles.borderRadius),
     parsePx(el.styles.paddingTop),
     parsePx(el.styles.paddingLeft),
     el.rect.width,
   ]);
+  if (!measured)
+    return makeResult('cardConsistency', 'Card Consistency', 'consistency', null, [], {
+      unmeasured: 'no property measured on 2+ elements',
+      cardCount: cards.length,
+    });
+  const { score, cv } = measured;
 
   const findings: MetricFinding[] = [];
   if (score < 70) {
@@ -1295,15 +1372,23 @@ export const inputConsistency: MetricFunction = (elements) => {
   });
 
   if (inputs.length < 2)
-    return makeResult('inputConsistency', 'Input Consistency', 'consistency', 100, []);
+    return makeResult('inputConsistency', 'Input Consistency', 'consistency', null, [], {
+      unmeasured: 'fewer than 2 inputs',
+    });
 
-  const { score, cv } = computeConsistencyScore(inputs, (el) => [
+  const measured = computeConsistencyScore(inputs, (el) => [
     parsePx(el.styles.height),
     parsePx(el.styles.paddingTop) + parsePx(el.styles.paddingBottom),
     parsePx(el.styles.paddingLeft) + parsePx(el.styles.paddingRight),
     parsePx(el.styles.borderRadius),
     parsePx(el.styles.fontSize),
   ]);
+  if (!measured)
+    return makeResult('inputConsistency', 'Input Consistency', 'consistency', null, [], {
+      unmeasured: 'no property measured on 2+ elements',
+      inputCount: inputs.length,
+    });
+  const { score, cv } = measured;
 
   const findings: MetricFinding[] = [];
   if (score < 70) {
@@ -1325,7 +1410,9 @@ export const touchTargetCompliance: MetricFunction = (elements) => {
   const interactive = elements.filter(isInteractive);
 
   if (interactive.length === 0)
-    return makeResult('touchTargetCompliance', 'Touch Target Compliance', 'consistency', 100, []);
+    return makeResult('touchTargetCompliance', 'Touch Target Compliance', 'consistency', null, [], {
+      unmeasured: 'no interactive element',
+    });
 
   const minSize = 44; // WCAG 2.5.8 minimum
   let compliant = 0;
