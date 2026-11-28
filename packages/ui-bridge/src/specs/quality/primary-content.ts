@@ -1,0 +1,204 @@
+/**
+ * The page's primary content — the largest `table` functional group — and
+ * whether it reaches the first screen, with what stands above it.
+ *
+ * Reach: the table "reaches" the first screen when at least
+ * `min(PRIMARY_REACH_MIN_PX, its height)` of it lies inside the first screen
+ * (document coordinates), so a 4 px sliver of a header is not the answer on
+ * the first screen while a whole 32 px empty-state table is.
+ *
+ * What stands above: the interval `[0, top)` above the table's document top is
+ * partitioned role-free. The rendered LEAVES (never the containers: a page
+ * root or region wrapper starting at 0 would swallow the interval) outside the
+ * primary group, and the page's unregistered text blocks, whose document rect
+ * starts inside the interval, are each put in exactly one class, checked in
+ * the order controls > prose > chrome > other:
+ *
+ *  - controls — in a `search`, `form` or `toolbar` group;
+ *  - prose — text-bearing (`structure.text`, or tag `p`/`h1`-`h6`/`label`/
+ *    `figcaption`) and not itself a control or a link, outside navigation; or
+ *    an unregistered text block;
+ *  - chrome — in a `nav` group, tag `header`/`nav`, or role
+ *    `banner`/`navigation`;
+ *  - other — everything else.
+ *
+ * Each class reports the length of the union of its members' vertical
+ * intervals clipped to `[0, top)`, minus the union of the higher-priority
+ * classes, so overlapping boxes count once and
+ * `chromePx + controlsPx + prosePx + otherPx + blankPx === topPx`.
+ *
+ * Page text blocks are collected only within the first two screens, so for a
+ * table starting below that some unregistered prose is counted as blank.
+ *
+ * Lists are not primary content: there is no `list` group kind at collection.
+ */
+
+import type { ElementDesignData } from '../../core/types';
+import type { QualityTextBlock, ViewportDimensions } from '../quality-types';
+import { documentTop, firstScreenHeight, renderedLeaves } from './geometry';
+import type { Rect } from './geometry';
+import type { FunctionalGroup } from './functional-groups';
+import { isButton, isField, isInteractive } from './functional-groups';
+
+/** Tunable: px of the primary content that must be on the first screen (about one table row). */
+export const PRIMARY_REACH_MIN_PX = 40;
+/** Tunable: points a primary content that misses the first screen costs at least. */
+export const PRIMARY_BELOW_FOLD_BASE = 35;
+/** Tunable: further points per screen the primary content starts below the fold. */
+export const PRIMARY_BELOW_FOLD_PER_SCREEN = 30;
+
+const ID_CAP = 30;
+const PROSE_TAGS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'label', 'figcaption']);
+const CONTROL_GROUPS = new Set(['search', 'form', 'toolbar']);
+
+export interface AboveThePrimaryContent {
+  chromePx: number;
+  controlsPx: number;
+  prosePx: number;
+  otherPx: number;
+  blankPx: number;
+  /** Registered element ids of what stands above, top to bottom (capped at 30). */
+  elementIds: string[];
+  /** Group keys and text-block ids of what stands above (capped at 30). */
+  regionIds: string[];
+}
+
+export interface PrimaryContentReach {
+  primary: FunctionalGroup;
+  /** The primary content's document top, rounded. */
+  topPx: number;
+  /** Px of the primary content inside the first screen, rounded. */
+  firstScreenPx: number;
+  reaches: boolean;
+  /** `max(0, (top - H) / H)`, two decimals. */
+  screensBelow: number;
+  above: AboveThePrimaryContent;
+}
+
+/** The primary content: the table group with the most members (the first on a tie). */
+export function selectPrimaryContent(groups: Map<string, FunctionalGroup>): FunctionalGroup | undefined {
+  const tables = Array.from(groups.values()).filter((g) => g.kind === 'table');
+  return tables.sort((a, b) => b.members.length - a.members.length)[0];
+}
+
+/** The points a primary content that does not reach the first screen costs (an integer). */
+export function primaryBelowFoldPenalty(screensBelow: number): number {
+  return PRIMARY_BELOW_FOLD_BASE + Math.round(PRIMARY_BELOW_FOLD_PER_SCREEN * Math.max(0, screensBelow));
+}
+
+type Interval = [number, number];
+type Klass = 'controls' | 'prose' | 'chrome' | 'other';
+const ORDER: Klass[] = ['controls', 'prose', 'chrome', 'other'];
+
+/** Merge intervals into a sorted, disjoint union. */
+function union(intervals: readonly Interval[]): Interval[] {
+  const sorted = intervals.filter(([s, e]) => e > s).sort((a, b) => a[0] - b[0]);
+  const out: Interval[] = [];
+  for (const [s, e] of sorted) {
+    const last = out[out.length - 1];
+    if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+    else out.push([s, e]);
+  }
+  return out;
+}
+
+const length = (intervals: readonly Interval[]) => intervals.reduce((sum, [s, e]) => sum + (e - s), 0);
+
+function classifyLeaf(el: ElementDesignData): Klass {
+  const s = el.structure;
+  const groupKind = s?.group?.kind;
+  if (groupKind && CONTROL_GROUPS.has(groupKind)) return 'controls';
+  const tag = s?.tagName ?? '';
+  const role = s?.role ?? '';
+  const chrome = groupKind === 'nav' || tag === 'header' || tag === 'nav' || role === 'banner' || role === 'navigation';
+  const control = isInteractive(el) || isField(el) || isButton(el) || tag === 'a';
+  if (!chrome && !control && (s?.text !== undefined || PROSE_TAGS.has(tag))) return 'prose';
+  if (chrome) return 'chrome';
+  return 'other';
+}
+
+function classifyBlock(block: QualityTextBlock): Klass {
+  const groupKind = block.group?.kind;
+  if (groupKind && CONTROL_GROUPS.has(groupKind)) return 'controls';
+  if (groupKind === 'nav') return 'chrome';
+  return 'prose';
+}
+
+/**
+ * The primary content's reach and what stands above it, or null when the page
+ * has no table. `elements` may include unrendered ones: the leaves are read
+ * from the rendered elements, through the full parent chain.
+ */
+export function primaryContentReach(
+  elements: readonly ElementDesignData[],
+  groups: Map<string, FunctionalGroup>,
+  viewport: ViewportDimensions,
+  textBlocks?: readonly QualityTextBlock[]
+): PrimaryContentReach | null {
+  const primary = selectPrimaryContent(groups);
+  if (!primary) return null;
+  const H = viewport.height;
+  const top = documentTop(primary.rect, viewport);
+  const onScreen = firstScreenHeight(primary.rect, viewport);
+  const reaches = onScreen > 0 && onScreen >= Math.min(PRIMARY_REACH_MIN_PX, primary.rect.height);
+  const screensBelow = H > 0 ? Number(Math.max(0, (top - H) / H).toFixed(2)) : 0;
+
+  const end = Math.max(0, top);
+  const members = new Set(primary.members.map((m) => m.elementId));
+  const items: Array<{ klass: Klass; interval: Interval; elementId?: string; regionId?: string }> = [];
+  const inside = (rect: Rect): Interval | null => {
+    const t = documentTop(rect, viewport);
+    if (t >= end || t + rect.height <= 0) return null;
+    return [Math.max(0, t), Math.min(end, t + rect.height)];
+  };
+  for (const leaf of renderedLeaves(elements)) {
+    if (members.has(leaf.elementId) || leaf.structure?.group?.key === primary.key) continue;
+    const interval = inside(leaf.rect);
+    if (!interval) continue;
+    items.push({ klass: classifyLeaf(leaf), interval, elementId: leaf.elementId, regionId: leaf.structure?.group?.key });
+  }
+  for (const block of textBlocks ?? []) {
+    if (block.group?.key === primary.key) continue;
+    const interval = inside(block.rect);
+    if (!interval) continue;
+    items.push({ klass: classifyBlock(block), interval, regionId: block.id });
+  }
+  items.sort((a, b) => a.interval[0] - b.interval[0]);
+
+  // Cumulative coverage in priority order, rounded once per step so the
+  // parts telescope exactly to the rounded top.
+  const px: Record<Klass, number> = { controls: 0, prose: 0, chrome: 0, other: 0 };
+  let covered: Interval[] = [];
+  let coveredPx = 0;
+  for (const klass of ORDER) {
+    covered = union([...covered, ...items.filter((i) => i.klass === klass).map((i) => i.interval)]);
+    const next = Math.round(length(covered));
+    px[klass] = next - coveredPx;
+    coveredPx = next;
+  }
+  const topPx = Math.round(end);
+
+  const elementIds: string[] = [];
+  const regionIds: string[] = [];
+  for (const item of items) {
+    if (item.elementId && !elementIds.includes(item.elementId)) elementIds.push(item.elementId);
+    if (item.regionId && !regionIds.includes(item.regionId)) regionIds.push(item.regionId);
+  }
+
+  return {
+    primary,
+    topPx,
+    firstScreenPx: Math.round(onScreen),
+    reaches,
+    screensBelow,
+    above: {
+      chromePx: px.chrome,
+      controlsPx: px.controls,
+      prosePx: px.prose,
+      otherPx: px.other,
+      blankPx: topPx - coveredPx,
+      elementIds: elementIds.slice(0, ID_CAP),
+      regionIds: regionIds.slice(0, ID_CAP),
+    },
+  };
+}

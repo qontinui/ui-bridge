@@ -23,6 +23,7 @@ import { clip, documentTop, viewportRect } from './geometry';
 import type { Rect } from './geometry';
 import type { FunctionalGroup } from './functional-groups';
 import { bandRows, describeGroup, unionRect } from './functional-groups';
+import { selectPrimaryContent } from './primary-content';
 
 /** Tunable: control groups closer than this (px, vertically) are one cluster. */
 export const CLUSTER_GAP_PX = 32;
@@ -96,8 +97,7 @@ export function disproportionateSpace(
     .sort((a, b) => b.firstScreenShare - a.firstScreenShare)
     .slice(0, 12);
 
-  const tables = all.filter((g) => g.kind === 'table');
-  const primary = tables.sort((a, b) => b.members.length - a.members.length)[0];
+  const primary = selectPrimaryContent(groups);
   const primaryShare = primary ? firstScreenShare(primary.rect, viewport) : 0;
 
   const controlGroups = all
