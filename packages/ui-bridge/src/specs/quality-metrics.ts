@@ -936,29 +936,74 @@ function scoreRows(measuredRows: readonly SiblingRow[]): {
 
 const ALIGN_TOLERANCE = 2;
 
-/** Column alignment of each grid: a column whose left edges spread more than 2 px is misaligned. */
+/** A column's left edges spread more than the alignment tolerance across rows. */
+function columnSpread(rows: readonly SiblingRow[], c: number): number {
+  const lefts = rows.map((r) => r.items[c].rect.x);
+  return Math.max(...lefts) - Math.min(...lefts);
+}
+
+/**
+ * A flow column: not aligned, but each row's item starts a constant gap after
+ * the previous item's right edge (spread of left − previous right ≤ 2 px), as
+ * an inline badge after a name of varying width does. It follows its
+ * neighbour, not a column line, so it is not judged for alignment. Column 0
+ * has no previous item and is never flow.
+ */
+function isFlowColumn(rows: readonly SiblingRow[], c: number): boolean {
+  if (c === 0 || columnSpread(rows, c) <= ALIGN_TOLERANCE) return false;
+  const offsets = rows.map(
+    (r) => r.items[c].rect.x - (r.items[c - 1].rect.x + r.items[c - 1].rect.width)
+  );
+  return Math.max(...offsets) - Math.min(...offsets) <= ALIGN_TOLERANCE;
+}
+
+/**
+ * Whether a stack of rows is a grid worth judging: at least one column after
+ * the first that is not a flow column. Rows whose only later columns flow
+ * from their neighbours (a list of name + badge) are a list, not a grid.
+ */
+function hasJudgedColumn(g: { rows: SiblingRow[] }): boolean {
+  const n = g.rows[0].items.length;
+  for (let c = 1; c < n; c++) if (!isFlowColumn(g.rows, c)) return true;
+  return false;
+}
+
+/**
+ * Column alignment of each grid: a column whose left edges spread more than
+ * 2 px is misaligned. Flow columns are skipped and counted (`flowColumns`),
+ * and leave the denominator.
+ */
 function judgeGrids(grids: ReadonlyArray<{ parentId: string; rows: SiblingRow[] }>): {
-  report: Array<{ parentId: string; columns: number; misaligned: number }>;
+  report: Array<{ parentId: string; columns: number; misaligned: number; flowColumns: number }>;
   columns: number;
   misaligned: number;
   misalignedIds: string[];
 } {
-  const report: Array<{ parentId: string; columns: number; misaligned: number }> = [];
+  const report: Array<{
+    parentId: string;
+    columns: number;
+    misaligned: number;
+    flowColumns: number;
+  }> = [];
   let columns = 0;
   let misaligned = 0;
   const misalignedIds: string[] = [];
   for (const g of grids) {
     const n = g.rows[0].items.length;
     let gridMisaligned = 0;
+    let flowColumns = 0;
     for (let c = 0; c < n; c++) {
-      const lefts = g.rows.map((r) => r.items[c].rect.x);
-      if (Math.max(...lefts) - Math.min(...lefts) > ALIGN_TOLERANCE) {
+      if (isFlowColumn(g.rows, c)) {
+        flowColumns++;
+        continue;
+      }
+      if (columnSpread(g.rows, c) > ALIGN_TOLERANCE) {
         gridMisaligned++;
         misalignedIds.push(...g.rows.map((r) => r.items[c].elementId));
       }
     }
-    report.push({ parentId: g.parentId, columns: n, misaligned: gridMisaligned });
-    columns += n;
+    report.push({ parentId: g.parentId, columns: n, misaligned: gridMisaligned, flowColumns });
+    columns += n - flowColumns;
     misaligned += gridMisaligned;
   }
   return { report, columns, misaligned, misalignedIds };
@@ -986,7 +1031,7 @@ export const spacingConsistency: MetricFunction = (elements) => {
   const rendered = elements.filter(isRendered);
   const haveStructure = rendered.length > 0 && rendered.every((el) => el.structure !== undefined);
   const rows = siblingRows(rendered, haveStructure);
-  const grids = buildGrids(rows, rendered, haveStructure);
+  const grids = buildGrids(rows, rendered, haveStructure).filter(hasJudgedColumn);
   // A row placed in a grid is judged by column alignment alone: its gaps vary
   // by design (a label, an input and a button), so its CV says nothing.
   const inGrid = new Set(grids.flatMap((g) => g.rows));
