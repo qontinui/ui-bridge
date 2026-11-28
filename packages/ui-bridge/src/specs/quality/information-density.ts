@@ -7,8 +7,11 @@
  *
  *  1. `redundantText` — the same terms stated again by headings, intro copy and
  *     structural labels (`redundant-text.ts`);
- *  2. `disproportionateSpace` — a control group whose share of the first
- *     screen is out of proportion to its fields (`disproportionate-space.ts`);
+ *  2. `disproportionateSpace` — first-screen space spent out of proportion:
+ *     a control group too large for its fields, or the primary content (the
+ *     largest table) pushed off the first screen by what stands above it,
+ *     with a penalty that grows with distance so pushing content further down
+ *     never pays (`disproportionate-space.ts`, `primary-content.ts`);
  *  3. `primaryActionBelowFold` — a primary function entirely below the first
  *     screen while other groups sit on it (`primary-action.ts`).
  *
@@ -71,7 +74,7 @@ export const informationDensity: MetricFunction = (elements, viewport, page) => 
   });
   const groups = collectGroups(rendered);
   const redundantRaw = redundantText(elements, viewport, page?.textBlocks);
-  const spaceRaw = disproportionateSpace(groups, viewport, haveStructure);
+  const spaceRaw = disproportionateSpace(groups, viewport, haveStructure, elements, page?.textBlocks);
   const foldRaw = primaryActionBelowFold(rendered, groups, viewport, haveStructure);
   const redundant = { ...redundantRaw, hits: redundantRaw.hits.map(split) };
   const space = { ...spaceRaw, hits: spaceRaw.hits.map(split) };
@@ -108,9 +111,11 @@ export const informationDensity: MetricFunction = (elements, viewport, page) => 
       severity: 'warning',
       message: `Disproportionate space: ${h.reason}`,
       recommendation:
-        h.kind === 'out-of-proportion'
-          ? 'Compact the controls (one row, a toolbar, a disclosure) so the primary content reaches the first screen.'
-          : 'Put the controls side by side, or move a sort into the table headers.',
+        h.kind === 'primary-below-fold'
+          ? 'Bring the primary content onto the first screen: shorten or collapse what stands above it (intro copy, stacked controls, chrome).'
+          : h.kind === 'out-of-proportion'
+            ? 'Compact the controls (one row, a toolbar, a disclosure) so the primary content reaches the first screen.'
+            : 'Put the controls side by side, or move a sort into the table headers.',
       elementIds: h.elementIds,
       regionIds: h.regionIds,
     });

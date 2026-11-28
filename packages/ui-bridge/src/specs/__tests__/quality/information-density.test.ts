@@ -40,6 +40,35 @@ describe('informationDensity: the combined score', () => {
     expect(result.score).toBe(35);
   });
 
+  it('reports primary content below the fold as a finding with the same ids as its rawData hit', () => {
+    // The order list with its table moved to 980 on the 800 px first screen.
+    const page = orderListPage().map((e) => {
+      const g = e.structure?.group;
+      if (!e.structure || g?.key !== 'list.table') return e;
+      return {
+        ...e,
+        rect: { ...e.rect, y: e.rect.y + 400 },
+        structure: { ...e.structure, group: { ...g, rect: { ...g.rect, y: 980 } } },
+      };
+    });
+    const result = informationDensity(page, DESKTOP);
+    const hits = category(result.rawData, 'disproportionateSpace').hits as Array<
+      ReturnType<typeof category>['hits'][number] & { topPx?: number; above?: { blankPx: number } }
+    >;
+    const hit = hits.find((h) => h.kind === 'primary-below-fold');
+    expect(hit).toBeDefined();
+    expect(hit!.topPx).toBe(980);
+    expect(hit!.above).toBeDefined();
+    const finding = result.findings.find((f) => f.message === `Disproportionate space: ${hit!.reason}`);
+    expect(finding).toBeDefined();
+    expect(finding!.elementIds).toEqual(hit!.elementIds);
+    expect(finding!.regionIds).toEqual(hit!.regionIds);
+    expect(finding!.elementIds).toContain('list.table');
+    expect(finding!.recommendation).toBe(
+      'Bring the primary content onto the first screen: shorten or collapse what stands above it (intro copy, stacked controls, chrome).'
+    );
+  });
+
   it('reports not measured (null), never 100, for design data without structure', () => {
     const result = informationDensity([el('a', 'heading', { x: 0, y: 0, width: 400, height: 50 })], DESKTOP);
     expect(result.score).toBeNull();

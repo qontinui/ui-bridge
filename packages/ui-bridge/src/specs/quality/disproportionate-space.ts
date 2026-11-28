@@ -1,29 +1,50 @@
 /**
- * `informationDensity` category 2 — disproportionate space for one function:
- * a group of controls (a search, a filter form, a toolbar) that takes more of
- * the first screen than the fields it holds can justify.
+ * `informationDensity` category 2 — disproportionate space on the first
+ * screen: a group of controls (a search, a filter form, a toolbar) that takes
+ * more of it than the fields it holds can justify, and primary content (the
+ * largest table, `primary-content.ts`) pushed off it by what stands above.
  *
  * Adjacent control groups (a search above a filter form) are judged as one
- * CLUSTER, and only a cluster with at least one control on the first screen is
- * judged at all. Three hit kinds, each naming the groups and their controls:
+ * CLUSTER. A cluster is judged when at least one of its controls is on the
+ * first screen, or when the primary content does not reach the first screen
+ * and the cluster starts above it: such a cluster is part of what keeps the
+ * answer off the first screen, wherever it sits. Four hit kinds, each naming
+ * the groups and elements involved and carrying its own `penalty`:
  *
  *  - `stacked-singletons` — at least `STACK_MIN_CONTROLS` fields, each alone
  *    in its row and each at least `FULL_WIDTH_SHARE` of the cluster's width;
  *  - `mergeable-rows` — two consecutive control rows whose controls would fit
  *    side by side in one row of the cluster's width (the general form of "the
  *    search and the status filter could share a row");
- *  - `out-of-proportion` — the cluster covers at least `CONTROL_SHARE_MAX` of
- *    the first screen and either `CONTROL_TO_PRIMARY_RATIO` times the primary
- *    content's (the largest table) share, or the primary content does not
- *    reach the first screen at all.
+ *  - `out-of-proportion` — the primary content reaches the first screen (or
+ *    there is none), and the cluster covers at least `CONTROL_SHARE_MAX` of
+ *    the first screen and `CONTROL_TO_PRIMARY_RATIO` times the primary
+ *    content's share (any share, when there is no table);
+ *  - `primary-below-fold` — the primary content does not reach the first
+ *    screen. One hit per page, with what stands above it by class (chrome,
+ *    controls, prose, other, blank). It replaces `out-of-proportion` there,
+ *    so one fact is charged once. Its penalty is `PRIMARY_BELOW_FOLD_BASE`
+ *    plus `PRIMARY_BELOW_FOLD_PER_SCREEN` per screen the table starts below
+ *    the fold.
+ *
+ * Why the last two rules: a share clipped to the first screen falls as a
+ * cluster moves below the fold, and a cluster entirely below it was skipped,
+ * so pushing content down used to raise the score. With them, moving the
+ * primary content and the clusters above it further down can only add or grow
+ * penalties. A data-entry form below the table is a separate subject
+ * (`primaryActionBelowFold`), so both may fire.
+ *
+ * The score is `max(0, 100 - Σ hit.penalty)`.
  */
 
-import type { ViewportDimensions } from '../quality-types';
+import type { ElementDesignData } from '../../core/types';
+import type { QualityTextBlock, ViewportDimensions } from '../quality-types';
 import { clip, documentTop, viewportRect } from './geometry';
 import type { Rect } from './geometry';
 import type { FunctionalGroup } from './functional-groups';
 import { bandRows, describeGroup, unionRect } from './functional-groups';
-import { selectPrimaryContent } from './primary-content';
+import type { AboveThePrimaryContent } from './primary-content';
+import { primaryBelowFoldPenalty, primaryContentReach, selectPrimaryContent } from './primary-content';
 
 /** Tunable: control groups closer than this (px, vertically) are one cluster. */
 export const CLUSTER_GAP_PX = 32;
@@ -37,14 +58,17 @@ export const CONTROL_SHARE_MAX = 0.35;
 export const CONTROL_TO_PRIMARY_RATIO = 1.5;
 /** Tunable: the gap assumed between controls placed side by side. */
 export const MERGE_GAP_PX = 12;
-/** Tunable: points each hit kind costs. */
+/**
+ * Tunable: points each fixed hit kind costs. `primary-below-fold` grows with
+ * distance (`primaryBelowFoldPenalty`, `primary-content.ts`).
+ */
 export const DISPROPORTION_PENALTIES = {
   'stacked-singletons': 25,
   'mergeable-rows': 20,
   'out-of-proportion': 35,
 } as const;
 
-export type DisproportionKind = keyof typeof DISPROPORTION_PENALTIES;
+export type DisproportionKind = keyof typeof DISPROPORTION_PENALTIES | 'primary-below-fold';
 
 export interface DisproportionHit {
   kind: DisproportionKind;
@@ -52,7 +76,15 @@ export interface DisproportionHit {
   elementIds: string[];
   firstScreenShare: number;
   rect: Rect;
+  /** The points this hit costs. */
+  penalty: number;
   reason: string;
+  /** `primary-below-fold` only: the primary content's document top, rounded. */
+  topPx?: number;
+  /** `primary-below-fold` only: screens the primary content starts below the fold. */
+  screensBelow?: number;
+  /** `primary-below-fold` only: what stands above the primary content, by class. */
+  above?: AboveThePrimaryContent;
 }
 
 export interface DisproportionResult {
@@ -78,12 +110,36 @@ function horizontalOverlap(a: Rect, b: Rect): number {
 
 const round3 = (n: number) => Number(n.toFixed(3));
 
+/** "96px chrome, 140px prose, 346px controls, 120px blank" (non-zero classes only). */
+function describeAbove(above: AboveThePrimaryContent): string {
+  const parts = (
+    [
+      ['chrome', above.chromePx],
+      ['prose', above.prosePx],
+      ['controls', above.controlsPx],
+      ['other', above.otherPx],
+      ['blank', above.blankPx],
+    ] as const
+  )
+    .filter(([, px]) => px > 0)
+    .map(([name, px]) => `${px}px ${name}`);
+  return parts.length > 0 ? parts.join(', ') : 'nothing';
+}
+
+/**
+ * `elements` are the evaluated elements (unrendered ones included: the
+ * primary-content partition reads rendered leaves through the full parent
+ * chain); `textBlocks` the page's unregistered text blocks, when collected.
+ */
 export function disproportionateSpace(
   groups: Map<string, FunctionalGroup>,
   viewport: ViewportDimensions,
-  haveStructure: boolean
+  haveStructure: boolean,
+  elements: readonly ElementDesignData[],
+  textBlocks?: readonly QualityTextBlock[]
 ): DisproportionResult {
   if (!haveStructure) return { score: null, hits: [], groups: [], primaryContent: null };
+  const H = viewport.height;
   const all = Array.from(groups.values());
   const summary = all
     .map((g) => ({
@@ -99,6 +155,9 @@ export function disproportionateSpace(
 
   const primary = selectPrimaryContent(groups);
   const primaryShare = primary ? firstScreenShare(primary.rect, viewport) : 0;
+  const reach = primary ? primaryContentReach(elements, groups, viewport, textBlocks) : null;
+  const unreached = reach !== null && !reach.reaches;
+  const primaryTop = primary ? documentTop(primary.rect, viewport) : 0;
 
   const controlGroups = all
     .filter(
@@ -128,9 +187,13 @@ export function disproportionateSpace(
     const share = firstScreenShare(rect, viewport);
     const fields = cluster.flatMap((g) => g.fields);
     const buttons = cluster.flatMap((g) => g.buttons);
-    // Only a cluster with a control ON the first screen spends first-screen space.
-    if (share <= 0 || [...fields, ...buttons].every((c) => documentTop(c.rect, viewport) >= viewport.height))
-      continue;
+    // A cluster with a control ON the first screen spends first-screen space;
+    // one that starts above unreached primary content keeps it off the first
+    // screen, wherever the cluster sits (document coordinates, never clipped).
+    const onFirstScreen =
+      share > 0 && [...fields, ...buttons].some((c) => documentTop(c.rect, viewport) < H);
+    const aboveUnreached = unreached && documentTop(rect, viewport) < primaryTop;
+    if (!onFirstScreen && !aboveUnreached) continue;
     const groupKeys = cluster.map((g) => g.key);
     const elementIds = [...groupKeys, ...fields.map((f) => f.elementId), ...buttons.map((b) => b.elementId)];
     const names = cluster.map(describeGroup).join(' + ');
@@ -146,6 +209,7 @@ export function disproportionateSpace(
         ...base,
         kind: 'stacked-singletons',
         elementIds,
+        penalty: DISPROPORTION_PENALTIES['stacked-singletons'],
         reason: `${fields.length} fields in ${names} each take a full-width row of their own.`,
       });
     }
@@ -166,29 +230,50 @@ export function disproportionateSpace(
         ...base,
         kind: 'mergeable-rows',
         elementIds: [...groupKeys, ...mergeable],
+        penalty: DISPROPORTION_PENALTIES['mergeable-rows'],
         reason: `${names} spends ${rows.length} rows on ${fields.length} field(s) and ${buttons.length} button(s); ${pairs} pair(s) of adjacent rows would fit side by side in its ${Math.round(rect.width)}px width.`,
       });
     }
 
+    // Unreached primary content is reported once, by `primary-below-fold`.
     if (
+      !unreached &&
       share >= CONTROL_SHARE_MAX &&
-      (primaryShare === 0 || share >= CONTROL_TO_PRIMARY_RATIO * primaryShare)
+      (!primary || share >= CONTROL_TO_PRIMARY_RATIO * primaryShare)
     ) {
       const versus = primary
-        ? primaryShare === 0
-          ? `the ${describeGroup(primary)} does not reach the first screen`
-          : `the ${describeGroup(primary)} gets ${(primaryShare * 100).toFixed(0)}%`
+        ? `the ${describeGroup(primary)} gets ${(primaryShare * 100).toFixed(0)}%`
         : 'there is no table';
       hits.push({
         ...base,
         kind: 'out-of-proportion',
         elementIds,
+        penalty: DISPROPORTION_PENALTIES['out-of-proportion'],
         reason: `${names} covers ${(share * 100).toFixed(0)}% of the first screen for ${fields.length} field(s), while ${versus}.`,
       });
     }
   }
 
-  const penalty = hits.reduce((s, h) => s + DISPROPORTION_PENALTIES[h.kind], 0);
+  if (reach && !reach.reaches) {
+    const where =
+      reach.topPx >= H
+        ? `${reach.screensBelow} screens below the ${H}px first screen`
+        : `with only ${reach.firstScreenPx}px of it on the ${H}px first screen`;
+    hits.push({
+      kind: 'primary-below-fold',
+      groupKeys: [reach.primary.key],
+      elementIds: [reach.primary.key, ...reach.above.regionIds, ...reach.above.elementIds],
+      firstScreenShare: round3(primaryShare),
+      rect: reach.primary.rect,
+      penalty: primaryBelowFoldPenalty(reach.screensBelow),
+      topPx: reach.topPx,
+      screensBelow: reach.screensBelow,
+      above: reach.above,
+      reason: `The ${describeGroup(reach.primary)} starts at ${reach.topPx}px, ${where}; above it: ${describeAbove(reach.above)}.`,
+    });
+  }
+
+  const penalty = hits.reduce((s, h) => s + h.penalty, 0);
   return {
     score: Math.max(0, 100 - penalty),
     hits,
