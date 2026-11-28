@@ -750,7 +750,21 @@ function verticalStacks(rows: readonly SiblingRow[]): SiblingRow[][] {
 }
 
 /**
- * Grids: vertically stacked rows of an equal item count (2+). By structure,
+ * Whether a vertical stack of equal-count rows is evidence enough of a grid:
+ * three or more rows, or two rows whose every item sits in one functional
+ * group (`structure.group.key`, e.g. one form). Two arbitrary rows (a header
+ * over a hero) are too weak a sample to judge column alignment on.
+ */
+function isGridEvidence(stack: readonly SiblingRow[]): boolean {
+  if (stack.length >= 3) return true;
+  if (stack.length !== 2) return false;
+  const keys = stack.flatMap((r) => r.items.map((el) => el.structure?.group?.key));
+  return keys[0] !== undefined && keys.every((k) => k === keys[0]);
+}
+
+/**
+ * Grids: vertically stacked rows of an equal item count (2+), with enough
+ * evidence (`isGridEvidence`). By structure,
  * rows of one parent first, then rows whose parents share a parent; by
  * geometry, consecutive rows.
  */
@@ -762,7 +776,7 @@ function buildGrids(
   const grids: Array<{ parentId: string; rows: SiblingRow[] }> = [];
   const addStacks = (parentId: string, group: SiblingRow[], loose?: SiblingRow[]): void => {
     for (const stack of verticalStacks(group)) {
-      if (stack.length >= 2) grids.push({ parentId, rows: stack });
+      if (isGridEvidence(stack)) grids.push({ parentId, rows: stack });
       else loose?.push(...stack);
     }
   };
@@ -809,9 +823,11 @@ function scoreRows(measuredRows: readonly SiblingRow[]): {
   score: number;
   gapCount: number;
   overlaps: number;
+  gappedRows: number;
   unevenRowCount: number;
   unevenIds: string[];
 } {
+  let gappedRows = 0;
   let weighted = 0;
   let gapCount = 0;
   let overlaps = 0;
@@ -821,6 +837,7 @@ function scoreRows(measuredRows: readonly SiblingRow[]): {
     const g = rowGaps(r.items);
     overlaps += g.overlaps;
     if (g.gaps.length === 0) continue;
+    gappedRows++;
     const rowScore = Math.max(0, 100 - coefficientOfVariation(g.gaps) * 100);
     weighted += rowScore * g.gaps.length;
     gapCount += g.gaps.length;
@@ -830,6 +847,7 @@ function scoreRows(measuredRows: readonly SiblingRow[]): {
     }
   }
   return {
+    gappedRows,
     score: gapCount > 0 ? weighted / gapCount : 100,
     gapCount,
     overlaps,
@@ -899,6 +917,14 @@ export const spacingConsistency: MetricFunction = (elements) => {
     });
 
   const rowResult = scoreRows(measuredRows);
+  // Rows of 3+ whose siblings all overlap (an avatar stack) give no gap: never
+  // a 100 off zero gaps.
+  if (rowResult.gapCount === 0 && grids.length === 0)
+    return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', null, [], {
+      unmeasured: 'no gap between siblings measured',
+      groupBy: haveStructure ? 'parentId' : 'geometry',
+      overlaps: rowResult.overlaps,
+    });
   const gridResult = judgeGrids(grids);
   const { columns, misaligned } = gridResult;
   const score = rowResult.score * (columns > 0 ? 1 - misaligned / columns : 1);
@@ -907,7 +933,7 @@ export const spacingConsistency: MetricFunction = (elements) => {
   if (rowResult.unevenRowCount > 0) {
     findings.push({
       severity: 'warning',
-      message: `Uneven horizontal spacing between siblings in ${rowResult.unevenRowCount} of ${measuredRows.length} row(s).`,
+      message: `Uneven horizontal spacing between siblings in ${rowResult.unevenRowCount} of ${rowResult.gappedRows} row(s).`,
       recommendation: 'Use uniform gap values between sibling elements of the same row.',
       elementIds: rowResult.unevenIds.slice(0, 10),
     });
