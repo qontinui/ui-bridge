@@ -1364,3 +1364,82 @@ describe('review round 3: a height at the min-height floor is not read as conten
     expect(result.rawData?.excluded).toEqual([{ elementId: 'icon-btn', reason: 'composite' }]);
   });
 });
+
+describe('review round 3: spacingConsistency evidence', () => {
+  it('A4: a row whose siblings all overlap (an avatar stack) is unmeasured, not 100', () => {
+    const result = spacingConsistency(row('avatars', [16, 46, 76, 106]), DESKTOP);
+    expect(result.score).toBeNull();
+    expect(result.rawData?.unmeasured).toBe('no gap between siblings measured');
+    expect(result.rawData?.overlaps).toBe(3);
+  });
+
+  it('A9: the uneven-row finding counts only rows that contributed a gap', () => {
+    const page = [...row('avatars', [16, 46, 76]), ...row('toolbar', [16, 84, 168, 268], 100)];
+    const result = spacingConsistency(page, DESKTOP);
+    expect(result.findings[0].message).toContain('in 1 of 1 row(s)');
+  });
+
+  it('A5: a header over a hero (two equal-count rows) is not a grid', () => {
+    // Without structure: logo x16 + login x1180 over hero title x16 + CTA x1100.
+    const page = [
+      el('logo', 'generic', { x: 16, y: 20, width: 120, height: 40 }),
+      el('login', 'button', { x: 1180, y: 20, width: 80, height: 40 }),
+      el('hero-title', 'heading', { x: 16, y: 200, width: 600, height: 60 }),
+      el('cta', 'button', { x: 1100, y: 200, width: 160, height: 60 }),
+    ];
+    const result = spacingConsistency(page, DESKTOP);
+    expect(result.rawData?.grids ?? []).toEqual([]);
+    expect(result.score).toBeNull();
+  });
+
+  it('A5: two stacked rows of one form group are a grid', () => {
+    const FORM = {
+      key: 'form#1',
+      kind: 'form' as const,
+      rect: { x: 0, y: 0, width: 800, height: 200 },
+    };
+    const page = [
+      el(
+        'form',
+        'generic',
+        { x: 0, y: 0, width: 800, height: 200 },
+        { tagName: 'form', group: FORM }
+      ),
+      ...[0, 1].flatMap((r) => [
+        el(
+          `row${r}`,
+          'generic',
+          { x: 0, y: r * 60, width: 800, height: 50 },
+          {
+            tagName: 'div',
+            parentId: 'form',
+            group: FORM,
+          }
+        ),
+        el(
+          `lbl${r}`,
+          'label',
+          { x: 16, y: r * 60 + 10, width: 80 + r * 40, height: 20 },
+          {
+            tagName: 'label',
+            parentId: `row${r}`,
+            group: FORM,
+          }
+        ),
+        el(
+          `in${r}`,
+          'input',
+          { x: 200 + r * 12, y: r * 60 + 5, width: 300, height: 40 },
+          {
+            tagName: 'input',
+            parentId: `row${r}`,
+            group: FORM,
+          }
+        ),
+      ]),
+    ];
+    const result = spacingConsistency(page, DESKTOP);
+    expect(result.rawData?.grids).toEqual([{ parentId: 'form', columns: 2, misaligned: 1 }]);
+    expect(result.score).toBe(50);
+  });
+});
