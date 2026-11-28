@@ -1533,7 +1533,7 @@ const WHITE: RGBA = { r: 255, g: 255, b: 255, a: 1 };
  * `text` (`color`) and `fill` (`backgroundColor`), over rendered elements
  * only. A translucent colour is first composited over white (its alpha stays
  * in its dedup key). A background lighter than OKLab L 0.85 is a near-neutral
- * surface: excluded and counted in `excludedLightBackgrounds`. Neutrals —
+ * surface: excluded, and its distinct colours counted in `excludedLightBackgrounds`. Neutrals —
  * OKLCH chroma below `NEUTRAL_CHROMA` — are excluded. Each role with 2+
  * DISTINCT chromatic colours is scored 100 - 100 x CV of their relative
  * chroma (`relativeChroma`); the score is the mean of those, weighted by
@@ -1544,7 +1544,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
     text: new Map(),
     fill: new Map(),
   };
-  let excludedLightBackgrounds = 0;
+  const lightBackgrounds = new Set<string>();
 
   for (const el of elements.filter(isRendered)) {
     for (const prop of ['color', 'backgroundColor'] as const) {
@@ -1554,15 +1554,15 @@ export const saturationConsistency: MetricFunction = (elements) => {
       // backdrop wcagContrastCompliance assumes).
       const shown = parsed.a < 1 ? compositeOver(parsed, WHITE) : parsed;
       const lch = oklch(shown);
+      const rgb = `${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)}`;
+      const key =
+        parsed.a < 1 ? `rgba(${rgb}, ${Math.round(parsed.a * 100) / 100})` : `rgb(${rgb})`;
       if (prop === 'backgroundColor' && lch.l > LIGHT_BACKGROUND_L) {
-        excludedLightBackgrounds++;
+        lightBackgrounds.add(key);
         continue;
       }
       if (lch.c < NEUTRAL_CHROMA) continue;
       const role: ColourRole = prop === 'color' ? 'text' : 'fill';
-      const rgb = `${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)}`;
-      const key =
-        parsed.a < 1 ? `rgba(${rgb}, ${Math.round(parsed.a * 100) / 100})` : `rgb(${rgb})`;
       colours[role].set(key, relativeChroma(lch));
     }
   }
@@ -1591,7 +1591,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
     return makeResult('saturationConsistency', 'Saturation Consistency', 'color', null, [], {
       unmeasured: 'no colour role has 2+ distinct chromatic colours',
       roles,
-      excludedLightBackgrounds,
+      excludedLightBackgrounds: lightBackgrounds.size,
     });
 
   const score = weighted / weight;
@@ -1606,7 +1606,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
 
   return makeResult('saturationConsistency', 'Saturation Consistency', 'color', score, findings, {
     roles,
-    excludedLightBackgrounds,
+    excludedLightBackgrounds: lightBackgrounds.size,
   });
 };
 
