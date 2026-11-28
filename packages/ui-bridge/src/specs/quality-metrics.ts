@@ -8,6 +8,7 @@
 
 import type { ElementDesignData, TokenAttribution } from '../core/types';
 import { answersToNamedType } from '../core/element-kind';
+import { REDACTED_VALUE } from '../core/redaction';
 import type { MetricFinding, MetricFunction, QualityMetricId } from './quality-types';
 import { makeResult } from './quality/metric-result';
 import { contentOverflow } from './quality/overflow';
@@ -1916,12 +1917,20 @@ export const touchTargetCompliance: MetricFunction = (elements) => {
     return true;
   };
 
-  /** true: exempt; false: not exempt; null: the exception cannot be read. */
+  /**
+   * true: exempt; false: not exempt; null: the exception cannot be read. A
+   * redacted text (the sentinel `REDACTED_VALUE`) on the link or its parent
+   * is unreadable; a link with no text of its own (an icon link) is not
+   * inline text, whatever its parent says.
+   */
   const inlineExempt = (el: ElementDesignData): boolean | null => {
     const parentId = el.structure?.parentId;
     const parentText = parentId ? byId.get(parentId)?.structure?.text : undefined;
+    const ownText = (el.structure?.text ?? '').trim();
     if (parentText === undefined) return null;
-    return parentText.trim().length > (el.structure?.text ?? '').trim().length;
+    if (parentText.trim() === REDACTED_VALUE || ownText === REDACTED_VALUE) return null;
+    if (ownText === '') return false;
+    return parentText.trim().length > ownText.length;
   };
 
   let compliant = 0;
@@ -1988,18 +1997,9 @@ export const touchTargetCompliance: MetricFunction = (elements) => {
       elementIds: failing.slice(0, 10),
     });
   }
-  const aaaMisses = included.length - aaaCompliant;
-  if (aaaMisses > 0) {
-    findings.push({
-      severity: 'info',
-      message: `${aaaMisses} of ${included.length} target(s) are smaller than ${TARGET_AAA.minPx}x${TARGET_AAA.minPx}px, the ${TARGET_AAA.criterion} size.`,
-      recommendation: `For a touch-first surface, aim for ${TARGET_AAA.minPx}x${TARGET_AAA.minPx}px targets.`,
-      elementIds: included
-        .filter((el) => el.rect.width < TARGET_AAA.minPx || el.rect.height < TARGET_AAA.minPx)
-        .map((el) => el.elementId)
-        .slice(0, 10),
-    });
-  }
+  // The AAA reading stays in rawData.aaa, never a finding: the evaluator's
+  // threshold pass rewrites every finding's severity when the score is under
+  // a context's bar, which would present an AAA miss as an AA failure.
 
   return makeResult(
     'touchTargetCompliance',

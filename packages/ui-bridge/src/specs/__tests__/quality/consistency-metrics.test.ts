@@ -310,8 +310,9 @@ describe('touchTargetCompliance judges rendered targets at SC 2.5.8 (AA)', () =>
       compliant: 0,
       total: 1,
     });
-    expect(result.findings.map((f) => f.severity)).toEqual(['info']);
-    expect(result.findings[0].message).toContain('SC 2.5.5 (AAA)');
+    // The AAA reading is rawData only: a finding would be escalated by the
+    // evaluator's threshold pass as if AA had failed.
+    expect(result.findings).toEqual([]);
   });
 
   it('a 20x20 target with no neighbour within 24 px passes by spacing', () => {
@@ -1042,5 +1043,86 @@ describe('review round 2: spacingConsistency', () => {
     expect(result.score).toBe(100);
     expect(result.rawData?.gapCount).toBe(2);
     expect(result.rawData?.overlaps).toBe(1);
+  });
+});
+
+describe('review round 2: touchTargetCompliance inline exception', () => {
+  it('A4: links in a redacted paragraph are undetermined, not failing', () => {
+    const page = [
+      el(
+        'para',
+        'paragraph',
+        { x: 0, y: 0, width: 300, height: 40 },
+        { tagName: 'p', text: '[REDACTED]' }
+      ),
+      el(
+        'a1',
+        'link',
+        { x: 60, y: 2, width: 40, height: 16 },
+        { tagName: 'a', parentId: 'para', text: '[REDACTED]' }
+      ),
+      el(
+        'a2',
+        'link',
+        { x: 60, y: 20, width: 40, height: 16 },
+        { tagName: 'a', parentId: 'para', text: '[REDACTED]' }
+      ),
+      el('ok', 'button', { x: 600, y: 0, width: 48, height: 48 }, { tagName: 'button' }),
+    ];
+    const result = touchTargetCompliance(page, DESKTOP);
+    expect(result.rawData?.undetermined).toEqual(['a1', 'a2']);
+    expect(result.rawData?.failing).toEqual([]);
+  });
+
+  it('A4: an icon link with no text of its own is not exempted by its parent’s text', () => {
+    const page = [
+      el(
+        'para',
+        'paragraph',
+        { x: 0, y: 0, width: 300, height: 40 },
+        { tagName: 'p', text: 'Contact us' }
+      ),
+      el(
+        'mail',
+        'link',
+        { x: 60, y: 2, width: 16, height: 16 },
+        { tagName: 'a', parentId: 'para', text: '' }
+      ),
+      el(
+        'phone',
+        'link',
+        { x: 60, y: 20, width: 16, height: 16 },
+        { tagName: 'a', parentId: 'para' }
+      ),
+    ];
+    const result = touchTargetCompliance(page, DESKTOP);
+    expect(result.rawData?.failing).toEqual(['mail', 'phone']);
+    expect(result.score).toBe(0);
+  });
+
+  it('A5: through evaluateQuality (mobile), no finding names the AAA size when AA passes', () => {
+    const page = [
+      el(
+        't1',
+        'button',
+        { x: 16, y: 16, width: 30, height: 30 },
+        { tagName: 'button', text: 'One' }
+      ),
+      el(
+        't2',
+        'button',
+        { x: 100, y: 16, width: 30, height: 30 },
+        { tagName: 'button', text: 'Two' }
+      ),
+    ];
+    const report = evaluateQuality(page, { width: 360, height: 740 }, 'mobile');
+    const touch = report.metrics.find((m) => m.metricId === 'touchTargetCompliance');
+    expect(touch?.score).toBe(100);
+    expect(touch?.rawData?.aaa).toMatchObject({ compliant: 0, total: 2 });
+    const all = [...report.metrics.flatMap((m) => m.findings), ...report.topIssues];
+    for (const f of all) {
+      expect(f.message).not.toContain('SC 2.5.5');
+      expect(f.message).not.toContain('44x44');
+    }
   });
 });
