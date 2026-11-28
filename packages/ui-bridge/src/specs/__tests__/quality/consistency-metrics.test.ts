@@ -285,7 +285,7 @@ describe('touchTargetCompliance judges rendered targets at SC 2.5.8 (AA)', () =>
       { elementId: 'sr-only', reason: 'clipped' },
       { elementId: 'skip', reason: 'occluded' },
     ]);
-    // The partly occluded link is judged: 17 px high with a target 2 px below it.
+    // The partly occluded button is judged: 17 px high with a target 2 px below it.
     expect(result.rawData?.total).toBe(3);
     expect(result.rawData?.failing).toEqual(['half']);
   });
@@ -480,7 +480,8 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
   });
 
   it('a single-line button held at its min-height is not composite, however little padding it has', () => {
-    // Measured live on bauhaus /projekte at 320 px: the shell menu and account
+    // Source: plan 2026-11-28-ui-bridge-balance-and-consistency-metrics-read-what-renders-and-score-nothing-measured-as-null,
+    // Phase 1 reading (bauhaus /projekte at 320 px): the shell menu and account
     // buttons are 44 px high from `min-height: 44px` with `padding: 1px 12px`
     // and a 21 px line height. Box height over line height reads 2.0 "lines",
     // but the height is the floor, not the content.
@@ -531,7 +532,11 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
     expect(result.rawData?.buttonCount).toBe(5);
     expect(result.rawData?.excluded).toEqual([{ elementId: 'shell-card', reason: 'composite' }]);
     // The shell buttons really are styled differently (14 px type, 1/12 padding).
-    expect(result.score).toBeLessThan(100);
+    // By hand over the five buttons: CV of vertical padding [16,16,16,2,2] is
+    // 0.6595, of horizontal padding [32,32,32,24,24] 0.1361, of font size
+    // [16,16,16,14,14] 0.0645; height and radius 0. Mean CV 0.1720:
+    // 100 - 200 x 0.1720 = 65.6, rounded 66.
+    expect(result.score).toBe(66);
   });
 
   it('a button holding a rendered registered element is composite', () => {
