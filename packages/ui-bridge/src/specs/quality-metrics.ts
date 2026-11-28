@@ -730,18 +730,22 @@ function yBands(elements: readonly ElementDesignData[], tolerance = 5): ElementD
 }
 
 /**
- * Horizontal gaps between consecutive items of a row. An overlap is not a
+ * Horizontal gaps between consecutive items of a row, each measured from the
+ * furthest right edge so far. An overlap is not a
  * gap (a 0 would pull the CV of a regular row down), so it is left out and
  * counted.
  */
 function rowGaps(items: readonly ElementDesignData[]): { gaps: number[]; overlaps: number } {
   const gaps: number[] = [];
   let overlaps = 0;
+  // From the furthest right edge so far: an item nested in (or overlapping)
+  // an earlier one must not make the next gap read from its own short edge.
+  let maxRight = items.length > 0 ? items[0].rect.x + items[0].rect.width : 0;
   for (let i = 1; i < items.length; i++) {
-    const prev = items[i - 1];
-    const gap = items[i].rect.x - (prev.rect.x + prev.rect.width);
+    const gap = items[i].rect.x - maxRight;
     if (gap < 0) overlaps++;
     else gaps.push(gap);
+    maxRight = Math.max(maxRight, items[i].rect.x + items[i].rect.width);
   }
   return { gaps, overlaps };
 }
