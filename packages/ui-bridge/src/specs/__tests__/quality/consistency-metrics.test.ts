@@ -552,3 +552,151 @@ describe('buttonConsistency reads rendered, non-composite buttons', () => {
     expect(result.rawData?.excluded).toEqual([{ elementId: 'menu', reason: 'no-layout' }]);
   });
 });
+
+// ============================================================================
+// Phase 5: spacing compares siblings and judges grids by column alignment
+// ============================================================================
+
+type Grid = { parentId: string; columns: number; misaligned: number };
+
+/** A card list: five label/value rows; label widths vary, values share x 200. */
+function cardList(valueShift: (i: number) => number = () => 0) {
+  const labelWidths = [40, 90, 120, 60, 150];
+  return [
+    el('list', 'generic', { x: 16, y: 100, width: 400, height: 250 }, { tagName: 'dl' }),
+    ...labelWidths.flatMap((w, i) => [
+      el(
+        `row${i}`,
+        'generic',
+        { x: 16, y: 100 + i * 50, width: 400, height: 40 },
+        { tagName: 'div', parentId: 'list' }
+      ),
+      el(
+        `label${i}`,
+        'label',
+        { x: 16, y: 110 + i * 50, width: w, height: 20 },
+        { tagName: 'dt', parentId: `row${i}` }
+      ),
+      el(
+        `value${i}`,
+        'paragraph',
+        { x: 200 + valueShift(i), y: 110 + i * 50, width: 100, height: 20 },
+        {
+          tagName: 'dd',
+          parentId: `row${i}`,
+        }
+      ),
+    ]),
+  ];
+}
+
+/** Siblings of one parent in a row at the given x positions (each 60 wide). */
+function row(parentId: string, xs: number[], y = 20) {
+  return [
+    el(parentId, 'generic', { x: 0, y: y - 4, width: 1280, height: 48 }, { tagName: 'div' }),
+    ...xs.map((x, i) =>
+      el(
+        `${parentId}-${i}`,
+        'button',
+        { x, y, width: 60, height: 40 },
+        { tagName: 'button', parentId }
+      )
+    ),
+  ];
+}
+
+describe('spacingConsistency compares siblings and judges grids by alignment', () => {
+  it('a card list of five label/value rows (values share x) scores 100, its grid aligned', () => {
+    const result = spacingConsistency(cardList(), DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.groupBy).toBe('parentId');
+    expect(result.rawData?.grids as Grid[]).toEqual([
+      { parentId: 'list', columns: 2, misaligned: 0 },
+    ]);
+  });
+
+  it('the same list with one value shifted 12 px reports that column misaligned and scores below 100', () => {
+    const result = spacingConsistency(
+      cardList((i) => (i === 3 ? 12 : 0)),
+      DESKTOP
+    );
+    expect(result.rawData?.grids as Grid[]).toEqual([
+      { parentId: 'list', columns: 2, misaligned: 1 },
+    ]);
+    expect(result.score).toBeLessThan(100);
+  });
+
+  it('a two-item header row with a 150 px gap contributes nothing', () => {
+    // Header: two items, 150 px apart. Toolbar: four items, 16 px gaps.
+    const page = [...row('header', [16, 226]), ...row('toolbar', [16, 92, 168, 244], 100)];
+    const result = spacingConsistency(page, DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.gapCount).toBe(3);
+  });
+
+  it('a toolbar of siblings with gaps 8 / 24 / 40 scores below 60', () => {
+    // x: 16, +60+8 = 84, +60+24 = 168, +60+40 = 268.
+    const result = spacingConsistency(row('toolbar', [16, 84, 168, 268]), DESKTOP);
+    expect(result.score).toBeLessThan(60);
+  });
+
+  it('elements of one y band under different parents are never compared', () => {
+    // Three evenly spaced siblings of `a`, and a far-off sibling of `b` in the same band.
+    const page = [
+      ...row('a', [16, 92, 168]),
+      el('b', 'generic', { x: 900, y: 16, width: 300, height: 48 }, { tagName: 'div' }),
+      el(
+        'b-0',
+        'button',
+        { x: 1100, y: 20, width: 60, height: 40 },
+        { tagName: 'button', parentId: 'b' }
+      ),
+    ];
+    const result = spacingConsistency(page, DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.gapCount).toBe(2);
+  });
+
+  it('an aligned grid with uneven row spacing is not this metric’s finding (row spacing is vertical)', () => {
+    const uneven = cardList().map((e) =>
+      e.elementId.endsWith('4') ? { ...e, rect: { ...e.rect, y: e.rect.y + 37 } } : e
+    );
+    expect(spacingConsistency(uneven, DESKTOP).score).toBe(100);
+  });
+
+  it('without structure, siblings come from geometry, labelled so', () => {
+    const page = [16, 92, 168, 244].map((x, i) =>
+      el(`t${i}`, 'button', { x, y: 20, width: 60, height: 40 })
+    );
+    const result = spacingConsistency(page, DESKTOP);
+    expect(result.rawData?.groupBy).toBe('geometry');
+    expect(result.score).toBe(100);
+    expect(result.rawData?.gapCount).toBe(3);
+  });
+
+  it('no row of 3+ siblings and no grid is unmeasured', () => {
+    const result = spacingConsistency(row('header', [16, 226]), DESKTOP);
+    expect(result.score).toBeNull();
+    expect(result.rawData?.unmeasured).toBe('no row of 3+ siblings and no grid');
+  });
+
+  it('unrendered siblings are not counted', () => {
+    const page = [
+      ...row('toolbar', [16, 92, 168]),
+      el(
+        'toolbar-hidden',
+        'button',
+        { x: 400, y: 20, width: 60, height: 40 },
+        {
+          tagName: 'button',
+          parentId: 'toolbar',
+          visible: false,
+          hiddenReason: 'hidden',
+        }
+      ),
+    ];
+    const result = spacingConsistency(page, DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.gapCount).toBe(2);
+  });
+});
