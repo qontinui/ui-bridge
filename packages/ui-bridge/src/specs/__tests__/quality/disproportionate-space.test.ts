@@ -21,7 +21,13 @@ type PrimaryHit = ReturnType<typeof space>['hits'][number] & {
   penalty: number;
   topPx: number;
   screensBelow: number;
-  above: { chromePx: number; controlsPx: number; prosePx: number; otherPx: number; blankPx: number };
+  above: {
+    chromePx: number;
+    controlsPx: number;
+    prosePx: number;
+    otherPx: number;
+    blankPx: number;
+  };
 };
 
 /**
@@ -31,16 +37,53 @@ type PrimaryHit = ReturnType<typeof space>['hits'][number] & {
  * out of proportion to it.
  */
 function twoCrowdingClusters(tableTop: number): ElementDesignData[] {
-  const form: Group = { key: 'filters', kind: 'form', rect: { x: 0, y: 100, width: 640, height: 600 } };
-  const search: Group = { key: 'search#1', kind: 'search', rect: { x: 640, y: 100, width: 640, height: 600 } };
-  const table: Group = { key: 'table#1', kind: 'table', rect: { x: 0, y: tableTop, width: 1280, height: 400 } };
+  const form: Group = {
+    key: 'filters',
+    kind: 'form',
+    rect: { x: 0, y: 100, width: 640, height: 600 },
+  };
+  const search: Group = {
+    key: 'search#1',
+    kind: 'search',
+    rect: { x: 640, y: 100, width: 640, height: 600 },
+  };
+  const table: Group = {
+    key: 'table#1',
+    kind: 'table',
+    rect: { x: 0, y: tableTop, width: 1280, height: 400 },
+  };
   return [
-    el('f.a', 'input', { x: 0, y: 120, width: 640, height: 44 }, { tagName: 'input', controlType: 'text', group: form }),
-    el('f.b', 'input', { x: 0, y: 400, width: 640, height: 44 }, { tagName: 'input', controlType: 'text', group: form }),
-    el('s.q', 'input', { x: 640, y: 120, width: 640, height: 44 }, { tagName: 'input', controlType: 'search', group: search }),
-    el('s.go', 'button', { x: 640, y: 400, width: 640, height: 44 }, { tagName: 'button', controlType: 'submit', group: search }),
+    el(
+      'f.a',
+      'input',
+      { x: 0, y: 120, width: 640, height: 44 },
+      { tagName: 'input', controlType: 'text', group: form }
+    ),
+    el(
+      'f.b',
+      'input',
+      { x: 0, y: 400, width: 640, height: 44 },
+      { tagName: 'input', controlType: 'text', group: form }
+    ),
+    el(
+      's.q',
+      'input',
+      { x: 640, y: 120, width: 640, height: 44 },
+      { tagName: 'input', controlType: 'search', group: search }
+    ),
+    el(
+      's.go',
+      'button',
+      { x: 640, y: 400, width: 640, height: 44 },
+      { tagName: 'button', controlType: 'submit', group: search }
+    ),
     el('t', 'generic', table.rect, { tagName: 'table', group: table }),
-    el('t.row', 'generic', { x: 0, y: tableTop, width: 1280, height: 40 }, { tagName: 'tr', group: table }),
+    el(
+      't.row',
+      'generic',
+      { x: 0, y: tableTop, width: 1280, height: 40 },
+      { tagName: 'tr', group: table }
+    ),
   ];
 }
 
@@ -50,7 +93,12 @@ function tableAt(top: number, x: number, width: number): ElementDesignData[] {
   return [
     el('list.grid', 'generic', table.rect, { tagName: 'table', group: table }),
     ...[0, 1].map((i) =>
-      el(`list.row-${i}`, 'generic', { x, y: top + i * 40, width, height: 40 }, { tagName: 'tr', group: table })
+      el(
+        `list.row-${i}`,
+        'generic',
+        { x, y: top + i * 40, width, height: 40 },
+        { tagName: 'tr', group: table }
+      )
     ),
   ];
 }
@@ -62,31 +110,103 @@ function tableAt(top: number, x: number, width: number): ElementDesignData[] {
  * fit side by side), table at 840.
  */
 function narrowedPage(width: 360 | 320): ElementDesignData[] {
-  const heading = el('view.heading', 'heading', { x: 16, y: 80, width: width - 32, height: 40 }, {
-    tagName: 'h1', text: 'Projekte',
-  });
+  const heading = el(
+    'view.heading',
+    'heading',
+    { x: 16, y: 80, width: width - 32, height: 40 },
+    {
+      tagName: 'h1',
+      text: 'Projekte',
+    }
+  );
   if (width === 360) {
-    const search: Group = { key: 'search#1', kind: 'search', rect: { x: 16, y: 280, width: 328, height: 120 } };
-    const filters: Group = { key: 'filters', kind: 'form', rect: { x: 16, y: 410, width: 328, height: 220 } };
+    const search: Group = {
+      key: 'search#1',
+      kind: 'search',
+      rect: { x: 16, y: 280, width: 328, height: 120 },
+    };
+    const filters: Group = {
+      key: 'filters',
+      kind: 'form',
+      rect: { x: 16, y: 410, width: 328, height: 220 },
+    };
     return [
       heading,
-      el('q', 'input', { x: 16, y: 300, width: 230, height: 44 }, { tagName: 'input', controlType: 'search', group: search }),
-      el('q-go', 'button', { x: 255, y: 300, width: 89, height: 44 }, { tagName: 'button', controlType: 'submit', group: search }),
-      el('status', 'select', { x: 16, y: 430, width: 158, height: 44 }, { tagName: 'select', group: filters }),
-      el('sort', 'select', { x: 186, y: 430, width: 158, height: 44 }, { tagName: 'select', group: filters }),
-      el('apply', 'button', { x: 16, y: 500, width: 113, height: 44 }, { tagName: 'button', controlType: 'submit', group: filters }),
+      el(
+        'q',
+        'input',
+        { x: 16, y: 300, width: 230, height: 44 },
+        { tagName: 'input', controlType: 'search', group: search }
+      ),
+      el(
+        'q-go',
+        'button',
+        { x: 255, y: 300, width: 89, height: 44 },
+        { tagName: 'button', controlType: 'submit', group: search }
+      ),
+      el(
+        'status',
+        'select',
+        { x: 16, y: 430, width: 158, height: 44 },
+        { tagName: 'select', group: filters }
+      ),
+      el(
+        'sort',
+        'select',
+        { x: 186, y: 430, width: 158, height: 44 },
+        { tagName: 'select', group: filters }
+      ),
+      el(
+        'apply',
+        'button',
+        { x: 16, y: 500, width: 113, height: 44 },
+        { tagName: 'button', controlType: 'submit', group: filters }
+      ),
       ...tableAt(760, 16, 328),
     ];
   }
-  const search: Group = { key: 'search#1', kind: 'search', rect: { x: 16, y: 475, width: 288, height: 125 } };
-  const filters: Group = { key: 'filters', kind: 'form', rect: { x: 16, y: 610, width: 288, height: 212 } };
+  const search: Group = {
+    key: 'search#1',
+    kind: 'search',
+    rect: { x: 16, y: 475, width: 288, height: 125 },
+  };
+  const filters: Group = {
+    key: 'filters',
+    kind: 'form',
+    rect: { x: 16, y: 610, width: 288, height: 212 },
+  };
   return [
     heading,
-    el('q', 'input', { x: 16, y: 509, width: 288, height: 44 }, { tagName: 'input', controlType: 'search', group: search }),
-    el('q-go', 'button', { x: 16, y: 557, width: 89, height: 40 }, { tagName: 'button', controlType: 'submit', group: search }),
-    el('status', 'select', { x: 16, y: 640, width: 150, height: 44 }, { tagName: 'select', group: filters }),
-    el('sort', 'select', { x: 16, y: 700, width: 288, height: 44 }, { tagName: 'select', group: filters }),
-    el('apply', 'button', { x: 16, y: 760, width: 113, height: 44 }, { tagName: 'button', controlType: 'submit', group: filters }),
+    el(
+      'q',
+      'input',
+      { x: 16, y: 509, width: 288, height: 44 },
+      { tagName: 'input', controlType: 'search', group: search }
+    ),
+    el(
+      'q-go',
+      'button',
+      { x: 16, y: 557, width: 89, height: 40 },
+      { tagName: 'button', controlType: 'submit', group: search }
+    ),
+    el(
+      'status',
+      'select',
+      { x: 16, y: 640, width: 150, height: 44 },
+      { tagName: 'select', group: filters }
+    ),
+    el(
+      'sort',
+      'select',
+      { x: 16, y: 700, width: 288, height: 44 },
+      { tagName: 'select', group: filters }
+    ),
+    el(
+      'apply',
+      'button',
+      { x: 16, y: 760, width: 113, height: 44 },
+      { tagName: 'button', controlType: 'submit', group: filters }
+    ),
     ...tableAt(840, 16, 288),
   ];
 }
@@ -99,32 +219,148 @@ function narrowedPage(width: 360 | 320): ElementDesignData[] {
  */
 function shiftedBlock(shift: number): ElementDesignData[] {
   const nav: Group = { key: 'nav#1', kind: 'nav', rect: { x: 0, y: 0, width: 360, height: 56 } };
-  const search: Group = { key: 'search#1', kind: 'search', rect: { x: 16, y: 300 + shift, width: 328, height: 60 } };
-  const filters: Group = { key: 'filters', kind: 'form', rect: { x: 16, y: 370 + shift, width: 328, height: 150 } };
+  const search: Group = {
+    key: 'search#1',
+    kind: 'search',
+    rect: { x: 16, y: 300 + shift, width: 328, height: 60 },
+  };
+  const filters: Group = {
+    key: 'filters',
+    kind: 'form',
+    rect: { x: 16, y: 370 + shift, width: 328, height: 150 },
+  };
   return [
     el('shell.nav', 'generic', nav.rect, { tagName: 'nav', group: nav }),
-    el('view.heading', 'heading', { x: 16, y: 80, width: 328, height: 40 }, { tagName: 'h1', text: 'Projekte' }),
-    el('q', 'input', { x: 16, y: 310 + shift, width: 140, height: 44 }, { tagName: 'input', controlType: 'search', group: search }),
-    el('q-go', 'button', { x: 168, y: 310 + shift, width: 60, height: 44 }, { tagName: 'button', controlType: 'submit', group: search }),
-    el('status', 'select', { x: 16, y: 390 + shift, width: 100, height: 44 }, { tagName: 'select', group: filters }),
-    el('apply', 'button', { x: 16, y: 450 + shift, width: 80, height: 44 }, { tagName: 'button', controlType: 'submit', group: filters }),
+    el(
+      'view.heading',
+      'heading',
+      { x: 16, y: 80, width: 328, height: 40 },
+      { tagName: 'h1', text: 'Projekte' }
+    ),
+    el(
+      'q',
+      'input',
+      { x: 16, y: 310 + shift, width: 140, height: 44 },
+      { tagName: 'input', controlType: 'search', group: search }
+    ),
+    el(
+      'q-go',
+      'button',
+      { x: 168, y: 310 + shift, width: 60, height: 44 },
+      { tagName: 'button', controlType: 'submit', group: search }
+    ),
+    el(
+      'status',
+      'select',
+      { x: 16, y: 390 + shift, width: 100, height: 44 },
+      { tagName: 'select', group: filters }
+    ),
+    el(
+      'apply',
+      'button',
+      { x: 16, y: 450 + shift, width: 80, height: 44 },
+      { tagName: 'button', controlType: 'submit', group: filters }
+    ),
     ...tableAt(580 + shift, 16, 328),
+  ];
+}
+
+/**
+ * At 1280x800: a sidebar form (x 0-640, 1600 px tall, one field and a button)
+ * starting at `top`, and a 320 px wide table beside it starting 50 px lower.
+ * The sidebar runs past the fold beside the table.
+ */
+function sidebarBlock(top: number): ElementDesignData[] {
+  const form: Group = {
+    key: 'sidebar',
+    kind: 'form',
+    rect: { x: 0, y: top, width: 640, height: 1600 },
+  };
+  const table: Group = {
+    key: 'table#1',
+    kind: 'table',
+    rect: { x: 700, y: top + 50, width: 320, height: 400 },
+  };
+  return [
+    el(
+      'side.q',
+      'input',
+      { x: 0, y: top + 20, width: 640, height: 44 },
+      { tagName: 'input', controlType: 'text', group: form }
+    ),
+    el(
+      'side.go',
+      'button',
+      { x: 0, y: top + 80, width: 120, height: 44 },
+      { tagName: 'button', controlType: 'submit', group: form }
+    ),
+    el('t', 'generic', table.rect, { tagName: 'table', group: table }),
+    el(
+      't.row',
+      'generic',
+      { x: 700, y: top + 50, width: 320, height: 40 },
+      { tagName: 'tr', group: table }
+    ),
   ];
 }
 
 /** A search row (field + button) above a filter row (two selects + button), in a 1000 px column, table below. */
 function compactControls(): ElementDesignData[] {
-  const search: Group = { key: 'search#1', kind: 'search', rect: { x: 264, y: 300, width: 1000, height: 80 } };
-  const filters: Group = { key: 'filters', kind: 'form', rect: { x: 264, y: 394, width: 1000, height: 72 } };
-  const table: Group = { key: 't', kind: 'table', rect: { x: 264, y: 482, width: 1000, height: 600 } };
+  const search: Group = {
+    key: 'search#1',
+    kind: 'search',
+    rect: { x: 264, y: 300, width: 1000, height: 80 },
+  };
+  const filters: Group = {
+    key: 'filters',
+    kind: 'form',
+    rect: { x: 264, y: 394, width: 1000, height: 72 },
+  };
+  const table: Group = {
+    key: 't',
+    kind: 'table',
+    rect: { x: 264, y: 482, width: 1000, height: 600 },
+  };
   return [
-    el('q', 'input', { x: 264, y: 334, width: 294, height: 44 }, { tagName: 'input', controlType: 'search', group: search }),
-    el('q-go', 'button', { x: 570, y: 334, width: 89, height: 44 }, { tagName: 'button', controlType: 'submit', group: search }),
-    el('status', 'select', { x: 264, y: 422, width: 151, height: 44 }, { tagName: 'select', group: filters }),
-    el('sort', 'select', { x: 427, y: 422, width: 150, height: 44 }, { tagName: 'select', group: filters }),
-    el('apply', 'button', { x: 589, y: 422, width: 113, height: 44 }, { tagName: 'button', controlType: 'submit', group: filters }),
+    el(
+      'q',
+      'input',
+      { x: 264, y: 334, width: 294, height: 44 },
+      { tagName: 'input', controlType: 'search', group: search }
+    ),
+    el(
+      'q-go',
+      'button',
+      { x: 570, y: 334, width: 89, height: 44 },
+      { tagName: 'button', controlType: 'submit', group: search }
+    ),
+    el(
+      'status',
+      'select',
+      { x: 264, y: 422, width: 151, height: 44 },
+      { tagName: 'select', group: filters }
+    ),
+    el(
+      'sort',
+      'select',
+      { x: 427, y: 422, width: 150, height: 44 },
+      { tagName: 'select', group: filters }
+    ),
+    el(
+      'apply',
+      'button',
+      { x: 589, y: 422, width: 113, height: 44 },
+      { tagName: 'button', controlType: 'submit', group: filters }
+    ),
     el('t', 'generic', table.rect, { tagName: 'table', group: table }),
-    ...[0, 1, 2].map((i) => el(`row-${i}`, 'generic', { x: 264, y: 520 + i * 40, width: 1000, height: 40 }, { tagName: 'tr', group: table })),
+    ...[0, 1, 2].map((i) =>
+      el(
+        `row-${i}`,
+        'generic',
+        { x: 264, y: 520 + i * 40, width: 1000, height: 40 },
+        { tagName: 'tr', group: table }
+      )
+    ),
   ];
 }
 
@@ -135,7 +371,11 @@ describe('informationDensity: disproportionate space on the first screen', () =>
     for (const h of c.hits) {
       // Registered controls in elementIds; the groups (no registered element) in regionIds.
       expect(h.elementIds).toEqual([
-        'list.search', 'list.filter-status', 'list.sort', 'list.search-submit', 'list.controls-apply',
+        'list.search',
+        'list.filter-status',
+        'list.sort',
+        'list.search-submit',
+        'list.controls-apply',
       ]);
       expect(h.regionIds).toEqual(['search#1', 'list.controls']);
     }
@@ -152,16 +392,51 @@ describe('informationDensity: disproportionate space on the first screen', () =>
 
   it('does not flag the same rows on a viewport too narrow to merge them', () => {
     // The same controls at 360 px: each row already fills the 328 px column.
-    const search: Group = { key: 'search#1', kind: 'search', rect: { x: 16, y: 300, width: 328, height: 80 } };
-    const filters: Group = { key: 'filters', kind: 'form', rect: { x: 16, y: 394, width: 328, height: 120 } };
+    const search: Group = {
+      key: 'search#1',
+      kind: 'search',
+      rect: { x: 16, y: 300, width: 328, height: 80 },
+    };
+    const filters: Group = {
+      key: 'filters',
+      kind: 'form',
+      rect: { x: 16, y: 394, width: 328, height: 120 },
+    };
     const page = [
-      el('q', 'input', { x: 16, y: 334, width: 230, height: 44 }, { tagName: 'input', controlType: 'search', group: search }),
-      el('q-go', 'button', { x: 255, y: 334, width: 89, height: 44 }, { tagName: 'button', controlType: 'submit', group: search }),
-      el('status', 'select', { x: 16, y: 422, width: 158, height: 44 }, { tagName: 'select', group: filters }),
-      el('sort', 'select', { x: 186, y: 422, width: 158, height: 44 }, { tagName: 'select', group: filters }),
-      el('apply', 'button', { x: 16, y: 470, width: 113, height: 44 }, { tagName: 'button', controlType: 'submit', group: filters }),
+      el(
+        'q',
+        'input',
+        { x: 16, y: 334, width: 230, height: 44 },
+        { tagName: 'input', controlType: 'search', group: search }
+      ),
+      el(
+        'q-go',
+        'button',
+        { x: 255, y: 334, width: 89, height: 44 },
+        { tagName: 'button', controlType: 'submit', group: search }
+      ),
+      el(
+        'status',
+        'select',
+        { x: 16, y: 422, width: 158, height: 44 },
+        { tagName: 'select', group: filters }
+      ),
+      el(
+        'sort',
+        'select',
+        { x: 186, y: 422, width: 158, height: 44 },
+        { tagName: 'select', group: filters }
+      ),
+      el(
+        'apply',
+        'button',
+        { x: 16, y: 470, width: 113, height: 44 },
+        { tagName: 'button', controlType: 'submit', group: filters }
+      ),
     ];
-    expect(space(page, { width: 360, height: 740 }).hits.map((h) => h.kind)).not.toContain('mergeable-rows');
+    expect(space(page, { width: 360, height: 740 }).hits.map((h) => h.kind)).not.toContain(
+      'mergeable-rows'
+    );
   });
 
   it('needs three stacked fields, not two', () => {
@@ -186,10 +461,81 @@ describe('informationDensity: disproportionate space on the first screen', () =>
   });
 
   it('the table on the first screen: no primary-below-fold, out-of-proportion still judged by its clipped share', () => {
-    const c = space(orderListPage());
-    expect(c.hits.map((h) => h.kind)).toEqual(['stacked-singletons', 'out-of-proportion']);
-    expect(c.hits.find((h) => h.kind === 'out-of-proportion')?.reason).toContain('gets');
-    expect(c.score).toBe(40);
+    // The sidebar at 100-1700 beside a table at 150: unclipped it would be the
+    // whole screen (640 x 1600 / 1280 x 800 = 1.0); clipped it is 640 x 700.
+    const c = space(sidebarBlock(100));
+    expect(c.hits.map((h) => h.kind)).toEqual(['out-of-proportion']);
+    const hit = c.hits[0] as PrimaryHit & { firstScreenShare: number };
+    expect(hit.firstScreenShare).toBe(0.438);
+    expect(hit.reason).toContain('covers 44% of the first screen');
+    expect(c.score).toBe(65);
+  });
+
+  it('a sidebar beside the table: crossing the reach boundary never lowers the charge, and past it moving down never does', () => {
+    const steps: Array<{ top: number; score: number; reaches: boolean }> = [];
+    for (let top = 0; top <= 1000; top += 20) {
+      const c = space(sidebarBlock(top));
+      steps.push({
+        top,
+        score: c.score!,
+        reaches: !c.hits.some((h) => h.kind === 'primary-below-fold'),
+      });
+    }
+    const lastReached = steps.filter((s) => s.reaches).pop()!;
+    const unreached = steps.filter((s) => !s.reaches);
+    // The table (top + 50) stops reaching once fewer than 40 px are on screen: sidebar top 720.
+    expect(lastReached.top).toBe(700);
+    expect(unreached[0].top).toBe(720);
+    // (1) Crossing the boundary never lowers the charge.
+    expect(unreached[0].score).toBeLessThanOrEqual(lastReached.score);
+    // (2) Once unreached, moving further down never raises the score.
+    for (let i = 1; i < unreached.length; i++) {
+      expect(unreached[i].score, `sidebar at ${unreached[i].top}`).toBeLessThanOrEqual(
+        unreached[i - 1].score
+      );
+    }
+    // The documented residual, pinned rather than hidden: while the table
+    // reaches, out-of-proportion keeps the CLIPPED share, so the sidebar running
+    // past the fold stops being charged as it moves down (65 up to 240, then
+    // 100). Scores while reaching are deliberately not compared.
+    const reached = steps.filter((s) => s.reaches);
+    expect(reached.find((s) => s.top === 240)?.score).toBe(65);
+    expect(reached.find((s) => s.top === 260)?.score).toBe(100);
+  });
+
+  it('a cluster that starts above a still-reaching table is judged even when its controls are below the fold', () => {
+    // A form starting at 500 beside a table at 550 (250 px on screen); its three
+    // full-width fields sit at 820-1024, all below the 800 px fold.
+    const form: Group = {
+      key: 'side',
+      kind: 'form',
+      rect: { x: 0, y: 500, width: 640, height: 600 },
+    };
+    const table: Group = {
+      key: 'table#1',
+      kind: 'table',
+      rect: { x: 700, y: 550, width: 320, height: 400 },
+    };
+    const page = [
+      ...[0, 1, 2].map((i) =>
+        el(
+          `side.f${i}`,
+          'input',
+          { x: 0, y: 820 + i * 80, width: 640, height: 44 },
+          { tagName: 'input', controlType: 'text', group: form }
+        )
+      ),
+      el('t', 'generic', table.rect, { tagName: 'table', group: table }),
+      el(
+        't.row',
+        'generic',
+        { x: 700, y: 550, width: 320, height: 40 },
+        { tagName: 'tr', group: table }
+      ),
+    ];
+    const c = space(page);
+    expect(c.hits.map((h) => h.kind)).toEqual(['stacked-singletons']);
+    expect(c.score).toBe(75);
   });
 
   it('the same page narrowed so its controls fall below the fold scores no better', () => {
@@ -232,7 +578,9 @@ describe('informationDensity: disproportionate space on the first screen', () =>
     expect(firstUnreached?.topPx).toBe(720);
     expect(firstUnreached?.penalty).toBe(35);
     for (let i = 1; i < scores.length; i++) {
-      expect(scores[i], `disproportionateSpace at shift ${i * 20}`).toBeLessThanOrEqual(scores[i - 1]);
+      expect(scores[i], `disproportionateSpace at shift ${i * 20}`).toBeLessThanOrEqual(
+        scores[i - 1]
+      );
       expect(totals[i], `informationDensity at shift ${i * 20}`).toBeLessThanOrEqual(totals[i - 1]);
       expect(steady[i]).toEqual(steady[0]);
     }
@@ -245,7 +593,10 @@ describe('informationDensity: disproportionate space on the first screen', () =>
     const scores: number[] = [];
     for (let top = 720; top <= 860; top += 5) scores.push(space(twoCrowdingClusters(top)).score!);
     for (let i = 1; i < scores.length; i++) {
-      expect(scores[i], `disproportionateSpace with the table at ${720 + i * 5}`).toBeLessThanOrEqual(scores[i - 1]);
+      expect(
+        scores[i],
+        `disproportionateSpace with the table at ${720 + i * 5}`
+      ).toBeLessThanOrEqual(scores[i - 1]);
     }
     // Reached (760: 40 px on screen): one out-of-proportion charge for the page, naming both clusters.
     const reached = space(twoCrowdingClusters(760));
@@ -259,9 +610,13 @@ describe('informationDensity: disproportionate space on the first screen', () =>
   });
 
   it('a table just past the fold is described by its px offset, not "0 screens"', () => {
-    const hit = space(twoCrowdingClusters(805)).hits.find((h) => h.kind === 'primary-below-fold') as PrimaryHit;
+    const hit = space(twoCrowdingClusters(805)).hits.find(
+      (h) => h.kind === 'primary-below-fold'
+    ) as PrimaryHit;
     expect(hit.screensBelow).toBe(0.01);
-    const atFold = space(twoCrowdingClusters(802)).hits.find((h) => h.kind === 'primary-below-fold') as PrimaryHit;
+    const atFold = space(twoCrowdingClusters(802)).hits.find(
+      (h) => h.kind === 'primary-below-fold'
+    ) as PrimaryHit;
     expect(atFold.screensBelow).toBe(0);
     expect(atFold.reason).toContain('starts at 802px, 2px below the end of the 800px first screen');
     expect(atFold.reason).not.toMatch(/\b0(\.0+)? screens/);
@@ -269,11 +624,24 @@ describe('informationDensity: disproportionate space on the first screen', () =>
 
   it('names each id once, and at most 30 ids in all', () => {
     // A registered nav that is its own group: its id is both a leaf id and a group key.
-    const nav: Group = { key: 'shell.nav', kind: 'nav', rect: { x: 0, y: 0, width: 1280, height: 60 } };
+    const nav: Group = {
+      key: 'shell.nav',
+      kind: 'nav',
+      rect: { x: 0, y: 0, width: 1280, height: 60 },
+    };
     const prose = Array.from({ length: 40 }, (_, i) =>
-      el(`p-${i}`, 'paragraph', { x: 40, y: 80 + i * 20, width: 600, height: 18 }, { tagName: 'p', text: `Absatz ${i}` })
+      el(
+        `p-${i}`,
+        'paragraph',
+        { x: 40, y: 80 + i * 20, width: 600, height: 18 },
+        { tagName: 'p', text: `Absatz ${i}` }
+      )
     );
-    const page = [el('shell.nav', 'generic', nav.rect, { tagName: 'nav', group: nav }), ...prose, ...twoCrowdingClusters(1000).slice(4)];
+    const page = [
+      el('shell.nav', 'generic', nav.rect, { tagName: 'nav', group: nav }),
+      ...prose,
+      ...twoCrowdingClusters(1000).slice(4),
+    ];
     const hit = space(page).hits.find((h) => h.kind === 'primary-below-fold')!;
     const ids = [...hit.elementIds, ...hit.regionIds];
     expect(new Set(ids).size).toBe(ids.length);
@@ -281,13 +649,56 @@ describe('informationDensity: disproportionate space on the first screen', () =>
     expect(hit.elementIds).toContain('shell.nav');
   });
 
+  it('caps the ids after the table and the registered elements, before the regions', () => {
+    // 40 registered paragraphs above the table, each in a section of its own.
+    const prose = Array.from({ length: 40 }, (_, i) => {
+      const section: Group = {
+        key: `sec-${i}`,
+        kind: 'region',
+        rect: { x: 0, y: 80 + i * 20, width: 1280, height: 20 },
+      };
+      return el(
+        `p-${i}`,
+        'paragraph',
+        { x: 40, y: 80 + i * 20, width: 600, height: 18 },
+        { tagName: 'p', group: section, text: `Absatz ${i}` }
+      );
+    });
+    const hit = space([...prose, ...twoCrowdingClusters(1000).slice(4)]).hits.find(
+      (h) => h.kind === 'primary-below-fold'
+    )!;
+    // The table's key (unregistered) is first, then 29 registered paragraphs; no section fits.
+    expect(hit.regionIds).toEqual(['table#1']);
+    expect(hit.elementIds).toHaveLength(29);
+    expect(hit.elementIds[0]).toBe('p-0');
+  });
+
   it('does not judge a control group whose controls are all below the first screen', () => {
     // The create form's fields sit on rows that would merge, but none is on the first screen.
-    const form: Group = { key: 'create', kind: 'form', rect: { x: 264, y: 780, width: 1000, height: 200 } };
+    const form: Group = {
+      key: 'create',
+      kind: 'form',
+      rect: { x: 264, y: 780, width: 1000, height: 200 },
+    };
     const page = [
-      el('name', 'input', { x: 264, y: 837, width: 241, height: 44 }, { tagName: 'input', controlType: 'text', group: form }),
-      el('ref', 'input', { x: 517, y: 837, width: 241, height: 44 }, { tagName: 'input', controlType: 'text', group: form }),
-      el('go', 'button', { x: 264, y: 897, width: 150, height: 44 }, { tagName: 'button', controlType: 'submit', group: form }),
+      el(
+        'name',
+        'input',
+        { x: 264, y: 837, width: 241, height: 44 },
+        { tagName: 'input', controlType: 'text', group: form }
+      ),
+      el(
+        'ref',
+        'input',
+        { x: 517, y: 837, width: 241, height: 44 },
+        { tagName: 'input', controlType: 'text', group: form }
+      ),
+      el(
+        'go',
+        'button',
+        { x: 264, y: 897, width: 150, height: 44 },
+        { tagName: 'button', controlType: 'submit', group: form }
+      ),
     ];
     expect(space(page).hits).toHaveLength(0);
   });

@@ -19,7 +19,8 @@
  *    `figcaption`), not itself a control or a link, and not chrome; or an
  *    unregistered text block outside navigation;
  *  - chrome — in a `nav` group, or the leaf or any ancestor (the `parentId`
- *    chain through every evaluated element) is tag `header`/`nav` or role
+ *    chain through every evaluated element; for a text block, from its
+ *    nearest registered ancestor) is tag `header`/`nav` or role
  *    `banner`/`navigation`;
  *  - other — everything else.
  *
@@ -81,14 +82,18 @@ export interface PrimaryContentReach {
 }
 
 /** The primary content: the table group with the most members (the first on a tie). */
-export function selectPrimaryContent(groups: Map<string, FunctionalGroup>): FunctionalGroup | undefined {
+export function selectPrimaryContent(
+  groups: Map<string, FunctionalGroup>
+): FunctionalGroup | undefined {
   const tables = Array.from(groups.values()).filter((g) => g.kind === 'table');
   return tables.sort((a, b) => b.members.length - a.members.length)[0];
 }
 
 /** The points a primary content that does not reach the first screen costs (an integer). */
 export function primaryBelowFoldPenalty(screensBelow: number): number {
-  return PRIMARY_BELOW_FOLD_BASE + Math.round(PRIMARY_BELOW_FOLD_PER_SCREEN * Math.max(0, screensBelow));
+  return (
+    PRIMARY_BELOW_FOLD_BASE + Math.round(PRIMARY_BELOW_FOLD_PER_SCREEN * Math.max(0, screensBelow))
+  );
 }
 
 type Interval = [number, number];
@@ -107,14 +112,21 @@ function union(intervals: readonly Interval[]): Interval[] {
   return out;
 }
 
-const length = (intervals: readonly Interval[]) => intervals.reduce((sum, [s, e]) => sum + (e - s), 0);
+const length = (intervals: readonly Interval[]) =>
+  intervals.reduce((sum, [s, e]) => sum + (e - s), 0);
 
 /** A box that is page chrome by itself: in a nav group, tag header/nav, or role banner/navigation. */
 function isChromeBox(el: ElementDesignData): boolean {
   const s = el.structure;
   const tag = s?.tagName ?? '';
   const role = s?.role ?? '';
-  return s?.group?.kind === 'nav' || tag === 'header' || tag === 'nav' || role === 'banner' || role === 'navigation';
+  return (
+    s?.group?.kind === 'nav' ||
+    tag === 'header' ||
+    tag === 'nav' ||
+    role === 'banner' ||
+    role === 'navigation'
+  );
 }
 
 /** The leaf or any ancestor on its `parentId` chain (through every element) is chrome. */
@@ -141,10 +153,16 @@ function classifyLeaf(el: ElementDesignData, chrome: boolean): Klass {
   return 'other';
 }
 
-function classifyBlock(block: QualityTextBlock): Klass {
+function classifyBlock(
+  block: QualityTextBlock,
+  byId: ReadonlyMap<string, ElementDesignData>
+): Klass {
   const groupKind = block.group?.kind;
   if (groupKind && CONTROL_GROUPS.has(groupKind)) return 'controls';
   if (groupKind === 'nav') return 'chrome';
+  // The nearest registered ancestor, and its chain, decide chrome as for a leaf.
+  const parent = block.parentId ? byId.get(block.parentId) : undefined;
+  if (parent && inChrome(parent, byId)) return 'chrome';
   return 'prose';
 }
 
@@ -169,7 +187,8 @@ export function primaryContentReach(
 
   const end = Math.max(0, top);
   const members = new Set(primary.members.map((m) => m.elementId));
-  const items: Array<{ klass: Klass; interval: Interval; elementId?: string; regionId?: string }> = [];
+  const items: Array<{ klass: Klass; interval: Interval; elementId?: string; regionId?: string }> =
+    [];
   const inside = (rect: Rect): Interval | null => {
     const t = documentTop(rect, viewport);
     if (t >= end || t + rect.height <= 0) return null;
@@ -178,7 +197,7 @@ export function primaryContentReach(
   const byId = new Map(elements.map((e) => [e.elementId, e]));
   /** A group's key, unless it is a region wrapping the table (not "above" it). */
   const listedGroup = (g: ElementStructure['group']) =>
-    g &&!(g.kind === 'region' && contains(g.rect, primary.rect)) ? g.key : undefined;
+    g && !(g.kind === 'region' && contains(g.rect, primary.rect)) ? g.key : undefined;
   for (const leaf of renderedLeaves(elements)) {
     if (members.has(leaf.elementId) || leaf.structure?.group?.key === primary.key) continue;
     const interval = inside(leaf.rect);
@@ -194,7 +213,7 @@ export function primaryContentReach(
     if (block.group?.key === primary.key) continue;
     const interval = inside(block.rect);
     if (!interval) continue;
-    items.push({ klass: classifyBlock(block), interval, regionId: block.id });
+    items.push({ klass: classifyBlock(block, byId), interval, regionId: block.id });
   }
   items.sort((a, b) => a.interval[0] - b.interval[0]);
 
@@ -211,15 +230,12 @@ export function primaryContentReach(
   }
   const topPx = Math.round(end);
 
-  const elementIds: string[] = [];
-  const regionIds: string[] = [];
-  for (const item of items) {
-    if (item.elementId && !elementIds.includes(item.elementId)) elementIds.push(item.elementId);
-  }
+  const elementIds = new Set<string>();
+  for (const item of items) if (item.elementId) elementIds.add(item.elementId);
   // A group key that is also a leaf's registered id is named once, as the leaf.
+  const regionIds = new Set<string>();
   for (const item of items) {
-    if (item.regionId && !regionIds.includes(item.regionId) && !elementIds.includes(item.regionId))
-      regionIds.push(item.regionId);
+    if (item.regionId && !elementIds.has(item.regionId)) regionIds.add(item.regionId);
   }
 
   return {
@@ -234,8 +250,8 @@ export function primaryContentReach(
       prosePx: px.prose,
       otherPx: px.other,
       blankPx: topPx - coveredPx,
-      elementIds: elementIds.slice(0, ID_CAP),
-      regionIds: regionIds.slice(0, ID_CAP),
+      elementIds: Array.from(elementIds).slice(0, ID_CAP),
+      regionIds: Array.from(regionIds).slice(0, ID_CAP),
     },
   };
 }

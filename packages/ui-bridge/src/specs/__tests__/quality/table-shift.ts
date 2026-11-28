@@ -6,7 +6,11 @@
 import type { ElementDesignData } from '../../../core/types';
 
 /** Move every member of group `key` down (or up) so the group starts at `top`. */
-export function shiftTable(page: ElementDesignData[], top: number, key = 'list.table'): ElementDesignData[] {
+export function shiftTable(
+  page: ElementDesignData[],
+  top: number,
+  key = 'list.table'
+): ElementDesignData[] {
   return page.map((e) => {
     const g = e.structure?.group;
     if (!e.structure || g?.key !== key) return e;

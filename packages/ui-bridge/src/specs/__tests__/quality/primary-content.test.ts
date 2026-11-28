@@ -19,16 +19,33 @@ import { el, type Group } from './fixtures';
 const PHONE: ViewportDimensions = { width: 360, height: 740 };
 
 const NAV: Group = { key: 'nav#1', kind: 'nav', rect: { x: 0, y: 0, width: 360, height: 64 } };
-const SEARCH: Group = { key: 'search#1', kind: 'search', rect: { x: 16, y: 280, width: 328, height: 140 } };
-const FILTERS: Group = { key: 'filters', kind: 'form', rect: { x: 16, y: 420, width: 328, height: 280 } };
+const SEARCH: Group = {
+  key: 'search#1',
+  kind: 'search',
+  rect: { x: 16, y: 280, width: 328, height: 140 },
+};
+const FILTERS: Group = {
+  key: 'filters',
+  kind: 'form',
+  rect: { x: 16, y: 420, width: 328, height: 280 },
+};
 
 function table(top: number, height = 400, key = 'list.table'): ElementDesignData[] {
   const group: Group = { key, kind: 'table', rect: { x: 16, y: top, width: 328, height } };
   return [
     el(key, 'generic', group.rect, { tagName: 'table', role: 'table', group }),
-    el(`${key}.head`, 'generic', { x: 16, y: top, width: 328, height: Math.min(40, height) }, {
-      tagName: 'th', role: 'columnheader', parentId: key, group, text: 'Name',
-    }),
+    el(
+      `${key}.head`,
+      'generic',
+      { x: 16, y: top, width: 328, height: Math.min(40, height) },
+      {
+        tagName: 'th',
+        role: 'columnheader',
+        parentId: key,
+        group,
+        text: 'Name',
+      }
+    ),
   ];
 }
 
@@ -39,16 +56,66 @@ function table(top: number, height = 400, key = 'list.table'): ElementDesignData
 function page(tableTop: number, tableHeight = 400): ElementDesignData[] {
   return [
     el('shell.nav', 'generic', NAV.rect, { tagName: 'nav', role: 'navigation', group: NAV }),
-    el('view.heading', 'heading', { x: 16, y: 80, width: 328, height: 50 }, { tagName: 'h1', text: 'Projekte' }),
-    el('view.subtitle', 'paragraph', { x: 16, y: 130, width: 328, height: 30 }, { tagName: 'p', text: 'Alle Projekte' }),
-    el('view.intro', 'paragraph', { x: 16, y: 160, width: 328, height: 100 }, { tagName: 'p', text: 'Einleitung' }),
-    el('list.search-label', 'label', { x: 16, y: 280, width: 200, height: 20 }, { tagName: 'label', group: SEARCH, text: 'Suche' }),
-    el('list.search', 'input', { x: 16, y: 300, width: 328, height: 50 }, { tagName: 'input', controlType: 'search', group: SEARCH }),
-    el('list.search-submit', 'button', { x: 16, y: 350, width: 120, height: 70 }, { tagName: 'button', controlType: 'submit', group: SEARCH, text: 'Suchen' }),
-    el('list.status', 'select', { x: 16, y: 420, width: 328, height: 60 }, { tagName: 'select', group: FILTERS }),
-    el('list.sort', 'select', { x: 16, y: 480, width: 328, height: 80 }, { tagName: 'select', group: FILTERS }),
-    el('list.toggle', 'checkbox', { x: 16, y: 560, width: 328, height: 60 }, { tagName: 'input', controlType: 'checkbox', group: FILTERS }),
-    el('list.apply', 'button', { x: 16, y: 620, width: 120, height: 80 }, { tagName: 'button', controlType: 'submit', group: FILTERS, text: 'Anwenden' }),
+    el(
+      'view.heading',
+      'heading',
+      { x: 16, y: 80, width: 328, height: 50 },
+      { tagName: 'h1', text: 'Projekte' }
+    ),
+    el(
+      'view.subtitle',
+      'paragraph',
+      { x: 16, y: 130, width: 328, height: 30 },
+      { tagName: 'p', text: 'Alle Projekte' }
+    ),
+    el(
+      'view.intro',
+      'paragraph',
+      { x: 16, y: 160, width: 328, height: 100 },
+      { tagName: 'p', text: 'Einleitung' }
+    ),
+    el(
+      'list.search-label',
+      'label',
+      { x: 16, y: 280, width: 200, height: 20 },
+      { tagName: 'label', group: SEARCH, text: 'Suche' }
+    ),
+    el(
+      'list.search',
+      'input',
+      { x: 16, y: 300, width: 328, height: 50 },
+      { tagName: 'input', controlType: 'search', group: SEARCH }
+    ),
+    el(
+      'list.search-submit',
+      'button',
+      { x: 16, y: 350, width: 120, height: 70 },
+      { tagName: 'button', controlType: 'submit', group: SEARCH, text: 'Suchen' }
+    ),
+    el(
+      'list.status',
+      'select',
+      { x: 16, y: 420, width: 328, height: 60 },
+      { tagName: 'select', group: FILTERS }
+    ),
+    el(
+      'list.sort',
+      'select',
+      { x: 16, y: 480, width: 328, height: 80 },
+      { tagName: 'select', group: FILTERS }
+    ),
+    el(
+      'list.toggle',
+      'checkbox',
+      { x: 16, y: 560, width: 328, height: 60 },
+      { tagName: 'input', controlType: 'checkbox', group: FILTERS }
+    ),
+    el(
+      'list.apply',
+      'button',
+      { x: 16, y: 620, width: 120, height: 80 },
+      { tagName: 'button', controlType: 'submit', group: FILTERS, text: 'Anwenden' }
+    ),
     ...table(tableTop, tableHeight),
   ];
 }
@@ -119,7 +186,12 @@ describe('primary content: reach and what stands above it', () => {
 
   it('a whole 32 px table on the first screen reaches it', () => {
     const r = reach([
-      el('view.heading', 'heading', { x: 16, y: 20, width: 328, height: 40 }, { tagName: 'h1', text: 'Projekte' }),
+      el(
+        'view.heading',
+        'heading',
+        { x: 16, y: 20, width: 328, height: 40 },
+        { tagName: 'h1', text: 'Projekte' }
+      ),
       ...table(100, 32),
     ]);
     expect(r!.firstScreenPx).toBe(32);
@@ -129,7 +201,9 @@ describe('primary content: reach and what stands above it', () => {
   it('a full-height page root does not swallow the interval: the classes and the blank partition it', () => {
     const elements = [
       el('view.root', 'generic', { x: 0, y: 0, width: 360, height: 1550 }, { tagName: 'main' }),
-      ...page(760).map((e) => (e.structure?.parentId ? e : { ...e, structure: { ...e.structure!, parentId: 'view.root' } })),
+      ...page(760).map((e) =>
+        e.structure?.parentId ? e : { ...e, structure: { ...e.structure!, parentId: 'view.root' } }
+      ),
     ];
     const r = reach(elements)!;
     const a = r.above;
@@ -141,9 +215,19 @@ describe('primary content: reach and what stands above it', () => {
 
   it('overlapping prose boxes count once', () => {
     const elements = [
-      el('view.intro', 'paragraph', { x: 16, y: 160, width: 328, height: 100 }, { tagName: 'p', text: 'Einleitung' }),
+      el(
+        'view.intro',
+        'paragraph',
+        { x: 16, y: 160, width: 328, height: 100 },
+        { tagName: 'p', text: 'Einleitung' }
+      ),
       // A text box drawn inside the intro, registered without a parent link.
-      el('view.note', 'generic', { x: 30, y: 180, width: 200, height: 40 }, { tagName: 'span', text: 'Hinweis' }),
+      el(
+        'view.note',
+        'generic',
+        { x: 30, y: 180, width: 200, height: 40 },
+        { tagName: 'span', text: 'Hinweis' }
+      ),
       ...table(760),
     ];
     const r = reach(elements)!;
@@ -153,7 +237,12 @@ describe('primary content: reach and what stands above it', () => {
 
   it('an unregistered text block above the table counts as prose, with its id in regionIds', () => {
     const blocks: QualityTextBlock[] = [
-      { id: 'dom:div.intro#1', tagName: 'div', text: 'Einleitung', rect: { x: 16, y: 300, width: 328, height: 60 } },
+      {
+        id: 'dom:div.intro#1',
+        tagName: 'div',
+        text: 'Einleitung',
+        rect: { x: 16, y: 300, width: 328, height: 60 },
+      },
     ];
     const r = reach([...table(760)], PHONE, blocks)!;
     expect(r.above.prosePx).toBe(60);
@@ -162,9 +251,24 @@ describe('primary content: reach and what stands above it', () => {
 
   it('text and links inside a registered header are chrome, not prose or other', () => {
     const elements = [
-      el('shell.header', 'generic', { x: 0, y: 0, width: 360, height: 80 }, { tagName: 'header', role: 'banner' }),
-      el('shell.title', 'generic', { x: 16, y: 10, width: 200, height: 30 }, { tagName: 'span', parentId: 'shell.header', text: 'Shop' }),
-      el('shell.home', 'link', { x: 16, y: 40, width: 120, height: 30 }, { tagName: 'a', role: 'link', parentId: 'shell.header', text: 'Start' }),
+      el(
+        'shell.header',
+        'generic',
+        { x: 0, y: 0, width: 360, height: 80 },
+        { tagName: 'header', role: 'banner' }
+      ),
+      el(
+        'shell.title',
+        'generic',
+        { x: 16, y: 10, width: 200, height: 30 },
+        { tagName: 'span', parentId: 'shell.header', text: 'Shop' }
+      ),
+      el(
+        'shell.home',
+        'link',
+        { x: 16, y: 40, width: 120, height: 30 },
+        { tagName: 'a', role: 'link', parentId: 'shell.header', text: 'Start' }
+      ),
       ...table(760),
     ];
     const a = reach(elements)!.above;
@@ -174,12 +278,54 @@ describe('primary content: reach and what stands above it', () => {
     expect(a.elementIds).toEqual(['shell.title', 'shell.home']);
   });
 
-  it('a region that wraps the table is not listed as standing above it; a region above it is', () => {
-    const page: Group = { key: 'view.region', kind: 'region', rect: { x: 0, y: 0, width: 360, height: 1550 } };
-    const intro: Group = { key: 'intro', kind: 'region', rect: { x: 0, y: 80, width: 360, height: 180 } };
+  it('an unregistered text block inside a registered header is chrome', () => {
     const elements = [
-      el('view.heading', 'heading', { x: 16, y: 20, width: 328, height: 40 }, { tagName: 'h1', group: page, text: 'Projekte' }),
-      el('view.intro', 'paragraph', { x: 16, y: 80, width: 328, height: 180 }, { tagName: 'p', group: intro, text: 'Einleitung' }),
+      el(
+        'shell.header',
+        'generic',
+        { x: 0, y: 0, width: 360, height: 80 },
+        { tagName: 'header', role: 'banner' }
+      ),
+      ...table(760),
+    ];
+    const blocks: QualityTextBlock[] = [
+      {
+        id: 'dom:span.brand#1',
+        tagName: 'span',
+        text: 'Shop',
+        parentId: 'shell.header',
+        rect: { x: 16, y: 10, width: 200, height: 30 },
+      },
+    ];
+    const a = reach(elements, PHONE, blocks)!.above;
+    expect(a.chromePx).toBe(80);
+    expect(a.prosePx).toBe(0);
+  });
+
+  it('a region that wraps the table is not listed as standing above it; a region above it is', () => {
+    const page: Group = {
+      key: 'view.region',
+      kind: 'region',
+      rect: { x: 0, y: 0, width: 360, height: 1550 },
+    };
+    const intro: Group = {
+      key: 'intro',
+      kind: 'region',
+      rect: { x: 0, y: 80, width: 360, height: 180 },
+    };
+    const elements = [
+      el(
+        'view.heading',
+        'heading',
+        { x: 16, y: 20, width: 328, height: 40 },
+        { tagName: 'h1', group: page, text: 'Projekte' }
+      ),
+      el(
+        'view.intro',
+        'paragraph',
+        { x: 16, y: 80, width: 328, height: 180 },
+        { tagName: 'p', group: intro, text: 'Einleitung' }
+      ),
       ...table(760),
     ];
     const a = reach(elements)!.above;
@@ -196,7 +342,13 @@ describe('primary content: reach and what stands above it', () => {
       ...e,
       rect: { ...e.rect, y: e.rect.y - 300 },
       structure: e.structure?.group
-        ? { ...e.structure, group: { ...e.structure.group, rect: { ...e.structure.group.rect, y: e.structure.group.rect.y - 300 } } }
+        ? {
+            ...e.structure,
+            group: {
+              ...e.structure.group,
+              rect: { ...e.structure.group.rect, y: e.structure.group.rect.y - 300 },
+            },
+          }
         : e.structure,
     }));
     const r = reach(scrolled, { ...PHONE, scrollY: 300 })!;
@@ -210,9 +362,19 @@ describe('primary content: reach and what stands above it', () => {
   });
 
   it('selects the table with the most members as the primary content', () => {
-    const elements = [...table(100, 40, 'small'), ...table(300, 400, 'big'), el('big.row', 'generic', { x: 16, y: 340, width: 328, height: 40 }, {
-      tagName: 'tr', group: { key: 'big', kind: 'table', rect: { x: 16, y: 300, width: 328, height: 400 } },
-    })];
+    const elements = [
+      ...table(100, 40, 'small'),
+      ...table(300, 400, 'big'),
+      el(
+        'big.row',
+        'generic',
+        { x: 16, y: 340, width: 328, height: 40 },
+        {
+          tagName: 'tr',
+          group: { key: 'big', kind: 'table', rect: { x: 16, y: 300, width: 328, height: 400 } },
+        }
+      ),
+    ];
     expect(selectPrimaryContent(collectGroups(elements))?.key).toBe('big');
   });
 });

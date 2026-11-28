@@ -11,10 +11,14 @@
  *     a control group too large for its fields, or the primary content (the
  *     largest table) pushed off the first screen by what stands above it,
  *     with a penalty that grows with distance (`disproportionate-space.ts`,
- *     `primary-content.ts`). This component never rises as the primary
- *     content and the controls above it move further down; the combined
- *     score inherits that only while the other two components hold
- *     constant, since neither of them is position-monotone;
+ *     `primary-content.ts`). As the primary content and the controls above
+ *     it move further down, crossing the reach boundary never lowers this
+ *     component's charge, and once the content is off the first screen the
+ *     component never rises; while the content still reaches, a control
+ *     cluster running past the fold beside it is judged by its clipped
+ *     share and can lose that charge (see the module's header). The
+ *     combined score inherits only what holds here, and only while the
+ *     other two components hold constant: neither is position-monotone;
  *  3. `primaryActionBelowFold` — a primary function entirely below the first
  *     screen while other groups sit on it (`primary-action.ts`).
  *
@@ -77,7 +81,13 @@ export const informationDensity: MetricFunction = (elements, viewport, page) => 
   });
   const groups = collectGroups(rendered);
   const redundantRaw = redundantText(elements, viewport, page?.textBlocks);
-  const spaceRaw = disproportionateSpace(groups, viewport, haveStructure, elements, page?.textBlocks);
+  const spaceRaw = disproportionateSpace(
+    groups,
+    viewport,
+    haveStructure,
+    elements,
+    page?.textBlocks
+  );
   const foldRaw = primaryActionBelowFold(rendered, groups, viewport, haveStructure);
   const redundant = { ...redundantRaw, hits: redundantRaw.hits.map(split) };
   const space = { ...spaceRaw, hits: spaceRaw.hits.map(split) };
@@ -85,13 +95,25 @@ export const informationDensity: MetricFunction = (elements, viewport, page) => 
 
   const unmeasured: Array<{ input: string; reason: string }> = [];
   if (redundant.score === null)
-    unmeasured.push({ input: 'redundantText', reason: 'no candidate text element carries structure.text' });
+    unmeasured.push({
+      input: 'redundantText',
+      reason: 'no candidate text element carries structure.text',
+    });
   if (!haveStructure) {
-    unmeasured.push({ input: 'disproportionateSpace', reason: 'no element carries structure (functional groups)' });
-    unmeasured.push({ input: 'primaryActionBelowFold', reason: 'no element carries structure (functional groups)' });
+    unmeasured.push({
+      input: 'disproportionateSpace',
+      reason: 'no element carries structure (functional groups)',
+    });
+    unmeasured.push({
+      input: 'primaryActionBelowFold',
+      reason: 'no element carries structure (functional groups)',
+    });
   }
   if (page?.textBlocks === undefined)
-    unmeasured.push({ input: 'unregisteredTextBlocks', reason: 'page text blocks were not collected' });
+    unmeasured.push({
+      input: 'unregisteredTextBlocks',
+      reason: 'page text blocks were not collected',
+    });
 
   const score = combineComponents({
     redundantText: redundant.score,
@@ -104,7 +126,8 @@ export const informationDensity: MetricFunction = (elements, viewport, page) => 
     findings.push({
       severity: 'warning',
       message: `Redundant text: ${h.reason}`,
-      recommendation: 'Say it once: drop or merge the copy that restates the heading and the labels.',
+      recommendation:
+        'Say it once: drop or merge the copy that restates the heading and the labels.',
       elementIds: h.elementIds,
       regionIds: h.regionIds,
     });
@@ -159,6 +182,10 @@ export const informationDensity: MetricFunction = (elements, viewport, page) => 
       },
     },
     unmeasured,
-    firstViewport: { width: viewport.width, height: viewport.height, scrollY: viewport.scrollY ?? null },
+    firstViewport: {
+      width: viewport.width,
+      height: viewport.height,
+      scrollY: viewport.scrollY ?? null,
+    },
   });
 };

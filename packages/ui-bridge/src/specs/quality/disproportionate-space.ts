@@ -6,9 +6,9 @@
  *
  * Adjacent control groups (a search above a filter form) are judged as one
  * CLUSTER. A cluster is judged when at least one of its controls is on the
- * first screen, or when the primary content does not reach the first screen
- * and the cluster starts above it: such a cluster is part of what keeps the
- * answer off the first screen, wherever it sits. Four hit kinds, each naming
+ * first screen, or when it starts above the primary content's top (reached
+ * or not): such a cluster stands between the reader and the answer, wherever
+ * its controls sit. Four hit kinds, each naming
  * the groups and elements involved and carrying its own `penalty`:
  *
  *  - `stacked-singletons` — at least `STACK_MIN_CONTROLS` fields, each alone
@@ -30,15 +30,26 @@
  *    it replaces) plus `PRIMARY_BELOW_FOLD_PER_SCREEN` per screen the table
  *    starts below the fold.
  *
- * What is guaranteed, and why these rules: a share clipped to the first
- * screen falls as a cluster moves below the fold, and a cluster entirely
- * below it was skipped, so pushing content down used to raise the score. Now,
- * moving the primary content and the clusters that start above it further
- * down never raises THIS category's score: crossing the reach boundary swaps
- * at most one 35-point `out-of-proportion` for a `primary-below-fold` of at
- * least 35, the clusters above unreached content stay judged, and the
- * penalty grows with distance. Clusters that start below the table's top are
- * outside that guarantee. A data-entry form below the table is a separate
+ * Why these rules: a share clipped to the first screen falls as a cluster
+ * moves below the fold, and a cluster entirely below it was skipped, so
+ * pushing content down used to raise the score. What holds now (and is
+ * tested), as the primary content and the clusters that start above it move
+ * further down:
+ *
+ *  1. crossing the reach boundary never lowers the charge: it swaps at most
+ *     one 35-point `out-of-proportion` for a `primary-below-fold` of at
+ *     least 35;
+ *  2. once the primary content does not reach, moving further down never
+ *     raises this category's score: those clusters stay judged and the
+ *     penalty grows with distance;
+ *  3. when the clusters sit entirely above the table, the score never rises
+ *     at any position.
+ *
+ * The residual, kept deliberately: while the table reaches,
+ * `out-of-proportion` is judged by the cluster's CLIPPED first-screen share,
+ * so a cluster running past the fold beside the table (a tall sidebar) can
+ * lose that charge as it moves down. Clusters that start below the table's
+ * top are outside all three. A data-entry form below the table is a separate
  * subject (`primaryActionBelowFold`), so both may fire.
  *
  * The score is `max(0, 100 - Σ hit.penalty)`.
@@ -51,7 +62,11 @@ import type { Rect } from './geometry';
 import type { FunctionalGroup } from './functional-groups';
 import { bandRows, describeGroup, unionRect } from './functional-groups';
 import type { AboveThePrimaryContent } from './primary-content';
-import { primaryBelowFoldPenalty, primaryContentReach, selectPrimaryContent } from './primary-content';
+import {
+  primaryBelowFoldPenalty,
+  primaryContentReach,
+  selectPrimaryContent,
+} from './primary-content';
 
 /** Tunable: control groups closer than this (px, vertically) are one cluster. */
 export const CLUSTER_GAP_PX = 32;
@@ -97,7 +112,14 @@ export interface DisproportionHit {
 export interface DisproportionResult {
   score: number | null;
   hits: DisproportionHit[];
-  groups: Array<{ key: string; kind: string; label: string | null; firstScreenShare: number; fields: number; buttons: number }>;
+  groups: Array<{
+    key: string;
+    kind: string;
+    label: string | null;
+    firstScreenShare: number;
+    fields: number;
+    buttons: number;
+  }>;
   primaryContent: { key: string; firstScreenShare: number } | null;
 }
 
@@ -191,21 +213,32 @@ export function disproportionateSpace(
   }
 
   const hits: DisproportionHit[] = [];
-  const crowding: Array<{ groupKeys: string[]; elementIds: string[]; names: string; rect: Rect; fields: number }> = [];
+  const crowding: Array<{
+    groupKeys: string[];
+    elementIds: string[];
+    names: string;
+    rect: Rect;
+    fields: number;
+  }> = [];
   for (const cluster of clusters) {
     const rect = cluster.map((g) => g.rect).reduce(unionRect);
     const share = firstScreenShare(rect, viewport);
     const fields = cluster.flatMap((g) => g.fields);
     const buttons = cluster.flatMap((g) => g.buttons);
     // A cluster with a control ON the first screen spends first-screen space;
-    // one that starts above unreached primary content keeps it off the first
-    // screen, wherever the cluster sits (document coordinates, never clipped).
+    // one that starts above the primary content stands between the reader and
+    // it, reached or not, wherever its controls sit (document coordinates,
+    // never clipped).
     const onFirstScreen =
       share > 0 && [...fields, ...buttons].some((c) => documentTop(c.rect, viewport) < H);
-    const aboveUnreached = unreached && documentTop(rect, viewport) < primaryTop;
-    if (!onFirstScreen && !aboveUnreached) continue;
+    const abovePrimary = primary !== undefined && documentTop(rect, viewport) < primaryTop;
+    if (!onFirstScreen && !abovePrimary) continue;
     const groupKeys = cluster.map((g) => g.key);
-    const elementIds = [...groupKeys, ...fields.map((f) => f.elementId), ...buttons.map((b) => b.elementId)];
+    const elementIds = [
+      ...groupKeys,
+      ...fields.map((f) => f.elementId),
+      ...buttons.map((b) => b.elementId),
+    ];
     const names = cluster.map(describeGroup).join(' + ');
     const base = { groupKeys, firstScreenShare: round3(share), rect };
 
@@ -225,14 +258,15 @@ export function disproportionateSpace(
     }
 
     const rows = bandRows([...fields, ...buttons]);
-    const mergeable: string[] = [];
+    const mergeable = new Set<string>();
     let pairs = 0;
     for (let i = 0; i + 1 < rows.length; i++) {
       const both = [...rows[i], ...rows[i + 1]];
-      const needed = both.reduce((s, el) => s + el.rect.width, 0) + MERGE_GAP_PX * (both.length - 1);
+      const needed =
+        both.reduce((s, el) => s + el.rect.width, 0) + MERGE_GAP_PX * (both.length - 1);
       if (needed <= rect.width) {
         pairs++;
-        for (const el of both) if (!mergeable.includes(el.elementId)) mergeable.push(el.elementId);
+        for (const el of both) mergeable.add(el.elementId);
       }
     }
     if (pairs > 0) {
@@ -285,7 +319,10 @@ export function disproportionateSpace(
         : reach.screensBelow > 0
           ? `${reach.screensBelow} screens below the ${H}px first screen`
           : `${reach.topPx - H}px below the end of the ${H}px first screen`;
-    const ids = Array.from(new Set([reach.primary.key, ...reach.above.regionIds, ...reach.above.elementIds]));
+    // The table first, then the registered elements above it, then the regions.
+    const ids = Array.from(
+      new Set([reach.primary.key, ...reach.above.elementIds, ...reach.above.regionIds])
+    );
     hits.push({
       kind: 'primary-below-fold',
       groupKeys: [reach.primary.key],
