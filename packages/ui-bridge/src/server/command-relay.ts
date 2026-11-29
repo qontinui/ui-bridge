@@ -83,6 +83,9 @@ export type CommandListener = (command: QueuedCommand) => boolean | void;
 /** The `caps` entry a client declares when it runs one dedupe key once (`relay/command-dedupe.ts`). */
 const DEDUPE_CAPABILITY = 'dedupe';
 
+/** The most replaced stream ids remembered for one tab that holds a listener. */
+const MAX_REPLACED_STREAMS_PER_TAB = 16;
+
 export interface TabListener {
   tabId: string;
   callback: CommandListener;
@@ -610,7 +613,8 @@ export class CommandRelay {
   /**
    * The streams a tab's newer stream replaced here, with when, so a heartbeat
    * that still names one is not read as the tab streaming elsewhere
-   * (`noteHeartbeatStream`). Kept `rotateGraceMs + reconnectGraceMs`.
+   * (`noteHeartbeatStream`). Kept while the tab holds a listener here, else
+   * `rotateGraceMs + reconnectGraceMs`.
    */
   private readonly replacedStreams: Map<string, Map<string, number>>;
   /**
@@ -3490,6 +3494,19 @@ export class CommandRelay {
   private pruneReplacedStreams(tabId: string, now: number): void {
     const ids = this.replacedStreams.get(tabId);
     if (!ids) return;
+    // While the tab holds a listener here, what it replaced stays known: an
+    // older page that shares the tab id keeps beating its own, unclosed
+    // stream (`addCommandListener` leaves it open), and forgetting it would
+    // let that page kill the tab's current listener. Bounded by a cap, and by
+    // the window once the tab holds none.
+    if (this.tabListeners.has(tabId)) {
+      while (ids.size > MAX_REPLACED_STREAMS_PER_TAB) {
+        const oldest = ids.keys().next().value;
+        if (oldest === undefined) break;
+        ids.delete(oldest);
+      }
+      return;
+    }
     const memoryMs = this.replacedStreamMemoryMs();
     for (const [streamId, at] of ids) if (now - at > memoryMs) ids.delete(streamId);
     if (ids.size === 0) this.replacedStreams.delete(tabId);
