@@ -22,7 +22,9 @@
  *                The answer is read, and retried / reported by `postResult`
  *                (see `./result-post`)
  *   4. POST      `{basePath}/heartbeat`  — every `heartbeatIntervalMs`,
- *                naming the current stream (`streamId`) once it has connected
+ *                naming the current stream (`streamId`) once it has connected;
+ *                timer and stream `ping` share one throttle, and a 429/503
+ *                `Retry-After` pauses both (see `./heartbeat`)
  *
  * Stream lifecycle (plan
  * `2026-11-09-a-dead-relay-tab-stays-the-operators-primary-and-a-command-sent-during-a-stream-reopen-is-lost`,
@@ -61,6 +63,7 @@ import { createCommandDedupe, dedupeKeyOf } from './command-dedupe';
 import { randomUuid } from './random-uuid';
 import { buildActionFailureDetails, codeOfThrown } from '../diagnostics';
 import { postResult } from './result-post';
+import { createHeartbeatLoop } from './heartbeat';
 import { safeJsonStringify } from '../core/wire-json';
 import { STREAM_CAPABILITIES, createStreamLifecycle, type QueuedCommand } from './stream-lifecycle';
 
@@ -403,7 +406,6 @@ export function startRelayClient(config: RelayClientConfig): RelayClientHandle {
   // ends at once and silently, so a torn-down client never re-POSTs or
   // reports into the client that replaced it.
   const stopController = new AbortController();
-  let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
   // This page instance. Its id rides on every stream GET, and its memory of
   // the commands it ran is what lets a relay redeliver into it safely.
   const outcomes = createCommandDedupe<CommandOutcome>();
@@ -420,7 +422,7 @@ export function startRelayClient(config: RelayClientConfig): RelayClientHandle {
     isStopped: () => stopped,
     isOpaqueOrigin,
     onCommand: (command, fromStream) => void processCommand(command, fromStream),
-    onPing: () => maybeSendHeartbeat(),
+    onPing: () => heartbeat.maybeSendHeartbeat(),
   });
   const { connect, closeStreams, cancelReconnect } = lifecycle;
 
@@ -513,24 +515,17 @@ export function startRelayClient(config: RelayClientConfig): RelayClientHandle {
   };
 
   // ----- Heartbeat -----
-  //
-  // `setInterval` alone cannot hold this cadence: browsers clamp timers in
-  // hidden tabs to ~1 firing per minute. So the beat is ALSO driven by the
-  // server's `ping` events, which arrive as bytes on the open command stream
-  // and are therefore not subject to timer throttling. `maybeSendHeartbeat`
-  // is the shared entry point both paths go through; it collapses them to a
-  // single cadence and prevents overlapping in-flight beats (a heartbeat POST
-  // has been measured at 1-8s on a loaded dev server).
-  let lastHeartbeatStartedAt = 0;
-  let heartbeatInFlight = false;
-  /** Whether the current run of heartbeats has had its ownership claim refused. */
-  let ownershipRefused = false;
-
-  const sendHeartbeat = async () => {
-    if (heartbeatInFlight || isOpaqueOrigin()) return;
-    heartbeatInFlight = true;
-    lastHeartbeatStartedAt = Date.now();
-    try {
+  // The loop, its throttle and what the client does with the answer live in
+  // `./heartbeat` (plan D5).
+  const heartbeat = createHeartbeatLoop({
+    basePath,
+    heartbeatIntervalMs,
+    headers: postHeaders,
+    isStopped: () => stopped,
+    isOpaqueOrigin,
+    forceReconnect,
+    onError,
+    buildBody: () => {
       const body: Record<string, unknown> = {
         timestamp: Date.now(),
         tabId,
@@ -551,71 +546,16 @@ export function startRelayClient(config: RelayClientConfig): RelayClientHandle {
       // is bound to another identity.
       const streamId = lifecycle.currentStreamId();
       if (streamId !== undefined) body.streamId = streamId;
-
-      const resp = await fetch(`${basePath}/heartbeat`, {
-        method: 'POST',
-        headers: postHeaders(),
-        body: JSON.stringify(body),
-      });
-      // Recovery: the server reports whether our tabId is a registered SSE
-      // listener. If not (e.g. a silent stream drop), force a full reconnect.
-      if (resp.ok) {
-        try {
-          const data = await resp.json();
-          const payload = data?.data ?? data;
-          const tabRegistered = payload?.tabRegistered ?? null;
-          if (tabRegistered === false) forceReconnect();
-          // A refused ownership claim leaves this tab unregistered, and a
-          // scoped caller cannot reach an unregistered tab. Report it once
-          // per run of refusals rather than failing silently on every beat.
-          // `STREAM_IDENTITY_CHANGED` says the stream this page holds is
-          // bound to an identity the page no longer has (a re-login):
-          // reopening it under the current one is the fix.
-          if (payload?.ownershipAssigned === false) {
-            const reason =
-              typeof payload.ownerChangeRejected === 'string'
-                ? payload.ownerChangeRejected
-                : 'unknown';
-            if (reason === 'STREAM_IDENTITY_CHANGED') forceReconnect();
-            if (!ownershipRefused) {
-              ownershipRefused = true;
-              onError(
-                `[UIBridge] Relay refused this tab's ownership claim (${reason}); ` +
-                  'scoped callers cannot reach the tab until it registers under the authenticated user.'
-              );
-            }
-          } else {
-            ownershipRefused = false;
-          }
-        } catch {
-          /* older server — no recovery payload */
-        }
-      }
-    } catch {
-      /* non-fatal */
-    } finally {
-      heartbeatInFlight = false;
-    }
-  };
-
-  /**
-   * Send a heartbeat unless one was started within the last interval. Called
-   * by the (throttleable) timer AND by every server `ping`, so whichever
-   * clock is actually running keeps the tab registered.
-   */
-  const maybeSendHeartbeat = () => {
-    if (stopped) return;
-    if (Date.now() - lastHeartbeatStartedAt < heartbeatIntervalMs) return;
-    void sendHeartbeat();
-  };
+      return body;
+    },
+  });
 
   // ----- Boot -----
   connect('replace');
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibility);
   }
-  void sendHeartbeat();
-  heartbeatInterval = setInterval(() => void sendHeartbeat(), heartbeatIntervalMs);
+  heartbeat.start();
 
   return {
     tabId,
@@ -630,10 +570,7 @@ export function startRelayClient(config: RelayClientConfig): RelayClientHandle {
       closeStreams();
       cancelReconnect();
       outcomes.releaseOutcomes();
-      if (heartbeatInterval) {
-        clearInterval(heartbeatInterval);
-        heartbeatInterval = null;
-      }
+      heartbeat.stop();
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibility);
       }

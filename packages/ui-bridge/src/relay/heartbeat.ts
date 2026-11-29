@@ -1,0 +1,185 @@
+/**
+ * The relay client's heartbeat loop: `POST {basePath}/heartbeat` on a timer and
+ * on every server `ping`, through one throttle, and what the client does with
+ * the answer.
+ *
+ * Pacing (plan
+ * 2026-11-08-ui-bridge-relay-client-drops-refused-results-and-heartbeats-silently,
+ * D5):
+ *
+ * - `setInterval` alone cannot hold the cadence — browsers clamp timers in
+ *   hidden tabs to ~1 firing per minute — so the beat is ALSO driven by the
+ *   server's `ping` events, which arrive as bytes on the open command stream
+ *   and are not throttled. Both clocks go through {@link maybeSendHeartbeat},
+ *   which collapses them to one cadence and never overlaps an in-flight beat (a
+ *   heartbeat POST has been measured at 1-8 s on a loaded dev server). The
+ *   throttle window is the interval narrowed by {@link HEARTBEAT_JITTER_MS}, so
+ *   a clock firing a few ms early is not skipped: the steady cadence stays one
+ *   beat per interval and the merged ceiling is ⌈60 000 / 9 000⌉ = 7 a minute
+ *   at the default 10 s interval.
+ * - A 429 or 503 carrying `Retry-After` silences both clocks until it passes,
+ *   clamped to {@link HEARTBEAT_MAX_SUPPRESS_MS} so a bogus header cannot
+ *   silence a tab for longer.
+ * - A refused beat (non-2xx, or no answer at all) is reported through
+ *   `onError` once per run of refusals; the next 2xx re-arms the report.
+ *
+ * Recovery from the answer: `tabRegistered: false` says the relay holds no
+ * stream for this tab, and `ownershipAssigned: false` that its ownership
+ * claim was refused (reported once per run; `STREAM_IDENTITY_CHANGED`
+ * reopens the stream under the page's current identity).
+ */
+
+import { parseRetryAfter } from './result-post';
+
+/** How much earlier than a full interval a beat may start (D5). */
+export const HEARTBEAT_JITTER_MS = 1000;
+/** The longest a `Retry-After` may silence the heartbeat (D5). */
+export const HEARTBEAT_MAX_SUPPRESS_MS = 60_000;
+
+export interface HeartbeatConfig {
+  basePath: string;
+  heartbeatIntervalMs: number;
+  /** The beat's JSON body, built fresh for every beat. */
+  buildBody: () => Record<string, unknown>;
+  /** The beat's request headers, resolved fresh for every beat. */
+  headers: () => Record<string, string>;
+  isStopped: () => boolean;
+  isOpaqueOrigin: () => boolean;
+  /** Close and reopen the command stream. */
+  forceReconnect: () => void;
+  onError: (message: string, error?: unknown) => void;
+}
+
+export interface HeartbeatLoop {
+  /** Beat now unless throttled, in flight, or suppressed by `Retry-After`. */
+  maybeSendHeartbeat(): void;
+  /** Send the boot beat and start the timer. */
+  start(): void;
+  /** Stop the timer. Idempotent. */
+  stop(): void;
+}
+
+export function createHeartbeatLoop(config: HeartbeatConfig): HeartbeatLoop {
+  const {
+    basePath,
+    heartbeatIntervalMs,
+    buildBody,
+    headers,
+    isStopped,
+    isOpaqueOrigin,
+    forceReconnect,
+    onError,
+  } = config;
+  const throttleMs = Math.max(0, heartbeatIntervalMs - HEARTBEAT_JITTER_MS);
+
+  let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+  let lastHeartbeatStartedAt = 0;
+  let heartbeatInFlight = false;
+  /** No beat from either clock before this epoch ms (a `Retry-After`). */
+  let heartbeatSuppressedUntil = 0;
+  /** Whether the current run of refused beats has been reported. */
+  let refusalReported = false;
+  /** Whether the current run of heartbeats has had its ownership claim refused. */
+  let ownershipRefused = false;
+
+  const reportRefusal = (detail: string, error?: unknown) => {
+    if (refusalReported || isStopped()) return;
+    refusalReported = true;
+    onError(
+      `[UIBridge] Relay refused this tab's heartbeat (${detail}); ` +
+        'the tab may age out of the relay until a beat is accepted.',
+      error
+    );
+  };
+
+  const readRecovery = async (resp: Response) => {
+    try {
+      const data = await resp.json();
+      const payload = data?.data ?? data;
+      // Recovery: the server reports whether our tabId is a registered SSE
+      // listener. If not (e.g. a silent stream drop), force a full reconnect.
+      const tabRegistered = payload?.tabRegistered ?? null;
+      if (tabRegistered === false) forceReconnect();
+      // A refused ownership claim leaves this tab unregistered, and a
+      // scoped caller cannot reach an unregistered tab. Report it once
+      // per run of refusals rather than failing silently on every beat.
+      // `STREAM_IDENTITY_CHANGED` says the stream this page holds is
+      // bound to an identity the page no longer has (a re-login):
+      // reopening it under the current one is the fix.
+      if (payload?.ownershipAssigned === false) {
+        const reason =
+          typeof payload.ownerChangeRejected === 'string' ? payload.ownerChangeRejected : 'unknown';
+        if (reason === 'STREAM_IDENTITY_CHANGED') forceReconnect();
+        if (!ownershipRefused) {
+          ownershipRefused = true;
+          onError(
+            `[UIBridge] Relay refused this tab's ownership claim (${reason}); ` +
+              'scoped callers cannot reach the tab until it registers under the authenticated user.'
+          );
+        }
+      } else {
+        ownershipRefused = false;
+      }
+    } catch {
+      /* older server — no recovery payload */
+    }
+  };
+
+  const sendHeartbeat = async () => {
+    if (heartbeatInFlight || isOpaqueOrigin()) return;
+    heartbeatInFlight = true;
+    lastHeartbeatStartedAt = Date.now();
+    try {
+      const resp = await fetch(`${basePath}/heartbeat`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify(buildBody()),
+      });
+      if (resp.ok) {
+        refusalReported = false;
+        await readRecovery(resp);
+        return;
+      }
+      const status = typeof resp.status === 'number' ? resp.status : 0;
+      let suppressedFor: number | null = null;
+      if (status === 429 || status === 503) {
+        const wait = parseRetryAfter(resp.headers?.get?.('Retry-After'), Date.now());
+        if (wait !== null) {
+          suppressedFor = Math.min(wait, HEARTBEAT_MAX_SUPPRESS_MS);
+          heartbeatSuppressedUntil = Date.now() + suppressedFor;
+        }
+      }
+      reportRefusal(
+        suppressedFor === null
+          ? `HTTP ${status}`
+          : `HTTP ${status}, pausing beats for ${suppressedFor} ms per Retry-After`
+      );
+    } catch (e) {
+      reportRefusal('no answer', e);
+    } finally {
+      heartbeatInFlight = false;
+    }
+  };
+
+  const maybeSendHeartbeat = () => {
+    if (isStopped()) return;
+    const now = Date.now();
+    if (now < heartbeatSuppressedUntil) return;
+    if (now - lastHeartbeatStartedAt < throttleMs) return;
+    void sendHeartbeat();
+  };
+
+  return {
+    maybeSendHeartbeat,
+    start() {
+      void sendHeartbeat();
+      heartbeatInterval = setInterval(() => maybeSendHeartbeat(), heartbeatIntervalMs);
+    },
+    stop() {
+      if (heartbeatInterval) {
+        clearInterval(heartbeatInterval);
+        heartbeatInterval = null;
+      }
+    },
+  };
+}
