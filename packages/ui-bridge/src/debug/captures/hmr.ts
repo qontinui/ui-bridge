@@ -108,101 +108,63 @@ function processHmrMessage(data: string, emit: Emit): void {
 }
 
 // ---------------------------------------------------------------------------
-// WebSocket interception (Next.js 15+)
+// Constructor interception (WebSocket for Next.js 15+, EventSource for ≤14)
 // ---------------------------------------------------------------------------
 
-function installWebSocketCapture(emit: Emit, cleanups: (() => void)[]): void {
-  if (!window.WebSocket) return;
-
-  const OriginalWebSocket = window.WebSocket;
-  const trackedSockets: WebSocket[] = [];
-
-  // Wrap WebSocket constructor to intercept HMR connections
-  const PatchedWebSocket = function (
-    this: WebSocket,
-    url: string | URL,
-    protocols?: string | string[]
-  ) {
-    const ws = new OriginalWebSocket(url, protocols);
-    const urlStr = typeof url === 'string' ? url : url.toString();
-
-    if (isHmrUrl(urlStr)) {
-      ws.addEventListener('message', (event: MessageEvent) => {
-        if (typeof event.data === 'string') {
-          processHmrMessage(event.data, emit);
-        }
-      });
-      trackedSockets.push(ws);
-    }
-
-    return ws;
-  } as unknown as typeof WebSocket;
-
-  PatchedWebSocket.prototype = OriginalWebSocket.prototype;
-  Object.defineProperty(PatchedWebSocket, 'CONNECTING', { value: OriginalWebSocket.CONNECTING });
-  Object.defineProperty(PatchedWebSocket, 'OPEN', { value: OriginalWebSocket.OPEN });
-  Object.defineProperty(PatchedWebSocket, 'CLOSING', { value: OriginalWebSocket.CLOSING });
-  Object.defineProperty(PatchedWebSocket, 'CLOSED', { value: OriginalWebSocket.CLOSED });
-
-  window.WebSocket = PatchedWebSocket;
-
-  cleanups.push(() => {
-    window.WebSocket = OriginalWebSocket;
-    for (const ws of trackedSockets) {
-      ws.close();
-    }
-    trackedSockets.length = 0;
-  });
+/** What an HMR transport the page creates needs to have for this capture. */
+interface Listenable {
+  addEventListener(type: 'message', fn: (event: MessageEvent) => void): void;
+  removeEventListener(type: 'message', fn: (event: MessageEvent) => void): void;
 }
 
-// ---------------------------------------------------------------------------
-// EventSource interception (Next.js ≤14 / fallback)
-// ---------------------------------------------------------------------------
+/**
+ * Wrap `window[name]` so an HMR connection the bundler creates is listened to.
+ *
+ * Uninstall DETACHES: it removes this capture's listeners and stops tracking,
+ * and never closes a socket — the dev server's HMR connection is the page's,
+ * and closing it would end hot reload (the provider retires an injected
+ * capture while the page runs). The original constructor is restored only
+ * while `window[name]` still holds this patch; a wrapper installed on top of
+ * it since is left in place, and the patch under it becomes an inert
+ * pass-through that tracks nothing and holds no reference to `emit`.
+ */
+function installConstructorCapture(
+  name: 'WebSocket' | 'EventSource',
+  emit: Emit,
+  cleanups: (() => void)[]
+): void {
+  const win = window as unknown as Record<string, unknown>;
+  const Original = win[name] as (new (...args: unknown[]) => Listenable) | undefined;
+  if (!Original) return;
 
-function installEventSourceCapture(emit: Emit, cleanups: (() => void)[]): void {
-  if (!window.EventSource) return;
+  let sink: Emit | null = emit;
+  const tracked: Array<{ source: Listenable; handler: (event: MessageEvent) => void }> = [];
 
-  const OriginalEventSource = window.EventSource;
-  const trackedSources: EventSource[] = [];
-
-  const messageHandler = (event: MessageEvent) => {
-    if (typeof event.data === 'string') {
-      processHmrMessage(event.data, emit);
+  const Patched = function (url: string | URL, second?: unknown) {
+    const source = new Original(url, second);
+    if (sink && isHmrUrl(typeof url === 'string' ? url : url.toString())) {
+      const handler = (event: MessageEvent) => {
+        if (sink && typeof event.data === 'string') processHmrMessage(event.data, sink);
+      };
+      source.addEventListener('message', handler);
+      tracked.push({ source, handler });
     }
-  };
+    return source;
+  } as unknown as Record<string, unknown> & { prototype: unknown };
 
-  // Wrap EventSource constructor to intercept HMR connections
-  const PatchedEventSource = function (
-    this: EventSource,
-    url: string | URL,
-    init?: EventSourceInit
-  ) {
-    const es = new OriginalEventSource(url, init);
-    const urlStr = typeof url === 'string' ? url : url.toString();
+  Patched.prototype = (Original as unknown as { prototype: unknown }).prototype;
+  for (const constant of ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']) {
+    const value = (Original as unknown as Record<string, unknown>)[constant];
+    if (value !== undefined) Object.defineProperty(Patched, constant, { value });
+  }
 
-    if (isHmrUrl(urlStr)) {
-      es.addEventListener('message', messageHandler);
-      trackedSources.push(es);
-    }
-
-    return es;
-  } as unknown as typeof EventSource;
-
-  PatchedEventSource.prototype = OriginalEventSource.prototype;
-  Object.defineProperty(PatchedEventSource, 'CONNECTING', {
-    value: OriginalEventSource.CONNECTING,
-  });
-  Object.defineProperty(PatchedEventSource, 'OPEN', { value: OriginalEventSource.OPEN });
-  Object.defineProperty(PatchedEventSource, 'CLOSED', { value: OriginalEventSource.CLOSED });
-
-  window.EventSource = PatchedEventSource;
+  win[name] = Patched;
 
   cleanups.push(() => {
-    window.EventSource = OriginalEventSource;
-    for (const es of trackedSources) {
-      es.close();
-    }
-    trackedSources.length = 0;
+    sink = null;
+    for (const { source, handler } of tracked) source.removeEventListener('message', handler);
+    tracked.length = 0;
+    if (win[name] === Patched) win[name] = Original;
   });
 }
 
@@ -216,8 +178,8 @@ export function installHmrCapture(emit: Emit): () => void {
   const cleanups: (() => void)[] = [];
 
   // Install both transports — the one matching the bundler will intercept
-  installWebSocketCapture(emit, cleanups); // Next.js 15+
-  installEventSourceCapture(emit, cleanups); // Next.js ≤14 / other bundlers
+  installConstructorCapture('WebSocket', emit, cleanups); // Next.js 15+
+  installConstructorCapture('EventSource', emit, cleanups); // Next.js ≤14 / other bundlers
 
   return () => {
     for (const cleanup of cleanups) {

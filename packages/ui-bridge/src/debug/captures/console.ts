@@ -61,12 +61,15 @@ export function installConsoleCapture(
   }
 ): () => void {
   const levels = options?.levels ?? DEFAULT_LEVELS;
-  const ignore = options?.ignore;
+  let ignore = options?.ignore;
+  // Dropped on uninstall, so a patch left under another wrapper (see below)
+  // keeps no reference to its capture's buffer.
+  let sink: Emit | null = emit;
   const record = (
     level: Exclude<ConsoleCapturedEvent['level'], 'unhandledrejection'>,
     args: unknown[]
   ) => {
-    if (!levels.has(level)) return;
+    if (!sink || !levels.has(level)) return;
     if (ignore) {
       // A throwing predicate must not break the page's console call (the real
       // console still runs below): treat the call as not ignored.
@@ -78,20 +81,19 @@ export function installConsoleCapture(
       }
       if (ignored) return;
     }
-    emit(makeEvent(level, argsToMessage(args), extractStack(args)));
+    sink(makeEvent(level, argsToMessage(args), extractStack(args)));
   };
 
-  // Each patch is a pass-through once this capture is uninstalled
-  // (`active` off). Uninstall restores a method's original only while the
+  // Each patch is a pass-through once this capture is uninstalled (`sink`
+  // dropped). Uninstall restores a method's original only while the
   // console slot still holds OUR patch: a wrapper someone installed on top of
   // it since (a dev overlay, an error reporter) is left in place, and our
   // patch underneath it keeps forwarding without recording.
-  let active = true;
   const levelNames = ['error', 'warn', 'debug', 'log', 'info'] as const;
   const patches = levelNames.map((level) => {
     const original = console[level];
     const patch = (...args: unknown[]) => {
-      if (active) record(level, args);
+      record(level, args);
       original.apply(console, args);
     };
     console[level] = patch;
@@ -99,12 +101,12 @@ export function installConsoleCapture(
   });
 
   const rejectionHandler = (event: PromiseRejectionEvent) => {
-    if (!levels.has('unhandledrejection')) return;
+    if (!sink || !levels.has('unhandledrejection')) return;
     const reason = event.reason;
     const message =
       reason instanceof Error ? reason.message : String(reason ?? 'Unhandled rejection');
     const stack = reason instanceof Error ? reason.stack : undefined;
-    emit(makeEvent('unhandledrejection', message, stack));
+    sink(makeEvent('unhandledrejection', message, stack));
   };
 
   if (typeof window !== 'undefined') {
@@ -112,7 +114,8 @@ export function installConsoleCapture(
   }
 
   return () => {
-    active = false;
+    sink = null;
+    ignore = undefined;
     for (const { level, original, patch } of patches) {
       if (console[level] === patch) console[level] = original;
     }
