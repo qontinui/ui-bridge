@@ -204,10 +204,11 @@ export function parseArgs(argv: string[]): LoginCliArgs {
   const help = has('--help') || has('-h');
   const passwordStdin = has('--password-stdin');
   // `reader.has` answers for boolean flags only (it skips value flags), so the
-  // value flag --password is detected by its token appearing in flag position.
-  const passwordFlagGiven = argv.some(
-    (tok, i) => tok === '--password' && (i === 0 || !VALUE_FLAGS.has(argv[i - 1]))
-  );
+  // value flag --password is detected by its token. Any `--password` token
+  // counts: one in value position is already refused as a flag-shaped value,
+  // and a duplicated value flag (`--email a --email --password x`) would
+  // otherwise slip a password past this check unread.
+  const passwordFlagGiven = argv.includes('--password');
   if (passwordStdin && passwordFlagGiven) {
     throw mkError('--password-stdin and --password are mutually exclusive');
   }
@@ -297,7 +298,16 @@ export function stripOneTrailingNewline(s: string): string {
  */
 export function resolveStdinPassword(args: LoginCliArgs, readStdin: () => string): LoginCliArgs {
   if (!args.passwordStdin || args.help) return args;
-  const password = stripOneTrailingNewline(readStdin());
+  let raw: string;
+  try {
+    raw = readStdin();
+  } catch (err) {
+    // A failed read (closed stdin, EAGAIN on a non-blocking one) is a usage
+    // error (exit 2), never the login-failed exit 1 an uncaught throw becomes.
+    const code = (err as NodeJS.ErrnoException)?.code ?? String(err);
+    throw new LoginCliArgError(`--password-stdin: could not read stdin (${code})`);
+  }
+  const password = stripOneTrailingNewline(raw);
   if (!password) {
     throw new LoginCliArgError(
       'need credentials: --password-stdin was given but stdin carried an empty password'

@@ -214,6 +214,22 @@ describe('--password-stdin', () => {
     expect(() => parseArgs(['--password', 'pw', ...STDIN_ARGS])).toThrow(/mutually exclusive/);
     // A trailing bare --password (no value) is still a conflict, not ignored.
     expect(() => parseArgs([...STDIN_ARGS, '--password'])).toThrow(/mutually exclusive/);
+    // A --password behind a duplicated value flag is still a conflict.
+    expect(() => parseArgs([...STDIN_ARGS, '--email', '--password', 'x'])).toThrow(
+      LoginCliArgError
+    );
+    // The --password=x form is refused too (as an unknown flag).
+    expect(() => parseArgs([...STDIN_ARGS, '--password=x'])).toThrow(LoginCliArgError);
+  });
+
+  it('maps a failing stdin read to a usage error, not an uncaught throw', () => {
+    const failing = (): string => {
+      throw Object.assign(new Error('bad fd'), { code: 'EBADF' });
+    };
+    expect(() => resolveStdinPassword(parseArgs([...STDIN_ARGS]), failing)).toThrow(
+      LoginCliArgError
+    );
+    expect(() => resolveStdinPassword(parseArgs([...STDIN_ARGS]), failing)).toThrow(/EBADF/);
   });
 
   it('does not consult UIB_LOGIN_PASSWORD when the flag is given', () => {
