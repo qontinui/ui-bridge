@@ -26,6 +26,10 @@
  *   landed, so it is reported as `delivery unconfirmed`, never as "not
  *   delivered". A refusal whose status arrived but whose body stalled is a
  *   definite refusal, reported without a code.
+ * - An attempt that may have landed — no answer, a network error, a 502 or 504
+ *   — makes every later verdict for that result `delivery unconfirmed`: a 404
+ *   `COMMAND_UNKNOWN` after it may only mean that attempt already settled the
+ *   command.
  * - A result that is not delivered produces exactly ONE `onError` call, naming
  *   the HTTP status and the refusal body's `code` and `lane` when present.
  * - The CALLER's `init.signal` is a stop, not a failure: once it aborts —
@@ -55,6 +59,12 @@ export const RESULT_POST_MIN_ATTEMPT_MS = 500;
 const REFUSAL_BODY_READ_LIMIT = 4096;
 
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+/**
+ * Retryable answers from a gateway that may have forwarded the POST before it
+ * failed, so the result may have landed. A 429 or 503 is a refusal before any
+ * processing and is not ambiguous.
+ */
+const AMBIGUOUS_STATUSES = new Set([502, 504]);
 
 /** Injected collaborators — real ones by default, fakes in tests. */
 export interface PostResultOptions {
@@ -249,6 +259,12 @@ export async function postResult(
   const stoppedByCaller = () => callerSignal?.aborted === true;
 
   let attempt = 0;
+  // Did an earlier attempt end without proving the relay did NOT take the
+  // result (a network error, a deadline, a 502 / 504 from a gateway that may
+  // have forwarded it)? Then a later refusal — notably 404 COMMAND_UNKNOWN,
+  // which is what a command that attempt already settled draws — cannot say
+  // the result was not delivered, only that delivery is unconfirmed.
+  let ambiguous = false;
   try {
     const startedAt = now();
     for (attempt = 1; ; attempt++) {
@@ -270,9 +286,10 @@ export async function postResult(
         if (stoppedByCaller()) return;
         failure = { detail: describeRefusal(resp.status, refusal) };
         if (!RETRYABLE_STATUSES.has(resp.status)) {
-          report(failure.detail, attempt);
+          report(failure.detail, attempt, undefined, ambiguous);
           return;
         }
+        if (AMBIGUOUS_STATUSES.has(resp.status)) ambiguous = true;
         const retryAfter = parseRetryAfter(resp.headers?.get?.('Retry-After'), now());
         waitMs = retryAfter ?? RESULT_POST_BACKOFF_MS * 2 ** (attempt - 1);
       } catch (e) {
@@ -287,7 +304,9 @@ export async function postResult(
             : {
                 detail: `network error (${e instanceof Error ? e.message : String(e)})`,
                 error: e,
+                unconfirmed: true,
               };
+        ambiguous = true;
         waitMs = RESULT_POST_BACKOFF_MS * 2 ** (attempt - 1);
       } finally {
         deadline.dispose();
@@ -295,7 +314,7 @@ export async function postResult(
       waitMs = Math.min(waitMs, RESULT_POST_MAX_WAIT_MS);
       const remaining = RESULT_POST_TOTAL_BUDGET_MS - (now() - startedAt);
       if (attempt >= RESULT_POST_MAX_ATTEMPTS || waitMs + RESULT_POST_MIN_ATTEMPT_MS > remaining) {
-        report(failure.detail, attempt, failure.error, failure.unconfirmed);
+        report(failure.detail, attempt, failure.error, failure.unconfirmed || ambiguous);
         return;
       }
       await sleep(waitMs, callerSignal);

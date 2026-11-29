@@ -613,3 +613,45 @@ describe('postResult · a retry needs a usable attempt window', () => {
     }
   });
 });
+
+describe('postResult · an ambiguous attempt makes a later refusal unconfirmed (review round 1)', () => {
+  const unknown = JSON.stringify({ success: false, code: 'COMMAND_UNKNOWN' });
+
+  it('network error, then 404 COMMAND_UNKNOWN -> one onError saying delivery unconfirmed', async () => {
+    const h = harness([{ networkError: true }, { status: 404, body: unknown }]);
+    await h.run();
+    expect(h.postTimes).toHaveLength(2);
+    expect(h.errors.map((e) => e.message)).toEqual([
+      '[UIBridge] Command result delivery unconfirmed: HTTP 404 COMMAND_UNKNOWN after 2 attempt(s)',
+    ]);
+  });
+
+  it.each([[502], [504]])(
+    '%i, then 404 COMMAND_UNKNOWN -> delivery unconfirmed (the first POST may have settled it)',
+    async (status) => {
+      const h = harness([{ status }, { status: 404, body: unknown }]);
+      await h.run();
+      expect(h.errors.map((e) => e.message)).toEqual([
+        '[UIBridge] Command result delivery unconfirmed: HTTP 404 COMMAND_UNKNOWN after 2 attempt(s)',
+      ]);
+    }
+  );
+
+  it('429, then 404 COMMAND_UNKNOWN -> not delivered (a 429 was never processed)', async () => {
+    const h = harness([
+      { status: 429, retryAfter: '1' },
+      { status: 404, body: unknown },
+    ]);
+    await h.run();
+    expect(h.errors.map((e) => e.message)).toEqual([
+      '[UIBridge] Command result was not delivered: HTTP 404 COMMAND_UNKNOWN after 2 attempt(s)',
+    ]);
+  });
+
+  it('three network errors -> delivery unconfirmed (any of them may have landed)', async () => {
+    const h = harness([{ networkError: true }]);
+    await h.run();
+    expect(h.errors).toHaveLength(1);
+    expect(h.errors[0].message).toContain('delivery unconfirmed: network error');
+  });
+});
