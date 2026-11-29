@@ -321,6 +321,11 @@ export async function postResult(
     }
   } catch (e) {
     if (stoppedByCaller()) return;
-    report(`unexpected error (${e instanceof Error ? e.message : String(e)})`, attempt, e);
+    report(
+      `unexpected error (${e instanceof Error ? e.message : String(e)})`,
+      attempt,
+      e,
+      ambiguous
+    );
   }
 }

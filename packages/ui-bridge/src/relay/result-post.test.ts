@@ -655,3 +655,28 @@ describe('postResult · an ambiguous attempt makes a later refusal unconfirmed (
     expect(h.errors[0].message).toContain('delivery unconfirmed: network error');
   });
 });
+
+describe('postResult · an unexpected error after an ambiguous attempt (review round 2)', () => {
+  it.each([
+    ['a network error', true],
+    ['a 429 (never processed)', false],
+  ])('after %s, a throwing sleep is reported with the matching verdict', async (_l, ambiguous) => {
+    const messages: string[] = [];
+    await postResult(
+      (() =>
+        ambiguous
+          ? Promise.reject(new TypeError('Failed to fetch'))
+          : Promise.resolve(new Response('', { status: 429 }))) as unknown as typeof fetch,
+      '/api/ui-bridge/commands',
+      { method: 'POST', body: '{}' },
+      {
+        onError: (message) => messages.push(message),
+        now: () => 0,
+        sleep: () => Promise.reject(new Error('timer broke')),
+      }
+    );
+    expect(messages).toEqual([
+      `[UIBridge] Command result ${ambiguous ? 'delivery unconfirmed' : 'was not delivered'}: unexpected error (timer broke) after 1 attempt(s)`,
+    ]);
+  });
+});
