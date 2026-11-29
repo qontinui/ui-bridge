@@ -22,6 +22,8 @@
  *   silence a tab for longer.
  * - A refused beat (non-2xx, or no answer at all) is reported through
  *   `onError` once per run of refusals; the next 2xx re-arms the report.
+ * - Each beat is bounded at {@link HEARTBEAT_TIMEOUT_FACTOR} intervals and
+ *   aborted by `stop()`; nothing a beat learns after `stop()` is reported.
  *
  * Recovery from the answer: `tabRegistered: false` says no relay instance
  * holds a stream for this tab; the stream is reopened only after
@@ -44,6 +46,23 @@ export const HEARTBEAT_MAX_SUPPRESS_MS = 60_000;
  * moment-stale presence read, and must not reopen a healthy stream.
  */
 export const UNREGISTERED_BEFORE_RECONNECT = 2;
+/**
+ * Each beat — its POST and the read of its answer — is abandoned after this
+ * many intervals, so one hung POST cannot hold the loop's in-flight flag (and
+ * with it every later beat) forever. Above one interval on purpose: a slow but
+ * live server (a beat has been measured at 1-8 s) still answers, and a beat
+ * hung from t=0 frees the loop at 1.5 intervals, so the next timer tick at 2
+ * intervals beats — inside the relay's default 3-interval active window.
+ */
+export const HEARTBEAT_TIMEOUT_FACTOR = 1.5;
+
+/** Raised when a beat outlives its bound. */
+class HeartbeatTimeoutError extends Error {
+  constructor(readonly timeoutMs: number) {
+    super(`heartbeat got no answer within ${timeoutMs} ms`);
+    this.name = 'HeartbeatTimeoutError';
+  }
+}
 
 export interface HeartbeatConfig {
   basePath: string;
@@ -80,6 +99,9 @@ export function createHeartbeatLoop(config: HeartbeatConfig): HeartbeatLoop {
     onError,
   } = config;
   const throttleMs = Math.max(0, heartbeatIntervalMs - HEARTBEAT_JITTER_MS);
+  const beatTimeoutMs = Math.round(heartbeatIntervalMs * HEARTBEAT_TIMEOUT_FACTOR);
+  /** Aborted by `stop()`: an in-flight beat's POST ends with the loop. */
+  const stopController = new AbortController();
 
   let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
   let lastHeartbeatStartedAt = 0;
@@ -103,9 +125,12 @@ export function createHeartbeatLoop(config: HeartbeatConfig): HeartbeatLoop {
     );
   };
 
-  const readRecovery = async (resp: Response) => {
+  const readRecovery = async (resp: Response, abandoned: () => boolean) => {
     try {
       const data = await resp.json();
+      // An answer read after the beat's bound expired, or after stop(), is
+      // not acted on.
+      if (abandoned() || isStopped()) return;
       const payload = data?.data ?? data;
       // Recovery: the server reports whether any relay instance holds a
       // stream for our tabId. If not on UNREGISTERED_BEFORE_RECONNECT answers
@@ -131,7 +156,7 @@ export function createHeartbeatLoop(config: HeartbeatConfig): HeartbeatLoop {
         const reason =
           typeof payload.ownerChangeRejected === 'string' ? payload.ownerChangeRejected : 'unknown';
         if (reason === 'STREAM_IDENTITY_CHANGED') forceReconnect();
-        if (!ownershipRefused) {
+        if (!ownershipRefused && !isStopped()) {
           ownershipRefused = true;
           onError(
             `[UIBridge] Relay refused this tab's ownership claim (${reason}); ` +
@@ -146,38 +171,70 @@ export function createHeartbeatLoop(config: HeartbeatConfig): HeartbeatLoop {
     }
   };
 
+  /**
+   * One beat: POST, then act on the answer. `abandoned()` turns true once the
+   * bound expired, so an answer that arrives after it is ignored.
+   */
+  const beat = async (signal: AbortSignal, abandoned: () => boolean) => {
+    const resp = await fetch(`${basePath}/heartbeat`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify(buildBody()),
+      signal,
+    });
+    if (abandoned() || isStopped()) return;
+    if (resp.ok) {
+      refusalReported = false;
+      await readRecovery(resp, abandoned);
+      return;
+    }
+    const status = typeof resp.status === 'number' ? resp.status : 0;
+    let suppressedFor: number | null = null;
+    if (status === 429 || status === 503) {
+      const wait = parseRetryAfter(resp.headers?.get?.('Retry-After'), Date.now());
+      if (wait !== null) {
+        suppressedFor = Math.min(wait, HEARTBEAT_MAX_SUPPRESS_MS);
+        heartbeatSuppressedUntil = Date.now() + suppressedFor;
+      }
+    }
+    reportRefusal(
+      suppressedFor === null
+        ? `HTTP ${status}`
+        : `HTTP ${status}, pausing beats for ${suppressedFor} ms per Retry-After`
+    );
+  };
+
   const sendHeartbeat = async () => {
     if (heartbeatInFlight || isOpaqueOrigin()) return;
     heartbeatInFlight = true;
     lastHeartbeatStartedAt = Date.now();
+    // This beat's abort: its bound expiring, or the loop stopping.
+    const attempt = new AbortController();
+    const onStop = () => attempt.abort();
+    stopController.signal.addEventListener('abort', onStop, { once: true });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    // Rejects when the bound expires, so a POST (or body read) that ignores
+    // its signal still frees the loop.
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        attempt.abort();
+        reject(new HeartbeatTimeoutError(beatTimeoutMs));
+      }, beatTimeoutMs);
+    });
+    expired.catch(() => {}); // only ever observed through the race
     try {
-      const resp = await fetch(`${basePath}/heartbeat`, {
-        method: 'POST',
-        headers: headers(),
-        body: JSON.stringify(buildBody()),
-      });
-      if (resp.ok) {
-        refusalReported = false;
-        await readRecovery(resp);
-        return;
-      }
-      const status = typeof resp.status === 'number' ? resp.status : 0;
-      let suppressedFor: number | null = null;
-      if (status === 429 || status === 503) {
-        const wait = parseRetryAfter(resp.headers?.get?.('Retry-After'), Date.now());
-        if (wait !== null) {
-          suppressedFor = Math.min(wait, HEARTBEAT_MAX_SUPPRESS_MS);
-          heartbeatSuppressedUntil = Date.now() + suppressedFor;
-        }
-      }
-      reportRefusal(
-        suppressedFor === null
-          ? `HTTP ${status}`
-          : `HTTP ${status}, pausing beats for ${suppressedFor} ms per Retry-After`
-      );
+      await Promise.race([beat(attempt.signal, () => timedOut), expired]);
     } catch (e) {
-      reportRefusal('no answer', e);
+      if (isStopped()) return;
+      reportRefusal(
+        e instanceof HeartbeatTimeoutError ? `no answer within ${e.timeoutMs} ms` : 'no answer',
+        e
+      );
     } finally {
+      clearTimeout(timer);
+      stopController.signal.removeEventListener('abort', onStop);
       heartbeatInFlight = false;
     }
   };
@@ -197,6 +254,7 @@ export function createHeartbeatLoop(config: HeartbeatConfig): HeartbeatLoop {
       heartbeatInterval = setInterval(() => maybeSendHeartbeat(), heartbeatIntervalMs);
     },
     stop() {
+      stopController.abort();
       if (heartbeatInterval) {
         clearInterval(heartbeatInterval);
         heartbeatInterval = null;
