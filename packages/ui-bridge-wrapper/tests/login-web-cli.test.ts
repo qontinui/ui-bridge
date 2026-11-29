@@ -216,9 +216,10 @@ describe('--password-stdin', () => {
     expect(() => parseArgs([...STDIN_ARGS, '--password'])).toThrow(/mutually exclusive/);
     // A --password behind a duplicated value flag is still a conflict.
     expect(() => parseArgs([...STDIN_ARGS, '--email', '--password', 'x'])).toThrow(
-      LoginCliArgError
+      /mutually exclusive/
     );
-    // The --password=x form is refused too (as an unknown flag).
+    // Regression guard: the --password=x form stays refused (by the pre-existing
+    // unknown-flag rule, not by this change).
     expect(() => parseArgs([...STDIN_ARGS, '--password=x'])).toThrow(LoginCliArgError);
   });
 
@@ -230,6 +231,15 @@ describe('--password-stdin', () => {
       LoginCliArgError
     );
     expect(() => resolveStdinPassword(parseArgs([...STDIN_ARGS]), failing)).toThrow(/EBADF/);
+    const plain = (): string => {
+      throw new Error('stdin is a terminal, not a pipe');
+    };
+    expect(() => resolveStdinPassword(parseArgs([...STDIN_ARGS]), plain)).toThrow(LoginCliArgError);
+    expect(() => resolveStdinPassword(parseArgs([...STDIN_ARGS]), plain)).toThrow(/terminal/);
+  });
+
+  it('prints usage for --help even beside the --password conflict', () => {
+    expect(parseArgs(['--help', ...STDIN_ARGS, '--password', 'x']).help).toBe(true);
   });
 
   it('does not consult UIB_LOGIN_PASSWORD when the flag is given', () => {

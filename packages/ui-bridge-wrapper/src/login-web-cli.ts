@@ -209,7 +209,8 @@ export function parseArgs(argv: string[]): LoginCliArgs {
   // and a duplicated value flag (`--email a --email --password x`) would
   // otherwise slip a password past this check unread.
   const passwordFlagGiven = argv.includes('--password');
-  if (passwordStdin && passwordFlagGiven) {
+  // `--help` still prints usage over the conflict, as it does over a bad --timeout.
+  if (passwordStdin && passwordFlagGiven && !help) {
     throw mkError('--password-stdin and --password are mutually exclusive');
   }
   const timeoutRaw = valueOf('--timeout');
@@ -349,7 +350,12 @@ async function main(): Promise<void> {
   try {
     // Before the --help exit, so the helper's own `!help` guard is the one
     // that keeps `--help --password-stdin` from blocking on stdin.
-    args = resolveStdinPassword(parseArgs(process.argv.slice(2)), () => readFileSync(0, 'utf8'));
+    args = resolveStdinPassword(parseArgs(process.argv.slice(2)), () => {
+      // A console stdin would block until EOF with no prompt and outside
+      // --timeout; refuse it so a mis-wired caller gets exit 2, not a hang.
+      if (process.stdin.isTTY) throw new Error('stdin is a terminal, not a pipe');
+      return readFileSync(0, 'utf8');
+    });
   } catch (err) {
     if (err instanceof LoginCliArgError) {
       process.stderr.write(`${err.message}\n\n${USAGE}`);
