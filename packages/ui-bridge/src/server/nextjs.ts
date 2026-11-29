@@ -969,6 +969,16 @@ function handleRelayRoute(
       // onerror) and recover by reopening the stream.
       // A refused claim is not told whether the tab holds a stream: that would
       // answer for a tab the caller does not own.
+      // The owner's beat names the stream its page holds; one this instance
+      // does not know means the tab streams elsewhere (plan D7). The listener
+      // here, delivering into nothing, is marked dead before the answer below
+      // reads the connected tabs.
+      if (registration.ownershipAssigned) {
+        relay.noteHeartbeatStream(
+          heartbeatTabId,
+          typeof body?.streamId === 'string' ? (body.streamId as string) : undefined
+        );
+      }
       const diag = relay.getTransportDiagnostics();
       const tabRegistered = registration.ownershipAssigned
         ? diag.connectedTabs.includes(heartbeatTabId)

@@ -123,6 +123,12 @@ export interface TabListener {
   /** While `dead`: the commands held for the tab's next stream, and the expiry. */
   deadSlot?: DeadSlot;
   /**
+   * Marks this stream dead for `reason` (the handle's `park`): the relay
+   * ending it from the side that heard of its death, as a heartbeat naming
+   * another stream does (`noteHeartbeatStream`).
+   */
+  markDead?: (reason: StreamEndReason) => void;
+  /**
    * When the stream was sent its `rotate` frame (stream-lease.ts), if it was.
    * A rotated stream delivers a bus command only when no other instance holds
    * the tab, and the tab's next stream closes it whatever page that stream
@@ -602,6 +608,12 @@ export class CommandRelay {
    */
   private readonly listenerTombstones: Map<string, ListenerTombstone>;
   /**
+   * The streams a tab's newer stream replaced here, with when, so a heartbeat
+   * that still names one is not read as the tab streaming elsewhere
+   * (`noteHeartbeatStream`). Kept `rotateGraceMs + reconnectGraceMs`.
+   */
+  private readonly replacedStreams: Map<string, Map<string, number>>;
+  /**
    * Tabs whose SSE warm-up `getControlSnapshot` was answered with a snapshot.
    * Only a resume of one of these skips its own warm-up, so a stream that
    * ends or is replaced before its warm-up ran does not cost its tab the only
@@ -752,6 +764,7 @@ export class CommandRelay {
     if (!g[key('TabMetadata')]) g[key('TabMetadata')] = new Map();
     if (!g[key('TabLastSuccess')]) g[key('TabLastSuccess')] = new Map();
     if (!g[key('ListenerTombstones')]) g[key('ListenerTombstones')] = new Map();
+    if (!g[key('ReplacedStreams')]) g[key('ReplacedStreams')] = new Map();
     if (!g[key('WarmedUpTabs')]) g[key('WarmedUpTabs')] = new Set();
     if (!g[key('TabGenerations')]) g[key('TabGenerations')] = new Map();
     if (!g[key('TabGenerationSeq')]) g[key('TabGenerationSeq')] = { n: 0 };
@@ -781,6 +794,7 @@ export class CommandRelay {
     this.tabMetadata = g[key('TabMetadata')];
     this.tabLastSuccess = g[key('TabLastSuccess')];
     this.listenerTombstones = g[key('ListenerTombstones')];
+    this.replacedStreams = g[key('ReplacedStreams')];
     this.warmedUpTabs = g[key('WarmedUpTabs')];
     this.tabGenerations = g[key('TabGenerations')];
     this.tabGenerationSeq = g[key('TabGenerationSeq')];
@@ -1038,6 +1052,7 @@ export class CommandRelay {
       if (tombstone.leaseReturn) continue;
       if (!this.recentTombstone(tabId, now)) this.listenerTombstones.delete(tabId);
     }
+    for (const tabId of [...this.replacedStreams.keys()]) this.pruneReplacedStreams(tabId, now);
     for (const tabId of this.warmedUpTabs) {
       if (!this.tabListeners.has(tabId) && !this.listenerTombstones.has(tabId)) {
         this.warmedUpTabs.delete(tabId);
@@ -2816,6 +2831,7 @@ export class CommandRelay {
         ? stream.clientInstanceId === priorPage
         : returning;
     this.tabListeners.set(id, tabListener);
+    this.rememberReplacedStream(id, replaced ? replaced.streamId : tombstone?.streamId, openedAt);
     this.disarmTimer(this.listenerTombstones.get(id)?.leaseReturn?.expiry);
     this.listenerTombstones.delete(id);
     // A stream replaced before it unsubscribed leaves its bus subscription
@@ -3082,6 +3098,7 @@ export class CommandRelay {
     const rotated = () => {
       tabListener.rotatedAt = Date.now();
     };
+    tabListener.markDead = park;
     return { streamId, unsubscribe, park, closedAtLease, rotated };
   }
 
@@ -3452,6 +3469,56 @@ export class CommandRelay {
   // --------------------------------------------------------------------------
   // Health
   // --------------------------------------------------------------------------
+
+  /** How long a replaced stream's id is remembered: a stale beat can land this late. */
+  private replacedStreamMemoryMs(): number {
+    return this.streamLeaseTimings.rotateGraceMs + this.reconnectGraceMs;
+  }
+
+  /** Remember `streamId` as replaced for `tabId`, and forget what has aged out. */
+  private rememberReplacedStream(tabId: string, streamId: string | undefined, now: number): void {
+    if (streamId === undefined) return;
+    let ids = this.replacedStreams.get(tabId);
+    if (!ids) {
+      ids = new Map();
+      this.replacedStreams.set(tabId, ids);
+    }
+    ids.set(streamId, now);
+    this.pruneReplacedStreams(tabId, now);
+  }
+
+  private pruneReplacedStreams(tabId: string, now: number): void {
+    const ids = this.replacedStreams.get(tabId);
+    if (!ids) return;
+    const memoryMs = this.replacedStreamMemoryMs();
+    for (const [streamId, at] of ids) if (now - at > memoryMs) ids.delete(streamId);
+    if (ids.size === 0) this.replacedStreams.delete(tabId);
+  }
+
+  /**
+   * A heartbeat from the tab's verified owner named `streamId` (D7). The
+   * beat's page streams somewhere; when that is neither this instance's
+   * listener for the tab nor one this instance replaced within
+   * `rotateGraceMs + reconnectGraceMs`, the tab streams on another instance
+   * and this instance's open listener is delivering into nothing: it is
+   * marked dead (D2), which also gives up its bus membership. A beat naming
+   * no stream proves nothing and changes nothing (a legacy client sends
+   * none), and neither does one for a tab this instance holds no open stream
+   * for.
+   *
+   * Returns whether it marked the listener dead.
+   */
+  noteHeartbeatStream(tabId: string, streamId: string | undefined): boolean {
+    if (streamId === undefined) return false;
+    const listener = this.tabListeners.get(tabId);
+    if (!listener || !isOpenListener(listener) || listener.streamId === undefined) return false;
+    if (listener.streamId === streamId) return false;
+    this.pruneReplacedStreams(tabId, Date.now());
+    if (this.replacedStreams.get(tabId)?.has(streamId)) return false;
+    if (!listener.markDead) return false;
+    listener.markDead('superseded');
+    return true;
+  }
 
   /**
    * Record a heartbeat from the browser, optionally per-tab.
@@ -3976,6 +4043,7 @@ export class CommandRelay {
     for (const timer of this.relayTimers) clearTimeout(timer);
     this.relayTimers.clear();
 
+    this.replacedStreams.clear();
     this.tabHeartbeats.clear();
     this.tabMetadata.clear();
     this.tabLastSuccess.clear();
