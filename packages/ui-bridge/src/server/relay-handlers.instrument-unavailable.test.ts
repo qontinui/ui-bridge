@@ -233,3 +233,36 @@ describe('relayed idle reads · the tab answers IDLE_DETECTOR_UNAVAILABLE', () =
     expect(rawCode(r)).toBe('IDLE_DETECTOR_UNAVAILABLE');
   });
 });
+
+describe('the instrument prefix fills in a code only when the result carries none (review round 2)', () => {
+  it.each([
+    [
+      "a handler's own hoisted code is kept verbatim",
+      { success: false, error: CAPTURE_MSG, code: 'TERMINAL_EXITED' },
+      'TERMINAL_EXITED',
+    ],
+    [
+      'an SDK errorCode is mapped as usual',
+      {
+        success: false,
+        error: CAPTURE_MSG,
+        failureDetails: { errorCode: 'ELEMENT_NOT_FOUND', message: CAPTURE_MSG },
+      },
+      'UB-ELEM-NOT-FOUND',
+    ],
+    [
+      'no code at all → the prefix answers the canonical code',
+      { success: false, error: CAPTURE_MSG },
+      CANONICAL,
+    ],
+  ])('%s', async (_l, result, code) => {
+    const relay = freshRelay();
+    registerScriptedTab(relay, 'tab-a', [{ ok: true, result }]);
+    const r = (await createRelayHandlers(relay).getConsoleErrors!({})) as {
+      success: boolean;
+      code?: string;
+    };
+    expect(r.success).toBe(false);
+    expect(r.code).toBe(code);
+  });
+});

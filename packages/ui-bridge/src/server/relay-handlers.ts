@@ -200,10 +200,21 @@ function readRelayInnerFailure(result: unknown): { message: string; code: string
     `The browser reported the command failed but supplied no error message.`
   );
   // A result that leads its message with an instrument code but carries no
-  // `errorCode` still answers the canonical code (see below).
-  return instrumentUnavailableCode(described.message)
+  // code of its own (no hoisted `code`, no `errorCode` at any depth) still
+  // answers the canonical code (see below). A code the result does carry wins:
+  // `describeInnerFailure` keeps a handler's own code verbatim on purpose.
+  return !carriesOwnCode(result) && instrumentUnavailableCode(described.message)
     ? { ...described, code: INSTRUMENT_UNAVAILABLE_CANONICAL }
     : described;
+}
+
+/** Does a failed result name a code of its own (the fields `describeInnerFailure` reads)? */
+function carriesOwnCode(result: object): boolean {
+  const r = result as Record<string, unknown>;
+  const named = (v: unknown) => typeof v === 'string' && v.length > 0;
+  const nested = (holder: unknown) =>
+    named((holder as { errorCode?: unknown } | undefined)?.errorCode);
+  return named(r.code) || nested(r) || nested(r.failureDetails) || nested(r.failureInfo);
 }
 
 /**
