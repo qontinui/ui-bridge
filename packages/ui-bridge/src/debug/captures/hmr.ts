@@ -140,9 +140,20 @@ function installConstructorCapture(
   let sink: Emit | null = emit;
   const tracked: Array<{ source: Listenable; handler: (event: MessageEvent) => void }> = [];
 
-  const Patched = function (url: string | URL, second?: unknown) {
-    const source = new Original(url, second);
-    if (sink && isHmrUrl(typeof url === 'string' ? url : url.toString())) {
+  // A constructor in every respect the native one is: callable only with
+  // `new` (a TypeError otherwise), every argument forwarded, and `new.target`
+  // honoured so a subclass of the patched constructor keeps its prototype.
+  const Patched = function (this: unknown, ...args: unknown[]) {
+    if (!new.target) {
+      throw new TypeError(`Failed to construct '${name}': Please use the 'new' operator.`);
+    }
+    const source = Reflect.construct(
+      Original,
+      args,
+      (new.target as unknown) === Patched ? Original : new.target
+    ) as Listenable;
+    const url = args[0];
+    if (sink && isHmrUrl(typeof url === 'string' ? url : String(url))) {
       const handler = (event: MessageEvent) => {
         if (sink && typeof event.data === 'string') processHmrMessage(event.data, sink);
       };

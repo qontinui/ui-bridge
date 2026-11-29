@@ -20,15 +20,17 @@ interface NetworkOptions {
 const DEFAULT_IGNORE = ['/api/dev-debug/', '/api/ui-bridge/', 'localhost:9876'];
 
 /**
- * Marks a fetch this capture wrapped, so a nested install can tell. Its value
- * answers whether that capture is still recording (read per call).
+ * Marks a fetch this capture wrapped (`true`), so a nested install can tell.
+ * A cross-bundle contract: a runner bundle and an npm provider of different
+ * versions read each other's marker, so it stays the boolean `true` it has
+ * always been. It is set while the capture records and deleted on uninstall,
+ * and read per call.
  */
 const WRAPPED_BY_NETWORK_CAPTURE = Symbol.for('qontinui.ui-bridge.network-capture');
 
 /** Is `fn` a network capture's patch that is still recording? */
 function isRecordingCapture(fn: unknown): boolean {
-  const marker = (fn as Record<symbol, unknown> | null)?.[WRAPPED_BY_NETWORK_CAPTURE];
-  return typeof marker === 'function' && (marker as () => boolean)() === true;
+  return (fn as Record<symbol, unknown> | null)?.[WRAPPED_BY_NETWORK_CAPTURE] === true;
 }
 
 export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () => void {
@@ -77,6 +79,8 @@ export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () 
   // A pass-through once uninstalled (see the cleanup below); dropped then, so
   // a patch left under another wrapper keeps no reference to its buffer.
   let sink: Emit | null = emit;
+  /** Read through a call, so a narrowing taken before an await cannot stand in for it. */
+  const isRecording = () => sink !== null;
   const patchedFetch = async function patchedFetch(
     input: RequestInfo | URL,
     init?: RequestInit
@@ -97,7 +101,11 @@ export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () 
 
       if (response.status >= 400) {
         // Reported here, so resource-status does not report it again.
-        if (recordsReports()) recordObservedReport(statusReportKey(requestUrl, response.status));
+        // An uninstall that landed while this fetch was in flight ends this
+        // capture's recording, the report included: the capture over it (if
+        // any) now reads this patch as not recording, and records it instead.
+        if (isRecording() && recordsReports())
+          recordObservedReport(statusReportKey(requestUrl, response.status));
         const event: NetworkCapturedEvent = {
           type: 'network',
           timestamp: Date.now(),
@@ -142,8 +150,7 @@ export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () 
     }
   };
 
-  (patchedFetch as unknown as Record<symbol, unknown>)[WRAPPED_BY_NETWORK_CAPTURE] = () =>
-    sink !== null;
+  (patchedFetch as unknown as Record<symbol, unknown>)[WRAPPED_BY_NETWORK_CAPTURE] = true;
   window.fetch = patchedFetch;
 
   // Restore the original only while `window.fetch` still holds OUR patch: a
