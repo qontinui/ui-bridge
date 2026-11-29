@@ -22,7 +22,7 @@
  */
 
 import type { DensityItemKind, DensityCapture, DensityRect } from './schema';
-import { densityPinnedIds, type DensityPins } from './structure';
+import { densityLayoutRect, densityPinnedIds, type DensityPins } from './structure';
 
 /** The ledger's grid pitch, px. */
 export const DENSITY_GRID_PX = 8;
@@ -58,8 +58,9 @@ export function densityPlacedRects(
   const pinned = scrollY === 0 ? new Set<string>() : densityPinnedIds(capture, pins);
   const out = new Map<string, DensityRect>();
   for (const item of capture.items) {
-    if (item.rect === null) continue;
-    out.set(item.id, pinned.has(item.id) ? { ...item.rect, y: item.rect.y - scrollY } : item.rect);
+    const rect = densityLayoutRect(item);
+    if (rect === null) continue;
+    out.set(item.id, pinned.has(item.id) ? { ...rect, y: rect.y - scrollY } : rect);
   }
   return out;
 }
