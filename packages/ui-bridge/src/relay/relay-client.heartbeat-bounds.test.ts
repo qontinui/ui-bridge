@@ -34,7 +34,9 @@ type BeatBehaviour =
   /** Never answers and ignores its signal. */
   | { kind: 'hang-ignoring-signal' }
   /** Answers at once, but its body (an ownership refusal) takes `bodyMs` to read. */
-  | { kind: 'slow-refusal-body'; bodyMs: number };
+  | { kind: 'slow-refusal-body'; bodyMs: number }
+  /** A 2xx whose status arrives after `headersMs` and whose body takes `bodyMs` more (`null`: never). */
+  | { kind: 'slow-ok'; headersMs: number; bodyMs: number | null };
 
 describe('relay client · heartbeat bounds and stop() (review round 1)', () => {
   let beatTimes: number[];
@@ -68,6 +70,27 @@ describe('relay client · heartbeat bounds and stop() (review round 1)', () => {
               reject(new DOMException('aborted', 'AbortError'))
             );
           });
+        }
+        if (b.kind === 'slow-ok') {
+          const { headersMs, bodyMs } = b;
+          return new Promise<Response>((resolve) =>
+            setTimeout(
+              () =>
+                resolve({
+                  ok: true,
+                  status: 200,
+                  json: () =>
+                    new Promise((resolveBody) => {
+                      if (bodyMs === null) return;
+                      setTimeout(
+                        () => resolveBody({ success: true, data: { tabRegistered: false } }),
+                        bodyMs
+                      );
+                    }),
+                } as unknown as Response),
+              headersMs
+            )
+          );
         }
         if (b.kind === 'slow-refusal-body') {
           return Promise.resolve({
@@ -184,5 +207,36 @@ describe('relay client · heartbeat bounds and stop() (review round 1)', () => {
     await until(6_000);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain('OWNER_CHANGE_UNVERIFIED');
+  });
+
+  it('stop() settles an in-flight beat at once: no bound timer is left pending', async () => {
+    behaviourFor = () => ({ kind: 'hang-ignoring-signal' });
+    await boot();
+    await until(1_000);
+    stop?.();
+    stop = null;
+    await flush();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  it('a 2xx whose status arrives at 14 s and body 5 s later is not reported (the bound ends with the status)', async () => {
+    behaviourFor = (n) =>
+      n === 0 ? { kind: 'slow-ok', headersMs: 14_000, bodyMs: 5_000 } : { kind: 'ok' };
+    await boot();
+    await until(19_000);
+    expect(errors).toEqual([]);
+  });
+
+  it('a 2xx whose body never arrives is reported once, distinctly — not as a refused beat', async () => {
+    behaviourFor = () => ({ kind: 'slow-ok', headersMs: 0, bodyMs: null });
+    await boot();
+    await until(15_000);
+    expect(errors).toEqual([
+      "[UIBridge] Relay accepted this tab's heartbeat but its answer body did not arrive within 15000 ms; its recovery hints were skipped.",
+    ]);
+    await until(60_000);
+    expect(beatTimes).toEqual([0, 20_000, 40_000, 60_000]);
+    expect(errors).toHaveLength(1);
   });
 });
