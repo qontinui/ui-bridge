@@ -194,16 +194,19 @@ describe('a detector lacking the method the action needs answers IDLE_DETECTOR_U
   });
 
   it('arm 7 — waitForSignalIdle without waitForSignal', async () => {
-    expectUnavailable(
-      await executeCommand('waitForSignalIdle', { signal: 'network' }, emptyBridge),
-      'IDLE_DETECTOR_UNAVAILABLE'
+    const r = await executeCommand('waitForSignalIdle', { signal: 'network' }, emptyBridge);
+    expectUnavailable(r, 'IDLE_DETECTOR_UNAVAILABLE');
+    // A detector IS present: the message names the missing method, not "no detector".
+    expect((r as { error: string }).error).toBe(
+      'IDLE_DETECTOR_UNAVAILABLE: The idle detector in this page has no waitForSignal method, so whether the signal is idle is UNKNOWN (not idle)'
     );
   });
 
   it('arm 9 — waitForTargets without waitFor', async () => {
-    expectUnavailable(
-      await executeCommand('waitForTargets', { targets: [] }, emptyBridge),
-      'IDLE_DETECTOR_UNAVAILABLE'
+    const r = await executeCommand('waitForTargets', { targets: [] }, emptyBridge);
+    expectUnavailable(r, 'IDLE_DETECTOR_UNAVAILABLE');
+    expect((r as { error: string }).error).toBe(
+      'IDLE_DETECTOR_UNAVAILABLE: The idle detector in this page has no waitFor method, so whether the targets are idle is UNKNOWN (not idle)'
     );
   });
 });

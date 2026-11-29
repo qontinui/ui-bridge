@@ -576,6 +576,12 @@ const noIdleDetector = () =>
     'IDLE_DETECTOR_UNAVAILABLE',
     'No idle detector is available in this page, so whether it is idle is UNKNOWN (not idle)'
   );
+/** A detector is present but lacks the method this action needs. */
+const idleDetectorLacks = (method: 'waitForSignal' | 'waitFor', subject: string) =>
+  createInstrumentUnavailable(
+    'IDLE_DETECTOR_UNAVAILABLE',
+    `The idle detector in this page has no ${method} method, so whether ${subject} is UNKNOWN (not idle)`
+  );
 
 /**
  * The relay's refusal envelope for a click `getClickRefusal` blocked, from the
@@ -5959,7 +5965,7 @@ export async function executeCommand(
       if (!detector) return noIdleDetector();
       const { signal, ...opts } = payload;
       if (detector.waitForSignal) return detector.waitForSignal(signal as string, opts);
-      return noIdleDetector();
+      return idleDetectorLacks('waitForSignal', 'the signal is idle');
     }
 
     case 'waitForTargets': {
@@ -5967,7 +5973,7 @@ export async function executeCommand(
       if (!detector) return noIdleDetector();
       const { targets, ...opts } = payload as { targets: unknown[]; [k: string]: unknown };
       if (detector.waitFor) return detector.waitFor(targets as never[], opts);
-      return noIdleDetector();
+      return idleDetectorLacks('waitFor', 'the targets are idle');
     }
 
     // ======================================================================
