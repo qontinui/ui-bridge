@@ -1,5 +1,12 @@
-import { describe, it, expect, afterEach } from 'vitest';
-import { parseArgs, validateArgs, LoginCliArgError, USAGE } from '../src/login-web-cli.js';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import {
+  parseArgs,
+  validateArgs,
+  LoginCliArgError,
+  USAGE,
+  resolveStdinPassword,
+  stripOneTrailingNewline,
+} from '../src/login-web-cli.js';
 
 // Importing the module MUST NOT spawn a browser or call main() — the isMain
 // guard keys off process.argv[1] === this module's URL, which is false under
@@ -174,5 +181,98 @@ describe('parseArgs — a value that looks like a short flag', () => {
 
   it('rejects --timeout 10abc instead of reading it as 10', () => {
     expect(() => parseArgs([...CREDS, '--timeout', '10abc'])).toThrow(LoginCliArgError);
+  });
+});
+
+describe('--password-stdin', () => {
+  const STDIN_ARGS = ['--email', 'a@b.c', '--password-stdin'];
+
+  it('is parsed as a boolean flag and leaves password empty', () => {
+    const args = parseArgs([...STDIN_ARGS]);
+    expect(args.passwordStdin).toBe(true);
+    expect(args.password).toBe('');
+    expect(parseArgs([...CREDS]).passwordStdin).toBe(false);
+  });
+
+  it('does not swallow the next token as a value (it is not a value flag)', () => {
+    const args = parseArgs([...STDIN_ARGS, '--headed']);
+    expect(args.passwordStdin).toBe(true);
+    expect(args.headed).toBe(true);
+  });
+
+  it('does not throw on the empty password parseArgs leaves for main() to fill', () => {
+    expect(() => parseArgs([...STDIN_ARGS])).not.toThrow();
+  });
+
+  it('still requires an email', () => {
+    expect(() => parseArgs(['--password-stdin'])).toThrow(/need --email/);
+  });
+
+  it('refuses --password-stdin together with --password', () => {
+    expect(() => parseArgs([...STDIN_ARGS, '--password', 'pw'])).toThrow(LoginCliArgError);
+    expect(() => parseArgs([...STDIN_ARGS, '--password', 'pw'])).toThrow(/mutually exclusive/);
+    expect(() => parseArgs(['--password', 'pw', ...STDIN_ARGS])).toThrow(/mutually exclusive/);
+    // A trailing bare --password (no value) is still a conflict, not ignored.
+    expect(() => parseArgs([...STDIN_ARGS, '--password'])).toThrow(/mutually exclusive/);
+  });
+
+  it('does not consult UIB_LOGIN_PASSWORD when the flag is given', () => {
+    process.env.UIB_LOGIN_PASSWORD = 'envpw';
+    expect(parseArgs([...STDIN_ARGS]).password).toBe('');
+    const resolved = resolveStdinPassword(parseArgs([...STDIN_ARGS]), () => 'stdinpw\n');
+    expect(resolved.password).toBe('stdinpw');
+  });
+
+  it('fills the password from stdin, stripping exactly one trailing newline', () => {
+    const resolved = resolveStdinPassword(parseArgs([...STDIN_ARGS]), () => 'pw\n');
+    expect(resolved.password).toBe('pw');
+  });
+
+  it('refuses an empty stdin with a "need credentials" error naming --password-stdin', () => {
+    const args = parseArgs([...STDIN_ARGS]);
+    expect(() => resolveStdinPassword(args, () => '')).toThrow(LoginCliArgError);
+    expect(() => resolveStdinPassword(args, () => '\n')).toThrow(
+      /need credentials: --password-stdin/
+    );
+  });
+
+  it('does not read stdin for --help --password-stdin', () => {
+    const readStdin = vi.fn(() => 'pw\n');
+    const args = parseArgs(['--help', '--password-stdin']);
+    expect(resolveStdinPassword(args, readStdin)).toBe(args);
+    expect(readStdin).not.toHaveBeenCalled();
+  });
+
+  it('does not read stdin when the flag is absent', () => {
+    const readStdin = vi.fn(() => 'pw\n');
+    const args = parseArgs([...CREDS]);
+    expect(resolveStdinPassword(args, readStdin).password).toBe('pw');
+    expect(readStdin).not.toHaveBeenCalled();
+  });
+
+  it('is documented in USAGE', () => {
+    expect(USAGE).toContain('--password-stdin');
+  });
+});
+
+describe('stripOneTrailingNewline', () => {
+  it('strips one trailing LF', () => {
+    expect(stripOneTrailingNewline('pw\n')).toBe('pw');
+  });
+
+  it('strips one trailing CRLF as a unit', () => {
+    expect(stripOneTrailingNewline('pw\r\n')).toBe('pw');
+  });
+
+  it('strips only ONE trailing newline', () => {
+    expect(stripOneTrailingNewline('pw\n\n')).toBe('pw\n');
+  });
+
+  it('keeps an interior newline', () => {
+    expect(stripOneTrailingNewline('p\nw\n')).toBe('p\nw');
+  });
+
+  it('leaves a value with no trailing newline untouched', () => {
+    expect(stripOneTrailingNewline('pw')).toBe('pw');
   });
 });

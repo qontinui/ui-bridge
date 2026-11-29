@@ -21,6 +21,10 @@
  *   ui-bridge-login-web \
  *     --url "https://qontinui.io/login?next=%2Fbuild%2Fworkflows" \
  *     [--email <e> --password <p>]   (or env UIB_LOGIN_EMAIL / UIB_LOGIN_PASSWORD) \
+ *     [--password-stdin]             (read the password from stdin instead — the
+ *       one channel that leaves it in no argv and no environ; a process parked
+ *       with --keep-open otherwise exposes UIB_LOGIN_PASSWORD for its lifetime.
+ *       Exactly one trailing LF or CRLF is stripped, e.g. `... <<<"$PASS"`) \
  *     [--success /dashboard] [--headed] [--timeout 60000] [--keep-open] \
  *     [--post-login-click "<css>"]   (click once on the authed landing — e.g. the
  *       co-pilot consent button [data-testid='co-pilot-consent-allow'], which
@@ -81,6 +85,12 @@ export const USAGE = `ui-bridge-login-web — automated web login via the UI Bri
 Required (one of):
   --email <e> / --password <p>   Credentials. Falls back to env
                                  UIB_LOGIN_EMAIL / UIB_LOGIN_PASSWORD.
+  --password-stdin               Read the password from stdin instead; --password
+                                 and UIB_LOGIN_PASSWORD are then not consulted
+                                 (--password with it is refused). Exactly one
+                                 trailing newline is stripped, so
+                                 --password-stdin <<<"$PASS" works. Keeps the
+                                 password out of argv and the environment.
 
 Options:
   --url <pageUrl>                App login URL (default https://qontinui.io/login).
@@ -142,6 +152,11 @@ export interface LoginCliArgs {
   url: string;
   email: string;
   password: string;
+  /**
+   * `--password-stdin`: `main()` reads the password from stdin (through
+   * {@link resolveStdinPassword}); `parseArgs` leaves `password` as `''`.
+   */
+  passwordStdin: boolean;
   /** Pathname substring the authed landing must contain (strict — query/fragment excluded). */
   success: string;
   timeoutMs: number;
@@ -187,6 +202,15 @@ export function parseArgs(argv: string[]): LoginCliArgs {
   const has = (name: string): boolean => reader.has(name);
 
   const help = has('--help') || has('-h');
+  const passwordStdin = has('--password-stdin');
+  // `reader.has` answers for boolean flags only (it skips value flags), so the
+  // value flag --password is detected by its token appearing in flag position.
+  const passwordFlagGiven = argv.some(
+    (tok, i) => tok === '--password' && (i === 0 || !VALUE_FLAGS.has(argv[i - 1]))
+  );
+  if (passwordStdin && passwordFlagGiven) {
+    throw mkError('--password-stdin and --password are mutually exclusive');
+  }
   const timeoutRaw = valueOf('--timeout');
   // `--help` still prints usage over a bad --timeout.
   const timeoutMs =
@@ -195,7 +219,10 @@ export function parseArgs(argv: string[]): LoginCliArgs {
   const args: LoginCliArgs = {
     url: rejectEmptyValue('--url', valueOf('--url'), mkError) ?? 'https://qontinui.io/login',
     email: valueOf('--email') ?? process.env.UIB_LOGIN_EMAIL ?? '',
-    password: valueOf('--password') ?? process.env.UIB_LOGIN_PASSWORD ?? '',
+    // With --password-stdin neither --password nor the env var is consulted:
+    // main() fills the password from stdin after parsing.
+    password: passwordStdin ? '' : (valueOf('--password') ?? process.env.UIB_LOGIN_PASSWORD ?? ''),
+    passwordStdin,
     // An EMPTY --success would make `landingPath.includes('')` true on any
     // landing — ok:true while parked on the login page. Reject it.
     success: rejectEmptyValue('--success', valueOf('--success'), mkError) ?? '/dashboard',
@@ -232,7 +259,13 @@ const VALUE_FLAGS = new Set([
   '--storage-state-out',
 ]);
 
-const KNOWN_FLAGS = new Set([...VALUE_FLAGS, '--headed', '--keep-open', ...COMMON_FLAGS]);
+const KNOWN_FLAGS = new Set([
+  ...VALUE_FLAGS,
+  '--headed',
+  '--keep-open',
+  '--password-stdin',
+  ...COMMON_FLAGS,
+]);
 
 /** Validate cross-flag invariants. `--help` short-circuits (always valid). */
 export function validateArgs(args: LoginCliArgs): void {
@@ -240,11 +273,37 @@ export function validateArgs(args: LoginCliArgs): void {
   if (!/^https?:\/\//i.test(args.url)) {
     throw new LoginCliArgError(`--url must start with http:// or https:// (got ${args.url})`);
   }
-  if (!args.email || !args.password) {
+  // With --password-stdin the password is not known yet (main() reads it after
+  // parsing), so only the email is required here.
+  if (!args.email || (!args.passwordStdin && !args.password)) {
     throw new LoginCliArgError(
-      'need --email/--password or env UIB_LOGIN_EMAIL / UIB_LOGIN_PASSWORD'
+      'need --email/--password (or --password-stdin) or env UIB_LOGIN_EMAIL / UIB_LOGIN_PASSWORD'
     );
   }
+}
+
+/** Strip exactly ONE trailing `\n` or `\r\n` (what `<<<` and `echo` append). */
+export function stripOneTrailingNewline(s: string): string {
+  if (s.endsWith('\r\n')) return s.slice(0, -2);
+  if (s.endsWith('\n')) return s.slice(0, -1);
+  return s;
+}
+
+/**
+ * Fill `password` from stdin when `--password-stdin` was given and `--help`
+ * was not. `readStdin` is injected so a test can assert it is never called for
+ * `--help`; the bin passes `() => readFileSync(0, 'utf8')`.
+ * Throws {@link LoginCliArgError} when stdin yields an empty password.
+ */
+export function resolveStdinPassword(args: LoginCliArgs, readStdin: () => string): LoginCliArgs {
+  if (!args.passwordStdin || args.help) return args;
+  const password = stripOneTrailingNewline(readStdin());
+  if (!password) {
+    throw new LoginCliArgError(
+      'need credentials: --password-stdin was given but stdin carried an empty password'
+    );
+  }
+  return { ...args, password };
 }
 
 /** Subset of the control snapshot this CLI reads. */
@@ -278,7 +337,9 @@ export interface LoginResult {
 async function main(): Promise<void> {
   let args: LoginCliArgs;
   try {
-    args = parseArgs(process.argv.slice(2));
+    // Before the --help exit, so the helper's own `!help` guard is the one
+    // that keeps `--help --password-stdin` from blocking on stdin.
+    args = resolveStdinPassword(parseArgs(process.argv.slice(2)), () => readFileSync(0, 'utf8'));
   } catch (err) {
     if (err instanceof LoginCliArgError) {
       process.stderr.write(`${err.message}\n\n${USAGE}`);
