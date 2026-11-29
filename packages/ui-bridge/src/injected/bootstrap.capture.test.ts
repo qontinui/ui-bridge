@@ -169,3 +169,41 @@ it(
   },
   COLD_IMPORT_TIMEOUT_MS
 );
+
+it(
+  'injection first, provider later: the provider retires the injected capture, so exactly one wrapper is active',
+  async () => {
+    const baseError = (..._args: unknown[]) => undefined;
+    const baseFetch = (() => Promise.resolve(new Response('{}'))) as unknown as typeof fetch;
+    console.error = baseError;
+    window.fetch = baseFetch;
+
+    await import('./bootstrap');
+    const injected = realm()?.browserCapture;
+    expect(injected).toBeDefined();
+    expect(console.error).not.toBe(baseError); // the injected capture wraps it
+
+    const { initializeUIBridge } = await import('../react/UIBridgeProviderInit');
+    const internals = initializeUIBridge({ config: {} as never, features: {} });
+    const providerCapture = internals.browserCapture as BrowserEventCapture;
+    expect(providerCapture).not.toBe(injected);
+
+    console.error('after the provider mounted');
+    expect(
+      providerCapture
+        .getConsoleSince(0)
+        .some((e) => String(e.message).includes('after the provider mounted'))
+    ).toBe(true);
+    expect(
+      injected!.getConsoleSince(0).some((e) => String(e.message).includes('after the provider'))
+    ).toBe(false);
+
+    // Undoing the provider's patches restores the ORIGINALS: no injected
+    // wrapper is left underneath it.
+    providerCapture.uninstall();
+    internals.navigationTracker?.uninstall?.();
+    expect(console.error).toBe(baseError);
+    expect(window.fetch).toBe(baseFetch);
+  },
+  COLD_IMPORT_TIMEOUT_MS
+);

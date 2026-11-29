@@ -15,6 +15,7 @@ import { createRenderLogManager, RenderLogManager } from '../render-log/snapshot
 import { createMetricsCollector, MetricsCollector } from '../debug/metrics';
 import { ElementEventLog } from '../debug/element-event-log';
 import { BrowserEventCapture } from '../debug/browser-capture';
+import { retireInjectedCapture } from '../debug/injected-capture';
 import type { BrowserCaptureConfig } from '../debug/browser-capture-types';
 import { NavigationTracker } from '../navigation';
 import type { NavigationEventData } from '../navigation';
@@ -100,7 +101,10 @@ export function initializeUIBridge({
   // provider never turns them off once something in the realm turned them on.
   if (features.devControls === true) enableDevControls('provider-feature');
 
-  // Always-on capture — lightweight and needed for action responses.
+  // Always-on capture — lightweight and needed for action responses. An
+  // injected runtime that reached the page first installed its own capture;
+  // it is retired BEFORE this one installs, so one capture wraps the page.
+  retireInjectedCapture();
   const browserCapture = new BrowserEventCapture(browserCaptureConfig);
   browserCapture.install();
 

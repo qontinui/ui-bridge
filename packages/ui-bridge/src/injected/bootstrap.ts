@@ -32,6 +32,7 @@ import { ElementEventLog } from '../debug/element-event-log';
 import { enableDevControls } from '../core/dev-controls';
 import { executeCommand } from '../react/commandHandlers';
 import { BrowserEventCapture } from '../debug/browser-capture';
+import { publishInjectedCapture } from '../debug/injected-capture';
 import { startRelayClient } from '../relay/relay-client';
 import { isRelayOwnTraffic, registerRelayTrafficBase } from '../relay/relay-traffic';
 import { observeAndSeed } from './seed-registry';
@@ -107,6 +108,9 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     });
     capture.install();
     realm.browserCapture = capture;
+    // A provider that mounts later retires this capture before installing its
+    // own (`retireInjectedCapture`), so the page is never wrapped twice.
+    publishInjectedCapture(capture);
     // Backward-compat alias, as the provider publishes it.
     realm.consoleCapture ??= capture;
   }
