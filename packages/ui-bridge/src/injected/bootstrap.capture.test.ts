@@ -232,7 +232,9 @@ it(
   async () => {
     const baseCalls: string[] = [];
     const baseError = (...args: unknown[]) => void baseCalls.push(String(args[0]));
-    const baseFetch = (() => Promise.resolve(new Response('{}'))) as unknown as typeof fetch;
+    // A failing answer, so the fetch path of every capture in the chain is exercised.
+    const baseFetch = (() =>
+      Promise.resolve(new Response('{}', { status: 500 }))) as unknown as typeof fetch;
     console.error = baseError;
     window.fetch = baseFetch;
 
@@ -263,6 +265,10 @@ it(
       console.error('seen by everyone');
       await window.fetch('http://app.test/data');
       expect(thirdPartyCalls).toEqual({ error: 1, fetch: 1 });
+      // The provider recorded the failed request once; the retired injected
+      // capture under the third party recorded nothing.
+      expect(internals.browserCapture.getByType('network')).toHaveLength(1);
+      expect(injected!.getByType('network')).toHaveLength(0);
       expect(baseCalls).toEqual(['seen by everyone']);
       expect(
         internals.browserCapture

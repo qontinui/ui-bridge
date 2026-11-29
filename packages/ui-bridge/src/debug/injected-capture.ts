@@ -8,7 +8,8 @@
  * `window.__UI_BRIDGE__.browserCapture` slot and keeps a handle to it here. A
  * provider that mounts later installs its own capture (with the app's config)
  * and publishes it in the same slot; before it does, it retires the injected
- * one — uninstalls its console / fetch / XHR patches and clears the slots that
+ * one — uninstalls its patches (console, fetch, history, the HMR socket
+ * constructors; a page-owned socket is detached, never closed) and clears the slots that
  * still name it — so exactly one capture wraps the page. Retiring BEFORE the
  * provider installs is what lets the uninstall restore the originals rather
  * than unwrap a patch that sits underneath the provider's. A third party that
