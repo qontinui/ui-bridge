@@ -56,6 +56,7 @@
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
+import { isatty } from 'node:tty';
 import { createTransport } from './create-transport.js';
 import {
   buildMultiOriginSessionStorageMap,
@@ -353,7 +354,9 @@ async function main(): Promise<void> {
     args = resolveStdinPassword(parseArgs(process.argv.slice(2)), () => {
       // A console stdin would block until EOF with no prompt and outside
       // --timeout; refuse it so a mis-wired caller gets exit 2, not a hang.
-      if (process.stdin.isTTY) throw new Error('stdin is a terminal, not a pipe');
+      // isatty(0) asks without instantiating process.stdin, which would open a
+      // stream on fd 0 beside readFileSync's read.
+      if (isatty(0)) throw new Error('stdin is a terminal, not a pipe');
       return readFileSync(0, 'utf8');
     });
   } catch (err) {
