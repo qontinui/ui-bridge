@@ -23,8 +23,11 @@
  * - A refused beat (non-2xx, or no answer at all) is reported through
  *   `onError` once per run of refusals; the next 2xx re-arms the report.
  *
- * Recovery from the answer: `tabRegistered: false` says the relay holds no
- * stream for this tab, and `ownershipAssigned: false` that its ownership
+ * Recovery from the answer: `tabRegistered: false` says no relay instance
+ * holds a stream for this tab; the stream is reopened only after
+ * {@link UNREGISTERED_BEFORE_RECONNECT} consecutive such answers (D4), while a
+ * stream that really died fails its own read and reconnects through the
+ * stream lifecycle regardless. And `ownershipAssigned: false` that its ownership
  * claim was refused (reported once per run; `STREAM_IDENTITY_CHANGED`
  * reopens the stream under the page's current identity).
  */
@@ -35,6 +38,12 @@ import { parseRetryAfter } from './result-post';
 export const HEARTBEAT_JITTER_MS = 1000;
 /** The longest a `Retry-After` may silence the heartbeat (D5). */
 export const HEARTBEAT_MAX_SUPPRESS_MS = 60_000;
+/**
+ * Consecutive `tabRegistered: false` answers before the client reopens its
+ * stream (D4): one can come from an instance not holding the stream, or a
+ * moment-stale presence read, and must not reopen a healthy stream.
+ */
+export const UNREGISTERED_BEFORE_RECONNECT = 2;
 
 export interface HeartbeatConfig {
   basePath: string;
@@ -81,6 +90,8 @@ export function createHeartbeatLoop(config: HeartbeatConfig): HeartbeatLoop {
   let refusalReported = false;
   /** Whether the current run of heartbeats has had its ownership claim refused. */
   let ownershipRefused = false;
+  /** Consecutive answers that read `tabRegistered: false`. */
+  let unregisteredRun = 0;
 
   const reportRefusal = (detail: string, error?: unknown) => {
     if (refusalReported || isStopped()) return;
@@ -96,10 +107,20 @@ export function createHeartbeatLoop(config: HeartbeatConfig): HeartbeatLoop {
     try {
       const data = await resp.json();
       const payload = data?.data ?? data;
-      // Recovery: the server reports whether our tabId is a registered SSE
-      // listener. If not (e.g. a silent stream drop), force a full reconnect.
-      const tabRegistered = payload?.tabRegistered ?? null;
-      if (tabRegistered === false) forceReconnect();
+      // Recovery: the server reports whether any relay instance holds a
+      // stream for our tabId. If not on UNREGISTERED_BEFORE_RECONNECT answers
+      // in a row (e.g. a silent stream drop), force a full reconnect. A `true`
+      // or an omitted field (an older server, or an unreadable bus) resets
+      // the count.
+      if (payload?.tabRegistered === false) {
+        unregisteredRun++;
+        if (unregisteredRun >= UNREGISTERED_BEFORE_RECONNECT) {
+          unregisteredRun = 0;
+          forceReconnect();
+        }
+      } else {
+        unregisteredRun = 0;
+      }
       // A refused ownership claim leaves this tab unregistered, and a
       // scoped caller cannot reach an unregistered tab. Report it once
       // per run of refusals rather than failing silently on every beat.

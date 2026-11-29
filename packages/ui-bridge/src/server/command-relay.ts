@@ -2776,6 +2776,28 @@ export class CommandRelay {
   }
 
   /**
+   * Whether `tabId`'s command stream is open on ANY instance of the fleet:
+   * true when this instance holds an open listener for it (a dead, parked
+   * slot does not count) or, per the bus's presence registry, another
+   * instance holds it; false when neither does (always so with no bus and no
+   * open listener here); null when the registry could not be read — UNKNOWN,
+   * which the heartbeat handler answers by omitting `tabRegistered` (plan
+   * 2026-11-08-ui-bridge-relay-client-drops-refused-results-and-heartbeats-silently,
+   * D4). Only ANOTHER instance's hold is read (`holdsElsewhere`), so this
+   * instance's own presence, which a dead slot gives up, never answers for it.
+   */
+  async isTabStreamedAnywhere(tabId: string): Promise<boolean | null> {
+    const local = this.tabListeners.get(tabId);
+    if (local && isOpenListener(local)) return true;
+    if (!this.bus) return false;
+    try {
+      return await this.bus.holdsElsewhere(tabId);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * The verified stream `tabId` is bound to on this instance, if any: its
    * listener's (open or dead) when that stream was opened under a verified
    * identity, or, while the tab awaits its stream's return after a lease
@@ -3867,8 +3889,9 @@ export class CommandRelay {
    * Without `ownerCheck` the unfiltered admin/trusted-server view is
    * returned, exactly as `/tabs` behaves with no `X-Caller-User-Id`
    * header. Callers that legitimately need the global view (the stale-tab
-   * sweep, the heartbeat handler's `tabRegistered` echo, `/tabs`' own
-   * pre-filter base list) keep calling it with no argument.
+   * sweep, `/tabs`' own pre-filter base list) keep calling it with no
+   * argument. The heartbeat handler's `tabRegistered` echo reads the fleet
+   * instead ({@link isTabStreamedAnywhere}).
    */
   getTransportDiagnostics(options?: { ownerCheck?: { userId: string } }): TransportDiagnostics {
     const open = this.openListenerIds();

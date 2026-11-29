@@ -963,26 +963,30 @@ function handleRelayRoute(
             typeof body?.visibility === 'string' ? (body.visibility as string) : undefined,
         });
 
-      // Report whether the server currently holds an SSE listener for this
-      // tabId. The SDK uses this to detect silent disconnects (e.g. when a
-      // client-side route change dropped the EventSource without firing
-      // onerror) and recover by reopening the stream.
+      // Report whether the FLEET holds an open command stream for this tabId:
+      // a listener here, or another instance's hold per the bus (plan
+      // 2026-11-08-ui-bridge-relay-client-drops-refused-results-and-heartbeats-silently,
+      // D4) — a heartbeat that lands on an instance not holding the stream must
+      // not read as a dropped one. The SDK uses this to detect silent
+      // disconnects (e.g. when a client-side route change dropped the
+      // EventSource without firing onerror) and recover by reopening the
+      // stream. An unreadable bus is UNKNOWN, so the field is omitted.
       // A refused claim is not told whether the tab holds a stream: that would
       // answer for a tab the caller does not own.
       // The owner's beat names the stream its page holds; one this instance
       // does not know means the tab streams elsewhere (plan D7). The listener
-      // here, delivering into nothing, is marked dead before the answer below
-      // reads the connected tabs.
+      // here, delivering into nothing, is marked dead before the fleet read
+      // below, so a dead local slot cannot answer for the tab.
       if (registration.ownershipAssigned) {
         relay.noteHeartbeatStream(
           heartbeatTabId,
           typeof body?.streamId === 'string' ? (body.streamId as string) : undefined
         );
       }
-      const diag = relay.getTransportDiagnostics();
-      const tabRegistered = registration.ownershipAssigned
-        ? diag.connectedTabs.includes(heartbeatTabId)
-        : undefined;
+      const streamed = registration.ownershipAssigned
+        ? await relay.isTabStreamedAnywhere(heartbeatTabId)
+        : null;
+      const tabRegistered = streamed === null ? undefined : streamed;
       // A scoped caller learns why only when it holds the tab's stream (a
       // stream id is sent down that stream alone). Any other reason would
       // tell a tab another user owns from one they are only streaming.
