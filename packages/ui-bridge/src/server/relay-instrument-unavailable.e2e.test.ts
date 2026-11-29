@@ -142,10 +142,22 @@ afterEach(() => {
 });
 
 describe("the page's real no-capture answer, relayed, comes out as CAPTURE_UNAVAILABLE", () => {
+  // `code` is canonical (`UB-OBS-PRODUCER-NOT-RUN`: the instrument never ran,
+  // so the observation is unknown); which instrument is kept verbatim in
+  // `data.failureDetails.errorCode`.
   it.each([
-    ['flat', '/control/console-errors'],
-    ['grouped', '/control/console-errors?group=true'],
-  ])('%s', async (_mode, path) => {
+    ['flat, with the posted result', '/control/console-errors', true],
+    ['grouped, with the posted result', '/control/console-errors?group=true', true],
+    // A post carrying the message alone (a client that sends no `result`):
+    // only the `CAPTURE_UNAVAILABLE:` prefix the page puts first can tell the
+    // relay which instrument was missing.
+    ['flat, message only (the CODE: prefix contract)', '/control/console-errors', false],
+    [
+      'grouped, message only (the CODE: prefix contract)',
+      '/control/console-errors?group=true',
+      false,
+    ],
+  ])('%s', async (_mode, path, withResult) => {
     const pending = call(routes, 'GET', path, { caller: 'user-a' });
     const cmd = await tab.command('getConsoleErrors');
 
@@ -156,6 +168,7 @@ describe("the page's real no-capture answer, relayed, comes out as CAPTURE_UNAVA
       emptyBridge
     )) as { success?: boolean; error?: string };
     expect(result.success).toBe(false);
+    expect(result.error?.startsWith('CAPTURE_UNAVAILABLE: ')).toBe(true);
 
     // … and posts it the way the relay client does.
     const posted = await call(routes, 'POST', '/commands', {
@@ -163,7 +176,7 @@ describe("the page's real no-capture answer, relayed, comes out as CAPTURE_UNAVA
       body: {
         commandId: cmd.commandId,
         success: false,
-        result,
+        ...(withResult ? { result } : {}),
         tabId: 'tab-a',
         streamId: tab.streamId(),
         error: result.error,
@@ -174,10 +187,11 @@ describe("the page's real no-capture answer, relayed, comes out as CAPTURE_UNAVA
     const answer = (await (await pending).json()) as {
       success: boolean;
       code?: string;
-      data?: { errors?: unknown; groups?: unknown };
+      data?: { errors?: unknown; groups?: unknown; failureDetails?: { errorCode?: string } };
     };
     expect(answer.success).toBe(false);
-    expect(answer.code).toBe('CAPTURE_UNAVAILABLE');
+    expect(answer.code).toBe('UB-OBS-PRODUCER-NOT-RUN');
+    expect(answer.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
     expect(answer.data?.errors).toBeUndefined();
     expect(answer.data?.groups).toBeUndefined();
   });

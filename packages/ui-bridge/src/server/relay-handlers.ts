@@ -10,7 +10,7 @@
  */
 
 import type { CommandRelay } from './command-relay';
-import { mapInternalErrorCode } from '../diagnostics';
+import { mapInternalErrorCode, type UiBridgeErrorCode } from '../diagnostics';
 import { EMPTY_WAIT_PREDICATE_MESSAGE, predicateNamesAField } from '../core/wait-predicate';
 import { componentActionInvocation } from './component-action-invocation';
 import { scopedCallerRefusal } from './scoped-refusal';
@@ -199,8 +199,11 @@ function readRelayInnerFailure(result: unknown): { message: string; code: string
     result,
     `The browser reported the command failed but supplied no error message.`
   );
-  const instrumentCode = instrumentUnavailableCode(described.message);
-  return instrumentCode ? { ...described, code: instrumentCode } : described;
+  // A result that leads its message with an instrument code but carries no
+  // `errorCode` still answers the canonical code (see below).
+  return instrumentUnavailableCode(described.message)
+    ? { ...described, code: INSTRUMENT_UNAVAILABLE_CANONICAL }
+    : described;
 }
 
 /**
@@ -212,6 +215,15 @@ function readRelayInnerFailure(result: unknown): { message: string; code: string
 const INSTRUMENT_UNAVAILABLE_CODES = ['CAPTURE_UNAVAILABLE', 'IDLE_DETECTOR_UNAVAILABLE'] as const;
 
 /**
+ * The canonical `APIResponse.code` both instrument codes answer
+ * (`INTERNAL_CODE_TO_CANONICAL` in `../diagnostics`): the instrument the read
+ * needs never ran, so the observation is unknown. Which instrument is kept
+ * verbatim in `data.failureDetails.errorCode`, where every SDK failure carries
+ * its raw code.
+ */
+const INSTRUMENT_UNAVAILABLE_CANONICAL: UiBridgeErrorCode = 'UB-OBS-PRODUCER-NOT-RUN';
+
+/**
  * The instrument-unavailable code a failure message LEADS with, if any. A
  * relayed failed result reaches `rejectCommand` as its message alone, so the
  * tab puts the code first (`CAPTURE_UNAVAILABLE: …`); a code merely mentioned
@@ -221,13 +233,17 @@ function instrumentUnavailableCode(message: string): string | undefined {
   return INSTRUMENT_UNAVAILABLE_CODES.find((code) => message.startsWith(`${code}:`));
 }
 
-/** The failure envelope for a failure the tab itself reported, its code kept verbatim. */
-function relayTabFailure<T>(message: string, code: string, data?: unknown): APIResponse<T> {
+/**
+ * The failure envelope for a tab's instrument-unavailable failure that reached
+ * the relay as its message alone: the canonical code, and the raw instrument
+ * code (read from the message's prefix) under `data.failureDetails.errorCode`.
+ */
+function relayInstrumentUnavailable<T>(message: string, instrumentCode: string): APIResponse<T> {
   return {
     success: false,
     error: message,
-    code: code as APIResponse['code'],
-    ...(data !== undefined ? { data } : {}),
+    code: INSTRUMENT_UNAVAILABLE_CANONICAL,
+    data: { failureDetails: { errorCode: instrumentCode, message } },
     timestamp: Date.now(),
   } as APIResponse<T>;
 }
@@ -986,7 +1002,7 @@ export function createRelayHandlers(
     // the rejection carried its message alone (no posted `result`): keep the
     // code its message leads with rather than flattening it to COMMAND_FAILED.
     const instrumentCode = instrumentUnavailableCode(msg);
-    if (instrumentCode) return relayTabFailure<T>(msg, instrumentCode);
+    if (instrumentCode) return relayInstrumentUnavailable<T>(msg, instrumentCode);
     const hasListeners = relay.hasCommandListeners() || relay.getWebSocketClientCount() > 0;
     // The relay's own errors are typed (`NoLiveAnswer`), so read the type, not
     // the words: its timeout says "timed out", which the word match never

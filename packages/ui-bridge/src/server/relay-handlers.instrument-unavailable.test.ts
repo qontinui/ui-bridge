@@ -67,12 +67,22 @@ function inPageFailure(errorCode: string, message: string) {
   };
 }
 
+/** The canonical code (`APIResponse.code` is always a `UiBridgeErrorCode`). */
+const CANONICAL = 'UB-OBS-PRODUCER-NOT-RUN';
+
+/** The raw instrument code, kept where `failureDetails.errorCode` always lives. */
+function rawCode(r: unknown): unknown {
+  return (r as { data?: { failureDetails?: { errorCode?: unknown } } }).data?.failureDetails
+    ?.errorCode;
+}
+
 const CACHED = { errors: [{ message: 'an old error', timestamp: 1 }], count: 1 };
 
 function expectCaptureUnavailable(r: unknown): void {
   const res = r as { success: boolean; code?: string; error?: string; data?: unknown };
   expect(res.success).toBe(false);
-  expect(res.code).toBe('CAPTURE_UNAVAILABLE');
+  expect(res.code).toBe(CANONICAL);
+  expect(rawCode(res)).toBe('CAPTURE_UNAVAILABLE');
   expect(res.error).toContain('CAPTURE_UNAVAILABLE');
   expect((res.data as { errors?: unknown } | undefined)?.errors).toBeUndefined();
 }
@@ -123,7 +133,8 @@ describe('relayed getConsoleErrors · the tab answers CAPTURE_UNAVAILABLE', () =
       code?: string;
     };
     expect(r.success).toBe(false);
-    expect(r.code).toBe('CAPTURE_UNAVAILABLE');
+    expect(r.code).toBe(CANONICAL);
+    expect(rawCode(r)).toBe('CAPTURE_UNAVAILABLE');
   });
 });
 
@@ -150,13 +161,13 @@ describe('relayed getConsoleErrors · a transport fault keeps its fallback (cont
     const handlers = createRelayHandlers(relay);
     const flat = (await handlers.getConsoleErrors!({})) as { success: boolean; code?: string };
     expect(flat.success).toBe(false);
-    expect(flat.code).not.toBe('CAPTURE_UNAVAILABLE');
+    expect(flat.code).not.toBe(CANONICAL);
     const grouped = (await handlers.getConsoleErrors!({ group: true })) as {
       success: boolean;
       code?: string;
     };
     expect(grouped.success).toBe(false);
-    expect(grouped.code).not.toBe('CAPTURE_UNAVAILABLE');
+    expect(grouped.code).not.toBe(CANONICAL);
   });
 
   it("a rejection whose message does not lead with the code is the tab's failure, not CAPTURE_UNAVAILABLE", async () => {
@@ -171,7 +182,7 @@ describe('relayed getConsoleErrors · a transport fault keeps its fallback (cont
     await handlers.getConsoleErrors!({});
     const r = (await handlers.getConsoleErrors!({})) as { success: boolean; code?: string };
     expect(r.success).toBe(false);
-    expect(r.code).not.toBe('CAPTURE_UNAVAILABLE');
+    expect(r.code).not.toBe(CANONICAL);
   });
 });
 
@@ -202,7 +213,8 @@ describe('relayed idle reads · the tab answers IDLE_DETECTOR_UNAVAILABLE', () =
         error?: string;
       };
       expect(r.success).toBe(false);
-      expect(r.code).toBe('IDLE_DETECTOR_UNAVAILABLE');
+      expect(r.code).toBe(CANONICAL);
+      expect(rawCode(r)).toBe('IDLE_DETECTOR_UNAVAILABLE');
       expect(r.error).toContain(IDLE_MSG);
     }
   );
@@ -217,6 +229,7 @@ describe('relayed idle reads · the tab answers IDLE_DETECTOR_UNAVAILABLE', () =
       code?: string;
     };
     expect(r.success).toBe(false);
-    expect(r.code).toBe('IDLE_DETECTOR_UNAVAILABLE');
+    expect(r.code).toBe(CANONICAL);
+    expect(rawCode(r)).toBe('IDLE_DETECTOR_UNAVAILABLE');
   });
 });
