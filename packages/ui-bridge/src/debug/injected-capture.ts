@@ -11,7 +11,10 @@
  * one — uninstalls its console / fetch / XHR patches and clears the slots that
  * still name it — so exactly one capture wraps the page. Retiring BEFORE the
  * provider installs is what lets the uninstall restore the originals rather
- * than unwrap a patch that sits underneath the provider's.
+ * than unwrap a patch that sits underneath the provider's. A third party that
+ * wrapped console / fetch after injection keeps its wrapper: the injected
+ * patch under it stays as a pass-through that records nothing
+ * (`captures/console.ts`, `captures/network.ts`).
  */
 
 /** What the hand-off needs of a capture. */

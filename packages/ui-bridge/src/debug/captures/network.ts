@@ -65,12 +65,14 @@ export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () 
     }
   }
 
+  // A pass-through once uninstalled (see the cleanup below).
+  let active = true;
   const patchedFetch = async function patchedFetch(
     input: RequestInfo | URL,
     init?: RequestInit
   ): Promise<Response> {
     const rawUrl = getUrl(input);
-    if (shouldIgnore(rawUrl)) {
+    if (!active || shouldIgnore(rawUrl)) {
       return originalFetch.call(window, input, init);
     }
     // Recorded absolute, the same form as a Resource Timing entry's URL.
@@ -133,7 +135,13 @@ export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () 
   (patchedFetch as unknown as Record<symbol, unknown>)[WRAPPED_BY_NETWORK_CAPTURE] = true;
   window.fetch = patchedFetch;
 
+  // Restore the original only while `window.fetch` still holds OUR patch: a
+  // wrapper installed on top of it since is left in place, and this patch
+  // underneath it keeps forwarding without recording (no longer marked, so a
+  // later capture does not take it for a recording one).
   return () => {
-    window.fetch = originalFetch;
+    active = false;
+    delete (patchedFetch as unknown as Record<symbol, unknown>)[WRAPPED_BY_NETWORK_CAPTURE];
+    if (window.fetch === patchedFetch) window.fetch = originalFetch;
   };
 }

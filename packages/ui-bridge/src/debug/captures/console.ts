@@ -81,36 +81,22 @@ export function installConsoleCapture(
     emit(makeEvent(level, argsToMessage(args), extractStack(args)));
   };
 
-  const originalError = console.error;
-  const originalWarn = console.warn;
-  const originalDebug = console.debug;
-  const originalLog = console.log;
-  const originalInfo = console.info;
-
-  console.error = (...args: unknown[]) => {
-    record('error', args);
-    originalError.apply(console, args);
-  };
-
-  console.warn = (...args: unknown[]) => {
-    record('warn', args);
-    originalWarn.apply(console, args);
-  };
-
-  console.debug = (...args: unknown[]) => {
-    record('debug', args);
-    originalDebug.apply(console, args);
-  };
-
-  console.log = (...args: unknown[]) => {
-    record('log', args);
-    originalLog.apply(console, args);
-  };
-
-  console.info = (...args: unknown[]) => {
-    record('info', args);
-    originalInfo.apply(console, args);
-  };
+  // Each patch is a pass-through once this capture is uninstalled
+  // (`active` off). Uninstall restores a method's original only while the
+  // console slot still holds OUR patch: a wrapper someone installed on top of
+  // it since (a dev overlay, an error reporter) is left in place, and our
+  // patch underneath it keeps forwarding without recording.
+  let active = true;
+  const levelNames = ['error', 'warn', 'debug', 'log', 'info'] as const;
+  const patches = levelNames.map((level) => {
+    const original = console[level];
+    const patch = (...args: unknown[]) => {
+      if (active) record(level, args);
+      original.apply(console, args);
+    };
+    console[level] = patch;
+    return { level, original, patch };
+  });
 
   const rejectionHandler = (event: PromiseRejectionEvent) => {
     if (!levels.has('unhandledrejection')) return;
@@ -126,11 +112,10 @@ export function installConsoleCapture(
   }
 
   return () => {
-    console.error = originalError;
-    console.warn = originalWarn;
-    console.debug = originalDebug;
-    console.log = originalLog;
-    console.info = originalInfo;
+    active = false;
+    for (const { level, original, patch } of patches) {
+      if (console[level] === patch) console[level] = original;
+    }
     if (typeof window !== 'undefined') {
       window.removeEventListener('unhandledrejection', rejectionHandler);
     }

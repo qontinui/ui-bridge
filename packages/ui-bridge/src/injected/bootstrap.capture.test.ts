@@ -170,6 +170,23 @@ it(
   COLD_IMPORT_TIMEOUT_MS
 );
 
+type ProviderInternals = ReturnType<
+  (typeof import('../react/UIBridgeProviderInit'))['initializeUIBridge']
+>;
+
+/** Undo everything `initializeUIBridge` installed, as the provider's unmount does. */
+function teardownProvider(internals: ProviderInternals | undefined): void {
+  if (!internals) return;
+  internals.renderLog?.stop();
+  internals.browserCapture.setOnEvent(null);
+  internals.browserCapture.uninstall();
+  internals.navigationTracker.uninstall();
+  internals.shortcutTracker.uninstall();
+  internals.toastCapture.uninstall();
+  internals.changeObserver.destroy();
+  internals.wsClient?.disconnect();
+}
+
 it(
   'injection first, provider later: the provider retires the injected capture, so exactly one wrapper is active',
   async () => {
@@ -184,26 +201,84 @@ it(
     expect(console.error).not.toBe(baseError); // the injected capture wraps it
 
     const { initializeUIBridge } = await import('../react/UIBridgeProviderInit');
-    const internals = initializeUIBridge({ config: {} as never, features: {} });
-    const providerCapture = internals.browserCapture as BrowserEventCapture;
-    expect(providerCapture).not.toBe(injected);
+    let internals: ProviderInternals | undefined;
+    try {
+      internals = initializeUIBridge({ config: {} as never, features: {} });
+      const providerCapture = internals.browserCapture as BrowserEventCapture;
+      expect(providerCapture).not.toBe(injected);
 
-    console.error('after the provider mounted');
-    expect(
-      providerCapture
-        .getConsoleSince(0)
-        .some((e) => String(e.message).includes('after the provider mounted'))
-    ).toBe(true);
-    expect(
-      injected!.getConsoleSince(0).some((e) => String(e.message).includes('after the provider'))
-    ).toBe(false);
-
+      console.error('after the provider mounted');
+      expect(
+        providerCapture
+          .getConsoleSince(0)
+          .some((e) => String(e.message).includes('after the provider mounted'))
+      ).toBe(true);
+      expect(
+        injected!.getConsoleSince(0).some((e) => String(e.message).includes('after the provider'))
+      ).toBe(false);
+    } finally {
+      teardownProvider(internals);
+    }
     // Undoing the provider's patches restores the ORIGINALS: no injected
     // wrapper is left underneath it.
-    providerCapture.uninstall();
-    internals.navigationTracker?.uninstall?.();
     expect(console.error).toBe(baseError);
     expect(window.fetch).toBe(baseFetch);
+  },
+  COLD_IMPORT_TIMEOUT_MS
+);
+
+it(
+  'a third party that wrapped console.error and fetch after injection keeps its wrapper when the provider retires the injected capture',
+  async () => {
+    const baseCalls: string[] = [];
+    const baseError = (...args: unknown[]) => void baseCalls.push(String(args[0]));
+    const baseFetch = (() => Promise.resolve(new Response('{}'))) as unknown as typeof fetch;
+    console.error = baseError;
+    window.fetch = baseFetch;
+
+    await import('./bootstrap');
+    const injected = realm()?.browserCapture;
+    expect(injected).toBeDefined();
+
+    // A third party (a dev overlay, an error reporter) wraps both AFTER injection.
+    const thirdPartyCalls = { error: 0, fetch: 0 };
+    const underError = console.error;
+    const thirdPartyError = (...args: unknown[]) => {
+      thirdPartyCalls.error++;
+      underError.apply(console, args);
+    };
+    console.error = thirdPartyError;
+    const underFetch = window.fetch;
+    const thirdPartyFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      thirdPartyCalls.fetch++;
+      return underFetch(input, init);
+    }) as typeof fetch;
+    window.fetch = thirdPartyFetch;
+
+    const { initializeUIBridge } = await import('../react/UIBridgeProviderInit');
+    let internals: ProviderInternals | undefined;
+    try {
+      internals = initializeUIBridge({ config: {} as never, features: {} });
+
+      console.error('seen by everyone');
+      await window.fetch('http://app.test/data');
+      expect(thirdPartyCalls).toEqual({ error: 1, fetch: 1 });
+      expect(baseCalls).toEqual(['seen by everyone']);
+      expect(
+        internals.browserCapture
+          .getConsoleSince(0)
+          .some((e) => String(e.message).includes('seen by everyone'))
+      ).toBe(true);
+      // The retired injected capture is a pass-through: it records nothing.
+      expect(
+        injected!.getConsoleSince(0).some((e) => String(e.message).includes('seen by everyone'))
+      ).toBe(false);
+    } finally {
+      teardownProvider(internals);
+    }
+    // With the provider gone, the third party's wrappers are still installed.
+    expect(console.error).toBe(thirdPartyError);
+    expect(window.fetch).toBe(thirdPartyFetch);
   },
   COLD_IMPORT_TIMEOUT_MS
 );
