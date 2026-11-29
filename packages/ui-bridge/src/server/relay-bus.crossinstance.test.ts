@@ -461,7 +461,7 @@ describe('a heartbeat naming another stream marks the local listener dead (plan 
     hub.clear();
   });
 
-  it('a replaced stream is forgotten once rotateGraceMs + reconnectGraceMs have passed', () => {
+  it('a stream an older page still beats stays known while the tab holds a listener', () => {
     vi.useFakeTimers();
     try {
       const hub = new InMemoryBusHub();
@@ -469,7 +469,8 @@ describe('a heartbeat naming another stream marks the local listener dead (plan 
       const first = instA.openCommandStream(() => {}, 'tab-1');
       instA.openCommandStream(() => {}, 'tab-1');
       vi.advanceTimersByTime(10_000 + 5_000 + 1);
-      expect(instA.noteHeartbeatStream('tab-1', first.streamId)).toBe(true);
+      expect(instA.noteHeartbeatStream('tab-1', first.streamId)).toBe(false);
+      expect(instA.getConnectedTabs()).toContain('tab-1');
       hub.clear();
     } finally {
       vi.useRealTimers();
