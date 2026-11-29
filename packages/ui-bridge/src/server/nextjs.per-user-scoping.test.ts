@@ -579,3 +579,40 @@ describe('Next.js · GET /health is scoped per-user (§4.2 · U2 regression)', (
     expect(JSON.stringify(bob)).not.toContain('sess-alice');
   });
 });
+
+describe('Next.js · POST /heartbeat streamId supersession (plan D7)', () => {
+  const meta = (userId: string) => ({ userId, sessionId: 's' });
+  let relay: CommandRelay;
+  let routes: ReturnType<typeof createNextRouteHandlers>;
+
+  beforeEach(() => {
+    relay = freshRelay();
+    routes = createNextRouteHandlers({}, { relay });
+  });
+  afterEach(() => relay.destroy());
+
+  async function beat(userId: string, streamId: string | undefined, caller?: string) {
+    const res = await routes.POST(
+      makeRequest('POST', '/heartbeat', {
+        body: { tabId: 'tab-a', registrationMetadata: meta(userId), streamId },
+        ...(caller ? { headers: { 'X-Caller-User-Id': caller } } : {}),
+      }),
+      { params: { path: ['heartbeat'] } }
+    );
+    return (await res.json()) as { data: { tabRegistered?: boolean } };
+  }
+
+  it('an owner’s beat naming an unknown stream ends the listener and answers tabRegistered false', async () => {
+    relay.openCommandStream(() => {}, 'tab-a', 'alice');
+    expect((await beat('alice', undefined, 'alice')).data.tabRegistered).toBe(true);
+    expect((await beat('alice', 'some-other-stream', 'alice')).data.tabRegistered).toBe(false);
+    expect(relay.getConnectedTabs()).not.toContain('tab-a');
+  });
+
+  it('(3) a beat from a caller that does not own the tab changes nothing', async () => {
+    relay.openCommandStream(() => {}, 'tab-a', 'alice');
+    const body = await beat('mallory', 'some-other-stream', 'mallory');
+    expect(body.data.tabRegistered).toBeUndefined();
+    expect(relay.getConnectedTabs()).toContain('tab-a');
+  });
+});
