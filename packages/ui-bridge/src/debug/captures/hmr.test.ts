@@ -43,6 +43,16 @@ class StubTransport {
     for (const set of this.listeners.values()) n += set.size;
     return n;
   }
+  /**
+   * Dispatch as a browser does: a microtask checkpoint after EACH listener,
+   * so a microtask a listener queues runs before the next listener.
+   */
+  async fireAsBrowser(type: string) {
+    for (const fn of [...(this.listeners.get(type) ?? [])]) {
+      fn();
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    }
+  }
   fire(type: string) {
     for (const fn of [...(this.listeners.get(type) ?? [])]) fn();
   }
@@ -203,27 +213,57 @@ describe('HMR capture prunes an EventSource the app closed itself (review A1)', 
     uninstall();
   });
 
-  it('the closed source is pruned once the error dispatch finishes, with no new source', async () => {
-    const uninstall = installHmrCapture(emit);
-    const source = construct<StubEventSource>('EventSource', ES_URL);
-    appClosesOnError(source);
-    source.readyState = StubEventSource.CONNECTING;
-    source.fire('error');
-    expect(source.count('message')).toBe(1);
-    await Promise.resolve();
-    expect(source.count('message')).toBe(0);
-    uninstall();
+  it('the closed source is pruned in a task after the error dispatch, with no new source', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const uninstall = installHmrCapture(emit);
+      const source = construct<StubEventSource>('EventSource', ES_URL);
+      appClosesOnError(source);
+      source.readyState = StubEventSource.CONNECTING;
+      await source.fireAsBrowser('error');
+      // Every microtask has run, and the app has closed it: still tracked
+      // until the re-check task fires (a microtask re-check would have run
+      // before the app's onerror and never pruned it).
+      expect(source.readyState).toBe(StubEventSource.CLOSED);
+      expect(source.count('message')).toBe(1);
+      vi.advanceTimersByTime(0);
+      expect(source.count('message')).toBe(0);
+      uninstall();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a source still reconnecting after the dispatch keeps its handler', async () => {
-    const uninstall = installHmrCapture(emit);
-    const source = construct<StubEventSource>('EventSource', ES_URL);
-    source.readyState = StubEventSource.CONNECTING;
-    source.fire('error');
-    await Promise.resolve();
-    construct<StubEventSource>('EventSource', ES_URL);
-    expect(source.count('message')).toBe(1);
-    uninstall();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const uninstall = installHmrCapture(emit);
+      const source = construct<StubEventSource>('EventSource', ES_URL);
+      source.readyState = StubEventSource.CONNECTING;
+      await source.fireAsBrowser('error');
+      vi.advanceTimersByTime(0);
+      construct<StubEventSource>('EventSource', ES_URL);
+      expect(source.count('message')).toBe(1);
+      uninstall();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uninstall clears a pending re-check', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const uninstall = installHmrCapture(emit);
+      const source = construct<StubEventSource>('EventSource', ES_URL);
+      source.readyState = StubEventSource.CONNECTING;
+      await source.fireAsBrowser('error');
+      expect(vi.getTimerCount()).toBe(1);
+      uninstall();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(source.liveListeners()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
