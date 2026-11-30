@@ -1498,7 +1498,21 @@ export class CommandRelay {
         if (this.bus) {
           const known = await this.bus.isTabKnown(targetTabId);
           this.throwIfDestroyedSince(epoch);
-          if (known) return this.sendCommand<T>(action, payload, options);
+          if (known === true) return this.sendCommand<T>(action, payload, options);
+          // The registry could not be read: whether another instance holds the
+          // tab is UNKNOWN, so neither "tab not found" (a confident absence
+          // nobody measured) nor a bus dispatch to a holder that may not exist.
+          // `not_delivered` is failover-safe (`mayFailOver`).
+          if (known === null) {
+            throw new NoLiveAnswer(
+              notDeliveredMessage(
+                action,
+                'the shared tab-presence registry could not be read, so whether another ' +
+                  `instance holds tab "${targetTabId}" is UNKNOWN.`
+              ),
+              'not_delivered'
+            );
+          }
         }
         // Its stream closed at its lease and has not reopened: the tab is
         // awaited, not gone, and nothing can carry the command until it
@@ -1933,7 +1947,10 @@ export class CommandRelay {
     const epoch = this.destroyEpoch;
     const elsewhere = await this.bus!.isTabKnown(options.targetTabId);
     this.throwIfDestroyedSince(epoch);
-    if (elsewhere && this.deadSlotOf(options.targetTabId)) {
+    // Only a positive read routes over the bus. `null` (the registry could not
+    // be read) parks on the dead slot like `false`: no holder is known to
+    // route to, and the slot's own expiry (`settleExpiredParked`) settles it.
+    if (elsewhere === true && this.deadSlotOf(options.targetTabId)) {
       return new Promise<T>((resolve, reject) =>
         this.routeViaBus<T>(
           this.generateCommandId(),
