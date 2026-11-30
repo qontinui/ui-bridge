@@ -142,3 +142,55 @@ describe('direct capture reads with a full capture installed (controls)', () => 
     expect((r.data?.breakdown as { errors: number }).errors).toBeGreaterThan(0);
   });
 });
+
+// Review A2: the error-session and snapshot stores are fed only by a capture's
+// `setOnEvent`; with none feeding them, their reads are UNKNOWN too.
+const FED_ARMS: Array<[string, (h: H) => Promise<unknown>, string[]]> = [
+  ['startErrorSession', (h) => h.startErrorSession!({ label: 'x' }), ['sessionId']],
+  ['endErrorSession', (h) => h.endErrorSession!(), ['id', 'uniqueErrorCount']],
+  ['getErrorSnapshots', (h) => h.getErrorSnapshots!({}), ['snapshots', 'count']],
+];
+
+describe('error-session and snapshot reads with no capture feeding them (review A2)', () => {
+  it.each(FED_ARMS)('%s with no consoleCapture', async (_name, read, replaced) => {
+    expectUnknown(await read(handlersWith()), replaced);
+  });
+
+  it.each(FED_ARMS)('%s with a legacy console-only capture', async (_name, read, replaced) => {
+    expectUnknown(await read(handlersWith(legacyConsoleCapture())), replaced);
+  });
+
+  it('startErrorSession starts nothing', async () => {
+    const h = handlersWith();
+    await h.startErrorSession!({ label: 'x' });
+    const sessions = (await h.getErrorSessions!()) as Envelope;
+    expect(sessions.data).toEqual([]);
+  });
+});
+
+describe('error-session and snapshot reads with a feeding capture (controls)', () => {
+  let cap: BrowserEventCapture | null = null;
+  const realError = console.error;
+
+  afterEach(() => {
+    cap?.uninstall();
+    cap = null;
+    console.error = realError;
+  });
+
+  it('start → end runs a session, and snapshots read', async () => {
+    console.error = () => undefined;
+    cap = new BrowserEventCapture();
+    cap.install();
+    const h = handlersWith(cap);
+    const started = (await h.startErrorSession!({ label: 'control' })) as Envelope;
+    expect(started.success).toBe(true);
+    expect(typeof (started.data as { sessionId?: unknown }).sessionId).toBe('string');
+    const ended = (await h.endErrorSession!()) as Envelope;
+    expect(ended.success).toBe(true);
+    expect(ended.data).not.toBeNull();
+    const snaps = (await h.getErrorSnapshots!({})) as Envelope;
+    expect(snaps.success).toBe(true);
+    expect(Array.isArray(snaps.data?.snapshots)).toBe(true);
+  });
+});

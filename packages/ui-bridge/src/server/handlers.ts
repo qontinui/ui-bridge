@@ -1073,6 +1073,7 @@ function noPageRuntime(handler: string): APIResponse<unknown> {
 const NO_CAPTURE = 'No browser capture is installed';
 const NO_CONSOLE_CAPTURE = 'No console capture is installed';
 const NO_FULL_EVENT_CAPTURE = 'No full browser event capture is installed';
+const NO_FEEDING_CAPTURE = 'No browser capture feeding error sessions and snapshots is installed';
 
 /**
  * Lift a failure a shared command RETURNED (the page's own answer) onto the
@@ -1425,12 +1426,16 @@ export function createHandlers(
   // can subscribe without displacing the existing session/snapshot/streaming handlers.
   const browserEventListeners: Array<(event: AnyCapturedEvent) => void> = [];
 
-  // Wire BrowserEventCapture's onEvent callback to feed sessions, snapshots, and streaming
-  if (
-    consoleCapture &&
+  // Whether a capture feeds the error-session manager and the snapshot buffer
+  // (below). Without one they never receive an event, so a read of them is
+  // UNKNOWN, not empty — the session/snapshot arms refuse on this condition.
+  const captureFeedsErrorState =
+    consoleCapture !== null &&
     'setOnEvent' in consoleCapture &&
-    typeof (consoleCapture as { setOnEvent?: unknown }).setOnEvent === 'function'
-  ) {
+    typeof (consoleCapture as { setOnEvent?: unknown }).setOnEvent === 'function';
+
+  // Wire BrowserEventCapture's onEvent callback to feed sessions, snapshots, and streaming
+  if (captureFeedsErrorState) {
     const emitBrowserEvent = config.onBrowserEvent;
 
     (consoleCapture as { setOnEvent: (cb: (event: AnyCapturedEvent) => void) => void }).setOnEvent(
@@ -5244,7 +5249,16 @@ export function createHandlers(
       label?: string;
     }): Promise<APIResponse<{ sessionId: string }>> => {
       try {
-        const session = errorSessionManager.startSession(request.label);
+        // Refused, not started: a session nothing feeds would report "no errors".
+        if (!captureFeedsErrorState) {
+          return liftInnerFailure(
+            noCapture(
+              'its errors are UNKNOWN, and an error session cannot be started',
+              NO_FEEDING_CAPTURE
+            )
+          );
+        }
+        const session = errorSessionManager.startSession(request?.label);
         return success({ sessionId: session.id });
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
@@ -5253,6 +5267,12 @@ export function createHandlers(
 
     endErrorSession: async (): Promise<APIResponse<ErrorSessionSummary | null>> => {
       try {
+        // Refused before the session state is touched.
+        if (!captureFeedsErrorState) {
+          return liftInnerFailure(
+            noCapture("the error session's errors are UNKNOWN (not none)", NO_FEEDING_CAPTURE)
+          );
+        }
         const summary = errorSessionManager.endSession();
         return success(summary);
       } catch (err) {
@@ -5319,6 +5339,11 @@ export function createHandlers(
       limit?: number;
     }): Promise<APIResponse<{ snapshots: ErrorSnapshot[]; count: number }>> => {
       try {
+        if (!captureFeedsErrorState) {
+          return liftInnerFailure(
+            noCapture('its error snapshots are UNKNOWN (not none)', NO_FEEDING_CAPTURE)
+          );
+        }
         const snapshots = errorSnapshotBuffer.getRecent(params?.limit ?? 10);
         return success({ snapshots, count: snapshots.length });
       } catch (err) {
