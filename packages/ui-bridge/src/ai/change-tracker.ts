@@ -98,6 +98,10 @@ export interface ChangeTrackerDeps {
    * When provided, the change buffer will capture console errors while enabled.
    * The callback receives events that were emitted by the BrowserEventCapture
    * (or compatible) service. Returns an unsubscribe function.
+   *
+   * Delivery is not guaranteed for the subscription's life: from the handlers,
+   * it stops when a later `createHandlers` on the same capture takes its feed.
+   * Silence here is UNKNOWN, never evidence of no console events.
    */
   subscribeBrowserEvents?: (
     callback: (event: {

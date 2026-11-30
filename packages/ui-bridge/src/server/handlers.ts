@@ -1456,12 +1456,13 @@ export function createHandlers(
   // can subscribe without displacing the existing session/snapshot/streaming handlers.
   const browserEventListeners: Array<(event: AnyCapturedEvent) => void> = [];
 
-  // Whether a capture feeds the error-session manager and the snapshot buffer
-  // (below). Without one they never receive an event, so a read of them is
-  // UNKNOWN, not empty — the session/snapshot arms and the error report refuse
-  // on this condition. It is decided once, here, and holds for the capture's
-  // life: the feed is a `subscribe`r, which no `setOnEvent` write by anyone
-  // else (the provider writes that slot on mount and unmount) can displace.
+  // Whether the capture CAN feed the error-session manager and the snapshot
+  // buffer (it has `subscribe`). Decided once, here. The arms that read those
+  // stores refuse on `feedLive` below — whether this instance's subscription
+  // feeds them now — and this flag only picks the reason `feedMissing()`
+  // gives: never fed, or displaced by a later `createHandlers` on the same
+  // capture. No `setOnEvent` write (the provider writes that slot on mount and
+  // unmount) displaces the subscription.
   const captureSubscribe: BrowserEventCaptureLike['subscribe'] =
     consoleCapture !== null &&
     'subscribe' in consoleCapture &&
@@ -1476,6 +1477,8 @@ export function createHandlers(
   // and flips it false, so this instance's reads refuse instead of answering
   // from stores nothing feeds any more.
   let feedLive = false;
+  /** Set when a subscription took; run once construction has finished. */
+  let takeCaptureFeed: (() => void) | null = null;
   /** Why the stores are unfed: never subscribed, or displaced by a later instance. */
   const feedMissing = (): string => (captureFeedsErrorState ? FEED_DISPLACED : NO_FEEDING_CAPTURE);
 
@@ -1527,12 +1530,24 @@ export function createHandlers(
         }
       }
     });
-    handlerFeedByCapture.get(consoleCapture)?.();
-    feedLive = true;
-    handlerFeedByCapture.set(consoleCapture, () => {
-      unsubscribeFeed();
-      feedLive = false;
-    });
+    // The displacement of an earlier instance's feed waits until this
+    // instance is fully built (just before `return handlers`), so a throw
+    // anywhere in construction leaves the earlier instance fed.
+    takeCaptureFeed = () => {
+      try {
+        handlerFeedByCapture.get(consoleCapture)?.();
+      } catch (err) {
+        // The earlier feed could not be removed: do not take over a capture
+        // two instances would then both claim. Drop our own subscription.
+        unsubscribeFeed();
+        throw err;
+      }
+      feedLive = true;
+      handlerFeedByCapture.set(consoleCapture, () => {
+        unsubscribeFeed();
+        feedLive = false;
+      });
+    };
   }
 
   // Annotation store
@@ -1710,7 +1725,10 @@ export function createHandlers(
     },
 
     // Tier 3.3: hook into BrowserEventCapture for console errors via the shared broadcaster
-    // Offered only when the capture feeds the broadcaster (`subscribe`).
+    // Offered only when the capture feeds the broadcaster (`subscribe`). Once a
+    // later `createHandlers` takes this capture's feed, this broadcaster gets
+    // no more events: silence on such a subscription is UNKNOWN, not "no
+    // console events" (see `subscribeBrowserEvents` in change-tracker.ts).
     subscribeBrowserEvents: captureFeedsErrorState
       ? (callback) => {
           const listener = (event: AnyCapturedEvent) => {
@@ -5341,6 +5359,14 @@ export function createHandlers(
 
     getErrorSessions: async (): Promise<APIResponse<ErrorSessionSummary[]>> => {
       try {
+        // A displaced instance's sessions stopped counting at displacement, so
+        // their summaries are not a measurement any more. Never fed: no session
+        // could have started, and `[]` is honest.
+        if (!feedLive && captureFeedsErrorState) {
+          return liftInnerFailure(
+            noCapture("its error sessions' counts are UNKNOWN (not final)", feedMissing())
+          );
+        }
         return success(errorSessionManager.getSessions());
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
@@ -7670,6 +7696,7 @@ export function createHandlers(
       (handlers as unknown as Record<string, unknown>)[name] = async () => noPageRuntime(name);
     }
   }
+  takeCaptureFeed?.();
   return handlers;
 }
 

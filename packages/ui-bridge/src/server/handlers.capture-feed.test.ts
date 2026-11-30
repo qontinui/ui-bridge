@@ -136,6 +136,9 @@ describe('the handlers feed survives a setOnEvent write (D4)', () => {
     expect(thirdEnded.data?.totalEventCount).toBe(1);
 
     for (const displaced of [first, second]) {
+      const sessions = (await displaced.getErrorSessions!()) as Envelope;
+      expect(sessions.success).toBe(false);
+      expect(sessions.code).toBe('UB-OBS-PRODUCER-NOT-RUN');
       const report = (await displaced.getErrorReport!()) as Envelope;
       expect(report.success).toBe(false);
       expect(report.code).toBe('UB-OBS-PRODUCER-NOT-RUN');
@@ -143,6 +146,25 @@ describe('the handlers feed survives a setOnEvent write (D4)', () => {
         "CAPTURE_UNAVAILABLE: The browser capture these handlers were built on now feeds a later createHandlers instead of these, so its error report's session and snapshots are UNKNOWN (not none)"
       );
     }
+  });
+
+  it('a displaced instance is UNSUBSCRIBED, not just flagged: its onBrowserEvent stops receiving events', async () => {
+    console.error = () => undefined;
+    cap = new BrowserEventCapture();
+    cap.install();
+    const firstSeen: string[] = [];
+    createHandlers(emptyRegistry(), {} as never, {
+      networkMonitoring: false,
+      idleDetection: false,
+      consoleCapture: cap,
+      onBrowserEvent: (e) => firstSeen.push(String(e.type)),
+    });
+    console.error('while first is live');
+    expect(firstSeen).toEqual(['browser:error']);
+
+    handlersWith(cap);
+    console.error('after displacement');
+    expect(firstSeen).toEqual(['browser:error']);
   });
 
   it('a later createHandlers whose subscribe throws leaves the earlier feed in place', async () => {
