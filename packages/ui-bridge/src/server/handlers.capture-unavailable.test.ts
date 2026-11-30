@@ -144,7 +144,7 @@ describe('direct capture reads with a full capture installed (controls)', () => 
 });
 
 // Review A2: the error-session and snapshot stores are fed only by a capture's
-// `setOnEvent`; with none feeding them, their reads are UNKNOWN too.
+// `subscribe`; with none feeding them, their reads are UNKNOWN too.
 const FED_ARMS: Array<[string, (h: H) => Promise<unknown>, string[]]> = [
   ['startErrorSession', (h) => h.startErrorSession!({ label: 'x' }), ['sessionId']],
   ['endErrorSession', (h) => h.endErrorSession!(), ['id', 'uniqueErrorCount']],
@@ -157,7 +157,7 @@ const FED_ARMS: Array<[string, (h: H) => Promise<unknown>, string[]]> = [
 ];
 
 /**
- * A capture with the FULL event API but no `setOnEvent`: its reads work, but
+ * A capture with the FULL event API but no `subscribe`: its reads work, but
  * nothing feeds the error-session manager or the snapshot buffer.
  */
 function fullCaptureWithoutFeed(): BrowserEventCaptureLike {
@@ -181,7 +181,7 @@ describe('error-session and snapshot reads with no capture feeding them (review 
   });
 
   it.each(FED_ARMS)(
-    '%s with a full-API capture lacking setOnEvent (review round 2 A3, follow-up f8ac6dfa)',
+    '%s with a full-API capture lacking subscribe (review round 2 A3, follow-up f8ac6dfa)',
     async (_name, read, replaced) => {
       const r = (await read(handlersWith(fullCaptureWithoutFeed()))) as Envelope;
       expectUnknown(r, replaced);

@@ -659,6 +659,13 @@ export interface BrowserEventCaptureLike extends ConsoleCapturelike {
   getRecent(n?: number): AnyCapturedEvent[];
   getByType(type: BrowserEventType): AnyCapturedEvent[];
   getFrameworkOverlays?(): import('../debug/captures/framework-overlays').DetectedErrorOverlay[];
+  /**
+   * Receive every captured event without taking the capture's single
+   * `setOnEvent` slot (`BrowserEventCapture.subscribe`). `createHandlers`
+   * feeds its error sessions, snapshots and event stream ONLY through this:
+   * a capture without it is not claimed as a feed.
+   */
+  subscribe?(cb: (event: AnyCapturedEvent) => void): () => void;
 }
 
 /**
@@ -696,11 +703,14 @@ export interface CreateHandlersConfig {
    * Browser event capture instance for error/event monitoring.
    * Accepts either the full BrowserEventCaptureLike or the legacy ConsoleCapturelike.
    *
-   * When it has `setOnEvent`, `createHandlers` takes its SINGLE `setOnEvent`
-   * slot to feed the error-session manager, the snapshot buffer and the
-   * browser event stream. The handlers must own that slot: a later
-   * `setOnEvent` by anyone else silently stops feeding those stores, while
-   * the handlers still believe they are fed and answer their reads.
+   * When it has `subscribe` (`BrowserEventCapture` does), `createHandlers`
+   * subscribes to it to feed the error-session manager, the snapshot buffer
+   * and the browser event stream. A subscription is one of many: no write to
+   * the capture's `setOnEvent` slot (the provider's `onBrowserEvent` prop,
+   * written on every mount and cleared on unmount) displaces it, so the
+   * handlers own no slot and assume nothing about who else listens. A capture
+   * without `subscribe` feeds none of those stores, and their reads refuse
+   * as UNKNOWN rather than answer from a feed nobody guarantees.
    */
   consoleCapture?: BrowserEventCaptureLike | ConsoleCapturelike;
   /**
@@ -1435,55 +1445,60 @@ export function createHandlers(
   // Whether a capture feeds the error-session manager and the snapshot buffer
   // (below). Without one they never receive an event, so a read of them is
   // UNKNOWN, not empty — the session/snapshot arms and the error report refuse
-  // on this condition. It is decided once, here: it assumes these handlers
-  // keep `consoleCapture`'s single `setOnEvent` slot. Another owner calling
-  // `setOnEvent` later stops the feed while this flag stays true (see
-  // `CreateHandlersConfig.consoleCapture`).
-  const captureFeedsErrorState =
+  // on this condition. It is decided once, here, and holds for the capture's
+  // life: the feed is a `subscribe`r, which no `setOnEvent` write by anyone
+  // else (the provider writes that slot on mount and unmount) can displace.
+  const captureSubscribe: BrowserEventCaptureLike['subscribe'] =
     consoleCapture !== null &&
-    'setOnEvent' in consoleCapture &&
-    typeof (consoleCapture as { setOnEvent?: unknown }).setOnEvent === 'function';
+    'subscribe' in consoleCapture &&
+    typeof (consoleCapture as { subscribe?: unknown }).subscribe === 'function'
+      ? (consoleCapture as Required<Pick<BrowserEventCaptureLike, 'subscribe'>>).subscribe.bind(
+          consoleCapture
+        )
+      : undefined;
+  const captureFeedsErrorState = captureSubscribe !== undefined;
 
-  // Wire BrowserEventCapture's onEvent callback to feed sessions, snapshots, and streaming
-  if (captureFeedsErrorState) {
+  // Feed sessions, snapshots, and streaming from every captured event. The
+  // handlers have no destroy hook, so the subscription lives as long as the
+  // capture does (as the `setOnEvent` assignment it replaced did), and the
+  // unsubscriber `subscribe` returns is not held: nothing could call it.
+  if (captureSubscribe) {
     const emitBrowserEvent = config.onBrowserEvent;
 
-    (consoleCapture as { setOnEvent: (cb: (event: AnyCapturedEvent) => void) => void }).setOnEvent(
-      (event: AnyCapturedEvent) => {
-        // Feed error session manager
-        errorSessionManager.recordEvent(event);
+    captureSubscribe((event: AnyCapturedEvent) => {
+      // Feed error session manager
+      errorSessionManager.recordEvent(event);
 
-        // Feed error snapshot buffer
-        errorSnapshotBuffer.processEvent(event);
+      // Feed error snapshot buffer
+      errorSnapshotBuffer.processEvent(event);
 
-        // Feed browser event stream (for WebSocket subscribers)
-        const messages = browserEventStream.processEvent(event);
-        if (emitBrowserEvent && messages.size > 0) {
-          const { severity } = classifyEvent(event);
-          const eventType: import('../core').BridgeEventType =
-            severity === 'crash'
-              ? 'browser:crash'
-              : severity === 'error'
-                ? 'browser:error'
-                : 'browser:warning';
+      // Feed browser event stream (for WebSocket subscribers)
+      const messages = browserEventStream.processEvent(event);
+      if (emitBrowserEvent && messages.size > 0) {
+        const { severity } = classifyEvent(event);
+        const eventType: import('../core').BridgeEventType =
+          severity === 'crash'
+            ? 'browser:crash'
+            : severity === 'error'
+              ? 'browser:error'
+              : 'browser:warning';
 
-          emitBrowserEvent({
-            type: eventType,
-            timestamp: Date.now(),
-            data: { event, severity },
-          });
-        }
+        emitBrowserEvent({
+          type: eventType,
+          timestamp: Date.now(),
+          data: { event, severity },
+        });
+      }
 
-        // Tier 3.3: broadcast to change-buffer subscribers
-        for (const listener of browserEventListeners) {
-          try {
-            listener(event);
-          } catch {
-            /* ignore */
-          }
+      // Tier 3.3: broadcast to change-buffer subscribers
+      for (const listener of browserEventListeners) {
+        try {
+          listener(event);
+        } catch {
+          /* ignore */
         }
       }
-    );
+    });
   }
 
   // Annotation store
@@ -1661,30 +1676,30 @@ export function createHandlers(
     },
 
     // Tier 3.3: hook into BrowserEventCapture for console errors via the shared broadcaster
-    subscribeBrowserEvents:
-      consoleCapture && 'setOnEvent' in consoleCapture
-        ? (callback) => {
-            const listener = (event: AnyCapturedEvent) => {
-              if (event.type === 'console') {
-                callback({
-                  type: event.type,
-                  timestamp: event.timestamp,
-                  level: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
-                    .level,
-                  message: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
-                    .message,
-                  stack: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
-                    .stack,
-                });
-              }
-            };
-            browserEventListeners.push(listener);
-            return () => {
-              const idx = browserEventListeners.indexOf(listener);
-              if (idx >= 0) browserEventListeners.splice(idx, 1);
-            };
-          }
-        : undefined,
+    // Offered only when the capture feeds the broadcaster (`subscribe`).
+    subscribeBrowserEvents: captureFeedsErrorState
+      ? (callback) => {
+          const listener = (event: AnyCapturedEvent) => {
+            if (event.type === 'console') {
+              callback({
+                type: event.type,
+                timestamp: event.timestamp,
+                level: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
+                  .level,
+                message: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
+                  .message,
+                stack: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
+                  .stack,
+              });
+            }
+          };
+          browserEventListeners.push(listener);
+          return () => {
+            const idx = browserEventListeners.indexOf(listener);
+            if (idx >= 0) browserEventListeners.splice(idx, 1);
+          };
+        }
+      : undefined,
 
     // Tier 3.3: hook into NetworkRequestTracker for network requests
     subscribeNetworkEvents: networkTracker
