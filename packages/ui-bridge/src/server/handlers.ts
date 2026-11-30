@@ -695,6 +695,12 @@ export interface CreateHandlersConfig {
   /**
    * Browser event capture instance for error/event monitoring.
    * Accepts either the full BrowserEventCaptureLike or the legacy ConsoleCapturelike.
+   *
+   * When it has `setOnEvent`, `createHandlers` takes its SINGLE `setOnEvent`
+   * slot to feed the error-session manager, the snapshot buffer and the
+   * browser event stream. The handlers must own that slot: a later
+   * `setOnEvent` by anyone else silently stops feeding those stores, while
+   * the handlers still believe they are fed and answer their reads.
    */
   consoleCapture?: BrowserEventCaptureLike | ConsoleCapturelike;
   /**
@@ -1428,7 +1434,11 @@ export function createHandlers(
 
   // Whether a capture feeds the error-session manager and the snapshot buffer
   // (below). Without one they never receive an event, so a read of them is
-  // UNKNOWN, not empty — the session/snapshot arms refuse on this condition.
+  // UNKNOWN, not empty — the session/snapshot arms and the error report refuse
+  // on this condition. It is decided once, here: it assumes these handlers
+  // keep `consoleCapture`'s single `setOnEvent` slot. Another owner calling
+  // `setOnEvent` later stops the feed while this flag stays true (see
+  // `CreateHandlersConfig.consoleCapture`).
   const captureFeedsErrorState =
     consoleCapture !== null &&
     'setOnEvent' in consoleCapture &&
@@ -5370,6 +5380,14 @@ export function createHandlers(
         if (!hasFullEventAPI(consoleCapture)) {
           return liftInnerFailure(
             noCapture('its error report is UNKNOWN (not healthy)', NO_FULL_EVENT_CAPTURE)
+          );
+        }
+        // Its snapshots and active session come from stores only a feeding
+        // capture fills; unfed they would read as an empty `[]` / `null`. Still
+        // refused as a whole read, so the report is never half measured.
+        if (!captureFeedsErrorState) {
+          return liftInnerFailure(
+            noCapture('its error report is UNKNOWN (not healthy)', NO_FEEDING_CAPTURE)
           );
         }
 

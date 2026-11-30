@@ -149,7 +149,27 @@ const FED_ARMS: Array<[string, (h: H) => Promise<unknown>, string[]]> = [
   ['startErrorSession', (h) => h.startErrorSession!({ label: 'x' }), ['sessionId']],
   ['endErrorSession', (h) => h.endErrorSession!(), ['id', 'uniqueErrorCount']],
   ['getErrorSnapshots', (h) => h.getErrorSnapshots!({}), ['snapshots', 'count']],
+  [
+    'getErrorReport',
+    (h) => h.getErrorReport!(),
+    ['health', 'recentErrors', 'activeSession', 'snapshots'],
+  ],
 ];
+
+/**
+ * A capture with the FULL event API but no `setOnEvent`: its reads work, but
+ * nothing feeds the error-session manager or the snapshot buffer.
+ */
+function fullCaptureWithoutFeed(): BrowserEventCaptureLike {
+  return {
+    getConsoleSince: () => [],
+    getConsoleRecent: () => [],
+    clear: () => undefined,
+    getSince: () => [],
+    getRecent: () => [],
+    getByType: () => [],
+  };
+}
 
 describe('error-session and snapshot reads with no capture feeding them (review A2)', () => {
   it.each(FED_ARMS)('%s with no consoleCapture', async (_name, read, replaced) => {
@@ -159,6 +179,15 @@ describe('error-session and snapshot reads with no capture feeding them (review 
   it.each(FED_ARMS)('%s with a legacy console-only capture', async (_name, read, replaced) => {
     expectUnknown(await read(handlersWith(legacyConsoleCapture())), replaced);
   });
+
+  it.each(FED_ARMS)(
+    '%s with a full-API capture lacking setOnEvent (review round 2 A3, follow-up f8ac6dfa)',
+    async (_name, read, replaced) => {
+      const r = (await read(handlersWith(fullCaptureWithoutFeed()))) as Envelope;
+      expectUnknown(r, replaced);
+      expect(r.error).toContain('No browser capture feeding error sessions and snapshots');
+    }
+  );
 
   it('startErrorSession starts nothing', async () => {
     const h = handlersWith();
