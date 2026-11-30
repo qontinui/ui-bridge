@@ -1493,10 +1493,10 @@ export function createHandlers(
   if (captureSubscribe && consoleCapture !== null) {
     const emitBrowserEvent = config.onBrowserEvent;
 
-    // Subscribe FIRST: if this capture's `subscribe` throws, the earlier
-    // instance keeps its feed (and its reads stay true) — only a subscription
-    // that actually took is allowed to displace it, below.
-    const unsubscribeFeed = captureSubscribe((event: AnyCapturedEvent) => {
+    // The feed itself. Nothing subscribes it until construction has finished
+    // (`takeCaptureFeed`, run just before `return handlers`), so a throw
+    // anywhere in construction leaves no subscription behind.
+    const feed = (event: AnyCapturedEvent) => {
       // Feed error session manager
       errorSessionManager.recordEvent(event);
 
@@ -1529,11 +1529,12 @@ export function createHandlers(
           /* ignore */
         }
       }
-    });
-    // The displacement of an earlier instance's feed waits until this
-    // instance is fully built (just before `return handlers`), so a throw
-    // anywhere in construction leaves the earlier instance fed.
+    };
+    // Subscribe FIRST, then displace the earlier instance's feed: if this
+    // capture's `subscribe` throws, the earlier instance keeps its feed and
+    // its reads — only a subscription that actually took may displace it.
     takeCaptureFeed = () => {
+      const unsubscribeFeed = captureSubscribe(feed);
       try {
         handlerFeedByCapture.get(consoleCapture)?.();
       } catch (err) {

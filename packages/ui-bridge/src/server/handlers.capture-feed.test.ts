@@ -167,6 +167,36 @@ describe('the handlers feed survives a setOnEvent write (D4)', () => {
     expect(firstSeen).toEqual(['browser:error']);
   });
 
+  it('a construction that throws after the capture is wired leaves no subscription and the earlier feed in place', async () => {
+    console.error = () => undefined;
+    cap = new BrowserEventCapture();
+    cap.install();
+    const first = handlersWith(cap);
+    await first.startErrorSession!({ label: 'first' });
+
+    const failedSeen: string[] = [];
+    const throwingRegistry = {
+      ...emptyRegistry(),
+      on: () => {
+        throw new Error('registry.on failed');
+      },
+    } as unknown as RegistryLike;
+    expect(() =>
+      createHandlers(throwingRegistry, {} as never, {
+        networkMonitoring: false,
+        idleDetection: false,
+        consoleCapture: cap!,
+        onBrowserEvent: (e) => failedSeen.push(String(e.type)),
+      })
+    ).toThrow('registry.on failed');
+
+    console.error('after the failed construction');
+    expect(failedSeen).toEqual([]);
+    const ended = (await first.endErrorSession!()) as Envelope;
+    expect(ended.success).toBe(true);
+    expect(ended.data?.totalEventCount).toBe(1);
+  });
+
   it('a later createHandlers whose subscribe throws leaves the earlier feed in place', async () => {
     console.error = () => undefined;
     cap = new BrowserEventCapture();
