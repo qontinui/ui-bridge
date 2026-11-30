@@ -5387,7 +5387,10 @@ export function createHandlers(
         // refused as a whole read, so the report is never half measured.
         if (!captureFeedsErrorState) {
           return liftInnerFailure(
-            noCapture('its error report is UNKNOWN (not healthy)', NO_FEEDING_CAPTURE)
+            noCapture(
+              "its error report's session and snapshots are UNKNOWN (not none)",
+              NO_FEEDING_CAPTURE
+            )
           );
         }
 
