@@ -337,9 +337,11 @@ describe('an unpinned call keeps today’s behaviour', () => {
           '/control/state-summary',
           requestHeaders(scoped, 'query', null)
         )
-      ) as { success: boolean; data: Record<string, unknown> };
+      ) as { success: boolean; _meta?: { stale?: unknown }; data: Record<string, unknown> };
       expect(body.success).toBe(true);
+      // The rig filled the caller cache, so `Recency.Any` sends no snapshot read.
       expect(r.seen).toEqual([{ tab: 'tab-op', action: 'getIdleStatus' }]);
+      expect(body._meta?.stale).toBe(false);
       expect(body.data.route).toBe('/MARKER-tab-op');
       expect(body.data.hasErrors).toBe(true);
       expect(body.data.hasErrorsUnmeasuredReason).toBeNull();

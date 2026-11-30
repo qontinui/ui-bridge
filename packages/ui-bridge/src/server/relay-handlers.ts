@@ -30,6 +30,7 @@ import {
   snapshotCacheAnswer,
   type LiveRead,
   type RefreshOutcome,
+  type SnapshotCacheMeta,
   type SnapshotCacheScope,
 } from './live-answer';
 import { fitMediaOverrideBudget } from '../control/media-override-budget';
@@ -3056,10 +3057,23 @@ export function createRelayHandlers(
               : `the pinned tab's getConsoleErrors failed (${failure}), so its console errors are UNKNOWN (not zero)`;
         }
       }
-      // Reuse the caller's cached snapshot — the same data
-      // a fresh `/control/snapshot` call would synthesize, just without the
-      // round-trip cost. The whole point of state-summary is to skip the
-      // five separate calls a caller would otherwise make.
+      // The snapshot's provenance, as every snapshot-cache reader reports it.
+      // A pinned summary just read its tab live.
+      let meta: SnapshotCacheMeta = { stale: false, cacheAgeMs: 0 };
+      if (scope.tabId === undefined) {
+        // An unpinned summary reuses the caller's cached snapshot — the same
+        // data a fresh `/control/snapshot` call would synthesize, without the
+        // round-trip; the point of state-summary is to skip the five separate
+        // calls a caller would otherwise make. But a cache no tab ever filled
+        // is the empty seed, not a measurement, so the tab is read once then
+        // (`Recency.Any` accepts any filled cache as-is), and a summary no tab
+        // could measure is the relay's refusal, never `visibleElementCount: 0`.
+        // The refusal comes before the idle round-trip below.
+        const outcome = await refreshSnapshotIfNeeded(scope, Recency.Any, !scope.cache.filled);
+        const answer = snapshotCacheAnswer(cacheView(scope), outcome);
+        if (answer.kind === 'failure') return answer.response;
+        meta = answer.meta;
+      }
       const snapshot = scope.cache.controlSnapshot as ControlSnapshot & {
         route?: string;
         activeTab?: string;
@@ -3117,16 +3131,19 @@ export function createRelayHandlers(
         idleSignals = null;
       }
 
-      return success({
-        visibleElementCount,
-        modalOpen,
-        hasErrors,
-        hasErrorsUnmeasuredReason,
-        idleSignals,
-        registeredComponents: snapshot.components.length,
-        route: snapshot.route ?? null,
-        activeTab: snapshot.activeTab ?? null,
-      });
+      return success(
+        {
+          visibleElementCount,
+          modalOpen,
+          hasErrors,
+          hasErrorsUnmeasuredReason,
+          idleSignals,
+          registeredComponents: snapshot.components.length,
+          route: snapshot.route ?? null,
+          activeTab: snapshot.activeTab ?? null,
+        },
+        meta
+      );
     },
 
     // ========================================================================

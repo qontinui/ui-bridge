@@ -343,6 +343,12 @@ export interface ElementExpectResponse {
  * page in a sensible state right now?". Synthesized from the live snapshot,
  * console-errors buffer, and idle detector so the caller spends one round-
  * trip instead of four. Distinct from the NL `/ai/page-summary` digest.
+ *
+ * On the relay, a success's snapshot-derived fields (`visibleElementCount`,
+ * `modalOpen`, `registeredComponents`, `route`, `activeTab`) were measured by
+ * a tab, but may be stale — see `_meta.stale` / `_meta.cacheAgeMs`. An
+ * unpinned summary whose caller cache no tab ever filled reads the tab first,
+ * and refuses when none answers.
  */
 export interface StateSummary {
   /** Count of snapshot elements that are both layout-positioned and visible. */

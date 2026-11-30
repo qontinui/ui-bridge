@@ -308,41 +308,46 @@ describe('relayed getHealthReport · the tab answers CAPTURE_UNAVAILABLE (plan 2
  * Plan 2026-11-30-ui-bridge-state-summary-has-errors-is-unknown-without-a-console-capture,
  * Phase 2: the relayed state summary's `hasErrors` is three-state. Every arm
  * that did not measure the console-errors buffer answers `null` with
- * `hasErrorsUnmeasuredReason`, never a default `false`, and the summary
- * carries no `_meta` (the field is the one carrier of that fact).
+ * `hasErrorsUnmeasuredReason`, never a default `false`. `hasErrors` /
+ * `hasErrorsUnmeasuredReason` are the one carrier of the console fact: the
+ * summary's `_meta` carries only the snapshot's provenance (`stale`,
+ * `cacheAgeMs`), never a console `reason` or `fallback`.
  */
+const SNAPSHOT = {
+  timestamp: 1,
+  elements: [{ id: 'el', type: 'button', state: { visible: true, rect: { width: 1, height: 1 } } }],
+  components: [],
+  workflows: [],
+};
+
+/**
+ * A tab answering each action by name (`getIdleStatus` falls to `default`),
+ * recording every action it was sent in `seen` when one is given.
+ */
+function registerActionTab(
+  relay: CommandRelay,
+  tabId: string,
+  answers: Record<string, TabAnswer>,
+  seen?: string[]
+): void {
+  relay.subscribeToCommands((cmd) => {
+    seen?.push(cmd.action);
+    const answer = answers[cmd.action] ?? answers.default ?? { silent: true };
+    setTimeout(() => {
+      if ('silent' in answer) return;
+      if (answer.ok) relay.resolveCommand(cmd.commandId, answer.result, tabId);
+      else relay.rejectCommand(cmd.commandId, answer.error, tabId);
+    }, 0);
+  }, tabId);
+  // A pinned read routes only to a tab the relay knows is live.
+  relay.receiveHeartbeat(tabId, {
+    url: `http://app.test/${tabId}`,
+    title: tabId,
+    visibility: 'visible',
+  });
+}
+
 describe('relayed getStateSummary · hasErrors is three-state', () => {
-  const SNAPSHOT = {
-    timestamp: 1,
-    elements: [
-      { id: 'el', type: 'button', state: { visible: true, rect: { width: 1, height: 1 } } },
-    ],
-    components: [],
-    workflows: [],
-  };
-
-  /** A tab answering each action by name (`getIdleStatus` falls to `default`). */
-  function registerActionTab(
-    relay: CommandRelay,
-    tabId: string,
-    answers: Record<string, TabAnswer>
-  ): void {
-    relay.subscribeToCommands((cmd) => {
-      const answer = answers[cmd.action] ?? answers.default ?? { silent: true };
-      setTimeout(() => {
-        if ('silent' in answer) return;
-        if (answer.ok) relay.resolveCommand(cmd.commandId, answer.result, tabId);
-        else relay.rejectCommand(cmd.commandId, answer.error, tabId);
-      }, 0);
-    }, tabId);
-    // A pinned read routes only to a tab the relay knows is live.
-    relay.receiveHeartbeat(tabId, {
-      url: `http://app.test/${tabId}`,
-      title: tabId,
-      visibility: 'visible',
-    });
-  }
-
   type Summary = {
     success: boolean;
     _meta?: unknown;
@@ -354,7 +359,7 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
   it('unpinned, nothing cached for the caller → null with the no-cache reason', async () => {
     const relay = freshRelay();
     registerActionTab(relay, 'tab-a', {
-      getControlSnapshot: { ok: true, result: SNAPSHOT },
+      getControlSnapshot: { ok: true, result: { ...SNAPSHOT, timestamp: Date.now() } },
       default: { ok: false, error: IDLE_MSG },
     });
     const handlers = createRelayHandlers(relay);
@@ -366,7 +371,13 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
     expect(r.data.hasErrorsUnmeasuredReason).toBe(
       'no console-errors read is cached for this caller, so its console errors are UNKNOWN (not zero)'
     );
-    expect(r._meta).toBeUndefined();
+    // `_meta` is the snapshot's provenance only: the cache was just filled by
+    // a live read, so it is fresh, with no fallback marker and no second
+    // carrier of the console fact.
+    const meta = r._meta as Record<string, unknown>;
+    expect(meta.stale).toBe(false);
+    expect(meta.fallback).toBeUndefined();
+    expect(meta.reason).toBeUndefined();
   });
 
   it('unpinned, cached read with neither count nor errors[] → null', async () => {
@@ -387,7 +398,7 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
     );
   });
 
-  it('pinned, the tab REJECTS CAPTURE_UNAVAILABLE (production shape) → null with that reason, no _meta', async () => {
+  it('pinned, the tab REJECTS CAPTURE_UNAVAILABLE (production shape) → null with that reason, live snapshot _meta', async () => {
     const relay = freshRelay();
     registerActionTab(relay, 'tab-a', {
       getControlSnapshot: { ok: true, result: SNAPSHOT },
@@ -398,12 +409,12 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
     expect(r.success).toBe(true);
     expect(r.data.hasErrors).toBeNull();
     expect(r.data.hasErrorsUnmeasuredReason).toBe(CAPTURE_MSG);
-    expect(r._meta).toBeUndefined();
+    expect(r._meta).toEqual({ stale: false, cacheAgeMs: 0 });
     // The measured fields still answer from the pinned tab.
     expect(r.data.visibleElementCount).toBe(1);
   });
 
-  it('pinned, the tab RESOLVES the in-page CAPTURE_UNAVAILABLE failure → null with that reason, no _meta', async () => {
+  it('pinned, the tab RESOLVES the in-page CAPTURE_UNAVAILABLE failure → null with that reason, live snapshot _meta', async () => {
     const relay = freshRelay();
     registerActionTab(relay, 'tab-a', {
       getControlSnapshot: { ok: true, result: SNAPSHOT },
@@ -414,10 +425,10 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
     expect(r.success).toBe(true);
     expect(r.data.hasErrors).toBeNull();
     expect(r.data.hasErrorsUnmeasuredReason).toBe(CAPTURE_MSG);
-    expect(r._meta).toBeUndefined();
+    expect(r._meta).toEqual({ stale: false, cacheAgeMs: 0 });
   });
 
-  it('pinned, the tab never answers getConsoleErrors → null with a "did not answer" reason, no _meta', async () => {
+  it('pinned, the tab never answers getConsoleErrors → null with a "did not answer" reason, live snapshot _meta', async () => {
     const relay = freshRelay();
     registerActionTab(relay, 'tab-a', {
       getControlSnapshot: { ok: true, result: SNAPSHOT },
@@ -430,7 +441,7 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
     expect(r.data.hasErrorsUnmeasuredReason).toMatch(
       /^the pinned tab did not answer getConsoleErrors \(.+\), so its console errors are UNKNOWN \(not zero\)$/
     );
-    expect(r._meta).toBeUndefined();
+    expect(r._meta).toEqual({ stale: false, cacheAgeMs: 0 });
   });
 
   it('pinned, the tab answers getConsoleErrors with a non-object → null with the no-errors-object reason', async () => {
@@ -472,5 +483,129 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
     const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
     expect(r.data.hasErrors).toBe(false);
     expect(r.data.hasErrorsUnmeasuredReason).toBeNull();
+  });
+});
+
+/**
+ * Plan 2026-11-30-ui-bridge-relay-state-summary-refuses-a-never-filled-cache,
+ * Phase 1: an unpinned summary over a caller cache no tab ever filled reads
+ * the tab once (`getControlSnapshot`) and answers its measured counts, or
+ * refuses with the relay's own error when no tab answers. It never answers
+ * the empty seed as `visibleElementCount: 0`.
+ */
+describe('relayed getStateSummary · a never-filled caller cache', () => {
+  type Refusal = { success: boolean; code?: string; error?: string; data?: unknown };
+  const NO_BROWSER =
+    'SDK_DISCONNECTED: No browser connected — no WebSocket clients and no SSE listeners.';
+
+  it('no tab connected (unscoped) → the relay refusal, not a zero summary', async () => {
+    const relay = freshRelay();
+    const r = (await createRelayHandlers(relay).getStateSummary()) as unknown as Refusal;
+    expect(r.success).toBe(false);
+    // The relay's `COMMAND_FAILED`, as the wire's canonical code.
+    expect(r.code).toBe('UB-ACTION-FAILED');
+    expect(r.error?.startsWith(NO_BROWSER)).toBe(true);
+    expect(r.data).toBeUndefined();
+  });
+
+  it('no tab connected (scoped caller) → the relay refusal, not a zero summary', async () => {
+    const relay = freshRelay();
+    const r = (await createRelayHandlers(relay).getStateSummary({
+      callerUserId: 'user-x',
+    })) as unknown as Refusal;
+    expect(r.success).toBe(false);
+    // The relay's `COMMAND_FAILED`, as the wire's canonical code.
+    expect(r.code).toBe('UB-ACTION-FAILED');
+    expect(r.error?.startsWith(NO_BROWSER)).toBe(true);
+    expect(r.data).toBeUndefined();
+  });
+
+  it('a tab is connected and nothing was read yet → one getControlSnapshot, measured counts', async () => {
+    const relay = freshRelay();
+    const seen: string[] = [];
+    registerActionTab(
+      relay,
+      'tab-a',
+      {
+        getControlSnapshot: { ok: true, result: { ...SNAPSHOT, timestamp: Date.now() } },
+        default: { ok: false, error: IDLE_MSG },
+      },
+      seen
+    );
+    const r = (await createRelayHandlers(relay).getStateSummary()) as unknown as {
+      success: boolean;
+      _meta?: { stale?: unknown; fallback?: unknown };
+      data: { visibleElementCount: number; registeredComponents: number };
+    };
+    expect(r.success).toBe(true);
+    expect(r.data.visibleElementCount).toBe(1);
+    expect(r.data.registeredComponents).toBe(0);
+    expect(r._meta?.stale).toBe(false);
+    expect(r._meta?.fallback).toBeUndefined();
+    expect(seen).toEqual(['getControlSnapshot', 'getIdleStatus']);
+  });
+
+  it('the tab answers a malformed snapshot → the malformed-snapshot refusal', async () => {
+    const relay = freshRelay();
+    registerActionTab(relay, 'tab-a', {
+      getControlSnapshot: { ok: true, result: { nothing: 'here' } },
+      default: { ok: false, error: IDLE_MSG },
+    });
+    const r = (await createRelayHandlers(relay).getStateSummary()) as unknown as Refusal;
+    expect(r.success).toBe(false);
+    expect(r.error).toBe(
+      'The tab answered a malformed control snapshot (elements, components or workflows is not an array, or timestamp is not a number)'
+    );
+    expect(r.data).toBeUndefined();
+  });
+
+  it('a filled cache whose later forced read failed → the stale cache, marked, with no refusal and no snapshot read', async () => {
+    const relay = freshRelay();
+    const seen: string[] = [];
+    // The tab answers its first getControlSnapshot, then rejects every command.
+    let snapshots = 0;
+    relay.subscribeToCommands((cmd) => {
+      seen.push(cmd.action);
+      const first = cmd.action === 'getControlSnapshot' && snapshots++ === 0;
+      setTimeout(() => {
+        if (first)
+          relay.resolveCommand(cmd.commandId, { ...SNAPSHOT, timestamp: Date.now() }, 'tab-a');
+        else relay.rejectCommand(cmd.commandId, 'SNAPSHOT_BROKEN: the page went away', 'tab-a');
+      }, 0);
+    }, 'tab-a');
+    const handlers = createRelayHandlers(relay);
+    await handlers.getControlSnapshot({});
+    // A forced read the tab fails: the cache keeps the last good snapshot,
+    // now marked stale.
+    await handlers.getControlSnapshot!({ recency: 'current' } as never);
+    seen.length = 0;
+    const r = (await handlers.getStateSummary()) as unknown as {
+      success: boolean;
+      _meta?: { stale?: unknown };
+      data: { visibleElementCount: number };
+    };
+    expect(r.success).toBe(true);
+    expect(r._meta?.stale).toBe(true);
+    expect(r.data.visibleElementCount).toBe(1);
+    expect(seen).toEqual(['getIdleStatus']);
+  });
+
+  it('the tab REJECTS getControlSnapshot → that failure, and no getIdleStatus is sent', async () => {
+    const relay = freshRelay();
+    const seen: string[] = [];
+    registerActionTab(
+      relay,
+      'tab-a',
+      {
+        getControlSnapshot: { ok: false, error: 'SNAPSHOT_BROKEN: the page could not snapshot' },
+        default: { ok: false, error: IDLE_MSG },
+      },
+      seen
+    );
+    const r = (await createRelayHandlers(relay).getStateSummary()) as unknown as Refusal;
+    expect(r.success).toBe(false);
+    expect(r.error).toContain('SNAPSHOT_BROKEN: the page could not snapshot');
+    expect(r.data).toBeUndefined();
+    expect(seen).toEqual(['getControlSnapshot']);
   });
 });
