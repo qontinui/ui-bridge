@@ -115,8 +115,54 @@ describe('the handlers feed survives a setOnEvent write (D4)', () => {
     expect(firstSnapshots.code).toBe('UB-OBS-PRODUCER-NOT-RUN');
     expect(secondEnded.success).toBe(true);
     expect(secondEnded.data?.totalEventCount).toBe(1);
-    // One feed per capture: the displaced subscription was removed, not kept.
-    expect((cap as unknown as { subscribers: Set<unknown> }).subscribers.size).toBe(1);
+  });
+
+  it('a third construction displaces the second; only the latest is fed, and each displaced one refuses its error report', async () => {
+    console.error = () => undefined;
+    cap = new BrowserEventCapture();
+    cap.install();
+    const first = handlersWith(cap);
+    const second = handlersWith(cap);
+    const third = handlersWith(cap);
+    await third.startErrorSession!({ label: 'third' });
+
+    // Observed from outside: a fresh subscriber added after all three sees
+    // each event once, and only the third instance's session counts it.
+    const outside: string[] = [];
+    cap.subscribe((e) => outside.push(e.type));
+    console.error('one event');
+    expect(outside).toEqual(['console']);
+    const thirdEnded = (await third.endErrorSession!()) as Envelope;
+    expect(thirdEnded.data?.totalEventCount).toBe(1);
+
+    for (const displaced of [first, second]) {
+      const report = (await displaced.getErrorReport!()) as Envelope;
+      expect(report.success).toBe(false);
+      expect(report.code).toBe('UB-OBS-PRODUCER-NOT-RUN');
+      expect(report.error).toBe(
+        "CAPTURE_UNAVAILABLE: The browser capture these handlers were built on now feeds a later createHandlers instead of these, so its error report's session and snapshots are UNKNOWN (not none)"
+      );
+    }
+  });
+
+  it('a later createHandlers whose subscribe throws leaves the earlier feed in place', async () => {
+    console.error = () => undefined;
+    cap = new BrowserEventCapture();
+    cap.install();
+    const first = handlersWith(cap);
+    await first.startErrorSession!({ label: 'first' });
+
+    const real = cap.subscribe.bind(cap);
+    cap.subscribe = () => {
+      throw new Error('subscribe failed');
+    };
+    expect(() => handlersWith(cap!)).toThrow('subscribe failed');
+    cap.subscribe = real;
+
+    console.error('after the failed construction');
+    const ended = (await first.endErrorSession!()) as Envelope;
+    expect(ended.success).toBe(true);
+    expect(ended.data?.totalEventCount).toBe(1);
   });
 });
 

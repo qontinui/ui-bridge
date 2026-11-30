@@ -1490,7 +1490,9 @@ export function createHandlers(
   if (captureSubscribe && consoleCapture !== null) {
     const emitBrowserEvent = config.onBrowserEvent;
 
-    handlerFeedByCapture.get(consoleCapture)?.();
+    // Subscribe FIRST: if this capture's `subscribe` throws, the earlier
+    // instance keeps its feed (and its reads stay true) — only a subscription
+    // that actually took is allowed to displace it, below.
     const unsubscribeFeed = captureSubscribe((event: AnyCapturedEvent) => {
       // Feed error session manager
       errorSessionManager.recordEvent(event);
@@ -1525,6 +1527,7 @@ export function createHandlers(
         }
       }
     });
+    handlerFeedByCapture.get(consoleCapture)?.();
     feedLive = true;
     handlerFeedByCapture.set(consoleCapture, () => {
       unsubscribeFeed();
