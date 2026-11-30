@@ -1,0 +1,144 @@
+/**
+ * The direct HTTP transport (`createHandlers`) answers a capture read it cannot
+ * measure the way the relay transport does — plan
+ * 2026-11-30-ui-bridge-pr-547-followups, Phase 5 (D5), the defect underneath
+ * follow-up edge bc7ef381.
+ *
+ * With no `consoleCapture`, `getConsoleErrors` / `getBrowserEvents` /
+ * `getTimeline` / `getHealthReport` / `getErrorReport` used to answer
+ * `success: true` with `[]` or `status: 'healthy', score: 100` — "nothing
+ * happened" from an instrument that never ran. Each now answers
+ * `success: false`, `code: 'UB-OBS-PRODUCER-NOT-RUN'`,
+ * `data.failureDetails.errorCode: 'CAPTURE_UNAVAILABLE'`. The three arms that
+ * need the FULL event API refuse with a legacy console-only capture too.
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  createHandlers,
+  type BrowserEventCaptureLike,
+  type ConsoleCapturelike,
+  type RegistryLike,
+} from './handlers';
+import { BrowserEventCapture } from '../debug/browser-capture';
+
+function emptyRegistry(): RegistryLike {
+  return {
+    getAllElements: () => [],
+    getAllComponents: () => [],
+    createSnapshot: () => ({ elements: [], components: [] }),
+  } as unknown as RegistryLike;
+}
+
+function handlersWith(consoleCapture?: BrowserEventCaptureLike | ConsoleCapturelike) {
+  return createHandlers(emptyRegistry(), {} as never, {
+    networkMonitoring: false,
+    idleDetection: false,
+    ...(consoleCapture ? { consoleCapture } : {}),
+  });
+}
+
+/** A legacy capture: console errors only, no full event API. */
+function legacyConsoleCapture(): ConsoleCapturelike {
+  return { getConsoleSince: () => [], getConsoleRecent: () => [], clear: () => undefined };
+}
+
+type Envelope = {
+  success: boolean;
+  code?: string;
+  error?: string;
+  data?: Record<string, unknown> & { failureDetails?: { errorCode?: string } };
+};
+
+function expectUnknown(r: unknown, replaced: string[]): void {
+  const res = r as Envelope;
+  expect(res.success).toBe(false);
+  expect(res.code).toBe('UB-OBS-PRODUCER-NOT-RUN');
+  expect(res.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
+  expect(res.error?.startsWith('CAPTURE_UNAVAILABLE: ')).toBe(true);
+  expect(res.error).toContain('UNKNOWN');
+  for (const field of replaced) expect(res.data?.[field]).toBeUndefined();
+}
+
+type H = ReturnType<typeof createHandlers>;
+const ARMS: Array<[string, (h: H) => Promise<unknown>, string[]]> = [
+  ['getConsoleErrors (flat)', (h) => h.getConsoleErrors!({}), ['errors', 'count']],
+  [
+    'getConsoleErrors (grouped)',
+    (h) => h.getConsoleErrors!({ group: true }),
+    ['groups', 'totalErrors'],
+  ],
+  ['getBrowserEvents', (h) => h.getBrowserEvents!({}), ['events', 'count']],
+  ['getTimeline', (h) => h.getTimeline!({}), ['entries', 'count']],
+  ['getHealthReport', (h) => h.getHealthReport!({}), ['status', 'score']],
+  ['getErrorReport', (h) => h.getErrorReport!(), ['health', 'recentErrors', 'snapshots']],
+];
+
+describe('direct capture reads with no consoleCapture answer UB-OBS-PRODUCER-NOT-RUN', () => {
+  it.each(ARMS)('%s', async (_name, read, replaced) => {
+    expectUnknown(await read(handlersWith()), replaced);
+  });
+
+  it('getHealthReport is never `healthy` / 100', async () => {
+    const r = (await handlersWith().getHealthReport!({})) as Envelope;
+    expect(r.data?.status).not.toBe('healthy');
+    expect(r.error).toBe(
+      'CAPTURE_UNAVAILABLE: No full browser event capture is installed, so its health is UNKNOWN (not healthy)'
+    );
+  });
+});
+
+describe('the full-event-API arms refuse with a legacy console-only capture too', () => {
+  it.each(ARMS.filter(([name]) => /getTimeline|getHealthReport|getErrorReport/.test(name)))(
+    '%s',
+    async (_name, read, replaced) => {
+      const r = (await read(handlersWith(legacyConsoleCapture()))) as Envelope;
+      expectUnknown(r, replaced);
+      // A capture IS installed: the message names the missing FULL capture.
+      expect(r.error).toContain('No full browser event capture is installed');
+    }
+  );
+
+  it('getBrowserEvents keeps its legacy console-only fallback', async () => {
+    const r = (await handlersWith(legacyConsoleCapture()).getBrowserEvents!({})) as Envelope;
+    expect(r.success).toBe(true);
+    expect(r.data?.events).toEqual([]);
+  });
+
+  it('getConsoleErrors reads a legacy console-only capture', async () => {
+    const r = (await handlersWith(legacyConsoleCapture()).getConsoleErrors!({})) as Envelope;
+    expect(r.success).toBe(true);
+    expect(Array.isArray(r.data?.errors)).toBe(true);
+  });
+});
+
+describe('direct capture reads with a full capture installed (controls)', () => {
+  let cap: BrowserEventCapture | null = null;
+  const realError = console.error;
+
+  afterEach(() => {
+    cap?.uninstall();
+    cap = null;
+    console.error = realError;
+  });
+
+  it.each(ARMS)('%s answers its read', async (_name, read, replaced) => {
+    console.error = () => undefined;
+    cap = new BrowserEventCapture();
+    cap.install();
+    const r = (await read(handlersWith(cap))) as Envelope;
+    expect(r.success).toBe(true);
+    expect(r.code).toBeUndefined();
+    expect(r.data).toHaveProperty(replaced[0]!);
+  });
+
+  it('getHealthReport measures a captured error', async () => {
+    console.error = () => undefined;
+    cap = new BrowserEventCapture();
+    cap.install();
+    console.error('phase 5 control error');
+    const r = (await handlersWith(cap).getHealthReport!({})) as Envelope;
+    expect(r.success).toBe(true);
+    expect((r.data?.breakdown as { errors: number }).errors).toBeGreaterThan(0);
+  });
+});

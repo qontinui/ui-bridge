@@ -80,6 +80,7 @@ import {
 import { answersToNamedType } from '../core/element-kind';
 import { buildComponentNotFoundError } from './component-not-found';
 import { describeInnerFailure } from './inner-failure';
+import { noCapture } from '../core/instrument-unavailable';
 import { readControlBatchRequest, runControlBatch } from '../control/control-batch';
 import {
   readValuePrimitive,
@@ -1063,6 +1064,15 @@ function noPageRuntime(handler: string): APIResponse<unknown> {
     timestamp: Date.now(),
   };
 }
+
+/**
+ * What a capture-less direct read names as missing (`noCapture`'s `missing`).
+ * The `!hasFullEventAPI` arms are ALSO taken when a legacy console-only capture
+ * is installed, so they never say "no capture is installed".
+ */
+const NO_CAPTURE = 'No browser capture is installed';
+const NO_CONSOLE_CAPTURE = 'No console capture is installed';
+const NO_FULL_EVENT_CAPTURE = 'No full browser event capture is installed';
 
 /**
  * Lift a failure a shared command RETURNED (the page's own answer) onto the
@@ -3014,17 +3024,12 @@ export function createHandlers(
       >
     > => {
       try {
+        // Flat and grouped alike: no capture means the errors are UNKNOWN —
+        // the same failure the relay transport answers.
         if (!consoleCapture) {
-          if (params?.group) {
-            return success({ groups: [], totalErrors: 0, totalGroups: 0 });
-          }
-          return success({
-            errors: [],
-            count: 0,
-            nextSinceId: typeof params?.sinceId === 'number' ? params.sinceId : 0,
-            droppedCount: 0,
-            bufferedCount: 0,
-          });
+          return liftInnerFailure(
+            noCapture('its console errors are UNKNOWN (not zero)', NO_CONSOLE_CAPTURE)
+          );
         }
 
         // Cursor path — `sinceId` takes precedence over the legacy `since`
@@ -5083,7 +5088,9 @@ export function createHandlers(
               : consoleCapture.getConsoleRecent(params?.limit ?? 50);
             return success({ events: errors, count: errors.length });
           }
-          return success({ events: [], count: 0 });
+          return liftInnerFailure(
+            noCapture('its browser events are UNKNOWN (not none)', NO_CAPTURE)
+          );
         }
 
         // Full browser event API available
@@ -5133,7 +5140,9 @@ export function createHandlers(
     }): Promise<APIResponse<{ entries: TimelineEntry[]; count: number }>> => {
       try {
         if (!hasFullEventAPI(consoleCapture)) {
-          return success({ entries: [], count: 0 });
+          return liftInnerFailure(
+            noCapture('its event timeline is UNKNOWN (not empty)', NO_FULL_EVENT_CAPTURE)
+          );
         }
 
         const entries = timelineBuffer.getTimeline(consoleCapture, {
@@ -5154,16 +5163,12 @@ export function createHandlers(
 
     getHealthReport: async (params?: { windowMs?: number }): Promise<APIResponse<HealthReport>> => {
       try {
+        // No full capture: the health is UNKNOWN, never `healthy` / 100 (the
+        // relay transport answers the same UB-OBS-PRODUCER-NOT-RUN).
         if (!hasFullEventAPI(consoleCapture)) {
-          return success({
-            status: 'healthy' as const,
-            score: 100,
-            summary: 'No event capture available',
-            breakdown: { crashes: 0, errors: 0, warnings: 0 },
-            errorRate: 0,
-            windowMs: params?.windowMs ?? 60_000,
-            timestamp: Date.now(),
-          });
+          return liftInnerFailure(
+            noCapture('its health is UNKNOWN (not healthy)', NO_FULL_EVENT_CAPTURE)
+          );
         }
 
         const report = computeHealthReport(consoleCapture, {
@@ -5334,23 +5339,23 @@ export function createHandlers(
       }>
     > => {
       try {
+        // Refused as a WHOLE read (not per half): a report whose health and
+        // errors are unmeasured is not a report, and the relay transport
+        // refuses it the same way.
+        if (!hasFullEventAPI(consoleCapture)) {
+          return liftInnerFailure(
+            noCapture('its error report is UNKNOWN (not healthy)', NO_FULL_EVENT_CAPTURE)
+          );
+        }
+
         // Health report
-        const health = hasFullEventAPI(consoleCapture)
-          ? computeHealthReport(consoleCapture)
-          : {
-              status: 'healthy' as const,
-              score: 100,
-              summary: 'No event capture available',
-              breakdown: { crashes: 0, errors: 0, warnings: 0 },
-              errorRate: 0,
-              windowMs: 60_000,
-              timestamp: Date.now(),
-            };
+        const health = computeHealthReport(consoleCapture);
 
         // Recent errors (last 30s, error severity or above)
-        const recentErrors = hasFullEventAPI(consoleCapture)
-          ? filterBySeverity(consoleCapture.getSince(Date.now() - 30_000), 'error')
-          : [];
+        const recentErrors = filterBySeverity(
+          consoleCapture.getSince(Date.now() - 30_000),
+          'error'
+        );
 
         // Active session summary
         const activeSession = errorSessionManager.getActive()?.getSummary() ?? null;
