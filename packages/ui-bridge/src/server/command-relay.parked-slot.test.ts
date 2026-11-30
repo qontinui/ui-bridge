@@ -851,6 +851,34 @@ describe('relay parked slot · the flush to a replacement, and the warm-up gener
     expect(timeline).toEqual(['announce tab-a', 'write getTabInfo (bus subscribers: A.sub)']);
   });
 
+  it('an UNKNOWN presence read (isTabKnown → null) parks the command on the dead slot and routes nothing over the bus (plan 2026-11-30-ui-bridge-pr-547-followups, review A4)', async () => {
+    const server = new FakeRedisServer();
+    const bus = redisBus(server, 'A');
+    const { relay, routes } = rig({ bus });
+    const first = await openStream(routes, relay, 'tab-a', { caps: 'rotate', cid: 'page-1' });
+    await first.cancel();
+
+    const isTabKnown = vi.spyOn(bus, 'isTabKnown').mockResolvedValue(null);
+    const publish = vi.spyOn(bus, 'publishCommand');
+    const held = track(relay.queueCommand('getTabInfo', {}, { targetTabId: 'tab-a' }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(isTabKnown).toHaveBeenCalledWith('tab-a');
+    expect(publish).not.toHaveBeenCalled();
+    expect(held.settled).toBe(false);
+
+    // Parked, not lost: the replacement stream receives it.
+    const second = await openStream(routes, relay, 'tab-a', {
+      caps: 'rotate',
+      cid: 'page-1',
+      answer: { getTabInfo: () => ({ title: 'flushed' }) },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(second.actions).toEqual(['getTabInfo']);
+    expect(held).toEqual({ settled: true, value: { title: 'flushed' } });
+    expect(publish).not.toHaveBeenCalled();
+  });
+
   it('a dead slot is a pause of its page, not a fresh open: the page returns in its generation, so a late reply to the warm-up it was sent before it died still marks the tab', async () => {
     const { relay, routes } = rig({ proactiveSnapshot: true });
     const first = await openStream(routes, relay, 'tab-a', { caps: 'rotate', cid: 'page-1' });
