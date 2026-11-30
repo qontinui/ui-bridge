@@ -1314,6 +1314,13 @@ const PAGE_ONLY_HANDLERS = [
   'navigateByAdapter',
 ] as const satisfies readonly (keyof UIBridgeServerHandlers)[];
 
+/**
+ * The unsubscriber of the handlers' error feed on each capture — one feed per
+ * capture, owned by the latest `createHandlers` built on it (see the feed
+ * wiring in `createHandlers`). Weak, so a dropped capture is not kept alive.
+ */
+const handlerFeedByCapture = new WeakMap<object, () => void>();
+
 export function createHandlers(
   registry: RegistryLike,
   rawActionExecutor: ActionExecutorLike,
@@ -1459,13 +1466,18 @@ export function createHandlers(
   const captureFeedsErrorState = captureSubscribe !== undefined;
 
   // Feed sessions, snapshots, and streaming from every captured event. The
-  // handlers have no destroy hook, so the subscription lives as long as the
-  // capture does (as the `setOnEvent` assignment it replaced did), and the
-  // unsubscriber `subscribe` returns is not held: nothing could call it.
-  if (captureSubscribe) {
+  // handlers have no destroy hook, so nothing can unsubscribe them when they
+  // are dropped. To keep a long-lived capture from accumulating one permanent
+  // subscriber per `createHandlers` call (each keeping a stale handlers
+  // instance fed), the LATEST handlers built on a capture own its feed: a new
+  // `createHandlers` on the same capture unsubscribes the previous one's —
+  // the same last-writer-wins the `setOnEvent` slot had, without letting any
+  // other `setOnEvent` writer displace it.
+  if (captureSubscribe && consoleCapture !== null) {
     const emitBrowserEvent = config.onBrowserEvent;
 
-    captureSubscribe((event: AnyCapturedEvent) => {
+    handlerFeedByCapture.get(consoleCapture)?.();
+    const unsubscribeFeed = captureSubscribe((event: AnyCapturedEvent) => {
       // Feed error session manager
       errorSessionManager.recordEvent(event);
 
@@ -1499,6 +1511,7 @@ export function createHandlers(
         }
       }
     });
+    handlerFeedByCapture.set(consoleCapture, unsubscribeFeed);
   }
 
   // Annotation store

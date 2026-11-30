@@ -433,6 +433,35 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
     expect(r._meta).toBeUndefined();
   });
 
+  it('pinned, the tab answers getConsoleErrors with a non-object → null with the no-errors-object reason', async () => {
+    const relay = freshRelay();
+    registerActionTab(relay, 'tab-a', {
+      getControlSnapshot: { ok: true, result: SNAPSHOT },
+      getConsoleErrors: { ok: true, result: null },
+      default: { ok: false, error: IDLE_MSG },
+    });
+    const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
+    expect(r.success).toBe(true);
+    expect(r.data.hasErrors).toBeNull();
+    expect(r.data.hasErrorsUnmeasuredReason).toBe(
+      'the pinned tab answered getConsoleErrors with no errors object, so its console errors are UNKNOWN (not zero)'
+    );
+  });
+
+  it('pinned, the tab RESOLVES a failure with an empty message → null with a non-empty reason, never an empty one', async () => {
+    const relay = freshRelay();
+    registerActionTab(relay, 'tab-a', {
+      getControlSnapshot: { ok: true, result: SNAPSHOT },
+      getConsoleErrors: { ok: true, result: { success: false, error: '' } },
+      default: { ok: false, error: IDLE_MSG },
+    });
+    const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
+    expect(r.data.hasErrors).toBeNull();
+    expect(r.data.hasErrorsUnmeasuredReason).toBe(
+      'The browser reported the command failed but supplied no error message.'
+    );
+  });
+
   it('pinned, the tab answers its errors → measured, reason null (control)', async () => {
     const relay = freshRelay();
     registerActionTab(relay, 'tab-a', {

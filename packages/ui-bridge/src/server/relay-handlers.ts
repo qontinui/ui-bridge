@@ -3045,7 +3045,7 @@ export function createRelayHandlers(
           pinnedErrorsUnmeasured = `the pinned tab did not answer getConsoleErrors (${errorsRead.cause}), so its console errors are UNKNOWN (not zero)`;
         } else if (!errorsRead.response.success) {
           pinnedErrorsUnmeasured =
-            errorsRead.response.error ??
+            errorsRead.response.error ||
             'the pinned tab answered getConsoleErrors with a failure and no message, so its console errors are UNKNOWN (not zero)';
         }
       }

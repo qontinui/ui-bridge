@@ -91,6 +91,24 @@ describe('the handlers feed survives a setOnEvent write (D4)', () => {
     expect(ended.data?.uniqueErrorCount).toBe(1);
     expect(slot).toHaveLength(1);
   });
+
+  it('a second createHandlers on the same capture takes the feed; the first stops being fed', async () => {
+    console.error = () => undefined;
+    cap = new BrowserEventCapture();
+    cap.install();
+    const first = handlersWith(cap);
+    await first.startErrorSession!({ label: 'first' });
+    const second = handlersWith(cap);
+    await second.startErrorSession!({ label: 'second' });
+
+    console.error('after the second createHandlers');
+
+    const firstEnded = (await first.endErrorSession!()) as Envelope;
+    const secondEnded = (await second.endErrorSession!()) as Envelope;
+    expect(firstEnded.data?.totalEventCount).toBe(0);
+    expect(secondEnded.data?.totalEventCount).toBe(1);
+    expect((cap as unknown as { subscribers: Set<unknown> }).subscribers.size).toBe(1);
+  });
 });
 
 /** The full event API plus the `setOnEvent` slot, and no `subscribe`. */
@@ -180,6 +198,18 @@ describe('BrowserEventCapture.subscribe', () => {
     console.error('after');
     expect(kept).toEqual(['console']);
     expect(removed).toEqual([]);
+  });
+
+  it('a throwing setOnEvent slot still runs every subscriber, then rethrows to the emitter', () => {
+    cap = new BrowserEventCapture();
+    const seen: string[] = [];
+    cap.subscribe((e) => seen.push(`a:${e.type}`));
+    cap.subscribe((e) => seen.push(`b:${e.type}`));
+    cap.setOnEvent(() => {
+      throw new Error('the slot failed');
+    });
+    expect(() => cap!.reportReactError(new Error('render failed'), {})).toThrow('the slot failed');
+    expect(seen).toEqual(['a:react-error', 'b:react-error']);
   });
 
   it('a manually reported event reaches subscribers too', () => {

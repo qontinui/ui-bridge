@@ -350,10 +350,17 @@ export interface StateSummary {
   /** True when the snapshot's `modalStack` has at least one entry. */
   modalOpen: boolean;
   /**
-   * True when the console-errors buffer has at least one entry, false when it
-   * was read and is empty. `null` when the console-errors buffer was not
-   * measured (no console capture, the read failed, the tab did not answer);
+   * True when the console buffer read has at least one entry, false when it
+   * was read and is empty. `null` when it was not measured (no console
+   * capture, the read failed, the tab did not answer, nothing cached);
    * `hasErrorsUnmeasuredReason` says why. Never a default `false`.
+   *
+   * What "read" means differs by transport. Direct: the capture's own buffer,
+   * read now — any console or hmr entry the capture keeps at its configured
+   * levels counts (warnings included, not only errors). Relay, pinned (`tabId`):
+   * that tab's `getConsoleErrors`, read now. Relay, unpinned: the caller's
+   * last cached ungrouped `getConsoleErrors` read, of unstated age and with
+   * whatever tab and filter that read used — not a fresh measurement.
    */
   hasErrors: boolean | null;
   /**
