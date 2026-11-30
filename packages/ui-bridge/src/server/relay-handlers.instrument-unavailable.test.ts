@@ -19,6 +19,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
+import { noCapture } from '../core/instrument-unavailable';
 
 const CAPTURE_MSG =
   'CAPTURE_UNAVAILABLE: No console capture is installed in this page, so its console errors are UNKNOWN (not zero)';
@@ -278,5 +279,27 @@ describe('the instrument prefix fills in a code only when the result carries non
     };
     expect(r.success).toBe(false);
     expect(r.code).toBe(code);
+  });
+});
+
+describe('relayed getHealthReport · the tab answers CAPTURE_UNAVAILABLE (plan 2026-11-30-ui-bridge-pr-547-followups, Phase 4)', () => {
+  it.each([
+    ['resolved with the in-page failure', true],
+    ['rejected with its message alone', false],
+  ])('%s → UB-OBS-PRODUCER-NOT-RUN, never healthy', async (_l, resolved) => {
+    const failure = noCapture('its health is UNKNOWN (not healthy)');
+    const relay = freshRelay();
+    registerScriptedTab(relay, 'tab-a', [
+      resolved ? { ok: true, result: failure } : { ok: false, error: failure.error },
+    ]);
+    const r = (await createRelayHandlers(relay).getHealthReport!({})) as {
+      success: boolean;
+      code?: string;
+      data?: { healthy?: unknown };
+    };
+    expect(r.success).toBe(false);
+    expect(r.code).toBe(CANONICAL);
+    expect(rawCode(r)).toBe('CAPTURE_UNAVAILABLE');
+    expect(r.data?.healthy).toBeUndefined();
   });
 });

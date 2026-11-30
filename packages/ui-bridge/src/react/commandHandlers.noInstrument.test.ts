@@ -227,3 +227,164 @@ describe('the idle family with a detector present passes its answer through (con
     expect(r.marker).toBe(marker);
   });
 });
+
+// ---------------------------------------------------------------------------
+// The capture-read sweep (plan 2026-11-30-ui-bridge-pr-547-followups, Phase 4,
+// follow-up edge bc7ef381): every relay read that needs the browser capture
+// answers CAPTURE_UNAVAILABLE without one, never `{events: []}` / `healthy`.
+// ---------------------------------------------------------------------------
+
+/** Install a real capture into the realm for the duration of `fn`. */
+async function withCapture<T>(fn: (cap: BrowserEventCapture) => Promise<T>): Promise<T> {
+  const realError = console.error;
+  console.error = () => undefined;
+  const cap = new BrowserEventCapture();
+  cap.install();
+  setRealm({ browserCapture: cap });
+  try {
+    return await fn(cap);
+  } finally {
+    setRealm({});
+    cap.uninstall();
+    console.error = realError;
+  }
+}
+
+let labelSeq = 0;
+const uniqueLabel = () => `phase4-baseline-${Date.now()}-${labelSeq++}`;
+
+describe('capture reads with no capture in the realm answer CAPTURE_UNAVAILABLE', () => {
+  it.each([
+    ['getBrowserEvents', {}, 'events'],
+    ['getBrowserEvents', { type: 'console' }, 'events'],
+    ['getTimeline', {}, 'events'],
+    ['getHealthReport', {}, 'healthy'],
+    ['getNetworkChains', {}, 'chains'],
+    ['getErrorSnapshots', {}, 'snapshots'],
+    ['getErrorReport', {}, 'healthy'],
+    ['captureErrorBaseline', { label: 'no-capture-baseline' }, 'errorCount'],
+  ] as const)('%s %j — no `%s` default', async (action, payload, replaced) => {
+    const r = await executeCommand(action, payload, emptyBridge);
+    expectUnavailable(r, 'CAPTURE_UNAVAILABLE');
+    expect(r).not.toHaveProperty(replaced);
+    expect((r as { error: string }).error).toContain('UNKNOWN');
+  });
+
+  it('getHealthReport names what is UNKNOWN', async () => {
+    const r = await executeCommand('getHealthReport', {}, emptyBridge);
+    expect((r as { error: string }).error).toBe(
+      'CAPTURE_UNAVAILABLE: No browser capture is installed in this page, so its health is UNKNOWN (not healthy)'
+    );
+  });
+
+  it('getErrorReport refuses as a whole read — no recentErrors, no frameworkOverlays', async () => {
+    const r = await executeCommand('getErrorReport', {}, emptyBridge);
+    expectUnavailable(r, 'CAPTURE_UNAVAILABLE');
+    expect(r).not.toHaveProperty('recentErrors');
+    expect(r).not.toHaveProperty('frameworkOverlays');
+  });
+
+  it('captureErrorBaseline stores no unmeasured baseline', async () => {
+    const label = uniqueLabel();
+    expectUnavailable(
+      await executeCommand('captureErrorBaseline', { label }, emptyBridge),
+      'CAPTURE_UNAVAILABLE'
+    );
+    // Nothing was stored, so comparing against it finds no baseline.
+    const cmp = (await executeCommand('compareErrorBaseline', { label }, emptyBridge)) as {
+      success: boolean;
+      error: string;
+    };
+    expect(cmp.success).toBe(false);
+    expect(cmp.error).toBe(`Baseline '${label}' not found`);
+  });
+
+  it('compareErrorBaseline against a stored baseline — no `newErrors` count', async () => {
+    const label = uniqueLabel();
+    await withCapture(async () => {
+      await executeCommand('captureErrorBaseline', { label }, emptyBridge);
+    });
+    const r = await executeCommand('compareErrorBaseline', { label }, emptyBridge);
+    expectUnavailable(r, 'CAPTURE_UNAVAILABLE');
+    expect(r).not.toHaveProperty('newErrors');
+    expect(r).not.toHaveProperty('current');
+  });
+
+  it('startErrorSession refuses rather than starting a session with an unmeasured baseline', async () => {
+    const r = await executeCommand('startErrorSession', { label: 'no-capture' }, emptyBridge);
+    expectUnavailable(r, 'CAPTURE_UNAVAILABLE');
+    expect(r).not.toHaveProperty('sessionId');
+    const sessions = (await executeCommand('getErrorSessions', {}, emptyBridge)) as {
+      activeSession: unknown;
+    };
+    expect(sessions.activeSession).toBeNull();
+  });
+
+  it('endErrorSession refuses and leaves the active session open', async () => {
+    const started = (await withCapture(() =>
+      executeCommand('startErrorSession', { label: 'end-without-capture' }, emptyBridge)
+    )) as { sessionId: string };
+    expect(typeof started.sessionId).toBe('string');
+
+    const r = await executeCommand('endErrorSession', {}, emptyBridge);
+    expectUnavailable(r, 'CAPTURE_UNAVAILABLE');
+    expect(r).not.toHaveProperty('session');
+    const sessions = (await executeCommand('getErrorSessions', {}, emptyBridge)) as {
+      activeSession: { id: string } | null;
+    };
+    expect(sessions.activeSession?.id).toBe(started.sessionId);
+
+    // Close it with a capture so no session leaks into another test.
+    const ended = (await withCapture(() => executeCommand('endErrorSession', {}, emptyBridge))) as {
+      session: { id: string };
+    };
+    expect(ended.session.id).toBe(started.sessionId);
+  });
+});
+
+describe('capture reads with a capture present (controls)', () => {
+  it.each([
+    ['getBrowserEvents', {}, 'events'],
+    ['getTimeline', {}, 'events'],
+    ['getHealthReport', {}, 'healthy'],
+    ['getNetworkChains', {}, 'chains'],
+    ['getErrorSnapshots', {}, 'snapshots'],
+    ['getErrorReport', {}, 'healthy'],
+  ] as const)('%s answers its read', async (action, payload, field) => {
+    const r = await withCapture(() => executeCommand(action, payload, emptyBridge));
+    expect(r).toHaveProperty(field);
+    expect(r).not.toHaveProperty('failureDetails');
+  });
+
+  it('getHealthReport reports the captured error', async () => {
+    const r = (await withCapture(async () => {
+      console.error('phase 4 control error');
+      return executeCommand('getHealthReport', {}, emptyBridge);
+    })) as { healthy: boolean; errorCount: number };
+    expect(r.healthy).toBe(false);
+    expect(r.errorCount).toBeGreaterThan(0);
+  });
+
+  it('captureErrorBaseline / compareErrorBaseline measure', async () => {
+    const label = uniqueLabel();
+    const r = (await withCapture(async () => {
+      const base = (await executeCommand('captureErrorBaseline', { label }, emptyBridge)) as {
+        success: boolean;
+      };
+      expect(base.success).toBe(true);
+      return executeCommand('compareErrorBaseline', { label }, emptyBridge);
+    })) as { newErrors: number };
+    expect(typeof r.newErrors).toBe('number');
+  });
+
+  it('startErrorSession / endErrorSession run a session', async () => {
+    const ended = (await withCapture(async () => {
+      const started = (await executeCommand('startErrorSession', {}, emptyBridge)) as {
+        sessionId: string;
+      };
+      expect(typeof started.sessionId).toBe('string');
+      return executeCommand('endErrorSession', {}, emptyBridge);
+    })) as { session: { newErrors: unknown[] } };
+    expect(Array.isArray(ended.session.newErrors)).toBe(true);
+  });
+});

@@ -196,3 +196,46 @@ describe("the page's real no-capture answer, relayed, comes out as CAPTURE_UNAVA
     expect(answer.data?.groups).toBeUndefined();
   });
 });
+
+describe("the page's real no-capture answer for the other capture reads, relayed (plan 2026-11-30-ui-bridge-pr-547-followups, Phase 4)", () => {
+  it.each([
+    ['getHealthReport', '/control/health', 'healthy'],
+    ['getBrowserEvents', '/control/browser-events', 'events'],
+    ['getTimeline', '/control/timeline', 'events'],
+    ['getErrorReport', '/control/error-report', 'healthy'],
+  ])('%s (%s) answers UB-OBS-PRODUCER-NOT-RUN, not `%s`', async (action, path, replaced) => {
+    const pending = call(routes, 'GET', path, { caller: 'user-a' });
+    const cmd = await tab.command(action);
+
+    const result = (await executeCommand(
+      action,
+      (cmd.payload ?? {}) as Record<string, unknown>,
+      emptyBridge
+    )) as { success?: boolean; error?: string };
+    expect(result.success).toBe(false);
+    expect(result.error?.startsWith('CAPTURE_UNAVAILABLE: ')).toBe(true);
+
+    const posted = await call(routes, 'POST', '/commands', {
+      caller: 'user-a',
+      body: {
+        commandId: cmd.commandId,
+        success: false,
+        result,
+        tabId: 'tab-a',
+        streamId: tab.streamId(),
+        error: result.error,
+      },
+    });
+    expect(posted.status).toBe(200);
+
+    const answer = (await (await pending).json()) as {
+      success: boolean;
+      code?: string;
+      data?: Record<string, unknown> & { failureDetails?: { errorCode?: string } };
+    };
+    expect(answer.success).toBe(false);
+    expect(answer.code).toBe('UB-OBS-PRODUCER-NOT-RUN');
+    expect(answer.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
+    expect(answer.data?.[replaced]).toBeUndefined();
+  });
+});

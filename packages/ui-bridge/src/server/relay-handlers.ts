@@ -210,7 +210,7 @@ function readRelayInnerFailure(result: unknown): { message: string; code: string
 
 /**
  * The codes a tab answers when the instrument a read needs is not running in
- * the page (`react/commandHandlers.ts` `createInstrumentUnavailable`): the read
+ * the page (`core/instrument-unavailable.ts` `createInstrumentUnavailable`): the read
  * is UNKNOWN, which is neither "no errors" nor "idle", and never a transport
  * fault to paper over with a cache.
  */
