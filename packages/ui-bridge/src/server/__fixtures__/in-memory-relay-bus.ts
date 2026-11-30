@@ -120,11 +120,13 @@ export class InMemoryBus implements RelayBus {
     this.hub.holders.get(tabId)?.delete(this.instance ?? SHARED_HOLDER);
   }
 
-  async isTabKnown(tabId: string): Promise<boolean> {
+  // Typed `boolean | null` to stay an honest `RelayBus`; the in-memory
+  // registry is always readable, so it never answers null.
+  async isTabKnown(tabId: string): Promise<boolean | null> {
     return (this.hub.holders.get(tabId)?.size ?? 0) > 0;
   }
 
-  async holdsElsewhere(tabId: string): Promise<boolean> {
+  async holdsElsewhere(tabId: string): Promise<boolean | null> {
     if (this.instance === undefined) return false;
     return [...(this.hub.holders.get(tabId) ?? [])].some((holder) => holder !== this.instance);
   }

@@ -1,5 +1,5 @@
 /**
- * The Redis bus's "held elsewhere" read answers three ways: another instance
+ * The Redis bus's presence reads (`holdsElsewhere`, `isTabKnown`) answer three ways: another instance
  * holds the tab, none does, or unknown when Redis errors. A caller deciding
  * whether to hold a tab for its owner must not read an outage as "no stream
  * anywhere" (`CommandRelay.openCommandStream`).
@@ -36,5 +36,19 @@ describe('RedisRelayBus · holdsElsewhere', () => {
       throw new Error('ECONNRESET');
     });
     expect(await bus.holdsElsewhere('tab-a')).toBeNull();
+  });
+});
+
+describe('RedisRelayBus · isTabKnown (plan 2026-11-30-ui-bridge-pr-547-followups, Phase 3)', () => {
+  it('answers held and not held from Redis', async () => {
+    expect(await busOver(async () => ({ live: 1, own: null })).isTabKnown('tab-a')).toBe(true);
+    expect(await busOver(async () => ({ live: 0, own: null })).isTabKnown('tab-a')).toBe(false);
+  });
+
+  it('answers unknown (null), not "held nowhere" (false), when Redis errors', async () => {
+    const bus = busOver(async () => {
+      throw new Error('ECONNRESET');
+    });
+    expect(await bus.isTabKnown('tab-a')).toBeNull();
   });
 });

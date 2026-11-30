@@ -104,8 +104,13 @@ export interface RelayBus {
   registerTab(tabId: string, ttlSeconds: number): void;
   /** Withdraw THIS instance's hold on `tabId`; another instance's hold stands. */
   unregisterTab(tabId: string): void;
-  /** True if any instance holds `tabId` unexpired. */
-  isTabKnown(tabId: string): Promise<boolean>;
+  /**
+   * True if any instance holds `tabId` unexpired, false if none does, and null
+   * when the registry could not be read — unknown, which a caller routing a
+   * command must not read as "no instance streams this tab" (that would answer
+   * a confident `TAB_NOT_FOUND` nobody measured).
+   */
+  isTabKnown(tabId: string): Promise<boolean | null>;
   /**
    * True if an instance OTHER than this one holds `tabId` unexpired, false if
    * none does, and null when the registry could not be read — unknown, which
@@ -525,11 +530,11 @@ export class RedisRelayBus implements RelayBus {
     );
   }
 
-  async isTabKnown(tabId: string): Promise<boolean> {
+  async isTabKnown(tabId: string): Promise<boolean | null> {
     try {
       return (await this.pub.zcount(`${TAB_HOLDERS_PREFIX}${tabId}`, `(${Date.now()}`, '+inf')) > 0;
     } catch {
-      return false;
+      return null;
     }
   }
 
