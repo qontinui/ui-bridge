@@ -146,7 +146,11 @@ interface TrackedSource {
  * its `close` event; an EventSource on `error` only when its `readyState` is
  * the wrapped constructor's own `CLOSED` (an EventSource reconnects by itself
  * after a transient error, so pruning then would detach a still-live one).
- * Pruning removes this capture's listeners; it never closes anything.
+ * An EventSource the app closes itself fires no event, so closed entries are
+ * also swept whenever a new HMR transport is created and re-checked once an
+ * `error` dispatch finishes. A constructor with no numeric `CLOSED` is never
+ * pruned by state. Pruning removes this capture's listeners; it never closes
+ * anything.
  */
 function installConstructorCapture(
   name: 'WebSocket' | 'EventSource',
@@ -161,12 +165,32 @@ function installConstructorCapture(
   const tracked: TrackedSource[] = [];
   // The wrapped constructor's own CLOSED value, read once — never a literal
   // (a WebSocket's CLOSED is 3, an EventSource's 2).
-  const closedState = (Original as unknown as { CLOSED?: unknown }).CLOSED;
+  const closedConstant = (Original as unknown as { CLOSED?: unknown }).CLOSED;
+  // Without a numeric CLOSED there is no state to compare: such a transport
+  // is never pruned by state (no error-prune, no sweep), only on `close`.
+  const closedState = typeof closedConstant === 'number' ? closedConstant : null;
   const pruneEvent: 'close' | 'error' = name === 'WebSocket' ? 'close' : 'error';
 
   const detach = (entry: TrackedSource): void => {
     entry.source.removeEventListener('message', entry.handler);
     entry.source.removeEventListener(entry.pruneEvent, entry.prune);
+  };
+  const isClosed = (entry: TrackedSource): boolean =>
+    closedState !== null && entry.source.readyState === closedState;
+  const untrack = (entry: TrackedSource): void => {
+    const index = tracked.indexOf(entry);
+    if (index === -1) return;
+    tracked.splice(index, 1);
+    detach(entry);
+  };
+  // An EventSource the app closed itself (`source.close()`) fires no event,
+  // and the usual reconnect — the app's `onerror` closes the source and makes
+  // a new one — runs AFTER this capture's earlier-registered `error`
+  // listener, which still saw CONNECTING. So closed entries are also swept
+  // whenever a new HMR transport is created, and re-checked once the `error`
+  // dispatch has finished.
+  const sweepClosed = (): void => {
+    for (const entry of [...tracked]) if (isClosed(entry)) untrack(entry);
   };
 
   // A constructor in every respect the native one is: callable only with
@@ -191,17 +215,19 @@ function installConstructorCapture(
         handler,
         pruneEvent,
         prune: () => {
-          // An EventSource `error` with any state but CLOSED is a reconnect.
-          if (pruneEvent === 'error' && source.readyState !== closedState) return;
-          const index = tracked.indexOf(entry);
-          if (index === -1) return;
-          tracked.splice(index, 1);
-          detach(entry);
+          if (pruneEvent === 'close') return untrack(entry);
+          // An EventSource `error` with any state but CLOSED is a reconnect —
+          // unless a later listener on the same dispatch closes it.
+          if (isClosed(entry)) return untrack(entry);
+          queueMicrotask(() => {
+            if (isClosed(entry)) untrack(entry);
+          });
         },
       };
+      sweepClosed();
       source.addEventListener('message', handler);
       if (pruneEvent === 'close') source.addEventListener('close', entry.prune);
-      else source.addEventListener('error', entry.prune);
+      else if (closedState !== null) source.addEventListener('error', entry.prune);
       tracked.push(entry);
     }
     return source;

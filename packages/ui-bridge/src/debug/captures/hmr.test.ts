@@ -171,3 +171,81 @@ describe('HMR capture prunes an ended transport', () => {
     expect(window.EventSource).toBe(StubEventSource);
   });
 });
+
+describe('HMR capture prunes an EventSource the app closed itself (review A1)', () => {
+  /** The common reconnect: the app's onerror (registered after the capture's) closes the source. */
+  function appClosesOnError(source: StubEventSource): void {
+    source.addEventListener('error', () => {
+      source.readyState = StubEventSource.CLOSED;
+    });
+  }
+
+  it('a new source sweeps the closed one; N reconnect cycles leave only the live source tracked', () => {
+    const uninstall = installHmrCapture(emit);
+    const sources: StubEventSource[] = [];
+    let current = construct<StubEventSource>('EventSource', ES_URL);
+    sources.push(current);
+    for (let i = 0; i < 5; i++) {
+      appClosesOnError(current);
+      // The capture's listener sees CONNECTING; the app's then closes it.
+      current.readyState = StubEventSource.CONNECTING;
+      current.fire('error');
+      current = construct<StubEventSource>('EventSource', ES_URL);
+      sources.push(current);
+    }
+    const old = sources.slice(0, -1);
+    for (const s of old) {
+      expect(s.count('message')).toBe(0);
+      // Only the app's own onerror remains; the capture's prune listener is gone.
+      expect(s.count('error')).toBe(1);
+    }
+    expect(current.count('message')).toBe(1);
+    uninstall();
+  });
+
+  it('the closed source is pruned once the error dispatch finishes, with no new source', async () => {
+    const uninstall = installHmrCapture(emit);
+    const source = construct<StubEventSource>('EventSource', ES_URL);
+    appClosesOnError(source);
+    source.readyState = StubEventSource.CONNECTING;
+    source.fire('error');
+    expect(source.count('message')).toBe(1);
+    await Promise.resolve();
+    expect(source.count('message')).toBe(0);
+    uninstall();
+  });
+
+  it('a source still reconnecting after the dispatch keeps its handler', async () => {
+    const uninstall = installHmrCapture(emit);
+    const source = construct<StubEventSource>('EventSource', ES_URL);
+    source.readyState = StubEventSource.CONNECTING;
+    source.fire('error');
+    await Promise.resolve();
+    construct<StubEventSource>('EventSource', ES_URL);
+    expect(source.count('message')).toBe(1);
+    uninstall();
+  });
+});
+
+describe('an EventSource constructor with no numeric CLOSED is never pruned by state (review A3)', () => {
+  class NoConstantsEventSource extends StubTransport {
+    static instances: StubTransport[] = [];
+  }
+
+  it('an error in any state keeps the handler, and no error-prune listener is attached', async () => {
+    vi.stubGlobal('EventSource', NoConstantsEventSource);
+    const uninstall = installHmrCapture(emit);
+    const source = construct<NoConstantsEventSource>('EventSource', ES_URL);
+    expect(source.count('error')).toBe(0);
+    for (const state of [0, 1, 2, 3, undefined]) {
+      (source as { readyState: unknown }).readyState = state;
+      source.fire('error');
+      await Promise.resolve();
+      construct<NoConstantsEventSource>('EventSource', ES_URL);
+    }
+    expect(source.count('message')).toBe(1);
+    source.message(HMR_ERROR);
+    expect(events).toHaveLength(1);
+    uninstall();
+  });
+});
