@@ -349,8 +349,19 @@ export interface StateSummary {
   visibleElementCount: number;
   /** True when the snapshot's `modalStack` has at least one entry. */
   modalOpen: boolean;
-  /** True when the console-errors buffer has at least one entry. */
-  hasErrors: boolean;
+  /**
+   * True when the console-errors buffer has at least one entry, false when it
+   * was read and is empty. `null` when the console-errors buffer was not
+   * measured (no console capture, the read failed, the tab did not answer);
+   * `hasErrorsUnmeasuredReason` says why. Never a default `false`.
+   */
+  hasErrors: boolean | null;
+  /**
+   * Why `hasErrors` is `null` — `null` iff `hasErrors !== null`. A capture-less
+   * page answers the same `CAPTURE_UNAVAILABLE: …` text its console-errors
+   * read refuses with.
+   */
+  hasErrorsUnmeasuredReason: string | null;
   /**
    * Pass-through of the idle detector's composite status, or `null` when
    * idle detection is disabled. Lets callers gate work on idle without

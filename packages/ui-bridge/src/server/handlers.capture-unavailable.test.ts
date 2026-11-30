@@ -223,3 +223,65 @@ describe('error-session and snapshot reads with a feeding capture (controls)', (
     expect(Array.isArray(snaps.data?.snapshots)).toBe(true);
   });
 });
+
+// Plan 2026-11-30-ui-bridge-state-summary-has-errors-is-unknown-without-a-console-capture,
+// Phase 1 (follow-up fc2420ee): the state summary's `hasErrors` is three-state.
+// An unmeasured console-errors buffer answers `null` plus the reason, never a
+// default `false`.
+describe('getStateSummary hasErrors is three-state (follow-up fc2420ee)', () => {
+  function consoleCaptureReturning(recent: () => unknown): ConsoleCapturelike {
+    return {
+      getConsoleSince: () => [],
+      getConsoleRecent: recent as ConsoleCapturelike['getConsoleRecent'],
+      clear: () => undefined,
+    };
+  }
+
+  it('no consoleCapture → hasErrors null with the CAPTURE_UNAVAILABLE reason', async () => {
+    const r = await handlersWith().getStateSummary();
+    expect(r.success).toBe(true);
+    expect(r.data!.hasErrors).toBeNull();
+    expect(r.data!.hasErrorsUnmeasuredReason).toBe(
+      'CAPTURE_UNAVAILABLE: No console capture is installed, so its console errors are UNKNOWN (not zero)'
+    );
+    // The measured fields still answer.
+    expect(r.data!.visibleElementCount).toBe(0);
+    expect(r.data!.modalOpen).toBe(false);
+  });
+
+  it('getConsoleRecent throws → hasErrors null with a reason naming the throw', async () => {
+    const r = await handlersWith(
+      consoleCaptureReturning(() => {
+        throw new Error('buffer torn down');
+      })
+    ).getStateSummary();
+    expect(r.success).toBe(true);
+    expect(r.data!.hasErrors).toBeNull();
+    expect(r.data!.hasErrorsUnmeasuredReason).toBe(
+      'getConsoleRecent threw (buffer torn down), so its console errors are UNKNOWN (not zero)'
+    );
+  });
+
+  it('getConsoleRecent returns a non-array → hasErrors null with a reason', async () => {
+    const r = await handlersWith(consoleCaptureReturning(() => undefined)).getStateSummary();
+    expect(r.success).toBe(true);
+    expect(r.data!.hasErrors).toBeNull();
+    expect(r.data!.hasErrorsUnmeasuredReason).toBe(
+      'getConsoleRecent returned undefined, not an array, so its console errors are UNKNOWN (not zero)'
+    );
+  });
+
+  it('a capture holding one error → hasErrors true, reason null', async () => {
+    const r = await handlersWith(
+      consoleCaptureReturning(() => [{ type: 'error', message: 'boom', timestamp: 1 }])
+    ).getStateSummary();
+    expect(r.data!.hasErrors).toBe(true);
+    expect(r.data!.hasErrorsUnmeasuredReason).toBeNull();
+  });
+
+  it('a capture holding none → hasErrors false, reason null', async () => {
+    const r = await handlersWith(legacyConsoleCapture()).getStateSummary();
+    expect(r.data!.hasErrors).toBe(false);
+    expect(r.data!.hasErrorsUnmeasuredReason).toBeNull();
+  });
+});

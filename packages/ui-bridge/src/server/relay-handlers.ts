@@ -3089,6 +3089,9 @@ export function createRelayHandlers(
           visibleElementCount,
           modalOpen,
           hasErrors,
+          // The relay's unmeasured arms are made three-state by the next
+          // phase of this plan; until then they keep their prior answer.
+          hasErrorsUnmeasuredReason: null,
           idleSignals,
           registeredComponents: snapshot.components.length,
           route: snapshot.route ?? null,

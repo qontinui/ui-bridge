@@ -5933,13 +5933,29 @@ export function createHandlers(
 
         const modalOpen = (snapshot.modalStack?.count ?? 0) > 0;
 
-        let hasErrors = false;
-        if (consoleCapture) {
+        // Three-state: an unmeasured buffer answers `null` plus its reason,
+        // never a default `false` ("no errors" from a read nobody made).
+        let hasErrors: boolean | null = null;
+        let hasErrorsUnmeasuredReason: string | null = null;
+        if (!consoleCapture) {
+          hasErrorsUnmeasuredReason = noCapture(
+            'its console errors are UNKNOWN (not zero)',
+            NO_CONSOLE_CAPTURE
+          ).error;
+        } else {
           try {
-            const recent = consoleCapture.getConsoleRecent(1);
-            hasErrors = Array.isArray(recent) && recent.length > 0;
-          } catch {
-            hasErrors = false;
+            const recent: unknown = consoleCapture.getConsoleRecent(1);
+            if (Array.isArray(recent)) {
+              hasErrors = recent.length > 0;
+            } else {
+              hasErrorsUnmeasuredReason = `getConsoleRecent returned ${
+                recent === null ? 'null' : typeof recent
+              }, not an array, so its console errors are UNKNOWN (not zero)`;
+            }
+          } catch (err) {
+            hasErrorsUnmeasuredReason = `getConsoleRecent threw (${
+              err instanceof Error ? err.message : String(err)
+            }), so its console errors are UNKNOWN (not zero)`;
           }
         }
 
@@ -5949,6 +5965,7 @@ export function createHandlers(
           visibleElementCount,
           modalOpen,
           hasErrors,
+          hasErrorsUnmeasuredReason,
           idleSignals,
           registeredComponents: snapshot.components.length,
           route: snapshot.route ?? null,
