@@ -147,8 +147,8 @@ interface TrackedSource {
  * the wrapped constructor's own `CLOSED` (an EventSource reconnects by itself
  * after a transient error, so pruning then would detach a still-live one).
  * An EventSource the app closes itself fires no event, so closed entries are
- * also swept whenever a new HMR transport is created and re-checked once an
- * `error` dispatch finishes. A constructor with no numeric `CLOSED` is never
+ * also swept whenever a new HMR transport is created and re-checked in a task
+ * after an `error` dispatch (once every listener, the app's included, ran). A constructor with no numeric `CLOSED` is never
  * pruned by state. Pruning removes this capture's listeners; it never closes
  * anything.
  */
@@ -189,6 +189,7 @@ function installConstructorCapture(
   // listener, which still saw CONNECTING. So closed entries are also swept
   // whenever a new HMR transport is created, and re-checked once the `error`
   // dispatch has finished.
+  const pendingRechecks = new Set<ReturnType<typeof setTimeout>>();
   const sweepClosed = (): void => {
     for (const entry of [...tracked]) if (isClosed(entry)) untrack(entry);
   };
@@ -217,11 +218,16 @@ function installConstructorCapture(
         prune: () => {
           if (pruneEvent === 'close') return untrack(entry);
           // An EventSource `error` with any state but CLOSED is a reconnect —
-          // unless a later listener on the same dispatch closes it.
+          // unless a later listener on the same dispatch closes it. Re-check in
+          // a TASK, not a microtask: a browser drains microtasks after EACH
+          // listener of a dispatched event, so a microtask would run before
+          // the app's later `onerror` had closed the source.
           if (isClosed(entry)) return untrack(entry);
-          queueMicrotask(() => {
+          const timer = setTimeout(() => {
+            pendingRechecks.delete(timer);
             if (isClosed(entry)) untrack(entry);
-          });
+          }, 0);
+          pendingRechecks.add(timer);
         },
       };
       sweepClosed();
@@ -243,6 +249,8 @@ function installConstructorCapture(
 
   cleanups.push(() => {
     sink = null;
+    for (const timer of pendingRechecks) clearTimeout(timer);
+    pendingRechecks.clear();
     for (const entry of tracked) detach(entry);
     tracked.length = 0;
     if (win[name] === Patched) win[name] = Original;
