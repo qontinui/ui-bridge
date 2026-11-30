@@ -25,7 +25,11 @@ const all = {
 
 describe('describeInnerFailure · code precedence', () => {
   it('a hoisted `code` wins and is kept verbatim (not mapped)', () => {
-    expect(describeInnerFailure(all, FALLBACK)).toEqual({ message: MSG, code: 'TERMINAL_EXITED' });
+    expect(describeInnerFailure(all, FALLBACK)).toEqual({
+      message: MSG,
+      code: 'TERMINAL_EXITED',
+      codeFromResult: true,
+    });
   });
 
   it('without `code`, a hoisted `errorCode` wins and is mapped', () => {
@@ -68,7 +72,36 @@ describe('describeInnerFailure · message', () => {
     expect(describeInnerFailure(undefined, FALLBACK)).toEqual({
       message: FALLBACK,
       code: 'UB-UNKNOWN-ERROR',
+      codeFromResult: false,
     });
     expect(describeInnerFailure([1, 2], FALLBACK).message).toBe(FALLBACK);
+  });
+});
+
+describe('describeInnerFailure · codeFromResult names where the code came from', () => {
+  it.each([
+    ['a hoisted `code`', { error: MSG, code: 'TERMINAL_EXITED' }],
+    ['a top-level `errorCode`', { error: MSG, errorCode: 'VALIDATION_ERROR' }],
+    [
+      '`failureDetails.errorCode`',
+      { error: MSG, failureDetails: { errorCode: 'UB-ACTION-TIMEOUT' } },
+    ],
+    ['`failureInfo.errorCode`', { error: MSG, failureInfo: { errorCode: 'ELEMENT_NOT_FOUND' } }],
+  ])('%s → true', (_label, result) => {
+    expect(describeInnerFailure(result, FALLBACK).codeFromResult).toBe(true);
+  });
+
+  it('no carrier (the mapInternalErrorCode fallback) → false', () => {
+    expect(describeInnerFailure({ error: MSG }, FALLBACK).codeFromResult).toBe(false);
+  });
+
+  it('a fallback code derived from the message keywords is still not from the result', () => {
+    const r = describeInnerFailure({ error: 'element not found on page' }, FALLBACK);
+    expect(r.codeFromResult).toBe(false);
+  });
+
+  it('empty-string carriers do not count as a code from the result', () => {
+    const r = { error: MSG, code: '', errorCode: '', failureDetails: { errorCode: '' } };
+    expect(describeInnerFailure(r, FALLBACK).codeFromResult).toBe(false);
   });
 });

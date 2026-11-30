@@ -251,6 +251,20 @@ describe('the instrument prefix fills in a code only when the result carries non
       'UB-ELEM-NOT-FOUND',
     ],
     [
+      'a NON-instrument failureInfo.errorCode keeps its own mapped code (Phase 2, edge 805f0b05)',
+      {
+        success: false,
+        error: CAPTURE_MSG,
+        failureInfo: { errorCode: 'ELEMENT_NOT_FOUND' },
+      },
+      'UB-ELEM-NOT-FOUND',
+    ],
+    [
+      'a NON-instrument top-level errorCode keeps its own mapped code',
+      { success: false, error: CAPTURE_MSG, errorCode: 'ELEMENT_NOT_FOUND' },
+      'UB-ELEM-NOT-FOUND',
+    ],
+    [
       'no code at all → the prefix answers the canonical code',
       { success: false, error: CAPTURE_MSG },
       CANONICAL,
