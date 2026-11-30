@@ -708,9 +708,14 @@ export interface CreateHandlersConfig {
    * and the browser event stream. A subscription is one of many: no write to
    * the capture's `setOnEvent` slot (the provider's `onBrowserEvent` prop,
    * written on every mount and cleared on unmount) displaces it, so the
-   * handlers own no slot and assume nothing about who else listens. A capture
-   * without `subscribe` feeds none of those stores, and their reads refuse
-   * as UNKNOWN rather than answer from a feed nobody guarantees.
+   * handlers own no slot and assume nothing about who else listens. One
+   * handlers instance feeds from a capture at a time: a later `createHandlers`
+   * on the same capture takes the feed, after which this instance's error
+   * session, snapshot and error report reads refuse (`UB-OBS-PRODUCER-NOT-RUN`,
+   * naming the displacement) and its `subscribeBrowserEvents` listeners stop
+   * receiving events. A capture without `subscribe` feeds none of those
+   * stores, and their reads refuse as UNKNOWN rather than answer from a feed
+   * nobody guarantees.
    */
   consoleCapture?: BrowserEventCaptureLike | ConsoleCapturelike;
   /**
@@ -1090,6 +1095,8 @@ const NO_CAPTURE = 'No browser capture is installed';
 const NO_CONSOLE_CAPTURE = 'No console capture is installed';
 const NO_FULL_EVENT_CAPTURE = 'No full browser event capture is installed';
 const NO_FEEDING_CAPTURE = 'No browser capture feeding error sessions and snapshots is installed';
+const FEED_DISPLACED =
+  'The browser capture these handlers were built on now feeds a later createHandlers instead of these';
 
 /**
  * Lift a failure a shared command RETURNED (the page's own answer) onto the
@@ -1464,6 +1471,13 @@ export function createHandlers(
         )
       : undefined;
   const captureFeedsErrorState = captureSubscribe !== undefined;
+  // Live, not decided once: true while THIS instance's subscription feeds the
+  // stores. A later `createHandlers` on the same capture takes the feed (below)
+  // and flips it false, so this instance's reads refuse instead of answering
+  // from stores nothing feeds any more.
+  let feedLive = false;
+  /** Why the stores are unfed: never subscribed, or displaced by a later instance. */
+  const feedMissing = (): string => (captureFeedsErrorState ? FEED_DISPLACED : NO_FEEDING_CAPTURE);
 
   // Feed sessions, snapshots, and streaming from every captured event. The
   // handlers have no destroy hook, so nothing can unsubscribe them when they
@@ -1511,7 +1525,11 @@ export function createHandlers(
         }
       }
     });
-    handlerFeedByCapture.set(consoleCapture, unsubscribeFeed);
+    feedLive = true;
+    handlerFeedByCapture.set(consoleCapture, () => {
+      unsubscribeFeed();
+      feedLive = false;
+    });
   }
 
   // Annotation store
@@ -5288,11 +5306,11 @@ export function createHandlers(
     }): Promise<APIResponse<{ sessionId: string }>> => {
       try {
         // Refused, not started: a session nothing feeds would report "no errors".
-        if (!captureFeedsErrorState) {
+        if (!feedLive) {
           return liftInnerFailure(
             noCapture(
               'its errors are UNKNOWN, and an error session cannot be started',
-              NO_FEEDING_CAPTURE
+              feedMissing()
             )
           );
         }
@@ -5306,9 +5324,9 @@ export function createHandlers(
     endErrorSession: async (): Promise<APIResponse<ErrorSessionSummary | null>> => {
       try {
         // Refused before the session state is touched.
-        if (!captureFeedsErrorState) {
+        if (!feedLive) {
           return liftInnerFailure(
-            noCapture("the error session's errors are UNKNOWN (not none)", NO_FEEDING_CAPTURE)
+            noCapture("the error session's errors are UNKNOWN (not none)", feedMissing())
           );
         }
         const summary = errorSessionManager.endSession();
@@ -5377,9 +5395,9 @@ export function createHandlers(
       limit?: number;
     }): Promise<APIResponse<{ snapshots: ErrorSnapshot[]; count: number }>> => {
       try {
-        if (!captureFeedsErrorState) {
+        if (!feedLive) {
           return liftInnerFailure(
-            noCapture('its error snapshots are UNKNOWN (not none)', NO_FEEDING_CAPTURE)
+            noCapture('its error snapshots are UNKNOWN (not none)', feedMissing())
           );
         }
         const snapshots = errorSnapshotBuffer.getRecent(params?.limit ?? 10);
@@ -5413,11 +5431,11 @@ export function createHandlers(
         // Its snapshots and active session come from stores only a feeding
         // capture fills; unfed they would read as an empty `[]` / `null`. Still
         // refused as a whole read, so the report is never half measured.
-        if (!captureFeedsErrorState) {
+        if (!feedLive) {
           return liftInnerFailure(
             noCapture(
               "its error report's session and snapshots are UNKNOWN (not none)",
-              NO_FEEDING_CAPTURE
+              feedMissing()
             )
           );
         }

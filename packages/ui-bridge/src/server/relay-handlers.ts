@@ -3044,9 +3044,16 @@ export function createRelayHandlers(
         if (errorsRead.kind === 'no_live_answer') {
           pinnedErrorsUnmeasured = `the pinned tab did not answer getConsoleErrors (${errorsRead.cause}), so its console errors are UNKNOWN (not zero)`;
         } else if (!errorsRead.response.success) {
-          pinnedErrorsUnmeasured =
-            errorsRead.response.error ||
-            'the pinned tab answered getConsoleErrors with a failure and no message, so its console errors are UNKNOWN (not zero)';
+          const failure = errorsRead.response.error;
+          // A missing instrument already says what is UNKNOWN in its own
+          // `CAPTURE_UNAVAILABLE: …` words, so it travels verbatim; any other
+          // failure (a routing or owner refusal) is wrapped so the reason
+          // still names the read and what it leaves unmeasured.
+          pinnedErrorsUnmeasured = !failure
+            ? 'the pinned tab answered getConsoleErrors with a failure and no message, so its console errors are UNKNOWN (not zero)'
+            : instrumentUnavailableCode(failure)
+              ? failure
+              : `the pinned tab's getConsoleErrors failed (${failure}), so its console errors are UNKNOWN (not zero)`;
         }
       }
       // Reuse the caller's cached snapshot — the same data

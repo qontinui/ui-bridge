@@ -92,7 +92,7 @@ describe('the handlers feed survives a setOnEvent write (D4)', () => {
     expect(slot).toHaveLength(1);
   });
 
-  it('a second createHandlers on the same capture takes the feed; the first stops being fed', async () => {
+  it('a second createHandlers on the same capture takes the feed; the first refuses instead of answering empty', async () => {
     console.error = () => undefined;
     cap = new BrowserEventCapture();
     cap.install();
@@ -105,8 +105,17 @@ describe('the handlers feed survives a setOnEvent write (D4)', () => {
 
     const firstEnded = (await first.endErrorSession!()) as Envelope;
     const secondEnded = (await second.endErrorSession!()) as Envelope;
-    expect(firstEnded.data?.totalEventCount).toBe(0);
+    expect(firstEnded.success).toBe(false);
+    expect(firstEnded.code).toBe('UB-OBS-PRODUCER-NOT-RUN');
+    expect(firstEnded.error).toBe(
+      "CAPTURE_UNAVAILABLE: The browser capture these handlers were built on now feeds a later createHandlers instead of these, so the error session's errors are UNKNOWN (not none)"
+    );
+    const firstSnapshots = (await first.getErrorSnapshots!({})) as Envelope;
+    expect(firstSnapshots.success).toBe(false);
+    expect(firstSnapshots.code).toBe('UB-OBS-PRODUCER-NOT-RUN');
+    expect(secondEnded.success).toBe(true);
     expect(secondEnded.data?.totalEventCount).toBe(1);
+    // One feed per capture: the displaced subscription was removed, not kept.
     expect((cap as unknown as { subscribers: Set<unknown> }).subscribers.size).toBe(1);
   });
 });

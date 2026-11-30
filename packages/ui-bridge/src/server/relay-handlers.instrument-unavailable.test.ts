@@ -458,7 +458,7 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
     const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
     expect(r.data.hasErrors).toBeNull();
     expect(r.data.hasErrorsUnmeasuredReason).toBe(
-      'The browser reported the command failed but supplied no error message.'
+      "the pinned tab's getConsoleErrors failed (The browser reported the command failed but supplied no error message.), so its console errors are UNKNOWN (not zero)"
     );
   });
 
