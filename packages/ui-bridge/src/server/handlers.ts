@@ -1477,7 +1477,11 @@ export function createHandlers(
   // and flips it false, so this instance's reads refuse instead of answering
   // from stores nothing feeds any more.
   let feedLive = false;
-  /** Set when a subscription took; run once construction has finished. */
+  /**
+   * Set when the capture can feed these handlers (it has `subscribe`). Run once
+   * construction has finished: it subscribes, then takes the feed from any
+   * earlier instance on the same capture.
+   */
   let takeCaptureFeed: (() => void) | null = null;
   /** Why the stores are unfed: never subscribed, or displaced by a later instance. */
   const feedMissing = (): string => (captureFeedsErrorState ? FEED_DISPLACED : NO_FEEDING_CAPTURE);

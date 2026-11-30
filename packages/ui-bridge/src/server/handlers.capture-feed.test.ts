@@ -174,6 +174,10 @@ describe('the handlers feed survives a setOnEvent write (D4)', () => {
     const first = handlersWith(cap);
     await first.startErrorSession!({ label: 'first' });
 
+    // The throw site must sit AFTER the feed wiring in createHandlers:
+    // `registry.on` runs once the feed listener is defined, so a regression
+    // that subscribed during construction would leak to `failedSeen`. If that
+    // call ever moves above the feed wiring, pick a later throw site.
     const failedSeen: string[] = [];
     const throwingRegistry = {
       ...emptyRegistry(),
