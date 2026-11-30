@@ -230,6 +230,7 @@ import {
 } from './element-command-payload';
 import { evaluateVisionAssertions } from '../vision/dom-assertions';
 import { VisionAssertRequestError } from '../vision/assertion-request';
+import { createInstrumentUnavailable, noCapture } from '../core/instrument-unavailable';
 
 // ============================================================================
 // Types
@@ -542,35 +543,8 @@ function createActionFailure(
   };
 }
 
-/**
- * The answer for a read whose instrument is not running in this realm (no
- * console capture, no idle detector). A default such as `{ errors: [] }` or
- * `{ idle: true }` would report a measurement nobody made, so the read answers
- * UNKNOWN as the failure envelope callers already branch on.
- *
- * The message LEADS with the code (`CAPTURE_UNAVAILABLE: …`): a relayed failed
- * result reaches the server's `rejectCommand` as its message alone, so the
- * prefix is how `server/relay-handlers.ts` still recognises it.
- */
-function createInstrumentUnavailable(
-  errorCode: 'CAPTURE_UNAVAILABLE' | 'IDLE_DETECTOR_UNAVAILABLE',
-  detail: string
-) {
-  const timestamp = Date.now();
-  const message = `${errorCode}: ${detail}`;
-  return {
-    success: false,
-    error: message,
-    failureDetails: { errorCode, message, timestamp },
-    timestamp,
-  };
-}
-
-const noCapture = () =>
-  createInstrumentUnavailable(
-    'CAPTURE_UNAVAILABLE',
-    'No console capture is installed in this page, so its console errors are UNKNOWN (not zero)'
-  );
+// `createInstrumentUnavailable` / `noCapture` live in `../core/instrument-unavailable`,
+// shared with the direct HTTP transport (`server/handlers.ts`).
 const noIdleDetector = () =>
   createInstrumentUnavailable(
     'IDLE_DETECTOR_UNAVAILABLE',
@@ -5148,7 +5122,7 @@ export async function executeCommand(
         limit = 100,
       } = payload as { type?: string; since?: number; limit?: number };
       const cap = g.browserCapture;
-      if (!cap) return { events: [], timestamp: Date.now() };
+      if (!cap) return noCapture('its browser events are UNKNOWN (not none)');
       let events: unknown[];
       if (type) events = cap.getByType(type);
       else if (since) events = cap.getSince(since);
@@ -5159,16 +5133,17 @@ export async function executeCommand(
     case 'getTimeline': {
       const { since, limit = 100 } = payload as { since?: number; limit?: number };
       const cap = g.browserCapture;
-      if (!cap) return { events: [], timestamp: Date.now() };
+      if (!cap) return noCapture('its event timeline is UNKNOWN (not empty)');
       const events = since ? cap.getSince(since) : cap.getRecent(limit);
       return { events: events.slice(0, limit), timestamp: Date.now() };
     }
 
     case 'getHealthReport': {
       const cap = g.browserCapture;
-      const errors = cap ? cap.getConsoleRecent(50) : [];
-      const memTrend = cap?.getMemoryTrend?.() ?? null;
-      const overlays = cap?.getFrameworkOverlays?.() ?? null;
+      if (!cap) return noCapture('its health is UNKNOWN (not healthy)');
+      const errors = cap.getConsoleRecent(50);
+      const memTrend = cap.getMemoryTrend?.() ?? null;
+      const overlays = cap.getFrameworkOverlays?.() ?? null;
       return {
         healthy: errors.length === 0,
         errorCount: errors.length,
@@ -5225,7 +5200,12 @@ export async function executeCommand(
       };
       const cap = g.browserCapture;
       // Flat and grouped alike: no capture means the errors are UNKNOWN.
-      if (!cap) return noCapture();
+      if (!cap) {
+        return noCapture(
+          'its console errors are UNKNOWN (not zero)',
+          'No console capture is installed in this page'
+        );
+      }
       const errors = since ? cap.getConsoleSince(since) : cap.getConsoleRecent(limit);
 
       if (!group) {
@@ -5406,7 +5386,7 @@ export async function executeCommand(
 
     case 'getNetworkChains': {
       const cap = g.browserCapture;
-      if (!cap) return { chains: [], timestamp: Date.now() };
+      if (!cap) return noCapture('its network chains are UNKNOWN (not none)');
       const events = cap.getByType('network');
       return { chains: events.slice(-((payload.limit as number) || 50)), timestamp: Date.now() };
     }
@@ -5524,15 +5504,19 @@ export async function executeCommand(
 
     case 'startErrorSession': {
       const { label } = payload as { label?: string };
+      // Refused, not started: a session whose baseline is an unmeasured `[]`
+      // would report every later error as new.
+      const cap = g.browserCapture;
+      if (!cap) {
+        return noCapture('its starting errors are UNKNOWN, and an error session cannot be started');
+      }
       currentErrorSession = {
         id: `session-${Date.now()}`,
         label,
         startTime: Date.now(),
-        errors: [],
+        // Capture current errors as starting point
+        errors: [...cap.getConsoleRecent(100)] as unknown[],
       };
-      // Capture current errors as starting point
-      const cap = g.browserCapture;
-      if (cap) currentErrorSession.errors = [...cap.getConsoleRecent(100)] as unknown[];
       return {
         sessionId: currentErrorSession.id,
         startTime: currentErrorSession.startTime,
@@ -5542,9 +5526,11 @@ export async function executeCommand(
 
     case 'endErrorSession': {
       if (!currentErrorSession) return { success: false, error: 'No active error session' };
-      currentErrorSession.endTime = Date.now();
       const cap = g.browserCapture;
-      const currentErrors = cap ? cap.getConsoleSince(currentErrorSession.startTime) : [];
+      // Refused before the session is touched: its new errors are unmeasured.
+      if (!cap) return noCapture("the error session's new errors are UNKNOWN (not none)");
+      currentErrorSession.endTime = Date.now();
+      const currentErrors = cap.getConsoleSince(currentErrorSession.startTime);
       const session = {
         ...currentErrorSession,
         newErrors: currentErrors,
@@ -5561,7 +5547,9 @@ export async function executeCommand(
     case 'captureErrorBaseline': {
       const { label } = payload as { label: string };
       const cap = g.browserCapture;
-      const errors = cap ? cap.getConsoleRecent(200) : [];
+      // No baseline is stored: an unmeasured `[]` would make every later error "new".
+      if (!cap) return noCapture('its baseline errors are UNKNOWN (not zero)');
+      const errors = cap.getConsoleRecent(200);
       errorBaselines.set(label, { label, timestamp: Date.now(), errors: errors as unknown[] });
       return { success: true, label, errorCount: errors.length, timestamp: Date.now() };
     }
@@ -5573,7 +5561,8 @@ export async function executeCommand(
       const baseline = errorBaselines.get(label);
       if (!baseline) return { success: false, error: `Baseline '${label}' not found` };
       const cap = g.browserCapture;
-      const current = cap ? cap.getConsoleRecent(200) : [];
+      if (!cap) return noCapture('its current errors are UNKNOWN (not zero)');
+      const current = cap.getConsoleRecent(200);
       return {
         baseline: { label, errorCount: baseline.errors.length, timestamp: baseline.timestamp },
         current: { errorCount: current.length, timestamp: Date.now() },
@@ -5584,14 +5573,17 @@ export async function executeCommand(
     case 'getErrorSnapshots': {
       const { limit = 10 } = payload as { limit?: number };
       const cap = g.browserCapture;
-      const errors = cap ? cap.getConsoleRecent(limit) : [];
+      if (!cap) return noCapture('its error snapshots are UNKNOWN (not none)');
+      const errors = cap.getConsoleRecent(limit);
       return { snapshots: errors, timestamp: Date.now() };
     }
 
     case 'getErrorReport': {
+      // Refused as a WHOLE read (not per half), as the direct transport does.
       const cap = g.browserCapture;
-      const errors = cap ? cap.getConsoleRecent(50) : [];
-      const overlays = cap?.getFrameworkOverlays?.() ?? null;
+      if (!cap) return noCapture('its error report is UNKNOWN (not healthy)');
+      const errors = cap.getConsoleRecent(50);
+      const overlays = cap.getFrameworkOverlays?.() ?? null;
       return {
         healthy: errors.length === 0,
         recentErrors: errors.slice(0, 20),

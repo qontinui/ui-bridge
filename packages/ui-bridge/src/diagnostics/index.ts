@@ -222,9 +222,9 @@ export const INTERNAL_CODE_TO_CANONICAL: Readonly<Record<string, UiBridgeErrorCo
   INTERNAL_ERROR: 'UB-UNKNOWN-ERROR',
   // A transport-level failure carried as a typed code (see `codeOfThrown`).
   NETWORK_ERROR: 'UB-NET-ERROR',
-  // An in-page read whose instrument is not running in the page
-  // (`react/commandHandlers.ts` `createInstrumentUnavailable`): no console
-  // capture, no idle detector. The observation is unknown — neither "no
+  // A read whose instrument is not running (`core/instrument-unavailable.ts`
+  // `createInstrumentUnavailable`, used in the page and by the direct
+  // transport): no browser capture, no idle detector. The observation is unknown — neither "no
   // errors" nor "idle". The raw code stays in `failureDetails.errorCode`.
   CAPTURE_UNAVAILABLE: 'UB-OBS-PRODUCER-NOT-RUN',
   IDLE_DETECTOR_UNAVAILABLE: 'UB-OBS-PRODUCER-NOT-RUN',
