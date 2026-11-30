@@ -3006,6 +3006,8 @@ export function createRelayHandlers(
       // whichever of the caller's tabs answered last (finding 3df6267e).
       // A pinned tab that cannot be read answers its routing or timeout
       // error, as every pinned read does, never a summary of nothing.
+      // Why the pinned tab's console errors are UNKNOWN, when they are.
+      let pinnedErrorsUnmeasured: string | null = null;
       if (scope.tabId !== undefined) {
         const live = await relayCommand<ControlSnapshot>(
           'getControlSnapshot',
@@ -3019,21 +3021,34 @@ export function createRelayHandlers(
         }
         scope.cache.controlSnapshot = live.data;
         scope.cache.filled = true;
-        try {
-          const errors = await relay.queueCommand<unknown>(
-            'getConsoleErrors',
-            {},
-            routedTo(scope.userId, scope.tabId)
-          );
-          if (errors && typeof errors === 'object') {
-            scope.cache.consoleErrors = { data: errors, readAt: Date.now() };
+        // The pinned tab's console errors, classified by the one rule every
+        // relay read follows (`liveRelayRead`): a successful object answer is
+        // cached for this request (a pinned scope's cache is its own, and
+        // never the caller's), and anything else leaves `hasErrors` UNKNOWN
+        // with why. The tab's own failure — a capture-less tab answers
+        // `CAPTURE_UNAVAILABLE: …`, REJECTED in production (the in-page
+        // client posts it as a failure, the relay raises a
+        // `TabReportedFailure`) or RESOLVED as `{ success: false }` on a
+        // bus / legacy path — is a live answer: its message is the reason.
+        const errorsRead = await liveRelayRead<unknown>(
+          'getConsoleErrors',
+          {},
+          routedTo(scope.userId, scope.tabId),
+          (result) => {
+            if (result && typeof result === 'object') {
+              scope.cache.consoleErrors = { data: result, readAt: Date.now() };
+            }
+            return success(result);
           }
-        } catch {
-          // No answer: `hasErrors` stays false (its type has no unknown), and
-          // the envelope says it was not measured — see `pinnedErrorsUnread`.
+        );
+        if (errorsRead.kind === 'no_live_answer') {
+          pinnedErrorsUnmeasured = `the pinned tab did not answer getConsoleErrors (${errorsRead.cause}), so its console errors are UNKNOWN (not zero)`;
+        } else if (!errorsRead.response.success) {
+          pinnedErrorsUnmeasured =
+            errorsRead.response.error ??
+            'the pinned tab answered getConsoleErrors with a failure and no message, so its console errors are UNKNOWN (not zero)';
         }
       }
-      const pinnedErrorsUnread = scope.tabId !== undefined && scope.cache.consoleErrors === null;
       // Reuse the caller's cached snapshot — the same data
       // a fresh `/control/snapshot` call would synthesize, just without the
       // round-trip cost. The whole point of state-summary is to skip the
@@ -3053,20 +3068,31 @@ export function createRelayHandlers(
       }, 0);
       const modalOpen = (snapshot.modalStack?.count ?? 0) > 0;
 
-      // hasErrors: best-effort from the caller's console-errors cache. We do
-      // NOT trigger a fresh round-trip here — state-summary's contract is
-      // "synthesize from what we already have", not "make extra calls".
-      let hasErrors = false;
+      // hasErrors: from the console-errors read this scope holds (the pinned
+      // tab's, read above, or the caller's cache). An unpinned summary does
+      // NOT trigger a fresh round-trip — state-summary's contract is
+      // "synthesize from what we already have", not "make extra calls" — so
+      // with nothing cached the buffer was not measured: `null` plus why,
+      // never a default `false`.
+      let hasErrors: boolean | null = null;
+      let hasErrorsUnmeasuredReason: string | null = null;
       const cached = scope.cache.consoleErrors?.data as
-        | { count?: number; errors?: unknown[] }
+        | { count?: unknown; errors?: unknown }
         | undefined;
-      if (cached) {
-        const count = cached.count;
-        if (typeof count === 'number') {
-          hasErrors = count > 0;
-        } else if (Array.isArray(cached.errors)) {
-          hasErrors = cached.errors.length > 0;
-        }
+      if (pinnedErrorsUnmeasured !== null) {
+        hasErrorsUnmeasuredReason = pinnedErrorsUnmeasured;
+      } else if (!cached) {
+        hasErrorsUnmeasuredReason =
+          scope.tabId !== undefined
+            ? 'the pinned tab answered getConsoleErrors with no errors object, so its console errors are UNKNOWN (not zero)'
+            : 'no console-errors read is cached for this caller, so its console errors are UNKNOWN (not zero)';
+      } else if (typeof cached.count === 'number') {
+        hasErrors = cached.count > 0;
+      } else if (Array.isArray(cached.errors)) {
+        hasErrors = cached.errors.length > 0;
+      } else {
+        hasErrorsUnmeasuredReason =
+          'the console-errors read carries neither a numeric count nor an errors array, so its console errors are UNKNOWN (not zero)';
       }
 
       // idleSignals: the relay doesn't cache idle status, but a single
@@ -3084,26 +3110,16 @@ export function createRelayHandlers(
         idleSignals = null;
       }
 
-      return success(
-        {
-          visibleElementCount,
-          modalOpen,
-          hasErrors,
-          // The relay's unmeasured arms are made three-state by the next
-          // phase of this plan; until then they keep their prior answer.
-          hasErrorsUnmeasuredReason: null,
-          idleSignals,
-          registeredComponents: snapshot.components.length,
-          route: snapshot.route ?? null,
-          activeTab: snapshot.activeTab ?? null,
-        },
-        pinnedErrorsUnread
-          ? {
-              fallback: true,
-              reason: 'hasErrors was not measured: the pinned tab did not answer getConsoleErrors',
-            }
-          : undefined
-      );
+      return success({
+        visibleElementCount,
+        modalOpen,
+        hasErrors,
+        hasErrorsUnmeasuredReason,
+        idleSignals,
+        registeredComponents: snapshot.components.length,
+        route: snapshot.route ?? null,
+        activeTab: snapshot.activeTab ?? null,
+      });
     },
 
     // ========================================================================

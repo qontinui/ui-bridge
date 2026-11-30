@@ -303,3 +303,145 @@ describe('relayed getHealthReport · the tab answers CAPTURE_UNAVAILABLE (plan 2
     expect(r.data?.healthy).toBeUndefined();
   });
 });
+
+/**
+ * Plan 2026-11-30-ui-bridge-state-summary-has-errors-is-unknown-without-a-console-capture,
+ * Phase 2: the relayed state summary's `hasErrors` is three-state. Every arm
+ * that did not measure the console-errors buffer answers `null` with
+ * `hasErrorsUnmeasuredReason`, never a default `false`, and the summary
+ * carries no `_meta` (the field is the one carrier of that fact).
+ */
+describe('relayed getStateSummary · hasErrors is three-state', () => {
+  const SNAPSHOT = {
+    timestamp: 1,
+    elements: [
+      { id: 'el', type: 'button', state: { visible: true, rect: { width: 1, height: 1 } } },
+    ],
+    components: [],
+    workflows: [],
+  };
+
+  /** A tab answering each action by name (`getIdleStatus` falls to `default`). */
+  function registerActionTab(
+    relay: CommandRelay,
+    tabId: string,
+    answers: Record<string, TabAnswer>
+  ): void {
+    relay.subscribeToCommands((cmd) => {
+      const answer = answers[cmd.action] ?? answers.default ?? { silent: true };
+      setTimeout(() => {
+        if ('silent' in answer) return;
+        if (answer.ok) relay.resolveCommand(cmd.commandId, answer.result, tabId);
+        else relay.rejectCommand(cmd.commandId, answer.error, tabId);
+      }, 0);
+    }, tabId);
+    // A pinned read routes only to a tab the relay knows is live.
+    relay.receiveHeartbeat(tabId, {
+      url: `http://app.test/${tabId}`,
+      title: tabId,
+      visibility: 'visible',
+    });
+  }
+
+  type Summary = {
+    success: boolean;
+    _meta?: unknown;
+    data: { hasErrors: unknown; hasErrorsUnmeasuredReason: unknown; visibleElementCount: number };
+  };
+
+  const pinned = { targetTabId: 'tab-a' };
+
+  it('unpinned, nothing cached for the caller → null with the no-cache reason', async () => {
+    const relay = freshRelay();
+    registerActionTab(relay, 'tab-a', {
+      getControlSnapshot: { ok: true, result: SNAPSHOT },
+      default: { ok: false, error: IDLE_MSG },
+    });
+    const handlers = createRelayHandlers(relay);
+    // Fill the snapshot cache only — no console-errors read has been made.
+    await handlers.getControlSnapshot({});
+    const r = (await handlers.getStateSummary()) as unknown as Summary;
+    expect(r.success).toBe(true);
+    expect(r.data.hasErrors).toBeNull();
+    expect(r.data.hasErrorsUnmeasuredReason).toBe(
+      'no console-errors read is cached for this caller, so its console errors are UNKNOWN (not zero)'
+    );
+    expect(r._meta).toBeUndefined();
+  });
+
+  it('unpinned, cached read with neither count nor errors[] → null', async () => {
+    const relay = freshRelay();
+    registerActionTab(relay, 'tab-a', {
+      getControlSnapshot: { ok: true, result: SNAPSHOT },
+      getConsoleErrors: { ok: true, result: { nothing: 'here' } },
+      default: { ok: false, error: IDLE_MSG },
+    });
+    const handlers = createRelayHandlers(relay);
+    await handlers.getControlSnapshot({});
+    await handlers.getConsoleErrors!({});
+    const r = (await handlers.getStateSummary()) as unknown as Summary;
+    expect(r.success).toBe(true);
+    expect(r.data.hasErrors).toBeNull();
+    expect(r.data.hasErrorsUnmeasuredReason).toBe(
+      'the console-errors read carries neither a numeric count nor an errors array, so its console errors are UNKNOWN (not zero)'
+    );
+  });
+
+  it('pinned, the tab REJECTS CAPTURE_UNAVAILABLE (production shape) → null with that reason, no _meta', async () => {
+    const relay = freshRelay();
+    registerActionTab(relay, 'tab-a', {
+      getControlSnapshot: { ok: true, result: SNAPSHOT },
+      getConsoleErrors: { ok: false, error: CAPTURE_MSG },
+      default: { ok: false, error: IDLE_MSG },
+    });
+    const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
+    expect(r.success).toBe(true);
+    expect(r.data.hasErrors).toBeNull();
+    expect(r.data.hasErrorsUnmeasuredReason).toBe(CAPTURE_MSG);
+    expect(r._meta).toBeUndefined();
+    // The measured fields still answer from the pinned tab.
+    expect(r.data.visibleElementCount).toBe(1);
+  });
+
+  it('pinned, the tab RESOLVES the in-page CAPTURE_UNAVAILABLE failure → null with that reason, no _meta', async () => {
+    const relay = freshRelay();
+    registerActionTab(relay, 'tab-a', {
+      getControlSnapshot: { ok: true, result: SNAPSHOT },
+      getConsoleErrors: { ok: true, result: inPageFailure('CAPTURE_UNAVAILABLE', CAPTURE_MSG) },
+      default: { ok: false, error: IDLE_MSG },
+    });
+    const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
+    expect(r.success).toBe(true);
+    expect(r.data.hasErrors).toBeNull();
+    expect(r.data.hasErrorsUnmeasuredReason).toBe(CAPTURE_MSG);
+    expect(r._meta).toBeUndefined();
+  });
+
+  it('pinned, the tab never answers getConsoleErrors → null with a "did not answer" reason, no _meta', async () => {
+    const relay = freshRelay();
+    registerActionTab(relay, 'tab-a', {
+      getControlSnapshot: { ok: true, result: SNAPSHOT },
+      getConsoleErrors: { silent: true },
+      default: { ok: false, error: IDLE_MSG },
+    });
+    const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
+    expect(r.success).toBe(true);
+    expect(r.data.hasErrors).toBeNull();
+    expect(r.data.hasErrorsUnmeasuredReason).toMatch(
+      /^the pinned tab did not answer getConsoleErrors \(.+\), so its console errors are UNKNOWN \(not zero\)$/
+    );
+    expect(r._meta).toBeUndefined();
+  });
+
+  it('pinned, the tab answers its errors → measured, reason null (control)', async () => {
+    const relay = freshRelay();
+    registerActionTab(relay, 'tab-a', {
+      getControlSnapshot: { ok: true, result: SNAPSHOT },
+      getConsoleErrors: { ok: true, result: { errors: [], count: 0 } },
+      default: { ok: false, error: IDLE_MSG },
+    });
+    const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
+    expect(r.data.hasErrors).toBe(false);
+    expect(r.data.hasErrorsUnmeasuredReason).toBeNull();
+  });
+});

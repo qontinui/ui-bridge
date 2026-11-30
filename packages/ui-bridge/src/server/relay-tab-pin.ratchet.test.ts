@@ -342,6 +342,7 @@ describe('an unpinned call keeps today’s behaviour', () => {
       expect(r.seen).toEqual([{ tab: 'tab-op', action: 'getIdleStatus' }]);
       expect(body.data.route).toBe('/MARKER-tab-op');
       expect(body.data.hasErrors).toBe(true);
+      expect(body.data.hasErrorsUnmeasuredReason).toBeNull();
       expect(body.data.visibleElementCount).toBe(1);
     });
   }
@@ -369,6 +370,7 @@ describe('a pinned state-summary answers from the pinned tab', () => {
       expect(r.seen.map((s) => s.action)).toContain('getIdleStatus');
       expect(body.data.route).toBe('/MARKER-tab-agent');
       expect(body.data.hasErrors).toBe(true);
+      expect(body.data.hasErrorsUnmeasuredReason).toBeNull();
       expect(body.data.visibleElementCount).toBe(1);
       expect(body.data.registeredComponents).toBe(1);
     });
