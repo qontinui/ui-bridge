@@ -114,7 +114,20 @@ function processHmrMessage(data: string, emit: Emit): void {
 /** What an HMR transport the page creates needs to have for this capture. */
 interface Listenable {
   addEventListener(type: 'message', fn: (event: MessageEvent) => void): void;
+  addEventListener(type: 'close' | 'error', fn: () => void): void;
   removeEventListener(type: 'message', fn: (event: MessageEvent) => void): void;
+  removeEventListener(type: 'close' | 'error', fn: () => void): void;
+  /** The transport's state, compared against the constructor's own `CLOSED`. */
+  readonly readyState?: number;
+}
+
+/** One HMR transport this capture listens to, with the listener that prunes it. */
+interface TrackedSource {
+  source: Listenable;
+  handler: (event: MessageEvent) => void;
+  /** `close` for a WebSocket, `error` for an EventSource. */
+  pruneEvent: 'close' | 'error';
+  prune: () => void;
 }
 
 /**
@@ -127,6 +140,13 @@ interface Listenable {
  * while `window[name]` still holds this patch; a wrapper installed on top of
  * it since is left in place, and the patch under it becomes an inert
  * pass-through that tracks nothing and holds no reference to `emit`.
+ *
+ * A transport that ends is PRUNED so `tracked` stays bounded by the live HMR
+ * transports rather than growing on every dev-server reconnect: a WebSocket on
+ * its `close` event; an EventSource on `error` only when its `readyState` is
+ * the wrapped constructor's own `CLOSED` (an EventSource reconnects by itself
+ * after a transient error, so pruning then would detach a still-live one).
+ * Pruning removes this capture's listeners; it never closes anything.
  */
 function installConstructorCapture(
   name: 'WebSocket' | 'EventSource',
@@ -138,7 +158,16 @@ function installConstructorCapture(
   if (!Original) return;
 
   let sink: Emit | null = emit;
-  const tracked: Array<{ source: Listenable; handler: (event: MessageEvent) => void }> = [];
+  const tracked: TrackedSource[] = [];
+  // The wrapped constructor's own CLOSED value, read once — never a literal
+  // (a WebSocket's CLOSED is 3, an EventSource's 2).
+  const closedState = (Original as unknown as { CLOSED?: unknown }).CLOSED;
+  const pruneEvent: 'close' | 'error' = name === 'WebSocket' ? 'close' : 'error';
+
+  const detach = (entry: TrackedSource): void => {
+    entry.source.removeEventListener('message', entry.handler);
+    entry.source.removeEventListener(entry.pruneEvent, entry.prune);
+  };
 
   // A constructor in every respect the native one is: callable only with
   // `new` (a TypeError otherwise), every argument forwarded, and `new.target`
@@ -157,8 +186,23 @@ function installConstructorCapture(
       const handler = (event: MessageEvent) => {
         if (sink && typeof event.data === 'string') processHmrMessage(event.data, sink);
       };
+      const entry: TrackedSource = {
+        source,
+        handler,
+        pruneEvent,
+        prune: () => {
+          // An EventSource `error` with any state but CLOSED is a reconnect.
+          if (pruneEvent === 'error' && source.readyState !== closedState) return;
+          const index = tracked.indexOf(entry);
+          if (index === -1) return;
+          tracked.splice(index, 1);
+          detach(entry);
+        },
+      };
       source.addEventListener('message', handler);
-      tracked.push({ source, handler });
+      if (pruneEvent === 'close') source.addEventListener('close', entry.prune);
+      else source.addEventListener('error', entry.prune);
+      tracked.push(entry);
     }
     return source;
   } as unknown as Record<string, unknown> & { prototype: unknown };
@@ -173,7 +217,7 @@ function installConstructorCapture(
 
   cleanups.push(() => {
     sink = null;
-    for (const { source, handler } of tracked) source.removeEventListener('message', handler);
+    for (const entry of tracked) detach(entry);
     tracked.length = 0;
     if (win[name] === Patched) win[name] = Original;
   });
