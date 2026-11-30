@@ -106,13 +106,24 @@ function isSdkDiagnostic(args: unknown[]): boolean {
       networkOptions: { ignore: isRelayOwnTraffic }, // on top of the default patterns
       consoleIgnore: isSdkDiagnostic,
     });
-    capture.install();
-    realm.browserCapture = capture;
-    // A provider that mounts later retires this capture before installing its
-    // own (`retireInjectedCapture`), so the page is never wrapped twice.
-    publishInjectedCapture(capture);
-    // Backward-compat alias, as the provider publishes it.
-    realm.consoleCapture ??= capture;
+    // A capture that fails to install (it rolls back its own patches) must not
+    // stop the runtime reaching ready: the page then simply has no instrument,
+    // and console reads answer UNKNOWN as on a page with nothing installed.
+    let installed = false;
+    try {
+      capture.install();
+      installed = true;
+    } catch {
+      /* no instrument on this page */
+    }
+    if (installed) {
+      realm.browserCapture = capture;
+      // A provider that mounts later retires this capture before installing its
+      // own (`retireInjectedCapture`), so the page is never wrapped twice.
+      publishInjectedCapture(capture);
+      // Backward-compat alias, as the provider publishes it.
+      realm.consoleCapture ??= capture;
+    }
   }
 
   const settle = createSettleTracker({
