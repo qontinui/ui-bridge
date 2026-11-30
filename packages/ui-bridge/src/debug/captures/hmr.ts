@@ -148,9 +148,9 @@ interface TrackedSource {
  * after a transient error, so pruning then would detach a still-live one).
  * An EventSource the app closes itself fires no event, so closed entries are
  * also swept whenever a new HMR transport is created and re-checked in a task
- * after an `error` dispatch (once every listener, the app's included, ran). A constructor with no numeric `CLOSED` is never
- * pruned by state. Pruning removes this capture's listeners; it never closes
- * anything.
+ * after an `error` dispatch (once every listener, the app's included, ran).
+ * A constructor with no numeric `CLOSED` is never pruned by state. Pruning
+ * removes this capture's listeners; it never closes anything.
  */
 function installConstructorCapture(
   name: 'WebSocket' | 'EventSource',
