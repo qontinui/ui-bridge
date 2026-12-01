@@ -140,8 +140,8 @@ const ASCII_WHITESPACE = /[\t\n\f\r ]+/;
 /**
  * Trimmed of ASCII whitespace and ASCII-lower-cased, as ARIA's role matching
  * is an ASCII case-insensitive match. A Unicode `toLowerCase` would also fold
- * the KELVIN SIGN to `k` or a dotted capital I, turning a non-role into a role
- * and disagreeing with CSS's ASCII-only `i` flag.
+ * the KELVIN SIGN to `k`, turning a non-role (`LIN\u212A`) into `link` and
+ * disagreeing with CSS's ASCII-only `i` flag.
  */
 function asciiFold(value: string): string {
   return value

@@ -193,7 +193,7 @@ export function findBackgroundImageElements(
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
     acceptNode(node) {
       const el = node as HTMLElement;
-      // Skip standard media elements — they're handled by MEDIA_SELECTORS
+      // Skip standard media elements — they're handled by the media candidate query (MEDIA_NON_ROLE_SELECTOR / MEDIA_ROLES)
       if (mediaTags.has(el.tagName.toLowerCase())) return NodeFilter.FILTER_SKIP;
       // Skip invisible/excluded
       const style = window.getComputedStyle(el);

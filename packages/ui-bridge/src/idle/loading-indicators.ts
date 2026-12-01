@@ -25,6 +25,8 @@ import { explicitRoleSelector, hasExplicitAriaRole } from '../core/a11y';
  * the elements nominated by the progressbar role token (ARIA role tokens are case-insensitive and the first
  * recognised one wins), so `role="ProgressBar"` and `role="x-custom
  * progressbar"` are indicators where the attribute selector would miss them.
+ * The label names the KIND of indicator; it is not promised to re-select the
+ * element in a browser (a `role="ProgressBar"` hit does not match it there).
  */
 const PROGRESSBAR_SELECTOR = '[role="progressbar"]';
 

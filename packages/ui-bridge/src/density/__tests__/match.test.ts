@@ -83,7 +83,7 @@ describe('resolveDensityMatcher', () => {
     });
   });
 
-  it('a declared role is read by the stored-role rule (case, token list)', () => {
+  it('a declared role is one requested role: ASCII case-folded, not a token list', () => {
     const obs = captureDensityFromSnapshot(
       densityTestSnapshot({
         elements: [
@@ -100,7 +100,8 @@ describe('resolveDensityMatcher', () => {
       return r.status === 'resolved' ? r.ids : r.reason;
     };
     expect(ids('Navigation')).toEqual(['app.nav']);
-    expect(ids('x-custom navigation')).toEqual(['app.nav']);
+    // A request names one role; it is not read as a token list (core's requestedRole).
+    expect(ids('x-custom navigation')).toBe('no-match');
     expect(ids(' NAVIGATION ')).toEqual(['app.nav']);
     // An unrecognised custom role is matched in its one stored spelling.
     expect(ids('x-widget')).toEqual(['app.custom']);

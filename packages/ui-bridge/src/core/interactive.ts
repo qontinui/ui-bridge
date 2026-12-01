@@ -7,10 +7,12 @@
  * case-sensitive string match, so `role="Button"` and `role="x-custom button"`
  * (both a button under ARIA's role rule) were missed. Roles are decided by
  * `hasExplicitAriaRole` (`core/aria-role`) instead — the first recognised token,
- * any case. The selector carries only the NON-role part, and the query is ONE
- * `querySelectorAll(<non-role part>,[role])` whose results are filtered, so
- * document order holds and no element is returned twice. A non-role match is
- * kept whatever its `role` says, so `<button role="x-custom">` is not dropped.
+ * any case. The query is ONE `querySelectorAll` of the non-role part plus each
+ * role's token nomination (`[role~="r" i]`, {@link explicitRoleSelector}: a
+ * superset of what the role rule keeps), and its results are filtered by the
+ * predicate, so document order holds and no element is returned twice. A
+ * non-role match is kept whatever its `role` says, so `<button
+ * role="x-custom">` is not dropped.
  *
  * The role and non-role sets below are the majority of the copies this
  * replaces: `react/useAutoRegister.ts` (`INTERACTIVE_SELECTORS`,
@@ -138,7 +140,9 @@ export function queryByNonRoleOrRole(
     .filter((part) => part !== '')
     .join(', ');
   if (selector === '') return [];
-  return Array.from(root.querySelectorAll(selector)).filter((el) =>
-    matchesNonRoleOrRole(el, nonRoleSelector, roles)
+  // An element with no `role` attribute can only have been nominated by the
+  // non-role part, so it is kept without re-matching that selector list.
+  return Array.from(root.querySelectorAll(selector)).filter(
+    (el) => !el.hasAttribute('role') || matchesNonRoleOrRole(el, nonRoleSelector, roles)
   );
 }
