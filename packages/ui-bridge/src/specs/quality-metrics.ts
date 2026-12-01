@@ -7,6 +7,7 @@
  */
 
 import type { ElementDesignData, TokenAttribution } from '../core/types';
+import { ARIA_ROLES } from '../core/a11y';
 import { answersToNamedType } from '../core/element-kind';
 import { REDACTED_VALUE } from '../core/redaction';
 import type { MetricFinding, MetricFunction, QualityMetricId } from './quality-types';
@@ -1795,13 +1796,18 @@ export const fontWeightConsistency: MetricFunction = (elements) => {
  */
 export function headingLevelOf(el: ElementDesignData): number {
   const valid = (n: number): number => (Number.isInteger(n) && n >= 1 && n <= 6 ? n : 0);
-  const role = el.structure?.role;
+  const role = el.structure?.role?.trim().toLowerCase();
+  const headingRole = role === 'heading';
+  // An element whose computed role is a RECOGNISED ARIA role other than
+  // heading is exposed as that role, whatever its tag, type or id say (an
+  // <h2 role="tab">). An unknown token (role="x-custom") is ignored, as
+  // browsers ignore it.
+  if (role !== undefined && !headingRole && ARIA_ROLES.has(role)) return 0;
   const aria = valid(el.structure?.ariaLevel ?? 0);
   if (aria) return aria;
   const tag = el.structure?.tagName?.toLowerCase().match(/^h([1-6])$/);
-  if (tag && (role === undefined || role === 'heading')) return parseInt(tag[1], 10);
+  if (tag) return parseInt(tag[1], 10);
   const type = el.type.toLowerCase();
-  const headingRole = role === 'heading';
   const mayReadId = type === 'heading' || headingRole || el.structure === undefined;
   if (mayReadId) {
     const contentId = el.elementId?.match(/(?:^|[^a-z0-9])heading-([1-6])-/i);

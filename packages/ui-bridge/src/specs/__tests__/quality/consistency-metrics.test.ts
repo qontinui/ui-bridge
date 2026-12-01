@@ -1531,6 +1531,18 @@ describe('headingHierarchy reads real SDK-registered headings', () => {
     expect(headingLevelOf(el('t', 'tab', box(0), { tagName: 'h2', role: 'tab' }))).toBe(0);
   });
 
+  it('a content-discovered h2 with an overriding role is not a heading through its id or type', () => {
+    expect(
+      headingLevelOf(el('heading-2-x', 'heading', box(0), { tagName: 'h2', role: 'tab' }))
+    ).toBe(0);
+    expect(headingLevelOf(el('t', 'h2', box(0), { tagName: 'h2', role: 'presentation' }))).toBe(0);
+  });
+
+  it('an unknown or differently-cased role token does not override the tag', () => {
+    expect(headingLevelOf(el('t', 'heading', box(0), { tagName: 'h2', role: 'x-custom' }))).toBe(2);
+    expect(headingLevelOf(el('t', 'heading', box(0), { tagName: 'h2', role: 'Heading' }))).toBe(2);
+  });
+
   it('aria-level wins over the tag, as ARIA exposes it', () => {
     expect(headingLevelOf(el('t', 'heading', box(0), { tagName: 'h2', ariaLevel: 3 }))).toBe(3);
   });
