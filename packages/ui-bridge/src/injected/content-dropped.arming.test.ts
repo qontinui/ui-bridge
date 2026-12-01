@@ -140,12 +140,9 @@ it('a stopped seeder withdraws what it refused', () => {
 
 // Seeding one row of 510 cells is linear since content discovery reads a cell's
 // column from `cellIndex` (plan 2026-12-01-ui-bridge-dom-seed-cost-grows-with-page-size),
-// measured 8.4-10.9 s and 1.3 s locally, from 16.4 s and 10.6 s. Most of the first
-// is `createSnapshot`, not the seed, and CI ran this test about 4x slower than local
-// (16.4 s local; 61.4 / 64.5 / 70.1 s on CI, jobs 142674946202 and 142690803471, run
-// 46638655296), so it keeps the 180 s bound #554 set until that cost is fixed (plan
-// 2026-12-01-ui-bridge-create-snapshot-cost-over-500-content-rows); the re-seed test
-// runs under the package default.
+// and snapshotting it since siblings are indexed once per snapshot pass (plan
+// 2026-12-01-ui-bridge-create-snapshot-cost-over-500-content-rows), so this test and
+// the re-seed test below run under the package default timeout.
 it('at the cap, the snapshot states exactly how many rows were refused, and no text', () => {
   // 510 cells and a heading are 511 registrable elements against a cap of 500.
   const registry = seed(`<table><tr>${cells(510)}</tr></table><h1>Hero heading</h1>`);
@@ -154,7 +151,7 @@ it('at the cap, the snapshot states exactly how many rows were refused, and no t
   expect(registration.contentDropped).toBe(11);
   // The count is a number; what the refused cells say reaches no field.
   expect(JSON.stringify(registration)).not.toMatch(/cell-509|Cell 509/i);
-}, 180_000);
+});
 
 it('a re-seed replaces its count, and a refused row that gets a row leaves it', async () => {
   const registry = seed(`<table><tr>${cells(510)}</tr></table>`);

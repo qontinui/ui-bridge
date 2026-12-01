@@ -34,7 +34,12 @@ afterAll(() => {
   document.body.innerHTML = '';
 });
 
-// Seeding past 500 cells under jsdom is slow on a loaded CI runner.
+// Content rows do not count toward settling (`observeAndSeed`'s `onSeed`), so a
+// page of only cells and a heading settles at the bootstrap's 10 s hard cap, not
+// after a quiet window: this test waits ~10 s of wall clock by design, plus the
+// seed and snapshot (12.3 s locally). That fixed wait does not shrink with CPU
+// speed, so on a CI runner several times slower than local the package's 30 s
+// default leaves too little margin; the bound is 60 s.
 it('the injected bootstrap serves registration.contentDropped = 11 for 510 cells and a heading', async () => {
   // 511 registrable elements against the seeder's cap of 500.
   const cells = Array.from({ length: 510 }, (_, i) => `<td>Cell ${i}</td>`).join('');
@@ -52,4 +57,4 @@ it('the injected bootstrap serves registration.contentDropped = 11 for 510 cells
   };
   expect(snapshot.elements.filter((e) => e.category === 'content')).toHaveLength(500);
   expect(snapshot.registration.contentDropped).toBe(11);
-}, 180_000);
+}, 60_000);
