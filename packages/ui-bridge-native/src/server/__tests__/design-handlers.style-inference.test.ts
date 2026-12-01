@@ -172,7 +172,9 @@ describe('native style inference', () => {
     const fromMap = await handlers.diffDesignTokens(ctx({ customProperties: map }));
     expect(fromMap.data).toMatchObject({ declaredSource: 'customProperties', verdict: 'no-drift' });
 
-    await handlers.loadStyleGuide(ctx({ guide: { tokens: { spacing: { md: '16px' } } } }));
+    await handlers.loadStyleGuide(
+      ctx({ guide: { rules: [], tokens: { spacing: { md: '16px' } } } })
+    );
     const fromGuide = await handlers.diffDesignTokens(ctx({}));
     expect(fromGuide.data).toMatchObject({
       declaredSource: 'loadedStyleGuide',
