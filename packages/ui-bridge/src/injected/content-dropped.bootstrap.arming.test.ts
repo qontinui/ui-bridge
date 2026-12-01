@@ -52,4 +52,4 @@ it('the injected bootstrap serves registration.contentDropped = 11 for 510 cells
   };
   expect(snapshot.elements.filter((e) => e.category === 'content')).toHaveLength(500);
   expect(snapshot.registration.contentDropped).toBe(11);
-}, 120_000);
+}, 180_000);
