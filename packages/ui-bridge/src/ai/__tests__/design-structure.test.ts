@@ -110,6 +110,38 @@ describe('collectStructure', () => {
     }
   });
 
+  // Plan: 2026-12-01-ui-bridge-semantic-role-reads-go-through-explicit-aria-role
+  it('a role="Toolbar" ancestor groups an element as toolbar', () => {
+    const page = document.createElement('div');
+    page.innerHTML = `
+      <div role="Toolbar"><button id="tb-mixed">Bold</button></div>
+      <div role="x-custom toolbar"><button id="tb-list">Italic</button></div>
+      <div role="Navigation"><a id="tb-nav" href="#">Start</a></div>
+      <div role="Region" aria-label="Werkzeuge"><span id="tb-region">Hinweis</span></div>
+      <div role="button toolbar"><span id="tb-not">Kein Werkzeug</span></div>`;
+    document.body.appendChild(page);
+    try {
+      const { structure } = collectStructure([
+        { id: 'reg.mixed', element: byId('tb-mixed') },
+        { id: 'reg.list', element: byId('tb-list') },
+        { id: 'reg.nav', element: byId('tb-nav') },
+        { id: 'reg.region', element: byId('tb-region') },
+        { id: 'reg.not', element: byId('tb-not') },
+      ]);
+      expect(structure.get('reg.mixed')?.group?.kind).toBe('toolbar');
+      expect(structure.get('reg.list')?.group?.kind).toBe('toolbar');
+      expect(structure.get('reg.nav')?.group?.kind).toBe('nav');
+      expect(structure.get('reg.region')?.group).toMatchObject({
+        kind: 'region',
+        label: 'Werkzeuge',
+      });
+      // The first recognised token decides: a button is no toolbar.
+      expect(structure.get('reg.not')?.group).toBeUndefined();
+    } finally {
+      page.remove();
+    }
+  });
+
   it('keys a registered group by its registered id', () => {
     const live = [
       { id: 'reg.form', element: byId('create') },

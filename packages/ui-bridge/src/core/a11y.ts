@@ -35,6 +35,20 @@ import {
   truncateKeepingSentinel,
   type RedactionVerdict,
 } from './redaction';
+import { ARIA_ROLES, explicitAriaRole } from './aria-role';
+
+// The explicit-role predicate family lives in `./aria-role`, a module with no
+// imports, so a bundle that needs only the role rule (the native counter, via
+// `./interactive`) does not pull `dom-accessibility-api` or redaction. These
+// re-exports keep every existing `core/a11y` import of them working.
+export {
+  ARIA_ROLES,
+  ariaRoleFromAttr,
+  closestWhere,
+  closestWithExplicitRole,
+  explicitAriaRole,
+  hasExplicitAriaRole,
+} from './aria-role';
 
 /**
  * Collapse runs of whitespace to a single space and trim. Matches the
@@ -796,156 +810,4 @@ export function canonicalLabelFromName(
   verdict: RedactionVerdict
 ): string {
   return verdict.content ? REDACTED_VALUE : capLabel(name ?? '');
-}
-
-/** The non-abstract WAI-ARIA 1.2 roles (plus the 1.3 `image` synonym). */
-export const ARIA_ROLES: ReadonlySet<string> = new Set([
-  'alert',
-  'alertdialog',
-  'application',
-  'article',
-  'banner',
-  'blockquote',
-  'button',
-  'caption',
-  'cell',
-  'checkbox',
-  'code',
-  'columnheader',
-  'combobox',
-  'complementary',
-  'contentinfo',
-  'definition',
-  'deletion',
-  'dialog',
-  'directory',
-  'document',
-  'emphasis',
-  'feed',
-  'figure',
-  'form',
-  'generic',
-  'grid',
-  'gridcell',
-  'group',
-  'heading',
-  'image',
-  'img',
-  'insertion',
-  'link',
-  'list',
-  'listbox',
-  'listitem',
-  'log',
-  'main',
-  'marquee',
-  'math',
-  'menu',
-  'menubar',
-  'menuitem',
-  'menuitemcheckbox',
-  'menuitemradio',
-  'meter',
-  'navigation',
-  'none',
-  'note',
-  'option',
-  'paragraph',
-  'presentation',
-  'progressbar',
-  'radio',
-  'radiogroup',
-  'region',
-  'row',
-  'rowgroup',
-  'rowheader',
-  'scrollbar',
-  'search',
-  'searchbox',
-  'separator',
-  'slider',
-  'spinbutton',
-  'status',
-  'strong',
-  'subscript',
-  'superscript',
-  'switch',
-  'tab',
-  'table',
-  'tablist',
-  'tabpanel',
-  'term',
-  'textbox',
-  'time',
-  'timer',
-  'toolbar',
-  'tooltip',
-  'tree',
-  'treegrid',
-  'treeitem',
-]);
-
-/**
- * The element's explicit `role` (lower-cased): the first token that is a
- * recognised ARIA role, as the ARIA role-fallback rule reads a token list
- * (`role="x-custom navigation"` is navigation), or null when none is.
- *
- * `generic` is a recognised role like any other, and like any other it
- * overrides the tag's implicit role: `<nav role="generic">` is not navigation,
- * as ARIA's explicit-role rule says and Chromium's accessibility tree computes
- * (`<nav role="generic">` and `<header role="generic">` are both `generic`
- * there). Density's resolver (`density/structure.ts`) reads it the same way, so
- * the quality metrics and the density metric still answer one landmark.
- */
-export function explicitAriaRole(el: Element): string | null {
-  return ariaRoleFromAttr(el.getAttribute?.('role') ?? null);
-}
-
-/**
- * The token rule {@link explicitAriaRole} applies, on a `role` attribute VALUE
- * rather than an element: lower-cased, the first token that is a recognised
- * ARIA role, else null (absent, empty, or no recognised token). For a role
- * string that was captured off the element — a snapshot row's `role`, the
- * `[role="…"]` hint of a semantic path — so it reads the same as the live
- * element would.
- */
-export function ariaRoleFromAttr(value: string | null | undefined): string | null {
-  const tokens = (value ?? '').trim().toLowerCase().split(/\s+/);
-  return tokens.find((t) => ARIA_ROLES.has(t)) ?? null;
-}
-
-/**
- * Whether the element's EXPLICIT role ({@link explicitAriaRole}: the first
- * recognised token, any case) is one of `roles` (given lower-case). So
- * `role="Dialog"` and `role="x-custom dialog"` are a dialog, `role="button
- * dialog"` is a button and not a dialog. Implicit roles never count — a
- * `<dialog>` with no `role` answers false; the computed role, implicit ones
- * included, is `computeRoleSafe`. A null element answers false.
- */
-export function hasExplicitAriaRole(el: Element | null | undefined, ...roles: string[]): boolean {
-  if (!el) return false;
-  const role = explicitAriaRole(el);
-  return role !== null && roles.includes(role);
-}
-
-/** The nearest of `el` and its ancestors that `pred` accepts, else null. */
-export function closestWhere(
-  el: Element | null | undefined,
-  pred: (e: Element) => boolean
-): Element | null {
-  for (let p = el ?? null; p; p = p.parentElement) if (pred(p)) return p;
-  return null;
-}
-
-/**
- * The nearest of `el` and its ancestors whose explicit role is one of `roles`
- * ({@link hasExplicitAriaRole}) — `Element.closest('[role="x"]')` with ARIA's
- * token rule instead of an exact, case-sensitive attribute match. Includes
- * `el` itself, as `closest` does; pass `el.parentElement` for ancestors only.
- */
-export function closestWithExplicitRole(
-  el: Element | null | undefined,
-  ...roles: string[]
-): Element | null {
-  return closestWhere(el, (e) => hasExplicitAriaRole(e, ...roles));
 }

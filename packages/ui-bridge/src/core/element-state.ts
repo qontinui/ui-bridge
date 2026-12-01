@@ -35,6 +35,7 @@ import {
   readInteractionBlockers,
   resolveAccessibleName,
 } from './a11y';
+import { hasExplicitAriaRole } from './aria-role';
 import { classList } from './class-name';
 import { composedAncestry, effectiveOpacity, paintParent } from './composed-tree';
 import {
@@ -358,6 +359,7 @@ export function getElementState(element: HTMLElement): ElementState {
   // assigned into the now-branded `ElementState` fields (compile error).
   const verdict = verdictOf(element);
 
+  // Echo: `ElementState.role` reports the attribute as captured (raw).
   const roleAttr = element.getAttribute('role') || undefined;
   // ONE accessible-name algorithm for the whole package. This used to be a
   // second, hand-rolled chain that truncated at 80 code points, so
@@ -522,13 +524,15 @@ export function getElementState(element: HTMLElement): ElementState {
   if (ariaCheckedAttr !== null) {
     state.ariaChecked = ariaCheckedAttr === 'mixed' ? 'mixed' : ariaCheckedAttr === 'true';
     // Also populate checked for switch/checkbox roles so callers get a boolean
-    const role = element.getAttribute('role');
     if (
-      role === 'switch' ||
-      role === 'checkbox' ||
-      role === 'menuitemcheckbox' ||
-      role === 'menuitemradio' ||
-      role === 'radio'
+      hasExplicitAriaRole(
+        element,
+        'switch',
+        'checkbox',
+        'menuitemcheckbox',
+        'menuitemradio',
+        'radio'
+      )
     ) {
       state.checked = ariaCheckedAttr === 'true';
     }

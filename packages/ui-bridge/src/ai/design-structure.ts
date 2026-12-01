@@ -25,6 +25,7 @@ import {
   computeAriaLabel,
   computeRoleSafe,
   explicitAriaRole,
+  hasExplicitAriaRole,
   readAriaLabelAttr,
   readTitleAttr,
 } from '../core/a11y';
@@ -68,31 +69,44 @@ const TEXT_TAGS = new Set([
 ]);
 const TEXT_ROLES = new Set(['heading', 'columnheader', 'rowheader', 'button', 'link']);
 
-/** Functional group ancestors; `closest` returns the nearest of any. */
-const GROUP_SELECTOR = [
+/** Tags of functional group ancestors. */
+const GROUP_TAGS = new Set(['form', 'table', 'dialog', 'nav']);
+/** Explicit roles of functional group ancestors. */
+const GROUP_ROLES = [
+  'search',
   'form',
-  '[role="search"]',
-  '[role="form"]',
   'table',
-  '[role="table"]',
-  '[role="grid"]',
-  '[role="treegrid"]',
-  '[role="toolbar"]',
+  'grid',
+  'treegrid',
+  'toolbar',
   'dialog',
-  '[role="dialog"]',
-  '[role="alertdialog"]',
-  'nav',
-  '[role="navigation"]',
-].join(',');
+  'alertdialog',
+  'navigation',
+];
+
 /**
- * Lists are kept apart from `GROUP_SELECTOR` on purpose: `closest` returns the
- * nearest match of the whole selector, so a `ul` in it would beat the `nav` or
- * `form` around it. A list claims an element only when no table, form, nav,
- * toolbar or dialog ancestor does, and it outranks the `article`/`section`
- * around its items (the cards of a result list are the list's members). See
- * `isListGroup` for which elements are lists.
+ * Whether an element may be a functional group: a group tag, or an explicit
+ * group role read through `hasExplicitAriaRole` (ARIA's token rule: any case,
+ * the first recognised token of a list), so `role="Toolbar"` and `role="x
+ * toolbar"` are toolbars. `groupKind` then decides which group it is.
+ *
+ * Lists are kept apart on purpose: the nearest candidate wins, so a `ul` among
+ * them would beat the `nav` or `form` around it. A list claims an element only
+ * when no table, form, nav, toolbar or dialog ancestor does, and it outranks
+ * the `article`/`section` around its items (the cards of a result list are the
+ * list's members). See `isListGroup` for which elements are lists.
  */
-const REGION_SELECTOR = 'section,[role="region"],article,aside,main,[role="main"]';
+function isGroupCandidate(el: Element): boolean {
+  return GROUP_TAGS.has(el.tagName.toLowerCase()) || hasExplicitAriaRole(el, ...GROUP_ROLES);
+}
+
+/** Tags of sectioning regions. */
+const REGION_TAGS = 'section,article,aside,main';
+
+/** Whether an element is a sectioning region: a region tag, or an explicit `region` / `main` role. */
+function isRegion(el: Element): boolean {
+  return el.matches(REGION_TAGS) || hasExplicitAriaRole(el, 'region', 'main');
+}
 
 /** Elements whose content is never a text block of its own. */
 const NON_TEXT_BLOCK = 'script,style,noscript,template,svg,button,a,select,option,textarea,input';
@@ -104,11 +118,11 @@ const NON_TEXT_BLOCK = 'script,style,noscript,template,svg,button,a,select,optio
  * `<nav role="none">` / `role="presentation"` / `role="generic"`, and a
  * `<nav>` given another landmark role (`role="main"`) or any other role, is
  * not a nav group, read through the same `explicitAriaRole` the landmark
- * resolver uses. Only nav and list groups (`isListGroup`) are role-aware:
- * form / table / dialog groups still match by tag and exact role string
- * (`GROUP_SELECTOR`), and a token-list
- * role such as `role="x navigation"` is a navigation landmark but not a nav
- * group (the landmark already makes such a leaf chrome).
+ * resolver uses. Every group role is read that way — any case, the first
+ * recognised token of a list — so `role="Navigation"` and `role="x
+ * navigation"` are nav groups as well as navigation landmarks. Only nav and
+ * list groups (`isListGroup`) let an explicit role override the tag: a
+ * `form` / `table` / `dialog` tag is that group whatever its role.
  */
 function isNavigationGroup(el: Element): boolean {
   const role = explicitAriaRole(el);
@@ -118,7 +132,7 @@ function isNavigationGroup(el: Element): boolean {
 
 function groupKind(el: Element): QualityGroupKind {
   const tag = el.tagName.toLowerCase();
-  const role = (el.getAttribute('role') ?? '').toLowerCase();
+  const role = explicitAriaRole(el);
   if (role === 'search') return 'search';
   if (tag === 'form' || role === 'form') return 'form';
   if (tag === 'table' || role === 'table' || role === 'grid' || role === 'treegrid') return 'table';
@@ -155,21 +169,18 @@ function isListLike(el: Element): boolean {
 }
 
 /**
- * The element's functional group: the nearest `GROUP_SELECTOR` ancestor that
- * is a group by its role (a `<nav>` whose explicit role overrides navigation
- * is skipped, and the search continues above it), else the nearest list group,
- * else the nearest region.
+ * The element's functional group: the nearest `isGroupCandidate` ancestor (or
+ * the element itself) that is a group by its role (a `<nav>` whose explicit
+ * role overrides navigation is skipped, and the search continues above it),
+ * else the nearest list group, else the nearest region.
  */
 function groupRootOf(el: Element): Element | null {
-  for (
-    let g = el.closest(GROUP_SELECTOR);
-    g;
-    g = g.parentElement?.closest(GROUP_SELECTOR) ?? null
-  ) {
+  const group = closestWhere(el, (g) => {
+    if (!isGroupCandidate(g)) return false;
     const kind = groupKind(g);
-    if (kind !== 'region' && kind !== 'list') return g;
-  }
-  return closestWhere(el, isListGroup) ?? el.closest(REGION_SELECTOR);
+    return kind !== 'region' && kind !== 'list';
+  });
+  return group ?? closestWhere(el, isListGroup) ?? closestWhere(el, isRegion);
 }
 
 /**
@@ -339,7 +350,7 @@ function buildGroupIndex(
     const kind = groupKind(g);
     const n = (counters.get(kind) ?? 0) + 1;
     counters.set(kind, n);
-    const region = g.parentElement?.closest(REGION_SELECTOR);
+    const region = closestWhere(g.parentElement, isRegion);
     info.set(g, {
       key: idOf.get(g) ?? `${kind}#${n}`,
       kind,

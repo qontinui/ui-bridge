@@ -413,6 +413,40 @@ describe('scanValidationErrors', () => {
       expect(result[0].source).toBe('adjacent-element');
     });
 
+    // Plan: 2026-12-01-ui-bridge-semantic-role-reads-go-through-explicit-aria-role
+    it('finds a role="Alert" / role="x-custom alert" error in the container', () => {
+      for (const role of ['Alert', 'x-custom alert']) {
+        document.body.innerHTML = '';
+        const container = document.createElement('div');
+        container.classList.add('form-field');
+        document.body.appendChild(container);
+        const input = createInput({ id: 'field-alert', parent: container });
+        const alert = document.createElement('div');
+        alert.setAttribute('role', role);
+        alert.textContent = `Invalid (${role})`;
+        container.appendChild(alert);
+
+        const result = scanValidationErrors([{ id: 'field-alert', element: input }]);
+
+        expect(result).toHaveLength(1);
+        expect(result[0].message).toBe(`Invalid (${role})`);
+        expect(result[0].source).toBe('adjacent-element');
+      }
+    });
+
+    it('a role whose first recognised token is not alert is no error container', () => {
+      const container = document.createElement('div');
+      container.classList.add('form-field');
+      document.body.appendChild(container);
+      const input = createInput({ id: 'field-note', parent: container });
+      const note = document.createElement('div');
+      note.setAttribute('role', 'note alert');
+      note.textContent = 'Just a hint';
+      container.appendChild(note);
+
+      expect(scanValidationErrors([{ id: 'field-note', element: input }])).toEqual([]);
+    });
+
     it('should not find error when container has no error elements', () => {
       const container = document.createElement('div');
       container.classList.add('form-group');

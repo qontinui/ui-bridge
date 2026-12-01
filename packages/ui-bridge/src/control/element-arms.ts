@@ -60,6 +60,7 @@ export type ArmOutcome<T> = ({ readonly ok: true } & T) | ElementKindRefusal;
 /** `<input type="file">`, `<div role="slider">`, `<button>` — the element as a caller would recognise it. */
 export function describeElement(element: Element): string {
   const tag = element.localName;
+  // Echo: the attribute as the author wrote it, so the caller recognises it.
   const role = element.getAttribute('role');
   if (role) return `<${tag} role="${role}">`;
   if (element instanceof HTMLInputElement) return `<input type="${element.type}">`;

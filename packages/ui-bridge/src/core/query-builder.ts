@@ -12,6 +12,7 @@
  */
 
 import { isInteractionBlocked, readInteractionBlockers } from './a11y';
+import { explicitAriaRole } from './aria-role';
 import type { UIBridgeRegistry } from './registry';
 import { answersToNamedType } from './element-kind';
 import type { RegisteredElement, ElementState, ElementType } from './types';
@@ -215,14 +216,16 @@ export class UIQuery {
   }
 
   /**
-   * Filter to elements with a specific ARIA or HTML role.
+   * Filter to elements with a specific ARIA or HTML role. The explicit role is
+   * ARIA's token rule ({@link explicitAriaRole}: first recognised token, any
+   * case); an element with none answers to its tag name.
    */
   withRole(role: string): UIQuery {
     const parent = this.resolveElements;
     const lowerRole = role.toLowerCase();
     return new UIQuery(this.registry, () =>
       parent().filter((el) => {
-        const elRole = el.getAttribute('role')?.toLowerCase() ?? el.tagName.toLowerCase();
+        const elRole = explicitAriaRole(el) ?? el.tagName.toLowerCase();
         return elRole === lowerRole;
       })
     );

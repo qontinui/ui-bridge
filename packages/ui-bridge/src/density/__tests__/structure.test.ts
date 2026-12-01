@@ -15,7 +15,8 @@ import {
   type DensityCapture,
   type DensityTargets,
 } from '../schema';
-import { densityBlocks, densityLeaves, densityPins } from '../structure';
+import { DENSITY_ARIA_ROLES, densityBlocks, densityLeaves, densityPins } from '../structure';
+import { ARIA_ROLES } from '../../core/a11y';
 import {
   DENSITY_TEST_PRODUCER,
   densityTestSnapshot,
@@ -1133,6 +1134,35 @@ describe('density structure: Phase 3 follow-ups', () => {
     expect(c['app.main'].landmark).toBe('main');
     expect(c['app.main.link'].landmark).toBe('navigation');
     expect(c['app.main.value'].landmark).toBe('main');
+  });
+
+  // Plan: 2026-12-01-ui-bridge-semantic-role-reads-go-through-explicit-aria-role
+  it('a role="Navigation" ancestor yields a density landmark hint', () => {
+    const item = (id: string, semanticPath: string, y: number) => ({
+      id,
+      tag: 'span',
+      xpath: `/html/body/main/div[${y / 40 + 1}]/span`,
+      semanticPath,
+      rect: [0, y, 50, 20] as [number, number, number, number],
+      text: id,
+    });
+    const c = byId(
+      capture([
+        { id: 'app.main', tag: 'main', xpath: '/html/body/main', rect: [0, 0, 1280, 800] },
+        item('mixed', 'main > div[role="Navigation"] > span', 0),
+        // `buildSemanticPath` writes the role through CSS.escape.
+        item('token-list', 'main > div[role="x-custom\\ navigation"] > span', 40),
+        // The first recognised token decides: a button hint is no landmark.
+        item('button-first', 'main > div[role="button\\ navigation"] > span', 80),
+      ])
+    );
+    expect(c['mixed'].landmark).toBe('navigation');
+    expect(c['token-list'].landmark).toBe('navigation');
+    expect(c['button-first'].landmark).toBe('main');
+  });
+
+  it("the density core's copy of the ARIA roles is core's ARIA_ROLES", () => {
+    expect([...DENSITY_ARIA_ROLES].sort()).toEqual([...ARIA_ROLES].sort());
   });
 
   it('a sticky bar stuck just below a fixed header is a pin', () => {

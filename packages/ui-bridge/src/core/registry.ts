@@ -83,6 +83,7 @@ import {
   resolveAccessibleName,
   computeRoleSafe,
   computeVisibleText,
+  explicitAriaRole,
 } from './a11y';
 import { serializeElementCustomActions } from './element-actions';
 
@@ -1849,7 +1850,7 @@ export class UIBridgeRegistry {
 
       // Role matching
       if (criteria.role) {
-        const role = element.element.getAttribute('role') || impliedAriaRole(element.type);
+        const role = explicitAriaRole(element.element) ?? impliedAriaRole(element.type);
         if (role?.toLowerCase() === criteria.role.toLowerCase()) {
           scores.role = 1.0;
           if (1.0 > maxScore) {
@@ -1922,6 +1923,7 @@ export class UIBridgeRegistry {
           type: element.type,
           label: scrubContentByVerdict(element.label, redactionVerdict),
           tagName: element.element.tagName.toLowerCase(),
+          // Echo: the attribute as captured (raw), not a decision on its meaning.
           role: element.element.getAttribute('role') || undefined,
           accessibleName: emittedAccessibleName,
           actions: element.actions,

@@ -84,7 +84,13 @@ import type {
   SnapshotToastContext,
 } from './types';
 import { classString } from '../core/class-name';
-import { readAriaLabelAttr } from '../core/a11y';
+import {
+  closestWithExplicitRole,
+  explicitAriaRole,
+  hasExplicitAriaRole,
+  readAriaLabelAttr,
+} from '../core/a11y';
+import { queryByNonRoleOrRole } from '../core/interactive';
 import {
   BRIDGE_REDACT_ATTR,
   isContentRedacted,
@@ -99,6 +105,21 @@ import { AnnouncementBudgets } from './announcement-budget';
 // Built-in selectors for common toast/notification libraries
 // ============================================================================
 
+/**
+ * One way a toast is found: an element `query` matches that `accept` (when
+ * given) also accepts. A rule on a role queries `[role]` and decides the role
+ * with `hasExplicitAriaRole`, so `role="Status"` and `role="x-custom status"`
+ * count — ARIA role tokens are case-insensitive and the first recognised one
+ * wins, which a `[role="status"]` attribute selector cannot express. The same
+ * holds for the Bootstrap rule's "not inside a dialog" (an ancestor with the
+ * explicit role, or a `<dialog>`): a `:not([role="dialog"] .toast)` selector
+ * would let a `.toast` inside `role="Dialog"` through.
+ */
+interface ToastRule {
+  query: string;
+  accept?: (el: Element) => boolean;
+}
+
 // NOTE: bare `[aria-live="polite"]` / `[aria-live="assertive"]` are intentionally
 // NOT in this list. They are too greedy — they match persistent status-bar text
 // (e.g. "13 terminals open", "Analyzing: idle"), form-validation banners, and
@@ -106,30 +127,32 @@ import { AnnouncementBudgets } from './announcement-budget';
 // indefinitely and surfaces `durationMs` in the hours+ range. Library-specific
 // selectors below cover real toast libraries; apps with custom toast surfaces
 // can register their own selectors via `customSelectors`.
-const BUILT_IN_SELECTORS: string[] = [
+const BUILT_IN_RULES: ToastRule[] = [
   // ARIA roles
-  '[role="alert"]',
-  '[role="status"]',
+  { query: '[role]', accept: (el) => hasExplicitAriaRole(el, 'alert', 'status') },
   // Sonner
-  '[data-sonner-toast]',
+  { query: '[data-sonner-toast]' },
   // Radix (children of viewport)
-  '[data-radix-toast-viewport] > *',
+  { query: '[data-radix-toast-viewport] > *' },
   // React-Toastify
-  '.Toastify__toast',
+  { query: '.Toastify__toast' },
   // Ant Design
-  '.ant-message-notice',
-  '.ant-notification-notice',
+  { query: '.ant-message-notice' },
+  { query: '.ant-notification-notice' },
   // MUI
-  '.MuiSnackbar-root .MuiAlert-root',
-  '.MuiSnackbar-root',
+  { query: '.MuiSnackbar-root .MuiAlert-root' },
+  { query: '.MuiSnackbar-root' },
   // Chakra UI
-  '.chakra-toast',
-  '.chakra-alert',
+  { query: '.chakra-toast' },
+  { query: '.chakra-alert' },
   // Bootstrap (exclude inside modals/dialogs)
-  '.toast:not(dialog .toast):not([role="dialog"] .toast)',
+  {
+    query: '.toast:not(dialog .toast)',
+    accept: (el) => closestWithExplicitRole(el.parentElement, 'dialog') === null,
+  },
   // Generic data attributes
-  '[data-toast]',
-  '[data-notification]',
+  { query: '[data-toast]' },
+  { query: '[data-notification]' },
 ];
 
 // ============================================================================
@@ -148,7 +171,7 @@ const BUILT_IN_SELECTORS: string[] = [
  *
  * Covers two failure modes:
  *  1. A user app uses a library with greedy selectors (e.g. bare aria-live).
- *  2. A future SDK addition reintroduces a greedy selector into BUILT_IN_SELECTORS.
+ *  2. A future SDK addition reintroduces a greedy selector into BUILT_IN_RULES.
  */
 const MAX_TOAST_AGE_MS = 60_000;
 
@@ -272,7 +295,7 @@ function levelFromClasses(el: Element): ToastLevel | null {
 
 /** Infer level from ARIA role if no other hint is available */
 function levelFromRole(el: Element): ToastLevel | null {
-  const role = el.getAttribute('role');
+  const role = explicitAriaRole(el);
   if (role === 'alert') return 'error';
   if (role === 'status') return 'info';
   return null;
@@ -335,7 +358,7 @@ interface ActionInfo {
 
 function detectAction(el: Element): ActionInfo {
   // Look for buttons inside the toast (exclude close/dismiss buttons)
-  const buttons = el.querySelectorAll('button, [role="button"], a[href]');
+  const buttons = queryByNonRoleOrRole(el, 'button, a[href]', ['button']);
   for (let i = 0; i < buttons.length; i++) {
     const btn = buttons[i];
     const text = (btn.textContent || '').trim();
@@ -372,7 +395,7 @@ function extractMessage(el: Element): string {
   const clone = el.cloneNode(true) as Element;
 
   // Remove close buttons and action buttons from clone
-  const buttons = clone.querySelectorAll('button, [role="button"]');
+  const buttons = queryByNonRoleOrRole(clone, 'button', ['button']);
   buttons.forEach((btn) => {
     const ariaLabel = (readAriaLabelAttr(btn) || '').toLowerCase();
     const text = (btn.textContent || '').trim().toLowerCase();
@@ -616,7 +639,13 @@ export class ToastCapture {
   private onToastEvent: ((data: ToastEventData) => void) | undefined;
   private scanScheduled = false;
   private scanTimerId: ReturnType<typeof setTimeout> | null = null;
-  private allSelectors: string[];
+  private allRules: ToastRule[];
+  /** The union of every rule's query: what one scan query nominates. */
+  private unionSelector: string;
+  /** The union of the queries of rules with no `accept`: a match is a toast. */
+  private plainSelector: string;
+  /** The rules with an `accept`, each decided per nominated element. */
+  private conditionalRules: ToastRule[];
 
   constructor(config?: ToastCaptureConfig) {
     this.config = {
@@ -628,7 +657,16 @@ export class ToastCapture {
       maxAnnouncementsPerWindow: budgetSize(config?.maxAnnouncementsPerWindow),
       announcementWindowMs: budgetWindowMs(config?.announcementWindowMs),
     };
-    this.allSelectors = [...BUILT_IN_SELECTORS, ...this.config.customSelectors];
+    this.allRules = [
+      ...BUILT_IN_RULES,
+      ...this.config.customSelectors.map((query): ToastRule => ({ query })),
+    ];
+    this.unionSelector = this.allRules.map((rule) => rule.query).join(', ');
+    this.plainSelector = this.allRules
+      .filter((rule) => rule.accept === undefined)
+      .map((rule) => rule.query)
+      .join(', ');
+    this.conditionalRules = this.allRules.filter((rule) => rule.accept !== undefined);
     this.budgets = new AnnouncementBudgets(this.config.announcementWindowMs);
   }
 
@@ -763,10 +801,14 @@ export class ToastCapture {
     // covers a caller that bypasses scheduleScan; no test pins it alone.
     if (!this.installed) return;
 
-    const selectorString = this.allSelectors.join(', ');
-    let elements: NodeListOf<Element>;
+    let elements: Element[];
     try {
-      elements = document.querySelectorAll(selectorString);
+      // One query of every rule's union keeps document order with no
+      // duplicates; a rule's `accept` then decides what its query only
+      // nominated (a `[role]` element is a toast only by an accepted role).
+      elements = Array.from(document.querySelectorAll(this.unionSelector)).filter((el) =>
+        this.isToastElement(el)
+      );
     } catch {
       // Invalid selector — fall back to trying each individually
       elements = this.querySelectorsFallback();
@@ -783,7 +825,7 @@ export class ToastCapture {
     });
   }
 
-  private scanElements(elements: NodeListOf<Element>, now: number): void {
+  private scanElements(elements: readonly Element[], now: number): void {
     for (let i = 0; i < elements.length; i++) {
       const el = elements[i];
       // A text change on an active element belongs to `reconcile`, which
@@ -839,6 +881,14 @@ export class ToastCapture {
     }
   }
 
+  /** Whether `el` is a toast by some rule: a plain match, or an accepted one. */
+  private isToastElement(el: Element): boolean {
+    if (this.plainSelector !== '' && el.matches(this.plainSelector)) return true;
+    return this.conditionalRules.some(
+      (rule) => rule.accept?.(el) === true && el.matches(rule.query)
+    );
+  }
+
   /** The id of `el`'s entry in `active`, or `undefined` when it has none. */
   private activeIdOf(el: Element): string | undefined {
     for (const [id, entry] of this.activeToasts) {
@@ -847,20 +897,19 @@ export class ToastCapture {
     return undefined;
   }
 
-  private querySelectorsFallback(): NodeListOf<Element> {
+  private querySelectorsFallback(): Element[] {
     const results: Element[] = [];
-    for (const selector of this.allSelectors) {
+    for (const rule of this.allRules) {
       try {
-        const found = document.querySelectorAll(selector);
+        const found = document.querySelectorAll(rule.query);
         for (let i = 0; i < found.length; i++) {
-          results.push(found[i]);
+          if (rule.accept === undefined || rule.accept(found[i])) results.push(found[i]);
         }
       } catch {
         // Skip invalid individual selectors
       }
     }
-    // Return an array-like that matches NodeListOf<Element> usage
-    return results as unknown as NodeListOf<Element>;
+    return results;
   }
 
   /**

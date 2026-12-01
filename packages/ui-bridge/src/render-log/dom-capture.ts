@@ -20,6 +20,11 @@ import { getElementState, withVisibilityPass } from '../core/element-state';
 import { createElementIdentifier, getBestIdentifier } from '../core/element-identifier';
 import { withSiblingIndexPass } from '../core/sibling-index';
 import { truncateCodePoints } from '../core/text';
+import {
+  INTERACTIVE_CORE_ROLES,
+  INTERACTIVE_NON_ROLE_SELECTOR,
+  matchesNonRoleOrRole,
+} from '../core/interactive';
 import { pageViewportContext } from '../control/page-scroll-container';
 import { withoutInspectorPanelRecords } from '../core/inspector-panel';
 
@@ -140,39 +145,16 @@ const CAPTURE_ATTRIBUTES = [
 ];
 
 /**
- * Interactive element selectors
- */
-const INTERACTIVE_SELECTORS = [
-  'a[href]',
-  'button',
-  'input',
-  'select',
-  'textarea',
-  '[onclick]',
-  '[role="button"]',
-  '[role="link"]',
-  '[role="checkbox"]',
-  '[role="radio"]',
-  '[role="menuitem"]',
-  '[role="tab"]',
-  '[role="switch"]',
-  '[tabindex]:not([tabindex="-1"])',
-  '[contenteditable="true"]',
-  '[data-ui-element]',
-  '[data-testid]',
-];
-
-/**
- * Check if an element is interactive
+ * Check if an element is interactive: {@link INTERACTIVE_NON_ROLE_SELECTOR}, or
+ * an explicit role in {@link INTERACTIVE_CORE_ROLES} read by ARIA's token rule
+ * (`role="Link"`, `role="x-custom link"`), never an exact `[role="link"]`.
  */
 function isInteractive(element: HTMLElement): boolean {
-  return INTERACTIVE_SELECTORS.some((selector) => {
-    try {
-      return element.matches(selector);
-    } catch {
-      return false;
-    }
-  });
+  try {
+    return matchesNonRoleOrRole(element, INTERACTIVE_NON_ROLE_SELECTOR, INTERACTIVE_CORE_ROLES);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -223,6 +205,7 @@ function captureElement(
     identifier,
     bestId: getBestIdentifier(element),
     tagName: element.tagName.toLowerCase(),
+    // Echo: the attribute as captured (raw).
     role: element.getAttribute('role') || undefined,
     // The canonical reader's name (`core/a11y` `resolveAccessibleName`, already
     // redaction-minted), so the top-level field and `state.accessibleName` are

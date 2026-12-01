@@ -151,6 +151,7 @@ import {
 } from '../core/redaction';
 import {
   computeVisibleText,
+  explicitAriaRole,
   isInteractionBlocked,
   readAriaLabelAttr,
   readDisabledSignals,
@@ -835,6 +836,7 @@ function elementToFindResult(
     // other projection's.
     label: scrubContent(e.label, e.element),
     tagName: e.element.tagName.toLowerCase(),
+    // Echo: the attribute as captured (raw).
     role: e.element.getAttribute('role') ?? undefined,
     // §4.6: accessibleName reaches the client — scrub the scraped aria-label
     // (and the label fallback) against the element's boundary.
@@ -4525,8 +4527,13 @@ export async function executeCommand(
         'search',
         'form',
       ];
+      // One `[role]` query, each element's role read by ARIA's token rule
+      // (`role="Navigation"`, `role="x-custom navigation"`); the region
+      // reports the normalized token. Grouped by landmark, as before.
+      const withRole = Array.from(document.querySelectorAll('[role]'));
       for (const role of landmarkRoles) {
-        document.querySelectorAll(`[role="${role}"]`).forEach((el) => {
+        withRole.forEach((el) => {
+          if (explicitAriaRole(el) !== role) return;
           regions.push({
             role,
             tag: el.tagName.toLowerCase(),
@@ -4544,7 +4551,8 @@ export async function executeCommand(
       };
       for (const [tag, role] of Object.entries(semanticMap)) {
         document.querySelectorAll(tag).forEach((el) => {
-          if (!el.getAttribute('role'))
+          // The tag's implicit landmark, unless an explicit (recognised) role overrides it.
+          if (explicitAriaRole(el) === null)
             regions.push({
               role,
               tag,

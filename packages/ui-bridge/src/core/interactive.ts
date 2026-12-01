@@ -6,7 +6,7 @@
  * A role is never matched with a `[role="x"]` selector here: that is an exact,
  * case-sensitive string match, so `role="Button"` and `role="x-custom button"`
  * (both a button under ARIA's role rule) were missed. Roles are decided by
- * `hasExplicitAriaRole` (`core/a11y`) instead — the first recognised token,
+ * `hasExplicitAriaRole` (`core/aria-role`) instead — the first recognised token,
  * any case. The selector carries only the NON-role part, and the query is ONE
  * `querySelectorAll(<non-role part>,[role])` whose results are filtered, so
  * document order holds and no element is returned twice. A non-role match is
@@ -23,7 +23,7 @@
  * {@link matchesNonRoleOrRole}.
  */
 
-import { hasExplicitAriaRole } from './a11y';
+import { hasExplicitAriaRole } from './aria-role';
 
 /**
  * The non-role part of the interactive definition, one selector per entry: the
@@ -67,6 +67,23 @@ export const INTERACTIVE_ROLES: readonly string[] = [
   'listbox',
   'option',
   'textbox',
+];
+
+/**
+ * The seven "core" interactive roles: the role set of the scans that do not
+ * enumerate the widget roles — `render-log/dom-capture.ts` (`isInteractive`),
+ * `control/action-executor.ts` (`find()`'s DOM scan) and
+ * `react/media-discovery.ts`'s interactive check. A subset of
+ * {@link INTERACTIVE_ROLES}.
+ */
+export const INTERACTIVE_CORE_ROLES: readonly string[] = [
+  'button',
+  'link',
+  'checkbox',
+  'radio',
+  'menuitem',
+  'tab',
+  'switch',
 ];
 
 /**

@@ -19,6 +19,7 @@ import {
   textExcludingBoundaries,
   truncateKeepingSentinel,
 } from '../../core/redaction';
+import { queryByNonRoleOrRole } from '../../core/interactive';
 
 type Emit = (event: AnyCapturedEvent) => void;
 
@@ -160,8 +161,9 @@ function detectReactErrorBoundary(): DetectedErrorOverlay | null {
   }
 
   // Heuristic: Look for common React error boundary fallback patterns
-  // Many libraries use role="alert" with error-like content
-  const alerts = document.querySelectorAll('[role="alert"]');
+  // Many libraries use role="alert" with error-like content (any case, or a
+  // role token list whose first recognised token is alert)
+  const alerts = queryByNonRoleOrRole(document, '', ['alert']);
   for (const alert of alerts) {
     const text = textOf(alert) || '';
     // Check if this looks like an error boundary fallback (not a regular toast/notification)

@@ -17,7 +17,7 @@ import type {
   DropZoneInfo,
   SnapshotDragDropContext,
 } from './types';
-import { readAriaLabelAttr } from '../core/a11y';
+import { hasExplicitAriaRole, readAriaLabelAttr } from '../core/a11y';
 import { textExcludingBoundaries } from '../core/redaction';
 
 /** Priority order for deduplication: lower index = higher priority */
@@ -349,8 +349,7 @@ export class DragDropDetector {
    * Heuristic: does this element look like a list/sortable container?
    */
   private looksLikeList(element: Element): boolean {
-    const role = element.getAttribute('role');
-    if (role === 'list' || role === 'listbox' || role === 'group') {
+    if (hasExplicitAriaRole(element, 'list', 'listbox', 'group')) {
       return true;
     }
     const tag = element.tagName.toLowerCase();

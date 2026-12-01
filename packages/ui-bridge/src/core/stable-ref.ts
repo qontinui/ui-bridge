@@ -72,7 +72,7 @@ function buildSemanticPath(element: HTMLElement): string | undefined {
     // Prefer data-testid or id for precise targeting
     const testId = current.getAttribute('data-testid');
     if (testId) {
-      parts.unshift(`[data-testid="${testId}"]`);
+      parts.unshift(`[data-testid="${CSS.escape(testId)}"]`);
       break; // Anchored — no need to go higher
     }
 
@@ -82,10 +82,12 @@ function buildSemanticPath(element: HTMLElement): string | undefined {
       break; // Anchored
     }
 
-    // Add role or landmark info
+    // Add role or landmark info. Identity, not meaning: the role is kept as
+    // written (escaped), because `resolveStableRef` re-queries this path;
+    // `density/structure.ts` reads its meaning by ARIA's token rule.
     const role = current.getAttribute('role');
     if (role) {
-      selector += `[role="${role}"]`;
+      selector += `[role="${CSS.escape(role)}"]`;
     }
 
     // Add first meaningful class (skip utility classes)

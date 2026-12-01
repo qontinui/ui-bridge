@@ -77,6 +77,32 @@ describe('StableElementRef', () => {
     });
   });
 
+  describe('semanticPath', () => {
+    it('writes a role holding a double quote so the path re-selects the element', () => {
+      const regEl = makeRegisteredElement(registry, 'div', { role: 'x"y' });
+      const ref = createStableRef(regEl);
+
+      expect(() => document.querySelectorAll(ref.semanticPath)).not.toThrow();
+      expect(document.querySelector(ref.semanticPath)).toBe(regEl.element);
+    });
+
+    it('writes a data-testid holding a double quote so the path re-selects the element', () => {
+      const regEl = makeRegisteredElement(registry, 'button', { 'data-testid': 'say "hi"' });
+      const ref = createStableRef(regEl);
+
+      expect(() => document.querySelectorAll(ref.semanticPath)).not.toThrow();
+      expect(document.querySelector(ref.semanticPath)).toBe(regEl.element);
+    });
+
+    it('keeps a mixed-case role as written', () => {
+      const regEl = makeRegisteredElement(registry, 'div', { role: 'Navigation' });
+      const ref = createStableRef(regEl);
+
+      expect(ref.semanticPath).toBe('div[role="Navigation"]');
+      expect(document.querySelector(ref.semanticPath)).toBe(regEl.element);
+    });
+  });
+
   describe('resolveStableRef', () => {
     it('resolves by primaryId when element is still mounted', () => {
       const regEl = makeRegisteredElement(registry, 'button');

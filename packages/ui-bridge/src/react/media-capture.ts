@@ -20,6 +20,7 @@
  */
 
 import { readAltAttr, readAriaLabelAttr } from '../core/a11y';
+import { hasExplicitAriaRole } from '../core/aria-role';
 import { textExcludingBoundaries } from '../core/redaction';
 import type {
   MediaFacts,
@@ -675,7 +676,7 @@ function measureImage(b: FactsBuilder, img: HTMLImageElement, host: Element): vo
   b.facts.altText = alt || undefined;
   // `img.alt` reads '' for a MISSING alt too; only a present-and-empty one
   // marks the image decorative. A missing alt is a finding, not a decoration.
-  b.facts.isDecorative = alt === '' || img.getAttribute('role') === 'presentation';
+  b.facts.isDecorative = alt === '' || hasExplicitAriaRole(img, 'presentation');
 
   const loading = readEnumAttr(img, 'loading', ['lazy', 'eager'] as const, 'eager');
   b.facts.loading = loading;
@@ -763,7 +764,7 @@ function measureSvg(b: FactsBuilder, svg: Element): void {
   b.facts.altText =
     readAriaLabelAttr(svg) || (titleEl ? textExcludingBoundaries(titleEl) : null) || undefined;
   b.facts.isDecorative =
-    svg.getAttribute('aria-hidden') === 'true' || svg.getAttribute('role') === 'presentation';
+    svg.getAttribute('aria-hidden') === 'true' || hasExplicitAriaRole(svg, 'presentation');
   // Inline SVG is painted with the document: nothing is pending.
   b.facts.loadingState = 'loaded';
   measurePaintTiming(b, [svg]);
@@ -824,7 +825,7 @@ function measureMedia(element: HTMLElement): FactsBuilder {
     measurePaintTiming(b, [element]);
   }
 
-  if (element.getAttribute('role') === 'img') {
+  if (hasExplicitAriaRole(element, 'img')) {
     b.facts.altText = b.facts.altText || readAriaLabelAttr(element) || undefined;
     b.facts.isDecorative = !b.facts.altText && element.getAttribute('aria-hidden') === 'true';
   }

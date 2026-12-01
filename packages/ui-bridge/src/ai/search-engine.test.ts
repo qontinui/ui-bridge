@@ -316,6 +316,25 @@ describe('SearchEngine', () => {
   });
 
   describe('findByRole', () => {
+    // Plan: 2026-12-01-ui-bridge-semantic-role-reads-go-through-explicit-aria-role
+    it('scores a discovered row with role="x-custom Button" as a button', () => {
+      engine.updateElements([
+        createMockElement('custom-btn', {
+          role: 'x-custom Button',
+          type: 'generic',
+          tagName: 'div',
+          textContent: 'Go',
+        }),
+      ]);
+
+      const response = engine.search({ role: 'button' });
+
+      expect(response.bestMatch?.element.id).toBe('custom-btn');
+      expect(response.bestMatch?.scores.role).toBe(1);
+      // The discovered row is passed through as captured.
+      expect(response.bestMatch?.element.role).toBe('x-custom Button');
+    });
+
     it('should find elements by role', () => {
       const elements = [
         createMockElement('btn-1', { role: 'button', textContent: 'Click' }),

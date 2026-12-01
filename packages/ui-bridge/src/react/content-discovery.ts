@@ -13,6 +13,8 @@ import { classString } from '../core/class-name';
 import { truncateCodePoints } from '../core/text';
 import { isContentRedacted, textExcludingBoundaries } from '../core/redaction';
 import type { UIBridgeRegistry } from '../core/registry';
+import { explicitAriaRole, hasExplicitAriaRole } from '../core/aria-role';
+import { INTERACTIVE_ROLES, queryByNonRoleOrRole } from '../core/interactive';
 
 // ============================================================================
 // Configuration
@@ -43,9 +45,11 @@ export interface ContentDiscoveryOptions {
 // ============================================================================
 
 /**
- * CSS selectors for content elements
+ * CSS selectors for content elements — the NON-ROLE part of content discovery.
+ * An element with an explicit role in {@link CONTENT_ROLES} is content too;
+ * {@link queryContentCandidates} runs both as one query.
  */
-export const CONTENT_SELECTORS = [
+export const CONTENT_NON_ROLE_SELECTORS = [
   'h1',
   'h2',
   'h3',
@@ -64,14 +68,34 @@ export const CONTENT_SELECTORS = [
   'code',
   'dd',
   'dt',
-  '[role="heading"]',
-  '[role="status"]',
-  '[role="alert"]',
   '[aria-live]',
   'legend',
   'summary',
   '[data-content-role]',
 ];
+
+/**
+ * The explicit roles that make an element content, read by ARIA's token rule
+ * (`role="Heading"`, `role="x-custom heading"`), never an exact
+ * `[role="heading"]` match.
+ */
+export const CONTENT_ROLES: readonly string[] = ['heading', 'status', 'alert'];
+
+/**
+ * Every content-discovery candidate under `root`, in document order, each
+ * once: {@link CONTENT_NON_ROLE_SELECTORS} plus the caller's
+ * `includeContentSelectors`, or an explicit role in {@link CONTENT_ROLES}.
+ */
+export function queryContentCandidates(
+  root: ParentNode,
+  includeContentSelectors: readonly string[] = []
+): HTMLElement[] {
+  return queryByNonRoleOrRole(
+    root,
+    [...CONTENT_NON_ROLE_SELECTORS, ...includeContentSelectors].join(', '),
+    CONTENT_ROLES
+  ) as HTMLElement[];
+}
 
 /**
  * CSS selectors for elements that should always be excluded
@@ -234,23 +258,8 @@ function isInteractiveElement(element: HTMLElement): boolean {
   const interactiveTags = ['button', 'input', 'select', 'textarea', 'a'];
   if (interactiveTags.includes(tag)) return true;
 
-  const role = element.getAttribute('role');
-  const interactiveRoles = [
-    'button',
-    'link',
-    'checkbox',
-    'radio',
-    'menuitem',
-    'tab',
-    'switch',
-    'slider',
-    'spinbutton',
-    'combobox',
-    'listbox',
-    'option',
-    'textbox',
-  ];
-  if (role && interactiveRoles.includes(role)) return true;
+  // The shared widget roles, by ARIA's token rule (any case, first recognised token).
+  if (hasExplicitAriaRole(element, ...INTERACTIVE_ROLES)) return true;
 
   if (element.getAttribute('contenteditable') === 'true') return true;
   if (element.hasAttribute('data-ui-element')) return true;
@@ -271,9 +280,9 @@ export function inferContentType(element: HTMLElement): ContentType {
   if (explicitRole) return roleToContentType(explicitRole as ContentRole);
 
   const tag = element.tagName.toLowerCase();
-  const role = element.getAttribute('role');
+  const role = explicitAriaRole(element);
 
-  // ARIA role-based inference
+  // ARIA role-based inference (ARIA's token rule: `role="Heading"` is a heading)
   if (role === 'heading') return 'heading';
   if (role === 'status') return 'status-message';
   if (role === 'alert') return 'status-message';
@@ -370,7 +379,7 @@ export function inferContentMetadata(element: HTMLElement): ContentMetadata {
   // Heading level: explicit data-content-level > tag > aria-level
   const explicitLevel = element.getAttribute('data-content-level');
   const tag = element.tagName.toLowerCase();
-  const role = element.getAttribute('role');
+  const role = explicitAriaRole(element);
   if (explicitLevel) {
     metadata.headingLevel = parseInt(explicitLevel, 10);
   } else if (/^h([1-6])$/.test(tag)) {

@@ -33,6 +33,8 @@
  */
 
 import { readAriaLabelAttr } from '../core/a11y';
+import { hasExplicitAriaRole } from '../core/aria-role';
+import { queryByNonRoleOrRole } from '../core/interactive';
 import { opensListbox } from '../core/element-kind';
 import type { AutocompleteAction, SelectAction } from './types';
 import { sdkDispatch } from '../core/sdk-dispatch';
@@ -60,8 +62,9 @@ const DROPDOWN_ATTEMPT_INTERVAL_MS = 50;
 /**
  * Does this node present itself as a combobox?
  *
- * Deliberately the ATTRIBUTES (`role="combobox"` / `aria-haspopup="listbox"`),
- * not the computed ARIA role: this predicate has to agree with what a page
+ * Deliberately the ATTRIBUTES (`role="combobox"` / `aria-haspopup="listbox"`,
+ * the role read by ARIA's token rule — any case, first recognised token), not
+ * the computed ARIA role: this predicate has to agree with what a page
  * author actually wrote. It is `core/element-kind`'s {@link opensListbox}, the
  * predicate `select` is advertised from, so the two cannot drift. A bare
  * `aria-expanded` no longer qualifies: accordion and disclosure triggers carry
@@ -118,8 +121,33 @@ function actuateTrigger(element: HTMLElement): void {
 }
 
 /**
+ * The elements under `root` matching `selector` that `keep` accepts, in
+ * document order. Roles are never matched with a `[role="x"]` selector here (an
+ * exact, case-sensitive string): a site queries `[role]` and keeps the ones
+ * whose explicit role is right by `hasExplicitAriaRole` (ARIA's token rule).
+ */
+function queryWhere(root: ParentNode, selector: string, keep: (e: Element) => boolean): Element[] {
+  return Array.from(root.querySelectorAll(selector)).filter(keep);
+}
+
+/**
+ * Whether `el` sits INSIDE an element matching `ancestorSelector` (a proper
+ * ancestor, as a CSS descendant combinator `A B` requires).
+ */
+function isInside(el: Element, ancestorSelector: string): boolean {
+  return el.parentElement?.closest(ancestorSelector) != null;
+}
+
+/** A `role="listbox"` (ARIA's token rule) inside an element matching `ancestorSelector`. */
+function isListboxInside(ancestorSelector: string): (e: Element) => boolean {
+  return (e) => hasExplicitAriaRole(e, 'listbox') && isInside(e, ancestorSelector);
+}
+
+/**
  * Find the open dropdown/listbox associated with a trigger.
  * Supports: ARIA listbox, Radix, MUI, Select2, Ant Design, Headless UI.
+ * A listbox / menu role is read by ARIA's token rule (`role="Listbox"`,
+ * `role="x-custom listbox"`), never by an exact `[role="listbox"]` match.
  */
 export function findOpenDropdown(trigger: HTMLElement): Element | null {
   // 1. ARIA listbox via aria-controls/aria-owns
@@ -130,19 +158,23 @@ export function findOpenDropdown(trigger: HTMLElement): Element | null {
   }
 
   // 2. Radix / shadcn popper
-  const radixListbox = document.querySelector(
-    '[data-radix-popper-content-wrapper] [role="listbox"], [data-state="open"] [role="listbox"]'
-  );
+  const radixListbox = queryWhere(
+    document,
+    '[role]',
+    isListboxInside('[data-radix-popper-content-wrapper], [data-state="open"]')
+  )[0];
   if (radixListbox) return radixListbox;
 
   // 3. Generic ARIA listbox
-  const ariaListbox = document.querySelector('[role="listbox"]');
+  const ariaListbox = queryByNonRoleOrRole(document, '', ['listbox'])[0];
   if (ariaListbox) return ariaListbox;
 
   // 4. MUI Select (renders a popover with role="presentation" containing <ul role="listbox">)
-  const muiListbox = document.querySelector(
-    '.MuiPopover-root [role="listbox"], .MuiPopper-root [role="listbox"], .MuiMenu-list'
-  );
+  const muiListbox = queryWhere(
+    document,
+    '.MuiMenu-list, [role]',
+    (e) => e.matches('.MuiMenu-list') || isListboxInside('.MuiPopover-root, .MuiPopper-root')(e)
+  )[0];
   if (muiListbox) return muiListbox;
 
   // 5. Select2 (jQuery-based, renders .select2-results__options)
@@ -158,13 +190,22 @@ export function findOpenDropdown(trigger: HTMLElement): Element | null {
   if (antDropdown) return antDropdown;
 
   // 7. Headless UI listbox
-  const headlessListbox = document.querySelector(
-    '[data-headlessui-state~="open"] [role="listbox"]'
-  );
+  const headlessListbox = queryWhere(
+    document,
+    '[role]',
+    isListboxInside('[data-headlessui-state~="open"]')
+  )[0];
   if (headlessListbox) return headlessListbox;
 
-  // 8. Generic open dropdown (last resort)
-  return document.querySelector('[role="menu"][data-state="open"], .dropdown-menu.show');
+  // 8. Generic open dropdown (last resort): an open `role="menu"` or a shown
+  // Bootstrap `.dropdown-menu`, whichever comes first in document order
+  return (
+    queryWhere(
+      document,
+      '[role][data-state="open"], .dropdown-menu.show',
+      (e) => e.matches('.dropdown-menu.show') || hasExplicitAriaRole(e, 'menu')
+    )[0] ?? null
+  );
 }
 
 /**
@@ -178,17 +219,19 @@ export function findDropdownOption(
 ): HTMLElement | null {
   const targetLower = targetValue.toLowerCase();
 
-  const optionSelectors = [
-    '[role="option"]', // ARIA standard
-    '.ant-select-item-option', // Ant Design
-    '.select2-results__option', // Select2
-    '.MuiMenuItem-root', // MUI
-    '[data-headlessui-state] [role="option"]', // Headless UI
-    'li[data-value]', // Generic data-value
+  const isOption = (e: Element): boolean => hasExplicitAriaRole(e, 'option');
+  const all = (selector: string) => (d: Element) => Array.from(d.querySelectorAll(selector));
+  const optionFinders: ReadonlyArray<(d: Element) => Element[]> = [
+    (d) => queryByNonRoleOrRole(d, '', ['option']), // ARIA standard
+    all('.ant-select-item-option'), // Ant Design
+    all('.select2-results__option'), // Select2
+    all('.MuiMenuItem-root'), // MUI
+    (d) => queryWhere(d, '[role]', (e) => isOption(e) && isInside(e, '[data-headlessui-state]')), // Headless UI
+    all('li[data-value]'), // Generic data-value
   ];
 
-  for (const selector of optionSelectors) {
-    const candidates = dropdown.querySelectorAll<HTMLElement>(selector);
+  for (const find of optionFinders) {
+    const candidates = find(dropdown) as HTMLElement[];
     if (candidates.length === 0) continue;
 
     for (const opt of candidates) {

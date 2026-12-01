@@ -15,6 +15,7 @@ import type { RegisteredElement } from './types';
 import { classList } from './class-name';
 import { sameTagAndClassSlot, withSiblingIndexPass } from './sibling-index';
 import { readAriaLabelAttr, readAriaLabelledbyAttr, readPlaceholderAttr } from './a11y';
+import { explicitAriaRole, hasExplicitAriaRole } from './aria-role';
 import { truncateCodePoints } from './text';
 import { isContentRedacted, REDACTED_VALUE, textExcludingBoundaries } from './redaction';
 
@@ -157,7 +158,7 @@ function computePositionZone(element: HTMLElement): string {
   let ancestor: HTMLElement | null = element;
   while (ancestor) {
     if (
-      ancestor.getAttribute('role') === 'dialog' ||
+      hasExplicitAriaRole(ancestor, 'dialog') ||
       ancestor.getAttribute('aria-modal') === 'true' ||
       ancestor.tagName === 'DIALOG'
     ) {
@@ -184,10 +185,13 @@ function computePositionZone(element: HTMLElement): string {
 }
 
 /**
- * Get the ARIA role of an element (explicit or implicit).
+ * Get the ARIA role of an element (explicit or implicit). The explicit role is
+ * ARIA's token rule ({@link explicitAriaRole}): the first recognised token,
+ * lower-cased, so the fingerprint carries one spelling (`role="Dialog"` and
+ * `role="x-custom dialog"` both fingerprint as `dialog`).
  */
 function computeRole(element: HTMLElement): string {
-  const explicit = element.getAttribute('role');
+  const explicit = explicitAriaRole(element);
   if (explicit) return explicit;
 
   const implicit = IMPLICIT_ROLES[element.tagName];
@@ -229,9 +233,7 @@ function computeAccessibleName(element: HTMLElement): string | undefined {
     tag === 'A' ||
     tag === 'SUMMARY' ||
     tag.match(/^H[1-6]$/) ||
-    element.getAttribute('role') === 'button' ||
-    element.getAttribute('role') === 'link' ||
-    element.getAttribute('role') === 'tab'
+    hasExplicitAriaRole(element, 'button', 'link', 'tab')
   ) {
     // §4.6: boundary text (inside or below) reads as the sentinel.
     const text = textExcludingBoundaries(element)?.trim();
@@ -315,8 +317,8 @@ function computeLandmarkContext(element: HTMLElement): {
   let current: HTMLElement | null = element.parentElement;
 
   while (current && current.tagName !== 'BODY' && current.tagName !== 'HTML') {
-    // Explicit landmark role
-    const role = current.getAttribute('role');
+    // Explicit landmark role (ARIA's token rule; the normalized token is emitted)
+    const role = explicitAriaRole(current);
     if (role && ARIA_LANDMARKS.has(role)) {
       return { landmark: role, label: readAriaLabelAttr(current) || undefined };
     }
@@ -341,7 +343,7 @@ function computeRepeatPattern(element: HTMLElement): RepeatPatternData | undefin
   if (!parent) return undefined;
 
   // Check for semantic list/grid/table containers
-  const parentRole = parent.getAttribute('role');
+  const parentRole = explicitAriaRole(parent);
   const parentTag = parent.tagName;
 
   let containerType: 'list' | 'grid' | 'table' | undefined;

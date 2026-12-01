@@ -12,6 +12,12 @@
 
 import { readAriaLabelAttr, readAltAttr, readTitleAttr } from '../core/a11y';
 import { isContentRedacted } from '../core/redaction';
+import { explicitAriaRole, hasExplicitAriaRole } from '../core/aria-role';
+import {
+  INTERACTIVE_CORE_ROLES,
+  matchesNonRoleOrRole,
+  queryByNonRoleOrRole,
+} from '../core/interactive';
 import type { UIBridgeRegistry } from '../core/registry';
 import {
   backgroundImageUrl,
@@ -44,14 +50,31 @@ export interface MediaDiscoveryOptions {
 // ============================================================================
 
 /**
- * CSS selectors for media elements.
+ * CSS selectors for media elements — the NON-ROLE part of media discovery; an
+ * explicit `role="img"` ({@link MEDIA_ROLES}) is media too.
  *
  * `<picture>` is deliberately absent: it is a container for the `<img>` that
  * paints, which IS matched, and is registered as the picture (`mediaType:
  * 'picture'`, with the `<source>` list). Listing both registered one image
  * twice.
  */
-export const MEDIA_SELECTORS = ['img', 'svg:not(button svg)', 'video', 'canvas', '[role="img"]'];
+export const MEDIA_NON_ROLE_SELECTOR = 'img, svg:not(button svg), video, canvas';
+
+/**
+ * The explicit roles that make an element media, read by ARIA's token rule
+ * (`role="Img"`, `role="x-custom img"`), never an exact `[role="img"]` match.
+ */
+export const MEDIA_ROLES: readonly string[] = ['img'];
+
+/** Whether `el` is a media-discovery candidate ({@link MEDIA_NON_ROLE_SELECTOR} or {@link MEDIA_ROLES}). */
+export function isMediaCandidate(el: Element): boolean {
+  return matchesNonRoleOrRole(el, MEDIA_NON_ROLE_SELECTOR, MEDIA_ROLES);
+}
+
+/** Every media-discovery candidate under `root`, in document order, each once. */
+export function queryMediaCandidates(root: ParentNode): HTMLElement[] {
+  return queryByNonRoleOrRole(root, MEDIA_NON_ROLE_SELECTOR, MEDIA_ROLES) as HTMLElement[];
+}
 
 /**
  * CSS selectors for elements that should always be excluded from media discovery
@@ -98,11 +121,8 @@ function isMediaVisible(element: HTMLElement): boolean {
 function isInteractiveElement(element: HTMLElement): boolean {
   const tag = element.tagName.toLowerCase();
   if (['button', 'input', 'select', 'textarea', 'a'].includes(tag)) return true;
-  const role = element.getAttribute('role');
-  if (role && ['button', 'link', 'checkbox', 'radio', 'menuitem', 'tab', 'switch'].includes(role)) {
-    return true;
-  }
-  return false;
+  // ARIA's token rule: `role="Button"` and `role="x-custom button"` are a button.
+  return hasExplicitAriaRole(element, ...INTERACTIVE_CORE_ROLES);
 }
 
 /**
@@ -225,11 +245,11 @@ function getAncestorContext(element: HTMLElement, redacted: boolean): string | u
     const id = current.id;
     if (id && !/^:r[0-9a-z]+:$/.test(id)) return slugify(id, 20);
 
-    const role = current.getAttribute('role');
-    if (
-      role &&
-      ['main', 'banner', 'navigation', 'dialog', 'tabpanel', 'article', 'section'].includes(role)
-    ) {
+    // ARIA's token rule; the id carries the normalized token. (`section` is an
+    // abstract ARIA role an author may not use, so it is no recognised token
+    // and is not listed.)
+    const role = explicitAriaRole(current);
+    if (role && ['main', 'banner', 'navigation', 'dialog', 'tabpanel', 'article'].includes(role)) {
       const label = redacted ? null : readAriaLabelAttr(current);
       return label ? slugify(`${role}-${label}`, 20) : role;
     }
@@ -421,7 +441,7 @@ export function registerMediaInRegistry(
   registry: UIBridgeRegistry,
   element: HTMLElement
 ): string | null {
-  const isStandardMedia = element.matches(MEDIA_SELECTORS.join(', '));
+  const isStandardMedia = isMediaCandidate(element);
   const metadata = isStandardMedia
     ? captureMediaMetadata(element)
     : captureBackgroundImageMetadata(element);

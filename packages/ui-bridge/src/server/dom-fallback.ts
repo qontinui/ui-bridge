@@ -29,36 +29,30 @@ import {
   readTitleAttr,
   resolveAccessibleName,
 } from '../core/a11y';
+import {
+  INTERACTIVE_NON_ROLE_SELECTORS,
+  INTERACTIVE_ROLES,
+  queryByNonRoleOrRole,
+} from '../core/interactive';
 
-/** Selectors for standard interactive DOM elements. */
-const INTERACTIVE_SELECTORS = [
-  'a[href]',
-  'button',
-  'input',
-  'select',
-  'textarea',
-  '[role="button"]',
-  '[role="link"]',
-  '[role="checkbox"]',
-  '[role="radio"]',
-  '[role="menuitem"]',
-  '[role="tab"]',
-  '[role="switch"]',
-  '[role="slider"]',
-  '[role="spinbutton"]',
-  '[role="combobox"]',
-  '[role="listbox"]',
-  '[role="option"]',
-  '[role="textbox"]',
-  '[tabindex]:not([tabindex="-1"])',
-  '[contenteditable="true"]',
-  '[onclick]',
-  '[data-ui-element]',
-  '[data-testid]',
-  'details > summary',
-];
+/**
+ * What the DOM fallback scans: the shared interactive non-role part
+ * ({@link INTERACTIVE_NON_ROLE_SELECTORS}) plus a disclosure `<summary>`, or an
+ * explicit role in {@link INTERACTIVE_ROLES} — read by ARIA's token rule
+ * (`role="Button"`, `role="x-custom button"`), never an exact `[role="button"]`.
+ */
+const FALLBACK_NON_ROLE_SELECTOR = [...INTERACTIVE_NON_ROLE_SELECTORS, 'details > summary'].join(
+  ', '
+);
 
-const COMBINED_SELECTOR = INTERACTIVE_SELECTORS.join(', ');
+/** Every element the DOM fallback scans under `container`, in document order. */
+function queryFallbackInteractive(container: ParentNode): HTMLElement[] {
+  return queryByNonRoleOrRole(
+    container,
+    FALLBACK_NON_ROLE_SELECTOR,
+    INTERACTIVE_ROLES
+  ) as HTMLElement[];
+}
 
 /**
  * The frozen ADDRESSING-KEY input for {@link generateId}'s text-slug rung.
@@ -282,7 +276,7 @@ function walkInteractive(
   container: HTMLElement,
   visit: (el: HTMLElement, id: string, verdict: RedactionVerdict) => void
 ): void {
-  const nodeList = container.querySelectorAll<HTMLElement>(COMBINED_SELECTOR);
+  const nodeList = queryFallbackInteractive(container);
   const seenIds = new Set<string>();
   nodeList.forEach((el, index) => {
     const verdict = verdictOf(el);
@@ -430,7 +424,7 @@ export function scanDOMForInteractiveElements(root?: HTMLElement): DOMFallbackEl
 export function countDOMInteractiveElements(root?: HTMLElement): number {
   const container = root ?? defaultRoot();
   if (!container) return 0;
-  return container.querySelectorAll<HTMLElement>(COMBINED_SELECTOR).length;
+  return queryFallbackInteractive(container).length;
 }
 
 /**

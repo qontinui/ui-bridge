@@ -185,9 +185,134 @@ export function landmarkOfTag(
 }
 
 /**
+ * The recognised (non-abstract) ARIA roles, for reading a captured `role`
+ * value by ARIA's token rule. A copy of `ARIA_ROLES` (`core/aria-role.ts`):
+ * the density core imports nothing outside its directory
+ * (`__tests__/core-boundary.test.ts`), and `__tests__/structure.test.ts` pins
+ * the two sets equal.
+ */
+export const DENSITY_ARIA_ROLES: ReadonlySet<string> = new Set([
+  'alert',
+  'alertdialog',
+  'application',
+  'article',
+  'banner',
+  'blockquote',
+  'button',
+  'caption',
+  'cell',
+  'checkbox',
+  'code',
+  'columnheader',
+  'combobox',
+  'complementary',
+  'contentinfo',
+  'definition',
+  'deletion',
+  'dialog',
+  'directory',
+  'document',
+  'emphasis',
+  'feed',
+  'figure',
+  'form',
+  'generic',
+  'grid',
+  'gridcell',
+  'group',
+  'heading',
+  'image',
+  'img',
+  'insertion',
+  'link',
+  'list',
+  'listbox',
+  'listitem',
+  'log',
+  'main',
+  'marquee',
+  'math',
+  'menu',
+  'menubar',
+  'menuitem',
+  'menuitemcheckbox',
+  'menuitemradio',
+  'meter',
+  'navigation',
+  'none',
+  'note',
+  'option',
+  'paragraph',
+  'presentation',
+  'progressbar',
+  'radio',
+  'radiogroup',
+  'region',
+  'row',
+  'rowgroup',
+  'rowheader',
+  'scrollbar',
+  'search',
+  'searchbox',
+  'separator',
+  'slider',
+  'spinbutton',
+  'status',
+  'strong',
+  'subscript',
+  'superscript',
+  'switch',
+  'tab',
+  'table',
+  'tablist',
+  'tabpanel',
+  'term',
+  'textbox',
+  'time',
+  'timer',
+  'toolbar',
+  'tooltip',
+  'tree',
+  'treegrid',
+  'treeitem',
+]);
+
+/**
+ * A `role` attribute value read as ARIA reads it — lower-cased, the first
+ * token that is a recognised role, else null — so `Navigation` and `x-custom
+ * navigation` are navigation and `button navigation` is a button. The rule of
+ * `ariaRoleFromAttr` (`core/aria-role.ts`), which this directory cannot import.
+ */
+function densityRoleFromAttr(value: string): string | null {
+  const tokens = value.trim().toLowerCase().split(/\s+/);
+  return tokens.find((t) => DENSITY_ARIA_ROLES.has(t)) ?? null;
+}
+
+/**
+ * The value of a CSS string with its escapes resolved: `\` + up to six hex
+ * digits (and one optional whitespace) is that code point, `\` + any other
+ * character is that character. `buildSemanticPath` writes the role through
+ * `CSS.escape`, so `x-custom navigation` arrives as `x-custom\ navigation`.
+ */
+function cssUnescape(value: string): string {
+  return value.replace(
+    /\\(?:([0-9a-fA-F]{1,6})[ \t\n]?|([\s\S]))/g,
+    (_match, hex: string | undefined, ch: string | undefined) => {
+      if (hex === undefined) return ch ?? '';
+      const cp = parseInt(hex, 16);
+      return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)
+        ? '�'
+        : String.fromCodePoint(cp);
+    }
+  );
+}
+
+/**
  * `[role="…"]` landmark hints of a semantic path, innermost first, each with
  * its distance above the item: `buildSemanticPath` (`core/stable-ref.ts`)
- * writes one part per DOM level, the item's own part last.
+ * writes one part per DOM level, the item's own part last. The path keeps the
+ * role as written (an identity selector), so the hint is read here by ARIA's
+ * token rule: `div[role="Navigation"]` is a navigation hint.
  */
 function semanticRoleHintsByDistance(
   semanticPath: string | null
@@ -196,8 +321,8 @@ function semanticRoleHintsByDistance(
   const out: Array<{ distance: number; landmark: DensityLandmark }> = [];
   const parts = semanticPath.split(' > ').reverse();
   parts.forEach((part, distance) => {
-    const m = /\[role="([^"]*)"\]/.exec(part);
-    const lm = m ? landmarkOfRole(m[1]) : null;
+    const m = /\[role="((?:[^"\\]|\\[\s\S])*)"\]/.exec(part);
+    const lm = m ? landmarkOfRole(densityRoleFromAttr(cssUnescape(m[1]))) : null;
     if (lm !== null) out.push({ distance, landmark: lm });
   });
   return out;

@@ -31,14 +31,14 @@ import {
   type DOMFallbackElementRef,
 } from '../server/dom-fallback';
 import {
-  MEDIA_SELECTORS,
+  queryMediaCandidates,
   registerMediaInRegistry,
   shouldRegisterMedia,
 } from '../react/media-discovery';
 import { IMAGE_SLOT_ATTR } from '../react/media-capture';
 import { withoutInspectorPanelRecords } from '../core/inspector-panel';
 import {
-  CONTENT_SELECTORS,
+  queryContentCandidates,
   registerContentInRegistry,
   shouldRegisterContent,
 } from '../react/content-discovery';
@@ -148,9 +148,7 @@ export function seedRegistryFromDom(
   // collision rule and the observation are identical across both runtimes.
   // Background images stay off, as `useAutoRegister`'s default.
   const mediaRoot = root ?? document.body;
-  const media = mediaRoot
-    ? Array.from(mediaRoot.querySelectorAll<HTMLElement>(MEDIA_SELECTORS.join(', ')))
-    : [];
+  const media = mediaRoot ? queryMediaCandidates(mediaRoot) : [];
   const isRegistered = (el: HTMLElement) =>
     tracked ? tracked.has(el) : registry.findByDOMElement(el) !== undefined;
   let mediaCount = registry.getAllMediaElements().length;
@@ -173,9 +171,7 @@ export function seedRegistryFromDom(
   // filled the cap gets none. The pass does not stop at the cap: it counts every
   // registrable element it had to refuse and reports that count, which the
   // snapshot serves as `registration.contentDropped`.
-  const matched = mediaRoot
-    ? Array.from(mediaRoot.querySelectorAll<HTMLElement>(CONTENT_SELECTORS.join(', ')))
-    : [];
+  const matched = mediaRoot ? queryContentCandidates(mediaRoot) : [];
   const isBulk = (el: HTMLElement) => el.matches(BULK_CONTENT_SELECTORS);
   const content = [...matched.filter((el) => !isBulk(el)), ...matched.filter(isBulk)];
   let contentCount = registry.getAllElements().filter((e) => e.category === 'content').length;

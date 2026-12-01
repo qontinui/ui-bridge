@@ -214,6 +214,33 @@ describe('DragDropDetector', () => {
       expect(result.zones[0].effect).toBe('reorder');
     });
 
+    // Plan: 2026-12-01-ui-bridge-semantic-role-reads-go-through-explicit-aria-role
+    it('a role="List" container is a sortable list', () => {
+      const scan = (role: string) => {
+        document.body.innerHTML = '';
+        const container = createElement('div', { role });
+        const child1 = createElement('div', { draggable: 'true' });
+        const child2 = createElement('div', { draggable: 'true' });
+        container.appendChild(child1);
+        container.appendChild(child2);
+        document.body.appendChild(container);
+        return detector.scanDOM([
+          { id: 'list', element: container },
+          { id: 'item-1', element: child1 },
+          { id: 'item-2', element: child2 },
+        ]).zones;
+      };
+
+      for (const role of ['List', 'x-custom listbox']) {
+        const zones = scan(role);
+        expect(zones).toHaveLength(1);
+        expect(zones[0].isSortable).toBe(true);
+        expect(zones[0].effect).toBe('reorder');
+      }
+      // The first recognised token decides: a toolbar is not a list.
+      expect(scan('toolbar list')[0].effect).toBeUndefined();
+    });
+
     it('should not create a zone for a container with only 1 draggable child', () => {
       const container = createElement('div');
       const child = createElement('div', { draggable: 'true' });
