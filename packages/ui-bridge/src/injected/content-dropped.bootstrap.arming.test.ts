@@ -31,25 +31,34 @@ beforeAll(() => {
 
 afterAll(() => {
   vi.restoreAllMocks();
+  delete window.__uiBridgeInjectedConfig;
   document.body.innerHTML = '';
 });
 
-// Content rows do not count toward settling (`observeAndSeed`'s `onSeed`), so a
-// page of only cells and a heading settles at the bootstrap's 10 s hard cap, not
-// after a quiet window: this test waits ~10 s of wall clock by design, plus the
-// seed and snapshot (12.3 s locally). That fixed wait does not shrink with CPU
-// speed, so on a CI runner several times slower than local the package's 30 s
-// default leaves too little margin; the bound is 60 s.
+// Content rows do not count toward settling (`observeAndSeed`'s `onSeed`, by
+// design: a `<h1>Loading…</h1>` splash must not read as the page having
+// arrived). Without a gate this page of only cells and a heading would idle to
+// the bootstrap's 10 s hard cap. A driver that knows its page is content-only
+// names the content it waits for with `expectSelector`, which replaces the
+// element count as the settle condition — so the page settles on its 500 ms
+// quiet window once the heading matches, and the test runs well inside the
+// package's 30 s default.
 it('the injected bootstrap serves registration.contentDropped = 11 for 510 cells and a heading', async () => {
   // 511 registrable elements against the seeder's cap of 500.
   const cells = Array.from({ length: 510 }, (_, i) => `<td>Cell ${i}</td>`).join('');
   document.body.innerHTML = `<table><tr>${cells}</tr></table><h1>Hero heading</h1>`;
 
+  // A driver that knows the page is content-only says what it waits for.
+  window.__uiBridgeInjectedConfig = { expectSelector: 'h1' };
   // Loading the bundle's entry module is what injecting it does: it boots.
   await import('./bootstrap');
   const runtime = window.__uiBridgeInjected!;
   expect(runtime.ready).toBe(true);
-  await runtime.whenSettled(30_000);
+  const settled = await runtime.whenSettled(30_000);
+  // A clean quiet-window settle, not the hard cap.
+  expect(settled.settled).toBe(true);
+  expect(settled.settledByTimeout).toBe(false);
+  expect(settled.expectSatisfied).toBe(true);
 
   const snapshot = (await runtime.execute('getControlSnapshot', {})) as {
     registration: { contentDropped?: number };
@@ -57,4 +66,4 @@ it('the injected bootstrap serves registration.contentDropped = 11 for 510 cells
   };
   expect(snapshot.elements.filter((e) => e.category === 'content')).toHaveLength(500);
   expect(snapshot.registration.contentDropped).toBe(11);
-}, 60_000);
+});
