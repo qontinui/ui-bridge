@@ -222,7 +222,15 @@ describe('repeatPattern.containerSelector escapes data-testid', () => {
     const fp = computeElementFingerprint(container.children[1] as HTMLElement);
     const selector = fp.repeatPattern?.containerSelector;
     expect(selector).toBeDefined();
-    expect(() => document.querySelector(selector!)).not.toThrow();
-    expect(document.querySelector(selector!)).toBe(container);
+    // An unescaped selector is invalid CSS, and querySelector throws on it.
+    // Record what it resolved to rather than asserting on the throw, so the
+    // failure reads as "found nothing" instead of an exception.
+    let found: Element | null | 'invalid selector';
+    try {
+      found = document.querySelector(selector!);
+    } catch {
+      found = 'invalid selector';
+    }
+    expect(found).toBe(container);
   });
 });
