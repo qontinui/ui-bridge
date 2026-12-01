@@ -1041,3 +1041,25 @@ describe('structure reaches only /design/evaluate', () => {
     expect(density?.rawData).toHaveProperty('categories');
   });
 });
+
+describe('collectStructure: aria-level on a heading-role element', () => {
+  it('reads aria-level 1-6 and rejects anything else', () => {
+    const page = document.createElement('div');
+    page.innerHTML = `
+      <div id="al-3" role="heading" aria-level="3">Lieferungen</div>
+      <div id="al-9" role="heading" aria-level="9">Zu tief</div>
+      <div id="al-x" role="heading" aria-level="x">Kaputt</div>
+      <div id="al-none" role="button" aria-level="2">Kein Heading</div>`;
+    document.body.appendChild(page);
+    try {
+      const live = ['al-3', 'al-9', 'al-x', 'al-none'].map((id) => ({ id, element: byId(id) }));
+      const { structure } = collectStructure(live);
+      expect(structure.get('al-3')?.ariaLevel).toBe(3);
+      expect(structure.get('al-9')?.ariaLevel).toBeUndefined();
+      expect(structure.get('al-x')?.ariaLevel).toBeUndefined();
+      expect(structure.get('al-none')?.ariaLevel).toBeUndefined();
+    } finally {
+      page.remove();
+    }
+  });
+});

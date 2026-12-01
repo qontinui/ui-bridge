@@ -1521,6 +1521,22 @@ describe('headingHierarchy reads real SDK-registered headings', () => {
     expect(headingLevelOf(el('heading-9-x', 'heading', box(0)))).toBe(0);
   });
 
+  it('aria-level wins over the tag, as ARIA exposes it', () => {
+    expect(headingLevelOf(el('t', 'heading', box(0), { tagName: 'h2', ariaLevel: 3 }))).toBe(3);
+  });
+
+  it('a heading-N- id on a non-heading element is not a heading', () => {
+    expect(
+      headingLevelOf(el('toggle-heading-2-details', 'button', box(0), { tagName: 'button' }))
+    ).toBe(0);
+  });
+
+  it('role="heading" with no level takes ARIA\'s default level 2', () => {
+    expect(
+      headingLevelOf(el('page-title', 'text', box(0), { tagName: 'div', role: 'heading' }))
+    ).toBe(2);
+  });
+
   it('a skipped level (h1 -> h3) is still penalised', () => {
     const page = [
       el('heading-1-x', 'heading', box(0), { tagName: 'h1' }, { fontSize: '32px' }),

@@ -336,6 +336,7 @@ function windowViewport(): ViewportDimensions {
 /** The metrics that read `ElementDesignData.structure`. */
 const STRUCTURE_METRICS: readonly QualityMetricId[] = [
   'elementDensity',
+  'headingHierarchy',
   'whitespaceRatio',
   'contentOverflow',
   'informationDensity',
