@@ -7,28 +7,47 @@
  */
 
 /**
- * A selector for `el`: `#id`, else `[data-testid="…"]`, else
- * `tag[role="…"]` or `tag` when that alone is unique in the document, else a
- * child-combinator path from the root whose every step is counted among its
- * parent's same-tag children (`:nth-of-type`), so it names `el` and no other.
+ * A selector for `el`: the first of `#id`, `[data-testid="…"]`, and
+ * `tag[role="…"]` (or `tag`) that selects `el` alone within its root node (the
+ * document, or the shadow root it lives in), else a child-combinator path from
+ * the root whose every step is counted among its parent's same-tag children
+ * (`:nth-of-type`), so it names `el` and no other. An id or test id that is
+ * shared is NOT trusted to be unique — it falls through like any other.
  */
 export function buildElementSelector(el: Element): string {
   if (el.id) {
-    return `#${CSS.escape(el.id)}`;
+    const byId = `#${CSS.escape(el.id)}`;
+    if (selectsOnly(el, byId)) return byId;
   }
 
   const testId = el.getAttribute('data-testid');
   if (testId) {
-    return `[data-testid="${CSS.escape(testId)}"]`;
+    const byTestId = `[data-testid="${CSS.escape(testId)}"]`;
+    if (selectsOnly(el, byTestId)) return byTestId;
   }
 
   const role = el.getAttribute('role');
   const tag = el.tagName.toLowerCase();
   const own = role ? `${tag}[role="${CSS.escape(role)}"]` : tag;
-  if (document.querySelectorAll(own).length === 1) return own;
+  if (selectsOnly(el, own)) return own;
 
   const parent = el.parentElement;
   return parent ? `${nthOfTypePath(parent)} > ${own}${nthOfType(el)}` : own;
+}
+
+/**
+ * Whether `selector` selects `el` and nothing else within `el`'s root node —
+ * the document, a shadow root, or (detached) the topmost ancestor, counted
+ * along with its descendants.
+ */
+function selectsOnly(el: Element, selector: string): boolean {
+  const root = el.getRootNode();
+  const scope = root as Partial<ParentNode>;
+  if (typeof scope.querySelectorAll !== 'function') return false;
+  const found = scope.querySelectorAll(selector);
+  const rootMatches = root instanceof Element && root.matches(selector) ? 1 : 0;
+  if (found.length + rootMatches !== 1) return false;
+  return rootMatches === 1 ? root === el : found[0] === el;
 }
 
 /** `:nth-of-type(k)` for `el` among its parent's same-tag children, or '' when it is the only one. */

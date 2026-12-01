@@ -17,12 +17,12 @@ import type {
   SignalTransitionCallback,
 } from './types';
 import { classList } from '../core/class-name';
-import { hasExplicitAriaRole } from '../core/a11y';
+import { explicitRoleSelector, hasExplicitAriaRole } from '../core/a11y';
 
 /**
  * The selector a `role="progressbar"` indicator is reported under. It is a
  * label, not the query: the role is decided by `hasExplicitAriaRole` over
- * every `[role]` element (ARIA role tokens are case-insensitive and the first
+ * the elements nominated by the progressbar role token (ARIA role tokens are case-insensitive and the first
  * recognised one wins), so `role="ProgressBar"` and `role="x-custom
  * progressbar"` are indicators where the attribute selector would miss them.
  */
@@ -70,9 +70,9 @@ const DEFAULT_LOADING_SELECTORS = [
  */
 function queryIndicatorSelector(selector: string): HTMLElement[] {
   if (selector === PROGRESSBAR_SELECTOR) {
-    return Array.from(document.querySelectorAll<HTMLElement>('[role]')).filter((el) =>
-      hasExplicitAriaRole(el, 'progressbar')
-    );
+    return Array.from(
+      document.querySelectorAll<HTMLElement>(explicitRoleSelector(['progressbar']))
+    ).filter((el) => hasExplicitAriaRole(el, 'progressbar'));
   }
   return Array.from(document.querySelectorAll<HTMLElement>(selector));
 }

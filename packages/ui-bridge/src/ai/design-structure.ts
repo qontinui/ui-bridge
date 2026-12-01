@@ -25,6 +25,7 @@ import {
   computeAriaLabel,
   computeRoleSafe,
   explicitAriaRole,
+  explicitRoleSelector,
   hasExplicitAriaRole,
   readAriaLabelAttr,
   readTitleAttr,
@@ -217,7 +218,9 @@ function listItemCount(list: Element): number {
   if (explicitAriaRole(list) === 'feed') {
     // The feed's own articles, hidden ones included: whether it HAS articles
     // does not depend on whether they render.
-    const owned = Array.from(list.querySelectorAll('article,[role]')).filter((a) => {
+    const owned = Array.from(
+      list.querySelectorAll(`article, ${explicitRoleSelector(['article'])}`)
+    ).filter((a) => {
       if (!isArticle(a) || !ownedHere(a)) return false;
       for (let p = a.parentElement; p && p !== list; p = p.parentElement)
         if (isArticle(p)) return false;
@@ -229,7 +232,7 @@ function listItemCount(list: Element): number {
       (child) => isRenderedItem(child) && !owned.some((a) => child.contains(a))
     ).length;
   }
-  return Array.from(list.querySelectorAll('li,[role]')).filter(
+  return Array.from(list.querySelectorAll(`li, ${explicitRoleSelector(['listitem'])}`)).filter(
     (item) => isListItem(item) && ownedHere(item) && isRenderedItem(item)
   ).length;
 }

@@ -26,6 +26,128 @@ import type {
 } from './schema';
 import { hashDensityCanonical } from './hash';
 
+// ARIA's role token rule lives here, beside the matcher that reads it, so
+// `structure.ts` (which imports this module) and the matcher share one rule
+// with no import cycle; `structure.ts` re-exports it.
+
+/**
+ * The recognised (non-abstract) ARIA roles, for reading a captured `role`
+ * value by ARIA's token rule. A copy of `ARIA_ROLES` (`core/aria-role.ts`):
+ * the density core imports nothing outside its directory
+ * (`__tests__/core-boundary.test.ts`), and `__tests__/structure.test.ts` pins
+ * the two sets equal.
+ */
+export const DENSITY_ARIA_ROLES: ReadonlySet<string> = new Set([
+  'alert',
+  'alertdialog',
+  'application',
+  'article',
+  'banner',
+  'blockquote',
+  'button',
+  'caption',
+  'cell',
+  'checkbox',
+  'code',
+  'columnheader',
+  'combobox',
+  'complementary',
+  'contentinfo',
+  'definition',
+  'deletion',
+  'dialog',
+  'directory',
+  'document',
+  'emphasis',
+  'feed',
+  'figure',
+  'form',
+  'generic',
+  'grid',
+  'gridcell',
+  'group',
+  'heading',
+  'image',
+  'img',
+  'insertion',
+  'link',
+  'list',
+  'listbox',
+  'listitem',
+  'log',
+  'main',
+  'marquee',
+  'math',
+  'menu',
+  'menubar',
+  'menuitem',
+  'menuitemcheckbox',
+  'menuitemradio',
+  'meter',
+  'navigation',
+  'none',
+  'note',
+  'option',
+  'paragraph',
+  'presentation',
+  'progressbar',
+  'radio',
+  'radiogroup',
+  'region',
+  'row',
+  'rowgroup',
+  'rowheader',
+  'scrollbar',
+  'search',
+  'searchbox',
+  'separator',
+  'slider',
+  'spinbutton',
+  'status',
+  'strong',
+  'subscript',
+  'superscript',
+  'switch',
+  'tab',
+  'table',
+  'tablist',
+  'tabpanel',
+  'term',
+  'textbox',
+  'time',
+  'timer',
+  'toolbar',
+  'tooltip',
+  'tree',
+  'treegrid',
+  'treeitem',
+]);
+
+/**
+ * A `role` attribute value read as ARIA reads it — lower-cased, the first
+ * token that is a recognised role, else null — so `Navigation` and `x-custom
+ * navigation` are navigation and `button navigation` is a button. The rule of
+ * `ariaRoleFromAttr` (`core/aria-role.ts`), which this directory cannot import.
+ */
+export function densityRoleFromAttr(value: string): string | null {
+  const tokens = value.trim().toLowerCase().split(/\s+/);
+  return tokens.find((t) => DENSITY_ARIA_ROLES.has(t)) ?? null;
+}
+
+/**
+ * The spelling a captured item's `role` is stored in: the first recognised
+ * token, else the value trimmed and lower-cased (so an unrecognised custom role
+ * is kept, in one spelling), else null for an empty value. Every density reader
+ * of `DensityItem.role` (classify, affordances, repeats, structure) then
+ * compares one spelling. The rule of `roleAttrForMatching` (`core/aria-role.ts`).
+ */
+export function densityRoleForMatching(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  const trimmed = value.trim().toLowerCase();
+  if (trimmed === '') return null;
+  return densityRoleFromAttr(trimmed) ?? trimmed;
+}
+
 /** The key a matcher's `text` evaluation is stored under: the hash of its RFC 8785 form. */
 export function densityMatcherKey(matcher: DensityMatcher): string {
   return hashDensityCanonical(matcher);
@@ -168,12 +290,16 @@ export function resolveDensityMatcher(
 
   const idSet = matcher.ids ? new Set(matcher.ids) : null;
   const glob = matcher.idGlob !== undefined ? globToRegExp(matcher.idGlob) : null;
+  // `item.role` is stored by `densityRoleForMatching`, so the declared role is
+  // read by the same rule: `Navigation` and `x-custom navigation` both name
+  // navigation. A declared role that reads as nothing (blank) matches nothing.
+  const role = matcher.role !== undefined ? densityRoleForMatching(matcher.role) : undefined;
   const ids = capture.items
     .filter((item) => {
       if (idSet && !idSet.has(item.id)) return false;
       if (matcher.idPrefix !== undefined && !item.id.startsWith(matcher.idPrefix)) return false;
       if (glob && !glob.test(item.id)) return false;
-      if (matcher.role !== undefined && item.role !== matcher.role) return false;
+      if (role !== undefined && (role === null || item.role !== role)) return false;
       if (matcher.tag !== undefined && item.tag !== matcher.tag.toLowerCase()) return false;
       if (textIds && !textIds.has(item.id)) return false;
       if (withinIds && !hasAncestorIn(item.id, withinIds)) return false;

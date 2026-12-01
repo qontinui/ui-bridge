@@ -17,6 +17,7 @@ import { classString } from '../core/class-name';
 import { buildElementSelector } from '../core/element-selector';
 import { textExcludingBoundaries } from '../core/redaction';
 import {
+  explicitRoleSelector,
   hasExplicitAriaRole,
   isInteractionBlocked,
   readAriaLabelAttr,
@@ -31,8 +32,8 @@ import { queryByNonRoleOrRole } from '../core/interactive';
 
 /**
  * One way an undo/redo control is found: every element `query` matches that
- * `accept` (when given) also accepts. A rule on a role queries `[role]` and
- * decides the role with `hasExplicitAriaRole` (ARIA role tokens are
+ * `accept` (when given) also accepts. A rule on a role nominates by role token
+ * (`explicitRoleSelector`, any case) and decides the role with `hasExplicitAriaRole` (ARIA role tokens are
  * case-insensitive and the first recognised one wins), so `role="MenuItem"`
  * counts where a `[role="menuitem"]` attribute selector would not.
  */
@@ -48,11 +49,11 @@ const isButtonRole = (el: Element): boolean => hasExplicitAriaRole(el, 'button')
 const UNDO_RULES: UndoRule[] = [
   // ARIA labels
   { query: 'button[aria-label*="undo" i]' },
-  { query: '[role][aria-label*="undo" i]', accept: isMenuitem },
-  { query: '[role][aria-label*="undo" i]', accept: isButtonRole },
+  { query: explicitRoleSelector(['menuitem'], '[aria-label*="undo" i]'), accept: isMenuitem },
+  { query: explicitRoleSelector(['button'], '[aria-label*="undo" i]'), accept: isButtonRole },
   // Title attributes
   { query: 'button[title*="undo" i]' },
-  { query: '[role][title*="undo" i]', accept: isMenuitem },
+  { query: explicitRoleSelector(['menuitem'], '[title*="undo" i]'), accept: isMenuitem },
   // Data attributes
   { query: '[data-action="undo"]' },
   { query: '[data-command="undo"]' },
@@ -66,11 +67,11 @@ const UNDO_RULES: UndoRule[] = [
 const REDO_RULES: UndoRule[] = [
   // ARIA labels
   { query: 'button[aria-label*="redo" i]' },
-  { query: '[role][aria-label*="redo" i]', accept: isMenuitem },
-  { query: '[role][aria-label*="redo" i]', accept: isButtonRole },
+  { query: explicitRoleSelector(['menuitem'], '[aria-label*="redo" i]'), accept: isMenuitem },
+  { query: explicitRoleSelector(['button'], '[aria-label*="redo" i]'), accept: isButtonRole },
   // Title attributes
   { query: 'button[title*="redo" i]' },
-  { query: '[role][title*="redo" i]', accept: isMenuitem },
+  { query: explicitRoleSelector(['menuitem'], '[title*="redo" i]'), accept: isMenuitem },
   // Data attributes
   { query: '[data-action="redo"]' },
   { query: '[data-command="redo"]' },

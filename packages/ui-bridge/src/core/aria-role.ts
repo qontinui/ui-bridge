@@ -141,6 +141,18 @@ export function roleAttrForMatching(value: string | null | undefined): string | 
   return ariaRoleFromAttr(value) ?? (value?.trim().toLowerCase() || null);
 }
 
+/**
+ * The role a caller REQUESTS on a role-query surface (`withRole`, registry
+ * `find`, `SearchEngine` role scoring, the find filter), in the one spelling
+ * the element side ({@link roleAttrForMatching}) is compared in: trimmed and
+ * lower-cased, or null when blank or absent — a blank request names no role,
+ * so it constrains nothing. The token rule is NOT applied: a query names one
+ * role, it is not a token list.
+ */
+export function requestedRole(value: string | null | undefined): string | null {
+  return value?.trim().toLowerCase() || null;
+}
+
 /** {@link roleAttrForMatching} on the element's live `role` attribute. */
 export function roleForMatching(el: Element): string | null {
   return roleAttrForMatching(el.getAttribute?.('role') ?? null);
@@ -158,6 +170,28 @@ export function hasExplicitAriaRole(el: Element | null | undefined, ...roles: st
   if (!el) return false;
   const role = explicitAriaRole(el);
   return role !== null && roles.includes(role);
+}
+
+/**
+ * A CSS selector that NOMINATES the elements whose explicit role may be one of
+ * `roles`: `${compound}[role~="r" i]` per role, comma-joined, so a query
+ * returns only elements whose `role` holds that token in any case rather than
+ * every `[role]` element. It is a superset — `role="button dialog"` is
+ * nominated for `dialog` though its role is button — so the caller still
+ * decides with {@link hasExplicitAriaRole}; the selector only narrows the
+ * candidates. `compound` (e.g. `[aria-modal="true"]`) is prefixed to every
+ * part. `roles` are ARIA role literals (`a`–`z`); anything else throws. An
+ * empty `roles` is the empty string, which a caller must not query alone.
+ */
+export function explicitRoleSelector(roles: readonly string[], compound = ''): string {
+  return roles
+    .map((role) => {
+      if (!/^[a-z]+$/.test(role)) {
+        throw new Error(`explicitRoleSelector: not an ARIA role literal: ${JSON.stringify(role)}`);
+      }
+      return `${compound}[role~="${role}" i]`;
+    })
+    .join(', ');
 }
 
 /** The nearest of `el` and its ancestors that `pred` accepts, else null. */

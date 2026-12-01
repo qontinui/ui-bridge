@@ -13,7 +13,12 @@
 import type { ModalInfo, ModalStack, SnapshotModalContext, ModalDetectorConfig } from './types';
 import { classString } from '../core/class-name';
 import { buildElementSelector } from '../core/element-selector';
-import { hasExplicitAriaRole, readAriaLabelAttr, readAriaLabelledbyAttr } from '../core/a11y';
+import {
+  explicitRoleSelector,
+  hasExplicitAriaRole,
+  readAriaLabelAttr,
+  readAriaLabelledbyAttr,
+} from '../core/a11y';
 import { isContentRedacted, REDACTED_VALUE, textExcludingBoundaries } from '../core/redaction';
 
 /**
@@ -32,8 +37,9 @@ function safeText(node: Element | null | undefined): string | undefined {
 
 /**
  * One way a modal is found: every element `query` matches that `accept` (when
- * given) also accepts. A rule on a role queries `[role]` and decides the role
- * with `hasExplicitAriaRole`, so `role="Dialog"` and `role="x-custom dialog"`
+ * given) also accepts. A rule on a role nominates by role token
+ * (`explicitRoleSelector`, any case) and decides the role with
+ * `hasExplicitAriaRole`, so `role="Dialog"` and `role="x-custom dialog"`
  * are dialogs — ARIA role tokens are case-insensitive and the first recognised
  * one wins, which a `[role="dialog"]` attribute selector cannot express.
  */
@@ -45,8 +51,14 @@ interface ModalRule {
 /** Native and ARIA modal rules */
 const NATIVE_RULES: ModalRule[] = [
   { query: 'dialog[open]' },
-  { query: '[aria-modal="true"][role]', accept: (el) => hasExplicitAriaRole(el, 'dialog') },
-  { query: '[role]', accept: (el) => hasExplicitAriaRole(el, 'alertdialog') },
+  {
+    query: explicitRoleSelector(['dialog'], '[aria-modal="true"]'),
+    accept: (el) => hasExplicitAriaRole(el, 'dialog'),
+  },
+  {
+    query: explicitRoleSelector(['alertdialog']),
+    accept: (el) => hasExplicitAriaRole(el, 'alertdialog'),
+  },
 ];
 
 /** Popular component library selectors */
@@ -63,7 +75,10 @@ const LIBRARY_RULES: ModalRule[] = [
   { query: '.chakra-modal__overlay' },
   // Radix / shadcn
   { query: '[data-radix-dialog-overlay]' },
-  { query: '[data-state="open"][role]', accept: (el) => hasExplicitAriaRole(el, 'dialog') },
+  {
+    query: explicitRoleSelector(['dialog'], '[data-state="open"]'),
+    accept: (el) => hasExplicitAriaRole(el, 'dialog'),
+  },
   // Headless UI
   { query: '[data-headlessui-state~="open"]' },
 ];
@@ -267,9 +282,8 @@ function isEscDismissable(el: Element): boolean {
   // aria-modal dialogs are typically ESC-dismissable
   if (el.getAttribute('aria-modal') === 'true') return true;
 
-  // Alert dialogs are typically NOT ESC-dismissable (require explicit action)
-  if (hasExplicitAriaRole(el, 'alertdialog')) return false;
-
+  // Anything else — alert dialogs included, which typically require an
+  // explicit action — is not assumed ESC-dismissable.
   return false;
 }
 

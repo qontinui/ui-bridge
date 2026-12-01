@@ -14,7 +14,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
-import { MEDIA_NON_ROLE_SELECTOR } from '../media-discovery';
+import { MEDIA_NON_ROLE_SELECTOR, MEDIA_ROLES } from '../media-discovery';
+import { explicitRoleSelector } from '../../core/aria-role';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
 
 let mockBridge: UIBridgeContextValue | null = null;
@@ -116,8 +117,9 @@ describe('useAutoRegister: the discovery rescan', () => {
   });
 
   it('skips the media pass: media can never reach revealed, so the rescan never walks it', async () => {
-    // The one media query `queryMediaCandidates` issues: the non-role part plus `[role]`.
-    const mediaQuery = `${MEDIA_NON_ROLE_SELECTOR}, [role]`;
+    // The one media query `queryMediaCandidates` issues: the non-role part plus
+    // the media roles' token nomination.
+    const mediaQuery = `${MEDIA_NON_ROLE_SELECTOR}, ${explicitRoleSelector(MEDIA_ROLES)}`;
     const queried: string[] = [];
     const real = Element.prototype.querySelectorAll;
     vi.spyOn(Element.prototype, 'querySelectorAll').mockImplementation(function (

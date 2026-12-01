@@ -10,7 +10,7 @@
  * Each strategy returns a confidence score. The highest-confidence match wins.
  */
 import { textExcludingBoundaries } from '../core/redaction';
-import { hasExplicitAriaRole } from '../core/a11y';
+import { explicitRoleSelector, hasExplicitAriaRole } from '../core/a11y';
 
 export interface DetectedValidationError {
   /** Associated form field element ID or DOM selector */
@@ -25,8 +25,8 @@ export interface DetectedValidationError {
 
 /**
  * One kind of error message container: the elements `query` matches that
- * `accept` (when given) also accepts. The `alert` rule queries `[role]` and
- * decides the role with `hasExplicitAriaRole` (ARIA role tokens are
+ * `accept` (when given) also accepts. The `alert` rule nominates by role token
+ * (`explicitRoleSelector`, any case) and decides the role with `hasExplicitAriaRole` (ARIA role tokens are
  * case-insensitive and the first recognised one wins), so `role="Alert"`
  * counts where a `[role="alert"]` attribute selector would not.
  */
@@ -45,7 +45,7 @@ const ERROR_CONTAINER_RULES: ErrorContainerRule[] = [
   { query: '.error-message' },
   { query: '.validation-error' },
   { query: '.form-text.text-danger' },
-  { query: '[role]', accept: (el) => hasExplicitAriaRole(el, 'alert') },
+  { query: explicitRoleSelector(['alert']), accept: (el) => hasExplicitAriaRole(el, 'alert') },
   // Material UI
   { query: '.MuiFormHelperText-root.Mui-error' },
   // Ant Design

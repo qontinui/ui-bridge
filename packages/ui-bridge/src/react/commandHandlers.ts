@@ -151,6 +151,7 @@ import {
 import {
   computeVisibleText,
   explicitAriaRole,
+  explicitRoleSelector,
   isInteractionBlocked,
   readAriaLabelAttr,
   readDisabledSignals,
@@ -4524,10 +4525,11 @@ export async function executeCommand(
         'search',
         'form',
       ];
-      // One `[role]` query, each element's role read by ARIA's token rule
-      // (`role="Navigation"`, `role="x-custom navigation"`); the region
-      // reports the normalized token. Grouped by landmark, as before.
-      const withRole = Array.from(document.querySelectorAll('[role]'));
+      // One query nominating the landmark role tokens, each element's role
+      // then read by ARIA's token rule (`role="Navigation"`, `role="x-custom
+      // navigation"`); the region reports the normalized token. Grouped by
+      // landmark, as before.
+      const withRole = Array.from(document.querySelectorAll(explicitRoleSelector(landmarkRoles)));
       for (const role of landmarkRoles) {
         withRole.forEach((el) => {
           if (explicitAriaRole(el) !== role) return;

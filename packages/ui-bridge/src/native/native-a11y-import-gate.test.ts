@@ -7,39 +7,65 @@
  * (`core/aria-role.ts`'s header). A `type`-only import is erased at build and
  * does not count.
  *
- * A static walk over the source: every `import … from` / `export … from` /
- * side-effect `import '…'` / dynamic `import('…')` with a relative specifier,
- * skipping clauses that are wholly `type`.
+ * A static walk over the source, parsed with the `typescript` compiler (not a
+ * regex: a comment holding `;` or a quote made the regex walk drop real
+ * edges): every `import … from` / `export … from` / side-effect `import '…'` /
+ * dynamic `import('…')` with a relative specifier, skipping declarations and
+ * clauses that are wholly `type`.
  *
  * Plan: 2026-12-01-ui-bridge-semantic-role-reads-go-through-explicit-aria-role
- * (review round 1).
+ * (review rounds 1 and 2).
  */
 
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
+import ts from 'typescript';
 
 const SRC = resolve(process.cwd(), 'src');
 
-/** The relative specifiers `file` imports as values. */
-function valueImports(source: string): string[] {
+/** Whether an import clause is erased at build: `import type …`, or only `type` members. */
+function importClauseIsTypeOnly(clause: ts.ImportClause | undefined): boolean {
+  if (clause === undefined) return false; // `import './x'` — a side-effect edge
+  if (clause.isTypeOnly) return true;
+  if (clause.name !== undefined) return false; // a default import is a value
+  const bindings = clause.namedBindings;
+  if (bindings === undefined || ts.isNamespaceImport(bindings)) return false;
+  return bindings.elements.length > 0 && bindings.elements.every((e) => e.isTypeOnly);
+}
+
+/** Whether an export-from is erased at build: `export type …`, or only `type` members. */
+function exportIsTypeOnly(decl: ts.ExportDeclaration): boolean {
+  if (decl.isTypeOnly) return true;
+  const clause = decl.exportClause;
+  if (clause === undefined || !ts.isNamedExports(clause)) return false; // `export * from`
+  return clause.elements.length > 0 && clause.elements.every((e) => e.isTypeOnly);
+}
+
+/** The relative specifiers `source` imports as values. */
+function valueImports(source: string, fileName = 'module.ts'): string[] {
+  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true);
   const out: string[] = [];
-  const fromRe = /\b(import|export)\s+([^'";]*?)\s*from\s*['"]([^'"]+)['"]/g;
-  for (let m = fromRe.exec(source); m !== null; m = fromRe.exec(source)) {
-    const clause = m[2].trim();
-    if (/^type\b/.test(clause)) continue;
-    const braces = /^\{([\s\S]*)\}$/.exec(clause);
-    if (braces) {
-      const members = braces[1]
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => s !== '');
-      if (members.length > 0 && members.every((s) => /^type\s/.test(s))) continue;
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      if (!importClauseIsTypeOnly(node.importClause)) out.push(node.moduleSpecifier.text);
+    } else if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier !== undefined &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      if (!exportIsTypeOnly(node)) out.push(node.moduleSpecifier.text);
+    } else if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments.length > 0 &&
+      ts.isStringLiteralLike(node.arguments[0])
+    ) {
+      out.push(node.arguments[0].text);
     }
-    out.push(m[3]);
-  }
-  const bareRe = /\bimport\s*\(?\s*['"]([^'"]+)['"]/g;
-  for (let m = bareRe.exec(source); m !== null; m = bareRe.exec(source)) out.push(m[1]);
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
   return out.filter((s) => s.startsWith('.'));
 }
 
@@ -69,7 +95,7 @@ function reachable(entry: string): { files: Set<string>; unresolved: string[] } 
     const rel = relative(SRC, file);
     if (files.has(rel)) continue;
     files.add(rel);
-    for (const spec of valueImports(readFileSync(file, 'utf8'))) {
+    for (const spec of valueImports(readFileSync(file, 'utf8'), file)) {
       const next = resolveSpec(file, spec);
       if (next === null) unresolved.push(`${rel} -> ${spec}`);
       else queue.push(next);
@@ -85,6 +111,8 @@ describe('native entry import graph', () => {
     // Non-vacuous: the walk resolved every edge and reached the shared core.
     expect(unresolved).toEqual([]);
     expect(files.has('core/aria-role.ts')).toBe(true);
+    // The edge the regex walk dropped (a comment holding `;` / a quote ahead of it).
+    expect(files.has('core/action-effect.ts')).toBe(true);
     expect(files.size).toBeGreaterThan(10);
 
     expect(files.has('core/a11y.ts')).toBe(false);
@@ -100,5 +128,19 @@ describe('native entry import graph', () => {
     expect(valueImports("import { type A, type B } from './a';")).toEqual([]);
     expect(valueImports("import { type A, b } from './a';")).toEqual(['./a']);
     expect(valueImports("export { x } from './b';\nimport './c';")).toEqual(['./b', './c']);
+    expect(valueImports("export type { X } from './d';\nexport * from './e';")).toEqual(['./e']);
+    expect(valueImports("import * as ns from './f';\nconst g = import('./g');")).toEqual([
+      './f',
+      './g',
+    ]);
+  });
+
+  it('a comment holding a quote or semicolon hides no edge', () => {
+    const source = [
+      "// don't; really",
+      "import {\n  a, // it's here; ok\n  b,\n} from './a';",
+      "/* 'x'; */ export { c } from './c';",
+    ].join('\n');
+    expect(valueImports(source)).toEqual(['./a', './c']);
   });
 });
