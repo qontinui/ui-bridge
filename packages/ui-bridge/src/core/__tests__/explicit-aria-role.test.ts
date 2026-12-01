@@ -331,3 +331,17 @@ describe('explicitRoleSelector (role-token nomination)', () => {
     expect(queryByNonRoleOrRole(container, '', [])).toEqual([]);
   });
 });
+
+describe('ariaRoleFromAttr folds and splits by ASCII rules only (ARIA, and CSS [role~="x" i])', () => {
+  it('does not fold a KELVIN SIGN or a dotted capital I into a role', () => {
+    expect(ariaRoleFromAttr('LIN\u212A')).toBeNull();
+    expect(ariaRoleFromAttr('L\u0130NK')).toBeNull();
+    expect(ariaRoleFromAttr('LINK')).toBe('link');
+  });
+
+  it('does not split a token list on NBSP or a vertical tab', () => {
+    expect(ariaRoleFromAttr('x-custom\u00a0button')).toBeNull();
+    expect(ariaRoleFromAttr('x-custom\u000bbutton')).toBeNull();
+    expect(ariaRoleFromAttr('x-custom\tbutton')).toBe('button');
+  });
+});

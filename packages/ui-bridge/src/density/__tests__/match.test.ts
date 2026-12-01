@@ -5,6 +5,7 @@ import { captureDensityFromSnapshot } from '../capture-from-snapshot';
 import {
   collectDensityTextMatchers,
   densityMatcherKey,
+  densityRoleFromAttr,
   resolveDensityMatcher,
   resolveDensityMatchers,
 } from '../match';
@@ -194,5 +195,13 @@ describe('collectDensityTextMatchers', () => {
       densityMatcherKey({ role: 'b', text: 'a' })
     );
     expect(densityMatcherKey({ text: 'a' })).not.toBe(densityMatcherKey({ text: 'b' }));
+  });
+});
+
+describe('densityRoleFromAttr folds and splits by ASCII rules only', () => {
+  it('reads a role as ARIA does: ASCII case, ASCII whitespace', () => {
+    expect(densityRoleFromAttr('LIN\u212A')).toBeNull();
+    expect(densityRoleFromAttr('x-custom\u00a0navigation')).toBeNull();
+    expect(densityRoleFromAttr('x-custom\nNavigation')).toBe('navigation');
   });
 });
