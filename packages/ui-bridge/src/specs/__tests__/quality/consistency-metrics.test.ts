@@ -1544,6 +1544,16 @@ describe('headingHierarchy reads real SDK-registered headings', () => {
     expect(headingLevelOf(el('t', 'heading', box(0), { tagName: 'h2', role: 'Tab' }))).toBe(0);
   });
 
+  it('a role="heading" div at the clamped aria-level 6 scores 6', () => {
+    expect(
+      headingLevelOf(el('t', 'text', box(0), { tagName: 'div', role: 'heading', ariaLevel: 6 }))
+    ).toBe(6);
+  });
+
+  it('an h2 whose role resolved to tab (a fallback token list) is not a heading', () => {
+    expect(headingLevelOf(el('t', 'heading', box(0), { tagName: 'h2', role: 'tab' }))).toBe(0);
+  });
+
   it('aria-level wins over the tag, as ARIA exposes it', () => {
     expect(headingLevelOf(el('t', 'heading', box(0), { tagName: 'h2', ariaLevel: 3 }))).toBe(3);
   });

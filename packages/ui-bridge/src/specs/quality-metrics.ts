@@ -1796,7 +1796,9 @@ export const fontWeightConsistency: MetricFunction = (elements) => {
  * Note: content discovery's `generateContentId` ranks `data-content-level`
  * over the tag when it builds the `heading-N-` id; this scorer follows what
  * assistive technology exposes (aria-level, then the tag) instead, so an h2
- * with `data-content-level="3"` is registered as `heading-3-...` and scored 2.
+ * with `data-content-level="3"` is registered as `heading-3-...` and scored 2
+ * when its structure was collected. Without collected structure there is no
+ * tag to read, so the `heading-3-` id answers and it scores 3.
  */
 export function headingLevelOf(el: ElementDesignData): number {
   const valid = (n: number): number => (Number.isInteger(n) && n >= 1 && n <= 6 ? n : 0);

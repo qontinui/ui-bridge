@@ -55,12 +55,20 @@ function normalizeWhitespace(s: string): string {
 export function computeRoleSafe(node: Element): string | undefined {
   try {
     const role = getRole(node);
-    return role || undefined;
+    if (!role) return undefined;
+    // `getRole` returns the FIRST token of a `role=` token list unchecked, so
+    // `role="x-custom heading"` reads `x-custom`. ARIA's role-fallback rule
+    // takes the first RECOGNISED token instead; when getRole's answer is not a
+    // recognised role, apply that rule. A list with no recognised token keeps
+    // getRole's value, which every consumer reads as no explicit role.
+    if (ARIA_ROLES.has(role.toLowerCase())) return role;
+    return explicitAriaRole(node) ?? role;
   } catch {
     // `getRole` can throw on detached / synthetic DOM in jsdom variants —
     // fall back to the explicit attribute so we still emit something useful.
     const explicit = node.getAttribute?.('role');
-    return explicit && explicit.trim() ? explicit.trim() : undefined;
+    if (!explicit || !explicit.trim()) return undefined;
+    return explicitAriaRole(node) ?? explicit.trim();
   }
 }
 
@@ -859,3 +867,20 @@ export const ARIA_ROLES: ReadonlySet<string> = new Set([
   'treegrid',
   'treeitem',
 ]);
+
+/**
+ * The element's explicit `role` (lower-cased): the first token that is a
+ * recognised ARIA role, as the ARIA role-fallback rule reads a token list
+ * (`role="x-custom navigation"` is navigation), or null when none is.
+ *
+ * `generic` is a recognised role like any other, and like any other it
+ * overrides the tag's implicit role: `<nav role="generic">` is not navigation,
+ * as ARIA's explicit-role rule says and Chromium's accessibility tree computes
+ * (`<nav role="generic">` and `<header role="generic">` are both `generic`
+ * there). Density's resolver (`density/structure.ts`) reads it the same way, so
+ * the quality metrics and the density metric still answer one landmark.
+ */
+export function explicitAriaRole(el: Element): string | null {
+  const tokens = (el.getAttribute?.('role') ?? '').trim().toLowerCase().split(/\s+/);
+  return tokens.find((t) => ARIA_ROLES.has(t)) ?? null;
+}

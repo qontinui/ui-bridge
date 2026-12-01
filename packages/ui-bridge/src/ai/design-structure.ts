@@ -21,9 +21,9 @@
 
 import type { ElementStructure, QualityGroupKind, QualityHiddenReason } from '../core/types';
 import {
-  ARIA_ROLES,
   computeAriaLabel,
   computeRoleSafe,
+  explicitAriaRole,
   readAriaLabelAttr,
   readTitleAttr,
 } from '../core/a11y';
@@ -102,7 +102,7 @@ const NON_TEXT_BLOCK = 'script,style,noscript,template,svg,button,a,select,optio
  * other recognised explicit role overrides its implicit navigation. So
  * `<nav role="none">` / `role="presentation"` / `role="generic"`, and a
  * `<nav>` given another landmark role (`role="main"`) or any other role, is
- * not a nav group, read through the same `explicitRole` the landmark
+ * not a nav group, read through the same `explicitAriaRole` the landmark
  * resolver uses. Only nav and list groups (`isListGroup`) are role-aware:
  * form / table / dialog groups still match by tag and exact role string
  * (`GROUP_SELECTOR`), and a token-list
@@ -110,7 +110,7 @@ const NON_TEXT_BLOCK = 'script,style,noscript,template,svg,button,a,select,optio
  * group (the landmark already makes such a leaf chrome).
  */
 function isNavigationGroup(el: Element): boolean {
-  const role = explicitRole(el);
+  const role = explicitAriaRole(el);
   if (role === 'navigation') return true;
   return el.tagName.toLowerCase() === 'nav' && role === null;
 }
@@ -129,7 +129,7 @@ function groupKind(el: Element): QualityGroupKind {
 }
 
 /**
- * Whether an element is a list group, read through the same `explicitRole`
+ * Whether an element is a list group, read through the same `explicitAriaRole`
  * the nav groups and the landmark resolver use: an explicit `list` / `feed`
  * role makes any element one, and a `ul` / `ol` is one only while no
  * recognised explicit role overrides its implicit list. So `ul[role=menu]`
@@ -139,7 +139,7 @@ function groupKind(el: Element): QualityGroupKind {
  * `ul[role="x-custom"]`) falls back to the list, as ARIA's role fallback does.
  */
 function isListGroup(el: Element): boolean {
-  const role = explicitRole(el);
+  const role = explicitAriaRole(el);
   if (role === 'list' || role === 'feed') return true;
   const tag = el.tagName.toLowerCase();
   return (tag === 'ul' || tag === 'ol') && role === null;
@@ -149,7 +149,7 @@ function isListGroup(el: Element): boolean {
 function isListLike(el: Element): boolean {
   const tag = el.tagName.toLowerCase();
   if (tag === 'ul' || tag === 'ol') return true;
-  const role = explicitRole(el);
+  const role = explicitAriaRole(el);
   return role === 'list' || role === 'feed';
 }
 
@@ -188,9 +188,9 @@ function isRenderedItem(item: Element): boolean {
 }
 
 const isArticle = (el: Element) =>
-  el.tagName.toLowerCase() === 'article' || explicitRole(el) === 'article';
+  el.tagName.toLowerCase() === 'article' || explicitAriaRole(el) === 'article';
 const isListItem = (el: Element) =>
-  el.tagName.toLowerCase() === 'li' || explicitRole(el) === 'listitem';
+  el.tagName.toLowerCase() === 'li' || explicitAriaRole(el) === 'listitem';
 
 /**
  * The rendered items of a list: its `li` / `role=listitem` descendants whose
@@ -208,7 +208,7 @@ const isListItem = (el: Element) =>
  */
 function listItemCount(list: Element): number {
   const ownedHere = (e: Element) => closestWhere(e.parentElement, isListLike) === list;
-  if (explicitRole(list) === 'feed') {
+  if (explicitAriaRole(list) === 'feed') {
     // The feed's own articles, hidden ones included: whether it HAS articles
     // does not depend on whether they render.
     const owned = Array.from(list.querySelectorAll('article,[role]')).filter((a) => {
@@ -368,23 +368,6 @@ function buildGroupIndex(
 }
 
 /**
- * The element's explicit `role` (lower-cased): the first token that is a
- * recognised ARIA role, as the ARIA role-fallback rule reads a token list
- * (`role="x-custom navigation"` is navigation), or null when none is.
- *
- * `generic` is a recognised role like any other, and like any other it
- * overrides the tag's implicit role: `<nav role="generic">` is not navigation,
- * as ARIA's explicit-role rule says and Chromium's accessibility tree computes
- * (`<nav role="generic">` and `<header role="generic">` are both `generic`
- * there). Density's resolver (`density/structure.ts`) reads it the same way, so
- * the quality metrics and the density metric still answer one landmark.
- */
-function explicitRole(el: Element): string | null {
-  const tokens = (el.getAttribute('role') ?? '').trim().toLowerCase().split(/\s+/);
-  return tokens.find((t) => ARIA_ROLES.has(t)) ?? null;
-}
-
-/**
  * The element's parent in the flat tree: the `<slot>` it is assigned to when
  * it is slotted into a shadow tree, else its parent element, else, at the top
  * of a shadow tree, the shadow root's host. A slotted light-DOM child renders
@@ -431,7 +414,7 @@ const SCOPING_ROLE_TAG: Readonly<Record<string, string>> = {
  * beside the others; this follows HTML-AAM.
  */
 function scopingTagOf(el: Element): string {
-  const role = explicitRole(el);
+  const role = explicitAriaRole(el);
   if (role !== null) return SCOPING_ROLE_TAG[role] ?? '';
   return el.tagName.toLowerCase();
 }
@@ -455,7 +438,7 @@ function scopingTagOf(el: Element): string {
 function landmarkResolver(): (el: Element) => DensityLandmark | null {
   const memo = new Map<Element, DensityLandmark | null>();
   const own = (el: Element): DensityLandmark | null => {
-    const role = explicitRole(el);
+    const role = explicitAriaRole(el);
     const byRole = landmarkOfRole(role);
     if (byRole !== null) return byRole;
     // Any other explicit role, `generic` included, overrides the tag's implicit one.
@@ -587,11 +570,17 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
   });
 }
 
-/** A heading's `aria-level` (1-6), when it parses; else undefined. */
+/**
+ * A heading's `aria-level`, clamped to 1-6, when it parses; else undefined.
+ * ARIA allows any integer >= 1, so a level above 6 is the deepest heading this
+ * contract can say (6), not a missing level that would fall back to 2. Zero and
+ * non-integers are invalid and read as absent.
+ */
 function readAriaLevel(el: Element): number | undefined {
   const raw = el.getAttribute('aria-level');
-  if (raw === null || !/^\s*[1-6]\s*$/.test(raw)) return undefined;
-  return parseInt(raw, 10);
+  if (raw === null || !/^\s*\d+\s*$/.test(raw)) return undefined;
+  const n = parseInt(raw, 10);
+  return n === 0 ? undefined : Math.min(n, 6);
 }
 
 /** Direct text of an element: its own text nodes, not its children's. */
@@ -611,7 +600,10 @@ function ownTextLength(el: Element): number {
  * order. Skipped: an element inside a control; one inside, or wrapping, a
  * registered text-bearing element (whose text already counts — a wrapper's own
  * text is then not read at all, the trade against reading text twice); one
- * inside a block already kept. `truncated` is true when an element that
+ * inside a registered phrasing element (`PHRASING_TAGS`: its descendants are
+ * its own text, not prose; a registered `<div>` pill is not covered); one
+ * inside a block already kept. Prose inside a registered flow container is
+ * still collected. `truncated` is true when an element that
  * passed every one of those tests was cut only by the window (it starts at or
  * past `TEXT_BLOCK_SCREENS` viewport heights) or by `TEXT_BLOCK_CAP`.
  */
@@ -650,12 +642,55 @@ function findTextBlockElements(
   return { elements: out, truncated };
 }
 
+/**
+ * HTML phrasing elements whose descendants are their own text. By HTML's
+ * content model a phrasing element holds only phrasing content, so whatever an
+ * unregistered child of a registered one says (a pill's `<abbr>` or
+ * `<strong>`) is part of that element's text, never a block of prose. Read by
+ * tag, not by `display`: a `display:block` badge is still a phrasing span.
+ */
+const PHRASING_TAGS: ReadonlySet<string> = new Set([
+  'span',
+  'abbr',
+  'strong',
+  'em',
+  'b',
+  'i',
+  'small',
+  'mark',
+  'time',
+  'data',
+  'code',
+  'kbd',
+  'samp',
+  'var',
+  'sub',
+  'sup',
+  'q',
+  'cite',
+  'dfn',
+  's',
+  'u',
+  'bdi',
+  'bdo',
+  'output',
+  'label',
+  'ruby',
+]);
+
 interface TextScan {
   /** `computeRoleSafe`, computed once per element within one collection. */
   roleOf(el: Element): string | undefined;
   /** An element whose own text the metrics read: a text tag, or a text role. */
   isTextBearing(el: Element): boolean;
-  /** A registered, text-bearing ancestor already reads this element's text. */
+  /**
+   * The element's text is already accounted for by a registered ancestor: a
+   * registered text-bearing one (which reads it), or a registered PHRASING
+   * element (`PHRASING_TAGS`), whose descendants are its own text. A
+   * registered flow container (`main`, `section`, `div`, ...) does not cover
+   * its descendants: the prose inside it is still collected. Known limit: a
+   * pill built as a registered `<div>` is a flow container and is not covered.
+   */
   insideRegisteredText(el: Element): boolean;
   /** Every ancestor of a registered, text-bearing element. */
   wrapsRegisteredText: Set<Element>;
@@ -684,8 +719,12 @@ function textScan(idOf: Map<Element, string>): TextScan {
     for (let p = el.parentElement; p && !wrapsRegisteredText.has(p); p = p.parentElement)
       wrapsRegisteredText.add(p);
   }
+  const registeredPhrasing = new Set<Element>();
+  for (const el of idOf.keys())
+    if (PHRASING_TAGS.has(el.tagName.toLowerCase())) registeredPhrasing.add(el);
   const insideRegisteredText = (el: Element) => {
-    for (let p = el.parentElement; p; p = p.parentElement) if (registeredText.has(p)) return true;
+    for (let p = el.parentElement; p; p = p.parentElement)
+      if (registeredText.has(p) || registeredPhrasing.has(p)) return true;
     return false;
   };
   return { roleOf, isTextBearing, insideRegisteredText, wrapsRegisteredText };

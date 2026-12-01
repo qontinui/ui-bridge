@@ -162,6 +162,34 @@ describe('collectStructure', () => {
     expect(hits[0].tagName).toBe('div');
   });
 
+  it('does not collect phrasing inside a registered phrasing element as a text block', () => {
+    const pill = document.createElement('span');
+    pill.innerHTML = '<span>Lieferung ausstehend bis Freitag</span>';
+    byId('main').appendChild(pill);
+    box(pill, 0, 400, 300, 20);
+    box(pill.querySelector('span')!, 0, 400, 280, 20);
+    const { textBlocks } = collectStructure([
+      { id: 'reg.main', element: byId('main') },
+      { id: 'reg.pill', element: pill },
+    ]);
+    expect(textBlocks.filter((b) => b.text.includes('Lieferung ausstehend'))).toHaveLength(0);
+  });
+
+  it('still collects an unregistered paragraph inside a registered flow container', () => {
+    const section = document.createElement('section');
+    section.innerHTML = '<p>Alle Lieferungen dieser Woche im Überblick</p>';
+    byId('main').appendChild(section);
+    box(section, 0, 400, 600, 40);
+    box(section.querySelector('p')!, 0, 400, 600, 30);
+    const { textBlocks } = collectStructure([
+      { id: 'reg.main', element: byId('main') },
+      { id: 'reg.section', element: section },
+    ]);
+    const hits = textBlocks.filter((b) => b.text.includes('Lieferungen dieser Woche'));
+    expect(hits).toHaveLength(1);
+    expect(hits[0].tagName).toBe('p');
+  });
+
   it('does not re-read the text of a registered element with a text role', () => {
     const heading = document.createElement('div');
     heading.setAttribute('role', 'heading');
@@ -1043,26 +1071,45 @@ describe('structure reaches only /design/evaluate', () => {
 });
 
 describe('collectStructure: aria-level on a heading-role element', () => {
-  it('reads aria-level 1-6 and rejects anything else', () => {
+  it('reads aria-level 1-6, clamps a level above 6 to 6, rejects non-integers and 0', () => {
     const page = document.createElement('div');
     page.innerHTML = `
       <div id="al-3" role="heading" aria-level="3">Lieferungen</div>
       <div id="al-9" role="heading" aria-level="9">Zu tief</div>
+      <div id="al-0" role="heading" aria-level="0">Null</div>
       <div id="al-x" role="heading" aria-level="x">Kaputt</div>
       <div id="al-none" role="button" aria-level="2">Kein Heading</div>
       <div id="al-case" role="Heading" aria-level="4">Gross</div>`;
     document.body.appendChild(page);
     try {
-      const live = ['al-3', 'al-9', 'al-x', 'al-none', 'al-case'].map((id) => ({
+      const live = ['al-3', 'al-9', 'al-0', 'al-x', 'al-none', 'al-case'].map((id) => ({
         id,
         element: byId(id),
       }));
       const { structure } = collectStructure(live);
       expect(structure.get('al-3')?.ariaLevel).toBe(3);
-      expect(structure.get('al-9')?.ariaLevel).toBeUndefined();
+      expect(structure.get('al-9')?.ariaLevel).toBe(6);
+      expect(structure.get('al-0')?.ariaLevel).toBeUndefined();
       expect(structure.get('al-x')?.ariaLevel).toBeUndefined();
       expect(structure.get('al-none')?.ariaLevel).toBeUndefined();
       expect(structure.get('al-case')?.ariaLevel).toBe(4);
+    } finally {
+      page.remove();
+    }
+  });
+
+  it('resolves a role token list to its first recognised role (ARIA role fallback)', () => {
+    const page = document.createElement('div');
+    page.innerHTML = `
+      <div id="rt-heading" role="x-custom heading" aria-level="3">Lieferungen</div>
+      <h2 id="rt-tab" role="x-custom tab">Reiter</h2>`;
+    document.body.appendChild(page);
+    try {
+      const live = ['rt-heading', 'rt-tab'].map((id) => ({ id, element: byId(id) }));
+      const { structure } = collectStructure(live);
+      expect(structure.get('rt-heading')?.role).toBe('heading');
+      expect(structure.get('rt-heading')?.ariaLevel).toBe(3);
+      expect(structure.get('rt-tab')?.role).toBe('tab');
     } finally {
       page.remove();
     }

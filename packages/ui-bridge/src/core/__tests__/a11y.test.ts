@@ -53,6 +53,20 @@ describe('computeRoleSafe', () => {
     container.appendChild(el);
     expect(computeRoleSafe(el)).toBeUndefined();
   });
+
+  it('takes the first recognised token of a role list (ARIA role fallback)', () => {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'x-custom heading');
+    container.appendChild(el);
+    expect(computeRoleSafe(el)).toBe('heading');
+  });
+
+  it('keeps the raw token when a role list holds no recognised role', () => {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'x-custom y-other');
+    container.appendChild(el);
+    expect(computeRoleSafe(el)).toBe('x-custom');
+  });
 });
 
 describe('computeAriaLabel', () => {
