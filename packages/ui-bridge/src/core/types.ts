@@ -3650,6 +3650,12 @@ export interface ElementStructure {
   /** The `type` attribute of a `button` or `input`. */
   controlType?: string;
   /**
+   * The `aria-level` attribute (1-6) of an element with role `heading`, when
+   * it parses; a heading level for a non-`h1`-`h6` heading
+   * (`<div role="heading" aria-level="2">`).
+   */
+  ariaLevel?: number;
+  /**
    * The nearest landmark ancestor in the DOM (the element itself included),
    * registered or not; null when none. Starts from the density metric's rule
    * (`density/structure.ts` `landmarkOfRole` / `landmarkOfTag`: an explicit

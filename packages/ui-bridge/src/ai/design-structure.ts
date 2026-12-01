@@ -635,6 +635,7 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
           tagName === 'button' || tagName === 'input'
             ? (element.getAttribute('type') ?? '').toLowerCase()
             : undefined,
+        ariaLevel: role === 'heading' ? readAriaLevel(element) : undefined,
         group: groups.groupOf(element),
         landmark: landmarkOf(element),
       });
@@ -665,6 +666,13 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
     }
     return { structure, textBlocks, textBlocksTruncated };
   });
+}
+
+/** A heading's `aria-level` (1-6), when it parses; else undefined. */
+function readAriaLevel(el: Element): number | undefined {
+  const raw = el.getAttribute('aria-level');
+  if (raw === null || !/^\s*[1-6]\s*$/.test(raw)) return undefined;
+  return parseInt(raw, 10);
 }
 
 /** Direct text of an element: its own text nodes, not its children's. */
