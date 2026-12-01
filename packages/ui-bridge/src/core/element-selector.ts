@@ -1,6 +1,6 @@
 /**
- * A CSS selector that re-selects exactly one element, for a detector to report
- * where it found something (`modal/modal-detector`, `undo/undo-detector`).
+ * A CSS selector that re-selects one element (exactly one, in a document), for a
+ * detector to report where it found something (`modal/modal-detector`, `undo/undo-detector`).
  *
  * Identity, not meaning: a `role` is kept as written, because the raw
  * attribute is what re-selects the element.
@@ -10,9 +10,12 @@
  * A selector for `el`: the first of `#id`, `[data-testid="…"]`, and
  * `tag[role="…"]` (or `tag`) that selects `el` alone within its root node (the
  * document, or the shadow root it lives in), else a child-combinator path from
- * the root whose every step is counted among its parent's same-tag children
- * (`:nth-of-type`), so it names `el` and no other. An id or test id that is
- * shared is NOT trusted to be unique — it falls through like any other.
+ * the topmost ancestor whose every step is counted among its parent's same-tag
+ * children (`:nth-of-type`). In a document that path starts at `html`, so it
+ * names `el` and no other; in a shadow root or a detached tree its first step is
+ * unanchored and it is best-effort (it can also match a same-shaped subtree).
+ * An id or test id that is shared is NOT trusted to be unique — it falls
+ * through like any other.
  */
 export function buildElementSelector(el: Element): string {
   if (el.id) {
