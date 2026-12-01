@@ -600,8 +600,9 @@ function ownTextLength(el: Element): number {
  * order. Skipped: an element inside a control; one inside, or wrapping, a
  * registered text-bearing element (whose text already counts — a wrapper's own
  * text is then not read at all, the trade against reading text twice); one
- * inside a registered phrasing element (`PHRASING_TAGS`: its descendants are
- * its own text, not prose; a registered `<div>` pill is not covered); one
+ * inside a registered phrasing element through phrasing elements only
+ * (`PHRASING_TAGS`: such descendants are its own text, not prose; a
+ * registered `<div>` pill is not covered); one
  * inside a block already kept. Prose inside a registered flow container is
  * still collected. `truncated` is true when an element that
  * passed every one of those tests was cut only by the window (it starts at or
@@ -686,7 +687,9 @@ interface TextScan {
   /**
    * The element's text is already accounted for by a registered ancestor: a
    * registered text-bearing one (which reads it), or a registered PHRASING
-   * element (`PHRASING_TAGS`), whose descendants are its own text. A
+   * element (`PHRASING_TAGS`) reached through phrasing elements only, whose
+   * phrasing descendants are its own text (a `<div>`/`<p>` the DOM allowed
+   * inside it, and anything below that, is still prose). A
    * registered flow container (`main`, `section`, `div`, ...) does not cover
    * its descendants: the prose inside it is still collected. Known limit: a
    * pill built as a registered `<div>` is a flow container and is not covered.
@@ -723,8 +726,15 @@ function textScan(idOf: Map<Element, string>): TextScan {
   for (const el of idOf.keys())
     if (PHRASING_TAGS.has(el.tagName.toLowerCase())) registeredPhrasing.add(el);
   const insideRegisteredText = (el: Element) => {
-    for (let p = el.parentElement; p; p = p.parentElement)
-      if (registeredText.has(p) || registeredPhrasing.has(p)) return true;
+    // A registered phrasing ancestor covers only a run of phrasing elements:
+    // the DOM does not enforce HTML's content model, so a <div> or <p> placed
+    // inside a registered <span> is still prose, and so is everything below it.
+    let phrasingRun = PHRASING_TAGS.has(el.tagName.toLowerCase());
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      if (registeredText.has(p)) return true;
+      if (phrasingRun && registeredPhrasing.has(p)) return true;
+      if (!PHRASING_TAGS.has(p.tagName.toLowerCase())) phrasingRun = false;
+    }
     return false;
   };
   return { roleOf, isTextBearing, insideRegisteredText, wrapsRegisteredText };

@@ -175,6 +175,21 @@ describe('collectStructure', () => {
     expect(textBlocks.filter((b) => b.text.includes('Lieferung ausstehend'))).toHaveLength(0);
   });
 
+  it('still collects a block the DOM placed inside a registered phrasing element', () => {
+    const wrap = document.createElement('span');
+    wrap.innerHTML = '<div>Alle Lieferungen der letzten Woche im Detail</div>';
+    byId('main').appendChild(wrap);
+    box(wrap, 0, 400, 600, 40);
+    box(wrap.querySelector('div')!, 0, 400, 600, 30);
+    const { textBlocks } = collectStructure([
+      { id: 'reg.main', element: byId('main') },
+      { id: 'reg.wrap', element: wrap },
+    ]);
+    const hits = textBlocks.filter((b) => b.text.includes('der letzten Woche im Detail'));
+    expect(hits).toHaveLength(1);
+    expect(hits[0].tagName).toBe('div');
+  });
+
   it('still collects an unregistered paragraph inside a registered flow container', () => {
     const section = document.createElement('section');
     section.innerHTML = '<p>Alle Lieferungen dieser Woche im Überblick</p>';

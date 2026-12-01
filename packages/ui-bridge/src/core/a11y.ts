@@ -60,7 +60,12 @@ export function computeRoleSafe(node: Element): string | undefined {
     // `role="x-custom heading"` reads `x-custom`. ARIA's role-fallback rule
     // takes the first RECOGNISED token instead; when getRole's answer is not a
     // recognised role, apply that rule. A list with no recognised token keeps
-    // getRole's value, which every consumer reads as no explicit role.
+    // getRole's value: the quality metrics (headingLevelOf, textKind,
+    // isTextBearing) read it as no explicit role, while the registry, the
+    // snapshot handler and component capture report it as the role, as before.
+    // Known limit: the fallback does not re-apply getRole's presentational-
+    // conflict rule, so `role="x-custom presentation"` on a focusable element
+    // reports `presentation`.
     if (ARIA_ROLES.has(role.toLowerCase())) return role;
     return explicitAriaRole(node) ?? role;
   } catch {
