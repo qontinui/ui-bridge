@@ -104,9 +104,21 @@ export function sameTagSlot(parent: Element, child: Element): SiblingSlot | unde
   return index.byTag.get(child);
 }
 
+/**
+ * Separates the tag from the class string in a group key. No element name can
+ * contain U+0000 (the parser replaces it and `createElement` rejects it), so
+ * the first separator always ends the tag and two different (tag, class)
+ * pairs never share a key — unlike a printable separator such as `|`, which a
+ * parser-created tag like `<div|a>` may contain.
+ */
+const KEY_SEPARATOR = '\u0000';
+
 /** `child`'s slot among `parent`'s children with the same `tagName` and class string. */
 export function sameTagAndClassSlot(parent: Element, child: Element): SiblingSlot | undefined {
   const index = childIndexOf(parent);
-  index.byTagAndClass ??= groupChildren(parent, (c) => `${c.tagName}|${classString(c)}`);
+  index.byTagAndClass ??= groupChildren(
+    parent,
+    (c) => `${c.tagName}${KEY_SEPARATOR}${classString(c)}`
+  );
   return index.byTagAndClass.get(child);
 }

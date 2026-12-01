@@ -12,6 +12,7 @@ import { it, expect, beforeEach, afterEach } from 'vitest';
 import { classString } from './class-name';
 import { computeElementFingerprint, type ElementFingerprintData } from './element-fingerprint';
 import { generateCSSSelector, generateXPath } from './element-identifier';
+import { UIBridgeRegistry } from './registry';
 import { withSiblingIndexPass } from './sibling-index';
 
 /** The repeat-pattern index and total as computed before the index existed. */
@@ -20,6 +21,18 @@ function scannedRepeatSlot(el: Element): { index: number; totalCount: number } {
     (s) => s.tagName === el.tagName && classString(s) === classString(el)
   );
   return { index: Math.max(0, matching.indexOf(el)), totalCount: matching.length };
+}
+
+/** Whether the base `computeRepeatPattern` reported a pattern for `el` at all. */
+function scannedHasPattern(el: Element): boolean {
+  const parent = el.parentElement!;
+  const role = parent.getAttribute('role');
+  const semantic =
+    role === 'list' ||
+    role === 'grid' ||
+    role === 'row' ||
+    ['UL', 'OL', 'TABLE', 'TBODY', 'THEAD'].includes(parent.tagName);
+  return semantic || scannedRepeatSlot(el).totalCount >= 3;
 }
 
 /** `generateXPath` / `generateCSSSelector`'s position steps, as scans. */
@@ -56,6 +69,7 @@ beforeEach(() => {
       <tr><td>5</td></tr>
     </tbody></table>
     <div role="row" id="grid"><div>a</div><div class="cell">b</div></div>
+    <div id="collide"><div|a class="b">x</div|a><div class="A|b">y</div><div class="A|b">z</div></div>
   `;
 });
 
@@ -83,10 +97,14 @@ it('a pass leaves every fingerprint and identifier byte-identical', () => {
 
   elements.forEach((el, i) => {
     const { fingerprint, xpath, selector } = inside[i];
+    expect(fingerprint.repeatPattern !== undefined).toBe(scannedHasPattern(el));
     if (fingerprint.repeatPattern) {
       expect(fingerprint.repeatPattern).toMatchObject(scannedRepeatSlot(el));
     }
-    expect(document.querySelector(selector)).toBe(el);
+    // A parser-created tag such as `div|a` is not a CSS type selector.
+    if (/^[a-z][a-z0-9-]*$/i.test(el.nodeName)) {
+      expect(document.querySelector(selector)).toBe(el);
+    }
     // An element with an id is identified by it, with no position step.
     if (el.id) return;
     const { xpathIndex, nthChild } = scannedPositions(el);
@@ -137,6 +155,11 @@ it('pins the repeat patterns the comparison covers', () => {
     index: 0,
     totalCount: 1,
   });
+  // A tag containing `|` must not join a group whose class string starts
+  // with the rest of its name: `DIV|A` + `b` is not `DIV` + `A|b`.
+  expect(fp('#collide > :nth-child(1)').tagName).toBe('div|a');
+  expect(fp('#collide > :nth-child(1)').repeatPattern).toBeUndefined();
+  expect(fp('#collide > :nth-child(3)').repeatPattern).toBeUndefined();
   expect(fp('#body td:nth-child(4)').repeatPattern).toMatchObject({
     type: 'list',
     index: 2,
@@ -171,4 +194,34 @@ it('a pass that throws leaves later reads fresh', () => {
   ).toThrow('boom');
   el.className = 'z';
   expect(computeElementFingerprint(el).repeatPattern).toBeUndefined();
+});
+
+it('createSnapshotAsync indexes siblings afresh for every batch', async () => {
+  document.body.innerHTML = '<div id="root"><span>a</span><span>b</span><span>c</span></div>';
+  const root = document.getElementById('root')!;
+  const [a, b, c] = Array.from(root.children) as HTMLElement[];
+  const registry = new UIBridgeRegistry();
+  registry.registerElement('a', a, { label: 'a' });
+  registry.registerElement('b', b, { label: 'b' });
+  registry.registerElement('c', c, { label: 'c' });
+
+  // The first batch (`a`) runs synchronously, up to the first yield; reorder
+  // the siblings before the later batches run.
+  const pending = registry.createSnapshotAsync(1);
+  root.appendChild(a); // now b, c, a
+  const snapshot = await pending;
+
+  const identifier = (id: string) => snapshot.elements.find((e) => e.id === id)!.identifier;
+  expect(identifier('a')).toMatchObject({
+    xpath: '/div[@id="root"]/span[1]',
+    selector: '#root > span:nth-child(1)',
+  });
+  expect(identifier('b')).toMatchObject({
+    xpath: '/div[@id="root"]/span[1]',
+    selector: '#root > span:nth-child(1)',
+  });
+  expect(identifier('c')).toMatchObject({
+    xpath: '/div[@id="root"]/span[2]',
+    selector: '#root > span:nth-child(2)',
+  });
 });

@@ -14,9 +14,9 @@
  *
  * The sentinel times `createSnapshot` alone (registration is outside the timed
  * region) over N `<td>` siblings in one `<tr>`, registered directly so N can
- * exceed the seeder's 500-row cap. t(1000)/t(250), each the minimum of 3 interleaved runs,
- * is about 4 when the cost is linear and measured 50-54 with the index
- * disabled; the bound is 8. It imports only modules that exist without the
+ * exceed the seeder's 500-row cap. t(1000)/t(250), each the minimum of up to
+ * 3 interleaved runs, is about 4 when the cost is linear and measured 50-54
+ * with the index disabled; the bound is 8. It imports only modules that exist without the
  * index, so with the index reverted it fails on the ratio, never on an import.
  *
  * `UIB_MEASURE_SNAPSHOT_SCALING=1` additionally prints the per-shape table the
@@ -75,7 +75,7 @@ function registryOver(shape: Shape, n: number): UIBridgeRegistry {
   shape(n).forEach((el, i) =>
     registry.registerElement(`row-${i}`, el, { category: 'content', label: `row ${i}` })
   );
-  expect(registry.createSnapshot().elements).toHaveLength(n); // warm-up and sanity
+  expect(registry.getAllElements()).toHaveLength(n);
   return registry;
 }
 
@@ -90,6 +90,7 @@ function snapshotOnce(registry: UIBridgeRegistry): number {
 function snapshotMs(shape: Shape, n: number): number {
   document.body.innerHTML = '';
   const registry = registryOver(shape, n);
+  expect(registry.createSnapshot().elements).toHaveLength(n); // warm-up and sanity
   let best = Infinity;
   for (let r = 0; r < RUNS; r++) best = Math.min(best, snapshotOnce(registry));
   return best;
@@ -116,31 +117,47 @@ afterEach(() => {
 });
 
 /**
- * The quadratic (RED) arm takes about a minute at N=1000, so the bound is wide
- * enough for a regression to report its ratio rather than a timeout.
+ * Stop sampling once one N=1000 snapshot has taken this long. The linear arm's
+ * N=1000 snapshot measured 0.25-1.5 s, the slowest being the first, un-warmed
+ * one under a loaded full-suite run (whose ratio alone, 19, would have failed
+ * the bound: so a cold first sample must get the later runs to recover, and the
+ * stop is on elapsed time, not ratio). The quadratic arm's takes about a minute,
+ * so it is already decisively over the bound after one sample.
+ */
+const STOP_AFTER_MS = 15_000;
+
+/**
+ * A quadratic (RED) arm runs ONE N=1000 snapshot (about 70 s on a loaded box)
+ * before {@link STOP_AFTER_MS} ends it, plus a few seconds at N=250; the bound
+ * leaves room for that to report its ratio rather than time out.
  */
 const SENTINEL_TIMEOUT_MS = 300_000;
 
 /**
  * The sentinel: t(1000)/t(250) over N <td> in one <tr> stays under MAX_RATIO.
- * The two sizes are timed interleaved (250, 1000, 250, 1000, ...) and each
- * keeps its minimum, so a burst of contention on the box lands on both sizes
- * rather than inflating only one of them.
+ * Only the N=250 registry is warmed up and checked by a snapshot; the two
+ * sizes are then timed interleaved (250, 1000, 250, 1000, ...) and each keeps
+ * its minimum, so a burst of contention on the box lands on both sizes rather
+ * than inflating only one of them.
  */
 function sentinel(): void {
   document.body.innerHTML = '';
   const small = registryOver(tdsInOneRow, 250);
   const large = registryOver(tdsInOneRow, 1000);
+  expect(small.createSnapshot().elements).toHaveLength(250); // warm-up and sanity
   let t250 = Infinity;
   let t1000 = Infinity;
-  for (let r = 0; r < RUNS; r++) {
+  let runs = 0;
+  while (runs < RUNS) {
+    runs++;
     t250 = Math.min(t250, snapshotOnce(small));
     t1000 = Math.min(t1000, snapshotOnce(large));
+    if (t1000 > STOP_AFTER_MS) break;
   }
   const ratio = t1000 / t250;
   process.stdout.write(
     `[snapshot-sibling-scaling] t(250)=${t250.toFixed(1)}ms t(1000)=${t1000.toFixed(1)}ms ` +
-      `ratio=${ratio.toFixed(2)}\n`
+      `ratio=${ratio.toFixed(2)} runs=${runs}\n`
   );
   expect(ratio).toBeLessThan(MAX_RATIO);
 }
