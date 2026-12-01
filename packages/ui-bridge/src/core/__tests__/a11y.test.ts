@@ -67,6 +67,43 @@ describe('computeRoleSafe', () => {
     container.appendChild(el);
     expect(computeRoleSafe(el)).toBe('x-custom');
   });
+
+  it('reports a recognised explicit role lower-cased, whatever its casing', () => {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'Heading');
+    container.appendChild(el);
+    expect(computeRoleSafe(el)).toBe('heading');
+  });
+
+  it('lower-cases a recognised first token of a role list', () => {
+    // getRole answers the first token as written (`Tab`); it is recognised, so
+    // it is reported in the one spelling consumers compare.
+    const el = document.createElement('div');
+    el.setAttribute('role', 'Tab x-custom');
+    container.appendChild(el);
+    expect(computeRoleSafe(el)).toBe('tab');
+  });
+
+  it('lower-cases a mixed-case role reached through the fallback (regression guard)', () => {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'x-custom Tab');
+    container.appendChild(el);
+    expect(computeRoleSafe(el)).toBe('tab');
+  });
+
+  it('known limit: a mixed-case presentation escapes the presentational-conflict rule of getRole', () => {
+    // getRole discards `presentation` on an element carrying a global ARIA
+    // attribute, comparing case-sensitively.
+    const exact = document.createElement('button');
+    exact.setAttribute('role', 'presentation');
+    exact.setAttribute('aria-label', 'Schließen');
+    const cased = document.createElement('button');
+    cased.setAttribute('role', 'Presentation');
+    cased.setAttribute('aria-label', 'Schließen');
+    container.append(exact, cased);
+    expect(computeRoleSafe(exact)).toBe('button');
+    expect(computeRoleSafe(cased)).toBe('presentation');
+  });
 });
 
 describe('computeAriaLabel', () => {

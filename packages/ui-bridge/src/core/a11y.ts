@@ -50,7 +50,9 @@ function normalizeWhitespace(s: string): string {
  * `role=` attribute if set and valid; otherwise the implicit role for the
  * tag (e.g. `<button>` → `"button"`, `<input type="checkbox">` →
  * `"checkbox"`). Returns `undefined` if the element has no applicable role
- * (e.g. plain `<div>`).
+ * (e.g. plain `<div>`). A recognised role is reported lower-cased, whatever
+ * the author's casing (`role="Main"` reports `main`), so a case-sensitive
+ * consumer compares one spelling; an unrecognised token keeps its raw value.
  */
 export function computeRoleSafe(node: Element): string | undefined {
   try {
@@ -64,9 +66,16 @@ export function computeRoleSafe(node: Element): string | undefined {
     // isTextBearing) read it as no explicit role, while the registry, the
     // snapshot handler and component capture report it as the role, as before.
     // Known limit: the fallback does not re-apply getRole's presentational-
-    // conflict rule, so `role="x-custom presentation"` on a focusable element
-    // reports `presentation`.
-    if (ARIA_ROLES.has(role.toLowerCase())) return role;
+    // conflict rule (which, in dom-accessibility-api 0.5.x, discards
+    // `presentation` on an element carrying a global ARIA attribute such as
+    // `aria-label`; ARIA's rule also names focusable elements), so
+    // `role="x-custom presentation"` on such an element reports
+    // `presentation`. The same edge comes from casing: getRole compares
+    // `presentation` case-sensitively, so `role="Presentation"` there escapes
+    // the conflict rule and now reports `presentation`, while
+    // `role="presentation"` there reports the implicit role.
+    const lower = role.toLowerCase();
+    if (ARIA_ROLES.has(lower)) return lower;
     return explicitAriaRole(node) ?? role;
   } catch {
     // `getRole` can throw on detached / synthetic DOM in jsdom variants —
