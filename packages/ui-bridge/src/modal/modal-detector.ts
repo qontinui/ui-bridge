@@ -12,6 +12,7 @@
 
 import type { ModalInfo, ModalStack, SnapshotModalContext, ModalDetectorConfig } from './types';
 import { classString } from '../core/class-name';
+import { buildElementSelector } from '../core/element-selector';
 import { hasExplicitAriaRole, readAriaLabelAttr, readAriaLabelledbyAttr } from '../core/a11y';
 import { isContentRedacted, REDACTED_VALUE, textExcludingBoundaries } from '../core/redaction';
 
@@ -83,50 +84,6 @@ function hasDom(): boolean {
 function parseZIndex(value: string): number {
   const parsed = parseInt(value, 10);
   return Number.isFinite(parsed) ? parsed : 0;
-}
-
-/**
- * Build a CSS selector that can uniquely target `el`.
- * Prefers #id, falls back to tag + nth-of-type.
- */
-function buildSelector(el: Element): string {
-  if (el.id) {
-    return `#${CSS.escape(el.id)}`;
-  }
-
-  // Use data-testid if available
-  const testId = el.getAttribute('data-testid');
-  if (testId) {
-    return `[data-testid="${CSS.escape(testId)}"]`;
-  }
-
-  // Fall back to role + tag + nth-of-type. Identity, not meaning: the raw
-  // attribute is what re-selects this element, so it is kept as written.
-  const role = el.getAttribute('role');
-  const tag = el.tagName.toLowerCase();
-
-  if (role) {
-    const byRole = `${tag}[role="${CSS.escape(role)}"]`;
-    const siblings = Array.from(document.querySelectorAll(byRole));
-    if (siblings.length === 1) {
-      return byRole;
-    }
-    const index = siblings.indexOf(el);
-    return `${byRole}:nth-of-type(${index + 1})`;
-  }
-
-  // Plain tag with nth-of-type
-  const parent = el.parentElement;
-  if (parent) {
-    const sameTag = Array.from(parent.children).filter((c) => c.tagName === el.tagName);
-    if (sameTag.length === 1) {
-      return tag;
-    }
-    const idx = sameTag.indexOf(el);
-    return `${tag}:nth-of-type(${idx + 1})`;
-  }
-
-  return tag;
 }
 
 /**
@@ -249,7 +206,7 @@ function findCloseButton(el: Element): string | undefined {
       'button[aria-label*="dismiss" i], button[aria-label*="Dismiss"]'
   );
   if (ariaClose) {
-    return buildSelector(ariaClose);
+    return buildElementSelector(ariaClose);
   }
 
   // Button containing × or ✕ character
@@ -257,7 +214,7 @@ function findCloseButton(el: Element): string | undefined {
   for (const btn of buttons) {
     const text = btn.textContent?.trim() ?? '';
     if (text === '×' || text === '✕' || text === '✖' || text === 'X' || text === 'x') {
-      return buildSelector(btn);
+      return buildElementSelector(btn);
     }
   }
 
@@ -421,7 +378,7 @@ export class ModalDetector {
         role: el.getAttribute('role') ?? undefined,
         ariaLabel: resolveAriaLabel(el),
         detectedAt: now,
-        selector: buildSelector(el),
+        selector: buildElementSelector(el),
       };
 
       modalIndex++;

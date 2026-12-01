@@ -262,6 +262,21 @@ describe('UndoDetector', () => {
       expect(result.undoElement!.selector).toBe('[data-testid="undo"]');
     });
 
+    it('builds a selector that re-selects its element when the role selector is not unique', () => {
+      // Each role="button" div is the first div of its parent, so an index
+      // taken among ALL document matches (`:nth-of-type(2)`) names nothing.
+      document.body.innerHTML =
+        '<section><div role="button" aria-label="Save">S</div></section>' +
+        '<section><div role="button" aria-label="Undo">↩</div></section>';
+
+      const result = detector.detect();
+
+      expect(result.undoElement?.label).toBe('Undo');
+      const found = document.querySelectorAll(result.undoElement!.selector);
+      expect(found).toHaveLength(1);
+      expect(found[0]).toBe(document.querySelector('[aria-label="Undo"]'));
+    });
+
     it('builds a selector that re-selects an element whose role holds a double quote', () => {
       document.body.innerHTML = '<div role=\'x"y\' data-action="undo">Undo</div>';
 

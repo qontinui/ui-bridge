@@ -885,8 +885,9 @@ export class ToastCapture {
   /** Whether `el` is a toast by some rule: a plain match, or an accepted one. */
   private isToastElement(el: Element): boolean {
     if (this.plainSelector !== '' && el.matches(this.plainSelector)) return true;
+    // The cheap selector test first; `accept` walks the tree.
     return this.conditionalRules.some(
-      (rule) => rule.accept?.(el) === true && el.matches(rule.query)
+      (rule) => el.matches(rule.query) && rule.accept?.(el) === true
     );
   }
 

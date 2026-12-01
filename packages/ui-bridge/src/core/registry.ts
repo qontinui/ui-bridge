@@ -83,7 +83,7 @@ import {
   resolveAccessibleName,
   computeRoleSafe,
   computeVisibleText,
-  explicitAriaRole,
+  roleForMatching,
 } from './a11y';
 import { serializeElementCustomActions } from './element-actions';
 
@@ -1850,8 +1850,9 @@ export class UIBridgeRegistry {
 
       // Role matching
       if (criteria.role) {
-        const role = explicitAriaRole(element.element) ?? impliedAriaRole(element.type);
-        if (role?.toLowerCase() === criteria.role.toLowerCase()) {
+        // The one role-query rule (`roleForMatching`), then the kind's implicit role.
+        const role = roleForMatching(element.element) ?? impliedAriaRole(element.type);
+        if (role === criteria.role.trim().toLowerCase()) {
           scores.role = 1.0;
           if (1.0 > maxScore) {
             maxScore = 1.0;

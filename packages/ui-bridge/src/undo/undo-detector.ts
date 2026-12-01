@@ -14,6 +14,7 @@
 
 import type { UndoElementInfo, UndoDetectorConfig } from './types';
 import { classString } from '../core/class-name';
+import { buildElementSelector } from '../core/element-selector';
 import { textExcludingBoundaries } from '../core/redaction';
 import {
   hasExplicitAriaRole,
@@ -87,47 +88,6 @@ const REDO_RULES: UndoRule[] = [
 /** Check whether we're in a browser with a DOM */
 function hasDom(): boolean {
   return typeof document !== 'undefined';
-}
-
-/**
- * Build a CSS selector that can target the given element.
- */
-function buildSelector(el: Element): string {
-  if (el.id) {
-    return `#${CSS.escape(el.id)}`;
-  }
-
-  const testId = el.getAttribute('data-testid');
-  if (testId) {
-    return `[data-testid="${CSS.escape(testId)}"]`;
-  }
-
-  // Identity, not meaning: the raw attribute is what re-selects this element,
-  // so it is kept as written.
-  const role = el.getAttribute('role');
-  const tag = el.tagName.toLowerCase();
-
-  if (role) {
-    const byRole = `${tag}[role="${CSS.escape(role)}"]`;
-    const siblings = Array.from(document.querySelectorAll(byRole));
-    if (siblings.length === 1) {
-      return byRole;
-    }
-    const index = siblings.indexOf(el);
-    return `${byRole}:nth-of-type(${index + 1})`;
-  }
-
-  const parent = el.parentElement;
-  if (parent) {
-    const sameTag = Array.from(parent.children).filter((c) => c.tagName === el.tagName);
-    if (sameTag.length === 1) {
-      return tag;
-    }
-    const idx = sameTag.indexOf(el);
-    return `${tag}:nth-of-type(${idx + 1})`;
-  }
-
-  return tag;
 }
 
 /**
@@ -226,7 +186,7 @@ function findBestElement(rules: UndoRule[], type: 'undo' | 'redo'): UndoElementI
 
   const label = extractLabel(best);
   return {
-    selector: buildSelector(best),
+    selector: buildElementSelector(best),
     enabled: !isDisabled(best),
     label,
     parsedDescription: parseDescription(label, type),

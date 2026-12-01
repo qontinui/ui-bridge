@@ -1,0 +1,104 @@
+/**
+ * One rule for every role QUERY surface (`roleForMatching`): an element's role
+ * for matching a requested role is its first recognised ARIA token (any case),
+ * else the attribute as written, lower-cased, so an author's custom role stays
+ * matchable; a site's implicit role comes after. Exercised through each
+ * surface's entry point: `UIQuery.withRole`, `UIBridgeRegistry.searchElements`,
+ * and `SearchEngine.search` (which scores by the rule but REPORTS the role as
+ * written).
+ *
+ * Plan: 2026-12-01-ui-bridge-semantic-role-reads-go-through-explicit-aria-role
+ * (review round 1).
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { roleAttrForMatching, roleForMatching } from '../aria-role';
+import { UIQuery } from '../query-builder';
+import { UIBridgeRegistry } from '../registry';
+import { SearchEngine } from '../../ai/search-engine';
+
+let registry: UIBridgeRegistry;
+
+beforeEach(() => {
+  registry = new UIBridgeRegistry();
+});
+
+afterEach(() => {
+  document.body.innerHTML = '';
+});
+
+function registerDiv(id: string, role: string, text = id): HTMLElement {
+  const el = document.createElement('div');
+  el.setAttribute('role', role);
+  el.textContent = text;
+  document.body.appendChild(el);
+  registry.registerElement(id, el, { type: 'generic' });
+  return el;
+}
+
+describe('roleAttrForMatching / roleForMatching', () => {
+  it('reads the first recognised token, else the value as written, lower-cased', () => {
+    expect(roleAttrForMatching('x-custom Button')).toBe('button');
+    expect(roleAttrForMatching(' X-Custom ')).toBe('x-custom');
+    expect(roleAttrForMatching('')).toBe(null);
+    expect(roleAttrForMatching(null)).toBe(null);
+    const el = document.createElement('div');
+    el.setAttribute('role', 'Navigation');
+    expect(roleForMatching(el)).toBe('navigation');
+  });
+});
+
+describe('UIQuery.withRole uses the one role-query rule', () => {
+  it('withRole(\'x-custom\') matches a role="x-custom" element', () => {
+    const el = registerDiv('custom', 'x-custom');
+    expect(UIQuery.from(registry).withRole('x-custom').allDom()).toEqual([el]);
+  });
+
+  it('withRole(\'button\') matches a role="x-custom Button" element', () => {
+    const el = registerDiv('btn', 'x-custom Button');
+    registerDiv('other', 'x-custom');
+    expect(UIQuery.from(registry).withRole('button').allDom()).toEqual([el]);
+  });
+});
+
+describe('UIBridgeRegistry.searchElements scores role by the one rule', () => {
+  it('finds a role="x-custom" element by role x-custom', () => {
+    registerDiv('custom', 'x-custom');
+    registerDiv('plain', 'region');
+    // `fuzzy` keeps jsdom's zero-rect (not visible) elements in the search.
+    const results = registry.searchElements({ role: 'x-custom', fuzzy: true });
+    expect(results.map((r) => r.element.id)).toEqual(['custom']);
+    expect(results[0].scores.role).toBe(1);
+  });
+});
+
+describe('SearchEngine.search over registered elements', () => {
+  let engine: SearchEngine;
+
+  beforeEach(() => {
+    // `includeHidden` — jsdom reports a zero rect for everything.
+    engine = new SearchEngine({ includeHidden: true });
+  });
+
+  it('matches a role="x-custom" element by role x-custom', () => {
+    registerDiv('custom', 'x-custom', 'Custom');
+    registerDiv('plain', 'region', 'Plain');
+    engine.updateElements(registry.getAllElements());
+
+    const response = engine.search({ role: 'x-custom' });
+
+    expect(response.bestMatch?.element.id).toBe('custom');
+    expect(response.bestMatch?.scores.role).toBe(1);
+  });
+
+  it('scores role="x-custom Button" as a button and reports the role as written', () => {
+    registerDiv('custom-btn', 'x-custom Button', 'Go');
+    engine.updateElements(registry.getAllElements());
+
+    const response = engine.search({ role: 'button' });
+
+    expect(response.bestMatch?.element.id).toBe('custom-btn');
+    expect(response.bestMatch?.scores.role).toBe(1);
+    expect(response.bestMatch?.element.role).toBe('x-custom Button');
+  });
+});

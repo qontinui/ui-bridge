@@ -861,7 +861,7 @@ function success<T>(data: T): APIResponse<T> {
  * the direct-instruction fallback never run), or the at-most-once guard
  * skipped strategies that would have re-run the original action.
  */
-export function recoveryFailureDetail(d: {
+function recoveryFailureDetail(d: {
   maxRetries: number;
   executions: number;
   untried: number;
@@ -883,6 +883,7 @@ export function recoveryFailureDetail(d: {
   }
   return parts.length > 0 ? parts.join('; ') : 'All recovery strategies exhausted';
 }
+
 /**
  * The envelope of a recovery attempt in which no strategy reported success
  * (`attemptRecovery`).

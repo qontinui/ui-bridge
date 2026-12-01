@@ -85,7 +85,7 @@ import {
 } from './element-projection';
 import { isMediaObservation, mediaFactsOf, unmeasuredMediaDimension } from './media-observation';
 import { hasNestedQuantifiers } from './param-schema';
-import { ariaRoleFromAttr, explicitAriaRole } from './aria-role';
+import { roleAttrForMatching, roleForMatching } from './aria-role';
 import { answersToNamedType, impliedAriaRole } from './element-kind';
 import { readElementVisibility, withVisibilityPass } from './element-state';
 import {
@@ -897,13 +897,13 @@ function filterCanonical<T extends FindFilterableElement>(
     }
 
     if (r.roleLc !== undefined) {
-      // ARIA's token rule on both the live attribute and the row's captured
-      // role (`role="x-custom Button"` answers `button`). A captured role with
-      // no recognised token (an implicit `legend`, an author's custom role)
-      // still matches as written, lower-cased.
+      // The one role-query rule (`roleForMatching`) on both the live attribute
+      // and the row's captured role: `role="x-custom Button"` answers `button`,
+      // and a role with no recognised token (an implicit `legend`, an author's
+      // custom role) still matches as written, lower-cased.
       const live = liveElement(el);
-      const domRole = live === undefined ? undefined : (explicitAriaRole(live) ?? undefined);
-      const elRole = ariaRoleFromAttr(el.role) ?? el.role?.toLowerCase();
+      const domRole = live === undefined ? undefined : (roleForMatching(live) ?? undefined);
+      const elRole = roleAttrForMatching(el.role) ?? undefined;
       const typeAsRole = el.type?.toLowerCase();
       // The role a role-less row's kind implies: a native <input> is a
       // `textbox`, a native <select> a `combobox`.
