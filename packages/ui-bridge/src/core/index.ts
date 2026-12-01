@@ -45,6 +45,18 @@ export {
   resolveActionEffect,
 } from './action-effect';
 
+// The one role rule (`./aria-role`): ASCII case-insensitive, first recognised
+// token wins, a blank request names no role. Exported so a host outside this
+// package — `@qontinui/ui-bridge-server`'s semantic search first — reads a role
+// by the same rule instead of re-folding it by hand.
+export {
+  requestedRole,
+  roleAttrForMatching,
+  roleForMatching,
+  ariaRoleFromAttr,
+  explicitAriaRole,
+} from './aria-role';
+
 // Chainable query DSL
 export { UIQuery } from './query-builder';
 export type { QueryResult } from './query-builder';

@@ -3,7 +3,7 @@
  *
  * `@qontinui/ui-bridge` does the same for its own server
  * (`src/server/component-action-invocation.ts`). This package keeps its own
- * because it resolves `@qontinui/ui-bridge` by range (`>=0.29.0`), and no
+ * because it resolves `@qontinui/ui-bridge` by range (`>=0.70.0 <1`), and no
  * published version exports that module. Two things differ here, both because
  * the installed `@qontinui/ui-bridge` may be older or newer than this package:
  *   - The whole-request hops (the direct handler and the WebSocket handler)

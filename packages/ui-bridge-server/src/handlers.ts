@@ -25,6 +25,7 @@ import type {
   ElementHistoryOptions,
   ElementLogEntry,
 } from '@qontinui/ui-bridge/core';
+import { requestedRole, roleAttrForMatching } from '@qontinui/ui-bridge/core';
 import type { UiBridgeErrorCode } from '@qontinui/ui-bridge/diagnostics';
 import {
   getRecoverySuggestions,
@@ -1092,9 +1093,13 @@ export function createHandlers(
             ({ element }) => element.type.toLowerCase() === criteria.type!.toLowerCase()
           );
         }
-        if (criteria.role) {
+        // The one role-query rule (`@qontinui/ui-bridge/core`'s `aria-role`):
+        // a blank role names no role, and both sides are read by first
+        // recognised token, ASCII-folded — as the engine's own handler does.
+        const wantedRole = requestedRole(criteria.role);
+        if (wantedRole !== null) {
           filteredElements = filteredElements.filter(
-            ({ element }) => element.role?.toLowerCase() === criteria.role!.toLowerCase()
+            ({ element }) => roleAttrForMatching(element.role) === wantedRole
           );
         }
 

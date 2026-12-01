@@ -24,7 +24,7 @@
  *
  * This package cannot import these files: `@qontinui/ui-bridge` does not
  * export them. Exporting them would also need a release, and this package's
- * dependency floor (`>=0.29.0`) raised to that release. So the copies are
+ * dependency floor (`>=0.70.0`) raised to that release. So the copies are
  * compared as SOURCE. If a sibling file cannot be found, this test FAILS
  * rather than skips.
  */
