@@ -759,7 +759,7 @@ function scrollsOrClipsX(el: Element, view: Window, vp: ViewportDimensions): boo
   // scroller.
   if (CLIPS_X.has(style.overflowY) || el.scrollHeight <= el.clientHeight + 1) return true;
   const holdsGrid = holdsGridDirectly(el);
-  const isMainLandmark = el.tagName.toLowerCase() === 'main' || el.getAttribute('role') === 'main';
+  const isMainLandmark = el.tagName.toLowerCase() === 'main' || explicitAriaRole(el) === 'main';
   return !isMainPane(
     {
       landmark: isMainLandmark,
@@ -775,7 +775,7 @@ function scrollsOrClipsX(el: Element, view: Window, vp: ViewportDimensions): boo
 /** A direct DOM child is a table or grid, registered or not. */
 function holdsGridDirectly(el: Element): boolean {
   return Array.from(el.children).some((c) =>
-    isGridElement(c.tagName.toLowerCase(), c.getAttribute('role') ?? undefined)
+    isGridElement(c.tagName.toLowerCase(), explicitAriaRole(c) ?? undefined)
   );
 }
 

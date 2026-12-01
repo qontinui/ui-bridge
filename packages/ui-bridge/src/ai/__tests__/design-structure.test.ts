@@ -277,6 +277,17 @@ describe('collectStructure', () => {
     expect(structure.get('reg.wrapped')?.holdsGridDirectly).toBe(false);
   });
 
+  it('reads a direct grid child by its role whatever the role casing', () => {
+    const holder = document.createElement('div');
+    const grid = document.createElement('div');
+    grid.setAttribute('role', 'Grid');
+    holder.appendChild(grid);
+    byId('main').append(holder);
+    box(holder, 0, 600, 300, 40);
+    const { structure } = collectStructure([{ id: 'reg.holder', element: holder }]);
+    expect(structure.get('reg.holder')?.holdsGridDirectly).toBe(true);
+  });
+
   it('marks an element inside a small grid wrapper that scrolls on both axes', () => {
     const grid = document.createElement('div');
     grid.style.overflowX = 'auto';
@@ -1059,6 +1070,47 @@ describe('collection to metric: an unregistered page header above the primary ta
     expect(hit!.above.chromePx).toBe(60);
     expect(hit!.above.prosePx).toBe(0);
     expect(hit!.above.elementIds).toEqual(['reg.brand', 'reg.claim']);
+  });
+});
+
+describe('collection to metric: a main landmark spelled role="Main"', () => {
+  let page: HTMLElement;
+
+  afterEach(() => {
+    page?.remove();
+  });
+
+  it('is the main pane, not a scroller, so a child past the viewport edge is page overflow', () => {
+    page = document.createElement('div');
+    page.innerHTML = `<div id="mm-pane" role="Main"><div id="mm-wide">Lieferungen</div></div>`;
+    document.body.appendChild(page);
+    const pane = byId('mm-pane');
+    pane.style.overflowX = 'auto';
+    pane.style.overflowY = 'auto';
+    // Scrolls on both axes and is smaller than the main-pane size shares, so
+    // only the main landmark makes it the page's pane rather than a scroller.
+    for (const [k, v] of Object.entries({
+      scrollWidth: 1600,
+      clientWidth: 400,
+      scrollHeight: 900,
+      clientHeight: 300,
+    }))
+      Object.defineProperty(pane, k, { configurable: true, value: v });
+    box(pane, 0, 0, 400, 300);
+    box(byId('mm-wide'), 0, 10, window.innerWidth + 400, 40);
+    const report = evaluateRegisteredQuality(
+      [
+        { id: 'reg.pane', element: pane, type: 'generic' },
+        { id: 'reg.wide', element: byId('mm-wide'), type: 'generic' },
+      ],
+      {},
+      null
+    );
+    const overflow = report.metrics.find((m) => m.metricId === 'contentOverflow');
+    const kinds = overflow?.rawData?.kinds as { pastViewportX: { elementIds: string[] } };
+    // The collector reads the role through explicitAriaRole (not inside a
+    // horizontal scroller) and the metric reads the snapshot role `main`.
+    expect(kinds.pastViewportX.elementIds).toEqual(['reg.wide']);
   });
 });
 
