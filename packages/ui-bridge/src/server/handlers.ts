@@ -855,6 +855,35 @@ function success<T>(data: T): APIResponse<T> {
 }
 
 /**
+ * The text after `RECOVERY_FAILED: ` for an attempt in which no strategy
+ * reported success. It says what actually stopped the attempt: every strategy
+ * ran, the `maxRetries` action budget ran out first (suggestions untried, or
+ * the direct-instruction fallback never run), or the at-most-once guard
+ * skipped strategies that would have re-run the original action.
+ */
+export function recoveryFailureDetail(d: {
+  maxRetries: number;
+  executions: number;
+  untried: number;
+  fallbackSkippedForBudget: boolean;
+  skippedAsOriginal: number;
+}): string {
+  const parts: string[] = [];
+  const budgetSpent = d.executions >= d.maxRetries;
+  if (budgetSpent && (d.untried > 0 || d.fallbackSkippedForBudget)) {
+    const cut: string[] = [];
+    if (d.untried > 0) cut.push(`${d.untried} suggestion(s) untried`);
+    if (d.fallbackSkippedForBudget) cut.push('the direct-instruction fallback not run');
+    parts.push(`action budget of ${d.maxRetries} used up (${cut.join(', ')})`);
+  }
+  if (d.skippedAsOriginal > 0) {
+    parts.push(
+      `${d.skippedAsOriginal} strategy(ies) skipped because the original action already ran`
+    );
+  }
+  return parts.length > 0 ? parts.join('; ') : 'All recovery strategies exhausted';
+}
+/**
  * The envelope of a recovery attempt in which no strategy reported success
  * (`attemptRecovery`).
  *
@@ -4936,11 +4965,19 @@ export function createHandlers(
         // original once after that client failure. That replay is the point of
         // the fallback. The client accounts for it: it never re-executes after
         // an attempt that ran the original, or might have.
+        // What cut the attempt short, for the failure message: suggestions the
+        // at-most-once guard skipped, and how far the budget let the loop get.
+        let skippedAsOriginal = 0;
+        let suggestionsConsidered = 0;
         for (let i = 0; i < suggestions.length && executions < request.maxRetries; i++) {
+          suggestionsConsidered = i + 1;
           const suggestion = suggestions[i];
           const instruction = suggestion.command || request.instruction;
           const isOriginal = sameAction(instruction, request.instruction);
-          if (isOriginal && ranOriginal) continue;
+          if (isOriginal && ranOriginal) {
+            skippedAsOriginal += 1;
+            continue;
+          }
 
           strategiesAttempted.push(suggestion.suggestion || `strategy-${i}`);
           executions += 1;
@@ -5031,7 +5068,13 @@ export function createHandlers(
             originalActionAttempted: ranOriginal,
             strategiesAttempted,
             finalResult: lastResult,
-            error: 'RECOVERY_FAILED: All recovery strategies exhausted',
+            error: `RECOVERY_FAILED: ${recoveryFailureDetail({
+              maxRetries: request.maxRetries,
+              executions,
+              untried: suggestions.length - suggestionsConsidered,
+              fallbackSkippedForBudget: !ranOriginal,
+              skippedAsOriginal,
+            })}`,
             durationMs: Date.now() - startTime,
           },
           'RECOVERY_FAILED',
