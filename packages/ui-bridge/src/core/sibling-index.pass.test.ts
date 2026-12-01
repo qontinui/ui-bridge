@@ -102,7 +102,7 @@ it('pins the repeat patterns the comparison covers', () => {
       computeElementFingerprint(document.querySelector<HTMLElement>(selector)!)
     );
 
-  // Fallback list: five `span.a` among mixed siblings; `class=" a"` and
+  // Fallback list: four `span.a` among mixed siblings; `class=" a"` and
   // `class="b a"` are different class strings and do not join the group.
   expect(fp('#mixed > span:nth-child(5)').repeatPattern).toMatchObject({
     type: 'list',
@@ -144,14 +144,31 @@ it('pins the repeat patterns the comparison covers', () => {
   });
 });
 
-it('nested passes share the outermost memo and close with it', () => {
+it('a nested pass shares the outer memo and does not reset it on exit', () => {
   const el = document.querySelector<HTMLElement>('#mixed > span:nth-child(5)')!;
-  const before = computeElementFingerprint(el);
-  const nested = withSiblingIndexPass(() =>
-    withSiblingIndexPass(() => computeElementFingerprint(el))
-  );
-  expect(nested).toEqual(before);
-  // After the pass closes, a DOM change is seen again.
+  withSiblingIndexPass(() => {
+    const inner = withSiblingIndexPass(() => computeElementFingerprint(el));
+    expect(inner.repeatPattern).toMatchObject({ index: 2, totalCount: 4 });
+    // After the inner pass returns, the outer pass still reads the memo: a
+    // DOM change that would drop the element out of its group is not seen.
+    el.className = 'z';
+    expect(computeElementFingerprint(el).repeatPattern).toMatchObject({
+      index: 2,
+      totalCount: 4,
+    });
+  });
+  // Once the outer pass closes, the change is seen.
+  expect(computeElementFingerprint(el).repeatPattern).toBeUndefined();
+});
+
+it('a pass that throws leaves later reads fresh', () => {
+  const el = document.querySelector<HTMLElement>('#mixed > span:nth-child(5)')!;
+  expect(() =>
+    withSiblingIndexPass(() => {
+      expect(computeElementFingerprint(el).repeatPattern).toMatchObject({ totalCount: 4 });
+      throw new Error('boom');
+    })
+  ).toThrow('boom');
   el.className = 'z';
   expect(computeElementFingerprint(el).repeatPattern).toBeUndefined();
 });

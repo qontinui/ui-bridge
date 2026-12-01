@@ -98,7 +98,11 @@ export interface CaptureOptions {
   includeSelectors?: string[];
   /** Selectors to exclude (blacklist) */
   excludeSelectors?: string[];
-  /** Custom filter function */
+  /**
+   * Custom filter function. It runs inside the capture's visibility and
+   * sibling-index passes, which memoise one moment of the DOM, so it must not
+   * mutate the DOM: a change it makes is not seen by the rest of the capture.
+   */
   filter?: (element: HTMLElement) => boolean;
   /** Truncate text content to this length */
   maxTextLength?: number;

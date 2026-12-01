@@ -18,8 +18,8 @@ import { classString } from './class-name';
  * document order, and the element's 0-based index among them.
  */
 export interface SiblingSlot {
-  group: Element[];
-  index: number;
+  readonly group: readonly Element[];
+  readonly index: number;
 }
 
 /**

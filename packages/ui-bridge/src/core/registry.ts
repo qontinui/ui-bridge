@@ -3141,10 +3141,11 @@ export class UIBridgeRegistry {
    * yielding between them so a page with many registered elements (200-500+)
    * does not block the main thread long enough to raise "Page Unresponsive".
    * Each batch is one visibility pass and one sibling-index pass, so a
-   * parent's children are indexed once per batch rather than once per element
-   * (the per-element sibling scans, not layout reads, were what made a wide
-   * parent slow); the memos are rebuilt per batch because the DOM may change
-   * across a yield.
+   * parent's children are indexed once per batch rather than once per element.
+   * Under jsdom, with layout mocked, the per-element sibling scans dominated
+   * the cost of a wide parent; that measurement does not speak to what layout
+   * reads cost in a browser. The memos are rebuilt per batch because the DOM
+   * may change across a yield.
    */
   async createSnapshotAsync(
     batchSize = 50,
