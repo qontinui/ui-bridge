@@ -31,7 +31,8 @@ export type StreamEndReason =
   | 'abort'
   | 'cancel'
   | 'enqueue_failed'
-  | 'consumer_stalled';
+  | 'consumer_stalled'
+  | 'superseded';
 
 /**
  * The default lease of a stream whose client declared `rotate`, in ms. A

@@ -46,6 +46,7 @@ import type { CompositeIdleDetector } from '../idle';
 import { detectTable, detectList } from './table-extraction';
 import { classList } from '../core/class-name';
 import { getGlobalBookmarkStore } from './bookmarks';
+import { withoutInspectorPanelRecords } from '../core/inspector-panel';
 import { probePerfEntrySupport, type PerfEntrySupport } from '../perf';
 import {
   TimelineRecorder,
@@ -97,6 +98,10 @@ export interface ChangeTrackerDeps {
    * When provided, the change buffer will capture console errors while enabled.
    * The callback receives events that were emitted by the BrowserEventCapture
    * (or compatible) service. Returns an unsubscribe function.
+   *
+   * Delivery is not guaranteed for the subscription's life: from the handlers,
+   * it stops when a later `createHandlers` on the same capture takes its feed.
+   * Silence here is UNKNOWN, never evidence of no console events.
    */
   subscribeBrowserEvents?: (
     callback: (event: {
@@ -1306,7 +1311,9 @@ export class ChangeTracker {
       !this.mutationObserver
     ) {
       this.mutationObserver = new MutationObserver((records) => {
-        for (const record of records) {
+        // The debug inspector panel's own DOM (its root's `pointer-events`
+        // toggle, its re-renders) is not a page change.
+        for (const record of withoutInspectorPanelRecords(records)) {
           if (this.domMutationBuffer.length >= 500) {
             // Cap at 500: drop the oldest entry
             this.domMutationBuffer.shift();

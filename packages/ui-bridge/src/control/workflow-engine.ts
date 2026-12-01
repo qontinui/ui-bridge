@@ -14,6 +14,7 @@ import type {
   WorkflowEngine,
   ActionExecutor,
   ControlActionResponse,
+  ComponentActionResponse,
 } from './types';
 import type { UiBridgeErrorCode } from '../diagnostics';
 import { buildActionFailureDetails } from '../diagnostics';
@@ -109,6 +110,51 @@ function extractStepEffectVerification(result: unknown): EffectVerification | un
     return v ?? undefined;
   }
   return undefined;
+}
+
+/**
+ * The response of an `element-action` or `component-action` step whose action
+ * resolved `{ success: false }`, else `null`. Both executor calls report a
+ * refusal or a failed dispatch as a value, not a throw, so without this the
+ * step read as a success with the failure buried in its `result`.
+ */
+function failedActionResponse(
+  step: WorkflowStep,
+  result: unknown
+): ControlActionResponse | ComponentActionResponse | null {
+  if (step.type !== 'element-action' && step.type !== 'component-action') return null;
+  if (typeof result !== 'object' || result === null) {
+    const error = `${step.type} step resolved ${result === null ? 'null' : typeof result}, not an action response`;
+    return {
+      success: false,
+      error,
+      failureDetails: buildActionFailureDetails('UB-ACTION-FAILED', error, {
+        context: { stepId: step.id, stepType: step.type },
+      }),
+    } as ControlActionResponse;
+  }
+  const response = result as ControlActionResponse | ComponentActionResponse;
+  if (response.success) return null;
+  const error =
+    response.error ||
+    response.failureDetails?.message ||
+    `${step.type} step failed with no error message`;
+  return {
+    ...response,
+    error,
+    // Executor-supplied details keep their own code and gain the step's id
+    // and type (which win over a same-named key the executor set). Without
+    // them, the message is classified like the throw arm, so the same message
+    // gets the same code whether the executor threw it or returned it.
+    failureDetails: response.failureDetails
+      ? {
+          ...response.failureDetails,
+          context: { ...response.failureDetails.context, stepId: step.id, stepType: step.type },
+        }
+      : buildActionFailureDetails(classifyStepError(error), error, {
+          context: { stepId: step.id, stepType: step.type },
+        }),
+  };
 }
 
 /**
@@ -420,6 +466,25 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
       // response, if the executor produced one (read-only — the engine never
       // computes it; it only surfaces what `executeAction` already returned).
       const effectVerification = extractStepEffectVerification(result);
+
+      // An element or component action that resolved `{ success: false }` (a
+      // refusal, `focus_not_taken`, an element or component not found) is a
+      // failed step, as the native server's handler records it: its `error`
+      // becomes the run's `state.error`, and the run stops here.
+      const refused = failedActionResponse(step, result);
+      if (refused) {
+        return {
+          stepId: step.id,
+          stepType: step.type,
+          success: false,
+          result,
+          error: refused.error,
+          failureDetails: refused.failureDetails,
+          ...(effectVerification ? { effectVerification } : {}),
+          durationMs: performance.now() - startTime,
+          timestamp: Date.now(),
+        };
+      }
 
       return {
         stepId: step.id,

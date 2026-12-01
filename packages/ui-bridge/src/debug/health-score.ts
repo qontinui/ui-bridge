@@ -11,6 +11,7 @@ import type { AnyCapturedEvent } from './browser-capture-types';
 import type { BrowserEventCaptureLike } from './error-timeline';
 import type { ErrorSeverity } from './error-severity';
 import { classifyEvent, SEVERITY_RANK } from './error-severity';
+import { describeResourceStatus } from './shared-utils';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -85,6 +86,8 @@ function extractMessage(event: AnyCapturedEvent): string {
       return event.message;
     case 'resource-error':
       return `Failed to load ${event.tagName}: ${event.resourceUrl}`;
+    case 'resource-status':
+      return describeResourceStatus(event);
     case 'hmr':
       return event.message;
     case 'ws-disconnection':
@@ -157,6 +160,16 @@ export function computeHealthReport(
   let topIssueRank = SEVERITY_RANK.noise + 1; // Start worse than any real severity
 
   for (const event of events) {
+    // A same-document replay is listed and streamed, not scored: the reporting
+    // capture's event counts. A carried copy is scored: that event died with its page.
+    if (
+      event.type === 'resource-status' &&
+      event.kind === 'status' &&
+      event.reportedLiveAs &&
+      !event.fromPreviousDocument
+    ) {
+      continue;
+    }
     const { severity } = classifyEvent(event);
 
     switch (severity) {

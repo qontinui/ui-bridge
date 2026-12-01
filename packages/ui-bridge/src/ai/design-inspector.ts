@@ -9,6 +9,9 @@
 
 import type {
   ExtendedComputedStyles,
+  FocusCaveat,
+  FocusNotHeldReason,
+  FocusVisibleMatch,
   InteractionStateName,
   StateStyles,
   StyleDiff,
@@ -16,6 +19,7 @@ import type {
   ElementDesignData,
   ResponsiveSnapshot,
 } from '../core/types';
+import { INTERACTION_STATES } from './interaction-states';
 import { classString } from '../core/class-name';
 import { REDACTED_VALUE, scrubContent, scrubContentRequired, verdictOf } from '../core/redaction';
 import { withRootWidthLock } from '../core/root-width-lock';
@@ -34,6 +38,8 @@ import {
   type ReportedTokens,
 } from './design-tokens';
 import { styleRules, type StyleBlock, type WalkedRule } from './stylesheet-walk';
+import { deepestActiveElement } from '../core/composed-tree';
+import { contrastOfColors } from '../specs/color-utils';
 import {
   graphFor,
   inlineNamesInScope,
@@ -120,14 +126,11 @@ const DESIGN_PROPERTIES: (keyof ExtendedComputedStyles)[] = [
 ];
 
 /**
- * Interaction states to cycle through for state variation capture
+ * Interaction states to cycle through for state variation capture. Declared
+ * in the DOM-free `./interaction-states`, so the relay server can validate a
+ * request against the same list.
  */
-export const INTERACTION_STATES: readonly InteractionStateName[] = [
-  'hover',
-  'focus',
-  'active',
-  'disabled',
-];
+export { INTERACTION_STATES };
 
 /**
  * Default viewport breakpoints
@@ -268,7 +271,9 @@ export function getElementDesignData(
 // ============================================================================
 
 /**
- * Capture style variations across interaction states (hover, focus, active, disabled).
+ * Capture style variations across interaction states (hover, focus,
+ * focus-visible, active, disabled). The `focus` entry carries `focusVisible`:
+ * whether the browser's own `:focus-visible` matched while it was held.
  *
  * Dispatches synthetic events to trigger state changes, reads computed styles,
  * then restores the element to its default state. All wrapped in try/finally.
@@ -326,18 +331,40 @@ async function captureEachState(
       // Apply the state. `hover`/`active` force the real CSS pseudo-class and
       // wait for the transitions it started, so the read below is the settled
       // state appearance rather than a frame of a fade.
-      restore = await applyInteractionState(el, stateName, borrowedFrom);
+      const applied = await applyInteractionState(el, stateName, borrowedFrom);
+      restore = applied.restore;
       await waitFrame();
 
       // Read styles in the new state
       const stateStyles = getExtendedComputedStyles(el);
       const diff = computeStyleDiff(defaultStyles, stateStyles);
 
-      results.push({
+      const entry: StateStyles = {
         state: stateName,
         styles: stateStyles,
         diffFromDefault: diff,
-      });
+      };
+      // Inside the hold: whether the browser's own `:focus-visible` matched
+      // the focus just applied, so a reader knows which focus appearance
+      // the `focus` entry's styles are — or why there is no focus appearance
+      // at all: `'not_focused'` (the focus never landed) or
+      // `'document_unfocused'` (it landed, but the document or frame has no
+      // focus, so no ring is drawn).
+      if (stateName === 'focus') entry.focusVisible = readFocusVisible(el);
+      // The focus-visible entry: `forced` is whether the ring was forced at
+      // apply time. When it was not, `notForcedReason` is `'not_focused'` (the
+      // focus never landed) and the styles are the unfocused ones. When it was
+      // forced while the document or frame had no focus, `focusCaveat` is
+      // `'document_unfocused'`: the forced rules applied, but rules that also
+      // need a real `:focus` could not match. `focused` is whether `el` still
+      // held focus when the styles were read (after the force and the frame).
+      if (stateName === 'focus-visible') {
+        entry.forced = applied.forced ?? false;
+        if (applied.notForcedReason) entry.notForcedReason = applied.notForcedReason;
+        if (applied.focusCaveat) entry.focusCaveat = applied.focusCaveat;
+        entry.focused = holdsFocus(el);
+      }
+      results.push(entry);
     } finally {
       // Always restore to default state
       if (restore) await restore();
@@ -541,15 +568,21 @@ async function captureUnderRootWidthLock(
  * Returns a ratio like 4.5 (for 4.5:1 contrast).
  *
  * Colors should be in CSS color format (rgb, rgba, hex, or named).
+ *
+ * Returns `null` (UNKNOWN) when either color cannot be parsed, the
+ * foreground paints nothing (alpha 0), or the background is not opaque (what
+ * shows through it is not known here). An
+ * unparseable color is never substituted with a default: a made-up black would
+ * fabricate a ratio (and a pass or fail) the page does not have. A partially
+ * transparent foreground is composited over the background, so 50% black on
+ * white measures as the grey it renders (about 4:1), not 21:1.
  */
-export function computeContrastRatio(fgColor: string, bgColor: string): number {
-  const fgLuminance = getRelativeLuminance(parseColor(fgColor));
-  const bgLuminance = getRelativeLuminance(parseColor(bgColor));
-
-  const lighter = Math.max(fgLuminance, bgLuminance);
-  const darker = Math.min(fgLuminance, bgLuminance);
-
-  return (lighter + 0.05) / (darker + 0.05);
+export function computeContrastRatio(fgColor: string, bgColor: string): number | null {
+  const fg = normalizedColorOf(fgColor);
+  const bg = normalizedColorOf(bgColor);
+  if (fg === null || bg === null) return null;
+  // One contrast rule for the package (`specs/color-utils`).
+  return contrastOfColors(fg, bg);
 }
 
 /**
@@ -562,8 +595,10 @@ export function checkContrastCompliance(
   bgColor: string,
   fontSize: string,
   fontWeight: string
-): { ratio: number; passesAA: boolean; passesAAA: boolean } {
+): { ratio: number | null; passesAA: boolean | null; passesAAA: boolean | null } {
   const ratio = computeContrastRatio(fgColor, bgColor);
+  // Unparseable color: the verdict is UNKNOWN, not a pass or a fail.
+  if (ratio === null) return { ratio: null, passesAA: null, passesAAA: null };
   const isLargeText = isLargeTextForContrast(fontSize, fontWeight);
 
   return {
@@ -861,6 +896,17 @@ function computeStyleDiff(
   return diffs;
 }
 
+/** What {@link applyInteractionState} did: how to undo it, and (`focus-visible`) whether the ring was forced. */
+interface AppliedInteractionState {
+  restore: () => Promise<void>;
+  /** Set by `focus-visible`: whether `:focus-visible` was forced (the focus landed at apply time). */
+  forced?: boolean;
+  /** Set by `focus-visible` when `forced` is false: the focus did not land. */
+  notForcedReason?: 'not_focused';
+  /** Set by `focus-visible` when it forced while the document or frame had no focus. */
+  focusCaveat?: FocusCaveat;
+}
+
 /**
  * Apply an interaction state to an element and return the function that
  * restores it.
@@ -870,41 +916,362 @@ function computeStyleDiff(
  * they are FORCED through the in-place selector rewrite of `control/forced-hover.ts` —
  * the same primitive the `hover` action uses — and released (verified) by the
  * restore. `focus` uses the real `el.focus()` and restores the previously
- * focused element. `disabled` restores the element's own prior value.
+ * focused element; whether `:focus-visible` then matches is the browser's
+ * input-modality heuristic (Chromium: `false` when the last focus came from a
+ * pointer), so `focus-visible` focuses the element AND forces
+ * `:focus-visible` through the same rewrite, giving the keyboard-focus
+ * appearance whatever input preceded the read. When the focus does not land
+ * (a non-focusable, disabled or inert element, or a focus handler that moves
+ * focus elsewhere) nothing is forced: the element can never draw that ring.
+ * When it lands but the document (or its frame) has no focus — an agent
+ * inspecting a background window — the ring IS forced: the rewrite's
+ * `[data-ui-bridge-pseudo-focus-visible]` arm does not depend on document
+ * focus. The entry then carries `focusCaveat: 'document_unfocused'`, because
+ * rules that also need the real `:focus` (`:focus:focus-visible`) cannot match
+ * while the document lacks focus. `disabled` restores the element's own prior
+ * value.
  */
 async function applyInteractionState(
   el: HTMLElement,
   state: InteractionStateName,
   borrowedFrom?: ForcedPseudoHoldSnapshot
-): Promise<() => Promise<void>> {
+): Promise<AppliedInteractionState> {
   switch (state) {
     case 'hover':
     case 'active': {
       const { holdId } = await forcePseudoState(el, state, { borrowedFrom });
-      return async () => {
-        await releaseForcedPseudoStateIfOwner(holdId, 'explicit');
+      return {
+        restore: async () => {
+          await releaseForcedPseudoStateIfOwner(holdId, 'explicit');
+        },
       };
     }
-    case 'focus': {
-      const previous = document.activeElement;
-      el.focus();
-      return async () => {
-        if (previous instanceof HTMLElement && previous !== el && previous !== document.body) {
-          previous.focus();
-        }
-        if (document.activeElement === el) el.blur();
-      };
+    case 'focus':
+      return { restore: applyFocus(el) };
+    case 'focus-visible': {
+      const restoreFocus = applyFocus(el);
+      const hold = readFocusHold(el);
+      if (hold === 'not_focused') {
+        return { restore: restoreFocus, forced: false, notForcedReason: 'not_focused' };
+      }
+      try {
+        const { holdId } = await forcePseudoState(el, 'focus-visible', { borrowedFrom });
+        return {
+          forced: true,
+          ...(hold === 'document_unfocused' ? { focusCaveat: 'document_unfocused' as const } : {}),
+          restore: async () => {
+            try {
+              await releaseForcedPseudoStateIfOwner(holdId, 'explicit');
+            } finally {
+              await restoreFocus();
+            }
+          },
+        };
+      } catch (err) {
+        await restoreFocus();
+        throw err;
+      }
     }
     case 'disabled': {
       const control = el as HTMLButtonElement | HTMLInputElement;
       const wasDisabled = control.disabled;
       control.disabled = true;
-      return async () => {
-        control.disabled = wasDisabled;
+      return {
+        restore: async () => {
+          control.disabled = wasDisabled;
+        },
       };
     }
     default:
-      return async () => undefined;
+      return { restore: async () => undefined };
+  }
+}
+
+/**
+ * Focus `el` with the real `el.focus()`; the returned function puts the
+ * previous focus back.
+ *
+ * The previous focus is read BEFORE focusing, walking UP from `el`: its own
+ * shadow root, then its host's root, and so on (see
+ * {@link focusedShadowTreeOf}). The first shadow root on that path whose
+ * `activeElement` is set holds the focus, and that element (followed down
+ * through open shadow roots) is the previous focus. Every root on the path is
+ * reachable from `el`'s side, so this reads CLOSED roots too — a focus in a
+ * closed tree that encloses `el`, where the document only sees the outermost
+ * host. When no root on the path holds the focus, the previous focus is the
+ * deepest focused element of `el`'s own document, followed down through OPEN
+ * shadow roots rather than the document's retargeted `activeElement`.
+ * Focusability is duck-typed, so an element of an iframe's realm is restored
+ * too.
+ *
+ * When `el` is inside a frame, `el.focus()` also makes its frame the active
+ * element of every ancestor document — the page's focus moves into the frame.
+ * So the focus of each same-origin ANCESTOR document is recorded too, read
+ * from the frame's side the same way (so a closed tree enclosing the frame is
+ * read; see {@link recordAncestorFocus}), and the restore puts each
+ * one back after `el`'s own document, innermost first and the top document
+ * last, so the page's focus ends where it was. An ancestor that had nothing
+ * focused gets its frame blurred instead. The walk stops at the first
+ * cross-origin parent, which cannot be read or restored.
+ *
+ * The limits:
+ * - a focus inside a CLOSED shadow root that is NOT on `el`'s path up (a
+ *   sibling component's closed tree, in `el`'s document or an ancestor's) is
+ *   unreadable, so it is restored to the host only. A host without
+ *   `delegatesFocus` that is not itself focusable takes no focus, so the focus
+ *   falls to the body; with `delegatesFocus` it goes to the host's first
+ *   focusable element, not necessarily the one it was on;
+ * - documents above a cross-origin frame are not restored.
+ *
+ * After the restore, `el`'s document is read again the same way it was
+ * recorded. The restore blurs `el` only when that read is not the recorded
+ * element and `el` is still the active element of its tree chain, so it never
+ * undoes the focus it just restored (a previous focus inside a
+ * `delegatesFocus` host), and an `el` that was already focused before the
+ * read stays focused. That test is {@link isActiveInTreeChain}, NOT
+ * {@link holdsFocus}: in a document or frame without focus `el` is still its
+ * `activeElement`, and must still be blurred.
+ */
+function applyFocus(el: HTMLElement): () => Promise<void> {
+  const doc = el.ownerDocument;
+  const tree = focusedShadowTreeOf(el);
+  const readFocus = (): Element | null => deepestActiveElement(tree ?? doc);
+  const previous = readFocus();
+  const ancestors = recordAncestorFocus(doc);
+  // `:focus-visible` does not depend on scroll position, and nothing scrolls
+  // back afterwards, so the read's own focus must not scroll the page.
+  el.focus({ preventScroll: true });
+  return async () => {
+    if (previous === el) {
+      if (!isActiveInTreeChain(el)) el.focus({ preventScroll: true });
+    } else {
+      if (previous && previous !== doc.body && previous.isConnected && isFocusable(previous)) {
+        (previous as HTMLElement).focus({ preventScroll: true });
+      }
+      if (readFocus() !== previous && isActiveInTreeChain(el)) el.blur();
+    }
+    restoreAncestorFocus(ancestors);
+  };
+}
+
+/** What one ancestor document had focused before `el.focus()`. */
+interface AncestorFocus {
+  doc: Document;
+  /** The frame element in `doc` that leads down to `el`'s document. */
+  frame: Element;
+  /**
+   * What {@link ancestorFocusOf} read in `doc` before the focus (its body when
+   * nothing was focused).
+   */
+  previous: Element | null;
+}
+
+/**
+ * The focus of each same-origin ancestor document of `doc`, as
+ * {@link ancestorFocusOf} reads it from the frame on the chain, innermost
+ * first, read before `el.focus()` moves the page's focus into the frame.
+ * Stops at the first parent that cannot be read (cross-origin:
+ * `frameElement` is `null`, or reading the frame or its document's focus
+ * throws).
+ */
+function recordAncestorFocus(doc: Document): AncestorFocus[] {
+  const out: AncestorFocus[] = [];
+  let current = doc;
+  for (;;) {
+    let frame: Element | null;
+    let parent: Document;
+    let previous: Element | null;
+    try {
+      frame = current.defaultView?.frameElement ?? null;
+      if (!frame) break;
+      parent = frame.ownerDocument;
+      previous = ancestorFocusOf(parent, frame);
+    } catch {
+      break;
+    }
+    out.push({ doc: parent, frame, previous });
+    current = parent;
+  }
+  return out;
+}
+
+/**
+ * What `doc` has focused, as seen from the frame on the chain: the frame
+ * itself when it is the active element of its tree chain (read by walking UP
+ * from it, so a frame inside a CLOSED shadow root is recognised). Otherwise it
+ * is read the way `applyFocus` reads `el`'s own document: the nearest shadow
+ * root on the frame's way UP that holds the focus (so a focus in a CLOSED tree
+ * that encloses the frame is read, not just its host), else the deepest
+ * focused element of `doc` (which stops at a closed host off that path).
+ */
+function ancestorFocusOf(doc: Document, frame: Element): Element | null {
+  if (isActiveInTreeChain(frame)) return frame;
+  const tree = focusedShadowTreeOf(frame);
+  return deepestActiveElement(tree ?? doc);
+}
+
+/**
+ * Put each recorded ancestor focus back, innermost first so the top
+ * document's own focus is set last and wins. An ancestor whose recorded focus
+ * was its frame on the chain needs nothing (restoring the inner document left
+ * it there), nor does one whose focus already equals the recorded element.
+ * One that had nothing focused gets that frame blurred, when the frame is the
+ * active element of its tree chain (read by walking up from the frame, so a
+ * frame inside a closed shadow root counts). So does one whose recorded
+ * element took no focus back (a non-focusable host of a closed shadow root
+ * off the frame's path: its real focus inside cannot be read or restored), so
+ * the page focus never stays in the frame. Focus calls pass `preventScroll`,
+ * so a restore never scrolls the page.
+ */
+function restoreAncestorFocus(ancestors: AncestorFocus[]): void {
+  for (const { doc, frame, previous } of ancestors) {
+    try {
+      if (previous === frame) continue;
+      if (ancestorFocusOf(doc, frame) === previous) continue;
+      if (previous && previous !== doc.body && previous.isConnected && isFocusable(previous)) {
+        (previous as HTMLElement).focus({ preventScroll: true });
+        // A recorded element that takes no focus (a non-focusable host of a
+        // closed shadow root off the frame's path, whose real focus inside
+        // cannot be read) leaves the page focus in the frame: take it out, as
+        // the own document does.
+        if (ancestorFocusOf(doc, frame) !== frame) continue;
+      }
+      if (isActiveInTreeChain(frame) && isFocusable(frame)) (frame as HTMLElement).blur();
+    } catch {
+      // A document that became unreadable mid-read: nothing to restore.
+    }
+  }
+}
+
+/** Duck-typed, so an element of another frame's realm counts. */
+function isFocusable(el: Element): boolean {
+  return typeof (el as Partial<HTMLElement>).focus === 'function';
+}
+
+/**
+ * The nearest shadow root on `el`'s way UP (its own root, then its host's
+ * root, and so on) whose `activeElement` is set: the tree that holds the
+ * current focus, read from `el`'s side, so CLOSED roots on that path are
+ * readable. `null` when no shadow root on the path holds the focus (it is in
+ * the document's light tree, or in a tree off `el`'s path).
+ */
+function focusedShadowTreeOf(el: Element): ShadowRoot | null {
+  let tree = el.getRootNode() as FocusRoot;
+  while (tree.nodeType === DOCUMENT_FRAGMENT_NODE && tree.host) {
+    if (tree.activeElement) return tree as ShadowRoot;
+    tree = tree.host.getRootNode() as FocusRoot;
+  }
+  return null;
+}
+
+/** The `activeElement`/`host` view of a tree root (document or shadow root), realm-independent. */
+type FocusRoot = Node & { activeElement?: Element | null; host?: Element };
+
+const DOCUMENT_NODE = 9;
+const DOCUMENT_FRAGMENT_NODE = 11;
+
+/**
+ * Whether `el` holds focus.
+ *
+ * Walks UP from `el`: `el` must be its own tree's `activeElement`, then that
+ * tree's shadow host must be ITS tree's `activeElement`, and so on to the
+ * document — which must itself have focus (`document.hasFocus()` not
+ * `false`), and, when it is a frame's document, the frame element must hold
+ * focus in its parent the same way. A parent that cannot be read (a
+ * cross-origin frame) does not fail the check: it is UNKNOWN, not unfocused.
+ * Walking up needs no access to a shadow root's internals, so an element
+ * inside a CLOSED shadow root is read correctly (its own root is reachable
+ * from inside it). Node types and `host` are compared instead of
+ * `instanceof`, so elements of an iframe's realm work too.
+ *
+ * A host is its tree's `activeElement` whenever anything inside its shadow
+ * tree has focus (retargeting), so when `el`'s OPEN shadow root has an
+ * `activeElement` the focus is inside `el`, not on it: `el` holds focus then
+ * only if its shadow root has `delegatesFocus` (that is where `el.focus()`
+ * sends it). A host whose shadow root is CLOSED cannot be told apart this
+ * way — its tree is not observable from outside — so it reads as holding
+ * focus whenever the focus is inside its closed tree.
+ */
+function readFocusHold(el: Element): FocusHold {
+  const own = el.shadowRoot;
+  if (own?.activeElement && own.delegatesFocus !== true) return 'not_focused';
+  let node: Element = el;
+  for (;;) {
+    const root = node.getRootNode() as FocusRoot;
+    if (root.activeElement !== node) return 'not_focused';
+    if (root.nodeType === DOCUMENT_FRAGMENT_NODE && root.host) {
+      node = root.host;
+      continue;
+    }
+    if (root.nodeType !== DOCUMENT_NODE) return 'not_focused';
+    return documentHoldsFocus(root as unknown as Document) ? 'held' : 'document_unfocused';
+  }
+}
+
+/**
+ * Whether `el` holds focus: {@link readFocusHold} answers `'held'`, so it is
+ * the active element of its tree chain AND its document (and frame) has
+ * focus. Used for REPORTING (`focused`, `forced`, `focusVisible`).
+ */
+function holdsFocus(el: Element): boolean {
+  return readFocusHold(el) === 'held';
+}
+
+/**
+ * Whether `el` is the active element of its tree chain, whether or not its
+ * document has focus: {@link readFocusHold} answers anything but
+ * `'not_focused'`. Used by the RESTORE, which must undo `el.focus()` even in a
+ * document or frame without focus, where `el` stays its `activeElement`.
+ */
+function isActiveInTreeChain(el: Element): boolean {
+  return readFocusHold(el) !== 'not_focused';
+}
+
+/**
+ * Why {@link readFocusHold} did not answer `'held'`: the element is not the
+ * focused element of its document (`'not_focused'`), or it is, but the
+ * document or its frame does not have focus (`'document_unfocused'`).
+ */
+type FocusHold = 'held' | FocusNotHeldReason;
+
+/**
+ * Whether `doc` has focus: `hasFocus()` is not `false`, and, for a frame's
+ * document, the frame element holds focus in its parent. A parent that cannot
+ * be read (cross-origin: `frameElement` is `null`, or a read throws) is
+ * UNKNOWN and does not fail the check.
+ */
+function documentHoldsFocus(doc: Document): boolean {
+  if (doc.hasFocus?.() === false) return false;
+  let frame: Element | null;
+  try {
+    frame = doc.defaultView?.frameElement ?? null;
+  } catch {
+    return true;
+  }
+  if (!frame) return true;
+  try {
+    return holdsFocus(frame);
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Whether the browser's own `:focus-visible` matches `el` right now.
+ * When `el` does not hold focus there is no focus appearance to classify, and
+ * the answer says why — never `false`, which means the pointer-focus
+ * appearance: `'not_focused'` (`el` is not the active element of its tree
+ * chain) or `'document_unfocused'` (it is, but its document or frame has no
+ * focus). `'unknown'` when `matches` throws (an engine without the selector):
+ * a match that could not be read is never reported as `false`.
+ */
+export function readFocusVisible(el: Element): FocusVisibleMatch {
+  const hold = readFocusHold(el);
+  if (hold !== 'held') return hold;
+  try {
+    return el.matches(':focus-visible');
+  } catch {
+    return 'unknown';
   }
 }
 
@@ -930,45 +1297,53 @@ function waitFrame(): Promise<boolean> {
 /** How long `waitFrame` waits for an animation frame before going on without one. */
 const FRAME_FALLBACK_MS = 50;
 
+/** Values that parse as a colour but do not name one (see `normalizedColorOf`). */
+const NON_COLOR_KEYWORDS = new Set([
+  'transparent',
+  'currentcolor',
+  'inherit',
+  'initial',
+  'unset',
+  'revert',
+  'revert-layer',
+]);
+
 /**
- * Parse a CSS color value to [r, g, b] (0-255 range)
+ * A CSS color value as the engine computes it (through a probe element), or as
+ * written with no DOM, or `null` when it names no colour of its own. The
+ * result is read by the shared colour grammar (`specs/color-utils`). Chromium
+ * computes an `oklch()` / `lab()` colour to that same function, never to
+ * `rgb()`, so that grammar must read it. Never defaults: a caller must treat
+ * `null` as UNKNOWN.
  */
-function parseColor(color: string): [number, number, number] {
+function normalizedColorOf(color: unknown): string | null {
+  // A JavaScript caller can pass anything; a non-string is no colour.
+  if (typeof color !== 'string') return null;
+  const keyword = color.trim().toLowerCase();
+  // These parse, but name no colour of their own: a CSS-wide keyword or
+  // `currentcolor` computes to the probe's INHERITED colour, and `transparent`
+  // shows whatever is behind it. Either would fabricate a ratio.
+  if (NON_COLOR_KEYWORDS.has(keyword)) return null;
+  // A `var()` reference resolves against the PROBE's custom properties (what
+  // it inherits from <body>), not the caller's element, so it is not this
+  // colour either; an undefined one computes to the inherited colour.
+  if (keyword.includes('var(')) return null;
   // Try to use a temporary element for reliable parsing
   if (typeof document !== 'undefined') {
     const temp = document.createElement('div');
     temp.style.color = color;
+    // The engine drops a value it cannot parse, leaving the property empty; the
+    // computed color would then be the INHERITED one, not this color's.
+    if (temp.style.color === '') return null;
     temp.style.display = 'none';
     document.body.appendChild(temp);
     const computed = window.getComputedStyle(temp).color;
     document.body.removeChild(temp);
-
-    const match = computed.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-    if (match) {
-      return [parseInt(match[1], 10), parseInt(match[2], 10), parseInt(match[3], 10)];
-    }
+    return computed;
   }
 
-  // Fallback: try to parse directly
-  const rgbMatch = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-  if (rgbMatch) {
-    return [parseInt(rgbMatch[1], 10), parseInt(rgbMatch[2], 10), parseInt(rgbMatch[3], 10)];
-  }
-
-  // Default to black
-  return [0, 0, 0];
-}
-
-/**
- * Compute relative luminance per WCAG 2.1
- * https://www.w3.org/TR/WCAG21/#dfn-relative-luminance
- */
-function getRelativeLuminance(rgb: [number, number, number]): number {
-  const [r, g, b] = rgb.map((c) => {
-    const sRGB = c / 255;
-    return sRGB <= 0.03928 ? sRGB / 12.92 : Math.pow((sRGB + 0.055) / 1.055, 2.4);
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // No DOM: read the value as written.
+  return color;
 }
 
 /**

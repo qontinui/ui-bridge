@@ -23,6 +23,7 @@ import type { SnapshotUndoContext } from '../undo/types';
 import type { SnapshotShortcutContext } from '../shortcuts/types';
 import type { Scrubbed } from './redaction';
 import type { Observation } from '../observation/observation';
+import type { DensityLandmark } from '../density/schema';
 // Snapshot identity (plan `2026-08-20-ui-bridge-snapshot-identity-and-selector-candidates`
 // Phase 1). `snapshot-signature` imports nothing, so this creates no cycle.
 import type { SnapshotFreshness, SnapshotSignature } from './snapshot-signature';
@@ -122,9 +123,12 @@ export interface ElementState {
    */
   enabled: boolean;
   /**
-   * The native DOM `disabled` IDL property ONLY (`<button disabled>`,
-   * `<input disabled>`, …). `false` for elements that have no such property.
-   * This is the signal that actually stops the browser dispatching events.
+   * Native disabled as the browser applies it: the element's own `disabled`
+   * property (`<button disabled>`, `<input disabled>`, …) or inherited
+   * `:disabled` (a control in a `<fieldset disabled>` outside its first
+   * `<legend>`, an `<option>` in an `<optgroup disabled>`). `false` for
+   * elements that can be neither. This is the signal that actually stops the
+   * browser dispatching events.
    */
   disabled: boolean;
   /**
@@ -139,8 +143,13 @@ export interface ElementState {
   /** ARIA role attribute value (e.g. "tablist", "tab", "button") */
   role?: string;
   /**
-   * Computed accessible name (aria-label > aria-labelledby > associated label
-   * > title > text). §4.6 CONTENT-bearing — `Scrubbed<string>`: a raw DOM
+   * Computed accessible name, `core/a11y` `resolveAccessibleName`: the W3C
+   * accname order (aria-labelledby > aria-label > associated / wrapping
+   * label > subtree text > title), then a text-like input's placeholder, then
+   * a derived name (data-testid, id, icon token). `nameSource` names the rung;
+   * its attribution (`attributeNameSource`) tests aria-label before
+   * aria-labelledby and title before subtree text, which only matters when two
+   * rungs yield the same string. §4.6 CONTENT-bearing — `Scrubbed<string>`: a raw DOM
    * string cannot be assigned here, only a value routed through the
    * `core/redaction` minters (`scrubContent`).
    */
@@ -176,8 +185,13 @@ export interface ElementState {
   textContent?: Scrubbed<string>;
   /** Inner HTML of the element (sanitized) */
   innerHTML?: string;
-  /** href for anchor elements */
-  href?: string;
+  /**
+   * href for anchor elements. §4.6 CONTENT-bearing — `Scrubbed<string>`: a
+   * URL can carry a secret (`/reset?token=…`), so inside a
+   * `data-bridge-redact` boundary it collapses to the sentinel, exactly as the
+   * render-log's `attributes.href` does.
+   */
+  href?: Scrubbed<string>;
   /**
    * All `data-*` attributes of the element, keyed camelCase per
    * `HTMLElement.dataset` (e.g. `data-claude-session-id` →
@@ -203,6 +217,27 @@ export interface ElementState {
   ariaExpanded?: boolean;
   /** ARIA checked state (switches, checkboxes with role="switch"/"checkbox", can be true/false/'mixed') */
   ariaChecked?: boolean | 'mixed';
+  /**
+   * Whether this element is busy: `true` only when the element's OWN
+   * `aria-busy` attribute is the literal `"true"`; every other value
+   * (`"false"`, `""`, `"yes"`, …) and absence read `false`.
+   *
+   * Always set, unlike the set-only-when-present `ariaPressed` /
+   * `ariaExpanded`: WAI-ARIA defines `aria-busy` as a global state whose
+   * default is `false` on every element, so absence is a reading ("not busy"),
+   * not "not applicable". Leaving it `undefined` would make a wait on
+   * `{ state: { ariaBusy: false } }` hang on every element that never declared
+   * the attribute.
+   *
+   * Only the element's own attribute is read; a busy ANCESTOR does not make
+   * this element busy. Page-wide busy regions are the idle detector's signal
+   * (`idle/loading-indicators.ts`), which reads the same attribute for a
+   * different question — "is the page loading" versus "is this element" — so
+   * both can be true without contradiction. The request-scoped attribute
+   * projection (`core/element-projection.ts`) still reports the raw attribute
+   * value when asked.
+   */
+  ariaBusy: boolean;
   /** Computed styles relevant for automation and visual debugging */
   computedStyles?: {
     // Visibility & interaction
@@ -257,7 +292,12 @@ export interface ElementState {
   /** HTML5 constraint validation state (form controls only) */
   validationState?: {
     valid: boolean;
-    validationMessage?: string;
+    /**
+     * §4.6 VALUE-bearing — `Scrubbed<string>`: a browser's message can quote
+     * the entered value (e.g. an email field's "include an '@' in 'x'"), so it
+     * is hidden wherever the value is (password fields and boundaries).
+     */
+    validationMessage?: Scrubbed<string>;
     valueMissing?: boolean;
     typeMismatch?: boolean;
     patternMismatch?: boolean;
@@ -268,14 +308,19 @@ export interface ElementState {
     stepMismatch?: boolean;
     customError?: boolean;
   };
-  /** HTML5 constraint attributes (form controls only) */
+  /**
+   * HTML5 constraint attributes (form controls only). The string attributes
+   * are §4.6 CONTENT-bearing — `Scrubbed<string>`: inside a boundary every
+   * attribute value collapses (as the render-log `attributes` record does);
+   * the numeric lengths carry no text.
+   */
   constraints?: {
-    pattern?: string;
+    pattern?: Scrubbed<string>;
     minLength?: number;
     maxLength?: number;
-    min?: string;
-    max?: string;
-    step?: string;
+    min?: Scrubbed<string>;
+    max?: Scrubbed<string>;
+    step?: Scrubbed<string>;
   };
   /**
    * Media observation for images, video, canvas, SVG elements. Already
@@ -287,13 +332,20 @@ export interface ElementState {
   /** Whether this element is within the viewport bounds (separate from `visible` which also checks display/opacity) */
   inViewport?: boolean;
   /**
-   * Why `visible` is false, when it is. `visible` folds six different
+   * Why `visible` is false, when it is. `visible` folds seven different
    * causes together (zero-size, `display:none`, `visibility:hidden`,
-   * `opacity:0`, out-of-viewport, covered by another element) and a
-   * consumer reading the bare boolean cannot tell "scrolled away" from
-   * "a widget is on top of it" — which are opposite bugs.
+   * `opacity:0`, out-of-viewport, cut off by an ancestor's overflow,
+   * covered by another element) and a consumer reading the bare boolean
+   * cannot tell "scrolled away" from "a widget is on top of it" — which
+   * are opposite bugs.
+   *
+   * `clipped` — every sampled point lies outside the region the element's
+   * containing-block chain lets it paint into (a nav item scrolled out of
+   * its sidebar, text past a `truncate` parent). Nothing covers it, so no
+   * `occludedBy` accompanies it; `clipScrollable` says whether scrolling
+   * reveals it.
    */
-  visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'no-layout';
+  visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'clipped' | 'no-layout';
   /**
    * Identifier of the element painting on top of this one, when the
    * hit-test found anything covering it. The UI Bridge registry id where
@@ -306,8 +358,31 @@ export interface ElementState {
    * vanished.
    */
   occludedBy?: string;
-  /** Share of the sampled points another element owns, 0-100. */
+  /**
+   * Share of the sampled points another element owns, 0-100 — measured over
+   * the points inside the element's clip box only, so a partly clipped label
+   * is not reported as partly covered.
+   */
   occludedPct?: number;
+  /**
+   * Share of the sampled points an ancestor's overflow cuts off, 0-100.
+   * Present only when above 0. `100` pairs with `visibilityReason: 'clipped'`;
+   * below it `visible` follows the occlusion verdict over the in-clip points
+   * (a truncated label nothing covers stays `visible: true`). Clipping is never
+   * occlusion and names no occluder.
+   */
+  clippedPct?: number;
+  /**
+   * Whether every ancestor that clipped a sample is `auto`/`scroll` on the
+   * axis it clipped — i.e. the user can scroll the clipped part into view.
+   * `false` for an `overflow: hidden` / `clip` cut (truncated text). Present
+   * only alongside `clippedPct`.
+   *
+   * A bound, not a proof: it can over-report. Content cut on the side BEFORE a
+   * scroller's scroll origin (above or left of it, or right of / below it on a
+   * reversed axis) reads `true` although no scroll can reveal it.
+   */
+  clipScrollable?: boolean;
   /**
    * Laid-out content width vs. the visible box, in CSS pixels. When
    * `scrollWidth > clientWidth` the text is horizontally truncated —
@@ -842,7 +917,13 @@ export interface RegisteredElement {
   type: ElementType;
   /** Human-readable label */
   label?: string;
-  /** Available standard actions for this element */
+  /**
+   * Available standard actions for this element. On a registry row whose
+   * actions were not declared, this is an accessor that re-infers the list
+   * from the live node on EVERY read and returns a new array each time, so
+   * never compare it by reference or mutate it in place; assigning it declares
+   * a list.
+   */
   actions: StandardAction[];
   /** Custom actions specific to this element */
   customActions?: Record<string, CustomAction>;
@@ -1746,8 +1827,10 @@ export interface ActionFailureDetails {
   timeoutMs?: number;
   /**
    * Why the element was disabled (set on disabled-signal failure paths).
-   * `native` = the element's `disabled` DOM property/attribute is set;
-   * `aria` = `aria-disabled="true"` without a native disabled property;
+   * `native` = the element is natively disabled: its own `disabled`
+   *   property, or inherited `:disabled` (a `<fieldset disabled>` outside its
+   *   first `<legend>`, an `<optgroup disabled>`);
+   * `aria` = `aria-disabled="true"` without native disabled;
    * `pointer-none` = effective `pointer-events: none` blocks interaction.
    * Precedence when several apply: native > aria > pointer-none.
    */
@@ -1978,6 +2061,28 @@ export interface SnapshotRegistrationMetadata {
    * `activeTab` by the runner's snapshot handler for the same reason.
    */
   route?: string;
+  /**
+   * How many content elements (headings, paragraphs, cells — anything that
+   * passed `shouldRegisterContent`) are on the page with NO row, because a
+   * registration cap was full: the injected seeder's 500, or an embedded
+   * `useAutoRegister`'s `contentDiscovery.maxContentElements`. Exact, not a
+   * lower bound, and current: a refused element that later gets a row leaves
+   * the count. A check that reads text rows (`text_over_image_contrast`) has not
+   * seen the whole page when this is above 0. A number only — no page text.
+   *
+   * Exact across sources: it is the union of every source's refused elements,
+   * less any that left the page or that some source (another hook, the seeder)
+   * has since given a row, so two sources over one page do not double-count.
+   * Each source re-derives its set on its own passes, so an element that stops
+   * being registrable without leaving the page (its text cleared) stays counted
+   * until that source's next pass.
+   *
+   * This SDK sends it once every counting source has measured, 0 when nothing
+   * was refused. ABSENT is UNKNOWN, never 0: an SDK that predates the field, or
+   * a source that has not measured yet (a hook before its first content pass,
+   * any source right after a registry `clear()`).
+   */
+  contentDropped?: number;
 }
 
 /**
@@ -2168,7 +2273,7 @@ export interface BridgeSnapshot {
     accessibleName?: Scrubbed<string>;
     /**
      * WHICH RUNG produced `accessibleName` — `'aria-label'`, `'aria-labelledby'`,
-     * `'label'`, `'title'`, `'text'`, `'derived'`, or `'none'`.
+     * `'label'`, `'title'`, `'placeholder'`, `'text'`, `'derived'`, or `'none'`.
      *
      * Always present. `'none'` is an explicit statement that the element has no
      * name, which is a finding the page owner should act on — before this field
@@ -3271,7 +3376,43 @@ export interface ExtendedComputedStyles {
 /**
  * Interaction state name for state variation capture
  */
-export type InteractionStateName = 'default' | 'hover' | 'focus' | 'active' | 'disabled';
+export type InteractionStateName =
+  | 'default'
+  | 'hover'
+  | 'focus'
+  | 'focus-visible'
+  | 'active'
+  | 'disabled';
+
+/**
+ * Why an element did not count as holding focus.
+ * - `'not_focused'`: `el.focus()` did not land on it (a non-focusable,
+ *   disabled or inert element, or a focus handler that moved focus elsewhere).
+ * - `'document_unfocused'`: it IS the focused element of its document, but the
+ *   document does not have focus (`document.hasFocus()` is `false`: another
+ *   window or app is in front), or, in a frame, the frame element does not
+ *   hold focus in its parent. The browser draws no focus ring then.
+ */
+export type FocusNotHeldReason = 'not_focused' | 'document_unfocused';
+
+/**
+ * A caveat on a FORCED `focus-visible` entry. `'document_unfocused'`: the
+ * element was the focused element of its document, but the document (or its
+ * frame) had no focus — typically a background window. The ring was forced and
+ * the rules the rewrite reaches applied, but any rule that also needs the real
+ * `:focus` (for example `:focus:focus-visible`) could not match.
+ */
+export type FocusCaveat = 'document_unfocused';
+
+/**
+ * Whether the browser's own `:focus-visible` matched an element while the
+ * inspector held it focused. A {@link FocusNotHeldReason} when the element did
+ * not hold focus: there is no focus appearance to classify. `'unknown'` when
+ * the match could not be read (an engine without the selector makes `matches`
+ * throw). None of these is ever reported as `false`, which means the
+ * pointer-focus appearance.
+ */
+export type FocusVisibleMatch = boolean | FocusNotHeldReason | 'unknown';
 
 /**
  * Style diff entry: a property that changed from default state
@@ -3289,6 +3430,49 @@ export interface StateStyles {
   state: InteractionStateName;
   styles: ExtendedComputedStyles;
   diffFromDefault: StyleDiff[];
+  /**
+   * Present on the `focus` entry only: whether the browser's own
+   * `:focus-visible` matched while `el.focus()` held the element, read by
+   * `el.matches(':focus-visible')` before the focus was restored. `false`
+   * means the `focus` entry's styles are the `:focus`-without-`:focus-visible`
+   * appearance (Chromium answers `false` to a programmatic focus that follows
+   * a pointer focus); the `focus-visible` entry forces the other appearance.
+   * `'not_focused'`: the focus never landed, so the entry's styles are the
+   * unfocused ones. `'document_unfocused'`: the focus landed but the document
+   * (or its frame) has no focus, so no focus ring is drawn.
+   */
+  focusVisible?: FocusVisibleMatch;
+  /**
+   * Present on the `focus-visible` entry only: whether `:focus-visible` was
+   * forced, decided at apply time right after `el.focus()`. `false` means the
+   * focus did not land and nothing was forced (`notForcedReason`). It is
+   * `true` when the focus landed, even in a document or frame without focus;
+   * `focusCaveat` then says so.
+   */
+  forced?: boolean;
+  /**
+   * Present on the `focus-visible` entry when `forced` is `false`:
+   * `'not_focused'` — the focus did not land, so the element can never draw a
+   * focus ring.
+   */
+  notForcedReason?: 'not_focused';
+  /**
+   * Present on the `focus-visible` entry when it was forced while the document
+   * or its frame had no focus: see {@link FocusCaveat}. It is fixed when the
+   * state is applied, while `focused` is read later, with the styles, so the
+   * two can disagree: `focused` is usually `false` alongside the caveat, but
+   * can be `true` if the window gained focus in between (and `focused` can be
+   * `false` without the caveat if the window lost focus, or something moved
+   * the focus, in between).
+   */
+  focusCaveat?: FocusCaveat;
+  /**
+   * Present on the `focus-visible` entry only: whether the element held focus
+   * when its styles were read (after the force and a frame). `forced: true`
+   * with `focused: false` means the focus moved away in between (a focus
+   * handler, an app timer): the styles carry the forced ring without focus.
+   */
+  focused?: boolean;
 }
 
 /**
@@ -3386,6 +3570,144 @@ export interface ElementDesignData {
     y: number;
     width: number;
     height: number;
+  };
+  /**
+   * The element's place in the page, read only for `/design/evaluate` (the
+   * structural quality metrics read it; `collectDesignData` with
+   * `structure: true`). Absent on every other design route, and on design data
+   * a caller built by hand — a metric that needs it then reports what it could
+   * not measure instead of a score it did not earn.
+   */
+  structure?: ElementStructure;
+}
+
+/** The kind of functional group an element belongs to (`ElementStructure.group`). */
+export type QualityGroupKind =
+  | 'search'
+  | 'form'
+  | 'table'
+  | 'toolbar'
+  | 'dialog'
+  | 'nav'
+  | 'list'
+  | 'region';
+
+/**
+ * Why an element is not rendered (`ElementStructure.hiddenReason`): the
+ * canonical visibility verdict's `hidden` (display none, visibility hidden,
+ * opacity 0 on it or an ancestor) and `no-layout` (no box), plus `clipped` for
+ * an element an ancestor's overflow clips away entirely with no scroll to
+ * bring it back (the visually-hidden pattern), and `detached`.
+ */
+export type QualityHiddenReason = 'hidden' | 'no-layout' | 'clipped' | 'detached';
+
+/**
+ * Structure the quality metrics read beside an element's rect and styles:
+ * whether it is rendered, its nearest registered ancestor, its scroll extent,
+ * its scrubbed text (text-bearing elements only), and the functional group
+ * (form, search, table, ...) it sits in. All rects are viewport-relative, as
+ * `ElementDesignData.rect` is.
+ */
+export interface ElementStructure {
+  /** Lower-case tag name. */
+  tagName: string;
+  /** Computed ARIA role, when one resolves. */
+  role?: string;
+  /** The nearest ancestor that is also in the evaluated batch. */
+  parentId?: string;
+  /**
+   * False when the element is not rendered (see `hiddenReason`). An element
+   * that is rendered but outside the viewport is `true`: off-screen is a
+   * position, not a visibility.
+   */
+  visible: boolean;
+  hiddenReason?: QualityHiddenReason;
+  /** Share of the element another element paints over, 0-100 (in-viewport elements only). */
+  occludedPct?: number;
+  scrollWidth: number;
+  clientWidth: number;
+  scrollHeight: number;
+  clientHeight: number;
+  /** Computed `text-overflow` (`clip`, `ellipsis`, ...). */
+  textOverflow?: string;
+  /** An ancestor below the page root scrolls or clips horizontally, registered or not. */
+  insideHorizontalScroller?: boolean;
+  /** A direct DOM child is a table or grid (tag `table`, role table/grid/treegrid), registered or not. */
+  holdsGridDirectly?: boolean;
+  /**
+   * Whether a truncated value has a way back to its full form, by attribute
+   * PRESENCE only (no text is read): a `title`, an `aria-label`, or an
+   * enclosing `<abbr>`.
+   */
+  fullValueRecovery?: { title: boolean; ariaLabel: boolean; abbr: boolean };
+  /**
+   * Whitespace-normalised text, read through the redaction-safe reader
+   * (`readScrubbedText`) and capped; only for text-bearing elements (headings,
+   * paragraphs, labels, header cells, captions, buttons, links, selects). The redaction
+   * sentinel when the element is inside a redaction boundary.
+   */
+  text?: string;
+  /** The `type` attribute of a `button` or `input`. */
+  controlType?: string;
+  /**
+   * The nearest landmark ancestor in the DOM (the element itself included),
+   * registered or not; null when none. Starts from the density metric's rule
+   * (`density/structure.ts` `landmarkOfRole` / `landmarkOfTag`: an explicit
+   * landmark role wins; a `header` / `footer` is banner / contentinfo only
+   * outside `article`/`aside`/`main`/`nav`/`section`), plus role-aware
+   * ancestor scoping that density's tag-only input cannot see (an ancestor's
+   * explicit sectioning role scopes; any other explicit role, `none` /
+   * `presentation` / `generic` included, removes its tag's scoping).
+   * Collection sets it on every element, so absent means "not collected",
+   * never "no landmark".
+   *
+   * Contract for design data built or posted by a producer other than this
+   * package's collection: set `landmark` on every element whose ancestry you
+   * know. It is the ONLY ancestry the quality metrics read for page chrome —
+   * `parentId` is not walked (the primary-content and disproportionate-space
+   * metrics stopped deriving chrome from the registered parent chain). So a
+   * leaf posted with `parentId` pointing into a registered `header` / `nav`
+   * but no `landmark` is classified by its own tag, role and group alone, and
+   * counts as prose / other, not chrome, in `primary-below-fold`'s `above`
+   * partition (the score is unaffected). Send `null` for a known "no
+   * landmark"; leave it absent only when the ancestry is genuinely unknown.
+   */
+  landmark?: DensityLandmark | null;
+  /** The nearest functional group ancestor (or the element itself). */
+  group?: {
+    /** The group element's registered id, else `<kind>#<n>` in document order. */
+    key: string;
+    kind: QualityGroupKind;
+    rect: { x: number; y: number; width: number; height: number };
+    /** The group's accessible label, or its labelled section's, scrubbed. */
+    label?: string;
+    /**
+     * A `list` group's item count, of rendered items only: the `li` /
+     * `role=listitem` elements whose nearest list is this one (a nested list's
+     * items, and those of a `ul[role=menu]` inside it, are not counted), or for
+     * a `role=feed` its top-level `article` / `role=article` children, else
+     * every top-level child. Absent on every other kind, and on design data a
+     * caller built by hand — a list without it is not ranked as the primary
+     * content (its items were not read).
+     */
+    itemCount?: number;
+    /**
+     * True on a `list` group that sits inside another list group (a tag list in a
+     * result card). The enclosing list is found by walking outward past lists too
+     * small to be primary content, so a tag list in a 2-item facet list in a
+     * 10-item results list is nested in the results, however far out they are.
+     */
+    nestedInList?: boolean;
+    /**
+     * True on a `list` group inside the page's own chrome, decided by the
+     * list's collected landmark (the same resolver as `landmark`): any
+     * landmark but `main` — `banner`, `navigation`, `contentinfo`,
+     * `complementary`. So a `header` / `footer` counts only when unscoped (one
+     * inside `main`, `article`, `section`, `aside`, `nav` or an ancestor with
+     * such a role is not a landmark), and an `aside` always does. A link list
+     * there is not the page's answer. A footer no landmark marks is not caught.
+     */
+    pageChrome?: boolean;
   };
 }
 

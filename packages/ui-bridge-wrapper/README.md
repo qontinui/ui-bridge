@@ -39,6 +39,45 @@ await transport.dispatch('login', { email: 'a@b.c', password: '...' });
 await transport.close();
 ```
 
+## A live session the runner can capture
+
+The runner's vision routes (`POST /ui-bridge/vision/capture` and the analyze,
+OCR and audit routes beside it) frame a WebSocket-transport app by relaying
+`getScreenshot` over its socket — and only to an app whose register frame
+advertises the `screenshot` capability. A Node process that owns a Playwright
+page opts in by handing that page to the live transport:
+
+```ts
+import WebSocket from 'ws';
+import { createTransport } from '@qontinui/ui-bridge-wrapper';
+
+const transport = createTransport({
+  kind: 'live',
+  runnerUrl: 'ws://127.0.0.1:9876/ui-bridge/ws',
+  appId: 'my-app',
+  appName: 'My app', // optional; defaults to appId (the runner requires both)
+  options: { webSocketCtor: WebSocket, screenshotPage: page },
+});
+await transport.ready();
+```
+
+`screenshotPage` registers the `getScreenshot` handler and advertises
+`screenshot` together, so the advertisement cannot drift from the behaviour.
+The reply is `{ screenshot: <base64 png>, width, height }` (CSS pixels); a
+capture is bounded at 10 s (`SCREENSHOT_TIMEOUT`, retryable) and a failed one
+answers a typed `SCREENSHOT_FAILED`. Without `screenshotPage` the runner refuses
+the app as a capture target by name (`FRAME_SOURCE_UNSUPPORTED`).
+`registerScreenshotCapture(registrar, page)` registers the same handler on any
+other transport that owns a page.
+
+A browser bundle (an extension content script, a page) imports the
+**browser-safe** entry `@qontinui/ui-bridge-wrapper/live` instead of the
+package root: the root re-exports Node-only transports and cannot load where
+there is no `require`. Both entries share one copy of `WrapperTransportError`,
+`HandlerRegistry` and `LiveSessionTransport` within a module format, so they
+may be mixed in one ESM (or one CJS) program — but not a `require` of one with
+an `import` of the other, which load separate copies.
+
 ## Package layout
 
 - `src/index.ts` — public surface (transports, helpers, types).
@@ -60,11 +99,11 @@ so **they run from any directory once installed** — there is no "must run from
 the ui-bridge repo root" coupling. Run via `npx @qontinui/ui-bridge-wrapper`
 or a global/dev install:
 
-| Bin | What it does |
-| --- | --- |
-| `ui-bridge-inject` | Drive the injected transport against a UI-Bridge-free page (exec one-shot actions, register as a relay tab, or capture frame-and-snapshot pairs — one, or a viewport × DPR × colour-scheme matrix). |
-| `ui-bridge-login-web` | Automated web login via the injected transport — drives the full Cognito OAuth redirect chain in one headless tab. Optionally asserts on-page text (`--expect-text`) and screenshots the authed landing (`--screenshot`/`--scroll-to`). Prints one JSON result line; exit 0 = login confirmed AND all expected text present. |
-| `ui-bridge-capture-specs` | Log in (same flow) then `goto` + snapshot a set of authed pages, writing one `<slug>.snapshot.json` per page. |
+| Bin                       | What it does                                                                                                                                                                                                                                                                                                                 |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ui-bridge-inject`        | Drive the injected transport against a UI-Bridge-free page (exec one-shot actions, register as a relay tab, or capture frame-and-snapshot pairs — one, or a viewport × DPR × colour-scheme matrix).                                                                                                                          |
+| `ui-bridge-login-web`     | Automated web login via the injected transport — drives the full Cognito OAuth redirect chain in one headless tab. Optionally asserts on-page text (`--expect-text`) and screenshots the authed landing (`--screenshot`/`--scroll-to`). Prints one JSON result line; exit 0 = login confirmed AND all expected text present. |
+| `ui-bridge-capture-specs` | Log in (same flow) then `goto` + snapshot a set of authed pages, writing one `<slug>.snapshot.json` per page.                                                                                                                                                                                                                |
 
 Each bin supports `--help`.
 
@@ -108,7 +147,12 @@ When installing the wrapper standalone you must therefore also:
 > already on the module path.
 
 Credentials for the login/capture bins come from `--email`/`--password` or the
-env vars `UIB_LOGIN_EMAIL` / `UIB_LOGIN_PASSWORD`. Git Bash callers should
+env vars `UIB_LOGIN_EMAIL` / `UIB_LOGIN_PASSWORD`. `ui-bridge-login-web` also
+takes `--password-stdin` (since 0.16.0), which reads the password from stdin —
+`ui-bridge-login-web --email "$E" --password-stdin <<<"$PASS"` — so it is in
+no argv and no environment, which matters for a `--keep-open` process that
+stays alive for the whole run. Exactly one trailing newline is stripped, and
+`--password` with it is refused. Git Bash callers should
 prefix `MSYS_NO_PATHCONV=1` so a leading-slash `--success` / path value is not
 rewritten into a Windows path before the bin sees it.
 
@@ -162,7 +206,7 @@ ui-bridge-inject --url http://127.0.0.1:3000/ \
   `clear`, `params`, `fromSnapshotId`, …). Two other spellings are accepted:
   `elementId` in place of `id`, and a flat payload such as
   `{"id":"<id>","action":"type","text":"hi"}`, which, minus `id` / `elementId`,
-  *is* the request. No key *beside* a `request` object is silently dropped: a
+  _is_ the request. No key _beside_ a `request` object is silently dropped: a
   top-level `action` or request field there must equal the same field inside
   `request` (an agreeing duplicate is accepted); one that is only at the top
   level, or at both levels with different values, is refused, and so are an
@@ -358,6 +402,26 @@ icon) is pinned to the colour it had, so only glyphs change. `{"hidden":false}`
 writes every `style` attribute back byte for byte (`restore.verified: true`),
 without the text fading back in; a TTL (`ttlMs`, default 30000) restores the
 page by itself if the run dies.
+
+A restore that is not verified says why, with one field per cause, and
+`verified` is computed from those fields alone:
+
+| Field                                      | Set when                                                                                                                                                                                             |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `driftCount`                               | the app changed a property this control owns after the hide last re-asserted it; it is left as the app set it (a change the hide already re-asserted over is adopted and restored, and is not drift) |
+| `mismatchCount`                            | a style the restore wrote did not read back as recorded                                                                                                                                              |
+| `sheetStillAdopted`                        | the pseudo-element stylesheet is still adopted in a root the hide put it into                                                                                                                        |
+| `sheetStillHasRules`                       | the pseudo-element stylesheet could not be emptied, so every root still listing it keeps its rules                                                                                                   |
+| `untrustedMarkers` / `unrestorableMarkers` | a copy of a hidden element carried a marker the control cannot vouch for, or one with no usable original                                                                                             |
+
+So a restore with `driftCount` non-zero and every other cause field present
+and clear is drift alone: the page's own change, with everything the hide wrote
+taken back. `mismatchCount`, `sheetStillAdopted` and `sheetStillHasRules` can
+be missing from a reply. An SDK version that predates them does not send them,
+and the current one can pass such a restore on: a show with nothing hidden
+hands back the page's last restore as it is, and another copy of the SDK in the
+same page (an older app bundle beside the injected runtime, say) may have made
+it. Treat a missing field as unknown, not as clear.
 
 #### Sourcing credentials from SSM (qontinui operators)
 

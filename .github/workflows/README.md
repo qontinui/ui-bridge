@@ -29,11 +29,11 @@ updating the blob pin in each `route` step, never by editing it — under
 `auto`, a copy that does not match its pin routes to the hosted floor). The
 repository variable `UIBRIDGE_CI_LINUX_LANE` picks the lane:
 
-| Value | `route` | The routed jobs |
-|---|---|---|
-| `auto` | runs | the pool, unless it is stalled (a pool job queued 10 min or more), saturated (4 or more queued) or unreadable — then the hosted floor |
-| `self-hosted` | skipped | the pool, with no overflow: a dead pool queues them for up to 24 h |
-| `hosted`, unset, anything else | skipped | the hosted floor (the kill switch) |
+| Value                          | `route` | The routed jobs                                                                                                                       |
+| ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `auto`                         | runs    | the pool, unless it is stalled (a pool job queued 10 min or more), saturated (4 or more queued) or unreadable — then the hosted floor |
+| `self-hosted`                  | skipped | the pool, with no overflow: a dead pool queues them for up to 24 h                                                                    |
+| `hosted`, unset, anything else | skipped | the hosted floor (the kill switch)                                                                                                    |
 
 What `auto` costs: `route` itself runs on a hosted runner, so a run still waits
 for one hosted job before its pool jobs start — and when `route` picks the floor,
@@ -94,11 +94,11 @@ Runs `scripts/check-runner-contract.mjs` (zero dependencies, no build step)
 against a checkout of the sibling runner repo. **Two modes, and the split is
 the safety property:**
 
-| Event | Sibling tree | Route drift / extraction failure |
-|---|---|---|
-| `pull_request` | the commit in `.github/sibling-pins.conf` | **gating** |
-| `push` to `main` | same pin | advisory |
-| `schedule` (nightly) / `workflow_dispatch` | runner's default branch (pin bypassed) | advisory |
+| Event                                      | Sibling tree                              | Route drift / extraction failure |
+| ------------------------------------------ | ----------------------------------------- | -------------------------------- |
+| `pull_request`                             | the commit in `.github/sibling-pins.conf` | **gating**                       |
+| `push` to `main`                           | same pin                                  | advisory                         |
+| `schedule` (nightly) / `workflow_dispatch` | runner's default branch (pin bypassed)    | advisory                         |
 
 **"Advisory" is scoped to the peer, not to the job.** Route drift and
 extraction failure are softened there, because a moving peer repo must never
@@ -107,7 +107,7 @@ the peer's doing: a usage error, and a **sibling-provenance violation** — the
 run being handed a runner tree this repo did not ask for.
 
 The gating job must never float on the runner's `main` — a runner land exposing
-a route this repo does not declare would then red *this* repo's main, which is
+a route this repo does not declare would then red _this_ repo's main, which is
 the same defect pointed the other way. Only the advisory nightly floats, and a
 rotting pin therefore shows up as a growing nightly warning rather than as
 silence.
@@ -117,7 +117,7 @@ passes `--expect-sibling pinned|floating` and the checker fails closed if the
 sibling resolver's own `source` output disagrees. That covers the ways the pin
 can quietly stop applying — manifest deleted or renamed, the `qontinui-runner`
 line dropped from it, or the `mode` step regressing to an empty `pin_file` —
-each of which is only a *log line* inside the resolver, not an error.
+each of which is only a _log line_ inside the resolver, not an error.
 
 On the pinned arm it also checks the pin is **ours**: the resolver looks for a
 relative `pin-file` in the action's own repo as well as this workspace, and the
@@ -133,13 +133,42 @@ too — deliberately, in a reviewable diff.
 
 `scripts/check-runner-contract.test.mjs` covers the provenance logic (every
 `source` string the resolver can emit, both `--expect-sibling` arms, the
-absent-vs-empty splits, and the entry-module guard). It runs in the same job,
+absent-vs-empty splits, and the entry-module guard) and the reading of the
+runner's own accepted-divergence lists: both shapes `runner_only_baseline` /
+`sdk_only_baseline` take in the runner's `mod.rs` — an inline
+`let NAME: .. = [ .. ].into_iter().collect();` and the
+`fn NAME() -> .. { [ .. ].into_iter().collect() }` form the runner hoisted to at
+`786329ddb` — each held to that exact tail, and refused (fail-closed: exit 2 on
+a gating run, an annotated exit 0 on an advisory one) in any other shape rather
+than harvested. When the runner changes the shape
+again, teach `parseRunnerBaselines` the new one; never loosen the tail check.
+It runs in the same job,
 before the sibling is fetched — it needs no runner tree and no `npm ci` — and is
 gating on every event, since it asserts only this repo's own logic.
 
 Run it locally before pushing a route change: see
 [CONTRIBUTING.md](../../CONTRIBUTING.md) → "Adding or removing a route in
 `UI_BRIDGE_ROUTES`".
+
+### `vision-conformance.yml` — the vision fixture against qontinui-schemas
+
+`packages/ui-bridge/src/vision/conformance/vision-assertions.json` is a byte
+copy of qontinui-schemas' vision-core conformance fixture, at the commit its
+sidecar `vision-assertions.source.json` records. ci.yml's test run holds the
+in-tab evaluator to every case of the copy, but cannot see qontinui-schemas.
+This workflow does, with no dependencies installed:
+
+| Event | qontinui-schemas tree | A mismatch |
+|---|---|---|
+| `pull_request` | the commit the sidecar records | **gating** |
+| `push` to `main` | same commit | advisory |
+| `schedule` (nightly) / `workflow_dispatch` | the default branch | advisory: a warning to re-vendor |
+
+As in `runner-contract.yml`, "advisory" covers only what the peer can cause.
+The copy matching its own sidecar (`sync-vision-conformance.mjs --check`, no
+source) is checked first and is hard on every event. qontinui-schemas is
+public, so no secret is needed. To re-vendor after a warning, run the command
+the warning prints, then run the port's conformance test over the new cases.
 
 ### `ci-integrity.yml` — guard gating workflows from self-edits
 
@@ -148,10 +177,10 @@ touches `.github/workflows/**` or `.github/actions/**`. Every such file counts a
 a gate, except this README (listed in the guard's `NON_GATING`, with the reason).
 The guard never checks out PR code; it reads the diff through the API.
 
-| The PR... | It needs |
-|---|---|
-| touches no workflow or action | nothing |
-| only ADDS (a new job or file; nothing existing altered) | label `ci:gate-change=declared` |
+| The PR...                                                              | It needs                                                                       |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| touches no workflow or action                                          | nothing                                                                        |
+| only ADDS (a new job or file; nothing existing altered)                | label `ci:gate-change=declared`                                                |
 | ALTERS or REMOVES an existing job, or changes anything outside `jobs:` | label `ci:gate-change=alters-a-gate`, plus one line per finding in the PR body |
 
 Body lines are matched as WHOLE lines, each on its own line starting at column
@@ -191,8 +220,8 @@ always-green syntax gate.
 
 ## Running the full smoke locally
 
-The full smoke runs from your own dev machine, where the supervisor + backend
-+ a primary runner already exist — no CI job involved.
+The full smoke runs from your own dev machine, where the supervisor, backend
+and a primary runner already exist — no CI job involved.
 
 Prerequisites:
 

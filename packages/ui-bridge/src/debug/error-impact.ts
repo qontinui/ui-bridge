@@ -14,6 +14,7 @@ import type { AnyCapturedEvent } from './browser-capture-types';
 import type { ErrorSeverity } from './error-severity';
 import { classifyEvent } from './error-severity';
 import { computeFingerprint } from './error-fingerprint';
+import { describeResourceStatus } from './shared-utils';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -84,6 +85,7 @@ function extractMessage(event: AnyCapturedEvent): string {
   if (event.type === 'network')
     return `${event.method} ${event.requestUrl} ${event.status ?? event.kind}`;
   if (event.type === 'resource-error') return `${event.tagName} load failed: ${event.resourceUrl}`;
+  if (event.type === 'resource-status') return describeResourceStatus(event);
   return event.type;
 }
 
@@ -155,6 +157,16 @@ export class ErrorImpactAssessor {
     const results: ErrorImpact[] = [];
 
     for (const event of events) {
+      // A same-document replay is not assessed: the reporting capture's own event
+      // is. A carried copy is: that event did not survive the navigation.
+      if (
+        event.type === 'resource-status' &&
+        event.kind === 'status' &&
+        event.reportedLiveAs &&
+        !event.fromPreviousDocument
+      ) {
+        continue;
+      }
       const { severity } = classifyEvent(event);
       if (severity === 'warning' || severity === 'noise') continue;
       results.push(this.assessImpact(event));

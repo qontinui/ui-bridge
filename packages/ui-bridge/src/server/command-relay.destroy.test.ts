@@ -27,8 +27,8 @@ function busStub(overrides: Partial<RelayBus> = {}) {
     subscribeResponse: vi.fn(() => vi.fn()),
     registerTab: vi.fn(),
     unregisterTab: vi.fn(),
-    isTabKnown: vi.fn(async () => false),
-    holdsElsewhere: vi.fn(async () => false),
+    isTabKnown: vi.fn(async (): Promise<boolean | null> => false),
+    holdsElsewhere: vi.fn(async (): Promise<boolean | null> => false),
     registerCommand: vi.fn(),
     forgetCommand: vi.fn(),
     isCommandKnown: vi.fn(async (): Promise<boolean | null> => false),
@@ -286,7 +286,7 @@ describe('CommandRelay.destroy()', () => {
     const bus = busStub({
       isTabKnown: vi.fn(
         () =>
-          new Promise<boolean>((resolve) => {
+          new Promise<boolean | null>((resolve) => {
             answer = resolve;
           })
       ),

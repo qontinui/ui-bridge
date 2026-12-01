@@ -23,6 +23,11 @@
  * `UB-VALIDATION-ERROR`. That is `domain_spec/ui-bridge` behaviour (8),
  * "degrade loudly". A field that is absent or JSON `null` is not given; a key
  * this module does not read (the adapters add `tabId`) is ignored.
+ *
+ * The `/design/evaluate` parse is exported on its own as `parseEvaluateRequest`
+ * — pure, with no DOM access — so a transport that cannot read the live DOM
+ * (the React Native server) validates with these same rules rather than a copy
+ * of them, and answers the same `INVALID_REQUEST` messages.
  */
 
 import type { ElementDesignData } from '../core/types';
@@ -33,13 +38,16 @@ import {
   reportedTokensOf,
   type ReportedTokens,
 } from '../ai/design-tokens';
-import { evaluateQuality, isMetricEnabled } from './quality-evaluator';
+import { evaluateQuality, isMetricEnabled, qualityContextProblem } from './quality-evaluator';
 import { BUILT_IN_CONTEXTS, getContext } from './quality-contexts';
 import { CUSTOM_PROPERTY_METRICS } from './quality-metrics';
+import { collectStructure, measuredViewport } from '../ai/design-structure';
 import { createBaseline, diffSnapshots } from './quality-diff';
 import type {
   QualityContext,
   QualityEvaluationReport,
+  QualityMetricId,
+  QualityTextBlock,
   SnapshotBaseline,
   SnapshotDiffReport,
   ViewportDimensions,
@@ -150,38 +158,12 @@ function stringOf(body: RequestBody, key: string, route: string): string | undef
   return value;
 }
 
-/**
- * A metric's configuration in a custom context. Each field may be left out,
- * because the evaluator supplies the default, but a given one must be usable:
- * a non-numeric weight would turn the overall score into NaN.
- */
-function isMetricConfig(value: unknown): boolean {
-  if (!isObject(value)) return false;
-  if (isGiven(value.enabled) && typeof value.enabled !== 'boolean') return false;
-  if (isGiven(value.weight) && !(isFiniteNumber(value.weight) && value.weight >= 0)) return false;
-  if (isGiven(value.thresholds)) {
-    const t = value.thresholds;
-    if (!isObject(t) || !isFiniteNumber(t.good) || !isFiniteNumber(t.warning)) return false;
-  }
-  return true;
-}
-
 function customContextOf(body: RequestBody, route: string): QualityContext | undefined {
   const context = body.customContext;
   if (!isGiven(context)) return undefined;
-  if (!isObject(context) || typeof context.name !== 'string' || !isObject(context.metrics)) {
-    throw new QualityRequestError(
-      `${route}: customContext must be an object with a string name and a metrics object`
-    );
-  }
-  for (const [metricId, config] of Object.entries(context.metrics)) {
-    if (!isMetricConfig(config)) {
-      throw new QualityRequestError(
-        `${route}: customContext.metrics.${metricId} must be an object whose enabled is a ` +
-          'boolean, weight a finite number >= 0, and thresholds { good, warning } finite numbers'
-      );
-    }
-  }
+  // The evaluator's own shape rule, so every transport refuses the same bodies.
+  const problem = qualityContextProblem(context);
+  if (problem !== null) throw new QualityRequestError(`${route}: customContext${problem}`);
   return context as unknown as QualityContext;
 }
 
@@ -199,13 +181,60 @@ function requestedContext(
   if (custom) return custom;
   const name = stringOf(body, 'context', route) ?? 'general';
   const declared = styleGuide?.qualityContexts;
-  if (declared && Object.prototype.hasOwnProperty.call(declared, name)) return declared[name];
+  if (declared && Object.prototype.hasOwnProperty.call(declared, name)) {
+    // A context the loaded style guide declares is request input too: refuse an
+    // unusable one as a request error, before any design data is collected.
+    const context: unknown = declared[name];
+    const problem = qualityContextProblem(context);
+    if (problem !== null) {
+      throw new QualityRequestError(`${route}: quality context "${name}"${problem}`);
+    }
+    return context as QualityContext;
+  }
   const builtIn = getContext(name);
   if (builtIn) return builtIn;
   const available = [...Object.keys(BUILT_IN_CONTEXTS), ...Object.keys(declared ?? {})];
   throw new QualityRequestError(
     `Unknown quality context: "${name}". Available: ${available.join(', ')}`
   );
+}
+
+/** A `/design/evaluate` request, validated. */
+export interface ParsedEvaluateRequest {
+  /** The elements to evaluate; absent means every registered element. */
+  elementIds?: string[];
+  /**
+   * The viewport the request names. Absent when the request names none, so
+   * each transport supplies its own default (the window on web, the screen on
+   * React Native).
+   */
+  viewport?: ViewportDimensions;
+  /** The context the request resolves to (see `requestedContext`). */
+  context: QualityContext;
+}
+
+/**
+ * Validate a `/design/evaluate` request body and resolve its quality context,
+ * checking body, `elementIds`, `viewport`, `customContext` then `context`, so a
+ * body wrong in two fields is refused for the first. Throws
+ * `QualityRequestError` (`INVALID_REQUEST`) on a malformed body or an unknown
+ * context name. Pure: it reads neither `window` nor `document`, so every
+ * transport — including one with no DOM — runs this one rule set.
+ */
+export function parseEvaluateRequest(
+  request: unknown,
+  styleGuide: Pick<StyleGuideConfig, 'qualityContexts'> | null | undefined
+): ParsedEvaluateRequest {
+  const route = '/design/evaluate';
+  const body = bodyOf(request, route);
+  const elementIds = elementIdsOf(body, route);
+  const viewport = viewportOf(body, route);
+  const context = requestedContext(body, route, styleGuide);
+  return {
+    ...(elementIds !== undefined ? { elementIds } : {}),
+    ...(viewport !== undefined ? { viewport } : {}),
+    context,
+  };
 }
 
 // ============================================================================
@@ -220,6 +249,12 @@ export interface DesignCollectOptions {
   includePseudoElements?: boolean;
   /** Attribute design properties to tokens (probes the page); default `true`. */
   attributeTokens?: boolean;
+  /**
+   * Add `structure` to each element (visibility, nearest registered ancestor,
+   * scroll extent, scrubbed text of text-bearing elements, functional group);
+   * default `false`. Only `/design/evaluate` reads it.
+   */
+  structure?: boolean;
 }
 
 /**
@@ -248,7 +283,11 @@ export function collectDesignBatch(
   elements: readonly QualityElementSource[],
   elementIds?: readonly string[],
   options: DesignCollectOptions = {}
-): { elements: ElementDesignData[] } & ReportedTokens {
+): {
+  elements: ElementDesignData[];
+  textBlocks?: QualityTextBlock[];
+  textBlocksTruncated?: boolean;
+} & ReportedTokens {
   const wanted = elementIds ? new Set(elementIds) : null;
   const live: Array<QualityElementSource & { element: HTMLElement }> = [];
   for (const el of elements) {
@@ -264,18 +303,24 @@ export function collectDesignBatch(
           live.map((el) => el.element)
         );
   try {
-    const designData = live.map((el) =>
-      getElementDesignData(el.element, {
+    const structure = options.structure ? collectStructure(live) : null;
+    const designData = live.map((el) => {
+      const data = getElementDesignData(el.element, {
         elementId: el.id,
         label: el.label,
         type: el.type,
         customProperties,
         includePseudoElements: options.includePseudoElements,
         attributeTokens: options.attributeTokens,
-      })
-    );
+      });
+      const s = structure?.structure.get(el.id);
+      return s ? { ...data, structure: s } : data;
+    });
     return {
       elements: designData,
+      ...(structure
+        ? { textBlocks: structure.textBlocks, textBlocksTruncated: structure.textBlocksTruncated }
+        : {}),
       // After the elements: the scopes they sit in are registered as they are read.
       ...(customProperties ? reportedTokensOf(customProperties.tokens) : noReportedTokens()),
     };
@@ -288,10 +333,23 @@ function windowViewport(): ViewportDimensions {
   return { width: window.innerWidth, height: window.innerHeight };
 }
 
+/** The metrics that read `ElementDesignData.structure`. */
+const STRUCTURE_METRICS: readonly QualityMetricId[] = [
+  'elementDensity',
+  'whitespaceRatio',
+  'contentOverflow',
+  'informationDensity',
+  'containerEfficiency',
+  'viewportUtilization',
+  'localDensityBalance',
+  'horizontalBalance',
+  'verticalBalance',
+];
+
 /**
  * Answer `/design/evaluate`: the 28 metrics as values, under the requested
- * context (see `requestedContext`). Throws `QualityRequestError` on a
- * malformed body or an unknown context name. The stylesheets are walked for
+ * context (see `requestedContext`), parsed by `parseEvaluateRequest`. Throws
+ * `QualityRequestError` on a malformed body or an unknown context name. The stylesheets are walked for
  * custom properties only when the context enables a metric that reads them.
  */
 export function evaluateRegisteredQuality(
@@ -299,15 +357,17 @@ export function evaluateRegisteredQuality(
   request: unknown,
   styleGuide: Pick<StyleGuideConfig, 'qualityContexts'> | null | undefined
 ): QualityEvaluationReport {
-  const route = '/design/evaluate';
-  const body = bodyOf(request, route);
-  const elementIds = elementIdsOf(body, route);
-  const viewport = viewportOf(body, route) ?? windowViewport();
-  const context = requestedContext(body, route, styleGuide);
-  const designData = collectDesignData(elements, elementIds, {
+  const { elementIds, viewport, context } = parseEvaluateRequest(request, styleGuide);
+  const batch = collectDesignBatch(elements, elementIds, {
     customProperties: CUSTOM_PROPERTY_METRICS.some((id) => isMetricEnabled(context, id)),
+    structure: STRUCTURE_METRICS.some((id) => isMetricEnabled(context, id)),
   });
-  return evaluateQuality(designData, viewport, context);
+  // A caller-supplied viewport is a hypothetical one: the document's measured
+  // extent belongs to the window's, so it is attached only then.
+  return evaluateQuality(batch.elements, viewport ?? measuredViewport(), context, {
+    textBlocks: batch.textBlocks,
+    textBlocksTruncated: batch.textBlocksTruncated,
+  });
 }
 
 /**

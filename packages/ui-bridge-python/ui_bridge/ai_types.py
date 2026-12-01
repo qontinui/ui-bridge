@@ -9,10 +9,11 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from .diagnostics import UiBridgeErrorCode
 from .observation import UnknownCode
-from .types import ElementState
+from .types import ActionErrorCodeValue, ElementState
 
 # ============================================================================
 # Search Types
@@ -268,6 +269,18 @@ class AssertionType(str, Enum):
     COUNT = "count"
     ATTRIBUTE = "attribute"
     CSS_PROPERTY = "cssProperty"
+    CSS_PROPERTY_IN_SET = "cssPropertyInSet"
+    CSS_PROPERTY_RANGE = "cssPropertyRange"
+    TOKEN_COMPLIANCE = "tokenCompliance"
+    NO_OVERLAP = "noOverlap"
+    MIN_SPACING = "minSpacing"
+
+
+class AssertionRange(BaseModel):
+    """Range bounds for a ``cssPropertyRange`` assertion (TS ``{ min?, max? }``)."""
+
+    min: float | None = None
+    max: float | None = None
 
 
 class AssertionRequest(BaseModel):
@@ -278,9 +291,24 @@ class AssertionRequest(BaseModel):
     expected: Any | None = None
     attribute_name: str | None = Field(default=None, alias="attributeName")
     property_name: str | None = Field(default=None, alias="propertyName")
+    allowed_values: list[str] | None = Field(default=None, alias="allowedValues")
+    """Allowed values (for ``cssPropertyInSet``)."""
+    range: AssertionRange | None = None
+    """Range bounds (for ``cssPropertyRange``)."""
+    token_path: str | None = Field(default=None, alias="tokenPath")
+    """Design-token path (for ``tokenCompliance``, e.g. ``"colors.primary"``)."""
     timeout: int | None = None
     message: str | None = None
     fuzzy: bool | None = None
+    related_target: str | SearchCriteria | None = Field(default=None, alias="relatedTarget")
+    """The second element a spatial check (``noOverlap``, ``minSpacing``) compares with.
+
+    Required for those two: the SDK refuses a spatial check without one (or with
+    search criteria that select nothing) as ``unmeasured`` / ``UB-VALIDATION-ERROR``.
+    A ``SearchCriteria`` here sends ``fuzzy: true`` unless set, as for every target.
+    """
+    min_gap: float | None = Field(default=None, alias="minGap")
+    """Minimum gap in pixels between the two elements (for ``minSpacing``)."""
 
     model_config = {"populate_by_name": True}
 
@@ -298,6 +326,16 @@ class AssertionUnmeasured(BaseModel):
 
     code: UnknownCode
     detail: str
+
+
+class AssertionSearchDetails(BaseModel):
+    """Element-lookup metadata on an assertion result (TS ``searchDetails``)."""
+
+    confidence: float
+    match_reasons: list[str] = Field(alias="matchReasons")
+    candidate_count: int = Field(alias="candidateCount")
+
+    model_config = {"populate_by_name": True}
 
 
 class AssertionResult(BaseModel):
@@ -322,12 +360,35 @@ class AssertionResult(BaseModel):
     actual: Any = None
     """What was measured. Absent on the wire for an ``unmeasured`` check, which has no value."""
     failure_reason: str | None = Field(None, alias="failureReason")
+    failure_code: ActionErrorCodeValue | None = Field(None, alias="failureCode")
+    """Stable machine-readable diagnostic code, set on every ``passed == False`` result.
+
+    A ``UB-ASSERT-*`` code for a check that compared a value and failed; the
+    ``UB-OBS-*`` code of ``unmeasured.code`` for an unmeasured one; or
+    ``UB-VALIDATION-ERROR`` when the request named nothing it could compare
+    (e.g. ``noOverlap`` / ``minSpacing`` without a ``related_target``). A known
+    code is promoted to ``UiBridgeErrorCode``; one this build does not know
+    stays a ``str``.
+    """
     suggestion: str | None = None
     element_state: ElementState | None = Field(None, alias="elementState")
+    search_details: AssertionSearchDetails | None = Field(None, alias="searchDetails")
+    """How the target was resolved: match confidence, reasons, candidate count."""
     duration_ms: float = Field(alias="durationMs")
     timestamp: int
 
     model_config = {"populate_by_name": True}
+
+    @field_validator("failure_code", mode="before")
+    @classmethod
+    def _coerce_failure_code(cls, v: Any) -> Any:
+        """Promote a known code to the enum; pass an unrecognised one through."""
+        if isinstance(v, str):
+            try:
+                return UiBridgeErrorCode(v)
+            except ValueError:
+                return v
+        return v
 
 
 class BatchAssertionRequest(BaseModel):

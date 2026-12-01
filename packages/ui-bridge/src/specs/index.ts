@@ -111,6 +111,7 @@ export {
   runStyleAudit,
   evaluateConstraint,
 } from './style-validator';
+export type { StyleValidationOptions } from './style-validator';
 
 // Design-inspection requests: the one implementation both in-package transports
 // (server handlers, browser command handlers) answer `/design/element/:id/styles`,
@@ -127,6 +128,8 @@ export {
   elementStylesOf,
   designSnapshotOf,
   responsiveSnapshotsOf,
+  parseDesignSnapshotRequest,
+  parseResponsiveSnapshotsRequest,
   designAuditOf,
   viewportConstraintsOf,
   DesignRequestError,
@@ -148,6 +151,8 @@ export type {
   DesignSnapshotResponse,
   ResponsiveSnapshotsRequest,
   ResponsiveSnapshotsResponse,
+  ParsedDesignSnapshotRequest,
+  ParsedResponsiveSnapshotsRequest,
   DesignAuditRequest,
   DesignAuditResponse,
   StyleGuideDesignAuditReport,
@@ -155,10 +160,27 @@ export type {
   HeuristicDesignAuditIssue,
 } from './design-request';
 
+// The pure core of `/design/audit`: `designAuditOf` above is its web adapter,
+// and the React Native server reaches `auditDesign` through this entry with an
+// adapter over its registered elements, so both answer with one model. No DOM
+// access.
+export { auditDesign } from './design-audit-core';
+export type {
+  DesignAuditAdapter,
+  HeuristicInput,
+  HeuristicId,
+  HeuristicCoverage,
+  HeuristicCoverageStatus,
+  HeuristicCoverageDeclaration,
+} from './design-audit-core';
+
 // `/design/evaluate*` requests over registered elements — the same shared
-// implementation pattern, exported for the same reason.
+// implementation pattern, exported for the same reason. `parseEvaluateRequest`
+// is the pure body parse alone, so a transport with no DOM (the React Native
+// server) refuses with the same rules.
 export {
   evaluateRegisteredQuality,
+  parseEvaluateRequest,
   captureQualityBaseline,
   diffQualityBaseline,
   collectDesignData as collectRegisteredDesignData,
@@ -170,7 +192,74 @@ export type {
   QualityBaselineRequest,
   QualityDiffRequest,
   DesignCollectOptions,
+  ParsedEvaluateRequest,
 } from './quality-request';
+
+// Style inference (draft style guide + token drift from computed styles).
+// Pure — no DOM access — so the native package reaches it through this entry.
+export {
+  STYLE_CATEGORIES,
+  ORDINAL_PREFIX,
+  DEFAULT_MAX_PER_CATEGORY,
+  DEFAULT_COLOR_DELTA_E,
+  DEFAULT_PX_TOLERANCE,
+  DEFAULT_MAX_LISTED,
+  COLOR_MATCH_DELTA_E,
+  buildStyleInventory,
+  inferStyleGuideFromInventory,
+  computeTokenDrift,
+  styleValuesEquivalent,
+  canonicalColorsMatch,
+  lengthCategoryOfName,
+} from './style-inference';
+export type {
+  StyleCategory,
+  StyleSample,
+  StyleInventory,
+  StyleInventoryOptions,
+  InventoryEntry,
+  CategoryTruncation,
+  InferOptions,
+  InferredStyleGuide,
+  DeclaredTokenSet,
+  DeepPartialTokens,
+  DriftOptions,
+  DriftTolerance,
+  DriftVerdict,
+  DriftUnit,
+  NearestToken,
+  UndeclaredValue,
+  UnusedToken,
+  UnresolvedToken,
+  CategoryDrift,
+  CategoryDriftStatus,
+  ListTruncation,
+  TokenDriftReport,
+} from './style-inference';
+export {
+  DEFAULT_MAX_ELEMENTS,
+  StyleInferenceRequestError,
+  styleInferenceFailureCode,
+  parseInferBody,
+  parseDriftBody,
+  loadedGuideTokens,
+} from './style-inference-body';
+export type {
+  StyleSampleOptions,
+  InferBody,
+  DriftBody,
+  DeclaredSourceSpec,
+} from './style-inference-body';
+export { inferRegisteredStyleGuide, diffRegisteredDesignTokens } from './style-inference-request';
+export type {
+  StyleCaptureReport,
+  StyleInferenceResponse,
+  TokenDriftResponse,
+} from './style-inference-request';
+export type { StyleSampleScope } from './style-inference-body';
+// color-utils' parseColor delegates to style-color's: the quality metrics, the audit
+// heuristics and computeContrastRatio read colour through it.
+export { canonicalColor, deltaE2000 } from './style-color';
 
 // Quality evaluator types
 export type {
@@ -198,6 +287,9 @@ export {
   rgbToHsl,
   relativeLuminance,
   contrastRatio,
+  contrastOfColors,
+  isVisibleColor,
+  VISIBLE_ALPHA,
   colorDistance,
   clusterColors,
   isGrayscale,
@@ -212,7 +304,7 @@ export { METRIC_FUNCTIONS } from './quality-metrics';
 export { BUILT_IN_CONTEXTS, getContext, listContexts, mergeContext } from './quality-contexts';
 
 // Quality evaluator
-export { evaluateQuality } from './quality-evaluator';
+export { evaluateQuality, qualityContextProblem } from './quality-evaluator';
 
 // Snapshot diff
 export { createBaseline, diffSnapshots } from './quality-diff';

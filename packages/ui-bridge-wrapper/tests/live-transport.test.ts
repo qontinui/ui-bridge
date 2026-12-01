@@ -118,3 +118,56 @@ describe('LiveSessionTransport handshake refusal', () => {
     await transport.close();
   });
 });
+
+/**
+ * The runner's RegisterFrame requires a non-blank `appId` and `appName`
+ * (qontinui-runner src-tauri/src/mcp/ws_relay.rs): a frame missing either is
+ * refused and the socket closed before the ack, which the caller would see as
+ * DISCONNECTED "WebSocket closed before ack".
+ */
+describe('LiveSessionTransport register frame always carries appName', () => {
+  async function registerFrameFor(config: { appId?: string; appName?: string }) {
+    FakeWebSocket.last = null;
+    const transport = new LiveSessionTransport(
+      { kind: 'live', runnerUrl: 'ws://127.0.0.1:9876/ui-bridge/ws', ...config },
+      undefined,
+      { webSocketCtor: FakeWebSocket as never }
+    );
+    const ready = transport.ready();
+    const ws = await registered();
+    const frame = JSON.parse(ws.sent[0]!) as Record<string, unknown>;
+    ws.receive({ type: 'registered', appId: config.appId, connId: 1, acceptedAt: 0 });
+    await ready;
+    await transport.close();
+    return frame;
+  }
+
+  it('sends the configured appName', async () => {
+    const frame = await registerFrameFor({ appId: 'my-app', appName: 'My app' });
+    expect(frame['appName']).toBe('My app');
+  });
+
+  it('defaults appName to appId when only appId is configured', async () => {
+    const frame = await registerFrameFor({ appId: 'my-app' });
+    expect(frame['appName']).toBe('my-app');
+    expect(frame['appId']).toBe('my-app');
+  });
+
+  it('defaults a blank appName to appId', async () => {
+    const frame = await registerFrameFor({ appId: 'my-app', appName: '  ' });
+    expect(frame['appName']).toBe('my-app');
+  });
+
+  it('refuses a missing or blank appId with INVALID_CONFIG', () => {
+    for (const appId of [undefined, '', '   ']) {
+      expect(
+        () =>
+          new LiveSessionTransport(
+            { kind: 'live', runnerUrl: 'ws://127.0.0.1:9876/ui-bridge/ws', appId },
+            undefined,
+            { webSocketCtor: FakeWebSocket as never }
+          )
+      ).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
+    }
+  });
+});

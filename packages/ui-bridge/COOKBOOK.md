@@ -37,11 +37,12 @@ name author data such as `font-family`, `list-style-type`, `grid-area` or
 render-log capture, session recording, and the framework-store adapters
 (Formik / React Hook Form) — **and** the arbitrary-selector reads
 (`/control/page/read-value`, `/control/page/find-by-text`). Search/find paths
-also cannot be used as a *confirmation oracle* — a redacted element's secret
+also cannot be used as a _confirmation oracle_ — a redacted element's secret
 can't be confirmed by matching against it.
 
 **How it's enforced (not best-effort).** Two mechanisms make omission a build
 failure, not a silent leak:
+
 - **Typed projections** carry the content on a branded `Scrubbed<T>` wire
   type; a raw DOM string cannot be assigned into a client-facing field without
   a compile error.
@@ -49,7 +50,7 @@ failure, not a silent leak:
   `.value` / `.textContent` / `getAttribute('aria-label'|…)` reads in every
   projection module — a new ungated read fails `npm run lint`.
 
-**Addressability is preserved.** Redaction hides *content*, not *presence*: a
+**Addressability is preserved.** Redaction hides _content_, not _presence_: a
 redacted element still ships its `id`, `role`, geometry, and `data-testid`, so
 it stays findable and clickable by structural means. A bare password field
 keeps its "Password" label and stays addressable — only its value hides. Match
@@ -82,6 +83,7 @@ and the package root re-exports all of these. `REDACTED_VALUE` is only for
 producing the sentinel. Do not use it to detect redaction (see below).
 
 **What §4.6 does NOT cover** (state these to anyone relying on it):
+
 - **Shadow DOM / React portals.** The boundary walk follows `parentElement`
   only; content portalled to `document.body` from inside a boundary has no
   `data-bridge-redact` ancestor. **Re-declare the attribute on the portal
@@ -91,15 +93,15 @@ producing the sentinel. Do not use it to detect redaction (see below).
 - **Existence & geometry** — a redacted element's id/role/bbox/visibility still
   ship. Content is hidden; presence is not (by design — removing it would break
   addressability).
-- **Developer-set metadata *outside* a boundary survives** — a `label` /
+- **Developer-set metadata _outside_ a boundary survives** — a `label` /
   `description` / `aliases` you set explicitly on a non-redacted element is kept
-  (it isn't scraped DOM). *Inside* a boundary, everything content-derived is
+  (it isn't scraped DOM). _Inside_ a boundary, everything content-derived is
   scrubbed regardless of origin.
 - **`[REDACTED]` is a display convention, not a security oracle** — don't branch
   on the string; it's page-forgeable. Redaction state travels as structured
   data on the element, not as this sentinel.
 - **Not an adversarial control.** §4.6 is a developer-declared boundary against
-  *incidental* exposure of sensitive content to an AI client. A hostile page can
+  _incidental_ exposure of sensitive content to an AI client. A hostile page can
   always read its own DOM; this is not a defense against a malicious page.
 - Media metadata and the `ControlSnapshot` a11y fields are currently scrubbed at
   runtime (correct today) rather than brand-enforced; a follow-up brings them
@@ -205,10 +207,37 @@ curl -s -X POST "$BASE/ai/wait-for-element-condition" \
 Conditions:
 
 - `present` — element is registered (exists in the registry).
-- `visible` — attached, non-zero size, `offsetParent !== null`.
-- `clickable` — visible AND the click path would not refuse it: not
-  `disabled`, not `aria-disabled="true"`, AND computed `pointer-events` is not
-  `none` (including `none` inherited from an ancestor). This is the same
+- `visible` — the canonical visibility verdict every element row reports as
+  `state.visible` (`readElementVisibility`, `core/element-state`): laid out
+  (non-zero size), not `display: none` / `visibility: hidden` / `opacity: 0`,
+  inside the viewport, and not fully covered by another element or clipped
+  away by an ancestor. A partially covered element is visible; one scrolled
+  below the fold is not.
+- `clickable` — the next click on THIS arm would not be refused, so it
+  mirrors that arm's own click path rather than `visible`. Both arms share
+  one render check (`isRenderedForAction`, `core/element-state`): the node is
+  connected, has no `display: none` on itself or any flat-tree ancestor
+  (shadow hosts and slots included), is taken by a slot when its parent hosts
+  an open shadow root, and is not `visibility: hidden` or `collapse`; an
+  `<option>` is refused when it is itself hidden or sits in a `display: none`
+  `<optgroup>`, and is otherwise judged by its `<select>`. So a control inside
+  a `display: none` subtree is `clickable` on neither arm, and an option in a
+  closed dropdown is.
+  - the standalone server (HTTP executor) arm: the node is the one the
+    executor's click would act on, resolved by the executor's own chain (a
+    connected registry node, else by identifier, the target registry or its
+    discovery cache), so a detached registered node whose id now resolves to
+    a re-rendered replacement is judged on the replacement, and one that
+    resolves to nothing is not `clickable`. That node must pass the
+    executor's click pre-check (`getClickVisibilityReason`): the render check,
+    then no explicit zero inline size and no inline `-9999px` "visually
+    hidden" offset;
+  - the React relay arm: the relay dispatch gate's render check passes.
+  Either way a control scrolled below the fold, one at `opacity: 0`, one that
+  is `position: fixed` or one partly or fully covered is `clickable`. On top
+  of that, on both arms, the interaction blockers: not `disabled`, not
+  `aria-disabled="true"`, AND computed `pointer-events` is not `none`
+  (including `none` inherited from an ancestor). This is the same
   predicate as `ElementState.enabled` and `UIQuery.enabled()`, and the one a
   click-like action (`click`, `doubleClick`, `toggle`, …) is refused on, over
   both the HTTP executor and the React IPC relay. A hover-revealed
@@ -218,6 +247,9 @@ Conditions:
   forces the real CSS `:hover` state (the target and its ancestors), reports
   what it revealed under `forcedHover`, and holds it until `unhover`, the next
   `hover`, a completed write-class action such as the `click`, or `holdMs`.
+  A control hidden by its OWN style at rest (`opacity-0 group-hover:opacity-100`,
+  `hidden group-hover:block`) is not registered until then: the hover registers
+  it and lists it in `revealed` with `appeared: true` and the id to click.
 - `text-matches` — element exists AND its label/aria-label/title/textContent
   contains `text_match` (pass as a sibling field).
 
@@ -249,6 +281,35 @@ curl -s -X POST "$BASE/ai/wait-for-element-condition" \
   -H 'Content-Type: application/json' \
   -d '{"selector":{"title":"Confirm"},"condition":"clickable","timeout_ms":2000}'
 ```
+
+**Element actions are refused before dispatch, not only clicks.** The gate
+that `clickable` mirrors runs before every element action
+(`POST /control/element/{id}/action` and the React relay alike). A non-click
+action (`type`, `focus`, `setValue`, a custom action, …) on a node that fails
+the render check is refused as `UB-ELEM-NOT-VISIBLE` over HTTP and
+`ELEMENT_NOT_VISIBLE` over the relay. Only `unhover` and a page-level
+`scroll` are exempt from that render check. A natively disabled control
+refuses the verbs that would change or activate it — `type`, `sendKeys`,
+`clear`, `select`, `setValue`, `autocomplete`, `submit`, `reset`, `drag`,
+`focus`, the click-like actions and every custom action — as
+`UB-ELEM-DISABLED` over HTTP and `ELEMENT_NOT_ENABLED` over the relay. It
+still takes `hover`, `unhover`, `scroll`, `scrollIntoView` and `blur`, on both
+arms, so hovering a disabled button to read its "why disabled" tooltip works.
+Native disabled includes `disabled` inherited from a `<fieldset disabled>`
+(except for a control in that fieldset's first `<legend>`) and from an
+`<optgroup disabled>`.
+In-process callers of the SDK's action executor get both refusals too:
+`useUIElement().trigger`, workflow element-action steps and the
+natural-language executor all go through it, so none of them acts on such a
+node. `trigger` and the natural-language executor throw. A workflow
+element-action or component-action step whose action resolves
+`success: false` (a refusal, `focus_not_taken`, an element or component not
+found) is a FAILED step: it reports `success: false` with the action's
+`error` and `failureDetails` (the full response stays in `result`), the run's
+`error` is that step's, and the run stops there instead of continuing to the
+next step. An `<input type="hidden">` advertises no verb, since every verb is
+refused on it as not rendered, and `focus` is advertised only on a node that
+can take focus (refused with the element-kind refusal elsewhere).
 
 ---
 
@@ -371,34 +432,58 @@ curl -s -X POST "$BASE/control/batch-execute" \
   }'
 ```
 
-Supported step types:
+The step array is `actions` (alias `steps`); the stop flag is
+`stop_on_error` (also `stopOnError` / `stopOnFailure`), default `true`. The
+same body is served by the page (relay, `ui-bridge-inject --exec`) and
+in-process, through one implementation (`src/control/control-batch.ts`).
 
-- `action` — `{ type:"action", element_id, action, params? }`. Dispatched
-  through the same executor as `POST /control/element/:id/action`.
+Supported step types, each with an optional string `label` echoed on its
+result:
+
+- `action` — an element-action payload: `{ type:"action", id, request:{action, …} }`,
+  or `elementId` / the historical `element_id` in place of `id`, or a flat
+  `{ type:"action", element_id, action, params? }`. Dispatched through the same
+  path as `POST /control/element/:id/action`.
 - `wait` — `{ type:"wait", ms }`. Plain `setTimeout`.
 - `snapshot` — `{ type:"snapshot" }`. Captures the current registry snapshot
   and returns it as that step's `data`.
 
-Response:
+A malformed step fails as that step (`INVALID_REQUEST` in its `data`, code
+`UB-VALIDATION-ERROR`); it never fails the request. A body with neither
+`actions` nor `steps` is refused.
+
+Response — a batch with a failed or skipped step is a FAILURE envelope, the
+full batch kept under `data`:
 
 ```json
 {
-  "success": true,
+  "success": false,
+  "error": "controlBatch: 1 of 5 steps failed (first: step 2 (action): Element login-submit is disabled); 2 skipped after it (stop_on_error)",
+  "code": "UB-ELEM-NOT-ENABLED",
   "data": {
+    "success": false,
     "results": [
-      { "index": 0, "success": true, "data": { "...": "..." } },
-      { "index": 1, "success": true, "data": { "...": "..." } },
-      { "index": 2, "success": false, "error": "Element disabled" }
+      { "index": 0, "type": "action", "success": true, "durationMs": 12, "data": { "...": "..." } },
+      { "index": 1, "type": "action", "success": true, "durationMs": 9, "data": { "...": "..." } },
+      { "index": 2, "type": "action", "success": false, "durationMs": 3,
+        "error": "Element login-submit is disabled", "code": "UB-ELEM-NOT-ENABLED",
+        "data": { "success": false, "failureDetails": { "...": "..." } } }
     ],
     "completed": 3,
-    "total": 5
+    "total": 5,
+    "succeededCount": 2,
+    "failedCount": 1,
+    "skippedCount": 2,
+    "durationMs": 24
   }
 }
 ```
 
-With `stop_on_error: true` (the default) the loop halts on the first
-failure and `completed < total`. Set it to `false` to power through and get
-a full per-step report.
+A failed step's `data` is its full answer. With `stop_on_error: true` (the
+default) the loop halts on the first failure and the rest count in
+`skippedCount` (`completed + skippedCount === total`). Set it to `false` to
+power through and get a full per-step report; the batch is still a failure
+if any step failed.
 
 ---
 
@@ -479,15 +564,78 @@ held until `unhover`, the next `hover`, a completed write-class action (`click`,
 ```bash
 curl -s -X POST "$BASE/control/element/zone-header/action" \
   -H 'Content-Type: application/json' -d '{"action":"hover","params":{"holdMs":5000}}' \
-  | jq '.data.forcedHover.applied | {rulesRewritten, unreadableSheets, complete, settled, revealed}'
+  | jq '.data.forcedHover.applied | {rulesRewritten, unreadableSheets, complete, settled,
+        rescanners, rescanMs, revealedComplete, revealedIncompleteReason, revealed}'
 curl -s -X POST "$BASE/control/element/zone-header/action" \
   -H 'Content-Type: application/json' -d '{"action":"unhover"}' \
-  | jq '.data.forcedHover.released | {released, restore, drift, selectorDrift}'
+  | jq '.data.forcedHover.released | {released, restore, drift, selectorDrift, checked}'
 ```
 
 `complete: false` means a sheet was unreadable (cross-origin) or a rewrite was
-refused: what the hover reveals is then UNKNOWN-complete. `restore` is
-`verified` only when every revealed element reads its pre-hover values again.
+refused: what the hover reveals is then UNKNOWN-complete.
+
+**Controls the hover reveals are registered by it.** Discovery admits only an
+element that draws, so a control hidden by its own `opacity-0` / `hidden` /
+`invisible` has no id at rest, and a pure-CSS reveal changes nothing discovery
+watches. So the hover asks the registry for a discovery rescan twice: before it
+reads the `before` values (everything admissible at rest joins the baseline and
+is never reported as revealed) and after the settle (what the hover made
+admissible is registered now). Such a control is in `revealed` with
+`appeared: true`, `changes` carrying `before: null`, and its new id, which a
+following `click` accepts. It stays registered after the release, reporting
+`visible: false`, so a later hover reports it with real `before` values and
+`appeared: false`. Media elements keep their own debounce and never appear here.
+
+- `rescanners`: how many discovery rescanners the registry ran (one per
+  `AutoRegisterProvider` / `useAutoRegister` root).
+- `rescanMs`: the time both rescans took, their synchronous scan included.
+- `revealedComplete`: `true` only when both rescans returned without throwing,
+  each within 250 ms, and each ran at least one rescanner. The 250 ms is
+  counted from before the call, so a slow synchronous scan counts too; a call
+  that overruns it is reported late even though its registrations landed, and
+  a promise still pending at 250 ms is abandoned. Otherwise
+  `revealedIncompleteReason` says why `revealed` may be wrong: `rescan-threw`,
+  `rescan-timeout`, `no-rescanner` (no discovery ran after the settle: the page
+  has no auto-registration, so `revealed` covers only what was registered
+  before; read `rescanners: 0` as "no discovery ran", never as "nothing was
+  revealed"), or `no-baseline-rescanner` (discovery ran after the settle but
+  not before the hover, so a control that already drew at rest may be listed
+  as `appeared`).
+
+**A reveal through an ancestor's opacity is reported too.** A control inside an
+`opacity-0` container (a `group-hover:opacity-100` toolbar wrapper) keeps its
+OWN four computed values, so they cannot show the reveal. Each `changes` entry
+may therefore carry a fifth, derived property, `effective-opacity`: the product
+of `opacity` over the element's paint-parent chain (shadow roots and slots
+crossed; a top-layer element is exempt from its ancestors' opacity), rounded to
+4 decimals. A control that is already registered and is revealed this way reports
+`appeared: false` with `before: '0'`, `after: '1'`; `before: null` is the
+`appeared: true` shape only. A newly registered control that still draws nothing
+through an ancestor is not listed, and the release verifies `effective-opacity`
+like the other values (`drift` names it). The same product makes the canonical
+`state.visible` false (`visibilityReason: 'hidden'`) for such a control, so
+`find` with `include_hidden: false`, `waitFor visible` and the action `visible`
+wait no longer call it visible while it paints nothing. `opacityHidden` still
+means the element's OWN opacity is 0, discovery still admits on own opacity, and
+the action render check and the `clickable` condition stay opacity-blind. The
+snapshot row's top-level `visible` is a bounding-box hint and is unchanged; read
+`state.visible`.
+
+`effective-opacity` is read over the whole ancestor chain, not just the part the
+hover forces. If an unrelated ancestor is mid-fade (an entrance animation, a
+tooltip fading) across the hold, the release can report `effective-opacity`
+drift on a child that the hover did nothing to, or a reveal can be listed for the
+same reason. A `drift` on `effective-opacity` alone with no matching page
+change is that case; hover again once the page is idle.
+
+`restore` is `verified` only when every element in `checked` passed: each
+previously registered revealed element (and the target) reads its pre-hover
+values again, and each `appeared` element stopped drawing again (display `none`,
+visibility `hidden`, opacity 0 or no box) or left the page. `checked` lists each
+one as `{ id, appeared, verdict }`, `verdict` being `pass`, `drift`,
+`disconnected` or `unreadable`. A release by a write-class action can drift
+because of the action itself (a click that schedules an item may remove its
+button's `opacity-0` for good); that is the app's state, reported the same way.
 
 **Breaking (0.38.0): the relay `getElementStateStyles` response shape.** Over
 the relay (qontinui-web, the runner's WS route) it used to return
@@ -496,6 +644,116 @@ interacting at all. It now returns the HTTP handler's shape,
 `{ elementId, stateStyles: StateStyles[], timestamp }`, with each state really
 applied: `hover`/`active` forced as above, `focus` through `el.focus()`. A held
 agent hover is suspended for the read and re-applied afterwards.
+
+**`focus` vs `focus-visible`.** `el.focus()` sets `:focus`, but whether
+`:focus-visible` follows is the browser's input-modality heuristic. Measured in
+Playwright Chromium (`src/ai/focus-visible.smoke.test.ts`, which asserts each
+reading so a Chromium change turns it red), a programmatic focus matches
+`:focus-visible` with no prior input, after a pointer click on a non-focusable
+area, and after a keyboard `Tab` — but NOT after a pointer click on a focusable
+element, a state the inspector is routinely in. So:
+
+- the `focus` entry carries
+  `focusVisible: true | false | 'not_focused' | 'document_unfocused' | 'unknown'`,
+  the browser's own `el.matches(':focus-visible')` read while the focus was
+  held — it says which focus appearance that entry's styles are.
+  `'not_focused'` means the focus never landed (a non-focusable, disabled or
+  inert element, or a focus handler that moved focus elsewhere), so the styles
+  are the unfocused ones. `'document_unfocused'` means it landed, but the
+  document (or its frame) has no focus — another window is in front — so the
+  browser draws no ring. `'unknown'` means the match could not be read (an
+  engine without the selector). None of these is ever reported as `false`;
+- the `focus-visible` state (in the default set) focuses the element AND forces
+  `:focus-visible` through the same in-place rewrite as `hover`
+  (`:is(:focus-visible,[data-ui-bridge-pseudo-focus-visible])`, the target alone
+  marked), so it reads the keyboard-focus appearance, and
+  `:focus:not(:focus-visible)` rules stop matching while it is held. Its entry
+  carries `forced` and `focused`. `forced` is decided at apply time: `false`
+  means the focus did not land (`notForcedReason: 'not_focused'`), nothing was
+  forced, and the element can never draw that ring. When the focus lands but
+  the document or frame has no focus — an agent inspecting a background
+  window — the ring IS forced (the rewrite does not depend on document focus),
+  and the entry carries `focusCaveat: 'document_unfocused'`: rules that also
+  need the real `:focus`, such as `:focus:focus-visible`, could not match.
+  `focused` says whether the element held focus (including document focus)
+  when the styles were read. The caveat is fixed when the state is applied
+  and `focused` is read later, so they can disagree: `focused` is usually
+  `false` alongside the caveat, but `true` if the window gained focus in
+  between. With `forced: true` and no caveat, `focused: false` means the
+  window lost focus, or something moved the focus, in between.
+
+"Holds focus" is read by walking UP from the element: it must be its own
+tree's `activeElement`, its shadow host must be the next tree's, and so on to
+the document. The document must itself have focus (`document.hasFocus()` is
+not `false`); in a frame, the frame element must hold focus in its parent the
+same way. A cross-origin parent cannot be read, so it does not fail the
+check: there the frame's own document is the last thing read. That works
+inside open AND closed shadow roots. A host is its tree's `activeElement`
+whenever anything inside it has focus, so a host whose OPEN shadow root holds
+the focus is not itself focused, unless that root has `delegatesFocus`. A host
+with a CLOSED shadow root cannot be told apart: it reads as holding focus
+whenever the focus is anywhere in its closed tree.
+
+The read puts the previous focus back, within limits:
+
+- focusing an element inside a frame moves the page's focus into that frame.
+  So the read also records what each same-origin ancestor document had
+  focused, and puts it back afterwards, innermost first and the top document
+  last: the page's focus ends where it was (an ancestor that had nothing
+  focused gets the frame blurred instead). Documents above a cross-origin
+  frame cannot be read, so they are not restored;
+- the previous focus is found by walking UP from the inspected element, from
+  its own shadow root to its host's root and so on: the first root that holds
+  the focus is read, open or CLOSED. So a focus inside any shadow root that
+  encloses the inspected element is restored to the element that had it, and
+  a focus inside an open shadow root anywhere in the document is too. Each
+  ancestor document of a frame is read the same way, walking up from the
+  frame, so a focus in a closed tree that encloses the frame comes back too;
+- a focus inside a CLOSED shadow root that does NOT enclose the inspected
+  element (a sibling component's) can only be restored to its host: with
+  `delegatesFocus` that is the host's first focusable element, and a host
+  without `delegatesFocus` that is not itself focusable takes no focus at
+  all, so the focus falls to the body;
+- an element that was already focused before the read stays focused;
+- in an ancestor document, a focus inside a closed shadow root that does NOT
+  enclose the frame is recorded as its host, as above. If that host takes no
+  focus back (it is not focusable and has no `delegatesFocus`), the focus is
+  lost, but the frame is still blurred, so the page focus does not stay in
+  the frame;
+- the read itself never scrolls the page: its own focus and every restore
+  pass `preventScroll`.
+
+**An unknown state name is refused.** Every door (the HTTP handler, the
+relay server, and the browser relay case) answers a `states` entry that is not
+one of `default`, `hover`, `focus`, `focus-visible`, `active`, `disabled` with
+`success: false` and code `UB-VALIDATION-ERROR`, and the message lists the
+accepted names. The status is still HTTP 200, as for the other refusals a
+handler makes (a body that does not parse is a 400). A `states` value that is
+not an array is refused the same way. Without the check, a typo such as
+`focus_visible` would come back as the DEFAULT styles labelled
+`focus_visible`. The relay server checks before it queues the command, so the
+refusal arrives even when no tab is connected. Omitting `states`, or sending
+`null`, reads the default set: every state on the HTTP door, and every state
+except `disabled` over the relay. An empty list, `"states": []`, reads only
+`default`.
+
+```bash
+curl -s -X POST "$BASE/design/element/save-btn/state-styles" \
+  -H 'Content-Type: application/json' -d '{"states":["focus","focus-visible"]}' \
+  | jq '.data.stateStyles[] | {state, focusVisible, forced, notForcedReason, focusCaveat, focused, outline: .styles.outline}'
+```
+
+React Native (`@qontinui/ui-bridge-native`) checks `states` against its own
+state names: `default`, `pressed`, `focused` and `disabled`. Any other name is
+refused, and that includes a web-only name such as `hover`, so the request
+above would be refused there. The refusal has code `INVALID_REQUEST` and HTTP
+status 400: native maps its validation refusals to 400, where web answers 200.
+Omitting `states`, or sending `null`, reads every native state, and `[]` reads
+only `default`. For a given list the answer is `default`, then each named
+state whose declared style differs from the default. The states come in
+native's fixed order, not the order requested, and a name listed twice is
+returned once. A named state with no differing style is left out. It is not
+returned as a copy of `default`, as it would be on web.
 
 ## 9. Read the styles and attributes a check needs
 

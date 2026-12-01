@@ -1,8 +1,9 @@
 /**
  * TIMEOUT is classified on the relay's typed kind (plan
  * 2026-11-21-ui-bridge-relay-pr-423-follow-ups-local-delivery-registration-poll-branch-timeout-kind,
- * item 4): `NoLiveAnswer` with reason `unanswered`, never a substring of the
- * message.
+ * item 4): a typed `NoLiveAnswer` is classified on its reason (`unanswered`),
+ * never on a substring of its message. (Untyped errors keep main's word match,
+ * see relay-handlers `isTimeout`.)
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -59,12 +60,5 @@ describe('relay-handlers · TIMEOUT is classified on the NoLiveAnswer kind', () 
     expect(result.code).not.toBe('UB-ACTION-TIMEOUT');
     expect(JSON.stringify(result.suggestions ?? [])).not.toContain('browser tab is responsive');
     expect(result.error).not.toContain('did not respond');
-  });
-
-  it('a plain Error that mentions "timeout" is not TIMEOUT', async () => {
-    const handlers = rigWith(new Error('upstream timeout while reading the DOM'));
-    const result = await click(handlers);
-    expect(result.success).toBe(false);
-    expect(result.code).not.toBe('UB-ACTION-TIMEOUT');
   });
 });

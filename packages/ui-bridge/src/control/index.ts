@@ -11,12 +11,12 @@ export * from './types';
 export {
   DefaultActionExecutor,
   createActionExecutor,
-  extractReactState,
   batch,
   controlBatch,
   MAX_BATCH_SIZE,
   ElementKindRefusalError,
 } from './action-executor';
+export { extractReactState } from './extract-react-state';
 // The element-kind refusal marker both dispatchers carry as
 // `failureDetails.context.refusal`, exported beside the error that holds it so a
 // caller keys on the constant instead of the string.
@@ -46,6 +46,8 @@ export {
   rewritePseudoSelector,
   selectorHasPseudo,
   pseudoStateAttribute,
+  revealSourceOf,
+  RESCAN_TIMEOUT_MS as FORCED_PSEUDO_RESCAN_TIMEOUT_MS,
   DEFAULT_HOLD_MS as FORCED_PSEUDO_DEFAULT_HOLD_MS,
   MAX_HOLD_MS as FORCED_PSEUDO_MAX_HOLD_MS,
   DEFAULT_SETTLE_TIMEOUT_MS as FORCED_PSEUDO_DEFAULT_SETTLE_TIMEOUT_MS,
@@ -58,6 +60,9 @@ export type {
   ForcedPseudoRevealed,
   ForcedPseudoChange,
   ForcedPseudoDrift,
+  ForcedPseudoCheck,
+  ForcedPseudoRevealIncompleteReason,
+  ForcedPseudoRevealRegistry,
   ForcedPseudoSelectorDrift,
   ForcedPseudoHoldSnapshot,
   ForcedPseudoSettle,

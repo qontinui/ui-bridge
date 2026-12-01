@@ -5,12 +5,19 @@
  *
  * It composes ONLY existing engines (plan §3.2):
  *   1. `new UIBridgeRegistry()` (standalone, React-free) installed as the
- *      global registry so the relay dispatcher reads from it.
+ *      global registry so the relay dispatcher reads from it. It carries an
+ *      `ElementEventLog` at the `info` level, so `getElementHistory` answers
+ *      the element's actions in exec mode: every `executeElementAction`
+ *      (batch steps included) emits `action:started` and `action:completed` /
+ *      `action:failed` on this registry (`../core/element-action-events.ts`).
+ *      Registration events are `debug` and are not kept.
  *   2. `observeAndSeed` — populate + keep it live from the bare DOM via the
  *      `dom-fallback` substrate (no app cooperation).
  *   3. `window.__uiBridgeInjected.execute = (a, p) => executeCommand(a, p, bridge)`
  *      — the same dispatcher embedded apps use.
- *   4. (Relay variant) `startRelayClient(...)` when the driver injected a
+ *   4. A `BrowserEventCapture` in the realm's `browserCapture` slot when no
+ *      provider put one there, so console reads observe from injection onward.
+ *   5. (Relay variant) `startRelayClient(...)` when the driver injected a
  *      `window.__uiBridgeInjectedConfig.uiBridgeBase`.
  *
  * Init-scripts run at document_start — before `<body>` exists — so seeding is
@@ -21,15 +28,31 @@
  */
 
 import { UIBridgeRegistry, setGlobalRegistry } from '../core/registry';
+import { ElementEventLog } from '../debug/element-event-log';
 import { enableDevControls } from '../core/dev-controls';
 import { executeCommand } from '../react/commandHandlers';
+import { BrowserEventCapture } from '../debug/browser-capture';
+import { publishInjectedCapture } from '../debug/injected-capture';
 import { startRelayClient } from '../relay/relay-client';
+import { isRelayOwnTraffic, registerRelayTrafficBase } from '../relay/relay-traffic';
 import { observeAndSeed } from './seed-registry';
 import { createSettleTracker } from './settle';
 import { bridgeAccessOver } from './bridge-access';
 import type { InjectedRuntimeApi } from './types';
 
 declare const __SDK_VERSION__: string;
+
+/**
+ * The SDK's own console diagnostics: the relay client's `[UIBridge] …` errors
+ * and the registry / change-tracker / executor `[ui-bridge] …` warnings. Not
+ * the page's, so the injected capture does not record them. Case-sensitive.
+ */
+const SDK_DIAGNOSTIC_PREFIXES = ['[UIBridge]', '[ui-bridge]'] as const;
+
+function isSdkDiagnostic(args: unknown[]): boolean {
+  const first = args[0];
+  return typeof first === 'string' && SDK_DIAGNOSTIC_PREFIXES.some((p) => first.startsWith(p));
+}
 
 (function bootstrapInjectedRuntime() {
   // Idempotent: a re-injection (e.g. SPA soft-nav re-running init scripts)
@@ -43,7 +66,13 @@ declare const __SDK_VERSION__: string;
   // text visibility) are on here — this is the path a design loop drives them through.
   enableDevControls('injected-runtime');
 
-  const registry = new UIBridgeRegistry();
+  // A driver-launched runtime exists to be inspected: keep the per-element
+  // event log at the `info` level — the element actions the dispatcher emits
+  // (`action:started` / `action:completed` / `action:failed`) — so
+  // `getElementHistory` answers what was done to an element.
+  const registry = new UIBridgeRegistry({
+    elementEventLog: new ElementEventLog({ defaultLogLevel: 'info' }),
+  });
   // Install as the global so `executeCommand` (which reads
   // `getGlobalRegistry()` for elements/components/workflows) sees our
   // DOM-seeded elements.
@@ -52,6 +81,51 @@ declare const __SDK_VERSION__: string;
   const bridge = bridgeAccessOver(registry);
 
   const cfg = window.__uiBridgeInjectedConfig;
+
+  // The React provider installs a BrowserEventCapture and publishes it as
+  // `window.__UI_BRIDGE__.browserCapture`; a page without the provider had no
+  // console instrument, so `getConsoleErrors` had nothing to read. Install the
+  // same capture class (the provider's default config, plus the SDK-traffic
+  // filters below) only into an EMPTY slot — a provider's capture is never replaced. Installed now, at
+  // document_start, rather than at DOM-ready, so it observes from injection
+  // onward (and before the relay client starts).
+  const realm = ((window as unknown as Record<string, unknown>).__UI_BRIDGE__ ??= {}) as Record<
+    string,
+    unknown
+  >;
+  if (!realm.browserCapture) {
+    // The SDK's own traffic is not the page's: the relay client's result POSTs
+    // and heartbeats go to `uiBridgeBase` (often `127.0.0.1:9876`, which the
+    // capture's default ignore list does not name), so a refused heartbeat
+    // must not read as a page network error; and its diagnostics are
+    // `[UIBridge]`- / `[ui-bridge]`-prefixed console calls. The base is
+    // registered here (the relay client registers it again, idempotently) so
+    // the exact endpoint predicate holds from the capture's first request.
+    if (typeof cfg?.uiBridgeBase === 'string') registerRelayTrafficBase(cfg.uiBridgeBase);
+    const capture = new BrowserEventCapture({
+      networkOptions: { ignore: isRelayOwnTraffic }, // on top of the default patterns
+      consoleIgnore: isSdkDiagnostic,
+    });
+    // A capture that fails to install (it rolls back its own patches) must not
+    // stop the runtime reaching ready: the page then simply has no instrument,
+    // and console reads answer UNKNOWN as on a page with nothing installed.
+    let installed = false;
+    try {
+      capture.install();
+      installed = true;
+    } catch {
+      /* no instrument on this page */
+    }
+    if (installed) {
+      realm.browserCapture = capture;
+      // A provider that mounts later retires this capture before installing its
+      // own (`retireInjectedCapture`), so the page is never wrapped twice.
+      publishInjectedCapture(capture);
+      // Backward-compat alias, as the provider publishes it.
+      realm.consoleCapture ??= capture;
+    }
+  }
+
   const settle = createSettleTracker({
     quietMs: typeof cfg?.settleQuietMs === 'number' ? cfg.settleQuietMs : 500,
     timeoutMs: typeof cfg?.settleTimeoutMs === 'number' ? cfg.settleTimeoutMs : 10_000,

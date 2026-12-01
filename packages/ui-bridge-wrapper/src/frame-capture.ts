@@ -31,9 +31,35 @@
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
+import {
+  pngDimensions,
+  readPageMetrics,
+  type FrameColorScheme,
+  type FramePage,
+  type PageMetrics,
+} from './frame-page.js';
 
-/** The `prefers-color-scheme` a page rendered in. */
-export type FrameColorScheme = 'dark' | 'light';
+// The page-side helpers live in Node-free modules so the browser-safe
+// `./live` entry can use them; they are re-exported here unchanged.
+export {
+  pngDimensions,
+  readPageMetrics,
+  type FrameColorScheme,
+  type FramePage,
+  type PageMetrics,
+} from './frame-page.js';
+export {
+  captureScreenshotReply,
+  NO_COMPOSITOR_FRAME,
+  NO_COMPOSITOR_FRAME_RETRY_MS,
+  registerScreenshotCapture,
+  SCREENSHOT_ACTION,
+  SCREENSHOT_CAPABILITY,
+  SCREENSHOT_TIMEOUT_MS,
+  type ScreenshotCaptureOptions,
+  type ScreenshotRegistrar,
+  type ScreenshotReply,
+} from './screenshot-capture.js';
 
 /** Whether a snapshot describes the geometry its frame shows. */
 export interface LockstepRecord {
@@ -96,20 +122,6 @@ export interface FrameError {
   message: string;
 }
 
-/** What the page says about how it is being rendered. */
-export interface PageMetrics {
-  devicePixelRatio: number;
-  innerWidth: number;
-  innerHeight: number;
-  colorScheme: FrameColorScheme;
-}
-
-/** The slice of a Playwright `Page` frame capture needs. */
-export interface FramePage {
-  evaluate<R>(fn: () => R | Promise<R>): Promise<R>;
-  screenshot(options: { type: 'png'; scale: 'device'; fullPage: false }): Promise<Uint8Array>;
-}
-
 /** Default number of snapshot → frame → snapshot rounds before giving up on verification. */
 export const DEFAULT_LOCKSTEP_ATTEMPTS = 3;
 
@@ -166,24 +178,6 @@ export function writePrivateFile(path: string, data: string | Uint8Array): void 
   }
 }
 
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-
-/**
- * Width and height from a PNG's IHDR chunk. Throws on anything that is not a
- * PNG with an IHDR first — a frame whose size cannot be read cannot be mapped.
- */
-export function pngDimensions(buf: Uint8Array): { width: number; height: number } {
-  if (buf.length < 24 || PNG_SIGNATURE.some((b, i) => buf[i] !== b)) {
-    throw new Error('not a PNG (signature mismatch or truncated header)');
-  }
-  const chunkType = String.fromCharCode(buf[12]!, buf[13]!, buf[14]!, buf[15]!);
-  if (chunkType !== 'IHDR') {
-    throw new Error(`PNG does not start with an IHDR chunk (found ${JSON.stringify(chunkType)})`);
-  }
-  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  return { width: view.getUint32(16), height: view.getUint32(20) };
-}
-
 /** Where the file name starts in a path: after its last `/` or `\` (either OS's separator). */
 function fileNameStart(path: string): number {
   return Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1;
@@ -208,18 +202,6 @@ export function frameTokenInDirectory(template: string): boolean {
 /** True when the template's file name carries `{n}`, so each action gets its own file. */
 export function frameTokenInFileName(template: string): boolean {
   return template.slice(fileNameStart(template)).includes(FRAME_INDEX_TOKEN);
-}
-
-/** Read the page's own rendering metrics — never the flags that requested them. */
-export async function readPageMetrics(page: Pick<FramePage, 'evaluate'>): Promise<PageMetrics> {
-  return page.evaluate(() => ({
-    devicePixelRatio: window.devicePixelRatio,
-    innerWidth: window.innerWidth,
-    innerHeight: window.innerHeight,
-    colorScheme: (window.matchMedia('(prefers-color-scheme: dark)').matches
-      ? 'dark'
-      : 'light') as FrameColorScheme,
-  }));
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

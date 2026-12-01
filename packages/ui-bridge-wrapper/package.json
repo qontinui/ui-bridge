@@ -1,6 +1,6 @@
 {
   "name": "@qontinui/ui-bridge-wrapper",
-  "version": "0.13.0",
+  "version": "0.16.0",
   "description": "Runtime for building UI Bridge wrapper apps — transport-agnostic semantic actions.",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -11,6 +11,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
+    },
+    "./live": {
+      "types": "./dist/live/index.d.ts",
+      "import": "./dist/live/index.js",
+      "require": "./dist/live/index.cjs"
     },
     "./react": {
       "types": "./dist/react/index.d.ts",
@@ -28,9 +33,9 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsup && tsc -p tsconfig.build.json",
-    "dev": "tsup --watch",
-    "typecheck": "tsc --noEmit",
+    "build": "rimraf dist && tsup && tsc -p tsconfig.build.json",
+    "dev": "rimraf dist && tsup --watch",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.vitest.json",
     "test": "vitest run",
     "test:smoke": "vitest run smoke --reporter=default --reporter=json --outputFile.json=.smoke-report.json && node ../../test-support/assert-no-skipped-tests.mjs .smoke-report.json",
     "clean": "rimraf dist",
@@ -66,10 +71,8 @@
       "optional": true
     }
   },
-  "dependencies": {
-    "@qontinui/ui-bridge-cli-args": ">=0.3.0 <1"
-  },
   "devDependencies": {
+    "@qontinui/ui-bridge-cli-args": ">=0.3.0 <1",
     "@types/node": "^20.10.0",
     "@types/react": "^19.0.0",
     "react": "^19.0.0",

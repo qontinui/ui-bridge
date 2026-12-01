@@ -10,17 +10,28 @@
  */
 
 import type { CommandRelay } from './command-relay';
-import { mapInternalErrorCode } from '../diagnostics';
+import { mapInternalErrorCode, type UiBridgeErrorCode } from '../diagnostics';
 import { EMPTY_WAIT_PREDICATE_MESSAGE, predicateNamesAField } from '../core/wait-predicate';
 import { componentActionInvocation } from './component-action-invocation';
 import { scopedCallerRefusal } from './scoped-refusal';
 import { buildComponentNotFoundError } from './handlers';
 import { describeInnerFailure } from './inner-failure';
 import {
+  EVICTED_NO_ANSWER_CAUSE,
+  MALFORMED_SNAPSHOT_CAUSE,
+  NoLiveAnswer,
+  answerFromSnapshotCache,
   cacheFallbackMeta,
   isNoLiveAnswer,
   isTabReportedFailure,
+  liveRead,
   noLiveAnswerCause,
+  notDeliveredCause,
+  snapshotCacheAnswer,
+  type LiveRead,
+  type RefreshOutcome,
+  type SnapshotCacheMeta,
+  type SnapshotCacheScope,
 } from './live-answer';
 import { fitMediaOverrideBudget } from '../control/media-override-budget';
 import {
@@ -50,6 +61,7 @@ import { matchesElementSelector, type MatchableElement } from './selector-match'
 import { diagnosePageHealth, pageHealthInputFromSnapshot, pageHealthUnknown } from './page-health';
 import { buildVisibilityReport } from './visibility-report';
 import type { SemanticSnapshot } from '../ai';
+import { invalidStatesMessage } from '../ai/interaction-states';
 import {
   isAssertionRequestError,
   normalizeAssertion,
@@ -73,10 +85,54 @@ import {
   type FindFilterableElement,
   type FindUnevaluated,
 } from '../core/find-filter';
+import {
+  parseVisionAssertRequest,
+  VisionAssertRequestError,
+  type ParsedVisionAssertRequest,
+} from '../vision/assertion-request';
+import { RESERVED_CALLER_KEY } from './reserved-caller';
+import {
+  checkNavigationTarget,
+  checkNavigationUrl,
+  navigationPathForm,
+  RELAY_NAVIGATION_BASE,
+} from '../core/navigation-url';
 
 // ============================================================================
 // Helpers
 // ============================================================================
+
+/**
+ * The keys `extractTabRouting` reads off the top of a relay payload: the tab
+ * to dispatch to (both spellings) and the caller whose tabs it may reach.
+ */
+const RELAY_ROUTING_KEYS = ['tabId', 'targetTabId', RESERVED_CALLER_KEY] as const;
+
+/**
+ * The string-valued routing keys of a caller's request, and nothing else of
+ * it. A route that relays a PARSED body instead of the caller's raw one spreads
+ * these into it, so tab routing and per-user scoping still apply while no key
+ * the route did not validate reaches the tab.
+ */
+function relayRoutingKeys(request: unknown): Partial<Record<string, string>> {
+  const keys: Partial<Record<string, string>> = {};
+  if (request === null || typeof request !== 'object' || Array.isArray(request)) return keys;
+  for (const key of RELAY_ROUTING_KEYS) {
+    const value = (request as Record<string, unknown>)[key];
+    if (typeof value === 'string') keys[key] = value;
+  }
+  return keys;
+}
+
+/** Does `url` parse on its own, with no base to resolve it against? */
+function isAbsoluteUrl(url: string): boolean {
+  try {
+    new URL(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function success<T>(
   data: T,
@@ -120,7 +176,7 @@ function error(message: string, code?: string, suggestions?: string[]): APIRespo
  * This is deliberately NOT per-action. The seam is shared by every relayed
  * command, so a hole here is a hole for all of them; a `sendKeys`-shaped patch
  * would leave the same lie in place for the other eighteen element verbs, for
- * `executeBatchAction`, `executeComponentAction`, the workflow commands, and
+ * `controlBatch`, `executeComponentAction`, the workflow commands, and
  * everything else routed through this function.
  *
  * Returns `undefined` for anything that is not an object carrying a literal
@@ -140,10 +196,59 @@ function readRelayInnerFailure(result: unknown): { message: string; code: string
   if ((result as Record<string, unknown>).success !== false) return undefined;
   // The message / code derivation (a handler's own `code` verbatim, else the
   // SDK `errorCode` mapped onto `UB-*`) is shared with the direct transport.
-  return describeInnerFailure(
+  const described = describeInnerFailure(
     result,
     `The browser reported the command failed but supplied no error message.`
   );
+  // A result that leads its message with an instrument code but carries no
+  // code of its own (no hoisted `code`, no `errorCode` at any depth) still
+  // answers the canonical code (see below). A code the result does carry wins:
+  // `describeInnerFailure` keeps a handler's own code verbatim on purpose.
+  return !described.codeFromResult && instrumentUnavailableCode(described.message)
+    ? { message: described.message, code: INSTRUMENT_UNAVAILABLE_CANONICAL }
+    : { message: described.message, code: described.code };
+}
+
+/**
+ * The codes a tab answers when the instrument a read needs is not running in
+ * the page (`core/instrument-unavailable.ts` `createInstrumentUnavailable`): the read
+ * is UNKNOWN, which is neither "no errors" nor "idle", and never a transport
+ * fault to paper over with a cache.
+ */
+const INSTRUMENT_UNAVAILABLE_CODES = ['CAPTURE_UNAVAILABLE', 'IDLE_DETECTOR_UNAVAILABLE'] as const;
+
+/**
+ * The canonical `APIResponse.code` both instrument codes answer
+ * (`INTERNAL_CODE_TO_CANONICAL` in `../diagnostics`): the instrument the read
+ * needs never ran, so the observation is unknown. Which instrument is kept
+ * verbatim in `data.failureDetails.errorCode`, where every SDK failure carries
+ * its raw code.
+ */
+const INSTRUMENT_UNAVAILABLE_CANONICAL: UiBridgeErrorCode = 'UB-OBS-PRODUCER-NOT-RUN';
+
+/**
+ * The instrument-unavailable code a failure message LEADS with, if any. A
+ * relayed failed result reaches `rejectCommand` as its message alone, so the
+ * tab puts the code first (`CAPTURE_UNAVAILABLE: …`); a code merely mentioned
+ * mid-message does not count.
+ */
+function instrumentUnavailableCode(message: string): string | undefined {
+  return INSTRUMENT_UNAVAILABLE_CODES.find((code) => message.startsWith(`${code}:`));
+}
+
+/**
+ * The failure envelope for a tab's instrument-unavailable failure that reached
+ * the relay as its message alone: the canonical code, and the raw instrument
+ * code (read from the message's prefix) under `data.failureDetails.errorCode`.
+ */
+function relayInstrumentUnavailable<T>(message: string, instrumentCode: string): APIResponse<T> {
+  return {
+    success: false,
+    error: message,
+    code: INSTRUMENT_UNAVAILABLE_CANONICAL,
+    data: { failureDetails: { errorCode: instrumentCode, message } },
+    timestamp: Date.now(),
+  } as APIResponse<T>;
 }
 
 /**
@@ -227,16 +332,6 @@ function captureRelayAnswer(response: APIResponse<unknown>): ComponentCaptureRes
     parseComponentCaptureRefusal((response.data as { error?: unknown } | undefined)?.error);
   if (!refusal) return response as ComponentCaptureResponse;
   return componentCaptureRefusalEnvelope(refusal.reason, refusal.message);
-}
-
-/**
- * Is a relay command's `data` the browser's typed find refusal — an inner
- * `success: false` carrying the `refusal` the canonical filter raised?
- */
-function isRelayFindRefusal(result: unknown): boolean {
-  if (!readRelayInnerFailure(result)) return false;
-  const refusal = (result as Record<string, unknown>).refusal;
-  return typeof refusal === 'object' && refusal !== null && !Array.isArray(refusal);
 }
 
 /** The projection options a request named, quoted for a refusal's message. */
@@ -487,18 +582,36 @@ export function createRelayHandlers(
    */
   interface CallerCache {
     controlSnapshot: ControlSnapshot;
-    semanticSnapshot: SemanticSnapshot | null;
-    /** The last ungrouped console-errors answer, served when the browser disconnects. */
-    consoleErrors: APIResponse<unknown> | null;
+    /**
+     * The last semantic snapshot a tab answered, and when it was read.
+     * Served, marked as the cache's with its age, only when a later read got
+     * no live answer.
+     */
+    semanticSnapshot: { data: SemanticSnapshot; readAt: number } | null;
+    /**
+     * The last ungrouped console-errors DATA a tab answered, and when it was
+     * read. Served, marked as the cache's (`cacheFallbackMeta`) with its age,
+     * only when a later read got no live answer.
+     */
+    consoleErrors: { data: unknown; readAt: number } | null;
+    /**
+     * Has a tab ever filled `controlSnapshot`? Until one has, it is the empty
+     * seed, and a read with no live answer has nothing to answer from (D5).
+     * Set at every write of `controlSnapshot`.
+     */
+    filled: boolean;
     /** When this cache was first known stale, or `null` while it is fresh. */
     staleSince: number | null;
     /**
      * Why the most recent refresh of this cache failed, or `null` after a good
      * one. See the note on refresh failures below.
      */
-    lastRefreshFailure: 'relay_failed' | 'malformed_response' | null;
-    /** The refresh in flight, shared by concurrent reads of this cache. */
-    inflightRefresh: Promise<void> | null;
+    lastRefreshFailure: 'relay_failed' | 'live_failure' | 'malformed_response' | null;
+    /**
+     * The refresh in flight, shared by concurrent reads of this cache: each
+     * of them sees the one outcome it reports.
+     */
+    inflightRefresh: Promise<RefreshOutcome> | null;
   }
 
   /** A caller and the cache its reads may use. */
@@ -528,6 +641,7 @@ export function createRelayHandlers(
       },
       semanticSnapshot: null,
       consoleErrors: null,
+      filled: false,
       staleSince: null,
       lastRefreshFailure: null,
       inflightRefresh: null,
@@ -598,7 +712,10 @@ export function createRelayHandlers(
     if (scope.cache.lastRefreshFailure === 'malformed_response') {
       return error(MALFORMED_SNAPSHOT_MESSAGE);
     }
-    if (scope.cache.lastRefreshFailure === 'relay_failed') {
+    if (
+      scope.cache.lastRefreshFailure === 'relay_failed' ||
+      scope.cache.lastRefreshFailure === 'live_failure'
+    ) {
       return relayErrorResponse<never>(scope.refreshError, ownedBy(scope.userId)?.ownerCheck);
     }
     return undefined;
@@ -716,29 +833,48 @@ export function createRelayHandlers(
   // into. Precedence (highest first): explicit `opts.ownerCheck` →
   // `opts.context.callerUserId` → payload-supplied `__callerUserId`
   // (`scopedCaller`).
-  async function relayCommand<T>(
-    action: string,
-    payload: unknown = {},
-    opts?: {
-      targetTabId?: string;
-      ownerCheck?: { userId: string };
-      context?: HandlerContext;
-    }
-  ): Promise<APIResponse<T>> {
+  type RelayDispatchOpts = {
+    targetTabId?: string;
+    ownerCheck?: { userId: string };
+    context?: HandlerContext;
+  };
+
+  /**
+   * Resolve a relayed command's routing: the payload with its routing fields
+   * stripped, the relay options (pin and owner scope), and the owner scope the
+   * failure envelope is built under. One resolution for `relayCommand` and
+   * `liveRelayRead`, so a read and a write route alike.
+   */
+  function relayDispatch(
+    payload: unknown,
+    opts: RelayDispatchOpts | undefined
+  ): {
+    cleaned: unknown;
+    relayOpts: { targetTabId?: string; ownerCheck?: { userId: string } } | undefined;
+    ownerCheck: { userId: string } | undefined;
+  } {
     const { targetTabId: payloadTabId, callerUserId, cleaned } = extractTabRouting(payload);
     const effectiveTabId = opts?.targetTabId || pinOf(payloadTabId, opts?.context);
     const scopedUserId = scopedCaller(callerUserId, opts?.context);
-    const effectiveOwnerCheck =
-      opts?.ownerCheck ?? (scopedUserId ? { userId: scopedUserId } : undefined);
-    const effectiveOpts =
-      effectiveTabId || effectiveOwnerCheck
+    const ownerCheck = opts?.ownerCheck ?? (scopedUserId ? { userId: scopedUserId } : undefined);
+    const relayOpts =
+      effectiveTabId || ownerCheck
         ? {
             ...(effectiveTabId ? { targetTabId: effectiveTabId } : {}),
-            ...(effectiveOwnerCheck ? { ownerCheck: effectiveOwnerCheck } : {}),
+            ...(ownerCheck ? { ownerCheck } : {}),
           }
         : undefined;
+    return { cleaned, relayOpts, ownerCheck };
+  }
+
+  async function relayCommand<T>(
+    action: string,
+    payload: unknown = {},
+    opts?: RelayDispatchOpts
+  ): Promise<APIResponse<T>> {
+    const { cleaned, relayOpts, ownerCheck } = relayDispatch(payload, opts);
     try {
-      const result = await relay.queueCommand<T>(action, cleaned, effectiveOpts);
+      const result = await relay.queueCommand<T>(action, cleaned, relayOpts);
       // An inner `success: false` is a FAILURE — it must never surface as an
       // outer success. See `readRelayInnerFailure`; the envelope keeps the
       // payload verbatim under `data` (`relayInnerFailureResponse`).
@@ -746,14 +882,52 @@ export function createRelayHandlers(
       if (innerFailure) return relayInnerFailureResponse<T>(innerFailure, result);
       return success(result);
     } catch (e) {
-      return relayErrorResponse<T>(e, effectiveOwnerCheck);
+      return relayErrorResponse<T>(e, ownerCheck);
     }
   }
 
+  /**
+   * A relay READ that asks the tab, answered by the one rule every such read
+   * follows (D5, `liveRead` in `./live-answer`): a live answer is the answer —
+   * a success through `onSuccess`, the tab's inner failure
+   * (`relayInnerFailureResponse`), or a live rejection (`relayErrorResponse`)
+   * — and only NO live answer comes back as `no_live_answer`, for the reader
+   * to answer from its cache (marked) or as a failure
+   * (`noLiveAnswerResponse`). Routes exactly as `relayCommand` does.
+   */
+  async function liveRelayRead<T>(
+    action: string,
+    payload: unknown,
+    opts: RelayDispatchOpts | undefined,
+    onSuccess: (result: unknown) => APIResponse<T> = (result) => success(result as T)
+  ): Promise<LiveRead<T>> {
+    const { cleaned, relayOpts, ownerCheck } = relayDispatch(payload, opts);
+    return liveRead<T>(action, relay.queueCommand(action, cleaned, relayOpts), {
+      resolved: (result) => {
+        const innerFailure = readRelayInnerFailure(result);
+        if (innerFailure) return relayInnerFailureResponse<T>(innerFailure, result);
+        return onSuccess(result);
+      },
+      rejected: (e) => relayErrorResponse<T>(e, ownerCheck),
+    });
+  }
+
+  /**
+   * The failure a read answers when there was no live answer and no cache may
+   * answer for the tab: the relay's own rejection, under the read's owner
+   * scope. Never an empty success (D5).
+   */
+  function noLiveAnswerResponse<T>(
+    live: Extract<LiveRead<unknown>, { kind: 'no_live_answer' }>,
+    ownerCheck: { userId: string } | undefined
+  ): APIResponse<T> {
+    return relayErrorResponse<T>(live.error, ownerCheck);
+  }
+
   // The failure envelope for a relayed command that REJECTED. Shared by
-  // `relayCommand` and the one handler that reads its live answer itself
-  // (`getElement`'s unpinned read), so a rejection answers the same envelope
-  // whichever path relayed it. `ownerCheck` is the dispatch's owner scope.
+  // `relayCommand` and `liveRelayRead`, so a rejection answers the same
+  // envelope whichever path relayed it. `ownerCheck` is the dispatch's owner
+  // scope.
   function relayErrorResponse<T>(
     e: unknown,
     ownerCheck: { userId: string } | undefined
@@ -827,35 +1001,60 @@ export function createRelayHandlers(
       const innerFailure = readRelayInnerFailure(e.result);
       if (innerFailure) return relayInnerFailureResponse<T>(innerFailure, e.result);
     }
+    // The tab said it cannot measure (no console capture / idle detector) and
+    // the rejection carried its message alone (no posted `result`): keep the
+    // code its message leads with rather than flattening it to COMMAND_FAILED.
+    const instrumentCode = instrumentUnavailableCode(msg);
+    if (instrumentCode) return relayInstrumentUnavailable<T>(msg, instrumentCode);
     const hasListeners = relay.hasCommandListeners() || relay.getWebSocketClientCount() > 0;
-    // Classified on the relay's typed kind, never on the message text: a
-    // delivered command that no tab answered in time.
-    const isTimeout = isNoLiveAnswer(e) && e.reason === 'unanswered';
+    // The relay's own errors are typed (`NoLiveAnswer`), so read the type, not
+    // the words: its timeout says "timed out", which the word match never
+    // caught, and its not-delivered messages name `timeoutMs`, which it did.
+    // An `unanswered` command evicted from a full queue ran out no timer, so
+    // it is not a timeout. The word match stays for untyped errors only.
+    const typedNoAnswer = isNoLiveAnswer(e);
+    const evicted = typedNoAnswer && e.noAnswerCause === EVICTED_NO_ANSWER_CAUSE;
+    const noResultArrived = typedNoAnswer && e.reason === 'unanswered' && !evicted;
+    const isTimeout = noResultArrived || (!typedNoAnswer && /timeout/i.test(msg));
+    // An `unanswered` message already says the tab may have run the command
+    // and its result may have been refused or lost (plan D6), so it gets no
+    // "the browser did not respond" hint, which would contradict it.
     const hint = !hasListeners
       ? ' No browser tab is connected — ensure the app is open and the UI Bridge SDK is loaded.'
-      : isTimeout
-        ? ' No result reached the relay in time — the page may have run the command, be unresponsive or be navigating.'
+      : isTimeout && !noResultArrived
+        ? ' The browser did not respond in time — the page may be unresponsive or navigating.'
         : '';
     const isUnsupported =
       msg.includes('unsupported') || msg.includes('Unsupported') || msg.includes('not supported');
-    const suggestions = isTimeout
+    const suggestions = evicted
       ? [
-          'Check if the browser tab is responsive',
-          'The page may be navigating or loading heavy content',
-          'Try again after the page settles',
+          'The relay dropped this command under load; it may already have reached a tab: read the page state before retrying an action that changes it',
+          'Send fewer concurrent commands to this relay',
         ]
-      : !hasListeners
+      : noResultArrived
         ? [
-            'Ensure the app is open in a browser tab',
-            'Verify the UI Bridge SDK is loaded in the app',
+            'The tab may have run the command: read the page state before retrying an action that changes it',
+            'The page may be navigating or loading heavy content',
+            'Try again after the page settles',
           ]
-        : isUnsupported
+        : isTimeout
           ? [
-              'Check that the action is supported for this element type',
-              'Use getControlSnapshot() to see element capabilities',
-              'Supported actions: click, type, select, toggle, scroll, focus',
+              'Check if the browser tab is responsive',
+              'The page may be navigating or loading heavy content',
+              'Try again after the page settles',
             ]
-          : undefined;
+          : !hasListeners
+            ? [
+                'Ensure the app is open in a browser tab',
+                'Verify the UI Bridge SDK is loaded in the app',
+              ]
+            : isUnsupported
+              ? [
+                  'Check that the action is supported for this element type',
+                  'Use getControlSnapshot() to see element capabilities',
+                  'Supported actions: click, type, select, toggle, scroll, focus',
+                ]
+              : undefined;
     const code = isTimeout ? 'TIMEOUT' : isUnsupported ? 'UNSUPPORTED_ACTION' : 'COMMAND_FAILED';
     return error(`${msg}${hint}`, code, suggestions);
   }
@@ -952,12 +1151,13 @@ export function createRelayHandlers(
   /*
    * Refresh failures (`CallerCache.lastRefreshFailure`): why the most recent
    * snapshot refresh failed, or `null` after a good one.
-   * A malformed answer and a relay failure both keep the previous snapshot
-   * (neither is ever cached), but they are different facts: the tab ANSWERED
-   * without a usable `elements` array versus the tab could not be reached.
-   * Over an empty cache page health reports them as `input_missing` and
-   * `app_unreachable`; over a populated one both are `stale_input`, and this
-   * field picks the detail text.
+   * A malformed answer, a failure the tab answered (`live_failure`) and no
+   * live answer (`relay_failed`) all keep the previous snapshot (none is ever
+   * cached), but they are different facts: the tab ANSWERED without a usable
+   * `elements` array, the tab answered with a failure, or the tab could not
+   * be reached. Over an empty cache page health reports them as
+   * `input_missing`, `producer_failed` and `app_unreachable`; over a
+   * populated one all are `stale_input`, and this field picks the detail text.
    *
    * Written at BOTH cache-write sites — `refreshSnapshotIfNeeded` and
    * `getControlSnapshot` — in every outcome (good → `null`, malformed, relay
@@ -996,31 +1196,32 @@ export function createRelayHandlers(
   }
 
   /**
-   * Refresh the cached snapshot if the given Recency requirement is not satisfied.
+   * Refresh the cached snapshot if the given Recency requirement is not
+   * satisfied, and report what happened (`RefreshOutcome`), which the reader
+   * answers through (`answerFromSnapshotCache`).
    *
-   * - `Any` + non-empty → return cache immediately (no relay command)
+   * - `Any` + non-empty → `cached`, no relay command
    * - `Current` → always fetch fresh from the browser
    * - `MaxAge(ms)` → fetch only if cache is older than `ms`
+   *
+   * Concurrent callers share one fetch, and so its one outcome.
    */
   async function refreshSnapshotIfNeeded(
     scope: CallerScope,
     recency: RecencyType,
     isEmpty: boolean
-  ): Promise<void> {
+  ): Promise<RefreshOutcome> {
     const { cache } = scope;
     // Fast path: Recency.Any accepts any cached value as long as it's non-empty
-    if (recency.kind === 'any' && !isEmpty) return;
+    if (recency.kind === 'any' && !isEmpty) return { kind: 'cached' };
 
     const ageMs = Date.now() - cache.controlSnapshot.timestamp;
-    if (!isEmpty && isSatisfiedBy(recency, ageMs)) return;
+    if (!isEmpty && isSatisfiedBy(recency, ageMs)) return { kind: 'cached' };
 
     // Need to fetch — deduplicate concurrent refresh requests
-    if (cache.inflightRefresh) {
-      await cache.inflightRefresh;
-      return;
-    }
+    if (cache.inflightRefresh) return cache.inflightRefresh;
 
-    cache.inflightRefresh = (async () => {
+    cache.inflightRefresh = (async (): Promise<RefreshOutcome> => {
       try {
         // A scoped cache is filled from the caller's own tabs only, and a
         // pinned one from its tab only.
@@ -1036,25 +1237,57 @@ export function createRelayHandlers(
           warnMalformedSnapshot(result);
           cache.lastRefreshFailure = 'malformed_response';
           if (!cache.staleSince) cache.staleSince = Date.now();
-          return;
+          return { kind: 'malformed' };
         }
         cache.controlSnapshot = result;
+        cache.filled = true;
         cache.staleSince = null;
         cache.lastRefreshFailure = null;
+        return { kind: 'refreshed' };
       } catch (e) {
-        // A relay failure: keep the last good snapshot.
-        // Track when we first started returning stale data
-        cache.lastRefreshFailure = 'relay_failed';
+        // Keep the last good snapshot, and track when we first started
+        // returning stale data. A tab that ANSWERED with a failure is a live
+        // answer (`noLiveAnswerCause`): its readers answer that failure.
         scope.refreshError = e;
         if (!cache.staleSince) cache.staleSince = Date.now();
+        const cause = noLiveAnswerCause('getControlSnapshot', e);
+        if (cause === undefined) {
+          cache.lastRefreshFailure = 'live_failure';
+          return { kind: 'live_failure', error: e };
+        }
+        cache.lastRefreshFailure = 'relay_failed';
+        return { kind: 'no_live_answer', cause, error: e };
       }
     })();
 
     try {
-      await cache.inflightRefresh;
+      return await cache.inflightRefresh;
     } finally {
       cache.inflightRefresh = null;
     }
+  }
+
+  /**
+   * The message of the live failure a refresh got, for an answer's detail
+   * text: the outcome's own error (shared by every caller of one in-flight
+   * refresh), else the scope's last refresh rejection.
+   */
+  function refreshFailureMessage(outcome: RefreshOutcome, scope: CallerScope): string {
+    const e = outcome.kind === 'live_failure' ? outcome.error : scope.refreshError;
+    return e instanceof Error ? e.message : String(e);
+  }
+
+  /** A caller's cache as `answerFromSnapshotCache` reads it. */
+  function cacheView(scope: CallerScope): SnapshotCacheScope {
+    return {
+      staleMeta: () => staleMeta(scope),
+      liveFailure: (e) => relayErrorResponse<never>(e, ownedBy(scope.userId)?.ownerCheck),
+      filled: () => scope.cache.filled,
+      unfilled: (outcome) =>
+        outcome.kind === 'malformed'
+          ? error(MALFORMED_SNAPSHOT_MESSAGE)
+          : relayErrorResponse<never>(outcome.error, ownedBy(scope.userId)?.ownerCheck),
+    };
   }
 
   // Backward-compatible wrapper: resolves recency from options or uses default
@@ -1098,55 +1331,73 @@ export function createRelayHandlers(
       const { cleaned, callerUserId, targetTabId } = extractTabRouting(query ?? {});
       const effectiveUserId = scopedCaller(callerUserId, context);
       const pinned = pinOf(targetTabId, context);
-      // Try relaying to the browser first for live render log data
-      try {
-        const result = await relay.queueCommand(
-          'getRenderLog',
-          cleaned,
-          routedTo(effectiveUserId, pinned)
-        );
-        if (
-          result &&
-          typeof result === 'object' &&
-          'entries' in (result as Record<string, unknown>)
-        ) {
-          return success((result as Record<string, unknown>).entries as RenderLogEntry[]);
+      const routing = routedTo(effectiveUserId, pinned);
+      // The tab's own log first, and a live answer is the answer (D5): its
+      // `entries`, or its failure. A live answer WITHOUT `entries` is a
+      // malformed answer, a failure, never an empty list.
+      const live = await liveRelayRead<RenderLogEntry[]>(
+        'getRenderLog',
+        cleaned,
+        routing,
+        (result) => {
+          if (result && typeof result === 'object' && 'entries' in result) {
+            return success((result as { entries: RenderLogEntry[] }).entries);
+          }
+          return error(
+            'The tab answered getRenderLog without an `entries` list, so it reported no render log'
+          );
         }
-      } catch (err) {
-        // Relay failed. The server-side log below names no tab or user, so a
-        // scoped or pinned caller gets the failure rather than entries it
-        // cannot tell are its own tab's.
-        if (effectiveUserId || pinned !== undefined) {
-          return error((err as Error).message, 'COMMAND_FAILED');
-        }
+      );
+      if (live.kind === 'answer') return live.response;
+      // No live answer. The server-side log below names no tab or user, so a
+      // scoped or pinned caller gets the failure rather than entries it cannot
+      // tell are its own tab's.
+      if (effectiveUserId || pinned !== undefined) {
+        return noLiveAnswerResponse(live, routing?.ownerCheck);
       }
-      if (effectiveUserId || pinned !== undefined) return success([]);
       let results = [...renderLogEntries];
       if (query?.type) results = results.filter((e) => e.type === query.type);
       if (query?.since) results = results.filter((e) => e.timestamp >= query.since!);
       if (query?.until) results = results.filter((e) => e.timestamp <= query.until!);
       if (query?.limit) results = results.slice(-query.limit);
-      return success(results);
+      return success(
+        results,
+        cacheFallbackMeta('getRenderLog', live.cause, "the server's render log, which names no tab")
+      );
     },
 
     async clearRenderLog(context) {
       // The server-side log is shared and names no user: a scoped caller
       // clears only its own tabs' logs, below.
-      if (!context?.callerUserId && context?.targetTabId === undefined) renderLogEntries = [];
+      const unscoped = !context?.callerUserId && context?.targetTabId === undefined;
+      if (unscoped) renderLogEntries = [];
       // Also relay the clear to the browser so live render log entries are cleared.
       // Per-user tab scoping (§4.2): when invoked through the HTTP layer
       // with `X-Caller-User-Id`, the adapter passes the userId via `context`
       // so the live-relay leg dispatches only to the caller's tabs.
-      try {
-        await relay.queueCommand(
-          'clearRenderLog',
-          {},
-          routedTo(context?.callerUserId, context?.targetTabId)
-        );
-      } catch {
-        // Browser may be disconnected — server-side cache already cleared above
-      }
-      return success(undefined);
+      const routing = routedTo(context?.callerUserId, context?.targetTabId);
+      // The answer names the clear's EFFECT (D6): a success only when a tab
+      // confirmed it, the tab's failure when it reported one. With no live
+      // answer the browser's log was not established as cleared, so that is a
+      // failure. Every failure's `data.serverLogCleared` says whether the
+      // server-side log (cleared above, for an unscoped caller only) was; a
+      // tab's failure keeps its own verdict, code and payload beside it.
+      const live = await liveRelayRead<undefined>('clearRenderLog', {}, routing, () =>
+        success(undefined)
+      );
+      const failure =
+        live.kind === 'answer'
+          ? live.response
+          : noLiveAnswerResponse<undefined>(live, routing?.ownerCheck);
+      if (failure.success) return failure;
+      const payload: unknown = failure.data;
+      return {
+        ...failure,
+        data:
+          payload !== null && typeof payload === 'object' && !Array.isArray(payload)
+            ? { ...(payload as Record<string, unknown>), serverLogCleared: unscoped }
+            : { serverLogCleared: unscoped },
+      } as unknown as APIResponse<undefined>;
     },
 
     async captureSnapshot(context) {
@@ -1208,14 +1459,14 @@ export function createRelayHandlers(
 
       const scope = scopeOf(scopedCaller(callerUserId, context));
       const recency = resolveRecency(opts);
-      await refreshSnapshotIfNeeded(
+      const outcome = await refreshSnapshotIfNeeded(
         scope,
         recency,
         scope.cache.controlSnapshot.elements.length === 0
       );
-      const _meta = staleMeta(scope);
-
-      return success(applyFilters(scope.cache.controlSnapshot.elements), _meta);
+      return answerFromSnapshotCache(cacheView(scope), outcome, () =>
+        applyFilters(scope.cache.controlSnapshot.elements)
+      );
     },
 
     async rankElements(request, context) {
@@ -1225,7 +1476,7 @@ export function createRelayHandlers(
       // live relay call is needed. Respects the caller's recency hint
       // so a stale snapshot can be refreshed first.
       const recency = resolveRecency(request as { recency?: string } | undefined);
-      await refreshSnapshotIfNeeded(
+      const outcome = await refreshSnapshotIfNeeded(
         scope,
         recency,
         scope.cache.controlSnapshot.elements.length === 0
@@ -1233,12 +1484,13 @@ export function createRelayHandlers(
       const rankRefusal = pinnedRefreshRefusal(scope);
       if (rankRefusal) return rankRefusal;
       const query = (request ?? {}) as ElementQuery;
-      const matches = findElements(
-        scope.cache.controlSnapshot.elements as unknown as Parameters<typeof findElements>[0],
-        query
-      );
-      return success(
-        matches.map((m) => ({
+      // Which snapshot the ranking came from (`staleMeta`), and whether it
+      // was the cache's for want of a live one.
+      return answerFromSnapshotCache(cacheView(scope), outcome, () =>
+        findElements(
+          scope.cache.controlSnapshot.elements as unknown as Parameters<typeof findElements>[0],
+          query
+        ).map((m) => ({
           id: m.id,
           score: m.score,
           reasons: m.reasons,
@@ -1291,32 +1543,30 @@ export function createRelayHandlers(
       // `_meta.fallback` with the cause, the way `relayWithFallback` marks
       // its default.
       const liveOpts = effectiveUserId ? { ownerCheck: { userId: effectiveUserId } } : undefined;
-      let noLiveAnswer: string;
-      try {
-        const result = await relay.queueCommand('getElement', { id }, liveOpts);
-        const innerFailure = readRelayInnerFailure(result);
-        if (innerFailure) {
-          return relayInnerFailureResponse<ControlSnapshot['elements'][0]>(innerFailure, result);
-        }
-        return success(result) as APIResponse<ControlSnapshot['elements'][0]>;
-      } catch (e) {
-        const cause = noLiveAnswerCause('getElement', e);
-        if (cause === undefined) {
-          return relayErrorResponse<ControlSnapshot['elements'][0]>(e, liveOpts?.ownerCheck);
-        }
-        noLiveAnswer = cause;
-      }
+      const live = await liveRelayRead<ControlSnapshot['elements'][0]>(
+        'getElement',
+        { id },
+        liveOpts
+      );
+      if (live.kind === 'answer') return live.response;
       // Every answer from here on is the cache's, the not-found included.
-      const fallbackMeta = cacheFallbackMeta('getElement', noLiveAnswer);
+      const fallbackMeta = cacheFallbackMeta('getElement', live.cause);
       let element = scope.cache.controlSnapshot.elements.find((e) => e.id === id);
       if (!element) {
         // Refresh and retry — element may have been registered after the cached snapshot
         const recency = resolveRecency(options);
-        await refreshSnapshotIfNeeded(
+        const outcome = await refreshSnapshotIfNeeded(
           scope,
           recency.kind === 'any' ? Recency.Current : recency,
           true
         );
+        // A tab that answered the refresh with a failure is that failure, and
+        // a cache no tab ever filled holds no answer (as `find`'s cache arm).
+        const cacheAnswer = snapshotCacheAnswer(cacheView(scope), outcome, {
+          action: 'getElement',
+          cause: live.cause,
+        });
+        if (cacheAnswer.kind === 'failure') return cacheAnswer.response;
         element = scope.cache.controlSnapshot.elements.find((e) => e.id === id);
       }
       if (!element) {
@@ -1389,20 +1639,13 @@ export function createRelayHandlers(
       // (`noLiveAnswerCause`: no connected tab, a timeout, or a tab whose SDK
       // has no `getElementState` case), and its answer is marked
       // `_meta.fallback` with the cause.
-      let noLiveAnswer: string;
-      try {
-        const result = await relay.queueCommand('getElementState', payload, liveOpts);
-        const innerFailure = readRelayInnerFailure(result);
-        if (innerFailure) return relayInnerFailureResponse(innerFailure, result);
-        if (projection && !carriesProjection(result)) {
-          return projectionMissingFromLiveAnswer(`Element state for ${id}`, projection);
-        }
-        return success(result);
-      } catch (e) {
-        const cause = noLiveAnswerCause('getElementState', e);
-        if (cause === undefined) return relayErrorResponse(e, ownerCheck);
-        noLiveAnswer = cause;
-      }
+      const live = await liveRelayRead<unknown>('getElementState', payload, liveOpts, (result) =>
+        projection && !carriesProjection(result)
+          ? projectionMissingFromLiveAnswer(`Element state for ${id}`, projection)
+          : success(result)
+      );
+      if (live.kind === 'answer') return live.response;
+      const noLiveAnswer = live.cause;
       // The cached snapshot is serialized JSON: no node behind it to read a
       // projection from. Refused, typed — never answered with a state that
       // silently lacks the values asked for.
@@ -1486,10 +1729,6 @@ export function createRelayHandlers(
       return relayCommand('executeElementAction', { id, request }, ctxOpts(context));
     },
 
-    async executeBatchAction(request, context) {
-      return relayCommand('executeBatchAction', { request }, ctxOpts(context));
-    },
-
     // ========================================================================
     // Control — Components
     // ========================================================================
@@ -1525,35 +1764,42 @@ export function createRelayHandlers(
 
       const scope = scopeOf(scopedCaller(callerUserId, context));
       const recency = resolveRecency(cleaned as typeof options);
-      await refreshSnapshotIfNeeded(
+      const outcome = await refreshSnapshotIfNeeded(
         scope,
         recency,
         scope.cache.controlSnapshot.components.length === 0
       );
-      const _meta = staleMeta(scope);
       // F2 (Direction B): wrap the array in `{components: [...]}` so the
       // envelope is `{success: true, data: {components: [...]}}`, matching
       // every other rich endpoint convention and aligning with the runner's
       // direct `/ui-bridge/control/components` route.
-      return success({ components: scope.cache.controlSnapshot.components }, _meta);
+      return answerFromSnapshotCache(cacheView(scope), outcome, () => ({
+        components: scope.cache.controlSnapshot.components,
+      }));
     },
 
     async getComponent(id, options, context) {
       const scope = requestScope(options, context);
-      // Refresh snapshot before looking up — components mount/unmount with page navigation
-      // First try cached, then refresh if not found (avoids unnecessary refresh when cache is fresh)
-      let component = scope.cache.controlSnapshot.components.find((c) => c.id === id);
-      if (!component) {
-        const recency = resolveRecency(options);
-        await refreshSnapshotIfNeeded(
-          scope,
-          recency.kind === 'any' ? Recency.Current : recency,
-          true
-        );
-        const componentRefusal = pinnedRefreshRefusal(scope);
-        if (componentRefusal) return componentRefusal;
-        component = scope.cache.controlSnapshot.components.find((c) => c.id === id);
+      // Refresh under the caller's recency BEFORE the lookup, as
+      // `getComponents` does: components mount and unmount with page
+      // navigation, so a cached HIT can be as stale as a miss. A miss the
+      // cache satisfied without a fetch is retried live (a component may have
+      // mounted after the cached snapshot).
+      const recency = resolveRecency(options);
+      const lookup = () => scope.cache.controlSnapshot.components.find((c) => c.id === id);
+      let outcome = await refreshSnapshotIfNeeded(
+        scope,
+        recency,
+        scope.cache.controlSnapshot.components.length === 0
+      );
+      if (!lookup() && outcome.kind === 'cached') {
+        outcome = await refreshSnapshotIfNeeded(scope, Recency.Current, true);
       }
+      const componentRefusal = pinnedRefreshRefusal(scope);
+      if (componentRefusal) return componentRefusal;
+      const answer = snapshotCacheAnswer(cacheView(scope), outcome);
+      if (answer.kind === 'failure') return answer.response;
+      const component = lookup();
       if (!component) {
         const available = scope.cache.controlSnapshot.components.map((c) => c.id);
         // The cached snapshot may carry Phase-1.2 registration metadata
@@ -1569,13 +1815,18 @@ export function createRelayHandlers(
           enriched.registration?.byRoute,
           enriched.route
         );
-        return error(message, 'NOT_FOUND', [
-          'Use getControlSnapshot() to see all available components',
-          'Navigate to the page containing this component first',
-          'Components mount/unmount with page navigation — ensure the correct page is active',
-        ]);
+        return {
+          ...error(message, 'NOT_FOUND', [
+            'Use getControlSnapshot() to see all available components',
+            'Navigate to the page containing this component first',
+            'Components mount/unmount with page navigation — ensure the correct page is active',
+          ]),
+          // The not-found is the snapshot's too: which one, and whether it
+          // was the cache's for want of a live one.
+          _meta: answer.meta,
+        };
       }
-      return success(component);
+      return success(component, answer.meta);
     },
 
     async getComponentState(id, context) {
@@ -1660,39 +1911,50 @@ export function createRelayHandlers(
         if (isProjectionRequestError(err)) return error(`find ${err.message}`, err.code);
         throw err;
       }
-      const result = await relayCommand<FindResponse>('find', payload, {
-        targetTabId: targetTabId || undefined,
-        context,
-      });
-      if (result.success) {
-        // A live answer whose rows lack the projection asked for came from a
-        // tab whose SDK predates it — see `projectionMissingFromLiveAnswer`.
-        if (projection && anyRowLacksProjection(result.data)) {
-          return projectionMissingFromLiveAnswer('find', projection);
-        }
-        return result;
-      }
-      // The browser ANSWERED with a typed refusal (a request the canonical
-      // filter will not honour, carrying `refusal`): it would refuse it over
-      // the cache too, so that is the answer, and falling back would replace a
-      // precise failure with a guess. Any OTHER browser-side failure (a
-      // handler that threw, an unready page) still falls back to the cache,
-      // as every failure did before the canonical filter.
-      if (isRelayFindRefusal(result.data)) return result;
+      // The caller, as `relayCommand` resolves it: the verified context first.
+      const findCaller = scopedCaller(extractTabRouting(payload).callerUserId, context);
+      // A live answer is the answer (D5): the tab's find, its typed refusal
+      // (a request the canonical filter will not honour, carrying `refusal`),
+      // and any other failure it reported (a handler that threw, an unready
+      // page) alike. Only NO live answer reaches the cache below.
+      const live = await liveRelayRead<FindResponse>(
+        'find',
+        payload,
+        { targetTabId: targetTabId || undefined, context },
+        (result) =>
+          // A live answer whose rows lack the projection asked for came from a
+          // tab whose SDK predates it — see `projectionMissingFromLiveAnswer`.
+          projection && anyRowLacksProjection(result)
+            ? projectionMissingFromLiveAnswer('find', projection)
+            : success(result as FindResponse)
+      );
+      if (live.kind === 'answer') return live.response;
+      const noLiveAnswer = noLiveAnswerResponse<FindResponse>(
+        live,
+        findCaller ? { userId: findCaller } : undefined
+      );
       // P0 (plan 2026-06-12 item 1): a PINNED read must NEVER be answered from
       // the caller's snapshot cache — that cache is last-writer-wins across
       // ALL the caller's tabs, so serving it would silently return another
       // tab's elements as `success: true`. Propagate the routing/timeout
       // error envelope (TAB_NOT_FOUND / TAB_STALE / TIMEOUT / ...) instead.
-      if (pinnedTabId !== undefined) return result;
-      // Unpinned relay failure — fall back to filtering cached snapshot elements
-      const scope = scopeOf(scopedCaller(extractTabRouting(payload).callerUserId, context));
+      if (pinnedTabId !== undefined) return noLiveAnswer;
+      // Unpinned, no live answer — fall back to filtering cached snapshot elements
+      const scope = scopeOf(findCaller);
       const recency = parseRecency(recencyParam);
-      await refreshSnapshotIfNeeded(
+      const outcome = await refreshSnapshotIfNeeded(
         scope,
         recency,
         scope.cache.controlSnapshot.elements.length === 0
       );
+      // The answer is the cache's because `find` got no live answer: it is
+      // marked with that cause, whatever the refresh did; a tab that answered
+      // the refresh with a failure is that failure.
+      const cacheAnswer = snapshotCacheAnswer(cacheView(scope), outcome, {
+        action: 'find',
+        cause: live.cause,
+      });
+      if (cacheAnswer.kind === 'failure') return cacheAnswer.response;
       let filtered: Array<Record<string, unknown>>;
       let unevaluated: FindUnevaluated[] | undefined;
       try {
@@ -1705,14 +1967,10 @@ export function createRelayHandlers(
         // cache raises (a projection, `root` or `selector` over rows with no
         // DOM node, …) names that cause too, as `getElementState`'s does.
         if (isFindRefusalError(err)) {
-          return error(
-            `${err.message} (no live answer: ${result.error ?? 'the live find failed'})`,
-            err.code
-          );
+          return error(`${err.message} (no live answer: ${noLiveAnswer.error})`, err.code);
         }
         throw err;
       }
-      const _meta = staleMeta(scope);
       return success(
         {
           elements: filtered as unknown as FindResponse['elements'],
@@ -1735,7 +1993,7 @@ export function createRelayHandlers(
           // `FindResponse.unevaluated`.
           ...(unevaluated ? { unevaluated } : {}),
         },
-        _meta
+        cacheAnswer.meta
       ) as APIResponse<FindResponse>;
     },
 
@@ -1790,8 +2048,32 @@ export function createRelayHandlers(
       return error('route is runner-direct, mount the runner', 'RUNNER_REQUIRED');
     },
 
-    async visionAssert(_request, _context) {
-      return error('route is runner-direct, mount the runner', 'RUNNER_REQUIRED');
+    // `vision/assert` is evaluated IN THE TAB (vision/dom-assertions.ts, a
+    // port of vision-core): the five snapshot-reading kinds answer from the
+    // live page, every other kind answers `unknown{capability_unavailable_in_
+    // build}` per result. The body is validated HERE, before anything is
+    // queued, so a malformed or oversized one is refused with
+    // UB-VALIDATION-ERROR and never reaches a tab (the tab validates again,
+    // for a WS client that dispatches the command directly). What crosses the
+    // relay is the PARSED `{ assertions }` plus the routing keys, never the
+    // caller's raw body: a key the parser did not read is not carried into a
+    // user's tab, and neither is a settle knob (`settleTimeout`, `skipSettle`)
+    // — the tab settles for its own default 500 ms at most, which the
+    // `MAX_VISION_ASSERTIONS` budget counts. The runner serves this route
+    // natively and is unaffected.
+    async visionAssert(request, context) {
+      let parsed: ParsedVisionAssertRequest;
+      try {
+        parsed = parseVisionAssertRequest(request);
+      } catch (err) {
+        if (err instanceof VisionAssertRequestError) return error(err.message, err.code);
+        throw err;
+      }
+      return relayCommand(
+        'visionAssert',
+        { assertions: parsed.assertions, ...relayRoutingKeys(request) },
+        ctxOpts(context)
+      );
     },
 
     async visionBaseline(_request, _context) {
@@ -1851,6 +2133,16 @@ export function createRelayHandlers(
       const hasListeners = relay.hasCommandListeners() || relay.getWebSocketClientCount() > 0;
 
       if (!hasListeners) {
+        // No browser connected, and no tab ever filled the cache: no answer.
+        if (!scope.cache.filled) {
+          return relayErrorResponse(
+            new NoLiveAnswer(
+              'SDK_DISCONNECTED: No browser connected to receive getControlSnapshot command.',
+              'not_delivered'
+            ),
+            ownedBy(effectiveUserId)?.ownerCheck
+          );
+        }
         // No browser connected — return cached snapshot with fallback screenshot
         const snapshot = { ...scope.cache.controlSnapshot, timestamp: Date.now() };
         if (screenshotFallbackUrl) {
@@ -1859,8 +2151,11 @@ export function createRelayHandlers(
             snapshot.fallbackScreenshot = fallback;
           }
         }
-        const _meta = staleMeta(scope);
-        return success(snapshot, _meta);
+        // The cache's answer for want of a live one: nothing could carry the read.
+        return success(snapshot, {
+          ...staleMeta(scope),
+          ...cacheFallbackMeta('getControlSnapshot', notDeliveredCause()),
+        });
       }
 
       // MaxAge path: skip relay command if cache is fresh enough
@@ -1872,54 +2167,77 @@ export function createRelayHandlers(
         }
       }
 
-      // `timeout` unless the tab answered but not with a snapshot.
-      let fallbackReason: FallbackScreenshot['reason'] = 'timeout';
+      // The cache answers only when there was no live snapshot: nothing
+      // answered (`noLiveAnswerCause`), or the tab answered a malformed one
+      // (never cached, the 2026-10-01 design). Either way it is marked
+      // `_meta.fallback` with the cause and carries the fallback screenshot.
+      // A tab that answered with a FAILURE is that failure.
+      let fallbackReason: FallbackScreenshot['reason'];
+      let cause: string;
+      let noAnswerError: unknown;
       try {
         const result = await relay.queueCommand<unknown>(
           'getControlSnapshot',
           {},
           ownedBy(effectiveUserId)
         );
-        // A malformed answer is handled like a relay failure (the catch below):
-        // never cached, previous good snapshot returned and marked stale.
-        if (!isControlSnapshot(result)) {
-          warnMalformedSnapshot(result);
-          fallbackReason = 'malformed_response';
-          throw new Error('malformed control snapshot');
-        }
-        scope.cache.controlSnapshot = result;
-        scope.cache.staleSince = null;
-        scope.cache.lastRefreshFailure = null;
+        if (isControlSnapshot(result)) {
+          scope.cache.controlSnapshot = result;
+          scope.cache.filled = true;
+          scope.cache.staleSince = null;
+          scope.cache.lastRefreshFailure = null;
 
-        // If the snapshot came back empty (no elements, no components), the app
-        // may be in an error state — attach a fallback screenshot for context
-        const isEmpty = result.elements.length === 0 && result.components.length === 0;
-        if (isEmpty && screenshotFallbackUrl) {
-          const fallback = await fetchFallbackScreenshot(screenshotFallbackUrl, 'empty_response');
-          if (fallback) {
-            return success(
-              { ...result, fallbackScreenshot: fallback },
-              { stale: false, cacheAgeMs: 0 }
-            );
+          // If the snapshot came back empty (no elements, no components), the app
+          // may be in an error state — attach a fallback screenshot for context
+          const isEmpty = result.elements.length === 0 && result.components.length === 0;
+          if (isEmpty && screenshotFallbackUrl) {
+            const fallback = await fetchFallbackScreenshot(screenshotFallbackUrl, 'empty_response');
+            if (fallback) {
+              return success(
+                { ...result, fallbackScreenshot: fallback },
+                { stale: false, cacheAgeMs: 0 }
+              );
+            }
           }
-        }
 
-        return success(result, { stale: false, cacheAgeMs: 0 });
-      } catch (_e) {
-        // Command timed out or failed — return cached snapshot with fallback screenshot
-        scope.cache.lastRefreshFailure =
-          fallbackReason === 'malformed_response' ? 'malformed_response' : 'relay_failed';
+          return success(result, { stale: false, cacheAgeMs: 0 });
+        }
+        // A malformed answer: never cached, previous good snapshot returned
+        // and marked stale.
+        warnMalformedSnapshot(result);
+        scope.cache.lastRefreshFailure = 'malformed_response';
+        fallbackReason = 'malformed_response';
+        cause = MALFORMED_SNAPSHOT_CAUSE;
+      } catch (e) {
+        const noAnswer = noLiveAnswerCause('getControlSnapshot', e);
         if (!scope.cache.staleSince) scope.cache.staleSince = Date.now();
-        const snapshot = { ...scope.cache.controlSnapshot, timestamp: Date.now() };
-        if (screenshotFallbackUrl) {
-          const fallback = await fetchFallbackScreenshot(screenshotFallbackUrl, fallbackReason);
-          if (fallback) {
-            snapshot.fallbackScreenshot = fallback;
-          }
+        if (noAnswer === undefined) {
+          scope.cache.lastRefreshFailure = 'live_failure';
+          return relayErrorResponse(e, ownedBy(effectiveUserId)?.ownerCheck);
         }
-        const _meta = staleMeta(scope);
-        return success(snapshot, _meta);
+        scope.cache.lastRefreshFailure = 'relay_failed';
+        fallbackReason = 'timeout';
+        cause = noAnswer;
+        noAnswerError = e;
       }
+      if (!scope.cache.staleSince) scope.cache.staleSince = Date.now();
+      // No tab ever filled the cache: there is nothing to answer from.
+      if (!scope.cache.filled) {
+        return fallbackReason === 'malformed_response'
+          ? error(MALFORMED_SNAPSHOT_MESSAGE)
+          : relayErrorResponse(noAnswerError, ownedBy(effectiveUserId)?.ownerCheck);
+      }
+      const snapshot = { ...scope.cache.controlSnapshot, timestamp: Date.now() };
+      if (screenshotFallbackUrl) {
+        const fallback = await fetchFallbackScreenshot(screenshotFallbackUrl, fallbackReason);
+        if (fallback) {
+          snapshot.fallbackScreenshot = fallback;
+        }
+      }
+      return success(snapshot, {
+        ...staleMeta(scope),
+        ...cacheFallbackMeta('getControlSnapshot', cause),
+      });
     },
 
     // ========================================================================
@@ -1929,15 +2247,18 @@ export function createRelayHandlers(
     async getWorkflows(options, context) {
       const scope = requestScope(options, context);
       const recency = resolveRecency(options);
-      await refreshSnapshotIfNeeded(
+      const outcome = await refreshSnapshotIfNeeded(
         scope,
         recency,
         scope.cache.controlSnapshot.workflows.length === 0
       );
       const workflowsRefusal = pinnedRefreshRefusal(scope);
       if (workflowsRefusal) return workflowsRefusal;
-      const _meta = staleMeta(scope);
-      return success(scope.cache.controlSnapshot.workflows, _meta);
+      return answerFromSnapshotCache(
+        cacheView(scope),
+        outcome,
+        () => scope.cache.controlSnapshot.workflows
+      );
     },
 
     async runWorkflow(id, request, context) {
@@ -2001,32 +2322,36 @@ export function createRelayHandlers(
       const isGrouped = params?.group === true;
       const { cleaned } = extractTabRouting(params ?? {});
       const scope = requestScope(params, context);
-      try {
-        const result = await relay.queueCommand<ConsoleErrorsResult | GroupedResult>(
-          'getConsoleErrors',
-          cleaned,
-          routedTo(scope.userId, scope.tabId)
-        );
-        // Cache successful result for fallback when browser disconnects (ungrouped only)
-        if (!isGrouped && result && typeof result === 'object') {
-          scope.cache.consoleErrors = success(result as ConsoleErrorsResult);
+      const routing = routedTo(scope.userId, scope.tabId);
+      // A live answer is the answer (D5): the tab's errors, or its failure.
+      // A destroyed relay answers so, through `relayErrorResponse`.
+      const live = await liveRelayRead<ConsoleErrorsResult | GroupedResult>(
+        'getConsoleErrors',
+        cleaned,
+        routing,
+        (result) => {
+          // Keep the DATA and its read time (ungrouped only), for a later read
+          // that gets no live answer.
+          if (!isGrouped && result && typeof result === 'object') {
+            scope.cache.consoleErrors = { data: result, readAt: Date.now() };
+          }
+          return success(result as ConsoleErrorsResult | GroupedResult);
         }
-        return success(result as ConsoleErrorsResult | GroupedResult);
-      } catch (e) {
-        // A destroyed relay answers so, not "no errors" from a dying server.
-        if (isRelayDestroyed(e)) return relayDestroyedResponse((e as Error).message);
-        // A pinned tab that did not answer is its error, never "no errors".
-        if (scope.tabId !== undefined) {
-          return relayErrorResponse(e, ownedBy(scope.userId)?.ownerCheck);
-        }
-        // Relay failed — return cached data if available (ungrouped only)
-        if (!isGrouped && scope.cache.consoleErrors)
-          return scope.cache.consoleErrors as APIResponse<ConsoleErrorsResult>;
-        if (isGrouped) {
-          return success({ groups: [], totalErrors: 0, totalGroups: 0 } as GroupedResult);
-        }
-        return success({ errors: [], count: 0 } as ConsoleErrorsResult);
+      );
+      if (live.kind === 'answer') return live.response;
+      // No live answer: the last ungrouped read, marked as the cache's with its
+      // age. A pinned scope's cache is its own and empty, so a pinned tab that
+      // did not answer is its error. With nothing cached the answer is the
+      // failure — never `{ errors: [] }`, which reads as "no errors" from a
+      // relay that could not look.
+      const cached = scope.cache.consoleErrors;
+      if (!isGrouped && cached) {
+        return success(cached.data as ConsoleErrorsResult, {
+          ...cacheFallbackMeta('getConsoleErrors', live.cause, 'the last console-errors read'),
+          cacheAgeMs: Date.now() - cached.readAt,
+        });
       }
+      return noLiveAnswerResponse(live, routing?.ownerCheck);
     },
 
     async clearConsoleErrors(context) {
@@ -2076,22 +2401,27 @@ export function createRelayHandlers(
     async getSemanticSnapshot(options, context) {
       const { cleaned } = extractTabRouting(options ?? {});
       const scope = requestScope(options, context);
-      try {
-        const result = await relay.queueCommand<SemanticSnapshot>(
-          'getSemanticSnapshot',
-          cleaned,
-          routedTo(scope.userId, scope.tabId)
-        );
-        scope.cache.semanticSnapshot = result;
-        return success(result);
-      } catch (e) {
-        if (isRelayDestroyed(e)) return relayDestroyedResponse((e as Error).message);
-        if (scope.tabId !== undefined) {
-          return relayErrorResponse(e, ownedBy(scope.userId)?.ownerCheck);
+      const routing = routedTo(scope.userId, scope.tabId);
+      // A live answer is the answer (D5); the cache answers only when there
+      // was none, marked as the cache's. A pinned scope's cache is empty.
+      const live = await liveRelayRead<SemanticSnapshot>(
+        'getSemanticSnapshot',
+        cleaned,
+        routing,
+        (result) => {
+          scope.cache.semanticSnapshot = { data: result as SemanticSnapshot, readAt: Date.now() };
+          return success(result as SemanticSnapshot);
         }
-        if (scope.cache.semanticSnapshot) return success(scope.cache.semanticSnapshot);
-        return error((e as Error).message, 'COMMAND_FAILED');
+      );
+      if (live.kind === 'answer') return live.response;
+      const cachedSemantic = scope.cache.semanticSnapshot;
+      if (cachedSemantic) {
+        return success(cachedSemantic.data, {
+          ...cacheFallbackMeta('getSemanticSnapshot', live.cause, 'the last semantic snapshot'),
+          cacheAgeMs: Date.now() - cachedSemantic.readAt,
+        });
       }
+      return noLiveAnswerResponse(live, routing?.ownerCheck);
     },
 
     async getSemanticDiff(query, context) {
@@ -2346,30 +2676,18 @@ export function createRelayHandlers(
       if (!url) {
         return error('URL is required', 'INVALID_REQUEST');
       }
-      const dangerousProtocols = ['javascript:', 'data:', 'blob:', 'vbscript:'];
-      try {
-        const parsed = new URL(url);
-        if (dangerousProtocols.includes(parsed.protocol)) {
-          return error(
-            `Dangerous URL protocol rejected: "${parsed.protocol}". Only http, https, and relative paths are allowed.`,
-            'INVALID_URL_PROTOCOL'
-          );
-        }
-        if (!['http:', 'https:'].includes(parsed.protocol)) {
-          return error(
-            `Invalid URL protocol "${parsed.protocol}". Only http, https, and relative paths are allowed.`,
-            'INVALID_URL_PROTOCOL'
-          );
-        }
-      } catch {
-        // URL failed to parse as absolute — only allow relative paths starting with "/"
-        if (!url.startsWith('/')) {
-          return error(
-            'Invalid URL format. Only http, https, and relative paths starting with "/" are allowed.',
-            'INVALID_URL_FORMAT'
-          );
-        }
+      // The relay-only FORMAT rule: a URL that is not absolute must be a
+      // root-relative path. (The page resolves a bare `settings` against
+      // itself; the relay has no page to resolve it against.)
+      if (!isAbsoluteUrl(url) && !url.startsWith('/')) {
+        return error(
+          'Invalid URL format. Only http, https, and relative paths starting with "/" are allowed.',
+          'INVALID_URL_FORMAT'
+        );
       }
+      // Then the one navigation URL gate (`../core/navigation-url.ts`).
+      const verdict = checkNavigationUrl(url, RELAY_NAVIGATION_BASE);
+      if (!verdict.ok) return error(verdict.message, verdict.code);
       return relayCommand('pageNavigate', payload, { targetTabId, context });
     },
 
@@ -2548,7 +2866,20 @@ export function createRelayHandlers(
     },
 
     async getElementStateStyles(id, request, context) {
-      return relayCommand('getElementStateStyles', { id, ...request }, ctxOpts(context));
+      // Refuse a bad state list HERE, before any tab is consulted (as
+      // waitForElementRegistered does): a tab running an older SDK would drop
+      // an unknown name silently, and "no tab connected" would hide the
+      // caller's mistake.
+      const invalid = invalidStatesMessage(request?.states);
+      if (invalid) return error(invalid, 'VALIDATION_ERROR');
+      // A `null` list means the default; it is dropped rather than forwarded,
+      // so a tab on an older SDK applies its own default instead of throwing.
+      const states = request?.states ?? undefined;
+      return relayCommand(
+        'getElementStateStyles',
+        { id, ...(states ? { states } : {}) },
+        ctxOpts(context)
+      );
     },
 
     async getDesignSnapshot(request, context) {
@@ -2581,6 +2912,14 @@ export function createRelayHandlers(
 
     async clearStyleGuide(context) {
       return relayCommand('clearStyleGuide', {}, ctxOpts(context));
+    },
+
+    async inferStyleGuide(request, context) {
+      return relayCommand('inferStyleGuide', request ?? {}, ctxOpts(context));
+    },
+
+    async diffDesignTokens(request, context) {
+      return relayCommand('diffDesignTokens', request ?? {}, ctxOpts(context));
     },
 
     // ========================================================================
@@ -2667,6 +3006,8 @@ export function createRelayHandlers(
       // whichever of the caller's tabs answered last (finding 3df6267e).
       // A pinned tab that cannot be read answers its routing or timeout
       // error, as every pinned read does, never a summary of nothing.
+      // Why the pinned tab's console errors are UNKNOWN, when they are.
+      let pinnedErrorsUnmeasured: string | null = null;
       if (scope.tabId !== undefined) {
         const live = await relayCommand<ControlSnapshot>(
           'getControlSnapshot',
@@ -2679,23 +3020,59 @@ export function createRelayHandlers(
           return error(MALFORMED_SNAPSHOT_MESSAGE);
         }
         scope.cache.controlSnapshot = live.data;
-        try {
-          const errors = await relay.queueCommand<unknown>(
-            'getConsoleErrors',
-            {},
-            routedTo(scope.userId, scope.tabId)
-          );
-          if (errors && typeof errors === 'object') scope.cache.consoleErrors = success(errors);
-        } catch {
-          // No answer: `hasErrors` stays false (its type has no unknown), and
-          // the envelope says it was not measured — see `pinnedErrorsUnread`.
+        scope.cache.filled = true;
+        // The pinned tab's console errors, classified by the one rule every
+        // relay read follows (`liveRelayRead`): a successful object answer is
+        // cached for this request (a pinned scope's cache is its own, and
+        // never the caller's), and anything else leaves `hasErrors` UNKNOWN
+        // with why. The tab's own failure — a capture-less tab answers
+        // `CAPTURE_UNAVAILABLE: …`, REJECTED in production (the in-page
+        // client posts it as a failure, the relay raises a
+        // `TabReportedFailure`) or RESOLVED as `{ success: false }` on a
+        // bus / legacy path — is a live answer: its message is the reason.
+        const errorsRead = await liveRelayRead<unknown>(
+          'getConsoleErrors',
+          {},
+          routedTo(scope.userId, scope.tabId),
+          (result) => {
+            if (result && typeof result === 'object') {
+              scope.cache.consoleErrors = { data: result, readAt: Date.now() };
+            }
+            return success(result);
+          }
+        );
+        if (errorsRead.kind === 'no_live_answer') {
+          pinnedErrorsUnmeasured = `the pinned tab did not answer getConsoleErrors (${errorsRead.cause}), so its console errors are UNKNOWN (not zero)`;
+        } else if (!errorsRead.response.success) {
+          const failure = errorsRead.response.error;
+          // A missing instrument already says what is UNKNOWN in its own
+          // `CAPTURE_UNAVAILABLE: …` words, so it travels verbatim; any other
+          // failure (a routing or owner refusal) is wrapped so the reason
+          // still names the read and what it leaves unmeasured.
+          pinnedErrorsUnmeasured = !failure
+            ? 'the pinned tab answered getConsoleErrors with a failure and no message, so its console errors are UNKNOWN (not zero)'
+            : instrumentUnavailableCode(failure)
+              ? failure
+              : `the pinned tab's getConsoleErrors failed (${failure}), so its console errors are UNKNOWN (not zero)`;
         }
       }
-      const pinnedErrorsUnread = scope.tabId !== undefined && scope.cache.consoleErrors === null;
-      // Reuse the caller's cached snapshot — the same data
-      // a fresh `/control/snapshot` call would synthesize, just without the
-      // round-trip cost. The whole point of state-summary is to skip the
-      // five separate calls a caller would otherwise make.
+      // The snapshot's provenance, as every snapshot-cache reader reports it.
+      // A pinned summary just read its tab live.
+      let meta: SnapshotCacheMeta = { stale: false, cacheAgeMs: 0 };
+      if (scope.tabId === undefined) {
+        // An unpinned summary reuses the caller's cached snapshot — the same
+        // data a fresh `/control/snapshot` call would synthesize, without the
+        // round-trip; the point of state-summary is to skip the five separate
+        // calls a caller would otherwise make. But a cache no tab ever filled
+        // is the empty seed, not a measurement, so the tab is read once then
+        // (`Recency.Any` accepts any filled cache as-is), and a summary no tab
+        // could measure is the relay's refusal, never `visibleElementCount: 0`.
+        // The refusal comes before the idle round-trip below.
+        const outcome = await refreshSnapshotIfNeeded(scope, Recency.Any, !scope.cache.filled);
+        const answer = snapshotCacheAnswer(cacheView(scope), outcome);
+        if (answer.kind === 'failure') return answer.response;
+        meta = answer.meta;
+      }
       const snapshot = scope.cache.controlSnapshot as ControlSnapshot & {
         route?: string;
         activeTab?: string;
@@ -2711,21 +3088,31 @@ export function createRelayHandlers(
       }, 0);
       const modalOpen = (snapshot.modalStack?.count ?? 0) > 0;
 
-      // hasErrors: best-effort from the caller's console-errors cache. We do
-      // NOT trigger a fresh round-trip here — state-summary's contract is
-      // "synthesize from what we already have", not "make extra calls".
-      let hasErrors = false;
-      const cache = scope.cache.consoleErrors as APIResponse<{
-        count?: number;
-        errors?: unknown[];
-      }> | null;
-      if (cache?.success && cache.data) {
-        const count = cache.data.count;
-        if (typeof count === 'number') {
-          hasErrors = count > 0;
-        } else if (Array.isArray(cache.data.errors)) {
-          hasErrors = cache.data.errors.length > 0;
-        }
+      // hasErrors: from the console-errors read this scope holds (the pinned
+      // tab's, read above, or the caller's cache). An unpinned summary does
+      // NOT trigger a fresh round-trip — state-summary's contract is
+      // "synthesize from what we already have", not "make extra calls" — so
+      // with nothing cached the buffer was not measured: `null` plus why,
+      // never a default `false`.
+      let hasErrors: boolean | null = null;
+      let hasErrorsUnmeasuredReason: string | null = null;
+      const cached = scope.cache.consoleErrors?.data as
+        | { count?: unknown; errors?: unknown }
+        | undefined;
+      if (pinnedErrorsUnmeasured !== null) {
+        hasErrorsUnmeasuredReason = pinnedErrorsUnmeasured;
+      } else if (!cached) {
+        hasErrorsUnmeasuredReason =
+          scope.tabId !== undefined
+            ? 'the pinned tab answered getConsoleErrors with no errors object, so its console errors are UNKNOWN (not zero)'
+            : 'no console-errors read is cached for this caller, so its console errors are UNKNOWN (not zero)';
+      } else if (typeof cached.count === 'number') {
+        hasErrors = cached.count > 0;
+      } else if (Array.isArray(cached.errors)) {
+        hasErrors = cached.errors.length > 0;
+      } else {
+        hasErrorsUnmeasuredReason =
+          'the console-errors read carries neither a numeric count nor an errors array, so its console errors are UNKNOWN (not zero)';
       }
 
       // idleSignals: the relay doesn't cache idle status, but a single
@@ -2748,17 +3135,13 @@ export function createRelayHandlers(
           visibleElementCount,
           modalOpen,
           hasErrors,
+          hasErrorsUnmeasuredReason,
           idleSignals,
           registeredComponents: snapshot.components.length,
           route: snapshot.route ?? null,
           activeTab: snapshot.activeTab ?? null,
         },
-        pinnedErrorsUnread
-          ? {
-              fallback: true,
-              reason: 'hasErrors was not measured: the pinned tab did not answer getConsoleErrors',
-            }
-          : undefined
+        meta
       );
     },
 
@@ -2793,7 +3176,7 @@ export function createRelayHandlers(
     // to track the code; sharing one function is what fixes that.)
     //
     // The hit-test survives the trip because the page already ran it and
-    // stamped `occludedBy` / `occludedPct` onto each element's state, so this
+    // stamped `occludedBy` / `occludedPct` / `clippedPct` onto each element's state, so this
     // is a projection of a measurement, not a re-derivation of one.
     async visibility(
       params?: {
@@ -2826,7 +3209,7 @@ export function createRelayHandlers(
         // same page. With the refresh, the same first call reports 25 and the
         // expected findings.
         const recency = resolveRecency(params);
-        await refreshSnapshotIfNeeded(
+        const outcome = await refreshSnapshotIfNeeded(
           scope,
           recency,
           scope.cache.controlSnapshot.elements.length === 0
@@ -2841,28 +3224,35 @@ export function createRelayHandlers(
           state?: {
             occludedBy?: string;
             occludedPct?: number;
+            clippedPct?: number;
+            clipScrollable?: boolean;
             textContent?: string;
           };
         }>;
 
-        return success(
+        // Report WHICH snapshot the finding came from. This endpoint's whole
+        // contract is that an UNKNOWN must not read as a PASS; a `clear`
+        // derived from a snapshot the relay could not refresh is exactly
+        // that trap, so the answer carries `stale` and, when the cache
+        // answered for want of a live snapshot, the fallback marker. A tab
+        // that answered the refresh with a failure is that failure.
+        return answerFromSnapshotCache(cacheView(scope), outcome, () =>
           buildVisibilityReport({
             elements: elements.map((el) => ({
               id: el.id,
               label: el.label,
               occludedBy: el.state?.occludedBy,
               occludedPct: el.state?.occludedPct,
+              // Stamped by the page beside `occludedBy`, so the relay reads the
+              // page's clip measurement rather than re-deriving one.
+              clippedPct: el.state?.clippedPct,
+              clipScrollable: el.state?.clipScrollable,
               textContent: el.state?.textContent,
             })),
             modalContext: snapshot?.modalStack,
             minRatio: params?.minRatio,
             includeExpected: params?.includeExpected,
-          }),
-          // Report WHICH snapshot the finding came from. This endpoint's whole
-          // contract is that an UNKNOWN must not read as a PASS; a `clear`
-          // derived from a snapshot the relay could not refresh is exactly
-          // that trap, and `stale` is the only thing that distinguishes it.
-          staleMeta(scope)
+          })
         );
       } catch (err) {
         return error((err as Error).message, 'VISIBILITY_ERROR');
@@ -2891,7 +3281,7 @@ export function createRelayHandlers(
         // A cache already marked stale (a DOM change event, or another call's
         // failed fetch) is refreshed too, so `stale_input` below means the
         // refresh this call made (or awaited) failed, not an older attempt's.
-        await refreshSnapshotIfNeeded(
+        const outcome = await refreshSnapshotIfNeeded(
           scope,
           resolveRecency(undefined),
           !Array.isArray(cachedElements) ||
@@ -2911,16 +3301,24 @@ export function createRelayHandlers(
           Array.isArray(raw.elements) &&
           raw.elements.length === 0
         ) {
+          const failure = scope.cache.lastRefreshFailure;
           return success(
-            scope.cache.lastRefreshFailure === 'malformed_response'
+            failure === 'malformed_response'
               ? pageHealthUnknown(
                   'input_missing',
                   `${MALFORMED_SNAPSHOT_MESSAGE}; the relay refused it and holds none cached`
                 )
-              : pageHealthUnknown(
-                  'app_unreachable',
-                  'the relay could not fetch a snapshot from the browser tab and holds none cached'
-                ),
+              : failure === 'live_failure'
+                ? // The tab ANSWERED, with a failure: it was reached, so this is
+                  // not `app_unreachable`; what produces the snapshot failed.
+                  pageHealthUnknown(
+                    'producer_failed',
+                    `the browser tab answered the snapshot read with a failure (${refreshFailureMessage(outcome, scope)}) and the relay holds none cached`
+                  )
+                : pageHealthUnknown(
+                    'app_unreachable',
+                    'the relay could not fetch a snapshot from the browser tab and holds none cached'
+                  ),
             staleMeta(scope)
           );
         }
@@ -2932,7 +3330,9 @@ export function createRelayHandlers(
               'stale_input',
               scope.cache.lastRefreshFailure === 'malformed_response'
                 ? `${MALFORMED_SNAPSHOT_MESSAGE}; the relay refused it, and the cached snapshot is stale`
-                : 'the relay could not refresh the snapshot from the browser tab; the cached one is stale',
+                : scope.cache.lastRefreshFailure === 'live_failure'
+                  ? `the browser tab answered the snapshot read with a failure (${refreshFailureMessage(outcome, scope)}); the cached snapshot is stale`
+                  : 'the relay could not refresh the snapshot from the browser tab; the cached one is stale',
               { observedAt: typeof raw.timestamp === 'number' ? raw.timestamp : null }
             ),
             staleMeta(scope)
@@ -3104,15 +3504,6 @@ export function createRelayHandlers(
       return success({ events, count: events.length });
     },
 
-    // Enhanced discovery — relay to browser context
-    async query(request, context) {
-      return relayCommand('query', request, ctxOpts(context));
-    },
-
-    async waitForElement(request, context) {
-      return relayCommand('waitForElement', request, ctxOpts(context));
-    },
-
     // Tier 3.1 — relay to browser context so the JS SDK can do registry polling
     async waitForElementByCondition(request, context) {
       return relayCommand('waitForElementByCondition', request, ctxOpts(context));
@@ -3173,7 +3564,10 @@ export function createRelayHandlers(
       };
     },
 
-    // Tier 3.2 — relay batch to browser context
+    // Tier 3.2 — relay batch to browser context. The page runs it through
+    // `../control/control-batch.ts`; a failed or skipped step answers
+    // `success: false`, which `relayCommand` lifts to a failure envelope that
+    // keeps the batch body (every step result) under `data`.
     async controlBatch(request, context) {
       return relayCommand('controlBatch', request, ctxOpts(context));
     },
@@ -3208,6 +3602,17 @@ export function createRelayHandlers(
       return relayCommand('getRoutes', {}, ctxOpts(context));
     },
     async navigateByAdapter(request, context) {
+      // The page gates `page` too; refusing here means a dangerous URL never
+      // reaches a tab (`../core/navigation-url.ts`).
+      const page = (request as { page?: unknown } | undefined)?.page;
+      if (typeof page !== 'string' || navigationPathForm(page) === '') {
+        return error('navigateByAdapter: "page" must be a non-empty string', 'INVALID_REQUEST');
+      }
+      // The page's own gate (`checkNavigationTarget`): a bare route name is
+      // checked as its path form, so the relay never refuses a name the page
+      // accepts.
+      const verdict = checkNavigationTarget(page, RELAY_NAVIGATION_BASE);
+      if (!verdict.ok) return error(verdict.message, verdict.code);
       return relayCommand('navigateByAdapter', request, ctxOpts(context));
     },
   };

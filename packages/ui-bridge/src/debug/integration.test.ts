@@ -28,17 +28,25 @@ import { classifyEvent } from './error-severity';
 class MockBrowserEventCapture implements BrowserEventCaptureLike {
   private events: AnyCapturedEvent[] = [];
   private onEventCallback: ((event: AnyCapturedEvent) => void) | null = null;
+  private subscribers = new Set<(event: AnyCapturedEvent) => void>();
 
-  /** Simulate the real BrowserEventCapture.setOnEvent() method */
-  setOnEvent(cb: (event: AnyCapturedEvent) => void): void {
+  /** Simulate the real BrowserEventCapture.setOnEvent() method (the single slot) */
+  setOnEvent(cb: ((event: AnyCapturedEvent) => void) | null): void {
     this.onEventCallback = cb;
+  }
+
+  /** Simulate the real BrowserEventCapture.subscribe() method */
+  subscribe(cb: (event: AnyCapturedEvent) => void): () => void {
+    this.subscribers.add(cb);
+    return () => this.subscribers.delete(cb);
   }
 
   /** Simulate a browser event being captured (e.g., console.error fires) */
   inject(event: AnyCapturedEvent): void {
     this.events.push(event);
-    // Fire the callback, just like the real capture does
+    // Fire the slot and every subscriber, just like the real capture does
     this.onEventCallback?.(event);
+    for (const subscriber of this.subscribers) subscriber(event);
   }
 
   // BrowserEventCaptureLike interface
@@ -123,8 +131,8 @@ describe('Integration: Error System Pipeline', () => {
     timelineBuffer = new TimelineBuffer(500);
     emittedBridgeEvents = [];
 
-    // Wire up the pipeline — same as handlers.ts does
-    capture.setOnEvent((event: AnyCapturedEvent) => {
+    // Wire up the pipeline through `subscribe` — same as handlers.ts does
+    capture.subscribe((event: AnyCapturedEvent) => {
       // Feed session manager
       sessionManager.recordEvent(event);
 

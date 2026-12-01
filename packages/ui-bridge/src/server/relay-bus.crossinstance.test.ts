@@ -402,3 +402,78 @@ describe('a bus timeout says no result arrived', () => {
     );
   });
 });
+
+describe('a heartbeat naming another stream marks the local listener dead (plan D7)', () => {
+  /** Two instances on one bus; A holds a stream for tab-1 that its page then reopened on B. */
+  function supersededPair(prefix: string) {
+    const hub = new InMemoryBusHub();
+    const instA = freshRelay(`__instA_${prefix}`, hub.bus('A'));
+    const instB = freshRelay(`__instB_${prefix}`, hub.bus('B'));
+    const onA: RelayCommandEnvelope[] = [];
+    const onB: RelayCommandEnvelope[] = [];
+    const streamA = instA.openCommandStream((cmd) => {
+      onA.push(cmd as RelayCommandEnvelope);
+    }, 'tab-1');
+    const streamB = instB.openCommandStream((cmd) => {
+      onB.push(cmd as RelayCommandEnvelope);
+    }, 'tab-1');
+    return { hub, instA, instB, onA, onB, streamA, streamB };
+  }
+
+  it('(1) a beat naming the stream the tab reopened on B kills A, and a pinned command goes through B', async () => {
+    const { hub, instA, instB, onA, onB, streamB } = supersededPair('d7a');
+
+    expect(instA.noteHeartbeatStream('tab-1', streamB.streamId)).toBe(true);
+    expect(instA.getConnectedTabs()).not.toContain('tab-1');
+
+    const pending = instA.queueCommand<{ v: number }>('testAction', {}, { targetTabId: 'tab-1' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(onA, 'the dead listener is written nothing').toHaveLength(0);
+    const cmd = onB.find((c) => c.action === 'testAction');
+    expect(cmd, 'B answers a command A could not deliver').toBeTruthy();
+    instB.resolveCommand(cmd!.commandId, { v: 7 }, 'tab-1');
+    await expect(pending).resolves.toEqual({ v: 7 });
+    hub.clear();
+  });
+
+  it('(2) a beat naming A’s own stream changes nothing', () => {
+    const { hub, instA, streamA } = supersededPair('d7b');
+    expect(instA.noteHeartbeatStream('tab-1', streamA.streamId)).toBe(false);
+    expect(instA.getConnectedTabs()).toContain('tab-1');
+    hub.clear();
+  });
+
+  it('(4) a beat naming no stream changes nothing (legacy client)', () => {
+    const { hub, instA } = supersededPair('d7d');
+    expect(instA.noteHeartbeatStream('tab-1', undefined)).toBe(false);
+    expect(instA.getConnectedTabs()).toContain('tab-1');
+    hub.clear();
+  });
+
+  it('(5) a beat naming the stream A just replaced changes nothing', () => {
+    const hub = new InMemoryBusHub();
+    const instA = freshRelay('__instA_d7e', hub.bus('A'));
+    const first = instA.openCommandStream(() => {}, 'tab-1');
+    const second = instA.openCommandStream(() => {}, 'tab-1');
+    expect(instA.noteHeartbeatStream('tab-1', first.streamId)).toBe(false);
+    expect(instA.noteHeartbeatStream('tab-1', second.streamId)).toBe(false);
+    expect(instA.getConnectedTabs()).toContain('tab-1');
+    hub.clear();
+  });
+
+  it('a stream an older page still beats stays known while the tab holds a listener', () => {
+    vi.useFakeTimers();
+    try {
+      const hub = new InMemoryBusHub();
+      const instA = freshRelay('__instA_d7f', hub.bus('A'));
+      const first = instA.openCommandStream(() => {}, 'tab-1');
+      instA.openCommandStream(() => {}, 'tab-1');
+      vi.advanceTimersByTime(10_000 + 5_000 + 1);
+      expect(instA.noteHeartbeatStream('tab-1', first.streamId)).toBe(false);
+      expect(instA.getConnectedTabs()).toContain('tab-1');
+      hub.clear();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

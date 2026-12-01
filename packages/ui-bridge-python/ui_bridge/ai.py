@@ -7,6 +7,7 @@ semantic snapshots, and assertion capabilities.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
 
 from .ai_types import (
     AIDiscoveredElement,
+    AssertionRange,
     AssertionRequest,
     AssertionResult,
     AssertionType,
@@ -340,22 +342,40 @@ class AIClient:
 
     def assert_that(
         self,
-        target: str,
+        target: str | SearchCriteria,
         assertion: str | AssertionType,
         expected: Any = None,
         *,
         timeout: int | None = None,
         message: str | None = None,
+        fuzzy: bool | None = None,
+        attribute_name: str | None = None,
+        property_name: str | None = None,
+        allowed_values: list[str] | None = None,
+        range: AssertionRange | dict[str, float] | None = None,
+        token_path: str | None = None,
+        related_target: str | SearchCriteria | None = None,
+        min_gap: float | None = None,
     ) -> AssertionResult:
         """
         Make an assertion about an element.
 
         Args:
-            target: Element ID or natural language description
+            target: Element ID, natural language description, or ``SearchCriteria``
             assertion: Assertion type (e.g., "visible", "hidden", "enabled")
             expected: Expected value (for hasText, hasValue, count, etc.)
             timeout: Wait timeout in milliseconds
             message: Custom failure message
+            fuzzy: Use fuzzy matching for the element search
+            attribute_name: Attribute to read (``attribute``)
+            property_name: CSS property to read (``cssProperty``,
+                ``cssPropertyInSet``, ``cssPropertyRange``, ``tokenCompliance``)
+            allowed_values: Allowed values (``cssPropertyInSet``)
+            range: ``{"min": ..., "max": ...}`` bounds (``cssPropertyRange``)
+            token_path: Design-token path (``tokenCompliance``)
+            related_target: The element a spatial check compares with
+                (``noOverlap``, ``minSpacing``; required for both)
+            min_gap: Minimum gap in pixels (``minSpacing``)
 
         Returns:
             AssertionResult with pass/fail status
@@ -376,6 +396,14 @@ class AIClient:
             expected=expected,
             timeout=timeout,
             message=message,
+            fuzzy=fuzzy,
+            attribute_name=attribute_name,
+            property_name=property_name,
+            allowed_values=allowed_values,
+            range=AssertionRange.model_validate(range) if range is not None else None,
+            token_path=token_path,
+            related_target=related_target,
+            min_gap=min_gap,
         )
         data = self._client._request(
             "POST",
@@ -384,59 +412,110 @@ class AIClient:
         )
         return AssertionResult.model_validate(data)
 
-    def assert_visible(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    def assert_visible(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert element is visible."""
         return self.assert_that(target, AssertionType.VISIBLE, timeout=timeout)
 
-    def assert_hidden(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    def assert_hidden(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert element is hidden."""
         return self.assert_that(target, AssertionType.HIDDEN, timeout=timeout)
 
-    def assert_enabled(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    def assert_enabled(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert element is enabled."""
         return self.assert_that(target, AssertionType.ENABLED, timeout=timeout)
 
-    def assert_disabled(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    def assert_disabled(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert element is disabled."""
         return self.assert_that(target, AssertionType.DISABLED, timeout=timeout)
 
     def assert_has_text(
-        self, target: str, text: str, *, timeout: int | None = None
+        self, target: str | SearchCriteria, text: str, *, timeout: int | None = None
     ) -> AssertionResult:
         """Assert element has exact text."""
         return self.assert_that(target, AssertionType.HAS_TEXT, text, timeout=timeout)
 
     def assert_contains_text(
-        self, target: str, text: str, *, timeout: int | None = None
+        self, target: str | SearchCriteria, text: str, *, timeout: int | None = None
     ) -> AssertionResult:
         """Assert element contains text."""
         return self.assert_that(target, AssertionType.CONTAINS_TEXT, text, timeout=timeout)
 
     def assert_has_value(
-        self, target: str, value: str, *, timeout: int | None = None
+        self, target: str | SearchCriteria, value: str, *, timeout: int | None = None
     ) -> AssertionResult:
         """Assert input element has value."""
         return self.assert_that(target, AssertionType.HAS_VALUE, value, timeout=timeout)
 
-    def assert_exists(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    def assert_exists(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert element exists."""
         return self.assert_that(target, AssertionType.EXISTS, timeout=timeout)
 
-    def assert_not_exists(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    def assert_not_exists(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert element does not exist."""
         return self.assert_that(target, AssertionType.NOT_EXISTS, timeout=timeout)
 
-    def assert_checked(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    def assert_checked(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert checkbox is checked."""
         return self.assert_that(target, AssertionType.CHECKED, timeout=timeout)
 
-    def assert_unchecked(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    def assert_unchecked(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert checkbox is unchecked."""
         return self.assert_that(target, AssertionType.UNCHECKED, timeout=timeout)
 
+    def assert_count(
+        self, target: str | SearchCriteria, expected_count: int, *, timeout: int | None = None
+    ) -> AssertionResult:
+        """Assert the number of elements matching ``target`` (TS ``assertCount``)."""
+        return self.assert_that(target, AssertionType.COUNT, expected_count, timeout=timeout)
+
+    def assert_no_overlap(
+        self,
+        target: str | SearchCriteria,
+        related_target: str | SearchCriteria,
+        *,
+        timeout: int | None = None,
+    ) -> AssertionResult:
+        """Assert the target's layout rect does not overlap ``related_target``'s."""
+        return self.assert_that(
+            target, AssertionType.NO_OVERLAP, related_target=related_target, timeout=timeout
+        )
+
+    def assert_min_spacing(
+        self,
+        target: str | SearchCriteria,
+        related_target: str | SearchCriteria,
+        min_gap: float,
+        *,
+        timeout: int | None = None,
+    ) -> AssertionResult:
+        """Assert at least ``min_gap`` pixels separate the target from ``related_target``."""
+        return self.assert_that(
+            target,
+            AssertionType.MIN_SPACING,
+            related_target=related_target,
+            min_gap=min_gap,
+            timeout=timeout,
+        )
+
     def assert_batch(
         self,
-        assertions: list[tuple[str, str, Any] | tuple[str, str]],
+        assertions: Sequence[AssertionRequest | tuple[str, str, Any] | tuple[str, str]],
         *,
         mode: str = "all",
         stop_on_failure: bool = False,
@@ -445,15 +524,20 @@ class AIClient:
         Execute multiple assertions.
 
         Args:
-            assertions: List of (target, assertion_type) or (target, assertion_type, expected) tuples
+            assertions: ``AssertionRequest`` objects (which carry every request field,
+                e.g. ``related_target`` for ``noOverlap``), or (target, assertion_type) /
+                (target, assertion_type, expected) tuples
             mode: "all" requires all to pass, "any" requires at least one
             stop_on_failure: Stop on first failure
 
         Returns:
             BatchAssertionResult with all results
         """
-        requests = []
+        requests: list[AssertionRequest] = []
         for item in assertions:
+            if isinstance(item, AssertionRequest):
+                requests.append(item)
+                continue
             if len(item) == 2:
                 target, assertion_type = item
                 expected = None
@@ -524,15 +608,21 @@ class AIClient:
     # Convenience Methods
     # =========================================================================
 
-    def wait_for_visible(self, target: str, *, timeout: int = 5000) -> AssertionResult:
+    def wait_for_visible(
+        self, target: str | SearchCriteria, *, timeout: int = 5000
+    ) -> AssertionResult:
         """Wait for an element to become visible."""
         return self.assert_visible(target, timeout=timeout)
 
-    def wait_for_hidden(self, target: str, *, timeout: int = 5000) -> AssertionResult:
+    def wait_for_hidden(
+        self, target: str | SearchCriteria, *, timeout: int = 5000
+    ) -> AssertionResult:
         """Wait for an element to become hidden."""
         return self.assert_hidden(target, timeout=timeout)
 
-    def wait_for_enabled(self, target: str, *, timeout: int = 5000) -> AssertionResult:
+    def wait_for_enabled(
+        self, target: str | SearchCriteria, *, timeout: int = 5000
+    ) -> AssertionResult:
         """Wait for an element to become enabled."""
         return self.assert_enabled(target, timeout=timeout)
 

@@ -326,6 +326,12 @@ class ElementState(BaseModel):
     carries. A driver that must distinguish "observed enabled" from "not
     reported" has to check the field's presence in the raw payload, not this
     model's value.
+
+    ABSENT IS NOT "OBSERVED NOT BUSY" either. ``aria_busy`` defaults to
+    ``False`` the same way: a current server always sends ``ariaBusy``, but a
+    payload from a server predating the field validates as ``False`` without
+    the attribute ever having been read. Check for ``ariaBusy`` in the raw
+    payload when "not busy" must be an observation.
     """
 
     visible: bool
@@ -385,6 +391,16 @@ class ElementState(BaseModel):
     aria_expanded: bool | None = Field(None, alias="ariaExpanded")
     aria_checked: bool | str | None = Field(
         None, alias="ariaChecked", description="True/False or the literal 'mixed'"
+    )
+    aria_busy: bool = Field(
+        False,
+        alias="ariaBusy",
+        description=(
+            "The element's OWN `aria-busy` attribute: True only for the literal "
+            "\"true\"; any other value, and absence, read False (WAI-ARIA's "
+            "default for this global state). An ancestor's `aria-busy` is not "
+            "inherited. Absent on the wire also reads False."
+        ),
     )
     computed_styles: ComputedStyles | None = Field(None, alias="computedStyles")
     required: bool | None = None
@@ -666,8 +682,30 @@ class ActionResponse(BaseModel):
     forced_hover: dict[str, Any] | None = Field(None, alias="forcedHover")
     """What a ``hover``/``hoverClick``/``unhover`` forced or released:
     ``applied`` (``rulesRewritten``, ``revealed``, ``settled``, ``unreadableSheets``,
-    ``expiresAt``, ...) and/or ``released`` (``released``, ``restore``,
-    ``drift``). Also present on a write-class action that released a held hover.
+    ``expiresAt``, ``rescanners``, ``rescanMs``, ``revealedComplete``,
+    ``revealedIncompleteReason``, ...) and/or ``released`` (``released``,
+    ``restore``, ``drift``, ``checked``). Also present on a write-class action
+    that released a held hover.
+
+    A control hidden by its own style at rest is registered by the hover's
+    discovery rescan and listed in ``revealed`` with ``appeared: True`` and the
+    id to click. ``rescanners`` counts the discovery rescanners that ran and
+    ``rescanMs`` the time both rescans took. ``revealedComplete`` is true only
+    when both rescans returned within 250 ms (synchronous scan included) and
+    each ran a rescanner; else ``revealedIncompleteReason`` is
+    ``"rescan-threw"``, ``"rescan-timeout"``, ``"no-rescanner"`` or
+    ``"no-baseline-rescanner"`` and ``revealed`` may be wrong
+    (``rescanners == 0`` means no discovery ran, not that nothing was
+    revealed). ``checked`` lists every element the release verified as
+    ``{"id", "appeared", "verdict"}``, ``verdict`` being ``"pass"``,
+    ``"drift"``, ``"disconnected"`` or ``"unreadable"``.
+
+    Each ``revealed[].changes[]`` entry (and each ``drift`` entry) names a
+    ``property``: ``opacity``, ``visibility``, ``display``, ``pointer-events``
+    or the derived ``"effective-opacity"``, the product of ``opacity`` over the
+    element's paint-parent chain (rounded to 4 decimals). It reports a control
+    revealed through an ancestor's opacity, whose own four values never change;
+    a registered one has ``appeared: False`` and ``before: "0"``, ``after: "1"``.
     """
 
     model_config = {"populate_by_name": True}

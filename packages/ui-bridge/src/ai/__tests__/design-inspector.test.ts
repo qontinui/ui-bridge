@@ -5,7 +5,7 @@
  * captures state variations, responsive snapshots, and WCAG contrast checks.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   getExtendedComputedStyles,
   getElementDesignData,
@@ -14,6 +14,7 @@ import {
   computeContrastRatio,
   checkContrastCompliance,
   DEFAULT_VIEWPORTS,
+  readFocusVisible,
   type DesignRegistryLike,
 } from '../design-inspector';
 
@@ -22,6 +23,18 @@ import {
 // ============================================================================
 
 describe('computeContrastRatio', () => {
+  it("reads the probe element's computed colour through the shared parser (DOM branch)", () => {
+    // jsdom computes these to rgb()/rgba(); a faint colour is composited and
+    // measures close to 1:1, as it renders.
+    // The probe element is used: each colour is appended to the document once.
+    const append = vi.spyOn(document.body, 'appendChild');
+    expect(computeContrastRatio('#000', '#fff')).toBeCloseTo(21, 0);
+    expect(append).toHaveBeenCalledTimes(2);
+    append.mockRestore();
+    expect(computeContrastRatio('rgba(0, 0, 0, 0.05)', '#fff')!).toBeLessThan(1.15);
+    expect(computeContrastRatio('rgba(0, 0, 0, 0.5)', '#fff')).toBeCloseTo(3.98, 1);
+  });
+
   it('should return 21:1 for black on white', () => {
     const ratio = computeContrastRatio('rgb(0, 0, 0)', 'rgb(255, 255, 255)');
     expect(ratio).toBeCloseTo(21, 0);
@@ -47,10 +60,14 @@ describe('computeContrastRatio', () => {
     expect(ratio).toBeCloseTo(1, 1);
   });
 
-  it('should handle rgba format (ignoring alpha)', () => {
+  it('composites a partly transparent foreground over the background', () => {
     const ratio = computeContrastRatio('rgba(0, 0, 0, 0.5)', 'rgba(255, 255, 255, 1)');
-    // parseColor extracts the RGB values, ignoring alpha
-    expect(ratio).toBeCloseTo(21, 0);
+    // 50% black on white renders as grey 127.5: about 3.98:1, not 21:1.
+    expect(ratio).toBeCloseTo(3.98, 1);
+  });
+
+  it('answers UNKNOWN over a background that is not opaque', () => {
+    expect(computeContrastRatio('#000', 'rgba(255, 255, 255, 0.5)')).toBeNull();
   });
 
   it('should calculate contrast for mid-range colors', () => {
@@ -536,15 +553,538 @@ describe('captureStateVariations', () => {
     expect(results[0].diffFromDefault).toEqual([]);
   });
 
-  it('should capture all four default interaction states plus default', async () => {
+  it('should capture all five default interaction states plus default', async () => {
     const results = await captureStateVariations(el);
     const stateNames = results.map((r) => r.state);
-    expect(stateNames).toContain('default');
-    expect(stateNames).toContain('hover');
-    expect(stateNames).toContain('focus');
-    expect(stateNames).toContain('active');
-    expect(stateNames).toContain('disabled');
-    expect(results.length).toBe(5);
+    expect(stateNames).toEqual([
+      'default',
+      'hover',
+      'focus',
+      'focus-visible',
+      'active',
+      'disabled',
+    ]);
+  });
+
+  it('reports focusVisible on the focus entry and focused on the focus-visible entry only', async () => {
+    const results = await captureStateVariations(el, ['hover', 'focus', 'focus-visible']);
+    const byState = Object.fromEntries(results.map((r) => [r.state, r]));
+    // A <button> takes focus. jsdom has no input-modality heuristic, so a
+    // focused element never matches :focus-visible there.
+    expect(byState.focus.focusVisible).toBe(false);
+    expect(byState['focus-visible'].forced).toBe(true);
+    expect(byState['focus-visible'].focusCaveat).toBeUndefined();
+    expect(byState.focus.forced).toBeUndefined();
+    expect(byState['focus-visible'].focused).toBe(true);
+    expect(byState.default.focusVisible).toBeUndefined();
+    expect(byState.hover.focusVisible).toBeUndefined();
+    expect(byState['focus-visible'].focusVisible).toBeUndefined();
+    expect(byState.default.focused).toBeUndefined();
+    expect(byState.focus.focused).toBeUndefined();
+  });
+
+  it("reports focusVisible 'unknown', never false, when the match cannot be read", async () => {
+    const native = Element.prototype.matches;
+    const spy = vi.spyOn(Element.prototype, 'matches').mockImplementation(function (
+      this: Element,
+      selector: string
+    ) {
+      if (selector.includes(':focus-visible')) throw new SyntaxError('unsupported selector');
+      return native.call(this, selector);
+    });
+    try {
+      el.focus();
+      expect(readFocusVisible(el)).toBe('unknown');
+      el.blur();
+      const results = await captureStateVariations(el, ['focus']);
+      expect(results.find((r) => r.state === 'focus')?.focusVisible).toBe('unknown');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("an element the focus does not land on reports 'not_focused' and focused=false, and nothing is forced", async () => {
+    const div = document.createElement('div');
+    div.textContent = 'not focusable';
+    document.body.appendChild(div);
+    // Records every attribute write on the div, so a forced hold that was
+    // taken and released again still shows up.
+    const written: Array<string | null> = [];
+    const observer = new MutationObserver((records) => {
+      for (const r of records) written.push(r.attributeName);
+    });
+    observer.observe(div, { attributes: true });
+    try {
+      expect(readFocusVisible(div)).toBe('not_focused');
+      const results = await captureStateVariations(div, ['focus', 'focus-visible']);
+      const byState = Object.fromEntries(results.map((r) => [r.state, r]));
+      expect(byState.focus.focusVisible).toBe('not_focused');
+      expect(byState['focus-visible'].focused).toBe(false);
+      expect(byState['focus-visible'].forced).toBe(false);
+      expect(byState['focus-visible'].notForcedReason).toBe('not_focused');
+      for (const r of observer.takeRecords()) written.push(r.attributeName);
+      expect(written).not.toContain('data-ui-bridge-pseudo-focus-visible');
+    } finally {
+      observer.disconnect();
+      div.remove();
+    }
+  });
+
+  it('an element inside an open shadow root holds focus, and focus returns to the previous element after', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const inner = document.createElement('button');
+    inner.textContent = 'inner';
+    shadow.appendChild(inner);
+    const before = document.createElement('input');
+    document.body.appendChild(before);
+    try {
+      before.focus();
+      const results = await captureStateVariations(inner, ['focus', 'focus-visible']);
+      const byState = Object.fromEntries(results.map((r) => [r.state, r]));
+      expect(byState.focus.focusVisible).toBe(false);
+      expect(byState['focus-visible'].forced).toBe(true);
+      expect(byState['focus-visible'].focused).toBe(true);
+      expect(document.activeElement).toBe(before);
+      expect(shadow.activeElement).toBeNull();
+    } finally {
+      host.remove();
+      before.remove();
+    }
+  });
+
+  it('a previous focus inside an open shadow root comes back after reading a light-DOM element', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const previous = document.createElement('input');
+    shadow.appendChild(previous);
+    const target = document.createElement('button');
+    target.textContent = 'target';
+    document.body.appendChild(target);
+    try {
+      previous.focus();
+      expect(shadow.activeElement).toBe(previous);
+      const results = await captureStateVariations(target, ['focus', 'focus-visible']);
+      expect(results.find((r) => r.state === 'focus-visible')?.focused).toBe(true);
+      // The read descends the document's retargeted `activeElement` (the
+      // host) into the open root, so the restore refocuses the input itself.
+      expect(shadow.activeElement).toBe(previous);
+      expect(document.activeElement).toBe(host);
+    } finally {
+      host.remove();
+      target.remove();
+    }
+  });
+
+  it('a non-focusable shadow host whose inner input has focus does not hold focus, and the input keeps it', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const input = document.createElement('input');
+    shadow.appendChild(input);
+    const written: Array<string | null> = [];
+    const observer = new MutationObserver((records) => {
+      for (const r of records) written.push(r.attributeName);
+    });
+    observer.observe(host, { attributes: true });
+    try {
+      input.focus();
+      // The document's activeElement is retargeted to the host.
+      expect(document.activeElement).toBe(host);
+      expect(readFocusVisible(host)).toBe('not_focused');
+      const results = await captureStateVariations(host, ['focus', 'focus-visible']);
+      for (const r of observer.takeRecords()) written.push(r.attributeName);
+      const byState = Object.fromEntries(results.map((r) => [r.state, r]));
+      expect(byState.focus.focusVisible).toBe('not_focused');
+      expect(byState['focus-visible'].focused).toBe(false);
+      expect(byState['focus-visible'].forced).toBe(false);
+      expect(byState['focus-visible'].notForcedReason).toBe('not_focused');
+      expect(written).not.toContain('data-ui-bridge-pseudo-focus-visible');
+      expect(shadow.activeElement).toBe(input);
+    } finally {
+      observer.disconnect();
+      host.remove();
+    }
+  });
+
+  it('an element in a same-origin iframe holds focus, and focus returns to its previous element there', async () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const doc = frame.contentDocument!;
+    const target = doc.createElement('button');
+    target.textContent = 'target';
+    const previous = doc.createElement('input');
+    doc.body.append(target, previous);
+    try {
+      previous.focus();
+      expect(doc.activeElement).toBe(previous);
+      const results = await captureStateVariations(target, ['focus', 'focus-visible']);
+      const byState = Object.fromEntries(results.map((r) => [r.state, r]));
+      expect(byState.focus.focusVisible).toBe(false);
+      expect(byState['focus-visible'].forced).toBe(true);
+      expect(byState['focus-visible'].focused).toBe(true);
+      expect(doc.activeElement).toBe(previous);
+    } finally {
+      frame.remove();
+    }
+  });
+
+  it('an element inside a CLOSED shadow root holds focus, and focus returns to the previous element after', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const closed = host.attachShadow({ mode: 'closed' });
+    const inner = document.createElement('button');
+    inner.textContent = 'inner';
+    closed.appendChild(inner);
+    const before = document.createElement('input');
+    document.body.appendChild(before);
+    try {
+      before.focus();
+      expect(readFocusVisible(inner)).toBe('not_focused');
+      const results = await captureStateVariations(inner, ['focus', 'focus-visible']);
+      const byState = Object.fromEntries(results.map((r) => [r.state, r]));
+      expect(byState.focus.focusVisible).toBe(false);
+      expect(byState['focus-visible'].forced).toBe(true);
+      expect(byState['focus-visible'].focused).toBe(true);
+      expect(document.activeElement).toBe(before);
+      expect(closed.activeElement).toBeNull();
+    } finally {
+      host.remove();
+      before.remove();
+    }
+  });
+
+  it('a delegatesFocus host holds focus while its inner element does (holdsFocus only; the blur decision is guarded in Chromium)', async () => {
+    // jsdom implements neither the `delegatesFocus` flag nor the delegation:
+    // the flag is stubbed and the delegated focus is placed by hand. This case
+    // pins the delegatesFocus arm of holdsFocus. It does NOT guard the
+    // restore's blur decision: jsdom's blur() on a host whose focus is inside
+    // its shadow tree is a no-op, so a restore that wrongly blurs passes here.
+    // The Chromium twin in focus-visible.smoke.test.ts ("a previous focus
+    // inside a delegatesFocus host is kept by the restore") guards that.
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    Object.defineProperty(shadow, 'delegatesFocus', { value: true });
+    const inner = document.createElement('button');
+    inner.textContent = 'inner';
+    shadow.appendChild(inner);
+    try {
+      inner.focus();
+      expect(readFocusVisible(host)).toBe(false);
+      const results = await captureStateVariations(host, ['focus', 'focus-visible']);
+      const byState = Object.fromEntries(results.map((r) => [r.state, r]));
+      expect(byState.focus.focusVisible).toBe(false);
+      expect(byState['focus-visible'].forced).toBe(true);
+      expect(byState['focus-visible'].focused).toBe(true);
+      expect(shadow.activeElement).toBe(inner);
+      expect(document.activeElement).toBe(host);
+    } finally {
+      host.remove();
+    }
+  });
+
+  it('an element already focused before the read is still focused after it', async () => {
+    try {
+      el.focus();
+      const results = await captureStateVariations(el, ['focus', 'focus-visible']);
+      const byState = Object.fromEntries(results.map((r) => [r.state, r]));
+      expect(byState.focus.focusVisible).toBe(false);
+      expect(byState['focus-visible'].forced).toBe(true);
+      expect(document.activeElement).toBe(el);
+    } finally {
+      el.blur();
+    }
+  });
+
+  it('inside one CLOSED shadow root, the previous focus in that root comes back and the inspected element is left unfocused', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const closed = host.attachShadow({ mode: 'closed' });
+    const previous = document.createElement('input');
+    const target = document.createElement('button');
+    target.textContent = 'target';
+    closed.append(previous, target);
+    try {
+      previous.focus();
+      const results = await captureStateVariations(target, ['focus', 'focus-visible']);
+      const byState = Object.fromEntries(results.map((r) => [r.state, r]));
+      expect(byState['focus-visible'].forced).toBe(true);
+      expect(closed.activeElement).toBe(previous);
+      expect(readFocusVisible(target)).toBe('not_focused');
+    } finally {
+      host.remove();
+    }
+  });
+
+  it('a frame whose ancestor focus cannot be read stops the ancestor walk instead of failing the read', async () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const doc = frame.contentDocument!;
+    const target = doc.createElement('button');
+    target.textContent = 'target';
+    doc.body.appendChild(target);
+    // Reading the parent document's focus from this frame throws, as a
+    // document that became unreadable mid-read would.
+    Object.defineProperty(frame, 'getRootNode', {
+      value: () => {
+        throw new Error('unreadable');
+      },
+    });
+    try {
+      const results = await captureStateVariations(target, ['focus', 'focus-visible']);
+      const byState = Object.fromEntries(results.map((r) => [r.state, r]));
+      expect(byState['focus-visible'].forced).toBe(true);
+      expect(byState['focus-visible'].focused).toBe(true);
+    } finally {
+      frame.remove();
+    }
+  });
+
+  it('nested frames: an unreadable outer parent keeps the inner record, and the middle document gets its focus back', async () => {
+    const outer = document.createElement('iframe');
+    document.body.appendChild(outer);
+    const middle = outer.contentDocument!;
+    const inner = middle.createElement('iframe');
+    const middleInput = middle.createElement('input');
+    middle.body.append(middleInput, inner);
+    const target = inner.contentDocument!.createElement('button');
+    target.textContent = 'target';
+    inner.contentDocument!.body.appendChild(target);
+    // The top document's focus cannot be read from the outer frame, so the
+    // walk records the middle document and stops there.
+    Object.defineProperty(outer, 'getRootNode', {
+      value: () => {
+        throw new Error('unreadable');
+      },
+    });
+    try {
+      middleInput.focus();
+      const results = await captureStateVariations(target, ['focus', 'focus-visible']);
+      const byState = Object.fromEntries(results.map((r) => [r.state, r]));
+      expect(byState['focus-visible'].forced).toBe(true);
+      expect(middle.activeElement).toBe(middleInput);
+    } finally {
+      outer.remove();
+    }
+  });
+
+  it("a document without focus: the focus entry reads 'document_unfocused', and the ring is still forced with a caveat", async () => {
+    const spy = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    try {
+      const results = await captureStateVariations(el, ['focus', 'focus-visible']);
+      const byState = Object.fromEntries(results.map((r) => [r.state, r]));
+      expect(byState.focus.focusVisible).toBe('document_unfocused');
+      expect(byState['focus-visible'].forced).toBe(true);
+      expect(byState['focus-visible'].focusCaveat).toBe('document_unfocused');
+      expect(byState['focus-visible'].notForcedReason).toBeUndefined();
+      expect(byState['focus-visible'].focused).toBe(false);
+      expect(el.hasAttribute('data-ui-bridge-pseudo-focus-visible')).toBe(false);
+      // Nothing had focus before, so the restore must blur `el` even though
+      // the document has no focus (where `el` is still its activeElement).
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a delegatesFocus host in a document without focus reads 'document_unfocused', and its ring is forced with a caveat", async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    Object.defineProperty(shadow, 'delegatesFocus', { value: true });
+    const inner = document.createElement('button');
+    inner.textContent = 'inner';
+    shadow.appendChild(inner);
+    const spy = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    try {
+      inner.focus();
+      expect(readFocusVisible(host)).toBe('document_unfocused');
+      const results = await captureStateVariations(host, ['focus-visible']);
+      const fv = results.find((r) => r.state === 'focus-visible')!;
+      expect(fv.forced).toBe(true);
+      expect(fv.focusCaveat).toBe('document_unfocused');
+      expect(fv.notForcedReason).toBeUndefined();
+      expect(fv.focused).toBe(false);
+      // The previous focus (inner) is restored and kept.
+      expect(shadow.activeElement).toBe(inner);
+      expect(document.activeElement).toBe(host);
+    } finally {
+      spy.mockRestore();
+      host.remove();
+    }
+  });
+
+  it('a focus in a CLOSED tree enclosing the element, outside its own root, comes back and the element is left unfocused', async () => {
+    // C (closed) holds input X and host H; H's closed root holds the target.
+    const outerHost = document.createElement('div');
+    document.body.appendChild(outerHost);
+    const outer = outerHost.attachShadow({ mode: 'closed' });
+    const x = document.createElement('input');
+    const innerHost = document.createElement('div');
+    outer.append(x, innerHost);
+    const inner = innerHost.attachShadow({ mode: 'closed' });
+    const target = document.createElement('button');
+    target.textContent = 'target';
+    inner.appendChild(target);
+    try {
+      x.focus();
+      expect(document.activeElement).toBe(outerHost);
+      const results = await captureStateVariations(target, ['focus', 'focus-visible']);
+      const fv = results.find((r) => r.state === 'focus-visible')!;
+      expect(fv.forced).toBe(true);
+      expect(outer.activeElement).toBe(x);
+      expect(inner.activeElement).toBeNull();
+      expect(readFocusVisible(target)).toBe('not_focused');
+    } finally {
+      outerHost.remove();
+    }
+  });
+
+  it('a document without focus, whose previous focus is removed during the read: the focus ends on the body', async () => {
+    const before = document.createElement('input');
+    document.body.appendChild(before);
+    before.focus();
+    el.addEventListener('focus', () => before.remove(), { once: true });
+    const spy = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    try {
+      await captureStateVariations(el, ['focus']);
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("an element focused in a frame whose frame element is not its parent's active element reads 'document_unfocused'", async () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const doc = frame.contentDocument!;
+    const target = doc.createElement('button');
+    target.textContent = 'in frame';
+    doc.body.appendChild(target);
+    const outside = document.createElement('input');
+    document.body.appendChild(outside);
+    try {
+      target.focus();
+      expect(readFocusVisible(target)).toBe(false);
+      // The parent's focus moves away; the frame keeps its own activeElement.
+      outside.focus();
+      expect(doc.activeElement).toBe(target);
+      expect(document.activeElement).toBe(outside);
+      expect(doc.hasFocus()).toBe(true);
+      expect(readFocusVisible(target)).toBe('document_unfocused');
+    } finally {
+      frame.remove();
+      outside.remove();
+    }
+  });
+
+  it("inspecting inside a frame while the parent holds the focus: the parent's focus comes back, and the frame keeps its own", async () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const doc = frame.contentDocument!;
+    const remembered = doc.createElement('input');
+    const target = doc.createElement('button');
+    target.textContent = 'in frame';
+    doc.body.append(remembered, target);
+    const outside = document.createElement('input');
+    document.body.appendChild(outside);
+    try {
+      remembered.focus();
+      // The parent's focus moves away; the frame keeps `remembered` as its
+      // activeElement, but it is not holding focus.
+      outside.focus();
+      expect(doc.activeElement).toBe(remembered);
+      expect(readFocusVisible(remembered)).toBe('document_unfocused');
+      await captureStateVariations(target, ['focus', 'focus-visible']);
+      // The page's focus is back on the parent's input, and the frame
+      // remembers its own previous focus again; the target is not focused.
+      // jsdom does not move the parent's focus when a frame element is
+      // refocused, so this case does NOT guard the ancestor restore; the
+      // Chromium twin in focus-visible.smoke.test.ts does.
+      expect(document.activeElement).toBe(outside);
+      expect(doc.activeElement).toBe(remembered);
+      expect(readFocusVisible(target)).toBe('not_focused');
+    } finally {
+      frame.remove();
+      outside.remove();
+    }
+  });
+
+  it('inspecting inside a frame when nothing had focus: the frame is blurred out of the parent again', async () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const doc = frame.contentDocument!;
+    const target = doc.createElement('button');
+    target.textContent = 'in frame';
+    doc.body.appendChild(target);
+    try {
+      (document.activeElement as HTMLElement | null)?.blur();
+      expect(document.activeElement).toBe(document.body);
+      await captureStateVariations(target, ['focus', 'focus-visible']);
+      expect(document.activeElement).toBe(document.body);
+      expect(readFocusVisible(target)).toBe('not_focused');
+    } finally {
+      frame.remove();
+    }
+  });
+
+  it('forced=true with focused=false: a focus listener moves the focus away before the styles are read', async () => {
+    const elsewhere = document.createElement('input');
+    document.body.appendChild(elsewhere);
+    el.addEventListener('focus', () => setTimeout(() => elsewhere.focus(), 0), { once: true });
+    try {
+      const results = await captureStateVariations(el, ['focus-visible']);
+      const fv = results.find((r) => r.state === 'focus-visible')!;
+      expect(fv.forced).toBe(true);
+      expect(fv.focused).toBe(false);
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      elsewhere.remove();
+    }
+  });
+
+  it('a previous focus removed by a focus handler: the focus ends on the body, and the element is not focused', async () => {
+    const before = document.createElement('input');
+    document.body.appendChild(before);
+    before.focus();
+    el.addEventListener('focus', () => before.remove(), { once: true });
+    await captureStateVariations(el, ['focus']);
+    expect(document.activeElement).toBe(document.body);
+    expect(readFocusVisible(el)).toBe('not_focused');
+  });
+
+  it('a previous focus disabled by a focus handler: the focus ends on the body, and the element is not focused', async () => {
+    const before = document.createElement('input');
+    document.body.appendChild(before);
+    try {
+      before.focus();
+      el.addEventListener('focus', () => (before.disabled = true), { once: true });
+      await captureStateVariations(el, ['focus']);
+      expect(document.activeElement).toBe(document.body);
+      expect(readFocusVisible(el)).toBe('not_focused');
+    } finally {
+      before.remove();
+    }
+  });
+
+  it('a disabled control reports focused=false on focus-visible', async () => {
+    el.disabled = true;
+    const results = await captureStateVariations(el, ['focus', 'focus-visible']);
+    const byState = Object.fromEntries(results.map((r) => [r.state, r]));
+    expect(byState.focus.focusVisible).toBe('not_focused');
+    expect(byState['focus-visible'].focused).toBe(false);
+    expect(byState['focus-visible'].forced).toBe(false);
+    expect(byState['focus-visible'].notForcedReason).toBe('not_focused');
+  });
+
+  it('restores focus after the focus-visible state, and leaves nothing forced', async () => {
+    el.blur();
+    await captureStateVariations(el, ['focus-visible']);
+    expect(document.activeElement).not.toBe(el);
+    expect(el.hasAttribute('data-ui-bridge-pseudo-focus-visible')).toBe(false);
   });
 
   it('should accept a custom subset of states', async () => {
@@ -774,17 +1314,43 @@ describe('captureResponsiveSnapshots', () => {
 
 describe('edge cases', () => {
   describe('computeContrastRatio with unparseable colors', () => {
-    it('should fall back to black (0,0,0) for unparseable color strings', () => {
-      // "not-a-color" won't parse as rgb and jsdom may not resolve it either
-      // The function defaults to [0,0,0] when parsing fails
-      const ratio = computeContrastRatio('not-a-color', 'rgb(255, 255, 255)');
-      // Fallback is black, so should be close to 21:1
-      expect(ratio).toBeCloseTo(21, 0);
+    it('is unknown (null), not a fabricated black, for an unparseable color string', () => {
+      expect(computeContrastRatio('not-a-color', 'rgb(255, 255, 255)')).toBeNull();
+      expect(computeContrastRatio('rgb(255, 255, 255)', 'not-a-color')).toBeNull();
     });
 
-    it('should handle empty string colors by defaulting to black', () => {
-      const ratio = computeContrastRatio('', 'rgb(255, 255, 255)');
-      expect(ratio).toBeCloseTo(21, 0);
+    it('is unknown (null) for an empty string color', () => {
+      expect(computeContrastRatio('', 'rgb(255, 255, 255)')).toBeNull();
+    });
+
+    it('still parses real black', () => {
+      expect(computeContrastRatio('black', 'rgb(255, 255, 255)')).toBeCloseTo(21, 0);
+    });
+
+    it.each([
+      'transparent',
+      'currentcolor',
+      'inherit',
+      'initial',
+      'unset',
+      'rgba(0, 0, 0, 0)',
+      'rgb(0 0 0 / none)',
+      'var(--undefined-colour)',
+    ])('is unknown (null) for %s, which names no colour of its own', (value) => {
+      expect(computeContrastRatio(value, 'rgb(255, 255, 255)')).toBeNull();
+      expect(computeContrastRatio('rgb(255, 255, 255)', value)).toBeNull();
+    });
+
+    it('reads a partly transparent colour as it renders over the background', () => {
+      expect(computeContrastRatio('rgba(0, 0, 0, 0.5)', 'rgb(255, 255, 255)')).toBeCloseTo(3.98, 1);
+    });
+
+    it('checkContrastCompliance reports unknown, not pass or fail', () => {
+      expect(checkContrastCompliance('not-a-color', '#fff', '16px', '400')).toEqual({
+        ratio: null,
+        passesAA: null,
+        passesAAA: null,
+      });
     });
   });
 
