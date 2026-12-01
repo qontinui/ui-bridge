@@ -1162,6 +1162,40 @@ describe('collection to metric: a main landmark spelled role="Main"', () => {
     // horizontal scroller) and the metric reads the snapshot role `main`.
     expect(kinds.pastViewportX.elementIds).toEqual(['reg.wide']);
   });
+
+  it('a pane-sized wrapper holding a role="Grid" child is a grid scroller, so its wide row is not page overflow', () => {
+    page = document.createElement('div');
+    page.innerHTML = `<div id="mg-wrap"><div id="mg-grid" role="Grid"><div id="mg-row">Lieferungen</div></div></div>`;
+    document.body.appendChild(page);
+    const wrap = byId('mg-wrap');
+    wrap.style.overflowX = 'auto';
+    wrap.style.overflowY = 'auto';
+    // Scrolls on both axes and fills the viewport, so by size alone it would
+    // be the page's main pane; only the direct grid child makes it a scroller.
+    for (const [k, v] of Object.entries({
+      scrollWidth: window.innerWidth * 2,
+      clientWidth: window.innerWidth,
+      scrollHeight: window.innerHeight * 2,
+      clientHeight: window.innerHeight,
+    }))
+      Object.defineProperty(wrap, k, { configurable: true, value: v });
+    box(wrap, 0, 0, window.innerWidth, window.innerHeight);
+    box(byId('mg-grid'), 0, 0, window.innerWidth + 400, 200);
+    box(byId('mg-row'), 0, 10, window.innerWidth + 400, 40);
+    const report = evaluateRegisteredQuality(
+      [
+        { id: 'reg.wrap', element: wrap, type: 'generic' },
+        { id: 'reg.row', element: byId('mg-row'), type: 'generic' },
+      ],
+      {},
+      null
+    );
+    const overflow = report.metrics.find((m) => m.metricId === 'contentOverflow');
+    const kinds = overflow?.rawData?.kinds as { pastViewportX: { elementIds: string[] } };
+    // The collector reads the child's role through explicitAriaRole, so the
+    // wrapper is a horizontal scroller and the row inside it is contained.
+    expect(kinds.pastViewportX.elementIds).not.toContain('reg.row');
+  });
 });
 
 describe('structure reaches only /design/evaluate', () => {
