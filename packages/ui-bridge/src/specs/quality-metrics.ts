@@ -1778,20 +1778,27 @@ export const fontWeightConsistency: MetricFunction = (elements) => {
 
 /**
  * A heading's level (1-6), or 0 when none can be read. Sources, in order: the
- * collected tag name (`h1`-`h6`), the collected `aria-level`, an auto-discovered
- * content id (`heading-2-...`), then the legacy `type` / `elementId` forms
- * (`h2`, `section-h3`). Real SDK-registered headings carry `type: 'heading'`,
- * so the tag name and the `heading-N` id are what normally answer.
+ * collected `aria-level` (ARIA and HTML-AAM expose it over an h1-h6's implicit
+ * level, so it wins over the tag), the collected tag name (`h1`-`h6`), an
+ * auto-discovered content id (`heading-2-...`, read only on a heading-typed or
+ * heading-role element), ARIA's default level 2 for a `role="heading"` element
+ * with no level, then the legacy `type` / `elementId` forms (`h2`, `section-h3`).
+ * Real SDK-registered headings carry `type: 'heading'`, so the tag name and the
+ * `heading-N` id are what normally answer.
  */
 export function headingLevelOf(el: ElementDesignData): number {
   const valid = (n: number): number => (Number.isInteger(n) && n >= 1 && n <= 6 ? n : 0);
-  const tag = el.structure?.tagName?.toLowerCase().match(/^h([1-6])$/);
-  if (tag) return parseInt(tag[1], 10);
   const aria = valid(el.structure?.ariaLevel ?? 0);
   if (aria) return aria;
-  const contentId = el.elementId?.match(/(?:^|[^a-z0-9])heading-([1-6])-/i);
-  if (contentId) return parseInt(contentId[1], 10);
+  const tag = el.structure?.tagName?.toLowerCase().match(/^h([1-6])$/);
+  if (tag) return parseInt(tag[1], 10);
   const type = el.type.toLowerCase();
+  const headingRole = el.structure?.role === 'heading';
+  if (type === 'heading' || headingRole) {
+    const contentId = el.elementId?.match(/(?:^|[^a-z0-9])heading-([1-6])-/i);
+    if (contentId) return parseInt(contentId[1], 10);
+  }
+  if (headingRole) return 2;
   if (type === 'heading' || type.startsWith('h')) {
     const match = type.match(/h(\d)/);
     if (match) return valid(parseInt(match[1], 10));
