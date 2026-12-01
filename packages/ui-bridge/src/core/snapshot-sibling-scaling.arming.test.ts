@@ -113,7 +113,8 @@ afterEach(() => {
 const SENTINEL_TIMEOUT_MS = 300_000;
 
 it(
-  `createSnapshot is linear in sibling fan-out: t(1000)/t(250) < ${MAX_RATIO}`,
+  // A plain literal, so tooling that names this test can find it; keep it in step with MAX_RATIO.
+  'createSnapshot is linear in sibling fan-out: t(1000)/t(250) < 8',
   () => {
     const t250 = snapshotMs(tdsInOneRow, 250);
     const t1000 = snapshotMs(tdsInOneRow, 1000);
