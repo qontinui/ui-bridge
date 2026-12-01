@@ -390,7 +390,7 @@ function computeRepeatPattern(element: HTMLElement): RepeatPatternData | undefin
 function generateSimpleSelector(element: HTMLElement): string {
   if (element.id) return `#${CSS.escape(element.id)}`;
   const testId = element.getAttribute('data-testid');
-  if (testId) return `[data-testid="${testId}"]`;
+  if (testId) return `[data-testid="${CSS.escape(testId)}"]`;
   return element.tagName.toLowerCase();
 }
 

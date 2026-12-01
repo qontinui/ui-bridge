@@ -78,6 +78,7 @@ import {
   type MatchableElement,
 } from './selector-match';
 import { answersToNamedType } from '../core/element-kind';
+import { requestedRole, roleAttrForMatching } from '../core/aria-role';
 import { buildComponentNotFoundError } from './component-not-found';
 import { describeInnerFailure } from './inner-failure';
 import { noCapture } from '../core/instrument-unavailable';
@@ -4400,9 +4401,12 @@ export function createHandlers(
             answersToNamedType(element.type, criteria.type!)
           );
         }
-        if (criteria.role) {
+        // The one role-query rule (`core/aria-role`): a blank role names no
+        // role, and both sides are read by first recognised token, ASCII-folded.
+        const wantedRole = requestedRole(criteria.role);
+        if (wantedRole !== null) {
           filteredElements = filteredElements.filter(
-            ({ element }) => element.role?.toLowerCase() === criteria.role!.toLowerCase()
+            ({ element }) => roleAttrForMatching(element.role) === wantedRole
           );
         }
 

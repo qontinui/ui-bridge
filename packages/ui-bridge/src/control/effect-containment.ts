@@ -17,6 +17,7 @@
 
 import type { IRElementCriteria } from '../react/ir-types';
 import { impliedAriaRole } from '../core/element-kind';
+import { requestedRole, roleAttrForMatching } from '../core/aria-role';
 import type { SemanticSnapshot, ElementChange, ElementModification } from '../ai/types';
 import type { ConcurrentChange, ConcurrentObservations } from './action-window-registry';
 import type {
@@ -54,14 +55,17 @@ function criteriaMatchesChange(criteria: IRElementCriteria, change: ElementChang
   if (criteria.id !== undefined && !idMatches(criteria.id, change.elementId)) {
     return false;
   }
-  // `role` is matched against the change's `type`/`semanticType` (the diff
-  // does not surface ARIA role on appeared/disappeared changes), and against
-  // the ARIA role its type implies: a predicted `textbox` is a native <input>
-  // as much as an ARIA one.
-  if (criteria.role !== undefined) {
-    const role = criteria.role.toLowerCase();
-    const type = change.type?.toLowerCase() ?? '';
-    const semanticType = change.semanticType?.toLowerCase() ?? '';
+  // `role` is read by the one role-query rule (`requestedRole` in
+  // `core/aria-role`): the first recognised token, else the ASCII-folded
+  // value, and a blank request names no role, so it constrains nothing. It is
+  // matched against the change's `type`/`semanticType` (the diff does not
+  // surface ARIA role on appeared/disappeared changes), folded the same way,
+  // and against the ARIA role the folded type implies: a predicted `textbox`
+  // is a native <input> as much as an ARIA one.
+  const role = requestedRole(criteria.role);
+  if (role !== null) {
+    const type = roleAttrForMatching(change.type) ?? '';
+    const semanticType = roleAttrForMatching(change.semanticType) ?? '';
     if (type !== role && semanticType !== role && impliedAriaRole(type) !== role) return false;
   }
   if (criteria.text !== undefined) {

@@ -186,7 +186,7 @@ export function findOpenDropdown(trigger: HTMLElement): Element | null {
   );
   if (antDropdown) return antDropdown;
 
-  // 8. Generic open dropdown (last resort): an open `role="menu"` or a shown
+  // 7. Generic open dropdown (last resort): an open `role="menu"` or a shown
   // Bootstrap `.dropdown-menu`, whichever comes first in document order
   return (
     queryWhere(

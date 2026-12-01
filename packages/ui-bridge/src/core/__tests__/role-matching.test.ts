@@ -154,3 +154,51 @@ describe('a role a result reports finds its own element again', () => {
     ]);
   });
 });
+
+// A blank requested role names no role, so it constrains nothing — on the find
+// filter and on `withRole` alike. NBSP is not ASCII whitespace: a value of one
+// NBSP is a (custom) role that no element here has, so it filters to nothing.
+describe('a blank requested role constrains nothing', () => {
+  const BLANKS = ['', '   ', '\t\n'];
+  const NBSP = ' ';
+
+  const rows = [
+    { id: 'save', type: 'button' as const, role: 'button', state: {} },
+    { id: 'box', type: 'generic' as const, state: {} },
+    { id: 'custom', type: 'generic' as const, role: 'x-custom', state: {} },
+  ];
+
+  function registerMixed(): HTMLElement[] {
+    const button = document.createElement('button');
+    button.textContent = 'Save';
+    document.body.appendChild(button);
+    registry.registerElement('save', button, { type: 'button' });
+    const plain = document.createElement('div');
+    plain.textContent = 'Box';
+    document.body.appendChild(plain);
+    registry.registerElement('box', plain, { type: 'generic' });
+    const custom = registerDiv('custom', 'x-custom');
+    return [button, plain, custom];
+  }
+
+  it.each(BLANKS)('the find filter returns every row for role %j', (role) => {
+    const unfiltered = applyCanonicalFindFilter(rows, {}).map((e) => e.id);
+    expect(unfiltered).toEqual(['save', 'box', 'custom']);
+    expect(applyCanonicalFindFilter(rows, { role }).map((e) => e.id)).toEqual(unfiltered);
+  });
+
+  it.each(BLANKS)('withRole(%j) returns every registered element', (role) => {
+    const all = registerMixed();
+    expect(UIQuery.from(registry).withRole(role).allDom()).toEqual(UIQuery.from(registry).allDom());
+    expect(UIQuery.from(registry).withRole(role).allDom()).toHaveLength(all.length);
+  });
+
+  it('an NBSP role is a role: the find filter matches nothing', () => {
+    expect(applyCanonicalFindFilter(rows, { role: NBSP })).toEqual([]);
+  });
+
+  it('an NBSP role is a role: withRole matches nothing', () => {
+    registerMixed();
+    expect(UIQuery.from(registry).withRole(NBSP).allDom()).toEqual([]);
+  });
+});

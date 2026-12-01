@@ -307,6 +307,46 @@ describe('computeVerification — glob id matching (reveals)', () => {
   });
 });
 
+// A predicted `role` is read by the one role-query rule (`requestedRole` in
+// `core/aria-role`): first recognised token, ASCII case-insensitive, and a
+// blank request names no role.
+describe('computeVerification — role criteria use the one role rule', () => {
+  function roleMatches(role: string, change: ElementChange, id?: string): boolean {
+    const predicted: PredictedDelta = { elementsAppear: [{ ...(id ? { id } : {}), role }] };
+    const observed = emptyObserved({ appeared: [change] });
+    const v = computeVerification(
+      predicted,
+      observed,
+      makeSnapshot(['btn']),
+      WHOLE_PAGE,
+      'causal',
+      5
+    );
+    return v.containment.predictedSubsetObserved;
+  }
+
+  it('a token-list role matches by its first recognised token', () => {
+    expect(roleMatches('x-custom button', appeared('save', { type: 'button' }))).toBe(true);
+  });
+
+  it('a role is trimmed and ASCII-case-folded', () => {
+    expect(roleMatches(' Button ', appeared('save', { type: 'button' }))).toBe(true);
+  });
+
+  it('a KELVIN SIGN is not folded to k, so LIN\\u212A is not link', () => {
+    expect(roleMatches('LINK', appeared('docs', { type: 'link' }))).toBe(false);
+    // Control: the ASCII spelling does match.
+    expect(roleMatches('LINK', appeared('docs', { type: 'link' }))).toBe(true);
+  });
+
+  // The change carries a `semanticType`, so no side of the compare is blank:
+  // a blank role can only match by constraining nothing.
+  it.each(['', '  '])('a blank role %j constrains nothing', (role) => {
+    const change = appeared('modal-1', { type: 'dialog', semanticType: 'modal' });
+    expect(roleMatches(role, change, 'modal-1')).toBe(true);
+  });
+});
+
 describe('computeVerification — elementsModify', () => {
   it('Confirmed when predicted value modification observed on target', () => {
     const predicted: PredictedDelta = {
