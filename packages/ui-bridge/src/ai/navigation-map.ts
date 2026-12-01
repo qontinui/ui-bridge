@@ -7,6 +7,7 @@
 
 import type { AIDiscoveredElement, NavigationPair, NavigationMap } from './types';
 import { jaroWinklerSimilarity, normalizeString } from './fuzzy-matcher';
+import { roleAttrForMatching } from '../core/aria-role';
 
 export interface NavigationMapConfig {
   /** Minimum similarity for label matching */
@@ -21,7 +22,8 @@ export const DEFAULT_NAVIGATION_MAP_CONFIG: NavigationMapConfig = {
  * Determine whether an element is a navigation link/item.
  */
 export function isNavigationElement(el: AIDiscoveredElement): boolean {
-  const role = (el.role || '').toLowerCase();
+  // The one role rule (`core/aria-role`): first recognised token, ASCII-folded.
+  const role = roleAttrForMatching(el.role) ?? '';
   const type = (el.type || '').toLowerCase();
   const semanticType = (el.semanticType || '').toLowerCase();
 

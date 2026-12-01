@@ -26,7 +26,7 @@ import { getGlobalAnnotationStore } from '../annotations';
 import { getGlobalRegistry } from '../core/registry';
 import { serializeElementCustomActions } from '../core/element-actions';
 import { truncateCodePoints } from '../core/text';
-import { answersToNamedType } from '../core/element-kind';
+import { answersToNamedType, impliedAriaRole } from '../core/element-kind';
 import {
   verdictOf,
   verdictFromState,
@@ -40,6 +40,7 @@ import {
   type RedactionVerdict,
 } from '../core/redaction';
 import {
+  ariaRoleFromAttr,
   explicitAriaRole,
   readAriaLabelAttr,
   readPlaceholderAttr,
@@ -1687,12 +1688,13 @@ export class SearchEngine {
       heading: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
     };
 
+    // The role a kind implies is `core/element-kind`'s one map, as registry
+    // `find` reads it (`input` is a textbox), not the kind's name folded. A
+    // type outside that map that names an ARIA role itself (a content row's
+    // `heading`) answers as that role, read by the one role rule.
+    const typeRole = impliedAriaRole(searchable.type) ?? ariaRoleFromAttr(searchable.type);
     const inferredRoles = tagRoleMap[normalizedRole] || [];
-    if (
-      inferredRoles.some(
-        (r) => searchable.tagName === r || searchable.type.toLowerCase() === normalizedRole
-      )
-    ) {
+    if (inferredRoles.some((r) => searchable.tagName === r || typeRole === normalizedRole)) {
       return { score: 0.8, reasons: [`inferred role: ${role}`] };
     }
 

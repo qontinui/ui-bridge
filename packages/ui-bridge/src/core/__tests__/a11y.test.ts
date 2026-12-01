@@ -35,6 +35,18 @@ describe('computeRoleSafe', () => {
     expect(computeRoleSafe(el)).toBe('tab');
   });
 
+  // Plan 2026-12-01-ui-bridge-role-rule-reaches-every-role-surface (Phase 3):
+  // the recognised-role fold is ASCII-only, so the KELVIN SIGN is not `k`.
+  it('does not report role="LIN\\u212A" (KELVIN SIGN) as link', () => {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'LINK');
+    container.appendChild(el);
+    expect(computeRoleSafe(el)).not.toBe('link');
+    // Control: the ASCII upper-case spelling is a link.
+    el.setAttribute('role', 'LINK');
+    expect(computeRoleSafe(el)).toBe('link');
+  });
+
   it('resolves implicit role for <button>', () => {
     const el = document.createElement('button');
     container.appendChild(el);

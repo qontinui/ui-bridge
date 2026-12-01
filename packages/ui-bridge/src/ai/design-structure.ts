@@ -556,7 +556,8 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
           tagName === 'button' || tagName === 'input'
             ? (element.getAttribute('type') ?? '').toLowerCase()
             : undefined,
-        ariaLevel: role?.trim().toLowerCase() === 'heading' ? readAriaLevel(element) : undefined,
+        // `computeRoleSafe` reports a recognised role lower-cased and trimmed.
+        ariaLevel: role === 'heading' ? readAriaLevel(element) : undefined,
         group: groups.groupOf(element),
         landmark: landmarkOf(element),
         backdrop: backdropOf(element),

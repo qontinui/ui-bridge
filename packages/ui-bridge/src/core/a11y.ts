@@ -95,7 +95,9 @@ export function computeRoleSafe(node: Element): string | undefined {
     // `presentation` case-sensitively, so `role="Presentation"` there escapes
     // the conflict rule and now reports `presentation`, while
     // `role="presentation"` there reports the implicit role.
-    const lower = role.toLowerCase();
+    // ASCII-only fold: a Unicode `toLowerCase` would turn the KELVIN SIGN into
+    // `k`, so `LIN\u212A` would report `link`.
+    const lower = role.replace(/[A-Z]/g, (c) => c.toLowerCase());
     if (ARIA_ROLES.has(lower)) return lower;
     return explicitAriaRole(node) ?? role;
   } catch {

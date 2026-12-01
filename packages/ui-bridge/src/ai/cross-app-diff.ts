@@ -14,6 +14,7 @@ import type {
 import { jaroWinklerSimilarity, normalizeString } from './fuzzy-matcher';
 import { extractPageData, normalizeValue, classifyDataType } from './data-extraction';
 import { analyzePageFormats, compareFormats } from './format-analysis';
+import { roleAttrForMatching } from '../core/aria-role';
 
 export interface CrossAppDiffConfig {
   /** Minimum confidence to consider a match */
@@ -43,10 +44,11 @@ function getElementText(el: AIDiscoveredElement): string {
 }
 
 /**
- * Get the role of an element.
+ * Get the role of an element: its role by the one role rule (`core/aria-role`:
+ * first recognised token, ASCII-folded), else its kind.
  */
 function getRole(el: AIDiscoveredElement): string {
-  return (el.role || el.type || '').toLowerCase();
+  return roleAttrForMatching(el.role) ?? (el.type || '').toLowerCase();
 }
 
 /**

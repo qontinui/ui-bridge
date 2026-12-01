@@ -6,6 +6,7 @@
  */
 
 import type { AIDiscoveredElement, RegionType, PageRegion, PageRegionMap } from './types';
+import { roleAttrForMatching } from '../core/aria-role';
 
 export interface RegionSegmentationConfig {
   /** Minimum elements for a region to be valid */
@@ -54,7 +55,9 @@ export function classifyRegionType(
   relativeX: number,
   config: RegionSegmentationConfig = DEFAULT_REGION_SEGMENTATION_CONFIG
 ): { type: RegionType; confidence: number } {
-  const role = (el.role || '').toLowerCase();
+  // The one role rule (`core/aria-role`): first recognised token, ASCII-folded;
+  // an unrecognised value (`nav`) stays matchable as written.
+  const role = roleAttrForMatching(el.role) ?? '';
   const semanticType = (el.semanticType || '').toLowerCase();
   const tag = (el.tagName || '').toLowerCase();
 
