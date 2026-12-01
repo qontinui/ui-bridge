@@ -225,6 +225,22 @@ describe('collectStructure', () => {
     expect(hits[0].tagName).toBe('p');
   });
 
+  it('still collects a paragraph inside a del inside a registered phrasing element: a del continues a run, a p ends it', () => {
+    const pill = document.createElement('span');
+    pill.innerHTML = '<del><p>Alle Lieferungen der Vorwoche im Ueberblick</p></del>';
+    byId('main').appendChild(pill);
+    box(pill, 0, 400, 600, 40);
+    box(pill.querySelector('del')!, 0, 400, 600, 30);
+    box(pill.querySelector('p')!, 0, 400, 600, 30);
+    const { textBlocks } = collectStructure([
+      { id: 'reg.main', element: byId('main') },
+      { id: 'reg.pill', element: pill },
+    ]);
+    const hits = textBlocks.filter((b) => b.text.includes('Lieferungen der Vorwoche'));
+    expect(hits).toHaveLength(1);
+    expect(hits[0].tagName).toBe('p');
+  });
+
   it('still collects a block the DOM placed inside a registered phrasing element', () => {
     const wrap = document.createElement('span');
     wrap.innerHTML = '<div>Alle Lieferungen der letzten Woche im Detail</div>';
@@ -1159,7 +1175,8 @@ describe('collection to metric: a main landmark spelled role="Main"', () => {
     const overflow = report.metrics.find((m) => m.metricId === 'contentOverflow');
     const kinds = overflow?.rawData?.kinds as { pastViewportX: { elementIds: string[] } };
     // The collector reads the role through explicitAriaRole (not inside a
-    // horizontal scroller) and the metric reads the snapshot role `main`.
+    // horizontal scroller) and the metric reads the collected structure.role
+    // (computeRoleSafe), `main`.
     expect(kinds.pastViewportX.elementIds).toEqual(['reg.wide']);
   });
 
