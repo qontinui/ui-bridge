@@ -138,14 +138,14 @@ it('a stopped seeder withdraws what it refused', () => {
   expect(registry.getContentDropped()).toBe(0);
 });
 
-// Seeding past 500 cells under jsdom is slow on a CI runner, so these carry their
-// own bound, as the cap test in content-seed.arming.test.ts does. 60 s was not
-// enough: under the full parallel suite on a loaded self-hosted runner the
-// 511-element cap test read 61.4 s (main 5ae86b78, job 142674946202), 64.5 s
-// (job 142690803471) and 70.1 s (run 46638655296), all on 2026-12-01. The bound
-// is not a performance budget, so it sits well above that tail. The cap test
-// seeds synchronously, so for it the bound marks a slow run red rather than
-// interrupting a hang.
+// Seeding one row of 510 cells is linear since content discovery reads a cell's
+// column from `cellIndex` (plan 2026-12-01-ui-bridge-dom-seed-cost-grows-with-page-size),
+// measured 8.4-10.9 s and 1.3 s locally, from 16.4 s and 10.6 s. Most of the first
+// is `createSnapshot`, not the seed, and CI ran this test about 4x slower than local
+// (16.4 s local; 61.4 / 64.5 / 70.1 s on CI, jobs 142674946202 and 142690803471, run
+// 46638655296), so it keeps the 180 s bound #554 set until that cost is fixed (plan
+// 2026-12-01-ui-bridge-create-snapshot-cost-over-500-content-rows); the re-seed test
+// runs under the package default.
 it('at the cap, the snapshot states exactly how many rows were refused, and no text', () => {
   // 510 cells and a heading are 511 registrable elements against a cap of 500.
   const registry = seed(`<table><tr>${cells(510)}</tr></table><h1>Hero heading</h1>`);
@@ -181,4 +181,4 @@ it('a re-seed replaces its count, and a refused row that gets a row leaves it', 
   refused.filter((el) => registry.findByDOMElement(el) === undefined)[0].remove();
   await settle();
   expect(registry.getContentDropped()).toBe(5);
-}, 180_000);
+});

@@ -179,17 +179,16 @@ it('an authored content id does not rename a control that was never a content ro
   expect(button?.id).not.toBe('total');
 });
 
-// Seeding 600 cells under jsdom is slow (18.6 s on a CI runner, against
-// vitest's 5 s default), so this test carries its own bound. Its sibling in
-// content-dropped.arming.test.ts (511 elements) has read 61-70 s under the full
-// parallel suite on a loaded runner, so the bound sits well above that.
+// Seeding 600 cells is linear since content discovery reads a cell's column from
+// `cellIndex` (plan 2026-12-01-ui-bridge-dom-seed-cost-grows-with-page-size): measured
+// 0.9 s locally, from 8.1 s (18.6 s on a CI runner), so the default bound holds it.
 it('when the cap binds, a heading below a large table still gets its row', () => {
   const cells = Array.from({ length: 600 }, (_, i) => `<td>Cell ${i}</td>`).join('');
   const registry = seed(`<table><tr>${cells}</tr></table><h1>Hero heading</h1>`);
   const rows = contentRows(registry);
   expect(rows).toHaveLength(500);
   expect(rows.some((e) => e.content === 'Hero heading')).toBe(true);
-}, 180_000);
+});
 
 it('content does not arm settle: a text splash is not the page having arrived', () => {
   document.body.innerHTML = '<h1>Loading…</h1><p>Please wait</p>';

@@ -392,8 +392,7 @@ export function inferContentMetadata(element: HTMLElement): ContentMetadata {
     if (row && table) {
       const rows = Array.from(table.querySelectorAll('tr'));
       const rowIndex = rows.indexOf(row);
-      const cells = Array.from(row.children);
-      const colIndex = cells.indexOf(element);
+      const colIndex = cellColumnIndex(element);
       metadata.structuralContext = `table > row ${rowIndex} > col ${colIndex}`;
     }
   }
@@ -409,6 +408,24 @@ export function inferContentMetadata(element: HTMLElement): ContentMetadata {
   }
 
   return metadata;
+}
+
+/**
+ * The column of a `<td>`/`<th>` within its row, or -1 when the element is not a
+ * `<td>`/`<th>` (an element typed as a table cell by `data-content-role`) or its
+ * parent is not a `<tr>`.
+ *
+ * `cellIndex` rather than `Array.from(row.children).indexOf(element)`: the
+ * latter copies the whole row for every cell, so seeding one row of N cells
+ * cost O(N^2) — 20 s for 1000 cells under jsdom (plan
+ * 2026-12-01-ui-bridge-dom-seed-cost-grows-with-page-size). Both give the same
+ * column whenever every element child of the row is a cell, and both give -1
+ * for a cell that is not a child of its `<tr>`. The one row they read apart is
+ * one holding a non-cell element (a `<script>` or `<template>` the parser
+ * allows there): `cellIndex` counts cells only, `children` counted it too.
+ */
+function cellColumnIndex(element: HTMLElement): number {
+  return element instanceof HTMLTableCellElement ? element.cellIndex : -1;
 }
 
 // ============================================================================
@@ -463,8 +480,7 @@ export function generateContentId(element: HTMLElement): string {
     if (row && table) {
       const rows = Array.from(table.querySelectorAll('tr'));
       const rowIndex = rows.indexOf(row);
-      const cells = Array.from(row.children);
-      const colIndex = cells.indexOf(element);
+      const colIndex = cellColumnIndex(element);
       const tableAnchor = table.getAttribute('data-testid') || table.id || 'table';
       return `cell-r${rowIndex}-c${colIndex}-${tableAnchor}`;
     }
