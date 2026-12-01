@@ -126,8 +126,19 @@ export const DENSITY_ARIA_ROLES: ReadonlySet<string> = new Set([
  * `ariaRoleFromAttr` (`core/aria-role.ts`), which this directory cannot import.
  */
 export function densityRoleFromAttr(value: string): string | null {
-  const tokens = value.trim().toLowerCase().split(/\s+/);
+  const tokens = densityAsciiFold(value).split(/[\t\n\f\r ]+/);
   return tokens.find((t) => DENSITY_ARIA_ROLES.has(t)) ?? null;
+}
+
+/**
+ * Trimmed of ASCII whitespace and ASCII-lower-cased: ARIA's role match is
+ * ASCII case-insensitive and splits on ASCII whitespace only. The rule of
+ * `asciiFold` (`core/aria-role.ts`), which this directory cannot import.
+ */
+function densityAsciiFold(value: string): string {
+  return value
+    .replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
+    .replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
 /**
@@ -139,7 +150,7 @@ export function densityRoleFromAttr(value: string): string | null {
  */
 export function densityRoleForMatching(value: string | null | undefined): string | null {
   if (value === null || value === undefined) return null;
-  const trimmed = value.trim().toLowerCase();
+  const trimmed = densityAsciiFold(value);
   if (trimmed === '') return null;
   return densityRoleFromAttr(trimmed) ?? trimmed;
 }

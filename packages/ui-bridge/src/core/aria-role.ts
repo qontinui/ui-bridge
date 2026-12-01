@@ -125,8 +125,28 @@ export function explicitAriaRole(el: Element): string | null {
  * element would.
  */
 export function ariaRoleFromAttr(value: string | null | undefined): string | null {
-  const tokens = (value ?? '').trim().toLowerCase().split(/\s+/);
+  const tokens = asciiFold(value ?? '').split(ASCII_WHITESPACE);
   return tokens.find((t) => ARIA_ROLES.has(t)) ?? null;
+}
+
+/**
+ * ASCII whitespace as HTML and ARIA define it (tab, LF, FF, CR, space): the
+ * separator of a role token list. Splitting on JS `\s` would also split on
+ * NBSP or a vertical tab, which ARIA does not, and which CSS `[role~="x"]`
+ * (the nomination selector, {@link explicitRoleSelector}) does not either.
+ */
+const ASCII_WHITESPACE = /[\t\n\f\r ]+/;
+
+/**
+ * Trimmed of ASCII whitespace and ASCII-lower-cased, as ARIA's role matching
+ * is an ASCII case-insensitive match. A Unicode `toLowerCase` would also fold
+ * the KELVIN SIGN to `k` or a dotted capital I, turning a non-role into a role
+ * and disagreeing with CSS's ASCII-only `i` flag.
+ */
+function asciiFold(value: string): string {
+  return value
+    .replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
+    .replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
 /**
@@ -138,7 +158,7 @@ export function ariaRoleFromAttr(value: string | null | undefined): string | nul
  * implicit-role fallback, where it has one, goes after this.
  */
 export function roleAttrForMatching(value: string | null | undefined): string | null {
-  return ariaRoleFromAttr(value) ?? (value?.trim().toLowerCase() || null);
+  return ariaRoleFromAttr(value) ?? (asciiFold(value ?? '') || null);
 }
 
 /**
@@ -150,7 +170,7 @@ export function roleAttrForMatching(value: string | null | undefined): string | 
  * role, it is not a token list.
  */
 export function requestedRole(value: string | null | undefined): string | null {
-  return value?.trim().toLowerCase() || null;
+  return asciiFold(value ?? '') || null;
 }
 
 /** {@link roleAttrForMatching} on the element's live `role` attribute. */
