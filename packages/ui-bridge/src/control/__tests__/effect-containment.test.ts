@@ -371,6 +371,8 @@ describe('computeVerification — role criteria use the one role rule', () => {
     expect(roleMatches('dialog', change)).toBe(true);
   });
 
+  // No producer emits a token list in `type` (an ElementType kind); this case
+  // pins that both sides of the compare go through the same rule.
   it('a change type token list matches by its first recognised token', () => {
     expect(roleMatches('button', appeared('save', { type: 'x-custom button' }))).toBe(true);
   });

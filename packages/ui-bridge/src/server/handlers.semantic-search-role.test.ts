@@ -77,8 +77,17 @@ describe('aiSemanticSearch role filter uses the one role rule', () => {
 
   // The element side is read by the same rule: an element whose role is a
   // mixed-case token list is found by the role its first recognised token names.
+  // The filter reads the registration `role` option, not the DOM attribute, so
+  // this element carries the token list in the option alone.
   it('an element role token list is matched by its first recognised token', async () => {
-    register('mixed', 'button', 'x-custom Button', 'Mixed item');
+    const el = document.createElement('button');
+    el.textContent = 'Mixed item';
+    document.body.appendChild(el);
+    getGlobalRegistry().registerElement('mixed', el, {
+      type: 'button',
+      label: 'Mixed item',
+      role: 'x-custom Button',
+    });
     expect(await searchIds('button')).toEqual(['mixed', 'save']);
   });
 });
