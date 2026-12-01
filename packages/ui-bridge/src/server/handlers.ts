@@ -134,6 +134,7 @@ import {
   readInteractionBlockers,
   readTitleAttr,
 } from '../core/a11y';
+import { queryByNonRoleOrRole } from '../core/interactive';
 import { readElementVisibility } from '../core/element-state';
 import { getClickVisibilityReason } from '../control/action-executor';
 import { measureFreshBbox } from '../core/registry';
@@ -1405,8 +1406,12 @@ export function createHandlers(
       // Extract visible error text from elements with alert roles or error classes
       const visibleErrors: string[] = [];
       if (typeof document !== 'undefined') {
-        const errorElements = document.querySelectorAll(
-          '[role="alert"], .error, .toast-error, .error-message, [data-error]'
+        // `role="alert"` by ARIA's token rule (`role="Alert"` too), not an
+        // exact `[role="alert"]` match.
+        const errorElements = queryByNonRoleOrRole(
+          document,
+          '.error, .toast-error, .error-message, [data-error]',
+          ['alert']
         );
         errorElements.forEach((el) => {
           const htmlEl = el as HTMLElement;

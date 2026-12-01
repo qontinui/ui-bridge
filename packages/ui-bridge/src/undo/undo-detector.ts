@@ -16,51 +16,68 @@ import type { UndoElementInfo, UndoDetectorConfig } from './types';
 import { classString } from '../core/class-name';
 import { textExcludingBoundaries } from '../core/redaction';
 import {
+  hasExplicitAriaRole,
   isInteractionBlocked,
   readAriaLabelAttr,
   readInteractionBlockers,
   readTitleAttr,
 } from '../core/a11y';
+import { queryByNonRoleOrRole } from '../core/interactive';
 
 // ---------------------------------------------------------------------------
 // Selectors for common undo/redo patterns
 // ---------------------------------------------------------------------------
 
-/** CSS selectors for undo buttons/elements */
-const UNDO_SELECTORS = [
+/**
+ * One way an undo/redo control is found: every element `query` matches that
+ * `accept` (when given) also accepts. A rule on a role queries `[role]` and
+ * decides the role with `hasExplicitAriaRole` (ARIA role tokens are
+ * case-insensitive and the first recognised one wins), so `role="MenuItem"`
+ * counts where a `[role="menuitem"]` attribute selector would not.
+ */
+interface UndoRule {
+  query: string;
+  accept?: (el: Element) => boolean;
+}
+
+const isMenuitem = (el: Element): boolean => hasExplicitAriaRole(el, 'menuitem');
+const isButtonRole = (el: Element): boolean => hasExplicitAriaRole(el, 'button');
+
+/** Rules for undo buttons/elements */
+const UNDO_RULES: UndoRule[] = [
   // ARIA labels
-  'button[aria-label*="undo" i]',
-  '[role="menuitem"][aria-label*="undo" i]',
-  '[role="button"][aria-label*="undo" i]',
+  { query: 'button[aria-label*="undo" i]' },
+  { query: '[role][aria-label*="undo" i]', accept: isMenuitem },
+  { query: '[role][aria-label*="undo" i]', accept: isButtonRole },
   // Title attributes
-  'button[title*="undo" i]',
-  '[role="menuitem"][title*="undo" i]',
+  { query: 'button[title*="undo" i]' },
+  { query: '[role][title*="undo" i]', accept: isMenuitem },
   // Data attributes
-  '[data-action="undo"]',
-  '[data-command="undo"]',
-  '[data-testid*="undo" i]',
+  { query: '[data-action="undo"]' },
+  { query: '[data-command="undo"]' },
+  { query: '[data-testid*="undo" i]' },
   // ARIA keyshortcuts
-  '[aria-keyshortcuts*="Control+z" i]',
-  '[aria-keyshortcuts*="Meta+z" i]',
+  { query: '[aria-keyshortcuts*="Control+z" i]' },
+  { query: '[aria-keyshortcuts*="Meta+z" i]' },
 ];
 
-/** CSS selectors for redo buttons/elements */
-const REDO_SELECTORS = [
+/** Rules for redo buttons/elements */
+const REDO_RULES: UndoRule[] = [
   // ARIA labels
-  'button[aria-label*="redo" i]',
-  '[role="menuitem"][aria-label*="redo" i]',
-  '[role="button"][aria-label*="redo" i]',
+  { query: 'button[aria-label*="redo" i]' },
+  { query: '[role][aria-label*="redo" i]', accept: isMenuitem },
+  { query: '[role][aria-label*="redo" i]', accept: isButtonRole },
   // Title attributes
-  'button[title*="redo" i]',
-  '[role="menuitem"][title*="redo" i]',
+  { query: 'button[title*="redo" i]' },
+  { query: '[role][title*="redo" i]', accept: isMenuitem },
   // Data attributes
-  '[data-action="redo"]',
-  '[data-command="redo"]',
-  '[data-testid*="redo" i]',
+  { query: '[data-action="redo"]' },
+  { query: '[data-command="redo"]' },
+  { query: '[data-testid*="redo" i]' },
   // ARIA keyshortcuts
-  '[aria-keyshortcuts*="Control+Shift+z" i]',
-  '[aria-keyshortcuts*="Control+y" i]',
-  '[aria-keyshortcuts*="Meta+Shift+z" i]',
+  { query: '[aria-keyshortcuts*="Control+Shift+z" i]' },
+  { query: '[aria-keyshortcuts*="Control+y" i]' },
+  { query: '[aria-keyshortcuts*="Meta+Shift+z" i]' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -85,16 +102,19 @@ function buildSelector(el: Element): string {
     return `[data-testid="${CSS.escape(testId)}"]`;
   }
 
+  // Identity, not meaning: the raw attribute is what re-selects this element,
+  // so it is kept as written.
   const role = el.getAttribute('role');
   const tag = el.tagName.toLowerCase();
 
   if (role) {
-    const siblings = Array.from(document.querySelectorAll(`${tag}[role="${role}"]`));
+    const byRole = `${tag}[role="${CSS.escape(role)}"]`;
+    const siblings = Array.from(document.querySelectorAll(byRole));
     if (siblings.length === 1) {
-      return `${tag}[role="${CSS.escape(role)}"]`;
+      return byRole;
     }
     const index = siblings.indexOf(el);
-    return `${tag}[role="${CSS.escape(role)}"]:nth-of-type(${index + 1})`;
+    return `${byRole}:nth-of-type(${index + 1})`;
   }
 
   const parent = el.parentElement;
@@ -156,19 +176,20 @@ function parseDescription(label: string | undefined, type: 'undo' | 'redo'): str
 }
 
 /**
- * Find the best matching element from a set of selectors.
+ * Find the best matching element from a set of rules.
  * Returns the first enabled element, or the first element if all are disabled.
  */
-function findBestElement(selectors: string[], type: 'undo' | 'redo'): UndoElementInfo | undefined {
+function findBestElement(rules: UndoRule[], type: 'undo' | 'redo'): UndoElementInfo | undefined {
   if (!hasDom()) return undefined;
 
   const seen = new Set<Element>();
   const elements: Element[] = [];
 
-  for (const selector of selectors) {
+  for (const { query, accept } of rules) {
     try {
-      const matches = Array.from(document.querySelectorAll(selector));
+      const matches = Array.from(document.querySelectorAll(query));
       for (const el of matches) {
+        if (accept && !accept(el)) continue;
         if (!seen.has(el)) {
           seen.add(el);
           elements.push(el);
@@ -181,8 +202,8 @@ function findBestElement(selectors: string[], type: 'undo' | 'redo'): UndoElemen
 
   // Also scan for text content matches in buttons
   try {
-    const buttons = document.querySelectorAll('button, [role="button"], [role="menuitem"]');
-    for (const btn of Array.from(buttons)) {
+    const buttons = queryByNonRoleOrRole(document, 'button', ['button', 'menuitem']);
+    for (const btn of buttons) {
       if (seen.has(btn)) continue;
       const text = textExcludingBoundaries(btn)?.trim().toLowerCase() ?? '';
       if (type === 'undo' && (text === 'undo' || text.startsWith('undo '))) {
@@ -282,11 +303,12 @@ export class UndoDetector {
       };
     }
 
-    const allUndoSelectors = [...UNDO_SELECTORS, ...this.config.customUndoSelectors];
-    const allRedoSelectors = [...REDO_SELECTORS, ...this.config.customRedoSelectors];
+    const toRule = (query: string): UndoRule => ({ query });
+    const allUndoRules = [...UNDO_RULES, ...this.config.customUndoSelectors.map(toRule)];
+    const allRedoRules = [...REDO_RULES, ...this.config.customRedoSelectors.map(toRule)];
 
-    const undoElement = findBestElement(allUndoSelectors, 'undo');
-    const redoElement = findBestElement(allRedoSelectors, 'redo');
+    const undoElement = findBestElement(allUndoRules, 'undo');
+    const redoElement = findBestElement(allRedoRules, 'redo');
 
     let execCommandUndo = false;
     let execCommandRedo = false;

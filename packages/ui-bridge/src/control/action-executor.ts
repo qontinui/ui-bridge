@@ -51,7 +51,13 @@ import {
   readTitleAttr,
   isInteractionBlocked,
   readInteractionBlockers,
+  hasExplicitAriaRole,
 } from '../core/a11y';
+import {
+  INTERACTIVE_CORE_ROLES,
+  INTERACTIVE_NON_ROLE_SELECTOR,
+  queryByNonRoleOrRole,
+} from '../core/interactive';
 import { ErrorImpactAssessor, type UIStateSnapshot } from '../debug/error-impact';
 import type { CompositeIdleDetector } from '../idle/composite-idle';
 import { findElementByIdentifier } from '../core/element-identifier';
@@ -219,28 +225,18 @@ import {
 
 /**
  * What `find()`'s DOM scan matches when the caller passes no `selector`: the
- * elements a user can operate. Registry elements outside this list (content,
- * media, a `[data-ui-bridge-id]` div) join the candidate set separately.
+ * elements a user can operate — {@link INTERACTIVE_NON_ROLE_SELECTOR} or an
+ * explicit role in {@link INTERACTIVE_CORE_ROLES} (ARIA's token rule, any
+ * case). Registry elements outside this set (content, media, a
+ * `[data-ui-bridge-id]` div) join the candidate set separately.
  */
-const EXECUTOR_SCAN_SELECTORS = [
-  'a[href]',
-  'button',
-  'input',
-  'select',
-  'textarea',
-  '[onclick]',
-  '[role="button"]',
-  '[role="link"]',
-  '[role="checkbox"]',
-  '[role="radio"]',
-  '[role="menuitem"]',
-  '[role="tab"]',
-  '[role="switch"]',
-  '[tabindex]:not([tabindex="-1"])',
-  '[contenteditable="true"]',
-  '[data-ui-element]',
-  '[data-testid]',
-].join(', ');
+function executorScan(root: ParentNode): HTMLElement[] {
+  return queryByNonRoleOrRole(
+    root,
+    INTERACTIVE_NON_ROLE_SELECTOR,
+    INTERACTIVE_CORE_ROLES
+  ) as HTMLElement[];
+}
 
 /** A `find()` row plus the node the canonical filter's DOM predicates read. */
 type ExecutorFindCandidate = DiscoveredElement & { element: HTMLElement };
@@ -1261,7 +1257,7 @@ export class DefaultActionExecutor implements ActionExecutor {
         }
         // Detect error boundary fallback patterns
         if (
-          el.element.getAttribute('role') === 'alert' ||
+          hasExplicitAriaRole(el.element, 'alert') ||
           el.element.dataset.errorBoundary !== undefined ||
           el.element.classList.contains('error-boundary')
         ) {
@@ -2688,9 +2684,9 @@ export class DefaultActionExecutor implements ActionExecutor {
   private scanFindCandidates(root?: string | null, selector?: string | null): HTMLElement[] {
     try {
       const scanRoot = (root ? document.querySelector(root) : null) ?? document.body;
-      return Array.from(
-        scanRoot.querySelectorAll<HTMLElement>(selector || EXECUTOR_SCAN_SELECTORS)
-      );
+      return selector
+        ? Array.from(scanRoot.querySelectorAll<HTMLElement>(selector))
+        : executorScan(scanRoot);
     } catch {
       return [];
     }
@@ -2739,6 +2735,8 @@ export class DefaultActionExecutor implements ActionExecutor {
         el
       ),
       tagName: el.tagName.toLowerCase(),
+      // Echo: the attribute as captured (raw); `core/find-filter` applies
+      // ARIA's token rule when it filters on it.
       role: el.getAttribute('role') || undefined,
       // Already scrubbed by the element's verdict inside `getElementState`.
       accessibleName: state.accessibleName,
@@ -2787,6 +2785,7 @@ export class DefaultActionExecutor implements ActionExecutor {
       type: el.type,
       label: scrubbedContentLabel,
       tagName: el.element.tagName.toLowerCase(),
+      // Echo: the attribute as captured (raw); see the scanned row.
       role: el.element.getAttribute('role') || undefined,
       accessibleName: scrubbedContentLabel ?? state.textContent,
       // Outside the verb table (`core/element-kind`): a `ContentType` is not an `ElementType`.
@@ -2821,6 +2820,7 @@ export class DefaultActionExecutor implements ActionExecutor {
       type: el.type,
       label: scrubContent(el.label, el.element),
       tagName: el.element.tagName.toLowerCase(),
+      // Echo: the attribute as captured (raw); see the scanned row.
       role: el.element.getAttribute('role') || undefined,
       // altText is CONTENT — a redacted <img>'s alt describes the secret;
       // its src/srcset/poster ARE the rendered secret (scrubbed below).

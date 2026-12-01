@@ -31,18 +31,28 @@ import {
   readTitleAttr,
   readInnerText,
   computeVisibleText,
+  closestWhere,
+  explicitAriaRole,
 } from '../core/a11y';
+import {
+  INTERACTIVE_CLOSEST_NON_ROLE_SELECTOR,
+  INTERACTIVE_CLOSEST_ROLES,
+  INTERACTIVE_ROLES,
+  matchesNonRoleOrRole,
+  queryByNonRoleOrRole,
+} from '../core/interactive';
 import type { ElementLogLevel } from '../core/types';
 import { inferElementType } from '../core/element-kind';
 import type { ContentDiscoveryOptions } from './content-discovery';
 import {
-  CONTENT_SELECTORS,
+  queryContentCandidates,
   shouldRegisterContent,
   registerContentInRegistry,
 } from './content-discovery';
 import type { MediaDiscoveryOptions } from './media-discovery';
 import {
-  MEDIA_SELECTORS,
+  isMediaCandidate,
+  queryMediaCandidates,
   shouldRegisterMedia,
   findBackgroundImageElements,
   hasBackgroundImage,
@@ -121,36 +131,22 @@ export interface AutoRegisterOptions {
 export const UI_BRIDGE_PERSIST_ATTR = 'data-ui-bridge-persist';
 
 /**
- * Interactive element selectors
+ * Interactive element selectors — the NON-ROLE part of auto-registration.
  *
- * Any DOM element matching one of these gets `data-ui-bridge-id` stamped and
+ * Any DOM element matching one of these, or carrying an explicit role in
+ * {@link AUTO_REGISTER_ROLES}, gets `data-ui-bridge-id` stamped and
  * registered as `origin: 'auto'`. Kept deliberately comprehensive so bbox
  * tracking works for elements the developer never wrapped with `useUIElement`.
  * Hidden inputs are excluded — they have no visual representation and only
  * pollute the snapshot.
  */
-const INTERACTIVE_SELECTORS = [
+const AUTO_REGISTER_NON_ROLE_SELECTORS: readonly string[] = [
   'a[href]',
   'button',
   'input:not([type="hidden"])',
   'select',
   'textarea',
   'details', // Disclosure widget — a `disclosure`, which toggles (Item 2)
-  '[role="button"]',
-  '[role="link"]',
-  '[role="checkbox"]',
-  '[role="radio"]',
-  '[role="menuitem"]',
-  '[role="tab"]',
-  '[role="tablist"]',
-  '[role="switch"]',
-  '[role="slider"]',
-  '[role="spinbutton"]',
-  '[role="combobox"]',
-  '[role="listbox"]',
-  '[role="option"]',
-  '[role="textbox"]',
-  '[role="status"]',
   '[tabindex]:not([tabindex="-1"])',
   '[contenteditable="true"]',
   '[data-ui-element]', // Explicitly marked for registration
@@ -163,6 +159,31 @@ const INTERACTIVE_SELECTORS = [
   // verbatim (see registerElement: `existingStamp` branch), so the
   // attribute value becomes the registry key as-is.
 ];
+
+/**
+ * The explicit roles auto-registration picks up: the shared widget roles
+ * ({@link INTERACTIVE_ROLES}) plus `tablist` and `status`. Read by ARIA's token
+ * rule (`hasExplicitAriaRole`: `role="Button"` and `role="x-custom button"`
+ * are a button), never by an exact `[role="button"]` selector.
+ */
+const AUTO_REGISTER_ROLES: readonly string[] = [...INTERACTIVE_ROLES, 'tablist', 'status'];
+
+/** The non-role part of the scan, with the caller's `includeSelectors` appended. */
+function autoRegisterNonRoleSelector(includeSelectors: readonly string[]): string {
+  return [...AUTO_REGISTER_NON_ROLE_SELECTORS, ...includeSelectors].join(', ');
+}
+
+/** Every auto-registration candidate under `root`, in document order, each once. */
+function queryAutoRegisterCandidates(
+  root: ParentNode,
+  includeSelectors: readonly string[]
+): HTMLElement[] {
+  return queryByNonRoleOrRole(
+    root,
+    autoRegisterNonRoleSelector(includeSelectors),
+    AUTO_REGISTER_ROLES
+  ) as HTMLElement[];
+}
 
 /**
  * Selector for semantic plain-content elements tagged with
@@ -328,8 +349,9 @@ function getAncestorContext(element: HTMLElement): string | undefined {
     const id = current.id;
     if (id && !/^:r[0-9a-z]+:$/.test(id)) return slugify(id, 20); // skip React auto-ids
 
-    // Check for semantic landmarks
-    const role = current.getAttribute('role');
+    // Check for semantic landmarks (ARIA's token rule; the id carries the
+    // normalized token, so `role="Navigation"` slugs as `navigation`)
+    const role = explicitAriaRole(current);
     if (
       role &&
       ['navigation', 'main', 'banner', 'dialog', 'tabpanel', 'toolbar', 'form'].includes(role)
@@ -360,12 +382,13 @@ function getSiblingIndex(element: HTMLElement): number | undefined {
   if (!parent) return undefined;
 
   const tag = element.tagName;
-  const role = element.getAttribute('role');
+  // ARIA's token rule: `role="Tab"` and `role="tab"` siblings are one type.
+  const role = explicitAriaRole(element);
 
   // Count same-type siblings
   const siblings = Array.from(parent.children).filter((child) => {
     if (child.tagName !== tag) return false;
-    if (role && child.getAttribute('role') !== role) return false;
+    if (role && explicitAriaRole(child) !== role) return false;
     return true;
   });
 
@@ -374,29 +397,17 @@ function getSiblingIndex(element: HTMLElement): number | undefined {
 }
 
 /**
- * Selector for interactive elements used to detect nesting.
- * Matches the same elements as INTERACTIVE_SELECTORS but consolidated
- * for use with Element.closest().
- */
-const INTERACTIVE_CLOSEST_SELECTOR = [
-  'a[href]',
-  'button',
-  '[role="button"]',
-  '[role="tab"]',
-  '[role="menuitem"]',
-  '[role="link"]',
-  '[role="option"]',
-  '[role="switch"]',
-].join(', ');
-
-/**
- * Find the nearest ancestor that is itself an interactive element.
+ * Find the nearest ancestor that is itself an interactive element
+ * ({@link INTERACTIVE_CLOSEST_NON_ROLE_SELECTOR} or an explicit role in
+ * {@link INTERACTIVE_CLOSEST_ROLES}, by ARIA's token rule).
  * Returns null if the element is not nested inside another interactive element.
  */
 function findParentInteractive(element: HTMLElement): HTMLElement | null {
   const parent = element.parentElement;
   if (!parent) return null;
-  const match = parent.closest(INTERACTIVE_CLOSEST_SELECTOR);
+  const match = closestWhere(parent, (e) =>
+    matchesNonRoleOrRole(e, INTERACTIVE_CLOSEST_NON_ROLE_SELECTOR, INTERACTIVE_CLOSEST_ROLES)
+  );
   return match ? (match as HTMLElement) : null;
 }
 
@@ -807,15 +818,12 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         return false;
       }
 
-      // Check if matches interactive selectors
-      const allSelectors = [...INTERACTIVE_SELECTORS, ...includeSelectors];
-      for (const selector of allSelectors) {
-        if (element.matches(selector)) {
-          return true;
-        }
-      }
-
-      return false;
+      // Check if matches the interactive selectors or an interactive role
+      return matchesNonRoleOrRole(
+        element,
+        autoRegisterNonRoleSelector(includeSelectors),
+        AUTO_REGISTER_ROLES
+      );
     },
     [includeHidden, includeSelectors, excludeSelectors, persistWhileMounted]
   );
@@ -1073,6 +1081,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       const content = deriveSemanticContent(element);
 
       // Role hint — `data-ui-bridge-role` wins, DOM `role` is the fallback.
+      // Echo: the attribute as the author wrote it (raw), not a decision.
       const roleAttr =
         element.getAttribute(UI_BRIDGE_ROLE_ATTR) || element.getAttribute('role') || undefined;
 
@@ -1346,12 +1355,11 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           queueMediaRegistration(el);
         }
       };
-      const mediaSelectors = MEDIA_SELECTORS.join(', ');
       const withBackgrounds = mediaDiscovery?.includeBackgroundImages === true;
-      if (root.matches(mediaSelectors) || (withBackgrounds && hasBackgroundImage(root))) {
+      if (isMediaCandidate(root) || (withBackgrounds && hasBackgroundImage(root))) {
         consider(root);
       }
-      root.querySelectorAll<HTMLElement>(mediaSelectors).forEach(consider);
+      queryMediaCandidates(root).forEach(consider);
       if (withBackgrounds) {
         const room = Math.max(
           0,
@@ -1403,8 +1411,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       pruneDisconnected(registeredMediaElementsRef);
 
       // Scan interactive elements
-      const allSelectors = [...INTERACTIVE_SELECTORS, ...includeSelectors].join(', ');
-      const elements = rootElement.querySelectorAll<HTMLElement>(allSelectors);
+      const elements = queryAutoRegisterCandidates(rootElement, includeSelectors);
 
       elements.forEach((element) => {
         if (shouldRegister(element)) {
@@ -1414,11 +1421,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
 
       // Scan content elements
       if (contentEnabled) {
-        const contentSelectors = [
-          ...CONTENT_SELECTORS,
-          ...(contentDiscovery?.includeContentSelectors || []),
-        ].join(', ');
-        const contentElements = rootElement.querySelectorAll<HTMLElement>(contentSelectors);
+        const contentElements = queryContentCandidates(
+          rootElement,
+          contentDiscovery?.includeContentSelectors
+        );
 
         contentElements.forEach((element) => {
           if (contentAwaitsRegistration(element)) {
@@ -1442,8 +1448,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
 
       // Scan media elements
       if (mediaEnabled && includeMedia) {
-        const mediaSelectors = MEDIA_SELECTORS.join(', ');
-        const mediaElements = rootElement.querySelectorAll<HTMLElement>(mediaSelectors);
+        const mediaElements = queryMediaCandidates(rootElement);
         const isMediaRegistered = (el: HTMLElement) => registeredMediaElementsRef.current.has(el);
 
         mediaElements.forEach((element) => {
@@ -1519,11 +1524,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         ) {
           const target = mutation.target as HTMLElement;
           // Rescan the target and its descendants for newly-visible interactive elements
-          const allSelectors = [...INTERACTIVE_SELECTORS, ...includeSelectors].join(', ');
           if (shouldRegister(target)) {
             queueRegistration(target);
           }
-          const descendants = target.querySelectorAll<HTMLElement>(allSelectors);
+          const descendants = queryAutoRegisterCandidates(target, includeSelectors);
           descendants.forEach((descendant) => {
             if (shouldRegister(descendant)) {
               queueRegistration(descendant);
@@ -1532,14 +1536,13 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
 
           // Content discovery for newly-visible elements
           if (contentEnabled) {
-            const contentSelectors = [
-              ...CONTENT_SELECTORS,
-              ...(contentDiscovery?.includeContentSelectors || []),
-            ].join(', ');
             if (contentAwaitsRegistration(target)) {
               queueContentRegistration(target);
             }
-            const contentDescendants = target.querySelectorAll<HTMLElement>(contentSelectors);
+            const contentDescendants = queryContentCandidates(
+              target,
+              contentDiscovery?.includeContentSelectors
+            );
             contentDescendants.forEach((descendant) => {
               if (contentAwaitsRegistration(descendant)) {
                 queueContentRegistration(descendant);
@@ -1581,8 +1584,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
             }
 
             // Check descendants for interactive registration
-            const allSelectors = [...INTERACTIVE_SELECTORS, ...includeSelectors].join(', ');
-            const descendants = element.querySelectorAll<HTMLElement>(allSelectors);
+            const descendants = queryAutoRegisterCandidates(element, includeSelectors);
             descendants.forEach((descendant) => {
               if (shouldRegister(descendant)) {
                 queueRegistration(descendant);
@@ -1595,7 +1597,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
             // after animation frames and a delayed scan to catch Suspense resolutions.
             if (descendants.length > 0 || element.childElementCount > 3) {
               const doRescan = () => {
-                const retryDescendants = element.querySelectorAll<HTMLElement>(allSelectors);
+                const retryDescendants = queryAutoRegisterCandidates(element, includeSelectors);
                 retryDescendants.forEach((descendant) => {
                   if (shouldRegister(descendant)) {
                     queueRegistration(descendant);
@@ -1610,18 +1612,16 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
 
             // Content discovery for added nodes
             if (contentEnabled) {
-              const contentSelectors = [
-                ...CONTENT_SELECTORS,
-                ...(contentDiscovery?.includeContentSelectors || []),
-              ].join(', ');
-
               // Check the element itself
               if (contentAwaitsRegistration(element)) {
                 queueContentRegistration(element);
               }
 
               // Check descendants
-              const contentDescendants = element.querySelectorAll<HTMLElement>(contentSelectors);
+              const contentDescendants = queryContentCandidates(
+                element,
+                contentDiscovery?.includeContentSelectors
+              );
               contentDescendants.forEach((descendant) => {
                 if (contentAwaitsRegistration(descendant)) {
                   queueContentRegistration(descendant);

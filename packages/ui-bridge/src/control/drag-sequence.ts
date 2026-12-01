@@ -4,6 +4,7 @@
  * `combobox-select.ts`).
  */
 
+import { hasExplicitAriaRole } from '../core/aria-role';
 import type { DragAction } from './types';
 
 function sleep(ms: number): Promise<void> {
@@ -111,7 +112,7 @@ export async function performDragSequence(
   const isDraggable =
     sourceElement.draggable ||
     sourceElement.getAttribute('aria-grabbed') !== null ||
-    sourceElement.getAttribute('role') === 'slider' ||
+    hasExplicitAriaRole(sourceElement, 'slider') ||
     computedStyle.cursor === 'grab' ||
     computedStyle.cursor === 'move' ||
     computedStyle.cursor === 'grabbing';

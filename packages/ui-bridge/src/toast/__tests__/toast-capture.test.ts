@@ -771,11 +771,72 @@ describe('ToastCapture', () => {
     capture = new ToastCapture();
     capture.install();
     const el = addToast({ role: 'status' }, '');
-    el.innerHTML = 'Key issued <button>Copy <span data-bridge-redact="true">sk-LIVE-777</span></button>';
+    el.innerHTML =
+      'Key issued <button>Copy <span data-bridge-redact="true">sk-LIVE-777</span></button>';
     await flushAndScan();
     const toast = capture.getActive()[0];
     expect(JSON.stringify(toast)).not.toContain('sk-LIVE-777');
     expect(toast?.actionText).toBe('Copy [REDACTED]');
+  });
+
+  // --------------------------------------------------------------------------
+  // Role reads go through ARIA's token rule (any case, first recognised token)
+  // Plan: 2026-12-01-ui-bridge-semantic-role-reads-go-through-explicit-aria-role
+  // --------------------------------------------------------------------------
+  it('a role="x-custom Status" toast gets level info', async () => {
+    capture = new ToastCapture();
+    capture.install();
+
+    addToast({ role: 'x-custom Status', id: 'status-toast' }, 'Saved');
+    addToast({ role: 'Alert', id: 'alert-toast' }, 'Failed');
+    // The first recognised token decides: a button is not a toast.
+    addToast({ role: 'button status', id: 'not-a-toast' }, 'Click me');
+    await flushAndScan();
+
+    const byId = Object.fromEntries(capture.getActive().map((t) => [t.id, t]));
+    expect(Object.keys(byId).sort()).toEqual(['alert-toast', 'status-toast']);
+    expect(byId['status-toast'].level).toBe('info');
+    expect(byId['alert-toast'].level).toBe('error');
+  });
+
+  it('a .toast inside role="x-custom dialog" is not captured', async () => {
+    capture = new ToastCapture();
+    capture.install();
+
+    for (const [role, id] of [
+      ['x-custom dialog', 'in-token-list-dialog'],
+      ['Dialog', 'in-mixed-case-dialog'],
+      // First recognised token is button: not a dialog, so its toast counts.
+      ['button dialog', 'in-button'],
+    ]) {
+      const wrap = document.createElement('div');
+      wrap.setAttribute('role', role);
+      wrap.appendChild(createToast({ className: 'toast', id }, `Toast ${id}`));
+      createdElements.push(wrap);
+      document.body.appendChild(wrap);
+    }
+    addToast({ className: 'toast', id: 'top-level' }, 'Toast top-level');
+    await flushAndScan();
+
+    expect(
+      capture
+        .getActive()
+        .map((t) => t.id)
+        .sort()
+    ).toEqual(['in-button', 'top-level']);
+  });
+
+  it('a role="x-custom Button" inside a toast is its action', async () => {
+    capture = new ToastCapture();
+    capture.install();
+
+    const el = addToast({ role: 'status' }, '');
+    el.innerHTML = 'Message sent <span role="x-custom Button">Retry</span>';
+    await flushAndScan();
+
+    const toast = capture.getActive()[0];
+    expect(toast?.hasAction).toBe(true);
+    expect(toast?.actionText).toBe('Retry');
   });
 });
 

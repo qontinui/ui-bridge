@@ -12,7 +12,7 @@
 
 import type { ModalInfo, ModalStack, SnapshotModalContext, ModalDetectorConfig } from './types';
 import { classString } from '../core/class-name';
-import { readAriaLabelAttr, readAriaLabelledbyAttr } from '../core/a11y';
+import { hasExplicitAriaRole, readAriaLabelAttr, readAriaLabelledbyAttr } from '../core/a11y';
 import { isContentRedacted, REDACTED_VALUE, textExcludingBoundaries } from '../core/redaction';
 
 /**
@@ -29,30 +29,42 @@ function safeText(node: Element | null | undefined): string | undefined {
 // Default selectors for common modal patterns
 // ---------------------------------------------------------------------------
 
-/** Native and ARIA modal selectors */
-const NATIVE_SELECTORS = [
-  'dialog[open]',
-  '[role="dialog"][aria-modal="true"]',
-  '[role="alertdialog"]',
+/**
+ * One way a modal is found: every element `query` matches that `accept` (when
+ * given) also accepts. A rule on a role queries `[role]` and decides the role
+ * with `hasExplicitAriaRole`, so `role="Dialog"` and `role="x-custom dialog"`
+ * are dialogs — ARIA role tokens are case-insensitive and the first recognised
+ * one wins, which a `[role="dialog"]` attribute selector cannot express.
+ */
+interface ModalRule {
+  query: string;
+  accept?: (el: Element) => boolean;
+}
+
+/** Native and ARIA modal rules */
+const NATIVE_RULES: ModalRule[] = [
+  { query: 'dialog[open]' },
+  { query: '[aria-modal="true"][role]', accept: (el) => hasExplicitAriaRole(el, 'dialog') },
+  { query: '[role]', accept: (el) => hasExplicitAriaRole(el, 'alertdialog') },
 ];
 
 /** Popular component library selectors */
-const LIBRARY_SELECTORS = [
+const LIBRARY_RULES: ModalRule[] = [
   // MUI
-  '.MuiDialog-root',
-  '.MuiDrawer-root',
+  { query: '.MuiDialog-root' },
+  { query: '.MuiDrawer-root' },
   // Ant Design
-  '.ant-modal-wrap:not(.ant-modal-wrap-hidden)',
+  { query: '.ant-modal-wrap:not(.ant-modal-wrap-hidden)' },
   // Bootstrap
-  '.modal.show',
-  '.modal.fade.show',
+  { query: '.modal.show' },
+  { query: '.modal.fade.show' },
   // Chakra UI
-  '.chakra-modal__overlay',
+  { query: '.chakra-modal__overlay' },
   // Radix / shadcn
-  '[data-radix-dialog-overlay]',
-  '[data-state="open"][role="dialog"]',
+  { query: '[data-radix-dialog-overlay]' },
+  { query: '[data-state="open"][role]', accept: (el) => hasExplicitAriaRole(el, 'dialog') },
   // Headless UI
-  '[data-headlessui-state~="open"]',
+  { query: '[data-headlessui-state~="open"]' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -88,17 +100,19 @@ function buildSelector(el: Element): string {
     return `[data-testid="${CSS.escape(testId)}"]`;
   }
 
-  // Fall back to role + tag + nth-of-type
+  // Fall back to role + tag + nth-of-type. Identity, not meaning: the raw
+  // attribute is what re-selects this element, so it is kept as written.
   const role = el.getAttribute('role');
   const tag = el.tagName.toLowerCase();
 
   if (role) {
-    const siblings = Array.from(document.querySelectorAll(`${tag}[role="${role}"]`));
+    const byRole = `${tag}[role="${CSS.escape(role)}"]`;
+    const siblings = Array.from(document.querySelectorAll(byRole));
     if (siblings.length === 1) {
-      return `${tag}[role="${CSS.escape(role)}"]`;
+      return byRole;
     }
     const index = siblings.indexOf(el);
-    return `${tag}[role="${CSS.escape(role)}"]:nth-of-type(${index + 1})`;
+    return `${byRole}:nth-of-type(${index + 1})`;
   }
 
   // Plain tag with nth-of-type
@@ -157,9 +171,7 @@ function resolveAriaLabel(el: Element): string | undefined {
  * Determine the modal type from element attributes and class names.
  */
 function resolveType(el: Element): ModalInfo['type'] {
-  const role = el.getAttribute('role');
-
-  if (role === 'alertdialog') return 'alertdialog';
+  if (hasExplicitAriaRole(el, 'alertdialog')) return 'alertdialog';
 
   const lower = classString(el).toLowerCase();
   if (lower) {
@@ -171,7 +183,7 @@ function resolveType(el: Element): ModalInfo['type'] {
   // Check data attributes for Radix/Headless UI variants
   if (el.hasAttribute('data-radix-dialog-overlay')) return 'modal';
 
-  if (role === 'dialog') return 'dialog';
+  if (hasExplicitAriaRole(el, 'dialog')) return 'dialog';
 
   // Native <dialog> element
   if (el.tagName === 'DIALOG') return 'dialog';
@@ -299,7 +311,7 @@ function isEscDismissable(el: Element): boolean {
   if (el.getAttribute('aria-modal') === 'true') return true;
 
   // Alert dialogs are typically NOT ESC-dismissable (require explicit action)
-  if (el.getAttribute('role') === 'alertdialog') return false;
+  if (hasExplicitAriaRole(el, 'alertdialog')) return false;
 
   return false;
 }
@@ -308,7 +320,7 @@ function isEscDismissable(el: Element): boolean {
  * Determine if this modal blocks interaction with content behind it.
  */
 function isBlocking(el: Element, hasBackdropEl: boolean): boolean {
-  if (el.getAttribute('role') === 'alertdialog') return true;
+  if (hasExplicitAriaRole(el, 'alertdialog')) return true;
   if (el.getAttribute('aria-modal') === 'true') return true;
   if (hasBackdropEl) return true;
 
@@ -364,21 +376,22 @@ export class ModalDetector {
       };
     }
 
-    // Collect all selectors
-    const allSelectors = [
-      ...NATIVE_SELECTORS,
-      ...LIBRARY_SELECTORS,
-      ...this.config.customSelectors,
+    // Collect all rules
+    const allRules: ModalRule[] = [
+      ...NATIVE_RULES,
+      ...LIBRARY_RULES,
+      ...this.config.customSelectors.map((query) => ({ query })),
     ];
 
     // Query all matching elements, deduplicating
     const seen = new Set<Element>();
     const elements: Element[] = [];
 
-    for (const selector of allSelectors) {
+    for (const { query, accept } of allRules) {
       try {
-        const matches = Array.from(document.querySelectorAll(selector));
+        const matches = Array.from(document.querySelectorAll(query));
         for (const el of matches) {
+          if (accept && !accept(el)) continue;
           if (!seen.has(el)) {
             seen.add(el);
             elements.push(el);
@@ -404,6 +417,7 @@ export class ModalDetector {
         closeButton: this.config.detectCloseButton ? findCloseButton(el) : undefined,
         primaryAction: this.config.detectPrimaryAction ? findPrimaryAction(el) : undefined,
         escDismiss: isEscDismissable(el),
+        // Echo: the role as written, not normalized (`type` is the reading).
         role: el.getAttribute('role') ?? undefined,
         ariaLabel: resolveAriaLabel(el),
         detectedAt: now,

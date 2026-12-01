@@ -33,6 +33,7 @@
  *   (`control/element-arms.ts`), so that half cannot drift from them.
  */
 
+import { explicitAriaRole, hasExplicitAriaRole } from './aria-role';
 import type { ElementType, MediaType, StandardAction } from './types';
 
 /**
@@ -222,7 +223,8 @@ const BUTTON_INPUT_TYPES: ReadonlySet<string> = new Set(['submit', 'button']);
  * `menu` arms, so no kind either of them had is lost.
  */
 export function inferElementType(element: Element): ElementType {
-  const role = element.getAttribute('role');
+  // ARIA's token rule: `role="Button"` and `role="x-custom button"` are a button.
+  const role = explicitAriaRole(element);
   const byRole = role === null ? undefined : ROLE_KINDS.get(role);
   // A role="img" on a media tag keeps the media kind the media scanner gives it.
   if (byRole === 'image') return mediaTagKind(element) ?? 'image';
@@ -548,7 +550,7 @@ const ARIA_SELECT_ONLY_ROLES: ReadonlySet<string> = new Set(['radio', 'menuitemr
  * it. `control/element-arms.ts` `checkArm` and `toggleArm` key on it.
  */
 export function ariaCheckedClickMode(element: Element): 'flip' | 'select-only' | null {
-  const role = element.getAttribute('role');
+  const role = explicitAriaRole(element);
   if (role === null) return null;
   if (ARIA_FLIP_CHECKED_ROLES.has(role)) return 'flip';
   if (ARIA_SELECT_ONLY_ROLES.has(role)) return 'select-only';
@@ -583,7 +585,7 @@ export function hasClickToggledState(element: Element): boolean {
  * `control/combobox-select.ts` `isComboboxLike` is this predicate.
  */
 export function opensListbox(element: Element): boolean {
-  if (element.getAttribute('role') === 'combobox') return true;
+  if (hasExplicitAriaRole(element, 'combobox')) return true;
   const popup = element.getAttribute('aria-haspopup')?.trim().toLowerCase();
   if (popup === undefined || popup === '' || popup === 'false') return false;
   if (popup === 'listbox') return true;
@@ -595,7 +597,7 @@ function controlsListbox(element: Element): boolean {
   const doc = element.ownerDocument;
   for (const attr of ['aria-controls', 'aria-owns']) {
     for (const id of (element.getAttribute(attr) ?? '').split(/\s+/)) {
-      if (id !== '' && doc.getElementById(id)?.getAttribute('role') === 'listbox') return true;
+      if (id !== '' && hasExplicitAriaRole(doc.getElementById(id), 'listbox')) return true;
     }
   }
   return false;

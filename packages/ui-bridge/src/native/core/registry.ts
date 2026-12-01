@@ -24,6 +24,7 @@ import type {
   RouteInfo,
 } from './types';
 import { serializeElementCustomActions } from '../../core/element-actions';
+import { queryByNonRoleOrRole } from '../../core/interactive';
 
 /**
  * Options for registering an element
@@ -209,6 +210,24 @@ function copyRouteInfo(info: RouteInfo): RouteInfo {
   if (info.routeStack) copy.routeStack = [...info.routeStack];
   return copy;
 }
+
+/**
+ * What the snapshot's `totalInteractiveInDOM` diagnostic counts (when a DOM is
+ * present): these tags, or an explicit role in {@link NATIVE_COUNTED_ROLES}.
+ * This counter's own set, kept as it was — it is not the web auto-register
+ * definition (no `radio`, no tabindex / contenteditable / data-* part).
+ */
+const NATIVE_COUNTED_NON_ROLE_SELECTOR = 'button, input, select, textarea, a[href]';
+
+/** The explicit roles the `totalInteractiveInDOM` diagnostic counts. */
+const NATIVE_COUNTED_ROLES: readonly string[] = [
+  'button',
+  'tab',
+  'link',
+  'checkbox',
+  'switch',
+  'menuitem',
+];
 
 /**
  * Native UI Bridge Registry
@@ -736,10 +755,14 @@ export class NativeUIBridgeRegistry {
     // Count interactive elements actually in the DOM for the diagnostic
     // `totalInteractiveInDOM` field. Agents compare this against the
     // snapshot's element count to detect under-registration.
+    // An explicit role is read by ARIA's token rule (`role="Button"`,
+    // `role="x-custom button"`), never by an exact `[role="button"]` match.
     let totalInteractiveInDOM = 0;
     try {
-      totalInteractiveInDOM = document.querySelectorAll(
-        'button, input, select, textarea, a[href], [role="button"], [role="tab"], [role="link"], [role="checkbox"], [role="switch"], [role="menuitem"]'
+      totalInteractiveInDOM = queryByNonRoleOrRole(
+        document,
+        NATIVE_COUNTED_NON_ROLE_SELECTOR,
+        NATIVE_COUNTED_ROLES
       ).length;
     } catch {
       // querySelectorAll can fail in non-browser contexts (SSR, tests)

@@ -39,7 +39,13 @@ import {
   readScrubbedText,
   type RedactionVerdict,
 } from '../core/redaction';
-import { readAriaLabelAttr, readPlaceholderAttr, readTitleAttr } from '../core/a11y';
+import {
+  ariaRoleFromAttr,
+  explicitAriaRole,
+  readAriaLabelAttr,
+  readPlaceholderAttr,
+  readTitleAttr,
+} from '../core/a11y';
 
 /**
  * Returns true when the `UI_BRIDGE_DEBUG_FIND` find-diagnostic flag is enabled
@@ -556,7 +562,9 @@ export class SearchEngine {
       }
 
       try {
-        role = element.element.getAttribute('role') || undefined;
+        // The explicit role as ARIA reads it (any case, first recognised token):
+        // it is scored against `criteria.role` and reported as the role.
+        role = explicitAriaRole(element.element) ?? undefined;
         ariaLabel = readAriaLabelAttr(element.element) || undefined;
         placeholder = readPlaceholderAttr(element.element) || undefined;
         title = readTitleAttr(element.element) || undefined;
@@ -616,7 +624,9 @@ export class SearchEngine {
       state = discovered.state;
       textContent = state.textContent || undefined;
       tagName = discovered.tagName;
-      role = discovered.role || undefined;
+      // Scored against `criteria.role` as ARIA reads it (any case, first
+      // recognised token); the row itself is passed through unchanged.
+      role = ariaRoleFromAttr(discovered.role) ?? undefined;
       ariaLabel = discovered.accessibleName || undefined;
       // Use label property if available and no other label source
       if (!labelText && (element as { label?: string }).label) {
@@ -1854,7 +1864,8 @@ export class SearchEngine {
 
       let ancestor = el.parentElement;
       while (ancestor) {
-        const role = ancestor.getAttribute('role');
+        // Decided and emitted as ARIA reads it: any case, first recognised token.
+        const role = explicitAriaRole(ancestor);
         const tag = ancestor.tagName.toLowerCase();
 
         // Check for semantic containers
