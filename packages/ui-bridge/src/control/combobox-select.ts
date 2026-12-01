@@ -170,12 +170,8 @@ export function findOpenDropdown(trigger: HTMLElement): Element | null {
   const ariaListbox = queryByNonRoleOrRole(document, '', ['listbox'])[0];
   if (ariaListbox) return ariaListbox;
 
-  // 4. MUI Select (renders a popover with role="presentation" containing <ul role="listbox">)
-  const muiListbox = queryWhere(
-    document,
-    `.MuiMenu-list, ${explicitRoleSelector(['listbox'])}`,
-    (e) => e.matches('.MuiMenu-list') || isListboxInside('.MuiPopover-root, .MuiPopper-root')(e)
-  )[0];
+  // 4. MUI Select menu list (a MUI listbox with its role was already found by step 3)
+  const muiListbox = document.querySelector('.MuiMenu-list');
   if (muiListbox) return muiListbox;
 
   // 5. Select2 (jQuery-based, renders .select2-results__options)
@@ -189,14 +185,6 @@ export function findOpenDropdown(trigger: HTMLElement): Element | null {
     '.ant-select-dropdown:not(.ant-select-dropdown-hidden)'
   );
   if (antDropdown) return antDropdown;
-
-  // 7. Headless UI listbox
-  const headlessListbox = queryWhere(
-    document,
-    explicitRoleSelector(['listbox']),
-    isListboxInside('[data-headlessui-state~="open"]')
-  )[0];
-  if (headlessListbox) return headlessListbox;
 
   // 8. Generic open dropdown (last resort): an open `role="menu"` or a shown
   // Bootstrap `.dropdown-menu`, whichever comes first in document order

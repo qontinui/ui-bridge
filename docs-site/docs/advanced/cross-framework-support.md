@@ -36,8 +36,8 @@ What the scan registers, and the limits on it:
   most 200 rows, as `useAutoRegister`'s default. Background images are not
   registered.
 - **Content** — headings, paragraphs, list items, table cells and the rest of
-  `CONTENT_SELECTORS`, at most 500 rows, registered through the same
-  `registerContentInRegistry` the React scanner uses, so a heading gets one id
+  `CONTENT_NON_ROLE_SELECTORS` plus the `CONTENT_ROLES` role tokens, at most
+  500 rows, registered through the same `registerContentInRegistry` the React scanner uses, so a heading gets one id
   in either runtime. Within a pass, headings and prose are seeded before list
   items, table cells and code, so the cap binds on bulk content first. Nothing
   evicts a row already held: a heading that mounts after the cap filled gets no

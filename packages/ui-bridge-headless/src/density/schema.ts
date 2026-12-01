@@ -1073,7 +1073,8 @@ function readMatcher(r: Reader, value: unknown, path: string): DensityMatcher {
   if ('idGlob' in o) m.idGlob = r.string(o.idGlob, `${path}.idGlob`, { nonEmpty: true });
   if ('role' in o) {
     m.role = r.string(o.role, `${path}.role`, { nonEmpty: true });
-    if (m.role !== '' && m.role.trim() === '') {
+    // Blank by the same ASCII rule the matcher reads a role with.
+    if (m.role !== '' && densityRoleForMatching(m.role) === null) {
       r.fail(`${path}.role`, 'must contain a non-space character');
     }
   }
