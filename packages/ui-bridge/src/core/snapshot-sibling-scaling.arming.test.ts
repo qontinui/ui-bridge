@@ -112,21 +112,20 @@ afterEach(() => {
  */
 const SENTINEL_TIMEOUT_MS = 300_000;
 
-it(
-  // A plain literal, so tooling that names this test can find it; keep it in step with MAX_RATIO.
-  'createSnapshot is linear in sibling fan-out: t(1000)/t(250) < 8',
-  () => {
-    const t250 = snapshotMs(tdsInOneRow, 250);
-    const t1000 = snapshotMs(tdsInOneRow, 1000);
-    const ratio = t1000 / t250;
-    process.stdout.write(
-      `[snapshot-sibling-scaling] t(250)=${t250.toFixed(1)}ms t(1000)=${t1000.toFixed(1)}ms ` +
-        `ratio=${ratio.toFixed(2)}\n`
-    );
-    expect(ratio).toBeLessThan(MAX_RATIO);
-  },
-  SENTINEL_TIMEOUT_MS
-);
+/** The sentinel: t(1000)/t(250) over N <td> in one <tr> stays under MAX_RATIO. */
+function sentinel(): void {
+  const t250 = snapshotMs(tdsInOneRow, 250);
+  const t1000 = snapshotMs(tdsInOneRow, 1000);
+  const ratio = t1000 / t250;
+  process.stdout.write(
+    `[snapshot-sibling-scaling] t(250)=${t250.toFixed(1)}ms t(1000)=${t1000.toFixed(1)}ms ` +
+      `ratio=${ratio.toFixed(2)}\n`
+  );
+  expect(ratio).toBeLessThan(MAX_RATIO);
+}
+
+// A plain literal on the `it(` line, so tooling that names this test finds it.
+it('createSnapshot is linear in sibling fan-out', sentinel, SENTINEL_TIMEOUT_MS);
 
 describe.skipIf(!MEASURE)('createSnapshot cost by shape (measurement only)', () => {
   const shapes: Array<[string, Shape]> = [
