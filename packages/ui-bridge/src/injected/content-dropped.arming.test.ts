@@ -139,7 +139,11 @@ it('a stopped seeder withdraws what it refused', () => {
 });
 
 // Seeding past 500 cells under jsdom is slow on a CI runner, so these carry their
-// own bound, as the cap test in content-seed.arming.test.ts does.
+// own bound, as the cap test in content-seed.arming.test.ts does. 60 s was not
+// enough: under the full parallel suite on a loaded self-hosted runner the
+// 511-element cap test read 61.4 s, 64.5 s and 70.1 s (2026-12-01, main 5ae86b78
+// and two PR heads), against about 15 s alone. The bound is a hang guard, not a
+// performance budget, so it sits well above the measured tail.
 it('at the cap, the snapshot states exactly how many rows were refused, and no text', () => {
   // 510 cells and a heading are 511 registrable elements against a cap of 500.
   const registry = seed(`<table><tr>${cells(510)}</tr></table><h1>Hero heading</h1>`);
@@ -148,7 +152,7 @@ it('at the cap, the snapshot states exactly how many rows were refused, and no t
   expect(registration.contentDropped).toBe(11);
   // The count is a number; what the refused cells say reaches no field.
   expect(JSON.stringify(registration)).not.toMatch(/cell-509|Cell 509/i);
-}, 60_000);
+}, 180_000);
 
 it('a re-seed replaces its count, and a refused row that gets a row leaves it', async () => {
   const registry = seed(`<table><tr>${cells(510)}</tr></table>`);
@@ -175,4 +179,4 @@ it('a re-seed replaces its count, and a refused row that gets a row leaves it', 
   refused.filter((el) => registry.findByDOMElement(el) === undefined)[0].remove();
   await settle();
   expect(registry.getContentDropped()).toBe(5);
-}, 60_000);
+}, 180_000);
