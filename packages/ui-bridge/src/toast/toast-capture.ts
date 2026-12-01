@@ -438,10 +438,11 @@ function stableKey(el: Element): string {
  * or `0` when it or a node above it hides its subtree: a computed
  * `display: none`, an own computed opacity below 0.1 (on a box that is not
  * `display: contents`), or an unslotted light child of an open shadow host.
- * Only those computed verdicts are recorded — the same ones `subtreeFactor`
- * derives — so a nested match's verdict never depends on visit order. Sound
- * only while no style can
- * change, which is why `runPass` creates one per pass and drops it after.
+ * Only those computed verdicts are recorded, and each agrees with the
+ * below-0.1 verdict `subtreeFactor` derives (for an own opacity below 0.1
+ * `subtreeFactor` yields that opacity, not 0), so a nested match's verdict
+ * never depends on visit order. Sound only while no style can change, which
+ * is why `runPass` creates one per pass and drops it after.
  */
 type VisibilityMemo = Map<Element, number>;
 
@@ -1046,11 +1047,11 @@ export class ToastCapture {
    * already suppressed — it withholds it: `el` is suppressed and parked with
    * the withheld text, its tracking seeded with `visible` (the caller's
    * verdict for `el` in this pass; `true` for every current caller, which
-   * holds a non-empty message read from a visible element). Callers pass an element with no entry in `active` (the
-   * active reconcile dismisses the old entry before asking; the scan skips
-   * active elements; a parked element has none), so no withheld word of `el`
-   * is left in `active`; a gone predecessor's entry is the next reconcile's
-   * (see the header comment).
+   * holds a non-empty message read from a visible element). Callers pass an
+   * element with no entry in `active` (the active reconcile dismisses the old
+   * entry before asking; the scan skips active elements; a parked element has
+   * none), so no withheld word of `el` is left in `active`; a gone
+   * predecessor's entry is the next reconcile's (see the header comment).
    */
   private admitCapture(el: Element, message: string, now: number, visible: boolean): boolean {
     const budget = this.budgets.getOrCreate(el, stableKey(el), now);
@@ -1161,7 +1162,8 @@ export class ToastCapture {
   /**
    * Park `el` with `message` and track it. `visible` is a verdict the caller
    * has just computed; passing it spares `track` a second `isElementVisible`
-   * (a `getComputedStyle`) on a first sighting.
+   * (at most one `getComputedStyle`: an inline hide answers before it) on a
+   * first sighting.
    */
   private park(el: Element, message: string, visible?: boolean): void {
     this.parked.set(el, message);

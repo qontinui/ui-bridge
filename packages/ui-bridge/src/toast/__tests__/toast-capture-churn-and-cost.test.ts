@@ -1088,7 +1088,7 @@ describe('ToastCapture churn budget and re-read gate', () => {
       const style = vi.spyOn(globalThis, 'getComputedStyle');
       await vi.advanceTimersByTimeAsync(5_000);
       // The per-poll cost of a hidden match is its one visibility check: ten
-      // polls, ten getComputedStyle calls on it, and nothing else.
+      // polls, ten getComputedStyle calls on it, and no observer or clone.
       expect(style.mock.calls.filter((c) => c[0] === el)).toHaveLength(10);
       style.mockRestore();
       for (let i = 0; i < 10; i++) capture.getActive();
