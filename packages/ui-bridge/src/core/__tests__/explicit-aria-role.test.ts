@@ -22,10 +22,8 @@ import {
   INTERACTIVE_CLOSEST_ROLES,
   INTERACTIVE_NON_ROLE_SELECTOR,
   INTERACTIVE_ROLES,
-  isInteractiveElement,
   matchesNonRoleOrRole,
   queryByNonRoleOrRole,
-  queryInteractive,
 } from '../interactive';
 
 let container: HTMLDivElement;
@@ -162,28 +160,92 @@ describe('the interactive definition', () => {
     expect(INTERACTIVE_NON_ROLE_SELECTOR).not.toContain('[role');
   });
 
-  it('isInteractiveElement answers a non-role match, a mixed-case role and a token list', () => {
-    expect(isInteractiveElement(el('<button></button>'))).toBe(true);
-    expect(isInteractiveElement(el('<a href="#">x</a>'))).toBe(true);
-    expect(isInteractiveElement(el('<div role="Button"></div>'))).toBe(true);
-    expect(isInteractiveElement(el('<div role="x-custom link"></div>'))).toBe(true);
-    expect(isInteractiveElement(el('<div tabindex="0"></div>'))).toBe(true);
+  it('the interactive definition answers a non-role match, a mixed-case role and a token list', () => {
+    expect(
+      matchesNonRoleOrRole(
+        el('<button></button>'),
+        INTERACTIVE_NON_ROLE_SELECTOR,
+        INTERACTIVE_ROLES
+      )
+    ).toBe(true);
+    expect(
+      matchesNonRoleOrRole(
+        el('<a href="#">x</a>'),
+        INTERACTIVE_NON_ROLE_SELECTOR,
+        INTERACTIVE_ROLES
+      )
+    ).toBe(true);
+    expect(
+      matchesNonRoleOrRole(
+        el('<div role="Button"></div>'),
+        INTERACTIVE_NON_ROLE_SELECTOR,
+        INTERACTIVE_ROLES
+      )
+    ).toBe(true);
+    expect(
+      matchesNonRoleOrRole(
+        el('<div role="x-custom link"></div>'),
+        INTERACTIVE_NON_ROLE_SELECTOR,
+        INTERACTIVE_ROLES
+      )
+    ).toBe(true);
+    expect(
+      matchesNonRoleOrRole(
+        el('<div tabindex="0"></div>'),
+        INTERACTIVE_NON_ROLE_SELECTOR,
+        INTERACTIVE_ROLES
+      )
+    ).toBe(true);
   });
 
-  it('isInteractiveElement refuses a non-interactive first token and plain content', () => {
-    expect(isInteractiveElement(el('<div role="dialog button"></div>'))).toBe(false);
-    expect(isInteractiveElement(el('<div role="x-custom"></div>'))).toBe(false);
-    expect(isInteractiveElement(el('<a>no href</a>'))).toBe(false);
-    expect(isInteractiveElement(el('<div tabindex="-1"></div>'))).toBe(false);
-    expect(isInteractiveElement(el('<p>text</p>'))).toBe(false);
+  it('the interactive definition refuses a non-interactive first token and plain content', () => {
+    expect(
+      matchesNonRoleOrRole(
+        el('<div role="dialog button"></div>'),
+        INTERACTIVE_NON_ROLE_SELECTOR,
+        INTERACTIVE_ROLES
+      )
+    ).toBe(false);
+    expect(
+      matchesNonRoleOrRole(
+        el('<div role="x-custom"></div>'),
+        INTERACTIVE_NON_ROLE_SELECTOR,
+        INTERACTIVE_ROLES
+      )
+    ).toBe(false);
+    expect(
+      matchesNonRoleOrRole(el('<a>no href</a>'), INTERACTIVE_NON_ROLE_SELECTOR, INTERACTIVE_ROLES)
+    ).toBe(false);
+    expect(
+      matchesNonRoleOrRole(
+        el('<div tabindex="-1"></div>'),
+        INTERACTIVE_NON_ROLE_SELECTOR,
+        INTERACTIVE_ROLES
+      )
+    ).toBe(false);
+    expect(
+      matchesNonRoleOrRole(el('<p>text</p>'), INTERACTIVE_NON_ROLE_SELECTOR, INTERACTIVE_ROLES)
+    ).toBe(false);
   });
 
   it('keeps a non-role match whatever its role says', () => {
-    expect(isInteractiveElement(el('<button role="x-custom"></button>'))).toBe(true);
-    expect(isInteractiveElement(el('<button role="presentation"></button>'))).toBe(true);
+    expect(
+      matchesNonRoleOrRole(
+        el('<button role="x-custom"></button>'),
+        INTERACTIVE_NON_ROLE_SELECTOR,
+        INTERACTIVE_ROLES
+      )
+    ).toBe(true);
+    expect(
+      matchesNonRoleOrRole(
+        el('<button role="presentation"></button>'),
+        INTERACTIVE_NON_ROLE_SELECTOR,
+        INTERACTIVE_ROLES
+      )
+    ).toBe(true);
   });
 
-  it('queryInteractive keeps document order, returns each element once, and catches div role="Button"', () => {
+  it('the interactive query keeps document order, returns each element once, and catches div role="Button"', () => {
     container.innerHTML = [
       '<div id="a" role="Button">a</div>',
       '<p id="skip" role="note">not interactive</p>',
@@ -194,7 +256,11 @@ describe('the interactive definition', () => {
       '<div id="f" role="dialog button">not a button</div>',
       '<a id="g" href="#" role="button">g</a>',
     ].join('');
-    const ids = queryInteractive(container).map((e) => e.id);
+    const ids = queryByNonRoleOrRole(
+      container,
+      INTERACTIVE_NON_ROLE_SELECTOR,
+      INTERACTIVE_ROLES
+    ).map((e) => e.id);
     expect(ids).toEqual(['a', 'b', 'c', 'd', 'e', 'g']);
     expect(new Set(ids).size).toBe(ids.length);
   });

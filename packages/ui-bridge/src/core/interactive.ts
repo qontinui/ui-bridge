@@ -137,13 +137,3 @@ export function queryByNonRoleOrRole(
     matchesNonRoleOrRole(el, nonRoleSelector, roles)
   );
 }
-
-/** Whether `el` is interactive by the one definition. */
-export function isInteractiveElement(el: Element): boolean {
-  return matchesNonRoleOrRole(el, INTERACTIVE_NON_ROLE_SELECTOR, INTERACTIVE_ROLES);
-}
-
-/** Every interactive descendant of `root`, in document order, each once. */
-export function queryInteractive(root: ParentNode): Element[] {
-  return queryByNonRoleOrRole(root, INTERACTIVE_NON_ROLE_SELECTOR, INTERACTIVE_ROLES);
-}
