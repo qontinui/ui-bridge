@@ -175,6 +175,56 @@ describe('collectStructure', () => {
     expect(textBlocks.filter((b) => b.text.includes('Lieferung ausstehend'))).toHaveLength(0);
   });
 
+  it('does not collect the text of an ins/del inside a registered phrasing element', () => {
+    // HTML makes ins and del transparent: inside phrasing content they are
+    // phrasing, so they continue the registered span's run.
+    const pill = document.createElement('span');
+    pill.innerHTML =
+      '<del>Lieferung storniert am Freitag</del> <ins><span>Neue Lieferung am Montag</span></ins>';
+    byId('main').appendChild(pill);
+    box(pill, 0, 400, 300, 20);
+    for (const n of Array.from(pill.querySelectorAll('*'))) box(n, 0, 400, 280, 20);
+    const { textBlocks } = collectStructure([
+      { id: 'reg.main', element: byId('main') },
+      { id: 'reg.pill', element: pill },
+    ]);
+    expect(textBlocks.filter((b) => b.text.includes('storniert am Freitag'))).toHaveLength(0);
+    expect(textBlocks.filter((b) => b.text.includes('Neue Lieferung am Montag'))).toHaveLength(0);
+  });
+
+  it('a registered del in flow content anchors no phrasing run: the span inside it is collected', () => {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = '<del><span>Lieferung storniert am Freitag</span></del>';
+    byId('main').appendChild(wrap);
+    const del = wrap.querySelector('del')!;
+    box(wrap, 0, 400, 600, 40);
+    box(del, 0, 400, 600, 30);
+    box(del.querySelector('span')!, 0, 400, 300, 30);
+    const { textBlocks } = collectStructure([
+      { id: 'reg.main', element: byId('main') },
+      { id: 'reg.del', element: del },
+    ]);
+    const hits = textBlocks.filter((b) => b.text.includes('storniert am Freitag'));
+    expect(hits).toHaveLength(1);
+    expect(hits[0].tagName).toBe('span');
+  });
+
+  it('still collects a paragraph inside an unregistered del inside a registered flow container', () => {
+    const section = document.createElement('section');
+    section.innerHTML = '<del><p>Alle Lieferungen der Vorwoche im Überblick</p></del>';
+    byId('main').appendChild(section);
+    box(section, 0, 400, 600, 40);
+    box(section.querySelector('del')!, 0, 400, 600, 30);
+    box(section.querySelector('p')!, 0, 400, 600, 30);
+    const { textBlocks } = collectStructure([
+      { id: 'reg.main', element: byId('main') },
+      { id: 'reg.section', element: section },
+    ]);
+    const hits = textBlocks.filter((b) => b.text.includes('Lieferungen der Vorwoche'));
+    expect(hits).toHaveLength(1);
+    expect(hits[0].tagName).toBe('p');
+  });
+
   it('still collects a block the DOM placed inside a registered phrasing element', () => {
     const wrap = document.createElement('span');
     wrap.innerHTML = '<div>Alle Lieferungen der letzten Woche im Detail</div>';

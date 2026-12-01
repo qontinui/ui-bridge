@@ -601,8 +601,9 @@ function ownTextLength(el: Element): number {
  * registered text-bearing element (whose text already counts — a wrapper's own
  * text is then not read at all, the trade against reading text twice); one
  * inside a registered phrasing element through phrasing elements only
- * (`PHRASING_TAGS`: such descendants are its own text, not prose; a
- * registered `<div>` pill is not covered); one
+ * (`PHRASING_TAGS`, with `TRANSPARENT_TAGS` continuing the run: such
+ * descendants are its own text, not prose; a registered `<div>` pill is not
+ * covered); one
  * inside a block already kept. Prose inside a registered flow container is
  * still collected. `truncated` is true when an element that
  * passed every one of those tests was cut only by the window (it starts at or
@@ -679,6 +680,28 @@ const PHRASING_TAGS: ReadonlySet<string> = new Set([
   'ruby',
 ]);
 
+/**
+ * HTML's transparent elements that wrap text, `ins` and `del`: their content
+ * model is their parent's, so inside phrasing content they are phrasing. Each
+ * CONTINUES a phrasing run (a registered `<span>`'s `<del>` is that span's own
+ * text) but never ANCHORS one: in flow content a `<del>` may hold a `<p>` or a
+ * `<div>`, so a registered `<del>` is not read as a phrasing element.
+ *
+ * `a` is transparent too but is absent: `NON_TEXT_BLOCK` already excludes
+ * everything inside an `<a>` before `insideRegisteredText` runs. Custom
+ * elements stay out because their content model is unknown. Known limit: a
+ * registered `<del>` inside phrasing content is phrasing there, yet it anchors
+ * no run, so phrasing text inside it (a `<strong>` it holds) is still
+ * collected as a block unless a registered phrasing ancestor covers the run.
+ */
+const TRANSPARENT_TAGS: ReadonlySet<string> = new Set(['ins', 'del']);
+
+/** The element continues a phrasing run: a phrasing element, or a transparent one. */
+function continuesPhrasingRun(el: Element): boolean {
+  const tag = el.tagName.toLowerCase();
+  return PHRASING_TAGS.has(tag) || TRANSPARENT_TAGS.has(tag);
+}
+
 interface TextScan {
   /** `computeRoleSafe`, computed once per element within one collection. */
   roleOf(el: Element): string | undefined;
@@ -689,7 +712,9 @@ interface TextScan {
    * registered text-bearing one (which reads it), or a registered PHRASING
    * element (`PHRASING_TAGS`) reached through phrasing elements only, whose
    * phrasing descendants are its own text (a `<div>`/`<p>` the DOM allowed
-   * inside it, and anything below that, is still prose). A
+   * inside it, and anything below that, is still prose). A transparent element
+   * (`TRANSPARENT_TAGS`: `ins`, `del`) continues such a run but never anchors
+   * one: a registered `<del>` is not a registered phrasing element. A
    * registered flow container (`main`, `section`, `div`, ...) does not cover
    * its descendants: the prose inside it is still collected. Known limit: a
    * pill built as a registered `<div>` is a flow container and is not covered.
@@ -729,11 +754,12 @@ function textScan(idOf: Map<Element, string>): TextScan {
     // A registered phrasing ancestor covers only a run of phrasing elements:
     // the DOM does not enforce HTML's content model, so a <div> or <p> placed
     // inside a registered <span> is still prose, and so is everything below it.
-    let phrasingRun = PHRASING_TAGS.has(el.tagName.toLowerCase());
+    // An <ins>/<del> continues the run (TRANSPARENT_TAGS).
+    let phrasingRun = continuesPhrasingRun(el);
     for (let p = el.parentElement; p; p = p.parentElement) {
       if (registeredText.has(p)) return true;
       if (phrasingRun && registeredPhrasing.has(p)) return true;
-      if (!PHRASING_TAGS.has(p.tagName.toLowerCase())) phrasingRun = false;
+      if (!continuesPhrasingRun(p)) phrasingRun = false;
     }
     return false;
   };
