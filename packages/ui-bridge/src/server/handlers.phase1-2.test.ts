@@ -128,7 +128,7 @@ describe('getStateSummary (Phase 1.3)', () => {
     resetGlobalRegistry();
   });
 
-  it('returns a flat digest with the seven documented fields', async () => {
+  it('returns a flat digest with the eight documented fields', async () => {
     const reg = getGlobalRegistry();
     reg.registerComponent('login-form', {
       name: 'Login Form',
@@ -147,7 +147,12 @@ describe('getStateSummary (Phase 1.3)', () => {
     const data = resp.data!;
     expect(typeof data.visibleElementCount).toBe('number');
     expect(typeof data.modalOpen).toBe('boolean');
-    expect(typeof data.hasErrors).toBe('boolean');
+    // No console capture: the buffer was not measured, so `hasErrors` is
+    // `null` (with its reason), never a default `false`.
+    expect(data.hasErrors).toBeNull();
+    expect(data.hasErrorsUnmeasuredReason).toBe(
+      'CAPTURE_UNAVAILABLE: No console capture is installed, so its console errors are UNKNOWN (not zero)'
+    );
     // idleSignals: by default `createHandlers` instantiates the composite
     // idle detector — payload is the live status object. Pass null only
     // when callers explicitly disable detection.

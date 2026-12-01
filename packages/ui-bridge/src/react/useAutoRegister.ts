@@ -18,6 +18,7 @@ import { useUIBridgeOptional } from './UIBridgeProvider';
 import { trackElementBbox } from './bbox-tracker';
 import { classString } from '../core/class-name';
 import { isBridgeInvisible } from '../core/registry';
+import { isInspectorPanelRecord } from '../core/inspector-panel';
 import {
   hasRedactionBoundaryBelow,
   isContentRedacted,
@@ -32,7 +33,7 @@ import {
   computeVisibleText,
 } from '../core/a11y';
 import type { ElementLogLevel } from '../core/types';
-import { inferActions, inferElementType } from '../core/element-kind';
+import { inferElementType } from '../core/element-kind';
 import type { ContentDiscoveryOptions } from './content-discovery';
 import {
   CONTENT_SELECTORS,
@@ -682,6 +683,9 @@ function generateDetailsId(element: HTMLElement): string {
   return 'details-unnamed';
 }
 
+/** Numbers each mounted hook's `contentDropped` source key. */
+let autoRegisterInstanceCount = 0;
+
 /**
  * Hook for automatic element registration
  *
@@ -725,6 +729,17 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   const bridge = useUIBridgeOptional();
   const registeredElementsRef = useRef(new Map<HTMLElement, string>());
   const registeredContentElementsRef = useRef(new Map<HTMLElement, string>());
+  // Content elements that passed `shouldRegisterContent` but were refused a row
+  // because `maxContentElements` was full. Reported to the registry as this
+  // hook's `contentDropped`; an element leaves the set when it gets a row, leaves
+  // the page, or stops being registrable.
+  const droppedContentElementsRef = useRef(new Set<HTMLElement>());
+  // This hook's key for `reportContentDropped`, so two mounted hooks each report
+  // their own count and a later report replaces only its own.
+  const dropSourceRef = useRef<string | null>(null);
+  if (dropSourceRef.current === null) {
+    dropSourceRef.current = `useAutoRegister:${++autoRegisterInstanceCount}`;
+  }
   const registeredMediaElementsRef = useRef(new Map<HTMLElement, string>());
   // Per-registered-id untrackers for the lazy bbox tracker. Keyed by id
   // (not element) so mid-mount node swaps that re-run track() under the
@@ -742,6 +757,16 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    */
   const shouldRegister = useCallback(
     (element: HTMLElement): boolean => {
+      // Already registered: the cheapest check first. Every check below only
+      // ever answers `false` except the final selector match, so the order is
+      // free and only changes the cost. It matters on a forced hover's
+      // discovery rescan, which walks every interactive element on the page and
+      // would otherwise pay a style read and a layout read for each registered
+      // one.
+      if (registeredElementsRef.current.has(element)) {
+        return false;
+      }
+
       // A queued element that left the DOM before the debounce flushed is
       // never registered. The visibility gate below used to reject it, but a
       // persistent element skips that gate, so a detached persistent node
@@ -779,11 +804,6 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // cannot see or drive these elements — used for the "AI in control"
       // banner so the bridge can't dismiss its own indicator.
       if (isBridgeInvisible(element)) {
-        return false;
-      }
-
-      // Check if already registered
-      if (registeredElementsRef.current.has(element)) {
         return false;
       }
 
@@ -863,13 +883,12 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
 
       // The one inferrer and verb table (`core/element-kind`): a `<details>`
       // is a `disclosure`, which toggles, like every other path reports it.
+      // `actions` is left to the registry, which re-infers it on every read.
       const type = inferElementType(element);
-      const actions = inferActions(type, element);
       const label = getAccessibleLabel(element);
 
       const registered = bridge.registry.registerElement(id, element, {
         type,
-        actions,
         label,
         // `label` is scraped from the DOM once, here. This callback never runs
         // again for `element` (the `registeredElementsRef` guard at the top of
@@ -949,6 +968,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
 
       const maxElements = contentDiscovery?.maxContentElements ?? 500;
       if (registeredContentElementsRef.current.size >= maxElements) {
+        // Every caller asked `contentAwaitsRegistration` first, so this element is
+        // registrable text the page shows and the snapshot will not hold.
+        droppedContentElementsRef.current.add(element);
         return;
       }
 
@@ -957,8 +979,32 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       if (id === null) return;
 
       registeredContentElementsRef.current.set(element, id);
+      droppedContentElementsRef.current.delete(element);
     },
     [bridge, contentDiscovery?.maxContentElements]
+  );
+
+  /**
+   * Report this hook's refused content elements to the registry, as its whole
+   * current set (the registry replaces this hook's previous report). Elements
+   * that left the page are pruned first. With `recheck` — the debounced content
+   * pass — each is also asked whether it is still registrable, so one whose text
+   * was cleared in place stays counted until that pass; the synchronous report
+   * after a removal skips that per-element cost. Rows another source holds are
+   * subtracted by the registry when it is read.
+   */
+  const reportContentDropped = useCallback(
+    (recheck: boolean): void => {
+      if (!bridge?.registry) return;
+      const dropped = droppedContentElementsRef.current;
+      dropped.forEach((element) => {
+        if (!element.isConnected || (recheck && !contentAwaitsRegistration(element))) {
+          dropped.delete(element);
+        }
+      });
+      bridge.registry.reportContentDropped(dropSourceRef.current as string, dropped);
+    },
+    [bridge, contentAwaitsRegistration]
   );
 
   /**
@@ -1181,7 +1227,13 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       }
     });
     pendingContentRegistrationsRef.current.clear();
-  }, [contentAwaitsRegistration, registerContentElement, registerSemanticContentElement]);
+    reportContentDropped(true);
+  }, [
+    contentAwaitsRegistration,
+    registerContentElement,
+    registerSemanticContentElement,
+    reportContentDropped,
+  ]);
 
   /**
    * Process pending media registrations (debounced, separate timer)
@@ -1213,6 +1265,28 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     },
     [debounceMs, processPendingRegistrations]
   );
+
+  /**
+   * Register what the interactive and content queues hold NOW instead of
+   * waiting out their debounce: the half of the discovery rescan
+   * (`registry.requestDiscoveryRescan`) that makes its registrations visible
+   * before it resolves. Registration itself is synchronous, so after this
+   * returns the registry holds them. Media is neither scanned by the rescan nor
+   * flushed here (its queue keeps its own debounce), so a media element is
+   * never registered by a rescan, and never in a forced hover's `revealed`.
+   */
+  const flushPendingDiscovery = useCallback((): void => {
+    if (debounceTimeoutRef.current) {
+      clearTimeout(debounceTimeoutRef.current);
+      debounceTimeoutRef.current = null;
+    }
+    if (pendingRegistrationsRef.current.size > 0) processPendingRegistrations();
+    if (contentDebounceTimeoutRef.current) {
+      clearTimeout(contentDebounceTimeoutRef.current);
+      contentDebounceTimeoutRef.current = null;
+    }
+    if (pendingContentRegistrationsRef.current.size > 0) processPendingContentRegistrations();
+  }, [processPendingRegistrations, processPendingContentRegistrations]);
 
   /**
    * Queue content element for registration (separate debounce timer)
@@ -1296,10 +1370,15 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   );
 
   /**
-   * Scan and register all existing interactive elements
+   * Scan and register all existing interactive elements.
+   *
+   * `includeMedia: false` is the discovery rescan's variant: media can never
+   * reach a forced hover's `revealed` (it keeps its own debounce), so the
+   * rescan skips the media pass, and with it the restarted media debounce and
+   * the background-image walk.
    */
   const scanAndRegister = useCallback(
-    (rootElement: HTMLElement): void => {
+    (rootElement: HTMLElement, { includeMedia = true }: { includeMedia?: boolean } = {}): void => {
       // Prune any leaked entries from prior effect re-runs where the
       // DOM node has since been removed. This keeps the registry bounded
       // when the outer useEffect re-runs repeatedly because a caller
@@ -1362,7 +1441,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       });
 
       // Scan media elements
-      if (mediaEnabled) {
+      if (mediaEnabled && includeMedia) {
         const mediaSelectors = MEDIA_SELECTORS.join(', ');
         const mediaElements = rootElement.querySelectorAll<HTMLElement>(mediaSelectors);
         const isMediaRegistered = (el: HTMLElement) => registeredMediaElementsRef.current.has(el);
@@ -1387,9 +1466,23 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           }
         }
       }
+
+      // Every scan ends with a content pass either measured here or armed, so a
+      // pending count (mount, or after a registry clear) never waits forever.
+      // Nothing pending: no pass would run, so measure now. Something pending:
+      // re-arm the pass even if this scan queued nothing new, because the scan
+      // effect's cleanup clears the content timer on every re-run (inline
+      // options), which would otherwise leave the queue with no pass to drain it.
+      const stillPending = pendingContentRegistrationsRef.current.values().next();
+      if (stillPending.done) {
+        reportContentDropped(true);
+      } else {
+        queueContentRegistration(stillPending.value);
+      }
     },
     [
       contentAwaitsRegistration,
+      reportContentDropped,
       bridge,
       includeSelectors,
       shouldRegister,
@@ -1408,9 +1501,22 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    */
   const handleMutations = useCallback(
     (mutations: MutationRecord[]): void => {
+      // Rows this batch freed under the cap, and whether a refused element left.
+      let contentRowsFreed = 0;
+      let refusedRemoved = false;
+      const dropped = droppedContentElementsRef.current;
       mutations.forEach((mutation) => {
+        // The debug inspector panel's own DOM (its root's `pointer-events`
+        // toggle, its re-renders) is not page activity: it never triggers a
+        // re-scan or a registration. Its removed nodes are still unregistered
+        // below, so the registry never keeps a detached element.
+        const panelRecord = isInspectorPanelRecord(mutation);
         // Handle attribute changes that may reveal hidden elements
-        if (mutation.type === 'attributes' && mutation.target.nodeType === Node.ELEMENT_NODE) {
+        if (
+          !panelRecord &&
+          mutation.type === 'attributes' &&
+          mutation.target.nodeType === Node.ELEMENT_NODE
+        ) {
           const target = mutation.target as HTMLElement;
           // Rescan the target and its descendants for newly-visible interactive elements
           const allSelectors = [...INTERACTIVE_SELECTORS, ...includeSelectors].join(', ');
@@ -1465,6 +1571,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
 
         // Handle added nodes
         mutation.addedNodes.forEach((node) => {
+          if (panelRecord) return;
           if (node.nodeType === Node.ELEMENT_NODE) {
             const element = node as HTMLElement;
 
@@ -1558,7 +1665,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
             // Unregister the element itself (content)
             if (registeredContentElementsRef.current.has(element)) {
               unregisterContentElement(element);
+              contentRowsFreed++;
             }
+            if (dropped.has(element)) refusedRemoved = true;
 
             // Unregister the element itself (media)
             if (registeredMediaElementsRef.current.has(element)) {
@@ -1573,7 +1682,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
               }
               if (registeredContentElementsRef.current.has(descendant)) {
                 unregisterContentElement(descendant);
+                contentRowsFreed++;
               }
+              if (dropped.has(descendant)) refusedRemoved = true;
               if (registeredMediaElementsRef.current.has(descendant)) {
                 unregisterMediaElement(descendant);
               }
@@ -1581,6 +1692,21 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           }
         });
       });
+
+      // A removal can free room under the content cap, and can take refused
+      // elements off the page. Report now (pruning by connection only) so the
+      // count does not wait on the debounced pass, and offer as many refused
+      // elements as there is room for; that pass registers them and reports again.
+      if ((contentRowsFreed > 0 || refusedRemoved) && dropped.size > 0) {
+        reportContentDropped(false);
+        const maxElements = contentDiscovery?.maxContentElements ?? 500;
+        let room = maxElements - registeredContentElementsRef.current.size;
+        for (const element of dropped) {
+          if (room <= 0) break;
+          queueContentRegistration(element);
+          room--;
+        }
+      }
     },
     [
       contentAwaitsRegistration,
@@ -1592,11 +1718,32 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       contentDiscovery,
       queueContentRegistration,
       unregisterContentElement,
+      reportContentDropped,
       mediaEnabled,
       queueMediaSubtree,
       unregisterMediaElement,
     ]
   );
+
+  /**
+   * This hook's content-drop count lives exactly as long as the hook is enabled
+   * against one registry. It begins pending — UNKNOWN until the first content
+   * pass measures — and is withdrawn on unmount, on `enabled: false` and on a
+   * bridge change, so a hook that is gone does not keep claiming text was
+   * dropped. Its own effect, not the scan effect's cleanup: that one re-runs on
+   * every inline-option change. Declared first so it begins before the scan.
+   */
+  const contentDropRegistry = bridge?.registry;
+  useEffect(() => {
+    if (!enabled || !contentDropRegistry) return;
+    const source = dropSourceRef.current as string;
+    const dropped = droppedContentElementsRef;
+    contentDropRegistry.beginContentCount(source);
+    return () => {
+      contentDropRegistry.endContentCount(source);
+      dropped.current = new Set();
+    };
+  }, [enabled, contentDropRegistry]);
 
   /**
    * Setup observer and initial scan
@@ -1625,26 +1772,19 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // `src` / `srcset`: an image swapped in place (a lazy-load library, a
       // carousel, an in-situ asset override) is a new image to consider.
       // The slot marker: a placeholder slot gaining its asset.
+      //
+      // NOT `data-ui-bridge-pseudo-*` (the forced-hover marks): at mutation
+      // time a transitioned reveal still reads opacity 0, so a scan triggered
+      // by the mark would race the transition. A forced hover asks for a
+      // rescan after its settle instead (the rescanner installed below).
       attributeFilter: ['class', 'style', 'hidden', 'src', 'srcset', IMAGE_SLOT_ATTR],
     });
 
-    // Listen for auth-complete events from AuthProvider. When a temp
-    // runner auto-authenticates, the DOM transitions from login page →
-    // authenticated page, but the MutationObserver may not catch all
-    // the changes (React reconciliation can be non-incremental). A
-    // full re-scan ensures the snapshot reflects the post-auth page.
-    const handleAuthComplete = () => {
-      // Clear existing registrations — the login-page elements are
-      // stale after auth redirect.
-      if (bridge?.registry) {
-        bridge.registry.clear();
-      }
-      // Re-scan the entire DOM tree.
-      scanAndRegister(rootElement);
-    };
-    window.addEventListener('ui-bridge-auth-complete', handleAuthComplete);
-
-    const handleRouteChange = () => {
+    // Clear every registration and re-scan the entire DOM tree. `clear()` marks
+    // each content-counting source pending, and the hook's own maps are reset
+    // with it: left holding elements the registry no longer has, they would
+    // stop the re-scan from registering them again.
+    const resetAndRescan = () => {
       if (bridge?.registry) {
         bridge.registry.clear();
       }
@@ -1659,9 +1799,35 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       registeredElementsRef.current = new Map();
       registeredContentElementsRef.current = new Map();
       registeredMediaElementsRef.current = new Map();
+      droppedContentElementsRef.current = new Set();
       scanAndRegister(rootElement);
     };
+
+    // Listen for auth-complete events from AuthProvider. When a temp
+    // runner auto-authenticates, the DOM transitions from login page →
+    // authenticated page, but the MutationObserver may not catch all
+    // the changes (React reconciliation can be non-incremental). A
+    // full re-scan ensures the snapshot reflects the post-auth page; the
+    // login-page elements are stale after the redirect.
+    const handleAuthComplete = resetAndRescan;
+    window.addEventListener('ui-bridge-auth-complete', handleAuthComplete);
+
+    const handleRouteChange = resetAndRescan;
     window.addEventListener('ui-bridge-route-change', handleRouteChange);
+
+    // The discovery rescan a forced hover requests through the registry
+    // (`requestDiscoveryRescan`), before its baseline snapshot and after its
+    // settle. A pure-CSS reveal (`opacity-0 group-hover:opacity-100`) changes
+    // no attribute the observer watches, so without this a control hidden by
+    // its own style at rest is never registered. `scanAndRegister` is
+    // non-destructive (it never clears the registry), and skips media here;
+    // the flush makes its registrations land before the rescan resolves. Installed on the
+    // registry rather than as a window event so it answers only the registry
+    // this hook registers into, and it survives `registry.clear()`.
+    const uninstallRescanner = bridge.registry.addDiscoveryRescanner(() => {
+      scanAndRegister(rootElement, { includeMedia: false });
+      flushPendingDiscovery();
+    });
 
     // Expose diagnostic flags on window.__UI_BRIDGE__
     if (typeof window !== 'undefined') {
@@ -1675,6 +1841,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       observer.disconnect();
       window.removeEventListener('ui-bridge-auth-complete', handleAuthComplete);
       window.removeEventListener('ui-bridge-route-change', handleRouteChange);
+      uninstallRescanner();
 
       // Clear diagnostic flags
       if (typeof window !== 'undefined') {
@@ -1736,7 +1903,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       unregisterIfDisconnected(registeredContentElementsRef);
       unregisterIfDisconnected(registeredMediaElementsRef);
     };
-  }, [enabled, bridge, root, scanAndRegister, handleMutations]);
+  }, [enabled, bridge, root, scanAndRegister, handleMutations, flushPendingDiscovery]);
 }
 
 export default useAutoRegister;

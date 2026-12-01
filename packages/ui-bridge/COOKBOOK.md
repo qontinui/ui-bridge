@@ -207,10 +207,37 @@ curl -s -X POST "$BASE/ai/wait-for-element-condition" \
 Conditions:
 
 - `present` — element is registered (exists in the registry).
-- `visible` — attached, non-zero size, `offsetParent !== null`.
-- `clickable` — visible AND the click path would not refuse it: not
-  `disabled`, not `aria-disabled="true"`, AND computed `pointer-events` is not
-  `none` (including `none` inherited from an ancestor). This is the same
+- `visible` — the canonical visibility verdict every element row reports as
+  `state.visible` (`readElementVisibility`, `core/element-state`): laid out
+  (non-zero size), not `display: none` / `visibility: hidden` / `opacity: 0`,
+  inside the viewport, and not fully covered by another element or clipped
+  away by an ancestor. A partially covered element is visible; one scrolled
+  below the fold is not.
+- `clickable` — the next click on THIS arm would not be refused, so it
+  mirrors that arm's own click path rather than `visible`. Both arms share
+  one render check (`isRenderedForAction`, `core/element-state`): the node is
+  connected, has no `display: none` on itself or any flat-tree ancestor
+  (shadow hosts and slots included), is taken by a slot when its parent hosts
+  an open shadow root, and is not `visibility: hidden` or `collapse`; an
+  `<option>` is refused when it is itself hidden or sits in a `display: none`
+  `<optgroup>`, and is otherwise judged by its `<select>`. So a control inside
+  a `display: none` subtree is `clickable` on neither arm, and an option in a
+  closed dropdown is.
+  - the standalone server (HTTP executor) arm: the node is the one the
+    executor's click would act on, resolved by the executor's own chain (a
+    connected registry node, else by identifier, the target registry or its
+    discovery cache), so a detached registered node whose id now resolves to
+    a re-rendered replacement is judged on the replacement, and one that
+    resolves to nothing is not `clickable`. That node must pass the
+    executor's click pre-check (`getClickVisibilityReason`): the render check,
+    then no explicit zero inline size and no inline `-9999px` "visually
+    hidden" offset;
+  - the React relay arm: the relay dispatch gate's render check passes.
+  Either way a control scrolled below the fold, one at `opacity: 0`, one that
+  is `position: fixed` or one partly or fully covered is `clickable`. On top
+  of that, on both arms, the interaction blockers: not `disabled`, not
+  `aria-disabled="true"`, AND computed `pointer-events` is not `none`
+  (including `none` inherited from an ancestor). This is the same
   predicate as `ElementState.enabled` and `UIQuery.enabled()`, and the one a
   click-like action (`click`, `doubleClick`, `toggle`, …) is refused on, over
   both the HTTP executor and the React IPC relay. A hover-revealed
@@ -220,6 +247,9 @@ Conditions:
   forces the real CSS `:hover` state (the target and its ancestors), reports
   what it revealed under `forcedHover`, and holds it until `unhover`, the next
   `hover`, a completed write-class action such as the `click`, or `holdMs`.
+  A control hidden by its OWN style at rest (`opacity-0 group-hover:opacity-100`,
+  `hidden group-hover:block`) is not registered until then: the hover registers
+  it and lists it in `revealed` with `appeared: true` and the id to click.
 - `text-matches` — element exists AND its label/aria-label/title/textContent
   contains `text_match` (pass as a sibling field).
 
@@ -251,6 +281,35 @@ curl -s -X POST "$BASE/ai/wait-for-element-condition" \
   -H 'Content-Type: application/json' \
   -d '{"selector":{"title":"Confirm"},"condition":"clickable","timeout_ms":2000}'
 ```
+
+**Element actions are refused before dispatch, not only clicks.** The gate
+that `clickable` mirrors runs before every element action
+(`POST /control/element/{id}/action` and the React relay alike). A non-click
+action (`type`, `focus`, `setValue`, a custom action, …) on a node that fails
+the render check is refused as `UB-ELEM-NOT-VISIBLE` over HTTP and
+`ELEMENT_NOT_VISIBLE` over the relay. Only `unhover` and a page-level
+`scroll` are exempt from that render check. A natively disabled control
+refuses the verbs that would change or activate it — `type`, `sendKeys`,
+`clear`, `select`, `setValue`, `autocomplete`, `submit`, `reset`, `drag`,
+`focus`, the click-like actions and every custom action — as
+`UB-ELEM-DISABLED` over HTTP and `ELEMENT_NOT_ENABLED` over the relay. It
+still takes `hover`, `unhover`, `scroll`, `scrollIntoView` and `blur`, on both
+arms, so hovering a disabled button to read its "why disabled" tooltip works.
+Native disabled includes `disabled` inherited from a `<fieldset disabled>`
+(except for a control in that fieldset's first `<legend>`) and from an
+`<optgroup disabled>`.
+In-process callers of the SDK's action executor get both refusals too:
+`useUIElement().trigger`, workflow element-action steps and the
+natural-language executor all go through it, so none of them acts on such a
+node. `trigger` and the natural-language executor throw. A workflow
+element-action or component-action step whose action resolves
+`success: false` (a refusal, `focus_not_taken`, an element or component not
+found) is a FAILED step: it reports `success: false` with the action's
+`error` and `failureDetails` (the full response stays in `result`), the run's
+`error` is that step's, and the run stops there instead of continuing to the
+next step. An `<input type="hidden">` advertises no verb, since every verb is
+refused on it as not rendered, and `focus` is advertised only on a node that
+can take focus (refused with the element-kind refusal elsewhere).
 
 ---
 
@@ -505,15 +564,78 @@ held until `unhover`, the next `hover`, a completed write-class action (`click`,
 ```bash
 curl -s -X POST "$BASE/control/element/zone-header/action" \
   -H 'Content-Type: application/json' -d '{"action":"hover","params":{"holdMs":5000}}' \
-  | jq '.data.forcedHover.applied | {rulesRewritten, unreadableSheets, complete, settled, revealed}'
+  | jq '.data.forcedHover.applied | {rulesRewritten, unreadableSheets, complete, settled,
+        rescanners, rescanMs, revealedComplete, revealedIncompleteReason, revealed}'
 curl -s -X POST "$BASE/control/element/zone-header/action" \
   -H 'Content-Type: application/json' -d '{"action":"unhover"}' \
-  | jq '.data.forcedHover.released | {released, restore, drift, selectorDrift}'
+  | jq '.data.forcedHover.released | {released, restore, drift, selectorDrift, checked}'
 ```
 
 `complete: false` means a sheet was unreadable (cross-origin) or a rewrite was
-refused: what the hover reveals is then UNKNOWN-complete. `restore` is
-`verified` only when every revealed element reads its pre-hover values again.
+refused: what the hover reveals is then UNKNOWN-complete.
+
+**Controls the hover reveals are registered by it.** Discovery admits only an
+element that draws, so a control hidden by its own `opacity-0` / `hidden` /
+`invisible` has no id at rest, and a pure-CSS reveal changes nothing discovery
+watches. So the hover asks the registry for a discovery rescan twice: before it
+reads the `before` values (everything admissible at rest joins the baseline and
+is never reported as revealed) and after the settle (what the hover made
+admissible is registered now). Such a control is in `revealed` with
+`appeared: true`, `changes` carrying `before: null`, and its new id, which a
+following `click` accepts. It stays registered after the release, reporting
+`visible: false`, so a later hover reports it with real `before` values and
+`appeared: false`. Media elements keep their own debounce and never appear here.
+
+- `rescanners`: how many discovery rescanners the registry ran (one per
+  `AutoRegisterProvider` / `useAutoRegister` root).
+- `rescanMs`: the time both rescans took, their synchronous scan included.
+- `revealedComplete`: `true` only when both rescans returned without throwing,
+  each within 250 ms, and each ran at least one rescanner. The 250 ms is
+  counted from before the call, so a slow synchronous scan counts too; a call
+  that overruns it is reported late even though its registrations landed, and
+  a promise still pending at 250 ms is abandoned. Otherwise
+  `revealedIncompleteReason` says why `revealed` may be wrong: `rescan-threw`,
+  `rescan-timeout`, `no-rescanner` (no discovery ran after the settle: the page
+  has no auto-registration, so `revealed` covers only what was registered
+  before; read `rescanners: 0` as "no discovery ran", never as "nothing was
+  revealed"), or `no-baseline-rescanner` (discovery ran after the settle but
+  not before the hover, so a control that already drew at rest may be listed
+  as `appeared`).
+
+**A reveal through an ancestor's opacity is reported too.** A control inside an
+`opacity-0` container (a `group-hover:opacity-100` toolbar wrapper) keeps its
+OWN four computed values, so they cannot show the reveal. Each `changes` entry
+may therefore carry a fifth, derived property, `effective-opacity`: the product
+of `opacity` over the element's paint-parent chain (shadow roots and slots
+crossed; a top-layer element is exempt from its ancestors' opacity), rounded to
+4 decimals. A control that is already registered and is revealed this way reports
+`appeared: false` with `before: '0'`, `after: '1'`; `before: null` is the
+`appeared: true` shape only. A newly registered control that still draws nothing
+through an ancestor is not listed, and the release verifies `effective-opacity`
+like the other values (`drift` names it). The same product makes the canonical
+`state.visible` false (`visibilityReason: 'hidden'`) for such a control, so
+`find` with `include_hidden: false`, `waitFor visible` and the action `visible`
+wait no longer call it visible while it paints nothing. `opacityHidden` still
+means the element's OWN opacity is 0, discovery still admits on own opacity, and
+the action render check and the `clickable` condition stay opacity-blind. The
+snapshot row's top-level `visible` is a bounding-box hint and is unchanged; read
+`state.visible`.
+
+`effective-opacity` is read over the whole ancestor chain, not just the part the
+hover forces. If an unrelated ancestor is mid-fade (an entrance animation, a
+tooltip fading) across the hold, the release can report `effective-opacity`
+drift on a child that the hover did nothing to, or a reveal can be listed for the
+same reason. A `drift` on `effective-opacity` alone with no matching page
+change is that case; hover again once the page is idle.
+
+`restore` is `verified` only when every element in `checked` passed: each
+previously registered revealed element (and the target) reads its pre-hover
+values again, and each `appeared` element stopped drawing again (display `none`,
+visibility `hidden`, opacity 0 or no box) or left the page. `checked` lists each
+one as `{ id, appeared, verdict }`, `verdict` being `pass`, `drift`,
+`disconnected` or `unreadable`. A release by a write-class action can drift
+because of the action itself (a click that schedules an item may remove its
+button's `opacity-0` for good); that is the app's state, reported the same way.
 
 **Breaking (0.38.0): the relay `getElementStateStyles` response shape.** Over
 the relay (qontinui-web, the runner's WS route) it used to return

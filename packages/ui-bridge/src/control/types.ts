@@ -534,10 +534,16 @@ export interface FindRequest {
    * **Defaults to TRUE (breaking change in 0.22.0).** Hidden elements are
    * INCLUDED unless the caller explicitly passes `false` — so
    * `find/discover {interactive_only: false}` returns a superset of the
-   * registry elements `/control/snapshot` returns. When `false`, elements
-   * failing the live DOM visibility check (`offsetParent !== null ||
-   * position === 'fixed'`; serialized `state.visible !== false` when no DOM
-   * node is available) are filtered out. See `src/core/find-filter.ts`.
+   * registry elements `/control/snapshot` returns. When `false`, the rows
+   * whose returned `state.visible` (the canonical verdict) is `false` are
+   * filtered out — occluded, off-screen and fully ancestor-clipped rows
+   * included. The verdict is read from where the arm reports `state`: a
+   * registry row's `getState().visible` (post-action overlay included), else
+   * the row's own `state.visible`, else `readElementVisibility` on its live
+   * node (`core/element-state.ts`), else the top-level `visible`; a row with no
+   * signal is kept. A registered row's top-level `visible` is a separate
+   * bounding-box hint and is not what this filter reads for it. See
+   * `src/core/find-filter.ts`.
    */
   includeHidden?: boolean;
   /** snake_case wire alias for {@link includeHidden}. Same TRUE default. */
@@ -649,6 +655,12 @@ export interface SnapshotRegistrationStats {
   byRoute: Record<string, { count: number; ids: string[] }>;
   /** Per-window breakdown (only present when a non-default window exists). */
   byRoutePerWindow?: Record<string, Record<string, { count: number; ids: string[] }>>;
+  /**
+   * Registrable content elements a cap refused a row. Absent = an SDK that
+   * predates the field (UNKNOWN, never 0). See
+   * `SnapshotRegistrationMetadata.contentDropped`.
+   */
+  contentDropped?: number;
 }
 
 /**

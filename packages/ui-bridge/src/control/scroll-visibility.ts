@@ -8,39 +8,60 @@
  * reported as `success: true`; these helpers measure instead.
  */
 
+import { clipBoxOf } from '../core/clip-box';
+
+/**
+ * Which physical axes of a scroll container have their scroll origin at the
+ * right / bottom, so their scroll position runs [-extent, 0] rather than
+ * [0, extent]. Derived from the logical axes:
+ * - the inline axis is X in `horizontal-tb`, Y in a vertical / sideways mode;
+ *   it is reversed under `direction: rtl` (and runs bottom-to-top, reversed,
+ *   in `sideways-lr` with `ltr`);
+ * - the block axis is the other one; it is reversed in `vertical-rl` and
+ *   `sideways-rl`;
+ * - on a flex container only, a `*-reverse` flex-direction flips the main
+ *   axis (inline for `row`, block for `column`) and `flex-wrap: wrap-reverse`
+ *   flips the cross axis. `flex-direction` on a box that is not flex is ignored.
+ */
+export function scrollOriginReversed(cs: CSSStyleDeclaration): {
+  reversedX: boolean;
+  reversedY: boolean;
+} {
+  const wm = cs.writingMode || 'horizontal-tb';
+  const vertical = wm.startsWith('vertical') || wm.startsWith('sideways');
+  const rtl = cs.direction === 'rtl';
+  let inlineRev = wm === 'sideways-lr' ? !rtl : rtl;
+  let blockRev = wm === 'vertical-rl' || wm === 'sideways-rl';
+  const display = cs.display || '';
+  if (display === 'flex' || display === 'inline-flex') {
+    const fd = cs.flexDirection || 'row';
+    const mainIsInline = fd.startsWith('row');
+    const mainRev = fd.endsWith('-reverse');
+    const crossRev = cs.flexWrap === 'wrap-reverse';
+    if (mainIsInline) {
+      inlineRev = inlineRev !== mainRev;
+      blockRev = blockRev !== crossRev;
+    } else {
+      blockRev = blockRev !== mainRev;
+      inlineRev = inlineRev !== crossRev;
+    }
+  }
+  return vertical
+    ? { reversedX: blockRev, reversedY: inlineRev }
+    : { reversedX: inlineRev, reversedY: blockRev };
+}
+
 /** Error code a scroll action carries when it provably moved nothing. */
 export const NO_SCROLL_EFFECT = 'NO_SCROLL_EFFECT';
 
-interface Box {
-  top: number;
-  left: number;
-  bottom: number;
-  right: number;
-}
-
 const TOLERANCE = 0.5;
 
-function clipsOverflow(value: string): boolean {
-  return value === 'auto' || value === 'scroll' || value === 'hidden' || value === 'clip';
-}
-
 /**
- * Whether an ancestor clips its descendants' painting to its own box:
- * `auto`/`scroll` always; `hidden`/`clip` only when it really has overflowing
- * content (otherwise nothing of a descendant is cut off by it).
- */
-function clipsDescendants(el: HTMLElement): boolean {
-  const style = getComputedStyle(el);
-  const x = style.overflowX;
-  const y = style.overflowY;
-  if (!clipsOverflow(x) && !clipsOverflow(y)) return false;
-  if (x === 'auto' || x === 'scroll' || y === 'auto' || y === 'scroll') return true;
-  return el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth;
-}
-
-/**
- * The element is fully inside the viewport AND inside the clip box of every
- * clipping ancestor (an inner scroll container included).
+ * The element is fully inside the viewport AND inside its clip box — the
+ * region its containing-block chain lets it paint into (`core/clip-box.ts`,
+ * the same walk the visibility verdict uses). An inner scroll container
+ * clips it; a `fixed` element or an `absolute` one whose containing block
+ * lies above that container is not clipped by it.
  */
 export function isVisibleInScrollContext(el: Element): boolean {
   if (typeof window === 'undefined' || typeof el.getBoundingClientRect !== 'function') {
@@ -56,22 +77,83 @@ export function isVisibleInScrollContext(el: Element): boolean {
     hi - lo > boxHi - boxLo + TOLERANCE
       ? lo <= boxLo + TOLERANCE && hi >= boxHi - TOLERANCE
       : lo >= boxLo - TOLERANCE && hi <= boxHi + TOLERANCE;
-  const inside = (box: Box): boolean =>
-    axisOk(rect.top, rect.bottom, box.top, box.bottom) &&
-    axisOk(rect.left, rect.right, box.left, box.right);
-
-  if (!inside({ top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth })) {
-    return false;
-  }
-  let p: HTMLElement | null = el.parentElement;
-  while (p && p !== document.documentElement) {
-    if (clipsDescendants(p)) {
-      const c = p.getBoundingClientRect();
-      if (!inside({ top: c.top, left: c.left, bottom: c.bottom, right: c.right })) return false;
+  const inViewport =
+    axisOk(rect.top, rect.bottom, 0, window.innerHeight) &&
+    axisOk(rect.left, rect.right, 0, window.innerWidth);
+  if (!inViewport) return false;
+  // Each clipper separately, not their intersection: an element larger than
+  // the intersection may still stick out of one of the wider clippers. An axis
+  // a clipper leaves open is ±Infinity, which `axisOk` always accepts.
+  //
+  // The question is "could a scroll reveal more". The element must fit inside
+  // a clipper on each axis that some scroll could still move toward the cut:
+  // `auto` / `scroll`, and `hidden` too, which `scrollIntoView` and script do
+  // scroll. Where no scroll can (a `clip` cut, paint containment, or a
+  // container with no scroll range left in the direction the element sticks
+  // out — e.g. a child bleeding past a card's top or left edge, the side
+  // before the scroll origin), overlapping the clip region is as visible as
+  // it gets. A bleed past the far edge adds scroll range, so a scroll does
+  // move toward it. An element entirely outside it stays not
+  // visible; its scrollIntoView then moves nothing and fails with
+  // NO_SCROLL_EFFECT.
+  const overlaps = (lo: number, hi: number, boxLo: number, boxHi: number): boolean =>
+    hi > boxLo + TOLERANCE && lo < boxHi - TOLERANCE;
+  //
+  // The scroll range is [0, extent], except where the scroll origin sits at the
+  // right or bottom (RTL, row-reverse, column-reverse), where it is
+  // [-extent, 0]. scrollHeight / clientHeight are rounded while scrollTop can
+  // be fractional, so the range edges take a whole pixel of slack.
+  const RANGE_SLACK = 1;
+  const axis = (
+    container: boolean,
+    pos: number,
+    extent: number,
+    reversed: boolean,
+    lo: number,
+    hi: number,
+    boxLo: number,
+    boxHi: number
+  ): boolean => {
+    if (axisOk(lo, hi, boxLo, boxHi)) return true;
+    const min = reversed ? -extent : 0;
+    const max = reversed ? 0 : extent;
+    const canScroll = container && extent > RANGE_SLACK;
+    const reachBefore = canScroll && lo < boxLo - TOLERANCE && pos > min + RANGE_SLACK;
+    const reachAfter = canScroll && hi > boxHi + TOLERANCE && pos < max - RANGE_SLACK;
+    return !reachBefore && !reachAfter && overlaps(lo, hi, boxLo, boxHi);
+  };
+  return clipBoxOf(el).clippers.every((c) => {
+    const s = c.element;
+    let reversedX = false;
+    let reversedY = false;
+    try {
+      ({ reversedX, reversedY } = scrollOriginReversed(getComputedStyle(s)));
+    } catch {
+      // No computed style: read the range as [0, extent].
     }
-    p = p.parentElement;
-  }
-  return true;
+    return (
+      axis(
+        c.scrollContainerY,
+        s.scrollTop || 0,
+        (s.scrollHeight || 0) - (s.clientHeight || 0),
+        reversedY,
+        rect.top,
+        rect.bottom,
+        c.box.top,
+        c.box.bottom
+      ) &&
+      axis(
+        c.scrollContainerX,
+        s.scrollLeft || 0,
+        (s.scrollWidth || 0) - (s.clientWidth || 0),
+        reversedX,
+        rect.left,
+        rect.right,
+        c.box.left,
+        c.box.right
+      )
+    );
+  });
 }
 
 /** Every ancestor's scroll offsets plus the window's, as one comparable string. */

@@ -13,12 +13,25 @@ type Emit = (event: AnyCapturedEvent) => void;
 
 interface NetworkOptions {
   ignorePatterns?: string[];
+  /** Also skip a request whose URL this predicate matches (exact matching, e.g. the relay's own endpoints). */
+  ignore?: (url: string) => boolean;
 }
 
 const DEFAULT_IGNORE = ['/api/dev-debug/', '/api/ui-bridge/', 'localhost:9876'];
 
-/** Marks a fetch this capture wrapped, so a nested install can tell. */
+/**
+ * Marks a fetch this capture wrapped (`true`), so a nested install can tell.
+ * A cross-bundle contract: a runner bundle and an npm provider of different
+ * versions read each other's marker, so it stays the boolean `true` it has
+ * always been. It is set while the capture records and deleted on uninstall,
+ * and read per call.
+ */
 const WRAPPED_BY_NETWORK_CAPTURE = Symbol.for('qontinui.ui-bridge.network-capture');
+
+/** Is `fn` a network capture's patch that is still recording? */
+function isRecordingCapture(fn: unknown): boolean {
+  return (fn as Record<symbol, unknown> | null)?.[WRAPPED_BY_NETWORK_CAPTURE] === true;
+}
 
 export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () => void {
   if (typeof window === 'undefined' || typeof window.fetch !== 'function') {
@@ -27,16 +40,18 @@ export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () 
 
   const originalFetch = window.fetch;
   // One capture per document is assumed. When this install wraps another
-  // network capture's wrapper, that inner one already records the observed
-  // report for each failure; recording it again would let one failure absorb
-  // two resource-status events.
-  const recordsReports = !(
-    (originalFetch as unknown as Record<symbol, unknown>)[WRAPPED_BY_NETWORK_CAPTURE] === true
-  );
+  // network capture's patch that is still recording, that inner one records
+  // the observed report for each failure; recording it again would let one
+  // failure absorb two resource-status events. Decided per call: an inner
+  // capture uninstalled under this one stops recording, and this one then
+  // records the report instead.
+  const recordsReports = () => !isRecordingCapture(originalFetch);
   const ignorePatterns = options?.ignorePatterns ?? DEFAULT_IGNORE;
 
+  const ignore = options?.ignore;
+
   function shouldIgnore(url: string): boolean {
-    return ignorePatterns.some((p) => url.includes(p));
+    return ignorePatterns.some((p) => url.includes(p)) || ignore?.(url) === true;
   }
 
   function getMethod(input: RequestInfo | URL, init?: RequestInit): string {
@@ -61,12 +76,17 @@ export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () 
     }
   }
 
+  // A pass-through once uninstalled (see the cleanup below); dropped then, so
+  // a patch left under another wrapper keeps no reference to its buffer.
+  let sink: Emit | null = emit;
+  /** Read through a call, so a narrowing taken before an await cannot stand in for it. */
+  const isRecording = () => sink !== null;
   const patchedFetch = async function patchedFetch(
     input: RequestInfo | URL,
     init?: RequestInit
   ): Promise<Response> {
     const rawUrl = getUrl(input);
-    if (shouldIgnore(rawUrl)) {
+    if (!sink || shouldIgnore(rawUrl)) {
       return originalFetch.call(window, input, init);
     }
     // Recorded absolute, the same form as a Resource Timing entry's URL.
@@ -81,7 +101,11 @@ export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () 
 
       if (response.status >= 400) {
         // Reported here, so resource-status does not report it again.
-        if (recordsReports) recordObservedReport(statusReportKey(requestUrl, response.status));
+        // An uninstall that landed while this fetch was in flight ends this
+        // capture's recording, the report included: the capture over it (if
+        // any) now reads this patch as not recording, and records it instead.
+        if (isRecording() && recordsReports())
+          recordObservedReport(statusReportKey(requestUrl, response.status));
         const event: NetworkCapturedEvent = {
           type: 'network',
           timestamp: Date.now(),
@@ -93,7 +117,7 @@ export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () 
           durationMs,
           kind: 'http-error',
         };
-        emit(event);
+        sink?.(event);
       }
 
       return response;
@@ -120,7 +144,7 @@ export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () 
         kind,
         errorMessage,
       };
-      emit(event);
+      sink?.(event);
 
       throw err;
     }
@@ -129,7 +153,13 @@ export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () 
   (patchedFetch as unknown as Record<symbol, unknown>)[WRAPPED_BY_NETWORK_CAPTURE] = true;
   window.fetch = patchedFetch;
 
+  // Restore the original only while `window.fetch` still holds OUR patch: a
+  // wrapper installed on top of it since is left in place, and this patch
+  // underneath it keeps forwarding without recording (no longer marked, so a
+  // later capture does not take it for a recording one).
   return () => {
-    window.fetch = originalFetch;
+    sink = null;
+    delete (patchedFetch as unknown as Record<symbol, unknown>)[WRAPPED_BY_NETWORK_CAPTURE];
+    if (window.fetch === patchedFetch) window.fetch = originalFetch;
   };
 }

@@ -535,6 +535,233 @@ Get a full snapshot of all controllable UI.
 }
 ```
 
+When the registry has no elements, the snapshot (and the DOM fallback of
+`POST /control/find`) lists DOM-fallback rows (`_domFallback: true`). A fallback
+row's `visible` and `state.visible` are the same verdict every other path
+reports. It accounts for the viewport and for occlusion, so a fallback button
+that is off-screen or covered reads `visible: false`. `state` carries
+`visibilityReason` (`hidden`, `off-screen`, `occluded`, `clipped` or
+`no-layout`), `occludedBy` and `occludedPct`, as a registered element's state
+does. A fallback row's `state.textContent` is the canonical text capped at 500
+code points: an element with no text (an icon-only button) reads its scrubbed
+`aria-label` or `title`, and inside a redaction boundary the redaction sentinel.
+`state.checked` is the canonical one: set for a checkbox or radio input and for
+an `aria-checked` checkbox, radio, switch, menuitemcheckbox or menuitemradio
+role, absent for anything else. The top-level `label` is the element's canonical
+accessible name, the one name algorithm every reader shares
+(`resolveAccessibleName`): the W3C accessible name, else a text-like input's own
+`placeholder`, else a name derived from developer affordances (a `data-testid`,
+an `id`, an icon token). It is capped at 200 code points, and is the redaction
+sentinel inside a redaction boundary. It is the value a registered element
+reports as `state.accessibleName`; a fallback row's `state` does not carry that
+field. The top-level `accessibleName` depends on which serializer produced the
+row:
+
+- the registry serializer (`serializeRegisteredElement`: the registry snapshot,
+  the React `getControlSnapshot` command and the in-page executor's snapshot)
+  emits the scrubbed `resolveAccessibleName` name, so it equals
+  `state.accessibleName`;
+- the server's `materializeElements` (`POST /control/find` and `discover` over
+  the registry, and the server snapshot's registry fallback) emits the W3C
+  algorithm alone (`computeAccessibleNameSafe`), without the `placeholder` and
+  derived rungs;
+- the React `find` command emits the element's scrubbed `aria-label`, else its
+  registered `label`;
+- the in-page action executor's `find` builds it with its own name chain;
+- a DOM-fallback row carries NO top-level `accessibleName`: its element
+  reference is dropped before `materializeElements` runs.
+
+A fallback row's `id` is built from a separate, frozen input so it does not move
+when the name does: `dom-<testid>`, `dom-<html id>`, a slug of the element's
+text (`dom-button-save`), or `dom-<type>-<index>`. The text slug is skipped, and
+the id falls to `dom-<type>-<index>`, when the element is inside a redaction
+boundary or its text would come from an `aria-labelledby` target that touches
+one, so an id never carries redacted text. One consequence: a NON-redacted
+element whose text matches a redacted sibling's can lose its collision suffix.
+Two `Save` buttons, the first inside a boundary, used to read `dom-button-save`
+and `dom-button-save-2`; they now read `dom-button-0` and `dom-button-save`.
+Keeping the `-2` would reveal that a redacted sibling shares the text.
+
+The same rows, and so the same `visible`, feed the other in-page responses that
+fall back to a DOM scan when nothing is registered: `GET /ai/summary` (an
+element that is not visible is listed as hidden, and the visible-input and
+visible-link lists skip it) and the visible-only filter that `POST /ai/search`
+and `POST /ai/find` apply by default to a non-fuzzy search. The semantic
+snapshot (`GET /ai/snapshot`) reads the registry only, never these rows.
+
+`include_hidden: false` on `POST /control/find` filters on this same verdict,
+read from where each arm reports the row's `state`, so it drops the rows whose
+returned `state.visible` is `false`: an occluded, off-screen (scrolled out of
+the viewport) or fully ancestor-clipped row is left out, and a partially
+covered one is kept. A registered element (the server's registry pass and the
+React `find` command) is judged by its `getState().visible`, the value the row
+reports, including a post-action override the registry holds. A DOM-fallback
+or executor row is judged by the `state.visible` it already carries. A relay
+row from a cached snapshot is judged by its cached `state.visible`, else its
+top-level `visible`. A row with no visibility signal at all is kept. A
+registered row's top-level `visible` is a separate bounding-box hint and is
+not what this filter reads. To get below-the-fold rows, pass
+`include_hidden: true`, which is the default.
+
+Unreleased (after 0.61.0). Up to 0.61.0, a fallback row's `visible` only checked
+`offsetParent` and a non-zero size, so an off-screen or covered fallback button
+read `visible: true`. Its `state` carried none of the three fields,
+`state.textContent` was `""` for an element with no text, and `state.checked`
+read the `checked` property of any element that has one (so a text input read
+`false`) and ignored `aria-checked`. Also unreleased: `include_hidden: false`
+used to judge a live node by its own check
+(`offsetParent !== null || position: fixed`), so it kept occluded and off-screen
+rows (and a `display: none` element that is itself `position: fixed`) while
+those rows read `visible: false`. It now drops occluded, off-screen and fully
+clipped rows. A fallback row's `label` used to come from a separate label chain
+that read only a single-id `aria-labelledby` and ignored a wrapping `<label>`,
+`alt` and the rest of the accessible-name algorithm; it is now the canonical
+name (and `resolveAccessibleName` gained HTML-AAM's last-resort `placeholder`
+rung, `nameSource: 'placeholder'`, for a text-like input or textarea). The
+executor's `find()` rows (`POST /control/find`, `discover()`) now carry the same
+canonical name: every interactive row's `accessibleName` (scanned, registered
+or not) is its `state.accessibleName`, and an unregistered row's `label` (capped
+at 200 code points; a registered row keeps its registry label) equals it and the
+fallback row's `label` for the same node; a nameless, non-redacted unregistered
+row has no `label` (the fallback row's is `''`). Content and media rows are unchanged. Both used to come from two private chains that cut
+text at 50 characters, kept raw whitespace and missed a wrapping `<label>`,
+`alt` and the derived rung (and, for `label`, `<label for>`). A
+content-redacted unregistered executor row's `label` now reads `[REDACTED]`
+rather than being absent, so a case-insensitive `label` / `text` filter for
+`redacted` (or `exact_text: '[REDACTED]'`) now matches such rows, as it already
+did on the fallback arm; it reveals which nodes are redacted, never their
+content. A NAMED content-redacted executor row's `accessibleName` (and
+`state.accessibleName`) likewise now reads `[REDACTED]` where it was absent; a
+nameless redacted row's `accessibleName` stays absent. Executor ids are unchanged. Fallback
+ids are unchanged, except for an element whose id was a slug of redacted text
+(it was inside a redaction boundary, or labelled by an `aria-labelledby` target
+touching one): those now read `dom-<type>-<index>`. A non-redacted element whose
+text matches such a redacted sibling's can lose its `-2`-style collision suffix
+(`dom-button-save-2` becomes `dom-button-save`), because keeping it would reveal
+that a redacted sibling shares the text. The derived name rung (an icon's
+`svg > title` or class) no longer reads a descendant that touches a redaction
+boundary. The same canonical verdict now backs three more readers that kept
+their own check: `findByText`'s per-hit `visible` (it read
+`offsetParent !== null || position: fixed`); the `visible` condition of
+`POST /ai/wait-for-element-condition` (it read `offsetParent !== null` and a
+non-zero size); and `POST /ai/wait-for-element`'s `requirement: "visible"`. Both
+waits read the verdict live, on both arms, whenever the element has a node,
+because a registered row's state carries the registry's post-action override,
+which nothing expires. Without a node they differ by arm: the server arm of
+either wait falls back to the row's `state.visible`; the relay arm of
+`wait-for-element` falls back to the registry's tracked `visible` (a
+bounding-box hint); the relay arm of `wait-for-element-condition` has no
+fallback and is not visible. An occluded or off-screen element now reads
+`visible: false` from `findByText` and satisfies neither `visible` wait. The
+`clickable` condition is deliberately NOT the visibility verdict: it means the
+next click on that arm would not be refused, so it mirrors each arm's own click
+path. Both arms share one render check: the node is connected, has no
+`display: none` on itself or a flat-tree ancestor, is taken by a slot when its
+parent hosts an open shadow root, and is not `visibility: hidden` or
+`collapse`; an `<option>` is judged by its own style and its `<optgroup>`, then
+by its `<select>`. The server
+(HTTP executor) arm judges the node the executor's click would act on, resolved
+by the executor's own chain (a connected registry node, else by identifier, the
+target registry or its discovery cache), and runs the executor's click pre-check
+on it (`getClickVisibilityReason`: the render check, then no explicit zero
+inline size and no inline `-9999px` offset); it is not `clickable` when nothing
+resolves. The React relay arm runs the relay dispatch gate's render check. Both
+add the interaction blockers. A below-the-fold, `opacity: 0`, `position: fixed`
+or covered control is `clickable` on both arms; one inside a `display: none`
+subtree is `clickable` on neither. The relay's `executeElementAction` dispatch
+gate uses the same render check, so it no longer refuses a `position: fixed`
+control, which its old `offsetParent` test did.
+
+Behaviour change, also unreleased: an HTTP (`POST /control/element/{id}/action`)
+click-like action on a control inside a `display: none` subtree is now refused
+with `UB-ELEM-NOT-VISIBLE` (`visibilityReason: hidden`). The executor's click
+pre-check used to read only the control's own style, so it dispatched the
+click and reported success on a node no user could reach. Content inside a
+closed `<details>` is refused the same way. An `<option>` is refused on both
+arms when it is itself hidden (`hidden`, `display: none` or
+`visibility: hidden` / `collapse`) or sits in a `display: none` `<optgroup>`; otherwise it
+is judged by its `<select>`. Measured in headless Chromium, an option inside a
+closed dropdown reports no box (its select does), yet clicking it to select it
+stays supported, while an option inside a `display: none` subtree is refused
+because its select is. The server
+`clickable` wait resolves the click's target as a read-only probe, so polling
+it never re-ranks Central Target Registry selectors, emits `ctr:*` events or
+prunes the discovery cache.
+
+Both arms run this render check before every element action, not only clicks:
+the React relay's `executeElementAction` dispatch gate and the HTTP executor's
+pre-dispatch gate refuse any action on an unrendered node, custom actions
+included. Over HTTP the refusal is `UB-ELEM-NOT-VISIBLE` with
+`visibilityReason: hidden`; over the relay it is `ELEMENT_NOT_VISIBLE`, with
+no `visibilityReason`.
+Exactly two actions are exempt on both: `unhover`, which releases the page's
+single forced hover and whose element is often the one that release hides, and
+a page-level `scroll` (an id of `document`, `body` or `window`), which scrolls
+the page rather than an element. The two arms decide "page-level"
+differently. Over HTTP, the id is a page sentinel only when nothing else
+resolves it first: not the registry, not an element identifier
+(`data-testid`, an HTML `id`, the id read as a CSS selector, …), not the
+Central Target Registry and not the discovery cache. The relay checks only
+the element registry. So the arms differ for an id that is not registered
+but does identify an element. `body` is the everyday case: read as a CSS
+selector it names the `<body>` element, so over HTTP a `scroll` on `body`
+acts on that element and is gated like any other, while the relay scrolls the
+page ungated. `document` and `window` name no element and reach the sentinel
+on both arms unless something else claims them. An element registered under
+such an id is gated on both arms. So a `type`,
+`focus` or `setValue` on a node
+inside a `display: none` subtree, or one whose computed visibility is
+`hidden` or `collapse` (including one inside a collapsed table row), is
+refused over HTTP and over the relay alike. Both arms also refuse a mutating
+non-click action on a natively `disabled` control (`UB-ELEM-DISABLED` with
+`disabledReason: native` over HTTP, `ELEMENT_NOT_ENABLED` over the relay):
+`type`, `sendKeys`, `clear`, `select`, `setValue`, `autocomplete`, `submit`,
+`reset`, `drag`, `focus` and every custom action, whatever its name.
+Native disabled includes `:disabled` inherited from a `<fieldset disabled>`
+(but not for a control in its first `<legend>`) or from an
+`<optgroup disabled>`. The non-mutating verbs pass on both arms: a `hover`,
+`unhover`, `scroll`, `scrollIntoView` or `blur` on a natively `disabled`
+control is dispatched, since browsers apply `:hover` and deliver `mouseover`
+to a disabled control (hovering one to read its "why disabled" tooltip is the
+everyday case). Click-like actions keep the fuller click refusal (`disabled`,
+`aria-disabled`, `pointer-events: none`). The HTTP executor adds
+its click-only reads on top: an explicit zero inline size (`no-layout`) and an
+inline `-9999px` offset (`off-screen`).
+
+`focus` is refused before `element.focus()` is called on a node that cannot
+take focus (no `tabindex`, not natively focusable, not an editing host, not a
+shadow host that delegates focus), on both arms, with `UB-ACTION-FAILED` and
+the element-kind refusal (`failureDetails.context.refusal: "element-kind"`);
+such a node does not advertise `focus`. Two shapes are judged by tag rather
+than by what the page does: a custom element (any hyphenated tag) whose shadow
+root cannot be read is advertised `focus`, since it may carry a closed root
+that delegates focus, and a light-DOM one then fails after dispatch with
+`focus_not_taken`; a built-in host such as a `div` whose CLOSED root delegates
+focus is refused, since it cannot be told apart from a plain `div` (give it a
+`tabindex` to make `focus` advertised). On a focusable node, `focus` reports
+whether focus landed. After `element.focus()`,
+focus counts as taken when the focused element (descending into open shadow
+roots) is the target or inside it in the flat tree, so a focusable wrapper that
+forwards focus to an inner input succeeds, as does one whose `<slot>` takes the
+light-DOM input that received focus. Focus also counts as taken when a
+`focusin` reached the target during the call and focus is still at the target
+or inside it afterwards: a focus trap or roving container that hands focus
+straight back to the descendant that already held it succeeds, while a focus
+that a document-level modal trap pulls back OUT of the target does not. When it
+did not land, the action fails with `UB-ACTION-FAILED` and
+`failureDetails.context.reason: "focus_not_taken"`. Neither arm dispatches a
+synthetic `focus` or `blur` event for these two verbs: the real `focus()` /
+`blur()` call fires the page's handlers at most once (`blur` on an element that
+does not hold focus fires none, and still reports success).
+
+The read-back judges where focus ended up, not whether the page meant to move
+it. A page whose own focus handling forwards focus to a DESCENDANT of the
+target (a wrapper focusing its inner input) reports success; one that forwards
+it OUTSIDE the target's subtree (for example a combobox that moves focus into
+an input rendered in a portal) reports `focus_not_taken`, because the target
+and everything inside it are left unfocused. Target the element that ends up
+holding focus, or treat that failure as expected for such a control.
+
 ## Diagnostics
 
 Two page-level diagnostic routes share the `diagnostics` category in
@@ -561,7 +788,7 @@ not tell you which one the user can actually read.
 
 | Field             | Type    | Default               | Meaning                                                                                                                                                                                                                                                                                        |
 | ----------------- | ------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `minRatio`        | number  | `0.02`                | Drop occlusions covering less than this fraction of the covered element. Filters hairline overlaps.                                                                                                                                                                                            |
+| `minRatio`        | number  | `0.02`                | Drop occlusions covering less than this fraction of the covered element, and clipped entries clipped less than it. Filters hairline overlaps.                                                                                                                                                  |
 | `includeExpected` | boolean | `false`               | Keep occlusions caused by a tracked modal. See [Expected overlays](#expected-overlays).                                                                                                                                                                                                        |
 | `recency`         | string  | relay cache TTL (5 s) | **Relay transport only.** How fresh the backing snapshot must be: `"any"` (accept any non-empty cache), `"current"` (always refetch), or a max age in ms. Omitted, it falls back to the relay's configured `cacheTtlMs`. Ignored by the in-page handler, which always reads the live registry. |
 
@@ -583,6 +810,15 @@ not tell you which one the user can actually read.
         "source": "hit-test"
       }
     ],
+    "clipped": [
+      {
+        "element": "button-gates-12",
+        "label": "Gates",
+        "text": "Gates",
+        "ratio": 1,
+        "scrollReachable": true
+      }
+    ],
     "elementCount": 184,
     "minRatio": 0.02,
     "includeExpected": false,
@@ -602,6 +838,42 @@ and so catches `clip-path`, transformed ancestors and scroll clipping that a
 bounding-box model cannot derive. The field is a union (`"geometry" | "hit-test"`)
 because a consumer merging these findings with `@qontinui/ui-bridge-auto`'s
 geometric z-order model needs to say which probe produced which entry.
+
+#### Clipped is not covered
+
+An element whose own paint is cut off by an ancestor's `overflow` — a nav item
+scrolled out of its sidebar, the tail of a `truncate`d label — is **not
+occluded**: nothing paints over it. The sample pass tells the two apart. A
+sample point outside the element's **clip box** (the padding box of every
+ancestor whose overflow applies to it, following the containing-block chain, so
+a `position: fixed` or escaping `absolute` element is not clipped by a scroller
+it does not belong to) counts as clipped and is never hit-tested or blamed.
+
+Clipped elements are listed in `clipped`, never in `occlusions`:
+
+| Field             | Meaning                                                                                                                                |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `element`         | Registry id of the clipped element.                                                                                                    |
+| `label`, `text`   | As for an occlusion entry.                                                                                                             |
+| `ratio`           | Fraction of the element's sample points clipped away, 0..1. Filtered by `minRatio`; worst first.                                       |
+| `scrollReachable` | `true` when every clipping ancestor is `auto`/`scroll` on the clipped axis (scroll to reveal it); `false` for a `hidden`/`clip` cut. |
+
+`scrollReachable` speaks for a user's scroll, and it is a bound rather than a
+proof in both directions. `false` is not "unreachable by an agent": script or a
+`scrollIntoView` action can still reveal a `hidden` cut (a carousel item). `true`
+can over-report: content cut on the side before a scroller's scroll origin (above
+or left of it, or right of / below it on a reversed axis) reads `true` although
+no scroll reveals it.
+
+`clipped` never affects `verdict` or `hidesText`: a page whose only findings are
+clipped entries reads `clear`, with the list beside it. An element both partly
+clipped and partly covered appears in both lists; its `occlusions` ratio is
+measured over the in-clip sample points only.
+
+The same measurement is on each element's state: `visibilityReason: "clipped"`
+(with `visible: false`) when every sample is clipped, otherwise
+`clippedPct` (0-100) and `clipScrollable`, with `visible` following the
+occlusion verdict over the in-clip sample points.
 
 #### Verdicts
 

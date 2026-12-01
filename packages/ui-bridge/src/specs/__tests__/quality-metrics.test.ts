@@ -129,24 +129,24 @@ describe('contentOverflow', () => {
     expect(result.score).toBe(100);
   });
 
-  it('degrades score when content overflows by 50%', () => {
+  // Vertical page length is not overflow: a page taller than the viewport
+  // scrolls (coord caveat 7ac36d9e). The overflow kinds are tested in
+  // quality-metrics.structural.test.ts.
+  it('does not penalise content that continues below the viewport', () => {
     const elements = [
       makeElement('a', 'heading', { x: 0, y: 0, width: 400, height: 50 }),
-      makeElement('b', 'paragraph', { x: 0, y: 800, width: 400, height: 400 }), // extends to y=1200
+      makeElement('b', 'paragraph', { x: 0, y: 800, width: 400, height: 800 }), // extends to y=1600
     ];
     const result = contentOverflow(elements, DEFAULT_VIEWPORT);
-    expect(result.score).toBe(50);
-    expect(result.findings).toHaveLength(1);
-    expect(result.findings[0].severity).toBe('warning');
+    expect(result.score).toBe(100);
+    expect(result.findings).toHaveLength(0);
   });
 
-  it('returns 0 when content overflows by full viewport height', () => {
-    const elements = [
-      makeElement('a', 'paragraph', { x: 0, y: 800, width: 400, height: 800 }), // extends to y=1600
-    ];
+  it('degrades the score for an element wider than the viewport', () => {
+    const elements = [makeElement('a', 'paragraph', { x: 0, y: 0, width: 1500, height: 40 })];
     const result = contentOverflow(elements, DEFAULT_VIEWPORT);
-    expect(result.score).toBe(0);
-    expect(result.findings[0].severity).toBe('error');
+    expect(result.score).toBe(90);
+    expect(result.findings[0].elementIds).toEqual(['a']);
   });
 
   it('has category "ux"', () => {
@@ -170,9 +170,10 @@ describe('aboveFoldRatio', () => {
     expect(result.score).toBe(100);
   });
 
-  it('returns 100 for empty elements', () => {
+  it('reports not measured (null), never 100, for no content element', () => {
     const result = aboveFoldRatio([], DEFAULT_VIEWPORT);
-    expect(result.score).toBe(100);
+    expect(result.score).toBeNull();
+    expect(result.rawData?.unmeasured).toBe('no content-bearing element');
   });
 
   it('returns ~50 when half the content is below the fold', () => {
@@ -202,32 +203,20 @@ describe('aboveFoldRatio', () => {
 // informationDensity
 // ============================================================================
 
+// The three categories are tested in quality-metrics.structural.test.ts.
 describe('informationDensity', () => {
-  it('returns 100 when content elements dominate', () => {
+  it('reports not measured (null), never 100, for design data without structure', () => {
     const elements = [
-      makeContentElement('a', 'heading', { x: 0, y: 0, width: 400, height: 50 }), // 20000
-      makeContentElement('b', 'paragraph', { x: 0, y: 60, width: 400, height: 200 }), // 80000
-      makeElement('c', 'generic', { x: 0, y: 270, width: 400, height: 30 }), // 12000 (chrome)
+      makeContentElement('a', 'heading', { x: 0, y: 0, width: 400, height: 50 }),
+      makeElement('c', 'generic', { x: 0, y: 270, width: 400, height: 30 }),
     ];
     const result = informationDensity(elements, DEFAULT_VIEWPORT);
-    expect(result.score).toBe(100); // 100000/112000 > 0.3
+    expect(result.score).toBeNull();
+    expect(Array.isArray(result.rawData?.unmeasured)).toBe(true);
   });
 
-  it('returns low score when mostly chrome', () => {
-    const elements = [
-      makeContentElement('a', 'label', { x: 10, y: 10, width: 100, height: 20 }), // 2000
-      makeElement('b', 'generic', { x: 0, y: 0, width: 800, height: 600 }), // 480000 (chrome)
-      makeElement('c', 'generic', { x: 0, y: 600, width: 800, height: 200 }), // 160000 (chrome)
-    ];
-    const result = informationDensity(elements, DEFAULT_VIEWPORT);
-    // ratio = 2000 / 642000 ≈ 0.003
-    expect(result.score).toBeLessThan(10);
-    expect(result.findings[0].severity).toBe('error');
-  });
-
-  it('returns 100 for empty elements', () => {
-    const result = informationDensity([], DEFAULT_VIEWPORT);
-    expect(result.score).toBe(100);
+  it('reports not measured for no elements', () => {
+    expect(informationDensity([], DEFAULT_VIEWPORT).score).toBeNull();
   });
 });
 
@@ -236,10 +225,11 @@ describe('informationDensity', () => {
 // ============================================================================
 
 describe('containerEfficiency', () => {
-  it('returns 100 when no containers exist', () => {
+  it('reports not measured (null), never 100, when no container exists', () => {
     const elements = [makeContentElement('a', 'heading', { x: 0, y: 0, width: 400, height: 50 })];
     const result = containerEfficiency(elements, DEFAULT_VIEWPORT);
-    expect(result.score).toBe(100);
+    expect(result.score).toBeNull();
+    expect(result.rawData?.unmeasured).toBe('no surface element detected');
   });
 
   it('returns high score for well-filled containers', () => {
@@ -292,9 +282,10 @@ describe('viewportUtilization', () => {
     expect(result.score).toBe(100);
   });
 
-  it('returns 100 for empty elements', () => {
+  it('reports not measured (null), never 100, for no rendered leaf', () => {
     const result = viewportUtilization([], DEFAULT_VIEWPORT);
-    expect(result.score).toBe(100);
+    expect(result.score).toBeNull();
+    expect(result.rawData?.unmeasured).toBe('no rendered leaf');
   });
 
   it('penalizes when content is clustered in a small region', () => {
@@ -335,7 +326,12 @@ describe('evaluateQuality report', () => {
     const enabled = report.metrics.filter((m) => m.enabled);
     expect(enabled.length).toBeGreaterThan(0);
     for (const m of enabled) {
-      expect(typeof m.score).toBe('number');
+      // A score, or null with the reason it could not be measured.
+      // (`informationDensity` lists its reasons; every other metric names one.)
+      if (m.score === null) {
+        const u = m.rawData?.unmeasured;
+        expect(Array.isArray(u) || (typeof u === 'string' && u.length > 0)).toBe(true);
+      } else expect(typeof m.score).toBe('number');
       expect(m.weight).toBeGreaterThan(0);
       expect(Array.isArray(m.findings)).toBe(true);
     }
@@ -398,9 +394,9 @@ describe('admin dashboard scenario', () => {
     const ceResult = containerEfficiency(elements, viewport);
     expect(ceResult.score).toBeLessThan(50);
 
-    // Content overflow should detect below-fold content
+    // A table below the fold is not overflow: the page scrolls.
     const coResult = contentOverflow(elements, viewport);
-    expect(coResult.score).toBeLessThan(100);
+    expect(coResult.score).toBe(100);
 
     // Above-fold ratio should be partial
     const afResult = aboveFoldRatio(elements, viewport);
@@ -545,11 +541,11 @@ describe('colour metrics read oklch', () => {
     ];
     const result = wcagContrastCompliance(elements, DEFAULT_VIEWPORT);
     // Neither is text anyone can read: no fabricated pass, no fabricated fail,
-    // and the result says nothing was measured rather than reading as a pass.
+    // and the result says nothing was measured (null) rather than reading as a pass.
+    expect(result.score).toBeNull();
     expect(result.rawData).toMatchObject({ passing: 0, total: 0 });
-    expect(result.findings).toHaveLength(1);
-    expect(result.findings[0].severity).toBe('info');
-    expect(result.findings[0].message).toMatch(/no contrast was measured/i);
+    expect(result.rawData?.unmeasured).toMatch(/no contrast was measured/i);
+    expect(result.findings).toEqual([]);
   });
 
   it('a computed transparent background does not make an element a card', () => {
@@ -569,8 +565,10 @@ describe('colour metrics read oklch', () => {
       [card('a', '2px', 0), card('b', '40px', 210), card('c', '8px', 420)],
       DEFAULT_VIEWPORT
     );
+    // Nothing is a card, so nothing is measured: null, not a 100 pass.
     expect(result.findings).toEqual([]);
-    expect(result.score).toBe(100);
+    expect(result.score).toBeNull();
+    expect(typeof result.rawData?.unmeasured).toBe('string');
   });
 
   it('wcagContrastCompliance measures a partly transparent foreground as it renders', () => {
@@ -619,7 +617,8 @@ describe('colour metrics read oklch', () => {
     const child = makeElement('child', 'paragraph', { x: 10, y: 10, width: 20, height: 10 });
     const transparent = containerEfficiency([box, child], DEFAULT_VIEWPORT);
     const painted = containerEfficiency([solid, child], DEFAULT_VIEWPORT);
-    expect(transparent.score).toBe(100);
+    expect(transparent.score).toBeNull();
+    expect(transparent.rawData?.unmeasured).toBe('no surface element detected');
     expect(transparent.findings).toEqual([]);
     expect(painted.score).toBeLessThan(100);
   });
@@ -786,9 +785,10 @@ describe('colour metrics read oklch', () => {
       ),
     ];
     const result = wcagContrastCompliance(elements, DEFAULT_VIEWPORT);
+    expect(result.score).toBeNull();
     expect(result.rawData).toMatchObject({ total: 0, unreadableBackground: 1 });
-    // The note names the real reason nothing was measured.
-    expect(result.findings[0].message).toMatch(
+    // The unmeasured reason names the real reason nothing was measured.
+    expect(result.rawData?.unmeasured).toMatch(
       /1 text element\(s\) sit over a background that could not be read/
     );
   });

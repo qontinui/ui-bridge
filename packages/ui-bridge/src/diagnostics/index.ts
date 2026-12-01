@@ -44,10 +44,7 @@ export const ERROR_SUGGESTIONS: Record<UiBridgeErrorCode, RecoverySuggestion[]> 
  * Values are coerced to strings at substitution time; `undefined`/`null`
  * entries leave their placeholder untouched (treated as "unknown key").
  */
-export type RecoveryRenderContext = Record<
-  string,
-  string | number | boolean | null | undefined
->;
+export type RecoveryRenderContext = Record<string, string | number | boolean | null | undefined>;
 
 const PLACEHOLDER_RE = /\$\{([^}]+)\}/g;
 
@@ -60,10 +57,7 @@ const PLACEHOLDER_RE = /\$\{([^}]+)\}/g;
  * - Unknown placeholders (key absent, or value `undefined`/`null`) are left
  *   **verbatim** and nothing is logged (per Phase 3 spec).
  */
-function renderTemplateString(
-  template: string,
-  context: RecoveryRenderContext
-): string {
+function renderTemplateString(template: string, context: RecoveryRenderContext): string {
   if (template.indexOf('${') === -1) return template;
   return template.replace(PLACEHOLDER_RE, (whole, key: string) => {
     const value = context[key];
@@ -226,44 +220,80 @@ export const INTERNAL_CODE_TO_CANONICAL: Readonly<Record<string, UiBridgeErrorCo
   CDP_DISABLED: 'UB-ACTION-REJECTED',
   UNAUTHORIZED: 'UB-ACTION-REJECTED',
   INTERNAL_ERROR: 'UB-UNKNOWN-ERROR',
+  // A transport-level failure carried as a typed code (see `codeOfThrown`).
+  NETWORK_ERROR: 'UB-NET-ERROR',
+  // A read whose instrument is not running (`core/instrument-unavailable.ts`
+  // `createInstrumentUnavailable`, used in the page and by the direct
+  // transport): no browser capture, no idle detector. The observation is unknown — neither "no
+  // errors" nor "idle". The raw code stays in `failureDetails.errorCode`.
+  CAPTURE_UNAVAILABLE: 'UB-OBS-PRODUCER-NOT-RUN',
+  IDLE_DETECTOR_UNAVAILABLE: 'UB-OBS-PRODUCER-NOT-RUN',
+  // Node socket errors, which carry their cause as a string `code`.
+  ECONNREFUSED: 'UB-NET-ERROR',
+  ECONNRESET: 'UB-NET-ERROR',
+  ENOTFOUND: 'UB-NET-ERROR',
+  EAI_AGAIN: 'UB-NET-ERROR',
+  ETIMEDOUT: 'UB-ACTION-TIMEOUT',
 };
 
-export function mapInternalErrorCode(
-  internalCode?: string,
-  message?: string
-): UiBridgeErrorCode {
+export function mapInternalErrorCode(internalCode?: string, message?: string): UiBridgeErrorCode {
   if (internalCode) {
     // Already canonical — pass through.
-    if ((DIAGNOSTICS as Record<string, unknown>)[internalCode]) {
+    if (Object.prototype.hasOwnProperty.call(DIAGNOSTICS, internalCode)) {
       return internalCode as UiBridgeErrorCode;
     }
-    const mapped = INTERNAL_CODE_TO_CANONICAL[internalCode];
-    if (mapped) return mapped;
+    if (Object.prototype.hasOwnProperty.call(INTERNAL_CODE_TO_CANONICAL, internalCode)) {
+      return INTERNAL_CODE_TO_CANONICAL[internalCode];
+    }
     // Generic `*_ERROR` convention → categorise by family below, else unknown.
     if (internalCode.endsWith('_ERROR')) {
       const m = (message ?? '').toLowerCase();
-      if (m.includes('not found') || m.includes('does not exist'))
-        return 'UB-ELEM-NOT-FOUND';
-      if (m.includes('timeout') || m.includes('timed out'))
-        return 'UB-ACTION-TIMEOUT';
+      if (m.includes('not found') || m.includes('does not exist')) return 'UB-ELEM-NOT-FOUND';
+      if (m.includes('timeout') || m.includes('timed out')) return 'UB-ACTION-TIMEOUT';
       return 'UB-UNKNOWN-ERROR';
     }
   }
 
   const m = (message ?? '').toLowerCase();
-  if (m.includes('not found') || m.includes('does not exist'))
-    return 'UB-ELEM-NOT-FOUND';
-  if (m.includes('not visible') || m.includes('hidden'))
-    return 'UB-ELEM-NOT-VISIBLE';
+  if (m.includes('not found') || m.includes('does not exist')) return 'UB-ELEM-NOT-FOUND';
+  if (m.includes('not visible') || m.includes('hidden')) return 'UB-ELEM-NOT-VISIBLE';
   if (m.includes('disabled')) return 'UB-ELEM-DISABLED';
-  if (m.includes('timeout') || m.includes('timed out'))
-    return 'UB-ACTION-TIMEOUT';
-  if (m.includes('required') || m.includes('invalid'))
-    return 'UB-VALIDATION-ERROR';
-  if (m.includes('network') || m.includes('disconnected'))
-    return 'UB-NET-ERROR';
+  if (m.includes('timeout') || m.includes('timed out')) return 'UB-ACTION-TIMEOUT';
+  if (m.includes('required') || m.includes('invalid')) return 'UB-VALIDATION-ERROR';
+  if (m.includes('network') || m.includes('disconnected')) return 'UB-NET-ERROR';
 
   return 'UB-UNKNOWN-ERROR';
+}
+
+/** The messages browsers and Node give a `fetch` that failed to reach the network. */
+const FETCH_FAILURE_MESSAGE = /^(?:Failed to fetch|fetch failed|NetworkError\b.*)$/;
+
+/**
+ * The canonical code of a thrown value, read from its TYPE and never from its
+ * message.
+ *
+ * A thrown error names its cause with a duck-typed `code` (the
+ * `{ readonly code }` convention the SDK's error classes already use), which
+ * is mapped through {@link mapInternalErrorCode} with NO message argument, so
+ * rewording a message cannot change the code. A value with no code is
+ * `UB-UNKNOWN-ERROR`. A thrown value whose `name` is `TimeoutError` (an
+ * `AbortSignal.timeout` `DOMException`) is `UB-ACTION-TIMEOUT`, by name and not
+ * by message. The one arm that is not a `code`: a fetch failure is a
+ * `TypeError` the platform throws with no code to carry, so it is recognised by
+ * the platform's own exact strings (`Failed to fetch`, `fetch failed`,
+ * `NetworkError when attempting to fetch resource.`) and is `UB-NET-ERROR`.
+ * Any other `TypeError` is not a network failure.
+ *
+ * Shared by both transports' thrown-error arms (the relay client's
+ * `runCommand` and the direct server's control-action handler).
+ */
+export function codeOfThrown(e: unknown): UiBridgeErrorCode {
+  if (e instanceof TypeError && FETCH_FAILURE_MESSAGE.test(e.message)) return 'UB-NET-ERROR';
+  if ((e as { name?: unknown } | null | undefined)?.name === 'TimeoutError') {
+    return 'UB-ACTION-TIMEOUT';
+  }
+  const code = (e as { code?: unknown } | null | undefined)?.code;
+  return typeof code === 'string' && code !== '' ? mapInternalErrorCode(code) : 'UB-UNKNOWN-ERROR';
 }
 
 /**

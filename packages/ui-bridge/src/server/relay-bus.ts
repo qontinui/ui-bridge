@@ -104,14 +104,21 @@ export interface RelayBus {
   registerTab(tabId: string, ttlSeconds: number): void;
   /** Withdraw THIS instance's hold on `tabId`; another instance's hold stands. */
   unregisterTab(tabId: string): void;
-  /** True if any instance holds `tabId` unexpired. */
-  isTabKnown(tabId: string): Promise<boolean>;
   /**
-   * True if an instance OTHER than this one holds `tabId` unexpired. A stream
-   * sent its `rotate` frame asks it before delivering a bus command, so the
-   * instance its replacement landed on delivers it instead.
+   * True if any instance holds `tabId` unexpired, false if none does, and null
+   * when the registry could not be read — unknown, which a caller routing a
+   * command must not read as "no instance streams this tab" (that would answer
+   * a confident `TAB_NOT_FOUND` nobody measured).
    */
-  holdsElsewhere(tabId: string): Promise<boolean>;
+  isTabKnown(tabId: string): Promise<boolean | null>;
+  /**
+   * True if an instance OTHER than this one holds `tabId` unexpired, false if
+   * none does, and null when the registry could not be read — unknown, which
+   * a caller deciding to hold a tab for its owner must not read as absent. A
+   * stream sent its `rotate` frame asks it before delivering a bus command,
+   * so the instance its replacement landed on delivers it instead.
+   */
+  holdsElsewhere(tabId: string): Promise<boolean | null>;
 
   // --- Shared command registry (KV) --------------------------------------
   // Lets an instance that holds no pending command for a result ask "does
@@ -523,15 +530,15 @@ export class RedisRelayBus implements RelayBus {
     );
   }
 
-  async isTabKnown(tabId: string): Promise<boolean> {
+  async isTabKnown(tabId: string): Promise<boolean | null> {
     try {
       return (await this.pub.zcount(`${TAB_HOLDERS_PREFIX}${tabId}`, `(${Date.now()}`, '+inf')) > 0;
     } catch {
-      return false;
+      return null;
     }
   }
 
-  async holdsElsewhere(tabId: string): Promise<boolean> {
+  async holdsElsewhere(tabId: string): Promise<boolean | null> {
     const key = `${TAB_HOLDERS_PREFIX}${tabId}`;
     const now = Date.now();
     try {
@@ -542,7 +549,7 @@ export class RedisRelayBus implements RelayBus {
       const ownLive = own !== null && Number(own) > now ? 1 : 0;
       return live - ownLive > 0;
     } catch {
-      return false;
+      return null;
     }
   }
 

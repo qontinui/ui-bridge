@@ -343,14 +343,38 @@ export interface ElementExpectResponse {
  * page in a sensible state right now?". Synthesized from the live snapshot,
  * console-errors buffer, and idle detector so the caller spends one round-
  * trip instead of four. Distinct from the NL `/ai/page-summary` digest.
+ *
+ * On the relay, a success's snapshot-derived fields (`visibleElementCount`,
+ * `modalOpen`, `registeredComponents`, `route`, `activeTab`) were measured by
+ * a tab, but may be stale — see `_meta.stale` / `_meta.cacheAgeMs`. An
+ * unpinned summary whose caller cache no tab ever filled reads the tab first,
+ * and refuses when none answers.
  */
 export interface StateSummary {
   /** Count of snapshot elements that are both layout-positioned and visible. */
   visibleElementCount: number;
   /** True when the snapshot's `modalStack` has at least one entry. */
   modalOpen: boolean;
-  /** True when the console-errors buffer has at least one entry. */
-  hasErrors: boolean;
+  /**
+   * True when the console buffer read has at least one entry, false when it
+   * was read and is empty. `null` when it was not measured (no console
+   * capture, the read failed, the tab did not answer, nothing cached);
+   * `hasErrorsUnmeasuredReason` says why. Never a default `false`.
+   *
+   * What "read" means differs by transport. Direct: the capture's own buffer,
+   * read now — any console or hmr entry the capture keeps at its configured
+   * levels counts (warnings included, not only errors). Relay, pinned (`tabId`):
+   * that tab's `getConsoleErrors`, read now. Relay, unpinned: the caller's
+   * last cached ungrouped `getConsoleErrors` read, of unstated age and with
+   * whatever tab and filter that read used — not a fresh measurement.
+   */
+  hasErrors: boolean | null;
+  /**
+   * Why `hasErrors` is `null` — `null` iff `hasErrors !== null`. A capture-less
+   * page answers the same `CAPTURE_UNAVAILABLE: …` text its console-errors
+   * read refuses with.
+   */
+  hasErrorsUnmeasuredReason: string | null;
   /**
    * Pass-through of the idle detector's composite status, or `null` when
    * idle detection is disabled. Lets callers gate work on idle without
@@ -2822,8 +2846,46 @@ export interface VisibilityOcclusionEntry {
   source: 'geometry' | 'hit-test';
 }
 
+/**
+ * One element an ancestor's `overflow` cuts off, as reported by
+ * `/control/visibility`.
+ *
+ * Kept OUT of `occlusions`: nothing paints over a clipped element, so there is
+ * no occluder to name, and it never affects `verdict` or `hidesText`. A
+ * scrolled-away sidebar item and the tail of a `truncate`d label are both
+ * clipped; `scrollReachable` is what separates them.
+ */
+export interface VisibilityClippedEntry {
+  /** Registry id of the clipped element. */
+  element: string;
+  label?: string;
+  /** The clipped element's text, when it has any. */
+  text?: string;
+  /** Fraction of the element's sampled points that are clipped away, 0..1. */
+  ratio: number;
+  /**
+   * True when every ancestor that clipped it can scroll (`auto`/`scroll` on
+   * the clipped axis) — the user reaches it by scrolling. False for an
+   * `overflow: hidden`/`clip` cut the user cannot reveal. "User" is literal:
+   * script and a `scrollIntoView` action can still reveal a `hidden` cut (a
+   * carousel item), so `false` is not "unreachable by an agent".
+   *
+   * A bound, not a proof: `true` can over-report. Content cut on the side
+   * BEFORE a scroller's scroll origin (above or left of it, or right of /
+   * below it on a reversed axis) reads `true` although no scroll reveals it.
+   */
+  scrollReachable: boolean;
+}
+
 export interface VisibilityReport {
+  /** Elements another element paints over. Covering only — never clipping. */
   occlusions: VisibilityOcclusionEntry[];
+  /**
+   * Elements an ancestor's overflow cuts off, worst first, filtered by
+   * `minRatio` like `occlusions`. The count is its length. Informational: a
+   * page whose only findings are here still reads `clear`.
+   */
+  clipped: VisibilityClippedEntry[];
   elementCount: number;
   minRatio: number;
   /** Echo of the request's `includeExpected` (default `false`). */

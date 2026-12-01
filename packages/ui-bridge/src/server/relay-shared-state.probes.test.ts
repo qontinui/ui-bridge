@@ -120,7 +120,23 @@ describe('shared relay state is never served across users', () => {
   });
 
   it('S3 the state summary, idle signals included, comes from the caller tab', async () => {
-    await expectIsolated('user-b', 'GET', '/control/state-summary');
+    // S3 enters through the Next.js route adapter: a fresh adapter over the same handlers.
+    routes = createNextRouteHandlers(handlers, { relay });
+    // user-b has never read, so no tab ever filled user-b's cache: the summary
+    // reads user-b's own tab once rather than answering the empty seed.
+    const text = await expectIsolated('user-b', 'GET', '/control/state-summary');
+    const { success, data } = JSON.parse(text) as {
+      success: boolean;
+      data: { visibleElementCount: number; registeredComponents: number; route: string | null };
+    };
+    expect(success).toBe(true);
+    expect(data.visibleElementCount).toBe(1);
+    expect(data.registeredComponents).toBe(1);
+    expect(data.route).toBe('/route-of-tab-b');
+    expect(seen).toEqual([
+      { tab: 'tab-b', action: 'getControlSnapshot' },
+      { tab: 'tab-b', action: 'getIdleStatus' },
+    ]);
   });
 
   it('S4 visibility', async () => {

@@ -127,6 +127,21 @@ function statusFor(capture: BrowserEventCapture, url: string): ResourceStatusCap
   return statusEvents(capture).filter((e) => e.kind === 'status' && e.resourceUrl === url);
 }
 
+/** The `replay-truncated` markers a capture received. */
+function replayTruncated(capture: BrowserEventCapture): ResourceStatusCapturedEvent[] {
+  return statusEvents(capture).filter((e) => e.kind === 'replay-truncated');
+}
+
+/** Record `count` live failures, each with its own URL (`/f/<i>`). */
+function recordFailures(count: number, prefix = 'f'): void {
+  FakePerformanceObserver.record(
+    'resource',
+    Array.from({ length: count }, (_, i) =>
+      liveEntry(`https://app.example.com/${prefix}/${i}`, 503)
+    )
+  );
+}
+
 /** Every capture but resource-status off, resource-status left at its default. */
 const ONLY_DEFAULT_RESOURCE_STATUS: BrowserCaptureConfig = {
   console: false,
@@ -147,13 +162,13 @@ const WITH_NETWORK_AND_RESOURCE_ERRORS: BrowserCaptureConfig = {
   resourceErrors: true,
 };
 
-/** An entry the browser records after install, finishing now. */
+/** An entry the browser records after install: it started just before now and finishes now. */
 function liveEntry(name: string, responseStatus: number, initiatorType = 'fetch'): Entry {
   const now = performance.now();
   return {
     ...resourceEntry(name, responseStatus, initiatorType),
-    startTime: now + 1,
-    responseEnd: now + 2,
+    startTime: now - 2,
+    responseEnd: now,
   };
 }
 
@@ -398,7 +413,7 @@ describe('resource-status capture', () => {
     expect(statusFor(capture, 'https://app.example.com/api/v1/early-timing')).toHaveLength(1);
   });
 
-  it('a pre-install entry never consumes a report; a stale report matches nothing', async () => {
+  it('a pre-install entry never consumes a report; a report never absorbs a later request', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response('', { status: 503 }))
@@ -414,12 +429,17 @@ describe('resource-status capture', () => {
     // The live one is the network report's: consumed.
     FakePerformanceObserver.record('resource', [liveEntry(url, 503)]);
     expect(statusFor(capture, url)).toHaveLength(1);
-    // A report older than the TTL (5 s) matches nothing.
+    // A report recorded before a later request started is not that request's:
+    // the later entry is emitted, and the leftover report stays unconsumed.
     await window.fetch(url);
-    const later = Date.now() + 6_000;
-    const spy = vi.spyOn(Date, 'now').mockReturnValue(later);
-    FakePerformanceObserver.record('resource', [liveEntry(url, 503)]);
-    spy.mockRestore();
+    const reportedBy = performance.now();
+    FakePerformanceObserver.record('resource', [
+      {
+        ...resourceEntry(url, 503),
+        startTime: reportedBy + 1_000,
+        responseEnd: reportedBy + 1_010,
+      },
+    ]);
     expect(statusFor(capture, url)).toHaveLength(2);
   });
 
@@ -438,6 +458,54 @@ describe('resource-status capture', () => {
     expect(statusFor(capture, 'https://app.example.com/missing.png')).toHaveLength(0);
     const { breakdown } = computeHealthReport(capture);
     expect(breakdown.crashes + breakdown.errors + breakdown.warnings).toBe(1);
+  });
+
+  it('a fetch whose body ends more than 5 s after its headers counts once', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 503 }))
+    );
+    const url = 'https://app.example.com/api/v1/slow-body';
+    const capture = install(WITH_NETWORK_AND_RESOURCE_ERRORS);
+    await settle();
+    const t = performance.now();
+    await window.fetch(url);
+    // The entry is recorded at responseEnd, 6 s after the headers the network
+    // capture reported at; the observer delivers it then.
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6_000);
+    FakePerformanceObserver.record('resource', [
+      { ...resourceEntry(url, 503), startTime: t, responseEnd: t + 6_000 },
+    ]);
+    spy.mockRestore();
+    expect(capture.getByType('network')).toHaveLength(1);
+    expect(statusFor(capture, url)).toHaveLength(0);
+  });
+
+  it('an img error reported just after responseEnd, delivered in a late batch, counts once', async () => {
+    const capture = install(WITH_NETWORK_AND_RESOURCE_ERRORS);
+    await settle();
+    // The error fires 10 s after install, so the entry finished after install.
+    const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 10_000);
+    const src = 'https://app.example.com/late-batch.png';
+    const img = document.createElement('img');
+    img.src = src;
+    document.body.appendChild(img);
+    img.dispatchEvent(new Event('error'));
+    img.remove();
+    const errorAt = performance.now();
+    nowSpy.mockRestore();
+    // An element's error fires after responseEnd; the observer batch arrives 6 s later.
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6_000);
+    FakePerformanceObserver.record('resource', [
+      {
+        ...resourceEntry(src, 404, 'img'),
+        startTime: errorAt - 2_000,
+        responseEnd: errorAt - 1_000,
+      },
+    ]);
+    spy.mockRestore();
+    expect(capture.getByType('resource-error')).toHaveLength(1);
+    expect(statusFor(capture, src)).toHaveLength(0);
   });
 
   it('install-time events reach an onEvent set synchronously after install()', async () => {
@@ -481,8 +549,8 @@ describe('resource-status capture', () => {
     const now = performance.now();
     const sameTick = (url: string) => ({
       ...resourceEntry(url, 503),
-      startTime: now + 1,
-      responseEnd: now + 2,
+      startTime: now - 2,
+      responseEnd: now,
     });
     FakePerformanceObserver.record('resource', [
       sameTick('https://app.example.com/api/v1/same?a=1'),
@@ -534,7 +602,7 @@ describe('resource-status capture', () => {
     expect(statusOnly(capture)).toHaveLength(502);
   });
 
-  it('a status report matches request initiators only, an element report elements only', async () => {
+  it('the status report of a fetch is consumed by its fetch entry, never by an img entry on the same URL', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response('', { status: 404 }))
@@ -547,9 +615,7 @@ describe('resource-status capture', () => {
     FakePerformanceObserver.record('resource', [liveEntry(url, 404, 'img')]);
     expect(statusFor(capture, url)).toHaveLength(1);
     // The fetch's own entry consumes the network report.
-    FakePerformanceObserver.record('resource', [
-      { ...liveEntry(url, 404), startTime: performance.now() + 5 },
-    ]);
+    FakePerformanceObserver.record('resource', [liveEntry(url, 404)]);
     expect(statusFor(capture, url)).toHaveLength(1);
   });
 
@@ -603,6 +669,7 @@ describe('resource-status capture', () => {
     expect(seenByB[0]).toMatchObject({
       failureId: (seenByA as { failureId: string }).failureId,
     });
+    expect(replayTruncated(b)).toHaveLength(0);
   });
 
   it('a late joiner while armed receives the earlier failures once', async () => {
@@ -615,6 +682,68 @@ describe('resource-status capture', () => {
     FakePerformanceObserver.record('resource', [liveEntry('https://app.example.com/new', 503)]);
     expect(statusOnly(late)).toHaveLength(2);
     expect(statusOnly(a)).toHaveLength(2);
+    expect(replayTruncated(late)).toHaveLength(0);
+    expect(replayTruncated(a)).toHaveLength(0);
+  });
+
+  it('a late joiner past the replay bound is told how many events it missed, first', async () => {
+    const a = install();
+    await settle();
+    recordFailures(105);
+    const late = install();
+    await settle();
+    const markers = replayTruncated(late);
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toMatchObject({ replayTruncated: true, droppedCount: 5 });
+    // Ordered before the first replayed status.
+    expect(statusEvents(late)[0]).toMatchObject({ kind: 'replay-truncated' });
+    expect(statusOnly(late)).toHaveLength(100);
+    expect(statusOnly(late)[0]).toMatchObject({ resourceUrl: 'https://app.example.com/f/5' });
+    // The owner that saw everything live is told nothing.
+    expect(statusOnly(a)).toHaveLength(105);
+    expect(replayTruncated(a)).toHaveLength(0);
+  });
+
+  it('a rejoining instance past the replay bound is told how many events it missed', async () => {
+    const a = install();
+    install();
+    await settle();
+    // `a` sees 3 events live before it leaves, so its count is relative to what it saw.
+    recordFailures(3, 'seen');
+    expect(statusOnly(a)).toHaveLength(3);
+    a.uninstall();
+    // The other install keeps the capture armed.
+    recordFailures(105);
+    a.install();
+    await settle();
+    const markers = replayTruncated(a);
+    expect(markers).toHaveLength(1);
+    // 108 stored in all, the last 100 kept: 8 dropped, 3 of which `a` already saw.
+    expect(markers[0]).toMatchObject({ replayTruncated: true, droppedCount: 5 });
+    // The marker comes after what `a` saw live and before its replayed backlog.
+    expect(statusEvents(a)[3]).toMatchObject({ kind: 'replay-truncated' });
+    expect(statusOnly(a)).toHaveLength(3 + 100);
+  });
+
+  it('a replay of exactly the bound is complete; one past it drops one', async () => {
+    install();
+    await settle();
+    recordFailures(100);
+    const full = install();
+    await settle();
+    expect(replayTruncated(full)).toHaveLength(0);
+    expect(statusOnly(full)).toHaveLength(100);
+
+    newDocument();
+    install();
+    await settle();
+    recordFailures(101);
+    const over = install();
+    await settle();
+    const markers = replayTruncated(over);
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toMatchObject({ droppedCount: 1 });
+    expect(statusOnly(over)).toHaveLength(100);
   });
 
   it('a live failure before a joiner’s replay tick does not cost it the backlog', async () => {
@@ -628,6 +757,7 @@ describe('resource-status capture', () => {
       'https://app.example.com/pre',
       'https://app.example.com/live',
     ]);
+    expect(replayTruncated(late)).toHaveLength(0);
   });
 
   it('a remounted capture receives a failure suppressed live, tagged reportedLiveAs', async () => {
@@ -1503,6 +1633,26 @@ describe('resource-status classification', () => {
         budget: 25,
       }).severity
     ).toBe('noise');
+  });
+
+  it('grades a truncated replay as a warning and names what it dropped', () => {
+    const marker = {
+      ...base,
+      kind: 'replay-truncated' as const,
+      replayTruncated: true as const,
+      droppedCount: 5,
+    };
+    expect(classifyEvent(marker)).toEqual({
+      severity: 'warning',
+      reason: 'resource-status replay truncated',
+    });
+    expect(extractMessage(marker)).toBe(
+      'Replay truncated: 5 earlier resource-status events were not replayed'
+    );
+    expect(extractMessage({ ...marker, droppedCount: 1 })).toBe(
+      'Replay truncated: 1 earlier resource-status event was not replayed'
+    );
+    expect(computeFingerprint(marker)).toBe('resource-status:replay-truncated');
   });
 
   it('classifies an unknown status as noise and a blind spot as warning', () => {

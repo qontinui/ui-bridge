@@ -40,6 +40,7 @@ import type {
 } from './schema';
 import {
   densityChildren,
+  densityLayoutRect,
   densityPinnedIds,
   densitySameColumn,
   type DensityLeaves,
@@ -208,7 +209,7 @@ export function densityReachContext(
   } else if (scroller !== null) {
     // An unregistered scroller: the items it holds are those past the document's end.
     for (const item of capture.items) {
-      const r = item.rect;
+      const r = densityLayoutRect(item);
       if (r !== null && r.y + r.h > capture.viewport.documentHeight + 1) scrollUnknown.add(item.id);
     }
   }
@@ -326,7 +327,7 @@ function availabilityOf(
       }
     }
     if (kind === 'action' && item.interactive) {
-      const r = item.rect;
+      const r = densityLayoutRect(item);
       if (r === null) {
         if (!unknownBy.includes('floor-unknown')) unknownBy.push('floor-unknown');
       } else if (Math.min(r.w, r.h) < f.targetPx) unavailableBy.push('below-target-floor');
@@ -463,7 +464,9 @@ export function densityAskReach(
   if (reaches.length > 0) {
     const unknownItems = reaches.filter((r) => r.actions === null).length;
     const scrolls = reaches.map((r) => r.scrollPx);
-    const scrollPx = scrolls.some((s) => s === null) ? null : Math.max(...(scrolls as number[]));
+    const scrollPx = scrolls.some((s) => s === null)
+      ? null
+      : (scrolls as number[]).reduce((m, s) => (s > m ? s : m), -Infinity);
     // The item reached last: the largest scroll, then the lowest on the page.
     let last: DensityItemReach | null = null;
     const topOf = (r: DensityItemReach) => ctx.placed.get(r.id)?.y ?? -Infinity;

@@ -32,6 +32,8 @@ import {
   textExcludingBoundaries,
   textOutsideBoundaries,
   touchesRedactionBoundary,
+  truncateKeepingSentinel,
+  type RedactionVerdict,
 } from './redaction';
 
 /**
@@ -151,7 +153,19 @@ function nameSourceElements(node: Element): { labelledBy: Element[]; labels: Ele
 
 /** Elements that cannot hold a child, so a boundary placeholder is a `<span>`. */
 const VOID_ELEMENTS = new Set([
-  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr',
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'source',
+  'track',
+  'wbr',
 ]);
 
 type StyleReader = (el: Element, pseudo?: string | null) => CSSStyleDeclaration;
@@ -263,7 +277,8 @@ function boundaryFreeName(
   }
   const target = cloneOf.get(node);
   if (!target) return undefined;
-  const liveStyle: StyleReader = (el, pseudo) => view.getComputedStyle(origin.get(el) ?? el, pseudo);
+  const liveStyle: StyleReader = (el, pseudo) =>
+    view.getComputedStyle(origin.get(el) ?? el, pseudo);
   const name = computeAccessibleName(target, {
     getComputedStyle: liveStyle,
     computedStyleSupportsPseudoElements: false,
@@ -308,12 +323,17 @@ function boundarySafeName(node: Element, name: string): string | undefined {
  * a bridge id, an icon token). Useful for addressing the element; NOT evidence
  * that a screen-reader user can name it. Keeping the two distinguishable is the
  * entire point of reporting the rung.
+ *
+ * `'placeholder'` is HTML-AAM 4.1.1's final steps for a text-like `<input>` or
+ * a `<textarea>`: the element's own `placeholder`, then its `aria-placeholder`,
+ * names it when every rung before it (including `title`) yields nothing.
  */
 export type AccessibleNameSource =
   | 'aria-label'
   | 'aria-labelledby'
   | 'label'
   | 'title'
+  | 'placeholder'
   | 'text'
   | 'derived'
   | 'none';
@@ -323,6 +343,39 @@ export interface ResolvedAccessibleName {
   /** The name. Absent only when `source` is `'none'`. */
   name?: string;
   source: AccessibleNameSource;
+}
+
+/** `<input>` types whose `placeholder` HTML-AAM maps to an accessible name. */
+const PLACEHOLDER_INPUT_TYPES = new Set([
+  'text',
+  'search',
+  'url',
+  'tel',
+  'email',
+  'password',
+  'number',
+]);
+
+/**
+ * HTML-AAM 4.1.1's last two steps, for a `<textarea>` or a text-like
+ * `<input>`: the element's own `placeholder`, else its `aria-placeholder`,
+ * normalized; `undefined` otherwise. Only reached when the W3C algorithm
+ * (which does not consult either here) produced no name.
+ */
+function placeholderName(node: Element): string | undefined {
+  const tag = node.tagName.toLowerCase();
+  const applies =
+    tag === 'textarea' ||
+    // The REFLECTED `type`: an empty or unknown attribute reads as `text`. By
+    // tag name, not `instanceof`, so an input from another realm (an iframe)
+    // qualifies too.
+    (tag === 'input' && PLACEHOLDER_INPUT_TYPES.has((node as HTMLInputElement).type));
+  if (!applies) return undefined;
+  return (
+    normalizeWhitespace(readPlaceholderAttr(node) ?? '') ||
+    normalizeWhitespace(readAriaPlaceholderAttr(node) ?? '') ||
+    undefined
+  );
 }
 
 /** Attributes a developer stamps for addressing, in the order we prefer them. */
@@ -351,11 +404,18 @@ function deriveStructuralName(node: Element): string | undefined {
   if (id) return id;
 
   // An inline icon often carries the only human-meaningful token on the node.
-  const svgTitle = node.querySelector('svg > title')?.textContent?.trim();
-  if (svgTitle) return svgTitle;
+  // §4.6: both icon arms read a DESCENDANT, and the node's own verdict only
+  // looks up, so a descendant that touches a redaction boundary (inside one,
+  // or holding one) is never read — its `<title>` or class can be the very
+  // text the boundary hides.
+  const titleEl = node.querySelector('svg > title');
+  if (titleEl && !touchesRedactionBoundary(titleEl)) {
+    const svgTitle = titleEl.textContent?.trim();
+    if (svgTitle) return svgTitle;
+  }
 
   const iconHost = node.matches('svg') ? node : node.querySelector('svg');
-  if (iconHost) {
+  if (iconHost && (iconHost === node || !touchesRedactionBoundary(iconHost))) {
     // `SVGElement.className` is an SVGAnimatedString, not a string — read the
     // attribute so both HTML and SVG hosts behave the same.
     const classes = (iconHost.getAttribute('class') ?? '').split(/\s+/);
@@ -378,8 +438,11 @@ function deriveStructuralName(node: Element): string | undefined {
  * The rung is then attributed by testing the standard inputs in W3C order and
  * matching the one that produced the answer, so an authored `aria-label` is
  * reported as authored and a name scraped out of descendant text is reported
- * as scraped. When the algorithm yields nothing, {@link deriveStructuralName}
- * gets one attempt, and failing that the answer is the explicit `'none'`.
+ * as scraped. When the algorithm yields nothing, a text-like input's own
+ * `placeholder`, else `aria-placeholder`, names it (HTML-AAM 4.1.1's last
+ * steps, `'placeholder'`); failing
+ * that {@link deriveStructuralName} gets one attempt, and failing that the
+ * answer is the explicit `'none'`.
  */
 export function resolveAccessibleName(node: Element): ResolvedAccessibleName {
   const name = computeAccessibleNameSafe(node);
@@ -395,6 +458,9 @@ export function resolveAccessibleName(node: Element): ResolvedAccessibleName {
       return { name, source: 'text' };
     }
   }
+
+  const placeholder = placeholderName(node);
+  if (placeholder) return { name: placeholder, source: 'placeholder' };
 
   let derived: string | undefined;
   try {
@@ -516,6 +582,11 @@ export function readPlaceholderAttr(el: Element): string | null {
   return el.getAttribute('placeholder');
 }
 
+/** Raw `aria-placeholder` attribute, or `null` when absent. */
+export function readAriaPlaceholderAttr(el: Element): string | null {
+  return el.getAttribute('aria-placeholder');
+}
+
 /** Raw `alt` attribute, or `null` when absent. */
 export function readAltAttr(el: Element): string | null {
   return el.getAttribute('alt');
@@ -534,10 +605,13 @@ export function readInnerText(el: Element): string | undefined {
 }
 
 /**
- * The two INDEPENDENT disabled signals, unfolded.
+ * The two INDEPENDENT disabled signals, unfolded. `disabled` is native
+ * disabled as the browser applies it: the element's own property or
+ * inherited `:disabled` (a disabled fieldset outside its first legend, a
+ * disabled optgroup).
  *
  * `ElementState.enabled` folds these into one boolean, which loses the
- * distinction a driver needs: only `disabled` (the native IDL property) makes
+ * distinction a driver needs: only `disabled` (native disabled) makes
  * the browser refuse events, while `ariaDisabled` is a pure announcement that
  * still dispatches real clicks. Every `ElementState` producer reads this one
  * helper so the four serializers cannot drift apart again.
@@ -550,9 +624,36 @@ export function readDisabledSignals(el: Element): {
   ariaDisabled: boolean;
 } {
   return {
-    disabled: 'disabled' in el && (el as unknown as HTMLInputElement).disabled === true,
+    disabled:
+      ('disabled' in el && (el as unknown as HTMLInputElement).disabled === true) ||
+      matchesDisabledPseudo(el),
     ariaDisabled: el.getAttribute('aria-disabled') === 'true',
   };
+}
+
+/**
+ * `:disabled` — native disabled as the browser applies it, which the element's
+ * own `.disabled` property does not carry: a control inside a
+ * `<fieldset disabled>` is disabled (and receives no input) though its own
+ * property reads `false`, while one inside that fieldset's first `<legend>` is
+ * not; an `<option>` whose parent `<optgroup>` is disabled is disabled too.
+ *
+ * The optgroup rule is read directly as well as through the selector, because
+ * not every selector engine applies it: under jsdom 23.2.0 an `<option>` in an
+ * `<optgroup disabled>` matches neither `:disabled` nor `.disabled`. A selector engine
+ * that cannot evaluate the pseudo-class (a degraded DOM shim) throws; that is
+ * no evidence of `disabled`, so it reads `false`.
+ */
+function matchesDisabledPseudo(el: Element): boolean {
+  if (el.localName === 'option') {
+    const group = el.parentElement;
+    if (group?.localName === 'optgroup' && group.hasAttribute('disabled')) return true;
+  }
+  try {
+    return typeof el.matches === 'function' && el.matches(':disabled');
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -577,7 +678,7 @@ export function readDisabledSignals(el: Element): {
  * `getComputedStyle` cost of a full-page snapshot.
  */
 export interface InteractionBlockers {
-  /** Native DOM `disabled` IDL property. See `readDisabledSignals`. */
+  /** Native disabled: the `disabled` property or inherited `:disabled`. See `readDisabledSignals`. */
   disabled: boolean;
   /** `aria-disabled="true"`. See `readDisabledSignals`. */
   ariaDisabled: boolean;
@@ -635,4 +736,39 @@ export function isInteractionBlocked(
     blockers.ariaDisabled ||
     (!options?.ignorePointerEvents && blockers.pointerEventsNone)
   );
+}
+
+/** A row label's cap: 200 code points, then `…`. */
+export const LABEL_MAX_CODE_POINTS = 200;
+
+/**
+ * Cap a name for display as a row `label`. The cut never splits a
+ * `REDACTED_VALUE` sentinel the name carries (a boundary inside the named
+ * subtree): a sentinel the cut would split is dropped whole.
+ */
+function capLabel(name: string): string {
+  const cut = truncateKeepingSentinel(name, LABEL_MAX_CODE_POINTS);
+  return cut === name ? name : cut + '…';
+}
+
+/**
+ * The ONE row `label` rule, shared by every find/discover arm (the DOM
+ * fallback scan, the injected registry seeder and the action executor's
+ * `find()`): the element's CANONICAL accessible name — the value
+ * {@link resolveAccessibleName} answers, and so the value
+ * `state.accessibleName` carries — capped at {@link LABEL_MAX_CODE_POINTS}
+ * code points, with the §4.6 CONTENT scrub applied: a content-redacted
+ * element's label is `REDACTED_VALUE` whether or not it has a name (a hidden
+ * name reads as hidden, never as absent). A non-redacted element with no
+ * name yields `''`.
+ *
+ * Takes the NAME, not the element, so a caller that already resolved it
+ * (every `getElementState` read does) never runs the accname algorithm a
+ * second time for the same element.
+ */
+export function canonicalLabelFromName(
+  name: string | null | undefined,
+  verdict: RedactionVerdict
+): string {
+  return verdict.content ? REDACTED_VALUE : capLabel(name ?? '');
 }

@@ -286,7 +286,11 @@ export function installFrameworkOverlayCapture(emit: Emit): () => void {
     requestAnimationFrame(check);
   });
 
-  observer.observe(document.documentElement, {
+  // Observe the Document node, not `document.documentElement`: the injected
+  // runtime installs this capture at document_start, where the root element
+  // does not exist yet and `observe(null)` throws (failing the whole install).
+  // The Document is always a Node, and `subtree` reaches the root once parsed.
+  observer.observe(document, {
     childList: true,
     subtree: true,
   });

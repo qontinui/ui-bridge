@@ -258,10 +258,17 @@ function memberRects(block: DensityBlock, placed: ReadonlyMap<string, DensityRec
 
 function extentOf(rects: readonly DensityRect[]): DensityRect | null {
   if (rects.length === 0) return null;
-  const x = Math.min(...rects.map((r) => r.x));
-  const y = Math.min(...rects.map((r) => r.y));
-  const right = Math.max(...rects.map((r) => r.x + r.w));
-  const bottom = Math.max(...rects.map((r) => r.y + r.h));
+  // Loops, not spread: a spread argument list has a length ceiling a large block would hit.
+  let x = Infinity;
+  let y = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const r of rects) {
+    if (r.x < x) x = r.x;
+    if (r.y < y) y = r.y;
+    if (r.x + r.w > right) right = r.x + r.w;
+    if (r.y + r.h > bottom) bottom = r.y + r.h;
+  }
   return { x, y, w: right - x, h: bottom - y };
 }
 

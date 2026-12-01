@@ -734,6 +734,13 @@ export const DENSITY_QUANTITIES: readonly DensityQuantity[] = Object.freeze([
   ),
   q('cell.affordances', 'count', 'cell', 'affordances.total', 'Affordances.'),
   q(
+    'cell.abbreviationsUndetermined',
+    'count',
+    'cell',
+    'affordances.abbreviationsUndetermined',
+    'Leaves named by their title whose text is redacted, so the capture cannot say whether each is an abbreviation or an icon button; counted, never listed as either.'
+  ),
+  q(
     'affordance.hidesItems',
     'count',
     'affordance',

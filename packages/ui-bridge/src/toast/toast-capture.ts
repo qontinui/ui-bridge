@@ -18,6 +18,20 @@
  * Reading at snapshot time means a backgrounded tab, whose interval timer the
  * browser throttles, never serves text the page stopped showing.
  *
+ * A visible element that matches a selector but has no text yet is parked
+ * with `''` by the scan, like an emptied one: it is re-read only when it
+ * mutates, and its first text is captured as an announcement. A match the
+ * scan first sees HIDDEN is parked with `''` too, like an active element that
+ * is hidden: its visibility is re-checked on each poll, each read and each
+ * scan its selector still matches, so a reveal by style alone (a fade-in, a
+ * display or visibility toggle, an ancestor shown by `display`, opacity or
+ * `visibility`) — which no `childList` record announces — is captured, and it
+ * is cloned only once it is shown. Visibility is decided along the flat-tree
+ * ancestry: an ancestor with `display: none`, or an effective opacity (the
+ * product of the element's and every ancestor's) below 0.1, hides the element;
+ * each ancestor's style is read at most once per pass, and a match's own once
+ * per visibility check (the scan's verdict seeds the tracking it starts).
+ *
  * Re-reading is gated on mutation: every tracked (active or parked) element
  * has its own MutationObserver (an active entry that survives uninstall has
  * none until the next install's first reconcile re-tracks it; an untracked
@@ -32,14 +46,33 @@
  * Churn is bounded per element, beside the max-age guard: at most
  * `maxAnnouncementsPerWindow` captures of one element within
  * `announcementWindowMs`. The capture that would exceed it is withheld and the
- * element is parked SUPPRESSED, its changes absorbed with no event. Its last
- * entry is not left in `active`: every path that reaches the budget with a
- * changed text has already dismissed it (the active reconcile dismisses before
- * asking; a parked or newly scanned element has no entry). It is released
- * once its observed text has been unchanged for `announcementWindowMs`; its
- * settled text, if not empty, is then captured once (the trailing
- * announcement) — even when it equals an earlier announcement, whose entry was
- * dismissed when suppression began and so is no longer in `active`.
+ * element is parked SUPPRESSED, its changes absorbed with no event. It is
+ * released once its observed text has been unchanged for
+ * `announcementWindowMs`; its settled text, if not empty, is then captured
+ * once (the trailing announcement) — even when it equals an earlier
+ * announcement, whose entry was dismissed when suppression began and so is no
+ * longer in `active`.
+ *
+ * "One element" survives re-keying: a NEW node on the same `id` /
+ * `data-testid` that REPLACES a node gone in the same mutation batch (the
+ * old node was connected at the end of the previous scan) continues that
+ * node's budget while it is warm — decided at the new node's first sighting
+ * by the scan, before it has any text (a capture inside the window, or still
+ * absorbing changes), so a React `key={count}` ticker that replaces its node
+ * on every tick is held to the same bound and suppression — even beside a
+ * static sibling on the same id. A node that left in an EARLIER batch (a
+ * distinct toast reusing the id), a node already present when its sibling
+ * leaves, a connected sibling, a cold budget, and an element with neither
+ * attribute all start fresh (`announcement-budget.ts`).
+ *
+ * No withheld text is left in `active`. The element itself has no entry when
+ * the budget withholds it (the active reconcile dismisses before asking; a
+ * parked or newly scanned element has none). A withheld re-keyed node's
+ * disconnected predecessor may still hold its entry, under the same id; it is
+ * dismissed by the next reconcile (it is no longer visible), and while
+ * installed every public read runs a reconcile first, so no such read serves
+ * it. After `uninstall` reads do not reconcile (`reconcileForRead`), so an
+ * entry left by the last pass before it stays readable as it was.
  */
 
 import type {
@@ -59,6 +92,8 @@ import {
   textExcludingBoundaries,
   truncateKeepingSentinel,
 } from '../core/redaction';
+import { composedAncestry } from '../core/composed-tree';
+import { AnnouncementBudgets } from './announcement-budget';
 
 // ============================================================================
 // Built-in selectors for common toast/notification libraries
@@ -156,16 +191,6 @@ const TRACKED_OBSERVER_OPTIONS: MutationObserverInit = {
   attributeFilter: ['role', 'aria-label', BRIDGE_REDACT_ATTR, 'hidden', 'style'],
   subtree: true,
 };
-
-/** Per-element announcement budget state (see the header comment). */
-interface AnnouncementBudget {
-  /** Capture timestamps inside the current window. */
-  captures: number[];
-  /** True while the element's changes are absorbed with no announcement. */
-  suppressed: boolean;
-  /** When a suppressed element's observed text last changed. */
-  lastChangedAt: number;
-}
 
 /** A tracked element's observer and its last outside-subtree verdicts. */
 interface TrackedElement {
@@ -375,28 +400,147 @@ function extractMessage(el: Element): string {
 // Visibility check
 // ============================================================================
 
-function isElementVisible(el: Element): boolean {
+/**
+ * The element's stable identity across node replacement: its `id`, else its
+ * `data-testid`, else `''` (none). The reported toast id and the announcement
+ * budget's key both come from here, so they cannot drift apart.
+ */
+function stableKey(el: Element): string {
+  return el.id || el.getAttribute('data-testid') || '';
+}
+
+/**
+ * A per-pass cache for `isElementVisible`'s ancestor walk: each node maps to
+ * its effective opacity — its own opacity times every flat-tree ancestor's —
+ * or `0` when it or a node above it hides its subtree: a computed
+ * `display: none`, an own computed opacity below 0.1 (on a box that is not
+ * `display: contents`), or an unslotted light child of an open shadow host.
+ * Only those computed verdicts are recorded — the same ones `subtreeFactor`
+ * derives — so a nested match's verdict never depends on visit order. Sound
+ * only while no style can
+ * change, which is why `runPass` creates one per pass and drops it after.
+ */
+type VisibilityMemo = Map<Element, number>;
+
+/** An opacity value as a factor in [0, 1]; unparseable (jsdom's `""`) is 1. */
+function opacityFactor(value: string): number {
+  const opacity = parseFloat(value);
+  if (isNaN(opacity)) return 1;
+  return Math.min(1, Math.max(0, opacity));
+}
+
+/**
+ * `node`'s own contribution to its subtree's effective opacity: `0` when it
+ * hides the subtree, else its opacity factor. A `display: contents` node has
+ * no box, so it adds no factor. A `getComputedStyle` that throws treats the
+ * node as not hiding.
+ */
+function subtreeFactor(node: Element): number {
+  // An open shadow host renders only the light children its slots take.
+  if (node.parentElement?.shadowRoot && !node.assignedSlot) return 0;
+  try {
+    const computed = getComputedStyle(node);
+    if (computed.display === 'none') return 0;
+    if (computed.display === 'contents') return 1;
+    return opacityFactor(computed.opacity);
+  } catch {
+    return 1;
+  }
+}
+
+/**
+ * The effective opacity `chain[1]` hands down to `chain[0]`: the product of
+ * every ancestor's factor (`chain` is `composedAncestry(el)`, innermost
+ * first). It stops at the nearest ancestor already in `memo` and records
+ * every ancestor it computes, so each ancestor's style is read once per
+ * pass.
+ */
+function ancestorOpacity(chain: Element[], memo?: VisibilityMemo | null): number {
+  let top = 1;
+  let inherited = 1;
+  for (; top < chain.length; top++) {
+    const known = memo?.get(chain[top]);
+    if (known !== undefined) {
+      inherited = known;
+      break;
+    }
+  }
+  for (let i = top - 1; i >= 1; i--) {
+    if (inherited !== 0) inherited *= subtreeFactor(chain[i]);
+    memo?.set(chain[i], inherited);
+  }
+  return inherited;
+}
+
+/**
+ * Whether `el` is on screen as far as style can tell: its own inline and
+ * computed `display` / `visibility` / `opacity`, then its flat-tree ancestry
+ * (`composedAncestry`: a slotted node's parent is its slot, a shadow root is
+ * crossed to its host). An ancestor with `display: none` hides it, and so
+ * does an effective opacity — the product of its own and every ancestor's —
+ * below 0.1. `visibility` is not walked: it inherits, so the own computed
+ * value already carries an ancestor's. The ancestor walk runs only for an
+ * element that is itself visible; `memo` (one per pass) bounds it to one
+ * style read per distinct ancestor.
+ *
+ * Still read as visible, because style alone does not say: an unslotted light
+ * child of a host whose shadow root is CLOSED (`shadowRoot` is `null`, so the
+ * slot rule cannot see it), the body of a closed `<details>`, and a slot's
+ * fallback content while the slot has assigned nodes.
+ */
+function isElementVisible(el: Element, memo?: VisibilityMemo | null): boolean {
   if (!el.isConnected) return false;
   const htmlEl = el as HTMLElement;
+  // An own opacity below 0.1 hides `el` unless it is `display: contents`
+  // (no box, so its opacity paints nothing), which only the computed style
+  // can tell; so an inline one is decided there when computed style exists.
+  let inlineFaded = false;
+  // A computed `display: none` or own computed opacity below 0.1 hides every
+  // descendant too (an effective opacity only shrinks down the tree), so `el`
+  // is recorded as `0` for a nested match whose ancestor it is, sparing that
+  // match a second read of `el`'s style. Only those two COMPUTED exits record:
+  // an inline-only verdict (which `!important` can override) and a throwing
+  // `getComputedStyle` are not what `subtreeFactor` would derive for `el`, so
+  // recording them would make a nested match's verdict depend on visit order.
+  // `visibility: hidden` is not recorded either: a descendant can set
+  // `visibility: visible` and show through.
+  const hidesSubtree = (): false => {
+    memo?.set(el, 0);
+    return false;
+  };
   if (htmlEl.style) {
     if (htmlEl.style.display === 'none') return false;
     if (htmlEl.style.visibility === 'hidden') return false;
     const opacity = parseFloat(htmlEl.style.opacity);
-    if (!isNaN(opacity) && opacity < 0.1) return false;
+    inlineFaded = !isNaN(opacity) && opacity < 0.1;
   }
   // Check computed style if available
-  if (typeof getComputedStyle === 'function') {
-    try {
-      const computed = getComputedStyle(el);
-      if (computed.display === 'none') return false;
-      if (computed.visibility === 'hidden') return false;
+  if (typeof getComputedStyle !== 'function') return !inlineFaded;
+  let ownFactor = 1;
+  try {
+    const computed = getComputedStyle(el);
+    if (computed.display === 'none') return hidesSubtree();
+    if (computed.visibility === 'hidden') return false;
+    if (computed.display !== 'contents') {
       const computedOpacity = parseFloat(computed.opacity);
-      if (!isNaN(computedOpacity) && computedOpacity < 0.1) return false;
-    } catch {
-      // getComputedStyle may throw in some environments
+      if (!isNaN(computedOpacity) && computedOpacity < 0.1) return hidesSubtree();
+      if (inlineFaded) return false;
+      ownFactor = opacityFactor(computed.opacity);
     }
+  } catch {
+    // getComputedStyle may throw in some environments
+    if (inlineFaded) return false;
   }
-  return true;
+  if (el.parentElement?.shadowRoot && !el.assignedSlot) {
+    memo?.set(el, 0);
+    return false;
+  }
+  const effective = ownFactor * ancestorOpacity(composedAncestry(el), memo);
+  // Recorded for a nested match whose ancestor `el` is. A visible verdict
+  // means `el` passed its own `visibility` check too, which this value does
+  // not carry — and need not, since `visibility` inherits through style.
+  memo?.set(el, effective);
+  return effective >= 0.1;
 }
 
 // ============================================================================
@@ -422,7 +566,9 @@ export class ToastCapture {
    * Elements dismissed while still connected, with the message they were
    * dismissed with: `''` for emptied text or a hidden element (so becoming
    * visible with any text is a new announcement), the unchanged text for one
-   * past max-age, the absorbed (withheld) text for a suppressed one.
+   * past max-age, the absorbed (withheld) text for a suppressed one. A
+   * visible element the scan finds with no text, or one first seen hidden by
+   * the scan, is parked with `''` too.
    * `reconcile` checks them on every poll and every read — a style check, and
    * an extractMessage clone only when the element mutated (see `takeDirty`) —
    * captures one again when its text changes (subject to the announcement
@@ -442,8 +588,12 @@ export class ToastCapture {
   private tracked: Map<Element, TrackedElement> = new Map();
   /** Tracked elements whose observer callback ran, or whose verdicts flipped. */
   private dirty: Set<Element> = new Set();
-  /** Per-element announcement budget; a remounted node starts fresh. */
-  private budgets: WeakMap<Element, AnnouncementBudget> = new WeakMap();
+  /**
+   * Announcement budgets, by node first; a re-keyed node (same `id` /
+   * `data-testid`, replacing a node gone in the same scan batch) continues a
+   * warm budget. See `announcement-budget.ts`.
+   */
+  private budgets: AnnouncementBudgets;
   /**
    * True while a scan or reconcile pass runs (`runPass`). Listeners are
    * called only after a pass ends, so a read made from a listener reconciles
@@ -452,6 +602,12 @@ export class ToastCapture {
   private reconciling = false;
   /** Events raised during the running pass, delivered when it ends. */
   private pendingEvents: ToastEventData[] | null = null;
+  /**
+   * `isElementVisible`'s ancestor cache for the running pass (`runPass`),
+   * `null` between passes. No listener runs during a pass — events are
+   * delivered after it — so no style can change under it.
+   */
+  private visibilityMemo: VisibilityMemo | null = null;
   private activeToasts: Map<string, { toast: CapturedToast; element: Element }> = new Map();
   private recentToasts: CapturedToast[] = [];
   private totalCaptured = 0;
@@ -473,6 +629,7 @@ export class ToastCapture {
       announcementWindowMs: budgetWindowMs(config?.announcementWindowMs),
     };
     this.allSelectors = [...BUILT_IN_SELECTORS, ...this.config.customSelectors];
+    this.budgets = new AnnouncementBudgets(this.config.announcementWindowMs);
   }
 
   // ==========================================================================
@@ -536,7 +693,7 @@ export class ToastCapture {
     // so a re-install starts every element with a fresh budget.
     for (const el of [...this.tracked.keys()]) this.untrack(el);
     this.parked.clear();
-    this.budgets = new WeakMap();
+    this.budgets.clear();
     // Intentionally do NOT clear captured data — let it be readable after uninstall
   }
 
@@ -617,7 +774,13 @@ export class ToastCapture {
 
     // The scan runs as a pass like `reconcile`, so no capture can run nested
     // inside another one (which could overwrite an entry under a shared id).
-    this.runPass(() => this.scanElements(elements, Date.now()));
+    // One scan is one budget generation (see `announcement-budget.ts`): a node
+    // that vanished in this same batch can be replaced by a new one.
+    this.runPass(() => {
+      this.budgets.beginScan();
+      this.scanElements(elements, Date.now());
+      this.budgets.endScan();
+    });
   }
 
   private scanElements(elements: NodeListOf<Element>, now: number): void {
@@ -636,13 +799,43 @@ export class ToastCapture {
         continue;
       }
 
-      if (!isElementVisible(el)) continue;
+      // The scan's sighting decides the node's budget now, before it has
+      // text: a re-keyed node that mounts empty or hidden inherits as the
+      // replacement it is, and a node already present keeps its own when a
+      // sibling on its id leaves.
+      this.budgets.sight(el, stableKey(el), now);
 
-      // Skip elements with no meaningful text
+      // A hidden match is parked with '' (tracked by its own observer) and not
+      // read: a reveal by style alone — own opacity / display / visibility, or
+      // an ancestor's display, opacity or visibility — produces no childList
+      // record, so no scan would ever revisit it; the parked step re-checks
+      // its visibility on every poll and read and captures it once shown. Its
+      // budget was decided by the sighting above, so a re-keyed node mounted
+      // hidden keeps the budget it inherited.
+      if (!isElementVisible(el, this.visibilityMemo)) {
+        this.park(el, '', false);
+        continue;
+      }
+
+      // A visible element with no text yet is parked with '' (tracked by its
+      // own observer), so later scans re-read it only when it mutates, and an
+      // in-place fill — a characterData change the document observer never
+      // sees — reaches the poll's parked step. The cost moves from a clone
+      // per scan to the parked step's visibility and redaction check: each
+      // poll and each public read visits every connected element parked empty
+      // (e.g. a permanently empty role="alert" form placeholder), and each scan
+      // the ones its selector still matches; one that is hidden — first seen
+      // hidden by the scan, or hidden since — pays only the visibility half,
+      // and is cloned only once it is shown (and only if it mutated or its
+      // visibility flipped).
       const message = extractMessage(el);
-      if (!message) continue;
+      if (!message) {
+        this.park(el, '', true);
+        continue;
+      }
 
-      if (this.admitCapture(el, message, now)) this.captureToast(el, message, now);
+      // `el` was found visible above, in this pass.
+      if (this.admitCapture(el, message, now, true)) this.captureToast(el, message, now, true);
     }
   }
 
@@ -681,11 +874,18 @@ export class ToastCapture {
    * Elements with neither get a fresh `toast-<n>` per announcement.
    *
    * Every caller asks `admitCapture` first, so the announcement budget has one
-   * owner. The element's own observer is attached here if it has none.
+   * owner. Every current caller's `visible` is `true` (it is reached only with
+   * a non-empty message read from an element found visible in this pass); the
+   * parameter keeps that verdict explicit at each call site.
+   *
+   * The element's own observer is attached here if it has none, seeded
+   * with `visible`, the verdict the caller computed for `el` in this pass (the
+   * scan's `isElementVisible`, a reconcile's `trackedVisible`), so a second
+   * `getComputedStyle` does not repeat it.
    */
-  private captureToast(el: Element, message: string, now: number): void {
+  private captureToast(el: Element, message: string, now: number, visible: boolean): void {
     this.parked.delete(el);
-    this.track(el);
+    this.track(el, visible);
 
     const id = this.resolveId(el, now);
     const level = inferLevel(el);
@@ -739,6 +939,7 @@ export class ToastCapture {
       }
 
       this.pruneRecent();
+      this.budgets.prune(now);
     });
   }
 
@@ -754,7 +955,8 @@ export class ToastCapture {
       this.untrack(el);
       return;
     }
-    const message = this.trackedVisible(el) ? this.readTracked(el, parkedMessage) : '';
+    const visible = this.trackedVisible(el);
+    const message = visible ? this.readTracked(el, parkedMessage) : '';
 
     const budget = this.budgets.get(el);
     if (budget?.suppressed) {
@@ -768,8 +970,8 @@ export class ToastCapture {
       // began, so even a text equal to an earlier announcement is not shown in
       // `active` until it is captured again.
       budget.suppressed = false;
-      if (message && this.admitCapture(el, message, now)) {
-        this.captureToast(el, message, now);
+      if (message && this.admitCapture(el, message, now, visible)) {
+        this.captureToast(el, message, now, visible);
       }
       return;
     }
@@ -780,27 +982,29 @@ export class ToastCapture {
       if (parkedMessage !== '') this.parked.set(el, '');
       return;
     }
-    if (message !== parkedMessage && this.admitCapture(el, message, now)) {
-      this.captureToast(el, message, now);
+    if (message !== parkedMessage && this.admitCapture(el, message, now, visible)) {
+      this.captureToast(el, message, now, visible);
     }
   }
 
   /**
    * The announcement budget's one owner, asked before every `captureToast`.
-   * Under `maxAnnouncementsPerWindow` captures of `el` within
-   * `announcementWindowMs` it records `now` and admits the capture. Otherwise
-   * — or while `el` is already suppressed — it withholds it: `el` is
-   * suppressed and parked with the withheld text. Callers pass an element
-   * with no entry in `active` (the active reconcile dismisses the old entry
-   * before asking; the scan skips active elements; a parked element has none),
-   * so no withheld word is left in `active`.
+   * `el`'s budget is the one the scan decided at its first sighting — its
+   * own, or for a re-keyed node the warm budget of the node it replaced in
+   * the same scan batch (`AnnouncementBudgets.sight`). Under
+   * `maxAnnouncementsPerWindow` captures within `announcementWindowMs` it
+   * records `now` and admits the capture. Otherwise — or while the budget is
+   * already suppressed — it withholds it: `el` is suppressed and parked with
+   * the withheld text, its tracking seeded with `visible` (the caller's
+   * verdict for `el` in this pass; `true` for every current caller, which
+   * holds a non-empty message read from a visible element). Callers pass an element with no entry in `active` (the
+   * active reconcile dismisses the old entry before asking; the scan skips
+   * active elements; a parked element has none), so no withheld word of `el`
+   * is left in `active`; a gone predecessor's entry is the next reconcile's
+   * (see the header comment).
    */
-  private admitCapture(el: Element, message: string, now: number): boolean {
-    let budget = this.budgets.get(el);
-    if (!budget) {
-      budget = { captures: [], suppressed: false, lastChangedAt: now };
-      this.budgets.set(el, budget);
-    }
+  private admitCapture(el: Element, message: string, now: number, visible: boolean): boolean {
+    const budget = this.budgets.getOrCreate(el, stableKey(el), now);
     if (!budget.suppressed) {
       const windowMs = this.config.announcementWindowMs;
       budget.captures = budget.captures.filter((t) => now - t < windowMs);
@@ -811,7 +1015,8 @@ export class ToastCapture {
       budget.suppressed = true;
     }
     budget.lastChangedAt = now;
-    this.park(el, message);
+    // Seeded with the caller's verdict from this pass, like `captureToast`.
+    this.park(el, message, visible);
     return false;
   }
 
@@ -829,9 +1034,13 @@ export class ToastCapture {
     this.reconciling = true;
     const queued: ToastEventData[] = [];
     this.pendingEvents = queued;
+    // Created after the reentrancy guard, so a nested call cannot replace or
+    // drop the running pass's memo.
+    this.visibilityMemo = new Map();
     try {
       pass();
     } finally {
+      this.visibilityMemo = null;
       this.pendingEvents = null;
       this.reconciling = false;
     }
@@ -881,7 +1090,8 @@ export class ToastCapture {
       // A changed text is a new announcement: the old one goes to `recent`.
       // Over the budget, `admitCapture` parks the element suppressed instead.
       this.dismissToast(id, now);
-      if (this.admitCapture(el, message, now)) this.captureToast(el, message, now);
+      // Visible: the hidden case returned above, on this pass's verdict.
+      if (this.admitCapture(el, message, now, true)) this.captureToast(el, message, now, true);
       return;
     }
 
@@ -899,17 +1109,26 @@ export class ToastCapture {
     }
   }
 
-  private park(el: Element, message: string): void {
+  /**
+   * Park `el` with `message` and track it. `visible` is a verdict the caller
+   * has just computed; passing it spares `track` a second `isElementVisible`
+   * (a `getComputedStyle`) on a first sighting.
+   */
+  private park(el: Element, message: string, visible?: boolean): void {
     this.parked.set(el, message);
-    this.track(el);
+    this.track(el, visible);
   }
 
   // ==========================================================================
   // Private: Re-read gate (one MutationObserver per tracked element)
   // ==========================================================================
 
-  /** Start tracking `el` (attach its own observer) if it is not tracked yet. */
-  private track(el: Element): void {
+  /**
+   * Start tracking `el` (attach its own observer) if it is not tracked yet.
+   * `visible` seeds the visibility verdict when the caller has just computed
+   * it; otherwise it is computed here.
+   */
+  private track(el: Element, visible?: boolean): void {
     if (this.tracked.has(el)) return;
     const observer = new MutationObserver(() => {
       this.dirty.add(el);
@@ -917,7 +1136,7 @@ export class ToastCapture {
     observer.observe(el, TRACKED_OBSERVER_OPTIONS);
     this.tracked.set(el, {
       observer,
-      visible: isElementVisible(el),
+      visible: visible ?? isElementVisible(el, this.visibilityMemo),
       redacted: isContentRedacted(el as HTMLElement),
     });
   }
@@ -954,11 +1173,12 @@ export class ToastCapture {
 
   /**
    * `isElementVisible`, ungated, recording a flip of a tracked element's
-   * verdict as dirty: an ancestor's style change produces no record in the
-   * element's own observer, yet it changes what a re-read would see.
+   * verdict as dirty: an ancestor's style change (its `display`, opacity or
+   * `visibility`) produces no record in the element's own observer, yet it
+   * changes what a re-read would see.
    */
   private trackedVisible(el: Element): boolean {
-    const visible = isElementVisible(el);
+    const visible = isElementVisible(el, this.visibilityMemo);
     const entry = this.tracked.get(el);
     if (entry && entry.visible !== visible) {
       entry.visible = visible;
@@ -993,7 +1213,7 @@ export class ToastCapture {
    * otherwise both are visible and the new entry gets `${id}#<n>`.
    */
   private resolveId(el: Element, now: number): string {
-    const base = el.id || el.getAttribute('data-testid') || `toast-${++this.idCounter}`;
+    const base = stableKey(el) || `toast-${++this.idCounter}`;
     const holder = this.activeToasts.get(base);
     if (!holder || holder.element === el) return base;
 

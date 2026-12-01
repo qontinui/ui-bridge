@@ -8,6 +8,7 @@
 
 import type {
   RegisteredElement,
+  ElementState,
   ElementAssertionSpec,
   ElementAssertionFailure,
   ElementAssertionResult,
@@ -22,6 +23,7 @@ import { serializeElementCustomActions } from '../core/element-actions';
 import {
   applyCanonicalFindFilter,
   isFindRefusalError,
+  reportedState,
   type CanonicalFindContext,
   type CanonicalFindCriteria,
 } from '../core/find-filter';
@@ -32,7 +34,9 @@ import {
   type ElementProjectionRequest,
 } from '../core/element-projection';
 import { pageSentinelState, resolvePageSentinel } from '../core/page-sentinel';
+import { focusAndReadBack } from '../core/composed-tree';
 import { truncateCodePoints } from '../core/text';
+import { withoutInspectorPanelRecords } from '../core/inspector-panel';
 import {
   buildKeyboardEventInit,
   normalizeKeyDescriptors,
@@ -68,6 +72,7 @@ import {
   readHandlerErrorEnvelope,
   DefaultActionExecutor,
   getClickRefusal,
+  refusedWhenNativelyDisabled,
   requestFormSubmit,
   dispatchRightClick,
   dispatchMiddleClick,
@@ -76,6 +81,7 @@ import {
   forcePseudoState,
   releaseHeldAfterDispatch,
   releaseForcedPseudoState,
+  revealSourceOf,
   type ForcedHoverActionReport,
   type ForcedPseudoReleaseReport,
 } from '../control/forced-hover';
@@ -96,6 +102,7 @@ import {
   clearArm,
   formOwnerArm,
   clickTargetArm,
+  focusArm,
   selectArm,
   setValueArm,
   textEntryArm,
@@ -149,6 +156,7 @@ import {
   readInteractionBlockers,
   readTitleAttr,
 } from '../core/a11y';
+import { isRenderedForAction, readElementVisibility } from '../core/element-state';
 import { readLiveValue, readLiveText } from '../control/value-mutation';
 import {
   pollWaitForElement,
@@ -222,10 +230,26 @@ import {
 } from './element-command-payload';
 import { evaluateVisionAssertions } from '../vision/dom-assertions';
 import { VisionAssertRequestError } from '../vision/assertion-request';
+import { createInstrumentUnavailable, noCapture } from '../core/instrument-unavailable';
 
 // ============================================================================
 // Types
 // ============================================================================
+
+/**
+ * A dispatcher refusal that names its cause with a `code`, so the relay's
+ * thrown-error arm (`codeOfThrown`) classifies it by type and never by
+ * wording. The message is the one a caller reads; reword it freely.
+ */
+class CommandDispatchError extends Error {
+  constructor(
+    message: string,
+    readonly code: 'UNSUPPORTED_ACTION' | 'ELEMENT_NOT_FOUND' | 'VALIDATION_ERROR'
+  ) {
+    super(message);
+    this.name = 'CommandDispatchError';
+  }
+}
 
 /** Registry interface for state management access */
 export interface RegistryAccess {
@@ -519,6 +543,20 @@ function createActionFailure(
   };
 }
 
+// `createInstrumentUnavailable` / `noCapture` live in `../core/instrument-unavailable`,
+// shared with the direct HTTP transport (`server/handlers.ts`).
+const noIdleDetector = () =>
+  createInstrumentUnavailable(
+    'IDLE_DETECTOR_UNAVAILABLE',
+    'No idle detector is available in this page, so whether it is idle is UNKNOWN (not idle)'
+  );
+/** A detector is present but lacks the method this action needs. */
+const idleDetectorLacks = (method: 'waitForSignal' | 'waitFor', subject: string) =>
+  createInstrumentUnavailable(
+    'IDLE_DETECTOR_UNAVAILABLE',
+    `The idle detector in this page has no ${method} method, so whether ${subject} is UNKNOWN (not idle)`
+  );
+
 /**
  * The relay's refusal envelope for a click `getClickRefusal` blocked, from the
  * pre-dispatch guard. (`submit` used to share it through a no-form click
@@ -781,10 +819,13 @@ function inProcessComponentNotFoundMessage(id: string): string {
  *   2026-09-11. An inline copy here would have to be re-found and re-fixed on
  *   every future shape change; a call cannot drift.
  */
-function elementToFindResult(e: RegisteredElement) {
-  // `getState()` first: on a media element it re-captures the observation,
-  // so the top-level `mediaMetadata` below is as fresh as `state`'s.
-  const state = e.getState();
+function elementToFindResult(
+  e: RegisteredElement,
+  // The read the find filter already made for this row (`reportedState`),
+  // else the caller's own `getState()`, so a kept row's state is read once
+  // and reports what decided it.
+  state: ElementState
+) {
   return {
     id: e.id,
     type: e.type,
@@ -1142,7 +1183,9 @@ function enableChangeTracking() {
   if (changeObserver) return;
   changeObserver = new MutationObserver((mutations) => {
     if (!changeBufferEnabled) return;
-    for (const m of mutations) {
+    // The debug inspector panel's own DOM (its root's `pointer-events`
+    // toggle, its re-renders) is not a page change.
+    for (const m of withoutInspectorPanelRecords(mutations)) {
       changeBuffer.push({
         timestamp: Date.now(),
         type: m.type,
@@ -1665,10 +1708,13 @@ export async function executeCommand(
       // Computed from public registry APIs; degrades gracefully if the global
       // registry is unavailable for any reason.
       let route: string | undefined;
+      // `contentDropped` stays absent (UNKNOWN) in the fallback: a registry this
+      // could not read has not said that nothing was dropped.
       let registration: {
         totalRegistered: number;
         everHadRegistrations: boolean;
         byRoute: Record<string, { count: number; ids: string[] }>;
+        contentDropped?: number;
       } = {
         totalRegistered: elements.length,
         everHadRegistrations: false,
@@ -1681,6 +1727,9 @@ export async function executeCommand(
           everHadRegistrations: reg.hasEverHadRegistrations(),
           byRoute: reg.getCountsByRoute(),
         };
+        // Absent while a counting source has not measured: UNKNOWN, not 0.
+        const contentDropped = reg.getContentDropped();
+        if (contentDropped !== undefined) registration.contentDropped = contentDropped;
       } catch {
         // Fall back to the conservative default above.
       }
@@ -1791,7 +1840,7 @@ export async function executeCommand(
         // its read answers the projection off it (core/page-sentinel.ts).
         const page = resolvePageSentinel(payload.id, 'read');
         if (page) return pageSentinelState(payload.id as string, page, projection);
-        throw new Error(`Element ${payload.id} not found`);
+        throw new CommandDispatchError(`Element ${payload.id} not found`, 'ELEMENT_NOT_FOUND');
       }
       const state = el.getState();
       // Spread the full canonical `ElementState` so callers see every field
@@ -2019,10 +2068,19 @@ export async function executeCommand(
             startTime,
             el
           );
-        const isVis =
-          domEl.offsetParent !== null &&
-          getComputedStyle(domEl).visibility !== 'hidden' &&
-          getComputedStyle(domEl).display !== 'none';
+        // NOT the canonical visibility verdict, deliberately: the dispatch
+        // gate asks "is the node rendered at all" (`isRenderedForAction`,
+        // `core/element-state`). Both arms share that check and its scope:
+        // it runs before every action on a registered element except
+        // `unhover` (below) and a page-sentinel `scroll` (above), here and in
+        // the HTTP executor's pre-dispatch gate (`performAction`), which adds
+        // explicit inline zero-size and -9999px off-screen reads on top for
+        // click-like actions only. The canonical
+        // verdict would wrongly refuse here: an `off-screen` target is
+        // scrolled into view by the action, an `occluded` one is the click
+        // gate's (and the caller's) concern, and an `opacity: 0` control (its
+        // `hidden` reason, e.g. a styled file input) still takes input.
+        const isVis = isRenderedForAction(domEl);
         // `unhover` releases the page's single forced hover whichever element
         // it names, and that element is often the one the release just hid
         // again: it is never refused for visibility or `disabled`.
@@ -2043,9 +2101,19 @@ export async function executeCommand(
         const clickRefusal = getClickRefusal(domEl, request.action);
         if (clickRefusal)
           return createClickRefusalFailure(id, request.action, clickRefusal, startTime);
-        // Every other action: native `disabled` only. A hover-revealed
-        // `pointer-events:none` target must still be focusable, typeable, etc.
-        if (readDisabledSignals(domEl).disabled && !isUnhover)
+        // Every other action: native `disabled` only, and only for a verb
+        // `refusedWhenNativelyDisabled` names — a mutating one or a custom
+        // action; `hover`, `unhover`, `scroll`, `scrollIntoView` and `blur`
+        // pass, as in the executor. A hover-revealed `pointer-events:none`
+        // target must still be focusable, typeable, etc.
+        if (
+          !isUnhover &&
+          refusedWhenNativelyDisabled(
+            request.action,
+            el.customActions?.[request.action] !== undefined
+          ) &&
+          readDisabledSignals(domEl).disabled
+        )
           return createActionFailure(
             id,
             'ELEMENT_NOT_ENABLED',
@@ -2092,7 +2160,9 @@ export async function executeCommand(
       // A missing or non-string verb never reaches this point: the payload
       // grammar at the top of this case refuses it as INVALID_REQUEST, so
       // `request.action` is a non-empty string from here on.
-      const revealSource = { getAllElements: () => registry.getAllElements() };
+      // The registry and its discovery rescan, shared by both relay arms
+      // (`hover`, `hoverClick`), exactly as the executor's `revealSource()`.
+      const revealSource = revealSourceOf(registry);
       try {
         // Custom-action precedence — a registered handler wins over a
         // same-named built-in. This is the SAME defect, and the same fix, as
@@ -2165,9 +2235,29 @@ export async function executeCommand(
             dispatchRealClick(dom);
             break;
           }
-          case 'focus':
-            dom.focus();
+          case 'focus': {
+            const arm = focusArm(dom);
+            if (!arm.ok) return refuse(createKindRefusalFailure(id, 'focus', arm, startTime));
+            // Read back, as the executor's `performFocus` does: a `focus()` the
+            // browser ignored (an unrendered or inert node) is a dispatched
+            // failure, not a success.
+            if (!focusAndReadBack(dom)) {
+              const failure = createActionFailure(
+                id,
+                'UB-ACTION-FAILED',
+                'focus did not land on the element (focus_not_taken)',
+                startTime
+              );
+              return settleDispatched({
+                ...failure,
+                failureDetails: {
+                  ...failure.failureDetails,
+                  context: { action: 'focus', reason: 'focus_not_taken' },
+                },
+              });
+            }
             break;
+          }
           case 'blur':
             dom.blur();
             break;
@@ -2808,10 +2898,13 @@ export async function executeCommand(
       // "page not hydrated/registered yet" (`everHadRegistrations: false`)
       // from "genuinely zero matches" (`true` + empty). Degrades gracefully
       // to the conservative default if the registry probe throws.
+      // `contentDropped` stays absent (UNKNOWN) in the fallback: a registry this
+      // could not read has not said that nothing was dropped.
       let registration: {
         totalRegistered: number;
         everHadRegistrations: boolean;
         byRoute: Record<string, { count: number; ids: string[] }>;
+        contentDropped?: number;
       } = {
         totalRegistered: elements.length,
         everHadRegistrations: false,
@@ -2824,17 +2917,26 @@ export async function executeCommand(
           everHadRegistrations: reg.hasEverHadRegistrations(),
           byRoute: reg.getCountsByRoute(),
         };
+        // Absent while a counting source has not measured: UNKNOWN, not 0.
+        const contentDropped = reg.getContentDropped();
+        if (contentDropped !== undefined) registration.contentDropped = contentDropped;
       } catch {
         // Fall back to the conservative default above.
       }
       // The request-scoped projection (`properties` / `attributes`), read off
       // each RETURNED row's live node. See `core/element-projection.ts`.
       const projection = filterCtx.projection;
-      const findElements = filtered.map((e) =>
-        projection
-          ? { ...elementToFindResult(e), projection: projectElement(e.element, projection) }
-          : elementToFindResult(e)
-      );
+      const findElements = filtered.map((e) => {
+        // The state (the filter's own read, else `getState()` here) is taken
+        // before the row is built: on a media element `getState()` re-captures
+        // the observation, so the top-level `mediaMetadata` is as fresh as
+        // `state`.
+        const row = elementToFindResult(
+          e,
+          (reportedState(filterCtx, e) as ElementState | undefined) ?? e.getState()
+        );
+        return projection ? { ...row, projection: projectElement(e.element, projection) } : row;
+      });
       return {
         elements: findElements,
         total: filtered.length,
@@ -3554,7 +3656,9 @@ export async function executeCommand(
       };
       const timeout = opts.timeout ?? opts.options?.timeout ?? 5000;
       return new Promise((resolve) => {
-        const observer = new MutationObserver(() => {
+        const observer = new MutationObserver((records) => {
+          // The debug inspector panel's own DOM is not a change.
+          if (withoutInspectorPanelRecords(records).length === 0) return;
           observer.disconnect();
           resolve({ changed: true, timestamp: Date.now() });
         });
@@ -3608,7 +3712,7 @@ export async function executeCommand(
         // the same false success a selector-only predicate produced before
         // its arm existed. Refuse it rather than answer with an arbitrary
         // element.
-        throw new Error(EMPTY_WAIT_PREDICATE_MESSAGE);
+        throw new CommandDispatchError(EMPTY_WAIT_PREDICATE_MESSAGE, 'VALIDATION_ERROR');
       }
       const requirement = req.requirement ?? 'registered';
       const pollMs = Math.min(
@@ -3672,11 +3776,11 @@ export async function executeCommand(
         if (requirement === 'registered') return true;
 
         if (requirement === 'visible') {
-          if (typeof el.visible === 'boolean') return el.visible;
-          if (!domEl) return false;
-          if (domEl.offsetParent === null) return false;
-          const rect = domEl.getBoundingClientRect();
-          return rect.width > 0 && rect.height > 0;
+          // The canonical verdict on the live node (`core/element-state`)
+          // whenever there is one; the registry's tracked `visible` (a
+          // bounding-box hint) only without a node.
+          if (domEl) return readElementVisibility(domEl).visible;
+          return el.visible === true;
         }
 
         if (requirement === 'has-layout') {
@@ -3877,16 +3981,19 @@ export async function executeCommand(
           case 'present':
             return true;
           case 'visible': {
+            // The canonical verdict (`core/element-state`): laid out, not
+            // hidden, in the viewport and not fully occluded or clipped.
             if (!domEl) return false;
-            if (domEl.offsetParent === null) return false;
-            const rect = domEl.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0;
+            return readElementVisibility(domEl).visible;
           }
           case 'clickable': {
+            // "The next click would not be refused" by THIS arm's click path,
+            // the relay `executeElementAction`: its dispatch gate's render
+            // check (`isRenderedForAction`), NOT the visibility verdict (a
+            // below-the-fold or opacity:0 control is clicked), plus the
+            // interaction blockers.
             if (!domEl) return false;
-            if (domEl.offsetParent === null) return false;
-            const rect = domEl.getBoundingClientRect();
-            if (rect.width <= 0 || rect.height <= 0) return false;
+            if (!isRenderedForAction(domEl)) return false;
             // Same predicate as `ElementState.enabled` and the click-path
             // pre-check, so "clickable" means the next click is not refused.
             return !isInteractionBlocked(readInteractionBlockers(domEl));
@@ -5015,7 +5122,7 @@ export async function executeCommand(
         limit = 100,
       } = payload as { type?: string; since?: number; limit?: number };
       const cap = g.browserCapture;
-      if (!cap) return { events: [], timestamp: Date.now() };
+      if (!cap) return noCapture('its browser events are UNKNOWN (not none)');
       let events: unknown[];
       if (type) events = cap.getByType(type);
       else if (since) events = cap.getSince(since);
@@ -5026,16 +5133,17 @@ export async function executeCommand(
     case 'getTimeline': {
       const { since, limit = 100 } = payload as { since?: number; limit?: number };
       const cap = g.browserCapture;
-      if (!cap) return { events: [], timestamp: Date.now() };
+      if (!cap) return noCapture('its event timeline is UNKNOWN (not empty)');
       const events = since ? cap.getSince(since) : cap.getRecent(limit);
       return { events: events.slice(0, limit), timestamp: Date.now() };
     }
 
     case 'getHealthReport': {
       const cap = g.browserCapture;
-      const errors = cap ? cap.getConsoleRecent(50) : [];
-      const memTrend = cap?.getMemoryTrend?.() ?? null;
-      const overlays = cap?.getFrameworkOverlays?.() ?? null;
+      if (!cap) return noCapture('its health is UNKNOWN (not healthy)');
+      const errors = cap.getConsoleRecent(50);
+      const memTrend = cap.getMemoryTrend?.() ?? null;
+      const overlays = cap.getFrameworkOverlays?.() ?? null;
       return {
         healthy: errors.length === 0,
         errorCount: errors.length,
@@ -5091,11 +5199,12 @@ export async function executeCommand(
         groupBy?: 'fingerprint' | 'message' | 'source';
       };
       const cap = g.browserCapture;
+      // Flat and grouped alike: no capture means the errors are UNKNOWN.
       if (!cap) {
-        if (group) {
-          return { groups: [], totalErrors: 0, totalGroups: 0, timestamp: Date.now() };
-        }
-        return { errors: [], timestamp: Date.now() };
+        return noCapture(
+          'its console errors are UNKNOWN (not zero)',
+          'No console capture is installed in this page'
+        );
       }
       const errors = since ? cap.getConsoleSince(since) : cap.getConsoleRecent(limit);
 
@@ -5277,7 +5386,7 @@ export async function executeCommand(
 
     case 'getNetworkChains': {
       const cap = g.browserCapture;
-      if (!cap) return { chains: [], timestamp: Date.now() };
+      if (!cap) return noCapture('its network chains are UNKNOWN (not none)');
       const events = cap.getByType('network');
       return { chains: events.slice(-((payload.limit as number) || 50)), timestamp: Date.now() };
     }
@@ -5395,15 +5504,19 @@ export async function executeCommand(
 
     case 'startErrorSession': {
       const { label } = payload as { label?: string };
+      // Refused, not started: a session whose baseline is an unmeasured `[]`
+      // would report every later error as new.
+      const cap = g.browserCapture;
+      if (!cap) {
+        return noCapture('its starting errors are UNKNOWN, and an error session cannot be started');
+      }
       currentErrorSession = {
         id: `session-${Date.now()}`,
         label,
         startTime: Date.now(),
-        errors: [],
+        // Capture current errors as starting point
+        errors: [...cap.getConsoleRecent(100)] as unknown[],
       };
-      // Capture current errors as starting point
-      const cap = g.browserCapture;
-      if (cap) currentErrorSession.errors = [...cap.getConsoleRecent(100)] as unknown[];
       return {
         sessionId: currentErrorSession.id,
         startTime: currentErrorSession.startTime,
@@ -5413,9 +5526,11 @@ export async function executeCommand(
 
     case 'endErrorSession': {
       if (!currentErrorSession) return { success: false, error: 'No active error session' };
-      currentErrorSession.endTime = Date.now();
       const cap = g.browserCapture;
-      const currentErrors = cap ? cap.getConsoleSince(currentErrorSession.startTime) : [];
+      // Refused before the session is touched: its new errors are unmeasured.
+      if (!cap) return noCapture("the error session's new errors are UNKNOWN (not none)");
+      currentErrorSession.endTime = Date.now();
+      const currentErrors = cap.getConsoleSince(currentErrorSession.startTime);
       const session = {
         ...currentErrorSession,
         newErrors: currentErrors,
@@ -5432,7 +5547,9 @@ export async function executeCommand(
     case 'captureErrorBaseline': {
       const { label } = payload as { label: string };
       const cap = g.browserCapture;
-      const errors = cap ? cap.getConsoleRecent(200) : [];
+      // No baseline is stored: an unmeasured `[]` would make every later error "new".
+      if (!cap) return noCapture('its baseline errors are UNKNOWN (not zero)');
+      const errors = cap.getConsoleRecent(200);
       errorBaselines.set(label, { label, timestamp: Date.now(), errors: errors as unknown[] });
       return { success: true, label, errorCount: errors.length, timestamp: Date.now() };
     }
@@ -5444,7 +5561,8 @@ export async function executeCommand(
       const baseline = errorBaselines.get(label);
       if (!baseline) return { success: false, error: `Baseline '${label}' not found` };
       const cap = g.browserCapture;
-      const current = cap ? cap.getConsoleRecent(200) : [];
+      if (!cap) return noCapture('its current errors are UNKNOWN (not zero)');
+      const current = cap.getConsoleRecent(200);
       return {
         baseline: { label, errorCount: baseline.errors.length, timestamp: baseline.timestamp },
         current: { errorCount: current.length, timestamp: Date.now() },
@@ -5455,14 +5573,17 @@ export async function executeCommand(
     case 'getErrorSnapshots': {
       const { limit = 10 } = payload as { limit?: number };
       const cap = g.browserCapture;
-      const errors = cap ? cap.getConsoleRecent(limit) : [];
+      if (!cap) return noCapture('its error snapshots are UNKNOWN (not none)');
+      const errors = cap.getConsoleRecent(limit);
       return { snapshots: errors, timestamp: Date.now() };
     }
 
     case 'getErrorReport': {
+      // Refused as a WHOLE read (not per half), as the direct transport does.
       const cap = g.browserCapture;
-      const errors = cap ? cap.getConsoleRecent(50) : [];
-      const overlays = cap?.getFrameworkOverlays?.() ?? null;
+      if (!cap) return noCapture('its error report is UNKNOWN (not healthy)');
+      const errors = cap.getConsoleRecent(50);
+      const overlays = cap.getFrameworkOverlays?.() ?? null;
       return {
         healthy: errors.length === 0,
         recentErrors: errors.slice(0, 20),
@@ -5815,36 +5936,36 @@ export async function executeCommand(
 
     case 'getIdleStatus': {
       const detector = await getIdleDetector();
-      if (!detector) return { idle: true, signals: {}, timestamp: Date.now() };
+      if (!detector) return noIdleDetector();
       return detector.getStatus();
     }
 
     case 'getIdleSignalStatus': {
       const detector = await getIdleDetector();
-      if (!detector) return { idle: true, timestamp: Date.now() };
+      if (!detector) return noIdleDetector();
       return detector.getSignalStatus(payload.signal as string);
     }
 
     case 'waitForIdle': {
       const detector = await getIdleDetector();
-      if (!detector) return { idle: true, timestamp: Date.now() };
+      if (!detector) return noIdleDetector();
       return detector.waitForIdle(payload);
     }
 
     case 'waitForSignalIdle': {
       const detector = await getIdleDetector();
-      if (!detector) return { idle: true, timestamp: Date.now() };
+      if (!detector) return noIdleDetector();
       const { signal, ...opts } = payload;
       if (detector.waitForSignal) return detector.waitForSignal(signal as string, opts);
-      return { idle: true, timestamp: Date.now() };
+      return idleDetectorLacks('waitForSignal', 'the signal is idle');
     }
 
     case 'waitForTargets': {
       const detector = await getIdleDetector();
-      if (!detector) return { idle: true, timestamp: Date.now() };
+      if (!detector) return noIdleDetector();
       const { targets, ...opts } = payload as { targets: unknown[]; [k: string]: unknown };
       if (detector.waitFor) return detector.waitFor(targets as never[], opts);
-      return { idle: true, timestamp: Date.now() };
+      return idleDetectorLacks('waitFor', 'the targets are idle');
     }
 
     // ======================================================================
@@ -6254,6 +6375,6 @@ export async function executeCommand(
     // ======================================================================
 
     default:
-      throw new Error(`Unknown command action: ${action}`);
+      throw new CommandDispatchError(`Unknown command action: ${action}`, 'UNSUPPORTED_ACTION');
   }
 }

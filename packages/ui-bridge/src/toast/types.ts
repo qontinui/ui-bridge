@@ -84,7 +84,16 @@ export interface ToastCaptureConfig {
    * exceed it is withheld: the element's entry leaves `active`, it is
    * suppressed, and its further changes are absorbed silently until it has
    * been unchanged for `announcementWindowMs`; its settled text, if not empty,
-   * is then announced once. A value below 1 is clamped to 1 and a fraction is
+   * is then announced once. A re-keyed element is the same element: a new
+   * node on the same `id` / `data-testid` that replaces a node removed in the
+   * same scan batch (every mutation before the debounced scan runs, which can
+   * span several tasks) continues that node's budget while it is warm (a
+   * framework that replaces the node on every tick, e.g. React `key={count}`,
+   * is held to the same bound), decided when the new node first appears,
+   * even before it has text. A node that appears after the previous one left
+   * in an earlier batch is a new toast with its own budget, as is a second
+   * node on that id that was already present (even empty); an element with
+   * neither attribute is budgeted per node. A value below 1 is clamped to 1 and a fraction is
    * rounded down. There is no unlimited setting, by design (the budget is
    * tuned, not switched off): `Infinity`, `NaN` or any other non-finite value
    * means the default.

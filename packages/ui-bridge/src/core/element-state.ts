@@ -4,19 +4,15 @@
  * The registry (`core/registry.ts`, every registered element's `getState()`
  * and so every snapshot entry), the action executor
  * (`control/action-executor.ts`, action responses, find/discover rows and the
- * wait loop), the render-log capture (`render-log/dom-capture.ts`) and the
- * debug inspector (`debug/inspector.tsx`) all delegate here. Before this
+ * wait loop), the render-log capture (`render-log/dom-capture.ts`), the
+ * debug inspector (`debug/inspector.tsx`), the un-registered DOM-fallback
+ * scan (`server/dom-fallback.ts`) and the find filter's `include_hidden: false`
+ * arm (`core/find-filter.ts`, through {@link readElementVisibility}) all
+ * delegate here. Before this
  * module existed each of those carried its own copy, with four different
  * `visible` algorithms behind one field name (plan
  * `2026-11-08-ui-bridge-element-state-has-two-readers-and-no-aria-busy`, D1).
  * A second reader is the defect class; extend this one instead.
- *
- * ONE divergent builder remains: `server/dom-fallback.ts` (the un-registered
- * fallback scan) builds its own narrower state, with an `offsetParent`-based
- * `visible`. It is recorded as plan-library follow-up edge
- * a6fec76c-8233-40cd-8313-82c06c479ac5 (plan
- * `2026-11-08-ui-bridge-element-state-has-two-readers-and-no-aria-busy`), not
- * a sanctioned second algorithm.
  *
  * Moved out of `core/registry.ts`. §4.6: every DOM-derived TEXT field —
  * `accessibleName`, `textContent`, `value`, the option lists, `href`,
@@ -31,6 +27,7 @@
 
 import type { ElementState } from './types';
 import { projectComputedStyles } from './computed-styles';
+import { clipBoxOf, clipScrollableAt, insideClip, type ClipBox } from './clip-box';
 import {
   readAriaLabelAttr,
   readTitleAttr,
@@ -39,6 +36,7 @@ import {
   resolveAccessibleName,
 } from './a11y';
 import { classList } from './class-name';
+import { composedAncestry, effectiveOpacity, paintParent } from './composed-tree';
 import {
   verdictOf,
   elementRedaction,
@@ -129,17 +127,49 @@ function captureFormControlState(
  * ancestor's `aria-busy` is not inherited — see the field's doc comment in
  * `core/types.ts` for why.
  */
-export function readAriaBusy(element: Element): boolean {
+function readAriaBusy(element: Element): boolean {
   return element.getAttribute('aria-busy') === 'true';
 }
 
+/** The visibility family of {@link ElementState}: what {@link readElementVisibility} returns. */
+export type ElementVisibility = Pick<
+  ElementState,
+  'visible' | 'visibilityReason' | 'occludedBy' | 'occludedPct' | 'clippedPct' | 'clipScrollable'
+>;
+
+/** The layout reads the visibility verdict is built from, taken once per element. */
+interface LayoutReads {
+  rect: DOMRect;
+  computedStyle: CSSStyleDeclaration;
+  inViewport: boolean;
+}
+
 /**
- * Get the current state of an element
+ * The effective-opacity memo of the synchronous visibility pass in progress,
+ * or undefined outside one. See {@link withVisibilityPass}.
  */
-export function getElementState(element: HTMLElement): ElementState {
+let activeOpacityMemo: Map<Element, number> | undefined;
+
+/**
+ * Run `fn` (SYNCHRONOUSLY: never across an await or a yield, because the memo
+ * holds one moment of style) as one visibility pass. Every visibility verdict
+ * read inside it shares one `Map<Element, number>` of ancestor opacity
+ * products, so a loop over N elements reads each ancestor's style once instead
+ * of N x depth times. Nested passes share the outermost one's memo.
+ */
+export function withVisibilityPass<T>(fn: () => T): T {
+  if (activeOpacityMemo) return fn();
+  activeOpacityMemo = new Map();
+  try {
+    return fn();
+  } finally {
+    activeOpacityMemo = undefined;
+  }
+}
+
+function readLayout(element: HTMLElement): LayoutReads {
   const rect = element.getBoundingClientRect();
   const computedStyle = window.getComputedStyle(element);
-
   const inViewport =
     rect.width > 0 &&
     rect.height > 0 &&
@@ -147,6 +177,167 @@ export function getElementState(element: HTMLElement): ElementState {
     rect.bottom > 0 &&
     rect.left < window.innerWidth &&
     rect.right > 0;
+  return { rect, computedStyle, inViewport };
+}
+
+function visibilityFields(element: HTMLElement, layout: LayoutReads): ElementVisibility {
+  const v = computeVisibilityVerdict(
+    element,
+    layout.rect,
+    layout.computedStyle,
+    layout.inViewport,
+    activeOpacityMemo
+  );
+  return {
+    visible: v.visible,
+    visibilityReason: v.reason,
+    occludedBy: v.occludedBy,
+    occludedPct: v.occludedPct,
+    clippedPct: v.clippedPct,
+    clipScrollable: v.clipScrollable,
+  };
+}
+
+/**
+ * The canonical visibility verdict ALONE — the exact `visible`,
+ * `visibilityReason`, `occludedBy`, `occludedPct`, `clippedPct` and
+ * `clipScrollable` {@link getElementState} reports (it delegates here), without
+ * the accessible name, text, style projection and form state a full read also
+ * builds. For a caller that needs only "is this element visible", such as the
+ * find filter's `include_hidden: false` arm over a live node (plan
+ * `2026-11-24-ui-bridge-find-visibility-and-fallback-label-read-the-canonical-verdicts`,
+ * D1). One algorithm: do not derive `visible` any other way.
+ */
+export function readElementVisibility(element: HTMLElement): ElementVisibility {
+  return visibilityFields(element, readLayout(element));
+}
+
+/**
+ * Is the node rendered at all — the check an ACTION is gated on, not the
+ * visibility verdict a row reports. True when the node is connected, is not
+ * `visibility: hidden` or `collapse` (computed, so an inherited value counts,
+ * e.g. a control inside a collapsed table row), has no
+ * `display: none` on itself or any FLAT-tree ancestor (its slot, a shadow
+ * host), and, when its parent hosts an open shadow root, is taken by a slot
+ * (an unslotted light-DOM child gets no box).
+ *
+ * Deliberately NOT {@link readElementVisibility}: an off-screen target is
+ * scrolled into view by the action, an occluded one is the caller's concern,
+ * and an `opacity: 0` control (a styled file input) still takes input, so the
+ * canonical verdict would refuse actions that dispatch.
+ *
+ * Used by the relay's `executeElementAction` dispatch gate and its
+ * wait-for-element `clickable` condition, and by the HTTP executor's click
+ * pre-check (`getClickVisibilityReason`, which the server `clickable`
+ * condition reads) — one check on both arms, so both refuse a click inside a
+ * `display: none` subtree and both `clickable` conditions agree on it.
+ *
+ * `visibility: collapse` is refused as `hidden` is (outside a table it behaves
+ * as `hidden`).
+ *
+ * An `<option>` (by `localName`, realm- and case-stable) is refused when it is
+ * itself `display: none` (e.g. `hidden`) or `visibility: hidden` / `collapse`,
+ * or sits in a `display: none` `<optgroup>`; otherwise it is judged by its
+ * `<select>`.
+ * Measured in headless Chromium: `checkVisibility()` is false for an option
+ * inside a closed dropdown (its select reads true) and for one inside a
+ * `display: none` subtree. Clicking a closed-dropdown option to select it is
+ * supported, so once the option's own style and optgroup pass, it is
+ * rendered exactly when its select is, and one inside a `display: none`
+ * subtree is not, because its select is not.
+ *
+ * Where the engine has `Element.checkVisibility()`, its default answer is used
+ * (it sees through closed shadow roots). A node whose own display is
+ * `contents` has no box of its own, so `checkVisibility()` would read it as
+ * hidden although its children render; for it the nearest flat-tree ancestor
+ * that is not `display: contents` is asked instead.
+ * The fallback walk cannot see into a CLOSED shadow root: `assignedSlot` and
+ * the host's `shadowRoot` both read `null` for it, so a light-DOM child of a
+ * closed host is treated as rendered whether or not a slot takes it, and the
+ * walk goes straight to the host past any slot.
+ *
+ * It replaced an `offsetParent !== null` test, which a browser also fails for
+ * a control that is itself `position: fixed` (plan-library edge e11dd943).
+ */
+export function isRenderedForAction(el: HTMLElement): boolean {
+  if (el.localName === 'option') {
+    // The option's OWN computed style first (an `<option hidden>` placeholder
+    // computes `display: none`; a `visibility: hidden` / `collapse` option),
+    // then a `display: none` <optgroup> around it: each says the option itself
+    // is hidden, whatever its select reports. Only then is it judged by its
+    // <select>.
+    const view = el.ownerDocument.defaultView ?? window;
+    const own = view.getComputedStyle(el);
+    if (own.display === 'none' || isHiddenVisibility(own.visibility)) return false;
+    const group = el.parentElement;
+    if (group?.localName === 'optgroup' && view.getComputedStyle(group).display === 'none') {
+      return false;
+    }
+    return isNodeRenderedForAction(el.closest('select') ?? el);
+  }
+  return isNodeRenderedForAction(el);
+}
+
+/** `hidden`, or `collapse` (which outside a table behaves as `hidden`). */
+function isHiddenVisibility(visibility: string): boolean {
+  return visibility === 'hidden' || visibility === 'collapse';
+}
+
+function isNodeRenderedForAction(el: HTMLElement): boolean {
+  if (!el.isConnected) return false;
+  const view = el.ownerDocument.defaultView ?? window;
+  // One read of the node's own style for both of its own signals.
+  const own = view.getComputedStyle(el);
+  if (isHiddenVisibility(own.visibility) || own.display === 'none') return false;
+  // A browser's own answer, where it has one: `checkVisibility()` with its
+  // defaults is false for a node with no box — `display: none` on it or any
+  // FLAT-tree ancestor (a shadow host, a slot), or a light-DOM child no slot
+  // takes — and, with `checkOpacity` / `checkVisibilityCSS` left off, ignores
+  // `opacity: 0` exactly as this check means to.
+  // A `display: contents` node has no box of its own, so `checkVisibility()`
+  // reads it as hidden although its children render: ask the nearest
+  // flat-tree ancestor that does have a box instead.
+  let probe: Element | null = el;
+  if (own.display === 'contents') {
+    // The ancestor answers for a boxless node's rendering only if a slot takes
+    // every `display: contents` node passed on the way up: an unslotted light
+    // child of an open shadow host is not rendered, though the host's
+    // `checkVisibility()` reads true. The same rule the fallback walk applies.
+    probe = null;
+    for (const node of composedAncestry(el)) {
+      const display = node === el ? own.display : view.getComputedStyle(node).display;
+      if (display !== 'contents') {
+        probe = node;
+        break;
+      }
+      if (node.parentElement?.shadowRoot && !node.assignedSlot) return false;
+    }
+  }
+  if (probe && typeof probe.checkVisibility === 'function') {
+    return probe.checkVisibility();
+  }
+  // Fallback, when `checkVisibility()` is unavailable (jsdom, older engines)
+  // or a `display: contents` node has no ancestor that is not itself
+  // `display: contents`: the same question by hand, walking the flat tree
+  // (`composedAncestry`: a slotted node's parent is its slot, a shadow root is
+  // crossed to its host).
+  for (const node of composedAncestry(el)) {
+    // An open shadow host renders only the children its slots take.
+    const parent = node.parentElement;
+    if (parent?.shadowRoot && !(node as Element & { assignedSlot?: unknown }).assignedSlot) {
+      return false;
+    }
+    if (node !== el && view.getComputedStyle(node).display === 'none') return false;
+  }
+  return true;
+}
+
+/**
+ * Get the current state of an element
+ */
+export function getElementState(element: HTMLElement): ElementState {
+  const layout = readLayout(element);
+  const { rect, computedStyle, inViewport } = layout;
 
   // §4.6 redaction boundary — when this element (or an ancestor) carries
   // `data-bridge-redact="true"`, we must scrub not just `state.value` but
@@ -185,13 +376,15 @@ export function getElementState(element: HTMLElement): ElementState {
   // Occlusion is computed once here and carried on the state, so every
   // consumer — discover, snapshot, page-health, the CI style gate, the
   // vision-core projection — sees the same verdict AND the same occluder.
-  const visibility = computeVisibilityVerdict(element, rect, computedStyle, inViewport);
+  const visibility = visibilityFields(element, layout);
 
   const state: ElementState = {
     visible: visibility.visible,
-    visibilityReason: visibility.reason,
+    visibilityReason: visibility.visibilityReason,
     occludedBy: visibility.occludedBy,
     occludedPct: visibility.occludedPct,
+    clippedPct: visibility.clippedPct,
+    clipScrollable: visibility.clipScrollable,
     // Content width vs. box width is what makes horizontal truncation
     // MEASURABLE. Captured for every element, not just scroll containers:
     // a `truncate`d label is `overflow: hidden` with no scrollbar, so it
@@ -270,7 +463,8 @@ export function getElementState(element: HTMLElement): ElementState {
     );
   }
 
-  // Opacity hidden detection
+  // Opacity hidden detection: the element's OWN opacity only. An ancestor at
+  // opacity 0 makes `visible` false (computeVisibilityVerdict) but not this.
   const opacityVal = parseFloat(computedStyle.opacity);
   if (opacityVal === 0) {
     state.opacityHidden = true;
@@ -414,8 +608,12 @@ const OCCLUSION_SAMPLE_POINTS: ReadonlyArray<readonly [number, number]> = [
  */
 const OCCLUSION_PERIMETER_MIN_PX = 48;
 
-/** Why an element is not visible. Mirrors `VisibilityReason` in control/. */
-type RegistryVisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'no-layout';
+/**
+ * Why an element is not visible. A superset of `VisibilityReason` in control/:
+ * the action pre-check never produces `clipped`, which only the sampled
+ * verdict below can tell apart from `occluded`.
+ */
+type RegistryVisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'clipped' | 'no-layout';
 
 /**
  * `document.elementFromPoint` guarded for environments that don't implement
@@ -436,8 +634,12 @@ interface VisibilityVerdict {
   reason?: RegistryVisibilityReason;
   /** Registry id (or a DOM-derived label) of the element painting on top. */
   occludedBy?: string;
-  /** Share of the sampled points that another element owns, 0-100. */
+  /** Share of the IN-CLIP sampled points that another element owns, 0-100. */
   occludedPct?: number;
+  /** Share of the sampled points an ancestor's overflow clips away, 0-100; set only when > 0. */
+  clippedPct?: number;
+  /** Every clipper that excluded a sample can scroll it back into view. Set with `clippedPct`. */
+  clipScrollable?: boolean;
 }
 
 /**
@@ -463,9 +665,9 @@ function describeOccluder(hit: Element): string {
 
 /**
  * Check if an element is truly visible — not just in the viewport, but
- * actually reachable (not clipped by ancestor overflow, not covered by
- * another element in a higher stacking context) — and, when it is not,
- * WHICH element is responsible.
+ * actually painted (not clipped by ancestor overflow, see `core/clip-box.ts`)
+ * and not covered by another element in a higher stacking context — and,
+ * when it is covered, WHICH element is responsible.
  *
  * Returning the occluder is the difference between "the session name is
  * not visible" and "the zone minimap is covering the session name". Only
@@ -475,18 +677,41 @@ function computeVisibilityVerdict(
   element: HTMLElement,
   rect: DOMRect,
   style: CSSStyleDeclaration,
-  inViewport: boolean
+  inViewport: boolean,
+  opacityMemo?: Map<Element, number>
 ): VisibilityVerdict {
   if (rect.width === 0 || rect.height === 0) return { visible: false, reason: 'no-layout' };
   if (style.display === 'none') return { visible: false, reason: 'hidden' };
   if (style.visibility === 'hidden') return { visible: false, reason: 'hidden' };
   if (parseFloat(style.opacity) === 0) return { visible: false, reason: 'hidden' };
+  // An ancestor at `opacity: 0` paints this element's whole subtree away: the
+  // control's own opacity still reads 1 (a `group-hover:opacity-100` reveal's
+  // container). Only after the cheap own checks above, and starting at the
+  // paint parent so the own opacity is not read twice.
+  const parent = paintParent(element);
+  if (
+    parent &&
+    effectiveOpacity(parent, element.ownerDocument?.defaultView ?? window, opacityMemo) === 0
+  ) {
+    return { visible: false, reason: 'hidden' };
+  }
   if (!inViewport) return { visible: false, reason: 'off-screen' };
 
-  // Hit-test: catches elements hidden by ancestor overflow:hidden, scroll
-  // clipping, clip-path, or z-index occlusion.
+  // Hit-test: what the compositor actually painted at each sample point. Two
+  // different states reach it and are kept apart: an ancestor's overflow CUT
+  // OFF the element there (`clipped` — a scrolled-away nav item, the tail of a
+  // `truncate`d label), or another painted element COVERS it (`covered`).
+  // Only the second is occlusion; blaming whatever `elementFromPoint` returns
+  // under a clipped point manufactured "footer occludes nav item" findings.
   let sampled = 0;
   let covered = 0;
+  let clipped = 0;
+  const clippedPoints: Array<readonly [number, number]> = [];
+  // Computed lazily, on the first sample whose hit is not the element or a
+  // descendant: a hit on our own subtree proves the point is painted, so an
+  // element with no foreign hit — the common case on a hot path — never pays
+  // for the ancestor walk.
+  let clip: ClipBox | undefined;
   // Count occluders so the finding names the one doing most of the
   // covering, not whichever point happened to be probed last.
   const blame = new Map<string, number>();
@@ -504,10 +729,25 @@ function computeVisibilityVerdict(
     // A point outside the viewport tells us nothing — `elementFromPoint`
     // returns null there, which is not evidence of covering.
     if (px < 0 || px >= window.innerWidth || py < 0 || py >= window.innerHeight) continue;
-    sampled++;
     const hit = safeElementFromPoint(px, py);
+    // No hit is no measurement (jsdom, an unsupported environment): it is
+    // neither covering nor evidence that an ancestor clipped the point, so it
+    // is not a sample either. Counted, one null kept a fully clipped element
+    // short of `clipped === sampled` and diluted `occludedPct`.
     if (hit === null) continue;
+    sampled++;
     if (hit === element || element.contains(hit)) continue;
+    // Outside the clip box the element is not painted at all, so whatever
+    // the hit-test returns there — an unrelated footer, or our own app-shell
+    // ancestor — is not covering it. Checked BEFORE the ancestor rule below:
+    // a fully clipped element whose clipped points return its own ancestor
+    // used to read `visible: true`.
+    clip ??= clipBoxOf(element);
+    if (clip.box && !insideClip(clip.box, px, py)) {
+      clipped++;
+      clippedPoints.push([px, py]);
+      continue;
+    }
     // An ANCESTOR at the sample point means our own box is transparent
     // there (padding, a gap between children) — not that something is
     // covering us.
@@ -517,9 +757,28 @@ function computeVisibilityVerdict(
     blame.set(who, (blame.get(who) ?? 0) + 1);
   }
 
-  if (sampled === 0 || covered === 0) return { visible: true };
+  if (sampled === 0) return { visible: true };
 
-  const occludedPct = Math.round((covered / sampled) * 100);
+  const clipFields: Pick<VisibilityVerdict, 'clippedPct' | 'clipScrollable'> =
+    clipped > 0 && clip
+      ? {
+          clippedPct: Math.round((clipped / sampled) * 100),
+          clipScrollable: clipScrollableAt(clip.clippers, clippedPoints),
+        }
+      : {};
+
+  // Every sampled point is cut off by an ancestor: nothing of it is painted,
+  // and nothing is to blame. `visible: false` keeps the meaning consumers that
+  // filter on `visible` already had (this element used to read `occluded`).
+  if (clipped === sampled) {
+    return { visible: false, reason: 'clipped', ...clipFields };
+  }
+
+  if (covered === 0) return { visible: true, ...clipFields };
+
+  // Occlusion is measured over the points the element could paint at all.
+  const inClip = sampled - clipped;
+  const occludedPct = Math.round((covered / inClip) * 100);
   let occludedBy: string | undefined;
   let worst = 0;
   for (const [who, n] of blame) {
@@ -535,10 +794,11 @@ function computeVisibilityVerdict(
   // partial occlusion into `visible: false` would break every consumer
   // that filters on `visible`, and losing it entirely is the defect.
   return {
-    visible: covered < sampled,
-    reason: covered >= sampled ? 'occluded' : undefined,
+    visible: covered < inClip,
+    reason: covered >= inClip ? 'occluded' : undefined,
     occludedBy,
     occludedPct,
+    ...clipFields,
   };
 }
 

@@ -26,7 +26,8 @@ import { serializeElementCustomActions } from '../core/element-actions';
 // `2026-11-08-ui-bridge-element-state-has-two-readers-and-no-aria-busy`, D1).
 // It reads the LIVE element, not the registry's action overlay: a wait must
 // observe fields change, and the overlay freezes the ones an action wrote.
-import { getElementState } from '../core/element-state';
+import { getElementState, isRenderedForAction } from '../core/element-state';
+import { focusAndReadBack } from '../core/composed-tree';
 import type {
   WaitOptions,
   ElementState,
@@ -45,8 +46,8 @@ import { fillSingleField } from './fill-form';
 import { readLiveValue } from './value-mutation';
 import { autocompleteSelect, comboboxSelect } from './combobox-select';
 import {
+  canonicalLabelFromName,
   readAriaLabelAttr,
-  readAriaLabelledbyAttr,
   readTitleAttr,
   isInteractionBlocked,
   readInteractionBlockers,
@@ -98,6 +99,7 @@ import {
   normalizeKeyDescriptors,
 } from '../core/key-events';
 import {
+  verdictFromState,
   verdictOf,
   scrubContent,
   scrubReactProps,
@@ -186,6 +188,7 @@ import {
   forcePseudoState,
   releaseAfter,
   releaseForcedPseudoState,
+  revealSourceOf,
   type ForcedHoverActionReport,
   type ForcedPseudoElementSource,
   type ForcedPseudoReport,
@@ -204,6 +207,7 @@ import {
   checkArm,
   clearArm,
   clickTargetArm,
+  focusArm,
   formOwnerArm,
   selectArm,
   setValueArm,
@@ -353,6 +357,35 @@ const CLICK_LIKE_ACTIONS = new Set<string>([
  * it — only the pointer-events discriminator is waived.
  */
 const POINTER_EVENTS_TOLERANT_ACTIONS = new Set<string>(['hoverClick']);
+
+/**
+ * The built-in verbs a natively `disabled` control still takes: none of them
+ * changes the control's value or state or activates it. Browsers apply
+ * `:hover` and deliver `mouseover` to a disabled control (so hovering one to
+ * read its "why disabled" tooltip works), and scrolling or blurring touches
+ * nothing the `disabled` attribute guards.
+ */
+const NATIVE_DISABLED_TOLERANT_ACTIONS = new Set<string>([
+  'hover',
+  'unhover',
+  'scroll',
+  'scrollIntoView',
+  'blur',
+]);
+
+/**
+ * Whether a natively `disabled` control refuses `action` — the ONE verdict
+ * both dispatchers apply (`assertActionable` here, the relay's gate in
+ * `react/commandHandlers.ts` `executeElementAction`). Every mutating verb is
+ * refused: the text and value verbs, `select`, `submit`, `reset`, `drag`,
+ * `focus`, the click-like actions, and every custom action (`custom`: the
+ * element's own registration handles `action`, whatever its name), since a
+ * handler's effect is unknown. Only {@link NATIVE_DISABLED_TOLERANT_ACTIONS}
+ * pass.
+ */
+export function refusedWhenNativelyDisabled(action: string, custom: boolean): boolean {
+  return custom || !NATIVE_DISABLED_TOLERANT_ACTIONS.has(action);
+}
 
 /** What `hover`, `hoverClick` and `unhover` return from dispatch, before it is lifted to `forcedHover`. */
 interface ForcedHoverResult {
@@ -506,7 +539,7 @@ export function getClickRefusal(
   const signals = ignorePointerEvents ? { ...blockers, pointerEventsNone: false } : blockers;
   const reasons: string[] = [];
   if (signals.ariaDisabled) reasons.push('aria-disabled=true');
-  if (signals.disabled) reasons.push('disabled property');
+  if (signals.disabled) reasons.push('natively disabled');
   if (signals.pointerEventsNone) reasons.push('pointer-events:none');
   return {
     signals: {
@@ -545,10 +578,20 @@ type VisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'no-layout';
  * Returns `null` when the element is interactable; otherwise the specific
  * `VisibilityReason`.
  *
+ * It first applies the shared render check (`isRenderedForAction`,
+ * `core/element-state`: connected, no `display: none` on the node or a
+ * flat-tree ancestor, slotted where its parent hosts an open shadow root, not
+ * `visibility: hidden` or `collapse`; the node's own computed style included),
+ * answering `hidden` when that fails. It then adds two inline-style reads the
+ * shared check does not make: an explicit zero inline `width`/`height`
+ * (`no-layout`), and an inline `position: absolute|fixed` with a `left`/`top`
+ * at or beyond -9999px (`off-screen`). It is exported
+ * because the server wait-for-element `clickable` condition mirrors this
+ * executor's click path with it.
+ *
  * Detection is **signal-driven, not measurement-driven**: it keys off
- * environment-independent CSS facts (`display:none`,
- * `visibility:hidden|collapse`, an ancestor `display:none` collapsing
- * `offsetParent`) rather than `getBoundingClientRect()` geometry. jsdom (the
+ * environment-independent CSS facts rather than `getBoundingClientRect()`
+ * geometry. jsdom (the
  * test environment) returns an all-zero rect *and* a zero viewport for every
  * element regardless of CSS, so any rect/viewport heuristic would
  * false-positive on every element. Real browsers honour the CSS facts used
@@ -558,21 +601,15 @@ type VisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'no-layout';
  * here; it remains a valid discriminator populated by other paths.
  * Precedence: hidden > no-layout > off-screen.
  */
-function getClickVisibilityReason(element: HTMLElement): VisibilityReason | null {
-  let style: CSSStyleDeclaration;
-  try {
-    style = window.getComputedStyle(element);
-  } catch {
-    // Without computed style we cannot make a confident call — don't block.
-    return null;
-  }
-
-  // display:none / visibility:hidden|collapse — the strongest, fully
-  // portable hiddenness signals (jsdom honours these via getComputedStyle).
-  if (style.display === 'none') return 'hidden';
-  if (style.visibility === 'hidden' || style.visibility === 'collapse') {
-    return 'hidden';
-  }
+export function getClickVisibilityReason(element: HTMLElement): VisibilityReason | null {
+  // Not rendered at all: disconnected, `display: none` on a flat-tree
+  // ancestor (or itself), unslotted, or `visibility: hidden` / `collapse` —
+  // the SAME check the relay dispatch gate and the relay `clickable`
+  // condition apply (`core/element-state` `isRenderedForAction`, which judges
+  // an <option> by its own style and its <optgroup>, then by its <select>),
+  // so both arms refuse a click inside a `display: none` subtree and both
+  // accept an option in a closed dropdown.
+  if (!isRenderedForAction(element)) return 'hidden';
 
   // A zero-size box is `no-layout` — but ONLY when the environment actually
   // computes layout. jsdom returns an all-zero rect for every element
@@ -612,6 +649,66 @@ class ElementNotVisibleError extends Error {
     super(message);
     this.name = 'ElementNotVisibleError';
     this.visibilityReason = visibilityReason;
+  }
+}
+
+/**
+ * The pre-dispatch refusals `performAction` applies to every gated action —
+ * the same verdicts, in the same order, as the relay's gate
+ * (`react/commandHandlers.ts` `executeElementAction`):
+ *
+ * 1. Not rendered (`isRenderedForAction`) → `UB-ELEM-NOT-VISIBLE`. A
+ *    click-like action reads `getClickVisibilityReason`, which runs that same
+ *    render check and adds its click-only inline zero-size (`no-layout`) and
+ *    -9999px (`off-screen`) reads; every other action runs the render check
+ *    alone. One render check either way.
+ * 2. A click-like action: `getClickRefusal` (native `disabled`,
+ *    `aria-disabled`, effective `pointer-events: none` — waived for
+ *    `hoverClick`).
+ * 3. Every other action: native `disabled` only, and only for a verb
+ *    {@link refusedWhenNativelyDisabled} names (a mutating one, or a custom
+ *    action — `custom`). A hover-revealed `pointer-events: none` target must
+ *    still be focusable, typeable, etc., and `aria-disabled` is an
+ *    announcement, not a block.
+ *
+ * Both refusals are classed not-dispatched by `executeAction`, so a held
+ * forced hover survives them.
+ */
+function assertActionable(element: HTMLElement, action: string, custom: boolean): void {
+  const clickLike = CLICK_LIKE_ACTIONS.has(action);
+  const visibilityReason: VisibilityReason | null = clickLike
+    ? getClickVisibilityReason(element)
+    : isRenderedForAction(element)
+      ? null
+      : 'hidden';
+  if (visibilityReason) {
+    throw new ElementNotVisibleError(
+      `element is not visible (${visibilityReason}); ${action} was not dispatched`,
+      visibilityReason
+    );
+  }
+  if (clickLike) {
+    const refusal = getClickRefusal(element, action);
+    if (refusal) {
+      throw new ElementDisabledError(
+        `element is disabled (${refusal.reasons.join(', ')}); ${action} was not dispatched`,
+        refusal.signals
+      );
+    }
+    return;
+  }
+  if (!refusedWhenNativelyDisabled(action, custom)) return;
+  const blockers = readInteractionBlockers(element);
+  if (blockers.disabled) {
+    throw new ElementDisabledError(
+      `element is disabled (natively disabled); ${action} was not dispatched`,
+      {
+        disabled: true,
+        ariaDisabled: blockers.ariaDisabled,
+        nativeDisabled: true,
+        pointerEvents: blockers.pointerEvents,
+      }
+    );
   }
 }
 
@@ -662,6 +759,22 @@ export class NoScrollEffectError extends ActionValidationError {
     super(message);
     this.name = 'NoScrollEffectError';
     this.scrollInfo = scrollInfo;
+  }
+}
+
+/**
+ * A `focus` whose `element.focus()` ran but left focus outside the element
+ * (`core/composed-tree` `focusAndReadBack`). `executeAction` reports it as
+ * `UB-ACTION-FAILED` with `failureDetails.context.reason: 'focus_not_taken'`,
+ * the relay's `focus` failure carries the same reason. It is deliberately NOT
+ * an `ActionValidationError`: `focus()` was dispatched, so it is not a refusal.
+ */
+export class FocusNotTakenError extends Error {
+  readonly reason = 'focus_not_taken';
+
+  constructor() {
+    super('focus did not land on the element (focus_not_taken)');
+    this.name = 'FocusNotTakenError';
   }
 }
 
@@ -1202,6 +1315,120 @@ export class DefaultActionExecutor implements ActionExecutor {
   }
 
   /**
+   * The node an element action on `elementId` would act on, resolved by the
+   * SAME chain {@link executeAction} uses — a connected registry node, else a
+   * node found by identifier, else the Central Target Registry, else this
+   * executor's discovery cache, else (for `scroll`) a page sentinel — but as a
+   * read-only PROBE: the CTR is walked with `probeInDOM` (no selector
+   * promote/demote, no resolution cache or timestamp writes, no
+   * `ctr:resolution-*` events) and a stale discovery-cache entry is left in
+   * place. `null` when nothing resolves.
+   *
+   * For a caller asking "would the next click land" (the server
+   * wait-for-element `clickable` condition, polled every 100 ms), which must
+   * not change the state it observes the way an acting resolution does.
+   */
+  probeActionTarget(elementId: string): HTMLElement | null {
+    return this.resolveActionTarget(elementId, { probe: true });
+  }
+
+  /**
+   * The shared resolution chain behind {@link executeAction} (acting: the CTR
+   * self-heals and a stale discovery-cache entry is dropped) and
+   * {@link probeActionTarget} (`probe: true`: nothing is mutated or emitted).
+   * `onHit` is called for each strategy that produced a node (the first is the
+   * one returned); with `wantAlternates` every later arm is probed too, for the
+   * response's resolution alternates.
+   */
+  private resolveActionTarget(
+    elementId: string,
+    options: {
+      wantAlternates?: boolean;
+      action?: string;
+      onHit?: (strategy: ElementResolutionStrategy) => void;
+      probe?: boolean;
+    } = {}
+  ): HTMLElement | null {
+    const wantAlternates = options.wantAlternates === true;
+    const probe = options.probe === true;
+    const recordHit = (strategy: ElementResolutionStrategy): void => options.onHit?.(strategy);
+    let element: HTMLElement | null = null;
+
+    const registered = this.registry.getElement(elementId);
+    // Verify element is still in the live DOM (React re-renders can detach elements)
+    if (registered?.element && registered.element.isConnected) {
+      element = registered.element;
+      recordHit('registry-id');
+    }
+
+    // If not registered or detached, try to find by identifier
+    if (!element || wantAlternates) {
+      const byIdentifier = findElementByIdentifier(elementId);
+      if (byIdentifier) {
+        element = element ?? byIdentifier;
+        recordHit('element-identifier');
+      }
+    }
+
+    // Try CTR (Central Target Registry) — resolves logical names to DOM
+    // elements via self-healing selector fallback chains.
+    //
+    // The alternates probe deliberately goes through `probeInDOM` instead:
+    // `resolveInDOM` self-heals (promotes/demotes selectors, writes the cache,
+    // emits resolution events), which is right when the caller is about to act
+    // on the result and wrong for a diagnostic probe.
+    if (!element) {
+      const ctr = getGlobalCtr();
+      if (ctr.has(elementId)) {
+        if (probe) {
+          const probed = ctr.probeInDOM(elementId);
+          if (probed) {
+            element = probed;
+            recordHit('ctr-selector');
+          }
+        } else {
+          const result = ctr.resolveInDOM(elementId);
+          if (result.resolved && result.element) {
+            element = result.element;
+            recordHit('ctr-selector');
+          }
+        }
+      }
+    } else if (wantAlternates) {
+      const ctr = getGlobalCtr();
+      if (ctr.has(elementId) && ctr.probeInDOM(elementId)) {
+        recordHit('ctr-selector');
+      }
+    }
+
+    // If still not found, check the discovery cache (elements found via
+    // find()/discover() that weren't in the registry)
+    const cached = this.discoveryCache.get(elementId);
+    if (cached && cached.isConnected) {
+      if (element === null || wantAlternates) {
+        element = element ?? cached;
+        recordHit('discovery-cache');
+      }
+    } else if (cached && element === null && !probe) {
+      // Clean up stale entry (an acting resolution only; a probe mutates nothing)
+      this.discoveryCache.delete(elementId);
+    }
+
+    // Resolve page-level sentinel IDs for scroll actions: "document", "body"
+    // and "window" name the page scroll container directly, without a
+    // registered element — only when nothing above resolved the id, the
+    // precedence every sentinel site applies (core/page-sentinel.ts).
+    if (!element && options.action === 'scroll') {
+      const page = resolvePageSentinel(elementId, 'scroll');
+      if (page) {
+        element = page;
+        recordHit('page-sentinel');
+      }
+    }
+    return element;
+  }
+
+  /**
    * Execute an action on an element
    */
   async executeAction(
@@ -1329,74 +1556,22 @@ export class DefaultActionExecutor implements ActionExecutor {
       // calibrated probabilities.
       const wantAlternates = request.includeResolutionAlternates === true;
       const hits: ElementResolutionCandidate[] = [];
-      let element: HTMLElement | null = null;
-      const recordHit = (strategy: ElementResolutionStrategy): void => {
-        hits.push(scoreResolution(strategy, elementId));
-      };
-
+      // The registration (connected or not) still feeds the action itself and
+      // the effect signature below.
       const registered = this.registry.getElement(elementId);
-      // Verify element is still in the live DOM (React re-renders can detach elements)
-      if (registered?.element && registered.element.isConnected) {
-        element = registered.element;
-        recordHit('registry-id');
-      }
-
-      // If not registered or detached, try to find by identifier
-      if (!element || wantAlternates) {
-        const byIdentifier = findElementByIdentifier(elementId);
-        if (byIdentifier) {
-          element = element ?? byIdentifier;
-          recordHit('element-identifier');
-        }
-      }
-
-      // Try CTR (Central Target Registry) — resolves logical names to DOM
-      // elements via self-healing selector fallback chains.
-      //
-      // The alternates probe deliberately goes through `probeInDOM` instead:
-      // `resolveInDOM` self-heals (promotes/demotes selectors, writes the cache,
-      // emits resolution events), which is right when the caller is about to act
-      // on the result and wrong for a diagnostic probe.
-      if (!element) {
-        const ctr = getGlobalCtr();
-        if (ctr.has(elementId)) {
-          const result = ctr.resolveInDOM(elementId);
-          if (result.resolved && result.element) {
-            element = result.element;
-            recordHit('ctr-selector');
-          }
-        }
-      } else if (wantAlternates) {
-        const ctr = getGlobalCtr();
-        if (ctr.has(elementId) && ctr.probeInDOM(elementId)) {
-          recordHit('ctr-selector');
-        }
-      }
-
-      // If still not found, check the discovery cache (elements found via
-      // find()/discover() that weren't in the registry)
-      const cached = this.discoveryCache.get(elementId);
-      if (cached && cached.isConnected) {
-        if (element === null || wantAlternates) {
-          element = element ?? cached;
-          recordHit('discovery-cache');
-        }
-      } else if (cached && element === null) {
-        // Clean up stale entry
-        this.discoveryCache.delete(elementId);
-      }
-
-      // Resolve page-level sentinel IDs for scroll actions: "document", "body"
-      // and "window" name the page scroll container directly, without a
-      // registered element — only when nothing above resolved the id, the
-      // precedence every sentinel site applies (core/page-sentinel.ts).
-      if (!element && request.action === 'scroll') {
-        const page = resolvePageSentinel(elementId, 'scroll');
-        if (page) {
-          element = page;
-          recordHit('page-sentinel');
-        }
-      }
+      // Set when the id resolved as a page sentinel ("document" / "body" /
+      // "window" → `<html>`): a `scroll` on it is exempt from the dispatch
+      // gate in `performAction`. That arm runs only when nothing else
+      // resolved the id, so it is always the arm that produced `element`.
+      let pageSentinel = false;
+      const element = this.resolveActionTarget(elementId, {
+        wantAlternates,
+        action: request.action,
+        onHit: (strategy) => {
+          if (strategy === 'page-sentinel') pageSentinel = true;
+          hits.push(scoreResolution(strategy, elementId));
+        },
+      });
 
       // First hit wins, exactly as before — `hits[0]` is the arm that actually
       // produced `element`. Later entries exist only when the caller asked for
@@ -1537,7 +1712,9 @@ export class DefaultActionExecutor implements ActionExecutor {
       let reachedDispatch = false;
       const dispatch = (): Promise<unknown> => {
         reachedDispatch = true;
-        return this.performAction(element, request.action, actionParams, registered);
+        return this.performAction(element, request.action, actionParams, registered, {
+          pageSentinel,
+        });
       };
       // Verify when the executor-wide flag is on OR the caller opted in for this
       // single request via `verifyEffect: true`. The per-request override lets a
@@ -1775,6 +1952,14 @@ export class DefaultActionExecutor implements ActionExecutor {
           durationMs: performance.now() - startTime,
         });
         failureDetails = { ...base, errorCode: NO_SCROLL_EFFECT } as unknown as typeof base;
+      } else if (error instanceof FocusNotTakenError) {
+        // A dispatched failure, keyed on `context.reason` — the catalog code is
+        // unchanged, so the runner's closed mapping needs nothing new.
+        failureDetails = buildActionFailureDetails('UB-ACTION-FAILED', message, {
+          elementId,
+          context: { action: 'focus', reason: error.reason },
+          durationMs: performance.now() - startTime,
+        });
       } else if (error instanceof ElementKindRefusalError) {
         // The marker survives the flattening to `UB-ACTION-FAILED`: a caller
         // keys on `context.refusal`, never on the message.
@@ -2525,18 +2710,38 @@ export class DefaultActionExecutor implements ActionExecutor {
       this.evictDiscoveryCache();
     }
 
+    // ONE element-state read per row: `accessibleName` and an unregistered
+    // node's `label` are both taken from it, so the accname algorithm runs
+    // once per row and the row's three names (`label`, `accessibleName`,
+    // `state.accessibleName`) agree, except where the label rule differs by
+    // design: a registered node keeps its registry label, a name over
+    // `LABEL_MAX_CODE_POINTS` is capped in `label` only, and a nameless
+    // content-redacted node's `label` is the sentinel while its name is absent.
+    const state = getElementState(el);
+
     return {
       element: el,
       id,
       type,
-      // §4.6: `label` scrubs on the CONTENT axis regardless of dev-set vs
-      // scraped origin (resolved design decision — one field can't
-      // discriminate, and a dev who wraps a subtree intends it hidden). A
-      // bare password field keeps its label; a boundary redacts it.
-      label: scrubContent(registered?.label ?? this.getElementLabel(el), el),
+      // `label`: a registered node keeps the label its registry owns (and
+      // refreshes); an unregistered node's is the canonical accessible name
+      // through `canonicalLabelFromName` — the same rule as the DOM-fallback
+      // row's, so both arms answer `find({ label | text })` alike.
+      // §4.6: a content-redacted node reads `REDACTED_VALUE` (a hidden name,
+      // never an absence); the sentinel matches no secret, so the filter
+      // oracle stays closed. `scrubContent` still applies on the CONTENT axis
+      // regardless of dev-set vs scraped origin (one field can't
+      // discriminate, and a dev who wraps a subtree intends it hidden); it is
+      // idempotent on the sentinel. A bare password field keeps its label.
+      label: scrubContent(
+        registered?.label ??
+          (canonicalLabelFromName(state.accessibleName, verdictFromState(state)) || undefined),
+        el
+      ),
       tagName: el.tagName.toLowerCase(),
       role: el.getAttribute('role') || undefined,
-      accessibleName: scrubContent(this.getAccessibleName(el), el),
+      // Already scrubbed by the element's verdict inside `getElementState`.
+      accessibleName: state.accessibleName,
       actions: registered?.actions || inferActions(type, el),
       // The element's APP-DEFINED actions, kept in their own field rather
       // than merged into `actions` — the canonical split. Without this a
@@ -2553,7 +2758,7 @@ export class DefaultActionExecutor implements ActionExecutor {
       // did. Calling the helper is what keeps this producer correct across
       // the NEXT such change.
       customActions: serializeElementCustomActions(registered?.customActions),
-      state: getElementState(el),
+      state,
       registered: !!registered,
       // WHICH MOUNT this element belongs to — the only field that makes a
       // same-shape remount visible to anything folding this payload. Copied
@@ -2834,37 +3039,28 @@ export class DefaultActionExecutor implements ActionExecutor {
     element: HTMLElement,
     action: string,
     params?: Record<string, unknown>,
-    registered?: RegisteredElement | null
+    registered?: RegisteredElement | null,
+    target: { pageSentinel?: boolean } = {}
   ): Promise<unknown> {
-    // Disabled-state pre-check for click-like actions.
+    // The pre-dispatch gate — the FIRST thing every element action meets,
+    // ahead of custom-action precedence, the hover verbs and the built-in
+    // switch, exactly where the relay's gate sits (`react/commandHandlers.ts`
+    // `executeElementAction`). Every action on an element is gated EXCEPT:
     //
-    // Without this, a click on an `aria-disabled="true"` button or a
-    // `pointer-events: none` Radix button reports `success: true` because the
-    // dispatch sequence "succeeded" — but the React handler is a no-op, so
-    // the user-visible state never changes. Surface this as an explicit
-    // failure so callers can distinguish a transport success from an
-    // effective no-op (the failure mode Phase 3.4's `expectChange` was
-    // designed to surface from the observability side).
-    if (CLICK_LIKE_ACTIONS.has(action)) {
-      // Visibility pre-check first: an element that is not visible cannot be
-      // meaningfully clicked, and "make it visible" (scroll/close overlay) is
-      // a higher-yield recovery than the disabled-state guidance. Surfacing
-      // UB-ELEM-NOT-VISIBLE here means the runner gets the scroll/reveal
-      // recovery command instead of a transport-success no-op.
-      const visibilityReason = getClickVisibilityReason(element);
-      if (visibilityReason) {
-        throw new ElementNotVisibleError(
-          `element is not visible (${visibilityReason}); click was not dispatched`,
-          visibilityReason
-        );
-      }
-      const refusal = getClickRefusal(element, action);
-      if (refusal) {
-        throw new ElementDisabledError(
-          `element is disabled (${refusal.reasons.join(', ')}); click was not dispatched`,
-          refusal.signals
-        );
-      }
+    // - `unhover`: it releases the page's single forced hover whichever
+    //   element it names, and that element is often the one the release just
+    //   hid again.
+    // - a `scroll` on a page sentinel (`document` / `body` / `window`, resolved
+    //   to `<html>` by `resolveActionTarget`): it scrolls the page, not an
+    //   element — the relay's `pageScrollTarget` skip.
+    //
+    // Without this gate a `focus`, `type`, `setValue` or custom action on a
+    // node inside a `display: none` subtree, or a `type` into a natively
+    // disabled input, reported `success: true` while doing nothing.
+    const owner = registered ?? this.registry.findByDOMElement(element);
+    const customAction = owner?.customActions?.[action];
+    if (action !== 'unhover' && !(action === 'scroll' && target.pageSentinel)) {
+      assertActionable(element, action, customAction !== undefined);
     }
 
     // Custom-action precedence — a registered handler wins over a same-named
@@ -2884,9 +3080,9 @@ export class DefaultActionExecutor implements ActionExecutor {
     // global name check: an element that does not register `sendKeys` still
     // gets the built-in. Prefer the id-resolved registration threaded down from
     // `executeAction`; fall back to a DOM lookup for elements resolved by
-    // identifier / CTR / discovery cache rather than by registry id.
-    const owner = registered ?? this.registry.findByDOMElement(element);
-    const customAction = owner?.customActions?.[action];
+    // identifier / CTR / discovery cache rather than by registry id. (`owner`
+    // and `customAction` are read above, before the gate, which refuses a
+    // custom action on a natively disabled control whatever its name.)
     if (customAction) {
       // A handler throw propagates to `executeAction`'s outer catch, which
       // preserves the handler's typed `code` via `readHandlerErrorEnvelope`.
@@ -3044,10 +3240,13 @@ export class DefaultActionExecutor implements ActionExecutor {
   }
 
   /**
-   * The registry, as the forced-hover module reads it for `revealed`.
+   * The registry, as the forced-hover module reads it for `revealed`: its
+   * elements, and its discovery rescan, so a control the hover reveals is
+   * registered and reported (`appeared: true`) with an id a `click` accepts.
+   * Shared by `hover` and `hoverClick`, and carried into a re-applied hold.
    */
   private revealSource(): ForcedPseudoElementSource {
-    return { getAllElements: () => this.registry.getAllElements() };
+    return revealSourceOf(this.registry);
   }
 
   /**
@@ -3388,13 +3587,19 @@ export class DefaultActionExecutor implements ActionExecutor {
   }
 
   private performFocus(element: HTMLElement): void {
-    element.focus();
-    element.dispatchEvent(new FocusEvent('focus', { bubbles: true }));
+    const arm = focusArm(element);
+    if (!arm.ok) throw new ElementKindRefusalError(arm);
+    // Read back: a browser silently ignores `focus()` on a node that cannot
+    // take it (not rendered, inert). Reporting success then is a false green.
+    // No synthetic `focus` event follows: a real `focus()` already fires
+    // focus/focusin, and a second, bubbling one would run the page's handlers
+    // twice on this arm and once on the relay's.
+    if (!focusAndReadBack(element)) throw new FocusNotTakenError();
   }
 
   private performBlur(element: HTMLElement): void {
+    // A real `blur()` fires blur/focusout itself, exactly as the relay's does.
     element.blur();
-    element.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
   }
 
   private async performScroll(
@@ -3596,16 +3801,45 @@ export class DefaultActionExecutor implements ActionExecutor {
   }
 
   /**
+   * The text input of an unregistered element's semantic id slug — an
+   * ADDRESSING KEY input, not a name. Plan
+   * `2026-11-24-ui-bridge-executor-find-label-reads-the-canonical-accessible-name`, D4.
+   *
+   * FROZEN. Agents, workflows and the runner hold executor ids across
+   * releases, so this chain (`aria-label`, then `title`, then the scrubbed
+   * text cut at 40) is kept byte-for-byte as it was at ui-bridge 69e61bbc,
+   * pinned by `action-executor.id-stability.test.ts`. It is never displayed:
+   * the row's `label` / `accessibleName` are the canonical accessible name
+   * (`canonicalLabelFromName`). Do NOT "unify" it with that name — every id
+   * where the two chains differ (`<label for>`, a wrapping `<label>`, an
+   * `<img alt>`, the `derived` rung, text past 40 characters, whitespace)
+   * would move.
+   *
+   * §4.6: the slug is derived from aria-label/title/textContent, so inside a
+   * content-redaction boundary it would smuggle the secret out as an id.
+   * Suppress it there — the element stays addressable by its structural
+   * `tag`(-index) id.
+   */
+  private executorIdText(element: HTMLElement): string {
+    return isContentRedacted(element)
+      ? ''
+      : readAriaLabelAttr(element) ||
+          readTitleAttr(element) ||
+          readScrubbedText(element, undefined, { maxLen: 40 }) ||
+          '';
+  }
+
+  /**
    * Generate a deterministic, semantic ID for an unregistered element.
    *
    * Priority:
    *  1. data-ui-bridge-test-id attribute (the Item-10 pinning alias)
    *  2. data-testid attribute
    *  3. HTML id attribute (skip React auto-generated IDs like `:r1a:`)
-   *  4. Semantic ID: {tagName}-{slugified label}[-{index}]
+   *  4. Semantic ID: {tagName}-{slugified executorIdText}[-{index}]
    *
    * The semantic fallback produces stable IDs across discover() calls as
-   * long as the element's label and DOM position don't change, making
+   * long as the element's id text and DOM position don't change, making
    * them usable with executeAction(). It is only *mostly* stable: the
    * collision counter is first-free-integer in DOM-walk order, so two
    * same-slug siblings swap suffixes when the DOM reorders. Authors who need
@@ -3632,19 +3866,9 @@ export class DefaultActionExecutor implements ActionExecutor {
     const htmlId = element.id;
     if (htmlId && !/^:r[0-9a-z]+:$/i.test(htmlId)) return htmlId;
 
-    // Build a semantic ID from the tag name + accessible label.
-    // §4.6: the slug is derived from aria-label/title/textContent, so inside a
-    // content-redaction boundary it would smuggle the secret out as an id.
-    // Suppress the label-derived slug there — the element stays addressable by
-    // its structural `tag`(-index) id.
+    // Build a semantic ID from the tag name + the frozen id text.
     const tag = element.tagName.toLowerCase();
-    const label = isContentRedacted(element)
-      ? ''
-      : readAriaLabelAttr(element) ||
-        readTitleAttr(element) ||
-        readScrubbedText(element, undefined, { maxLen: 40 }) ||
-        '';
-    const slug = label
+    const slug = this.executorIdText(element)
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
@@ -3659,64 +3883,6 @@ export class DefaultActionExecutor implements ActionExecutor {
     let i = 1;
     while (this.discoveryCache.has(`${base}-${i}`)) i++;
     return `${base}-${i}`;
-  }
-
-  private getElementLabel(element: HTMLElement): string | undefined {
-    // §4.6 oracle closure: this helper is read RAW by the discover text/label/
-    // exact_text filters, so a content-redacted element must yield no
-    // matchable content. Returning undefined closes the filter oracle AND keeps
-    // the emitted label empty (the push wraps it in `scrubContent` too).
-    if (isContentRedacted(element)) return undefined;
-    const ariaLabel = readAriaLabelAttr(element);
-    if (ariaLabel) return ariaLabel;
-
-    // Resolve aria-labelledby
-    const labelledBy = readAriaLabelledbyAttr(element);
-    if (labelledBy) {
-      const resolved = labelledBy
-        .split(' ')
-        .map((id) => readScrubbedText(document.getElementById(id), undefined, {}))
-        .filter(Boolean)
-        .join(' ');
-      if (resolved) return resolved;
-    }
-
-    return (
-      readTitleAttr(element) || readScrubbedText(element, undefined, { maxLen: 50 }) || undefined
-    );
-  }
-
-  private getAccessibleName(element: HTMLElement): string | undefined {
-    // §4.6 oracle closure — same rationale as `getElementLabel`: read RAW by
-    // the discover `text` filter, so a content-redacted element yields nothing
-    // matchable.
-    if (isContentRedacted(element)) return undefined;
-    const ariaLabel = readAriaLabelAttr(element);
-    if (ariaLabel) return ariaLabel;
-
-    const labelledBy = readAriaLabelledbyAttr(element);
-    if (labelledBy) {
-      const labels = labelledBy
-        .split(' ')
-        .map((id) => readScrubbedText(document.getElementById(id), undefined, {}))
-        .filter(Boolean);
-      if (labels.length > 0) return labels.join(' ');
-    }
-
-    if (
-      element instanceof HTMLInputElement ||
-      element instanceof HTMLSelectElement ||
-      element instanceof HTMLTextAreaElement
-    ) {
-      if (element.id) {
-        const label = document.querySelector<HTMLLabelElement>(`label[for="${element.id}"]`);
-        if (label) return readScrubbedText(label);
-      }
-    }
-
-    return (
-      readTitleAttr(element) || readScrubbedText(element, undefined, { maxLen: 50 }) || undefined
-    );
   }
 }
 

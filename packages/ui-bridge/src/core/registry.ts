@@ -45,9 +45,10 @@ import { computeElementFingerprint } from './element-fingerprint';
 import { readAriaLabelAttr, readTitleAttr, readPlaceholderAttr } from './a11y';
 // The ONE `ElementState` reader. It lived here until plan
 // `2026-11-08-ui-bridge-element-state-has-two-readers-and-no-aria-busy` moved
-// it, verbatim, into its own module so every DOM-reading builder can delegate
-// to it rather than keep a private copy.
-import { getElementState } from './element-state';
+// it into its own module (moved there, then extended with the §4.6 scrubs and
+// `ariaBusy`) so every DOM-reading builder can delegate to it rather than keep
+// a private copy.
+import { getElementState, withVisibilityPass } from './element-state';
 import { createStableRef } from './stable-ref';
 import {
   answersToNamedType,
@@ -497,6 +498,16 @@ export class UIBridgeRegistry {
   // happened but are all unmounted now". Never reset except on `clear()`.
   private everHadRegistrationsFlag = false;
 
+  // Content elements a registration cap refused, keyed by the source that
+  // refused them (the injected seeder, each `useAutoRegister`). Each source
+  // reports its whole refused set, so a re-seed pass replaces its own set instead
+  // of adding to it. `null` is a source that has begun but not yet measured: the
+  // count is UNKNOWN while any source is pending. Elements, not numbers, so the
+  // count is the UNION across sources less the elements some source has since
+  // given a row — two sources over one page cannot double-count. Served as
+  // `registration.contentDropped`; only the size leaves the registry.
+  private contentDroppedBySource = new Map<string, ReadonlySet<HTMLElement> | null>();
+
   // ── Snapshot identity ─────────────────────────────────────────────────────
   // The identity of the most recent snapshot this registry stamped. Set by
   // `stampSnapshotIdentity` — the ONE funnel every snapshot-shaped payload
@@ -535,6 +546,14 @@ export class UIBridgeRegistry {
   private enrichers: SnapshotEnrichers = {};
   private snapshotExtras = new Map<string, SnapshotEnricher>();
 
+  // ── Discovery rescanners ──────────────────────────────────────────────────
+  // Installed by discovery (`useAutoRegister`) and run by
+  // `requestDiscoveryRescan`. One wrapper object per install, so the same
+  // function installed twice is two installs with two uninstalls. Owned by this
+  // instance, so two registries on one page cannot trigger each other's
+  // discovery, and deliberately NOT reset by `clear()`.
+  private discoveryRescanners = new Set<{ run: () => void }>();
+
   constructor(options: RegistryOptions = {}) {
     this.options = options;
     this.__instanceTag = Math.random().toString(36).slice(2, 8);
@@ -548,6 +567,52 @@ export class UIBridgeRegistry {
    */
   getInstanceTag(): string {
     return this.__instanceTag;
+  }
+
+  // ============================================================================
+  // Discovery rescan
+  // ============================================================================
+
+  /**
+   * Install a discovery rescanner: a callback that registers, synchronously,
+   * every element its discovery would admit right now. Returns its uninstall,
+   * which is idempotent. Several can be installed (one per `useAutoRegister`
+   * root), and they survive {@link clear}, which runs on a route change and on
+   * auth while the discovery that installed them stays mounted.
+   */
+  addDiscoveryRescanner(fn: () => void): () => void {
+    const entry = { run: fn };
+    this.discoveryRescanners.add(entry);
+    return () => {
+      this.discoveryRescanners.delete(entry);
+    };
+  }
+
+  /**
+   * Run every installed discovery rescanner, synchronously, and resolve in a
+   * microtask with how many ran. A forced hover calls this so a control that
+   * its CSS revealed, and that discovery therefore never saw, is registered
+   * and can be reported and clicked.
+   *
+   * There is deliberately no animation-frame wait: `requestAnimationFrame` is
+   * paused in an occluded window, and the registrations are synchronous, so a
+   * caller that awaits this reads them at once. With none installed it
+   * resolves `{ rescanners: 0 }`, which the caller must read as "no discovery
+   * ran", not as "nothing to register". A rescanner that throws does not stop
+   * the others; the promise then rejects with the first error.
+   */
+  requestDiscoveryRescan(): Promise<{ rescanners: number }> {
+    const installed = Array.from(this.discoveryRescanners);
+    let firstError: { error: unknown } | null = null;
+    for (const entry of installed) {
+      try {
+        entry.run();
+      } catch (error) {
+        firstError ??= { error };
+      }
+    }
+    if (firstError) return Promise.reject(firstError.error);
+    return Promise.resolve({ rescanners: installed.length });
   }
 
   // ============================================================================
@@ -1176,7 +1241,13 @@ export class UIBridgeRegistry {
     // `core/element-kind`: the ONE inferrer and verb table every producer reads,
     // so a node registered here advertises what it does on every other path.
     const type = options.type ?? inferElementType(element);
-    const actions = options.actions ?? inferActions(type, element);
+    // A declared list is served as declared. An inferred one is re-inferred on
+    // every read (the `actions` accessor below), because the verbs follow the
+    // node's live structure: a `tabindex` added after mount (a roving tabindex,
+    // a late-enabled widget) makes `focus` dispatch, and the runner refuses any
+    // verb a row does not advertise before the SDK sees it. Frozen at
+    // registration, the row would lose a verb that works.
+    let declaredActions = options.actions;
 
     // Resolve the owning window. Default ("main") elements leave the
     // serialized `windowLabel` undefined so single-window snapshots are
@@ -1252,7 +1323,12 @@ export class UIBridgeRegistry {
       element,
       type,
       label: options.label,
-      actions,
+      get actions(): StandardAction[] {
+        return declaredActions ?? inferActions(registered.type, element);
+      },
+      set actions(value: StandardAction[]) {
+        declaredActions = value;
+      },
       customActions: options.customActions,
       getState: computeState,
       getIdentifier: () => createElementIdentifier(element),
@@ -1474,7 +1550,6 @@ export class UIBridgeRegistry {
     const registered = this.registerElement(id, element, {
       type,
       label: options.label,
-      actions: inferActions(type, element),
       category: 'media',
       mediaMetadata: options.mediaMetadata,
       origin: options.origin ?? 'auto',
@@ -2625,6 +2700,56 @@ export class UIBridgeRegistry {
   }
 
   /**
+   * Mark `source` as counting but not yet measured. Until its first
+   * {@link reportContentDropped}, {@link getContentDropped} answers `undefined`
+   * (UNKNOWN) and the snapshot omits `contentDropped`: a source that has not
+   * looked has not said that nothing was dropped.
+   */
+  beginContentCount(source: string): void {
+    this.contentDroppedBySource.set(source, null);
+  }
+
+  /**
+   * Record the content elements `source` found registrable (they passed
+   * `shouldRegisterContent`) but refused a row because its cap was full. This is
+   * the source's whole current set, not an increment: a later report from the
+   * same source replaces it. The registry keeps a copy; only its size is served.
+   */
+  reportContentDropped(source: string, refused: Iterable<HTMLElement>): void {
+    this.contentDroppedBySource.set(source, new Set(refused));
+  }
+
+  /**
+   * Withdraw `source` entirely (an unmounted hook, a stopped seeder): what it
+   * refused is no longer anyone's claim about the page.
+   */
+  endContentCount(source: string): void {
+    this.contentDroppedBySource.delete(source);
+  }
+
+  /**
+   * Registrable content elements on the page with no row because a cap refused
+   * them: the union of every source's refused set, less elements that have left
+   * the page or that any source has since given a row. `undefined` while any
+   * source is pending (UNKNOWN); 0 when no source refused anything.
+   */
+  getContentDropped(): number | undefined {
+    const refused = new Set<HTMLElement>();
+    for (const set of this.contentDroppedBySource.values()) {
+      if (set === null) return undefined;
+      set.forEach((el) => refused.add(el));
+    }
+    if (refused.size === 0) return 0;
+    const held = new Set<HTMLElement>();
+    for (const row of this.allElements()) held.add(row.element);
+    let dropped = 0;
+    refused.forEach((el) => {
+      if (el.isConnected && !held.has(el)) dropped++;
+    });
+    return dropped;
+  }
+
+  /**
    * Per-route counts of currently-registered elements, plus the ids that
    * make up each count. Returns a plain object copy so callers can't mutate
    * internal state. Elements with an undefined route are omitted. Exposed
@@ -2699,17 +2824,22 @@ export class UIBridgeRegistry {
     everHadRegistrations: boolean;
     byRoute: Record<string, { count: number; ids: string[] }>;
     byRoutePerWindow?: Record<string, Record<string, { count: number; ids: string[] }>>;
+    contentDropped?: number;
   } {
     const meta: {
       totalRegistered: number;
       everHadRegistrations: boolean;
       byRoute: Record<string, { count: number; ids: string[] }>;
       byRoutePerWindow?: Record<string, Record<string, { count: number; ids: string[] }>>;
+      contentDropped?: number;
     } = {
       totalRegistered: this.elementCount(),
       everHadRegistrations: this.everHadRegistrationsFlag,
       byRoute: this.getCountsByRoute(),
     };
+    // Absent while a counting source has not measured: UNKNOWN, not 0.
+    const contentDropped = this.getContentDropped();
+    if (contentDropped !== undefined) meta.contentDropped = contentDropped;
     // Only attach the per-window breakdown when a non-default window is in
     // play, so single-window hosts keep emitting the byte-identical
     // pre-window-aware registration shape (no extra key).
@@ -2983,7 +3113,9 @@ export class UIBridgeRegistry {
         : {}),
       ...(visibility !== undefined ? { visibility } : {}),
       registration: this.buildRegistrationMetadata(),
-      elements: this.getAllElements().map((el) => serializeRegisteredElement(el, options)),
+      elements: withVisibilityPass(() =>
+        this.getAllElements().map((el) => serializeRegisteredElement(el, options))
+      ),
       components: this.getAllComponents().map((comp) =>
         serializeRegisteredComponent(comp, options)
       ),
@@ -3032,9 +3164,12 @@ export class UIBridgeRegistry {
 
     for (let i = 0; i < allElements.length; i += batchSize) {
       const batch = allElements.slice(i, i + batchSize);
-      for (const el of batch) {
-        elementSnapshots.push(serializeRegisteredElement(el, options));
-      }
+      // One pass per batch: the memo never spans the yield below.
+      withVisibilityPass(() => {
+        for (const el of batch) {
+          elementSnapshots.push(serializeRegisteredElement(el, options));
+        }
+      });
       // Yield to main thread between batches to keep UI responsive
       if (i + batchSize < allElements.length) {
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -3092,10 +3227,19 @@ export class UIBridgeRegistry {
     // the lifetime semantics expected after `resetGlobalRegistry()`.
     this.routeIdsByWindow.clear();
     this.everHadRegistrationsFlag = false;
+    // The rows a cap refused were refused against what this teardown removed.
+    // Every known source becomes pending, so the count reads UNKNOWN until each
+    // has measured again — never a 0 nobody measured.
+    for (const source of this.contentDroppedBySource.keys()) {
+      this.contentDroppedBySource.set(source, null);
+    }
     // Same lifetime semantics as the latch above: a full teardown means this
     // registry has never been snapshotted again, which is UNKNOWN rather than
     // a stale identity the action path could reject against.
     this.lastSnapshotIdentity = null;
+    // `discoveryRescanners` is NOT cleared: they belong to the discovery that
+    // installed them, which outlives a route change or an auth re-scan (both
+    // call this) and uninstalls them itself on unmount.
   }
 
   /**

@@ -83,6 +83,9 @@ export type CommandListener = (command: QueuedCommand) => boolean | void;
 /** The `caps` entry a client declares when it runs one dedupe key once (`relay/command-dedupe.ts`). */
 const DEDUPE_CAPABILITY = 'dedupe';
 
+/** The most replaced stream ids remembered for one tab that holds a listener. */
+const MAX_REPLACED_STREAMS_PER_TAB = 16;
+
 export interface TabListener {
   tabId: string;
   callback: CommandListener;
@@ -123,6 +126,12 @@ export interface TabListener {
   /** While `dead`: the commands held for the tab's next stream, and the expiry. */
   deadSlot?: DeadSlot;
   /**
+   * Marks this stream dead for `reason` (the handle's `park`): the relay
+   * ending it from the side that heard of its death, as a heartbeat naming
+   * another stream does (`noteHeartbeatStream`).
+   */
+  markDead?: (reason: StreamEndReason) => void;
+  /**
    * When the stream was sent its `rotate` frame (stream-lease.ts), if it was.
    * A rotated stream delivers a bus command only when no other instance holds
    * the tab, and the tab's next stream closes it whatever page that stream
@@ -141,6 +150,12 @@ interface ListenerTombstone {
   clientInstanceId?: string;
   /** The stream that held the tab, so commands bound to it can be redelivered (D3). */
   streamId?: string;
+  /**
+   * The verified identity that stream was opened under, kept while the tab
+   * awaits its return after a lease close: the tab stays bound to it
+   * (`boundStreamOf`).
+   */
+  userId?: string;
   /**
    * Set when the server closed the stream at its lease (`lease`,
    * `rotate_unanswered`): the tab keeps its tombstone, standing and owner for
@@ -596,6 +611,13 @@ export class CommandRelay {
    */
   private readonly listenerTombstones: Map<string, ListenerTombstone>;
   /**
+   * The streams a tab's newer stream replaced here, with when, so a heartbeat
+   * that still names one is not read as the tab streaming elsewhere
+   * (`noteHeartbeatStream`). Kept while the tab holds a listener here, else
+   * `rotateGraceMs + reconnectGraceMs`.
+   */
+  private readonly replacedStreams: Map<string, Map<string, number>>;
+  /**
    * Tabs whose SSE warm-up `getControlSnapshot` was answered with a snapshot.
    * Only a resume of one of these skips its own warm-up, so a stream that
    * ends or is replaced before its warm-up ran does not cost its tab the only
@@ -746,6 +768,7 @@ export class CommandRelay {
     if (!g[key('TabMetadata')]) g[key('TabMetadata')] = new Map();
     if (!g[key('TabLastSuccess')]) g[key('TabLastSuccess')] = new Map();
     if (!g[key('ListenerTombstones')]) g[key('ListenerTombstones')] = new Map();
+    if (!g[key('ReplacedStreams')]) g[key('ReplacedStreams')] = new Map();
     if (!g[key('WarmedUpTabs')]) g[key('WarmedUpTabs')] = new Set();
     if (!g[key('TabGenerations')]) g[key('TabGenerations')] = new Map();
     if (!g[key('TabGenerationSeq')]) g[key('TabGenerationSeq')] = { n: 0 };
@@ -775,6 +798,7 @@ export class CommandRelay {
     this.tabMetadata = g[key('TabMetadata')];
     this.tabLastSuccess = g[key('TabLastSuccess')];
     this.listenerTombstones = g[key('ListenerTombstones')];
+    this.replacedStreams = g[key('ReplacedStreams')];
     this.warmedUpTabs = g[key('WarmedUpTabs')];
     this.tabGenerations = g[key('TabGenerations')];
     this.tabGenerationSeq = g[key('TabGenerationSeq')];
@@ -1032,6 +1056,7 @@ export class CommandRelay {
       if (tombstone.leaseReturn) continue;
       if (!this.recentTombstone(tabId, now)) this.listenerTombstones.delete(tabId);
     }
+    for (const tabId of [...this.replacedStreams.keys()]) this.pruneReplacedStreams(tabId, now);
     for (const tabId of this.warmedUpTabs) {
       if (!this.tabListeners.has(tabId) && !this.listenerTombstones.has(tabId)) {
         this.warmedUpTabs.delete(tabId);
@@ -1103,9 +1128,7 @@ export class CommandRelay {
     const now = Date.now();
     for (const tabId of Array.from(this.demotedTabs)) {
       const lastBeat = this.tabHeartbeats.get(tabId);
-      const demotedAt = this.tabDemotedAt.get(tabId);
-      const beatSinceDemotion = demotedAt === undefined || (lastBeat ?? 0) > demotedAt;
-      if (lastBeat && now - lastBeat < this.tabActiveWindowMs && beatSinceDemotion) {
+      if (lastBeat && now - lastBeat < this.tabActiveWindowMs && !this.stillDemoted(tabId)) {
         if (this.tabListeners.has(tabId) || this.wsClients.has(tabId)) {
           this.forgetDemotion(tabId);
           console.log(`[ui-bridge] Re-promoted tab with fresh heartbeat: ${tabId}`);
@@ -1181,7 +1204,26 @@ export class CommandRelay {
    */
   private rankOwnedTabs(userId: string): string[] {
     const owned = this.listOwnedTabs(userId);
-    return owned.sort(compareByLiveness(this.freshness(owned)));
+    const byLiveness = compareByLiveness(this.freshness(owned));
+    // A still-demoted tab gave no live answer and has not heartbeated since:
+    // it ranks after every other tab, but is never dropped, so a sole owned
+    // tab stays reachable. Ranking does not mutate (re-promotion is
+    // `getPrimaryTabId`'s).
+    return owned.sort(
+      (a, b) => Number(this.stillDemoted(a)) - Number(this.stillDemoted(b)) || byLiveness(a, b)
+    );
+  }
+
+  /**
+   * True while `tabId` is demoted and has not heartbeated since it was
+   * demoted. A heartbeat sent before the demotion proves nothing the demotion
+   * did not already know, so it does not undo it (D4). Pure: it never
+   * un-demotes.
+   */
+  private stillDemoted(tabId: string): boolean {
+    if (!this.demotedTabs.has(tabId)) return false;
+    const demotedAt = this.tabDemotedAt.get(tabId);
+    return demotedAt !== undefined && (this.tabHeartbeats.get(tabId) ?? 0) <= demotedAt;
   }
 
   private setPrimaryTab(tabId: string): void {
@@ -1442,8 +1484,8 @@ export class CommandRelay {
       // The mismatch surfaces as `TAB_NOT_FOUND` at the HTTP layer so the
       // caller cannot distinguish "tab does not exist" from "tab belongs
       // to someone else". `assertOwnership` is a no-op for tabs that have
-      // no ownership record yet — those fall through to the TAB_NOT_FOUND
-      // path below regardless.
+      // no ownership record yet — those are refused by the strict-mode
+      // check after the transport lookup below, with the same error.
       if (ownerCheck) {
         this.assertOwnership(targetTabId, ownerCheck.userId);
       }
@@ -1456,7 +1498,21 @@ export class CommandRelay {
         if (this.bus) {
           const known = await this.bus.isTabKnown(targetTabId);
           this.throwIfDestroyedSince(epoch);
-          if (known) return this.sendCommand<T>(action, payload, options);
+          if (known === true) return this.sendCommand<T>(action, payload, options);
+          // The registry could not be read: whether another instance holds the
+          // tab is UNKNOWN, so neither "tab not found" (a confident absence
+          // nobody measured) nor a bus dispatch to a holder that may not exist.
+          // `not_delivered` is failover-safe (`mayFailOver`).
+          if (known === null) {
+            throw new NoLiveAnswer(
+              notDeliveredMessage(
+                action,
+                'the shared tab-presence registry could not be read, so whether another ' +
+                  `instance holds tab "${targetTabId}" is UNKNOWN.`
+              ),
+              'not_delivered'
+            );
+          }
         }
         // Its stream closed at its lease and has not reopened: the tab is
         // awaited, not gone, and nothing can carry the command until it
@@ -1491,12 +1547,15 @@ export class CommandRelay {
       // it. A local tab with no ownership record yet (its stream is open, its
       // first heartbeat has not landed) is nobody's to a scoped caller, as bus
       // receivers already rule, so it is refused like another user's tab.
-      if (ownerCheck && !this.isOwnedBy(targetTabId, ownerCheck.userId)) {
-        throw new OwnerMismatchError(
-          targetTabId,
-          ownerCheck.userId,
-          this.tabListeners.get(targetTabId)?.userId ?? ''
-        );
+      // And a stream opened under a verified identity carries only that
+      // user's commands, whatever the ownership record says.
+      const boundUserId = this.tabListeners.get(targetTabId)?.userId;
+      if (
+        ownerCheck &&
+        (!this.isOwnedBy(targetTabId, ownerCheck.userId) ||
+          (boundUserId !== undefined && boundUserId !== ownerCheck.userId))
+      ) {
+        throw new OwnerMismatchError(targetTabId, ownerCheck.userId, boundUserId ?? '');
       }
       // A dead slot holds the tab's commands for its next stream (D2): no
       // staleness verdict on it. `sendCommand` parks the command there.
@@ -1549,6 +1608,12 @@ export class CommandRelay {
       }).catch((firstError: Error) => {
         // A command settled by `destroy()` fails over to nothing.
         this.throwIfDestroyedSince(epoch);
+        // An owned tab that gave no live answer is demoted, so the NEXT owner-
+        // scoped command ranks it last until it heartbeats again (D4). An
+        // eviction is queue overload, not that tab's silence.
+        if (isNoLiveAnswer(firstError) && !isEvictedNoLiveAnswer(firstError)) {
+          this.demotePrimaryTab(ownedPrimary);
+        }
         // A tab that answered (a failure included) is the answer, and a write
         // that timed out may have run: neither is re-sent (D3).
         if (!mayFailOver(action, firstError)) throw firstError;
@@ -1882,7 +1947,10 @@ export class CommandRelay {
     const epoch = this.destroyEpoch;
     const elsewhere = await this.bus!.isTabKnown(options.targetTabId);
     this.throwIfDestroyedSince(epoch);
-    if (elsewhere && this.deadSlotOf(options.targetTabId)) {
+    // Only a positive read routes over the bus. `null` (the registry could not
+    // be read) parks on the dead slot like `false`: no holder is known to
+    // route to, and the slot's own expiry (`settleExpiredParked`) settles it.
+    if (elsewhere === true && this.deadSlotOf(options.targetTabId)) {
       return new Promise<T>((resolve, reject) =>
         this.routeViaBus<T>(
           this.generateCommandId(),
@@ -2652,10 +2720,16 @@ export class CommandRelay {
 
   /**
    * Open a command stream on behalf of a verified caller (per-user tab
-   * scoping, §4.2). With no caller this is {@link subscribeToCommands}. With
-   * one, the stream must name its tab, and that tab may not be registered to
-   * another user, nor (before it registers) already be streaming to another
-   * user. A refusal throws `OwnerMismatchError`, which the HTTP layer answers
+   * scoping, §4.2). With no caller this is {@link subscribeToCommands},
+   * except that it may not replace a stream a verified caller opened (see
+   * {@link boundStreamOf}). With one, the stream must name its tab, and that
+   * tab may not be registered to another user whose stream is held here or
+   * on another instance, nor (before it registers) already be streaming to
+   * another user. Another user's record with no stream anywhere (a
+   * heartbeat-only claim) is dropped rather than obeyed; `streamedElsewhere`
+   * ({@link isTabStreamedElsewhere}) says whether another instance holds the
+   * stream, and when it is absent or null with a bus configured, the tab is
+   * held. A refusal throws `OwnerMismatchError`, which the HTTP layer answers
    * as TAB_NOT_FOUND. The returned `streamId` is fresh per stream; see
    * `resolveCommand` for what it binds. `stream` is what the stream behind
    * the listener declared (stream-lease.ts), and the returned `park` is how
@@ -2674,14 +2748,94 @@ export class CommandRelay {
       }
       const owner = this.tabOwnership.get(tabId);
       if (owner && owner.userId !== userId) {
-        throw new OwnerMismatchError(tabId, userId, owner.userId);
+        // A tab whose stream is here (open, dead, or awaiting its return
+        // after a lease close), or per the bus on another instance, stays its
+        // owner's. A record with no stream anywhere does not hold the tab
+        // against a verified stream: otherwise anyone who knows a tab id
+        // could claim it while its owner's stream reconnects and lock the
+        // owner out.
+        const streamedElsewhere =
+          stream?.streamedElsewhere === undefined ? this.bus !== null : stream.streamedElsewhere;
+        if (
+          this.tabListeners.has(tabId) ||
+          this.wsClients.has(tabId) ||
+          this.boundStreamOf(tabId) !== undefined ||
+          streamedElsewhere !== false
+        ) {
+          throw new OwnerMismatchError(tabId, userId, owner.userId);
+        }
+        this.tabOwnership.delete(tabId);
       }
-      const live = this.tabListeners.get(tabId);
-      if (!owner && live?.userId && live.userId !== userId) {
-        throw new OwnerMismatchError(tabId, userId, live.userId);
+      // A record naming the caller does not outrank a stream bound to another
+      // identity here: that stream's commands are its user's alone.
+      const bound = this.boundStreamOf(tabId);
+      if (bound && bound.userId !== userId) {
+        throw new OwnerMismatchError(tabId, userId, bound.userId);
       }
+    } else if (tabId) {
+      // A stream with no identity may not replace one a verified caller
+      // opened: it would receive that user's commands and answer for them.
+      const bound = this.boundStreamOf(tabId);
+      if (bound) throw new OwnerMismatchError(tabId, '', bound.userId);
     }
     return this.addCommandListener(listener, tabId, userId, stream);
+  }
+
+  /**
+   * Whether `tabId`'s stream is held by ANOTHER instance, per the bus's
+   * presence registry: false with no bus, or when this instance holds a
+   * transport for it; null when the registry could not be read. Answers
+   * {@link openCommandStream}'s `streamedElsewhere`.
+   */
+  async isTabStreamedElsewhere(tabId: string): Promise<boolean | null> {
+    if (!this.bus || this.tabListeners.has(tabId) || this.wsClients.has(tabId)) return false;
+    return this.bus.holdsElsewhere(tabId);
+  }
+
+  /**
+   * Whether `tabId`'s command stream is open on ANY instance of the fleet:
+   * true when this instance holds an open listener for it (a dead, parked
+   * slot does not count) or, per the bus's presence registry, another
+   * instance holds it; false when neither does (always so with no bus and no
+   * open listener here); null when the registry could not be read — UNKNOWN,
+   * which the heartbeat handler answers by omitting `tabRegistered` (plan
+   * 2026-11-08-ui-bridge-relay-client-drops-refused-results-and-heartbeats-silently,
+   * D4). Only ANOTHER instance's hold is read (`holdsElsewhere`), so this
+   * instance's own presence, which a dead slot gives up, never answers for it.
+   */
+  async isTabStreamedAnywhere(tabId: string): Promise<boolean | null> {
+    const local = this.tabListeners.get(tabId);
+    if (local && isOpenListener(local)) return true;
+    if (!this.bus) return false;
+    try {
+      return await this.bus.holdsElsewhere(tabId);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The verified stream `tabId` is bound to on this instance, if any: its
+   * listener's (open or dead) when that stream was opened under a verified
+   * identity, or, while the tab awaits its stream's return after a lease
+   * close, that stream's. Only that identity may claim the tab or stream
+   * for it here (`recordRegistration`, `openCommandStream`).
+   */
+  private boundStreamOf(tabId: string): { userId: string; streamId?: string } | undefined {
+    const listener = this.tabListeners.get(tabId);
+    if (listener) {
+      return listener.userId !== undefined
+        ? { userId: listener.userId, ...(listener.streamId ? { streamId: listener.streamId } : {}) }
+        : undefined;
+    }
+    const tombstone = this.listenerTombstones.get(tabId);
+    if (tombstone?.leaseReturn && tombstone.userId !== undefined && this.leaseReturnOf(tabId)) {
+      return {
+        userId: tombstone.userId,
+        ...(tombstone.streamId ? { streamId: tombstone.streamId } : {}),
+      };
+    }
+    return undefined;
   }
 
   private addCommandListener(
@@ -2720,6 +2874,7 @@ export class CommandRelay {
         ? stream.clientInstanceId === priorPage
         : returning;
     this.tabListeners.set(id, tabListener);
+    this.rememberReplacedStream(id, replaced ? replaced.streamId : tombstone?.streamId, openedAt);
     this.disarmTimer(this.listenerTombstones.get(id)?.leaseReturn?.expiry);
     this.listenerTombstones.delete(id);
     // A stream replaced before it unsubscribed leaves its bus subscription
@@ -2986,6 +3141,7 @@ export class CommandRelay {
     const rotated = () => {
       tabListener.rotatedAt = Date.now();
     };
+    tabListener.markDead = park;
     return { streamId, unsubscribe, park, closedAtLease, rotated };
   }
 
@@ -2995,7 +3151,7 @@ export class CommandRelay {
    * (`refusesBusSender`).
    */
   private deliverBusCommand(tabId: string, env: RelayCommandEnvelope, listener: TabListener): void {
-    if (this.refusesBusSender(tabId, env)) return;
+    if (this.refusesBusSender(tabId, env, listener)) return;
     const command: QueuedCommand = {
       commandId: env.commandId,
       action: env.action,
@@ -3039,7 +3195,7 @@ export class CommandRelay {
     void bus
       .holdsElsewhere(tabId)
       .then((elsewhere) => {
-        if (!elsewhere && this.destroyEpoch === epoch) publish();
+        if (elsewhere === false && this.destroyEpoch === epoch) publish();
       })
       .catch(() => undefined);
   }
@@ -3049,13 +3205,20 @@ export class CommandRelay {
    * ownership metadata, so its assertion is not trusted alone. A bus command
    * whose `senderUserId` is not `tabId`'s owner in the LOCAL registry is
    * refused back over the bus, with the generic prose `OwnerMismatchError`
-   * uses, and not delivered. An envelope with no `senderUserId` (an admin
-   * dispatch, the legacy path, a fire-and-forget broadcast) is not checked.
+   * uses, and not delivered. So is one bound for `listener`, a stream opened
+   * under another verified identity, whatever the ownership record says. An
+   * envelope with no `senderUserId` (an admin dispatch, the legacy path, a
+   * fire-and-forget broadcast) is not checked.
    */
-  private refusesBusSender(tabId: string, env: RelayCommandEnvelope): boolean {
+  private refusesBusSender(
+    tabId: string,
+    env: RelayCommandEnvelope,
+    listener?: TabListener
+  ): boolean {
     if (env.senderUserId === undefined) return false;
     const owner = this.tabOwnership.get(tabId);
-    if (owner && owner.userId === env.senderUserId) return false;
+    const boundElsewhere = listener?.userId !== undefined && listener.userId !== env.senderUserId;
+    if (owner && owner.userId === env.senderUserId && !boundElsewhere) return false;
     this.bus?.publishResponse({
       commandId: env.commandId,
       ok: false,
@@ -3097,6 +3260,7 @@ export class CommandRelay {
       removedAt: Date.now(),
       ...(listener.clientInstanceId ? { clientInstanceId: listener.clientInstanceId } : {}),
       ...(listener.streamId ? { streamId: listener.streamId } : {}),
+      ...(listener.userId ? { userId: listener.userId } : {}),
     };
     tombstone.leaseReturn = {
       reason,
@@ -3220,7 +3384,8 @@ export class CommandRelay {
     const epoch = this.destroyEpoch;
     let elsewhere: boolean;
     try {
-      elsewhere = await this.bus!.holdsElsewhere(tabId);
+      // An unreadable registry (null) is not a holder to route to.
+      elsewhere = (await this.bus!.holdsElsewhere(tabId)) === true;
     } catch {
       elsewhere = false;
     }
@@ -3348,6 +3513,69 @@ export class CommandRelay {
   // Health
   // --------------------------------------------------------------------------
 
+  /** How long a replaced stream's id is remembered: a stale beat can land this late. */
+  private replacedStreamMemoryMs(): number {
+    return this.streamLeaseTimings.rotateGraceMs + this.reconnectGraceMs;
+  }
+
+  /** Remember `streamId` as replaced for `tabId`, and forget what has aged out. */
+  private rememberReplacedStream(tabId: string, streamId: string | undefined, now: number): void {
+    if (streamId === undefined) return;
+    let ids = this.replacedStreams.get(tabId);
+    if (!ids) {
+      ids = new Map();
+      this.replacedStreams.set(tabId, ids);
+    }
+    ids.set(streamId, now);
+    this.pruneReplacedStreams(tabId, now);
+  }
+
+  private pruneReplacedStreams(tabId: string, now: number): void {
+    const ids = this.replacedStreams.get(tabId);
+    if (!ids) return;
+    // While the tab holds a listener here, what it replaced stays known: an
+    // older page that shares the tab id keeps beating its own, unclosed
+    // stream (`addCommandListener` leaves it open), and forgetting it would
+    // let that page kill the tab's current listener. Bounded by a cap, and by
+    // the window once the tab holds none.
+    if (this.tabListeners.has(tabId)) {
+      while (ids.size > MAX_REPLACED_STREAMS_PER_TAB) {
+        const oldest = ids.keys().next().value;
+        if (oldest === undefined) break;
+        ids.delete(oldest);
+      }
+      return;
+    }
+    const memoryMs = this.replacedStreamMemoryMs();
+    for (const [streamId, at] of ids) if (now - at > memoryMs) ids.delete(streamId);
+    if (ids.size === 0) this.replacedStreams.delete(tabId);
+  }
+
+  /**
+   * A heartbeat from the tab's verified owner named `streamId` (D7). The
+   * beat's page streams somewhere; when that is neither this instance's
+   * listener for the tab nor one this instance replaced within
+   * `rotateGraceMs + reconnectGraceMs`, the tab streams on another instance
+   * and this instance's open listener is delivering into nothing: it is
+   * marked dead (D2), which also gives up its bus membership. A beat naming
+   * no stream proves nothing and changes nothing (a legacy client sends
+   * none), and neither does one for a tab this instance holds no open stream
+   * for.
+   *
+   * Returns whether it marked the listener dead.
+   */
+  noteHeartbeatStream(tabId: string, streamId: string | undefined): boolean {
+    if (streamId === undefined) return false;
+    const listener = this.tabListeners.get(tabId);
+    if (!listener || !isOpenListener(listener) || listener.streamId === undefined) return false;
+    if (listener.streamId === streamId) return false;
+    this.pruneReplacedStreams(tabId, Date.now());
+    if (this.replacedStreams.get(tabId)?.has(streamId)) return false;
+    if (!listener.markDead) return false;
+    listener.markDead('superseded');
+    return true;
+  }
+
   /**
    * Record a heartbeat from the browser, optionally per-tab.
    */
@@ -3424,7 +3652,8 @@ export class CommandRelay {
    *
    * Re-registration under a DIFFERENT `userId` (e.g. a tab survives a
    * re-login) is permitted ONLY when the new user is AUTH-PROVEN, not
-   * merely asserted. `metadata.userId` rides in the (browser-supplied)
+   * merely asserted, and never over a stream verified as another user.
+   * `metadata.userId` rides in the (browser-supplied)
    * heartbeat body and is therefore untrusted on its own: without a
    * proof gate, anyone who learns a victim's `tabId` could POST a
    * heartbeat claiming any `userId` and silently seize ownership of the
@@ -3434,22 +3663,35 @@ export class CommandRelay {
    * proved and injected as `X-Caller-User-Id` (never a browser value).
    * The rule:
    *
-   *   - Same-owner heartbeat (existing owner === claimed userId): always
-   *     a refresh — `sessionId`/`lastSeen` updated in place. No proof
-   *     needed; you already hold the tab and the claim matches.
-   *   - TRANSFER (a DIFFERENT user already owns the tab): the claimed
-   *     `userId` MUST be auth-proven and equal to `callerUserId`. An
-   *     unauthenticated (`callerUserId` absent) or mismatched claim is
-   *     REFUSED and the prior owner is left untouched — this is the
-   *     takeover primitive being closed. A genuine re-login carries the
-   *     new user's proven identity and therefore still transfers, once
-   *     the previous owner's own heartbeats for the tab have stopped for
-   *     `tabActiveWindowMs` (`OWNER_SESSION_LIVE` until then).
-   *   - First CLAIM (tab has no owner yet — bootstrap): honored, so a
+   *   - STREAM BINDING first. A command stream opened on this instance by
+   *     a verified caller binds its tab to that identity while it is held
+   *     here (open, dead, or awaiting its return after a lease close; see
+   *     `boundStreamOf`). A claim for such a tab must be PROVEN as that
+   *     same user: a claim for another user is refused however long the
+   *     owner's heartbeats have been quiet (a quiet owner may still hold
+   *     the stream, and the stream is what receives the tab's commands),
+   *     and an unproven claim is refused so it cannot refresh the owner's
+   *     session either. When the refused claimant presents the bound
+   *     stream's own `streamId` (sent only down that stream, so only its
+   *     holder has it), the reason is `STREAM_IDENTITY_CHANGED`: the page
+   *     holding the stream now runs as another user, and reopening the
+   *     stream under that user fixes it.
+   *   - Same-owner heartbeat (existing owner === claimed userId): a
+   *     refresh — `sessionId`/`lastSeen` updated in place.
+   *   - TRANSFER (a DIFFERENT user owns the tab, which has no verified
+   *     stream here — e.g. its stream is on another instance): the claimed
+   *     `userId` MUST be auth-proven and equal to `callerUserId`, and the
+   *     owner's heartbeats for the tab must have stopped for
+   *     `tabActiveWindowMs` (`OWNER_SESSION_LIVE` until then). An unproven
+   *     claim is REFUSED and the prior owner is left untouched — this is
+   *     the takeover primitive being closed.
+   *   - First CLAIM (tab has no owner here — bootstrap): honored, so a
    *     header-less / single-trust-domain deployment can still register
    *     tabs. A *present* proven identity must still match the claimed
-   *     `userId` (you cannot bootstrap a tab under an identity you
-   *     cannot back).
+   *     `userId`. A record made with no verified stream here never blocks
+   *     a verified caller from opening the tab's stream (see
+   *     `openCommandStream`), so an id claimed ahead of its owner's
+   *     reconnect does not lock the owner out.
    *
    * Returns whether ownership was (re)assigned so the HTTP layer can
    * surface the refusal without bricking the heartbeat loop.
@@ -3457,10 +3699,10 @@ export class CommandRelay {
   recordRegistration(
     tabId: string,
     metadata: { userId: string; sessionId: string },
-    options?: { callerUserId?: string | null }
+    options?: { callerUserId?: string | null; streamId?: string }
   ): {
     ownershipAssigned: boolean;
-    rejectedReason?: 'OWNER_CHANGE_UNVERIFIED' | 'OWNER_SESSION_LIVE';
+    rejectedReason?: 'OWNER_CHANGE_UNVERIFIED' | 'OWNER_SESSION_LIVE' | 'STREAM_IDENTITY_CHANGED';
   } {
     const now = Date.now();
     const proven = options?.callerUserId;
@@ -3470,9 +3712,23 @@ export class CommandRelay {
     // covers a same-owner "refresh" spoof — an attacker proving `mallory`
     // but claiming `userId: alice` (the current owner) to overwrite her
     // session must not slip through the refresh branch below. Absent proof
-    // (header-less deployment) skips this — see the transfer guard.
+    // (header-less deployment) skips this — see the stream binding and the
+    // transfer guard.
     if (proven != null && proven !== metadata.userId) {
       return { ownershipAssigned: false, rejectedReason: 'OWNER_CHANGE_UNVERIFIED' };
+    }
+
+    // Stream binding: a verified stream for this tab binds it to its user.
+    const bound = this.boundStreamOf(tabId);
+    if (bound && (proven == null || bound.userId !== metadata.userId)) {
+      // Only a PROVEN other identity is a changed one: an unproven claim from
+      // the holder has lost its identity, and reopening would not restore it.
+      const holder =
+        proven != null && options?.streamId !== undefined && options.streamId === bound.streamId;
+      return {
+        ownershipAssigned: false,
+        rejectedReason: holder ? 'STREAM_IDENTITY_CHANGED' : 'OWNER_CHANGE_UNVERIFIED',
+      };
     }
 
     const existing = this.tabOwnership.get(tabId);
@@ -3483,30 +3739,17 @@ export class CommandRelay {
     }
 
     if (existing) {
-      // TRANSFER of an already-owned tab. Given the proof-vs-claim check
-      // above, a present proof already equals the claimed userId; the only
-      // remaining refusal is an UNAUTHENTICATED transfer (no proof at all),
-      // which is the takeover primitive — refuse, prior owner stands.
+      // TRANSFER of a tab with no verified stream here. Given the checks
+      // above, a present proof already equals the claimed userId; an
+      // UNAUTHENTICATED transfer (no proof at all) is the takeover
+      // primitive — refuse, prior owner stands.
       if (proven == null) {
         return { ownershipAssigned: false, rejectedReason: 'OWNER_CHANGE_UNVERIFIED' };
       }
       // A proven identity still may not take a tab from an owner whose
-      // session is live: the owner's own heartbeat for this tab arrived within
-      // the active window. A re-login in the same tab stops the previous
-      // owner's heartbeats, so the new owner takes over once they go quiet.
+      // heartbeats for it are still arriving.
       if (now - existing.lastSeen < this.tabActiveWindowMs) {
         return { ownershipAssigned: false, rejectedReason: 'OWNER_SESSION_LIVE' };
-      }
-    }
-    // First claim / bootstrap: allowed (a present proof already backs the
-    // claimed userId via the check above; absent proof bootstraps a tab in
-    // a header-less deployment) — unless it contradicts the verified user the
-    // tab is already streaming to. Before it registers, a tab is the stream
-    // opener's, as `openCommandStream` rules for a second stream.
-    if (!existing) {
-      const streamUserId = this.tabListeners.get(tabId)?.userId;
-      if (streamUserId !== undefined && streamUserId !== metadata.userId) {
-        return { ownershipAssigned: false, rejectedReason: 'OWNER_CHANGE_UNVERIFIED' };
       }
     }
 
@@ -3663,8 +3906,9 @@ export class CommandRelay {
    * Without `ownerCheck` the unfiltered admin/trusted-server view is
    * returned, exactly as `/tabs` behaves with no `X-Caller-User-Id`
    * header. Callers that legitimately need the global view (the stale-tab
-   * sweep, the heartbeat handler's `tabRegistered` echo, `/tabs`' own
-   * pre-filter base list) keep calling it with no argument.
+   * sweep, `/tabs`' own pre-filter base list) keep calling it with no
+   * argument. The heartbeat handler's `tabRegistered` echo reads the fleet
+   * instead ({@link isTabStreamedAnywhere}).
    */
   getTransportDiagnostics(options?: { ownerCheck?: { userId: string } }): TransportDiagnostics {
     const open = this.openListenerIds();
@@ -3856,6 +4100,7 @@ export class CommandRelay {
     for (const timer of this.relayTimers) clearTimeout(timer);
     this.relayTimers.clear();
 
+    this.replacedStreams.clear();
     this.tabHeartbeats.clear();
     this.tabMetadata.clear();
     this.tabLastSuccess.clear();

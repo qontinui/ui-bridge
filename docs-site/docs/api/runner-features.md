@@ -121,6 +121,15 @@ The response also includes:
   metadata for distinguishing "page has no `useUIElement` coverage" from
   "bridge is broken / not yet mounted." `everHadRegistrations` is a
   sticky latch: it flips `true` on first register and never flips back.
+  `registration.contentDropped` (from `@qontinui/ui-bridge` 0.42.0) is the
+  exact number of registrable text elements (headings, paragraphs, cells) on
+  the page that hold no row because a content cap was full — the injected
+  seeder's 500, or an embedded `useAutoRegister`'s
+  `contentDiscovery.maxContentElements`. Above 0, a check that reads text rows
+  has not seen the whole page. It is a number only, and 0 when nothing was
+  dropped. Absent is UNKNOWN, never 0: an older SDK, or a counting source
+  that has not measured yet (before a hook's first content pass, or right
+  after the registry was cleared on a route change).
 - `snapshotTakenAtMs` — server epoch ms when the snapshot was built.
 
 **Filtering tips:**
@@ -162,7 +171,7 @@ host-specific.
 | `snapshotTakenAtMs` | registry-native    | Server epoch ms when the snapshot was built — same value as `timestamp`, kept for forward-compat.        |
 | `route`             | registry-native    | `window.location.pathname` at snapshot time. Optional — omitted when `window` is absent (SSR/tests).     |
 | `activeTab`         | registry-native\*  | Active tab id when the host supplies a `getActiveTab` callback. \*Runner is the only current provider.   |
-| `registration`      | registry-native    | `{ totalRegistered, everHadRegistrations, byRoute }` — bridge-coverage diagnostics for the F3 contract.  |
+| `registration`      | registry-native    | `{ totalRegistered, everHadRegistrations, byRoute, contentDropped }` — bridge-coverage diagnostics.    |
 | `elements`          | registry-native    | All registered `useUIElement` records (each with nested `state`, `bbox`, `identifier`, etc.).            |
 | `components`        | registry-native    | Registered components, each with `id`/`name`/`actions`/`elementIds`/`actionInvocationPath`.              |
 | `workflows`         | registry-native    | Registered workflows. Shape differs by source — see "Shape drift" below.                                 |
@@ -395,9 +404,13 @@ If an action returns `success: false` with `error: "... requires a 'X' parameter
 > [Actions](../concepts/actions.md)). So an auto-registered `<input>` advertises
 > `setValue`, `sendKeys` and `autocomplete`, a `<form>` (or a control a form
 > owns) `submit` and `reset`, a `role="switch"` `toggle`, and every element —
-> a canvas included — `sendKeys`. A date, time, colour or hidden `<input>`
+> a canvas included — `sendKeys`. A date, time or colour `<input>`
 > keeps `type`, `clear` and `setValue` (`type "10:30"` sets a time input), and a
-> file `<input>` keeps `clear`. `select` is listed only on a node that opens a
+> file `<input>` keeps `clear`. A hidden `<input>` advertises nothing (it is
+> never rendered, so every verb is refused on it as not visible), and `focus`
+> is listed only on a focusable node (natively, through `tabindex`, a
+> contenteditable, or a shadow host that delegates focus), recomputed each time
+> the row is served for a registration that did not declare its `actions`. `select` is listed only on a node that opens a
 > listbox (`role="combobox"`, `aria-haspopup="listbox"`, or an `aria-haspopup`
 > whose `aria-controls` / `aria-owns` is a listbox), not on every
 > `aria-expanded` trigger: an accordion button `toggle`s. A toggle button
