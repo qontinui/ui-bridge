@@ -70,8 +70,15 @@ describe('aiSemanticSearch role filter uses the one role rule', () => {
   });
 
   it('a KELVIN SIGN is not folded to k, so LIN\\u212A finds no link', async () => {
-    expect(await searchIds('LINK')).toEqual([]);
+    expect(await searchIds('LIN\u212A')).toEqual([]);
     // Control: the ASCII spelling does find it.
     expect(await searchIds('LINK')).toEqual(['docs']);
+  });
+
+  // The element side is read by the same rule: an element whose role is a
+  // mixed-case token list is found by the role its first recognised token names.
+  it('an element role token list is matched by its first recognised token', async () => {
+    register('mixed', 'button', 'x-custom Button', 'Mixed item');
+    expect(await searchIds('button')).toEqual(['mixed', 'save']);
   });
 });

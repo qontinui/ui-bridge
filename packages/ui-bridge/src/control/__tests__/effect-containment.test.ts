@@ -334,7 +334,7 @@ describe('computeVerification — role criteria use the one role rule', () => {
   });
 
   it('a KELVIN SIGN is not folded to k, so LIN\\u212A is not link', () => {
-    expect(roleMatches('LINK', appeared('docs', { type: 'link' }))).toBe(false);
+    expect(roleMatches('LIN\u212A', appeared('docs', { type: 'link' }))).toBe(false);
     // Control: the ASCII spelling does match.
     expect(roleMatches('LINK', appeared('docs', { type: 'link' }))).toBe(true);
   });
@@ -362,6 +362,34 @@ describe('computeVerification — role criteria use the one role rule', () => {
     expect(blank.outcome).toBe(none.outcome);
     expect(blank.containment).toEqual(none.containment);
     expect(blank.containment.activeNegation).toBe(true);
+  });
+
+  // The change side is read by the same rule: a semanticType that is a role
+  // token list matches the role its first recognised token names.
+  it('a change semanticType token list matches by its first recognised token', () => {
+    const change = appeared('dlg', { type: 'div', semanticType: 'x-custom dialog' });
+    expect(roleMatches('dialog', change)).toBe(true);
+  });
+
+  it('a change type token list matches by its first recognised token', () => {
+    expect(roleMatches('button', appeared('save', { type: 'x-custom button' }))).toBe(true);
+  });
+
+  // On O-subset-P a blank role reads as no role too: an id-less `{ role: '' }`
+  // covers every appeared change exactly as `{}` does.
+  it.each(['', '  '])('on O-subset-P a blank role %j reads as no role', (role) => {
+    const observed = emptyObserved({
+      appeared: [appeared('toast-1', { type: 'status', semanticType: 'toast' })],
+    });
+    const verify = (predicted: PredictedDelta) =>
+      computeVerification(predicted, observed, makeSnapshot(['btn']), WHOLE_PAGE, 'causal', 5);
+
+    const blank = verify({ elementsAppear: [{ role }] });
+    const none = verify({ elementsAppear: [{}] });
+
+    expect(blank.outcome).toBe(none.outcome);
+    expect(blank.containment).toEqual(none.containment);
+    expect(blank.containment.observedSubsetPredicted).toBe(true);
   });
 });
 
@@ -429,6 +457,23 @@ describe('attributeConcurrentChanges — is a recorded concurrent change foreign
         PRE
       )
     ).toBe(false);
+  });
+
+  // A blank predicted role reads as no role here too, so an id-less
+  // `{ role: '' }` claims a concurrent change exactly as `{}` does.
+  it.each(['', '  '])('a blank predicted role %j attributes as no role', (role) => {
+    const changes = obs([
+      { kind: 'appeared', elementId: 'toast-9', type: 'status', semanticType: 'toast' },
+    ]);
+    const blank = attributeConcurrentChanges(
+      changes,
+      { elementsAppear: [{ role }] },
+      NOTHING_OWNED,
+      PRE
+    );
+    const none = attributeConcurrentChanges(changes, { elementsAppear: [{}] }, NOTHING_OWNED, PRE);
+    expect(blank).toBe(none);
+    expect(blank).toBe(false);
   });
 
   it('a predicted element is not foreign', () => {

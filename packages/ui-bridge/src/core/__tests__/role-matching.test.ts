@@ -160,7 +160,7 @@ describe('a role a result reports finds its own element again', () => {
 // NBSP is a (custom) role that no element here has, so it filters to nothing.
 describe('a blank requested role constrains nothing', () => {
   const BLANKS = ['', '   ', '\t\n'];
-  const NBSP = ' ';
+  const NBSP = '\u00A0';
 
   const rows = [
     { id: 'save', type: 'button' as const, role: 'button', state: {} },
