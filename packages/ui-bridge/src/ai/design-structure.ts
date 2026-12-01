@@ -21,6 +21,7 @@
 
 import type { ElementStructure, QualityGroupKind, QualityHiddenReason } from '../core/types';
 import {
+  closestWhere,
   computeAriaLabel,
   computeRoleSafe,
   explicitAriaRole,
@@ -151,12 +152,6 @@ function isListLike(el: Element): boolean {
   if (tag === 'ul' || tag === 'ol') return true;
   const role = explicitAriaRole(el);
   return role === 'list' || role === 'feed';
-}
-
-/** The nearest of `el` and its ancestors that `pred` accepts. */
-function closestWhere(el: Element | null, pred: (e: Element) => boolean): Element | null {
-  for (let p = el; p; p = p.parentElement) if (pred(p)) return p;
-  return null;
 }
 
 /**
