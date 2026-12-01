@@ -48,6 +48,8 @@ export {
   closestWithExplicitRole,
   explicitAriaRole,
   hasExplicitAriaRole,
+  roleAttrForMatching,
+  roleForMatching,
 } from './aria-role';
 
 /**

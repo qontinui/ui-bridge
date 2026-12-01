@@ -541,9 +541,14 @@ export function resolveDensityStructure(
     // landmark: the innermost candidate wins, measured as the distance above
     // the item (0 is the item itself). At one distance a `[role="…"]` hint of
     // the semantic path beats a tag, because an explicit role overrides it.
-    let lm: DensityLandmark | null = landmarkOfRole(item.role);
-    // Any explicit role, `generic` included, overrides the tag's implicit landmark.
-    if (lm === null && item.role === null) {
+    // The item's own role, read by ARIA's token rule: `Navigation` and
+    // `x-custom navigation` are navigation; an unrecognised `x-custom` is no
+    // role at all, so the tag still answers (as `ai/design-structure.ts`'s
+    // `own()` reads it).
+    const ownRole = item.role === null ? null : densityRoleFromAttr(item.role);
+    let lm: DensityLandmark | null = landmarkOfRole(ownRole);
+    // Any recognised explicit role, `generic` included, overrides the tag's implicit landmark.
+    if (lm === null && ownRole === null) {
       lm = landmarkOfTag(item.tag, own, full);
     }
     if (lm === null) {
@@ -897,9 +902,12 @@ export function densitySameColumn(a: DensityRect, b: DensityRect): boolean {
   return overlap > 0.5 * Math.min(a.w, b.w);
 }
 
-/** Whether the item is a heading: an `h1`–`h6` tag or role `heading`. */
+/** Whether the item is a heading: an `h1`–`h6` tag or role `heading` (ARIA's token rule). */
 export function isDensityHeading(item: DensityItem): boolean {
-  return /^h[1-6]$/.test(item.tag) || item.role === 'heading';
+  return (
+    /^h[1-6]$/.test(item.tag) ||
+    (item.role !== null && densityRoleFromAttr(item.role) === 'heading')
+  );
 }
 
 /**

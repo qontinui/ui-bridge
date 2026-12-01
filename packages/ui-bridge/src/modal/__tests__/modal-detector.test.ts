@@ -566,6 +566,27 @@ describe('ModalDetector', () => {
     expect(document.querySelector(overlay?.selector ?? '')).toBe(el);
   });
 
+  it('two role modals in different parents: each selector re-selects its own modal', () => {
+    // Each modal is the first div of its parent, so an index taken among ALL
+    // document matches (`:nth-of-type(2)` for the second) names nothing.
+    const parentA = createElement('section');
+    const parentB = createElement('section');
+    const a = document.createElement('div');
+    a.setAttribute('role', 'dialog');
+    a.setAttribute('aria-modal', 'true');
+    parentA.appendChild(a);
+    const b = document.createElement('div');
+    b.setAttribute('role', 'dialog');
+    b.setAttribute('aria-modal', 'true');
+    parentB.appendChild(b);
+
+    const stack = detector.detect();
+    expect(stack.count).toBe(2);
+    const reselected = stack.modals.map((m) => document.querySelectorAll(m.selector));
+    for (const found of reselected) expect(found).toHaveLength(1);
+    expect(new Set(reselected.map((found) => found[0]))).toEqual(new Set([a, b]));
+  });
+
   it('a modal whose role holds a double quote gets a selector that re-selects it', () => {
     const el = createElement('dialog', { open: '', role: 'x"y' });
 

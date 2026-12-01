@@ -15,7 +15,13 @@ import {
   type DensityCapture,
   type DensityTargets,
 } from '../schema';
-import { DENSITY_ARIA_ROLES, densityBlocks, densityLeaves, densityPins } from '../structure';
+import {
+  DENSITY_ARIA_ROLES,
+  densityBlocks,
+  densityLeaves,
+  densityPins,
+  isDensityHeading,
+} from '../structure';
 import { ARIA_ROLES } from '../../core/a11y';
 import {
   DENSITY_TEST_PRODUCER,
@@ -967,6 +973,73 @@ describe('density structure: review round 1', () => {
     expect(c['app.gen-nav'].landmark).toBe(null);
     expect(c['app.gen-header'].landmark).toBe(null);
     expect(c['app.nav'].landmark).toBe('navigation');
+  });
+
+  it("an item's own role is read by ARIA's token rule; an unrecognised one leaves the tag", () => {
+    const c = byId(
+      capture([
+        {
+          id: 'app.nav-case',
+          tag: 'div',
+          role: 'Navigation',
+          xpath: '/html/body/div[1]',
+          rect: [0, 0, 400, 40],
+        },
+        {
+          id: 'app.nav-case.link',
+          tag: 'span',
+          xpath: '/html/body/div[1]/span',
+          rect: [0, 0, 50, 20],
+          text: 'Home',
+        },
+        {
+          id: 'app.nav-list',
+          tag: 'div',
+          role: 'x-custom navigation',
+          xpath: '/html/body/div[2]',
+          rect: [0, 100, 400, 40],
+        },
+        {
+          id: 'app.nav-list.link',
+          tag: 'span',
+          xpath: '/html/body/div[2]/span',
+          rect: [0, 100, 50, 20],
+          text: 'Docs',
+        },
+        // Unrecognised: no explicit role, so the tag's implicit landmark stands,
+        // as ai/design-structure.ts own() reads it.
+        {
+          id: 'app.nav-custom',
+          tag: 'nav',
+          role: 'x-custom',
+          xpath: '/html/body/nav',
+          rect: [0, 200, 400, 40],
+        },
+        {
+          id: 'app.nav-custom.link',
+          tag: 'span',
+          xpath: '/html/body/nav/span',
+          rect: [0, 200, 50, 20],
+          text: 'Blog',
+        },
+      ])
+    );
+    expect(c['app.nav-case'].landmark).toBe('navigation');
+    expect(c['app.nav-case.link'].landmark).toBe('navigation');
+    expect(c['app.nav-list'].landmark).toBe('navigation');
+    expect(c['app.nav-list.link'].landmark).toBe('navigation');
+    expect(c['app.nav-custom'].landmark).toBe('navigation');
+    expect(c['app.nav-custom.link'].landmark).toBe('navigation');
+  });
+
+  it('isDensityHeading reads role by the token rule', () => {
+    const item = (tag: string, role: string | null) =>
+      ({ tag, role }) as unknown as Parameters<typeof isDensityHeading>[0];
+    expect(isDensityHeading(item('div', 'Heading'))).toBe(true);
+    expect(isDensityHeading(item('div', 'x-custom heading'))).toBe(true);
+    expect(isDensityHeading(item('div', 'button heading'))).toBe(false);
+    expect(isDensityHeading(item('div', 'x-custom'))).toBe(false);
+    expect(isDensityHeading(item('h2', null))).toBe(true);
   });
 
   it("a redacted child makes its parent's ownChars unknown, and the parent an unknown leaf", () => {

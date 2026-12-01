@@ -130,6 +130,23 @@ export function ariaRoleFromAttr(value: string | null | undefined): string | nul
 }
 
 /**
+ * The role a `role` attribute VALUE answers to when a caller QUERIES by role
+ * (`withRole`, registry `find`, `SearchEngine` scoring, the find filter): the
+ * first recognised token ({@link ariaRoleFromAttr}), else the value itself
+ * trimmed and lower-cased — so an author's custom role (`role="x-custom"`)
+ * stays matchable as written — else null (absent or blank). The site's own
+ * implicit-role fallback, where it has one, goes after this.
+ */
+export function roleAttrForMatching(value: string | null | undefined): string | null {
+  return ariaRoleFromAttr(value) ?? (value?.trim().toLowerCase() || null);
+}
+
+/** {@link roleAttrForMatching} on the element's live `role` attribute. */
+export function roleForMatching(el: Element): string | null {
+  return roleAttrForMatching(el.getAttribute?.('role') ?? null);
+}
+
+/**
  * Whether the element's EXPLICIT role ({@link explicitAriaRole}: the first
  * recognised token, any case) is one of `roles` (given lower-case). So
  * `role="Dialog"` and `role="x-custom dialog"` are a dialog, `role="button

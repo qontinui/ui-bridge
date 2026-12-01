@@ -40,11 +40,11 @@ import {
   type RedactionVerdict,
 } from '../core/redaction';
 import {
-  ariaRoleFromAttr,
   explicitAriaRole,
   readAriaLabelAttr,
   readPlaceholderAttr,
   readTitleAttr,
+  roleAttrForMatching,
 } from '../core/a11y';
 
 /**
@@ -477,7 +477,14 @@ interface SearchableElement {
   ariaLabelledBy?: string;
   placeholder?: string;
   title?: string;
+  /**
+   * The role `criteria.role` is scored against: the one role-query rule
+   * (`roleAttrForMatching` — first recognised token, else the attribute as
+   * written, lower-cased).
+   */
   role?: string;
+  /** The `role` attribute as written — what a registered hit REPORTS as its role. */
+  roleAttr?: string;
   tagName: string;
   type: string;
   aliases: string[];
@@ -541,6 +548,7 @@ export class SearchEngine {
     let textContent: string | undefined;
     let tagName: string;
     let role: string | undefined;
+    let roleAttr: string | undefined;
     let ariaLabel: string | undefined;
     let placeholder: string | undefined;
     let title: string | undefined;
@@ -562,9 +570,11 @@ export class SearchEngine {
       }
 
       try {
-        // The explicit role as ARIA reads it (any case, first recognised token):
-        // it is scored against `criteria.role` and reported as the role.
-        role = explicitAriaRole(element.element) ?? undefined;
+        // Scored by the one role-query rule (`role="x-custom Button"` is a
+        // button, `role="x-custom"` stays `x-custom`); REPORTED as written,
+        // the way the discovered-row arm passes its row's role through.
+        roleAttr = element.element.getAttribute('role') || undefined;
+        role = roleAttrForMatching(roleAttr) ?? undefined;
         ariaLabel = readAriaLabelAttr(element.element) || undefined;
         placeholder = readPlaceholderAttr(element.element) || undefined;
         title = readTitleAttr(element.element) || undefined;
@@ -624,9 +634,10 @@ export class SearchEngine {
       state = discovered.state;
       textContent = state.textContent || undefined;
       tagName = discovered.tagName;
-      // Scored against `criteria.role` as ARIA reads it (any case, first
-      // recognised token); the row itself is passed through unchanged.
-      role = ariaRoleFromAttr(discovered.role) ?? undefined;
+      // Scored against `criteria.role` by the one role-query rule; the row
+      // itself is passed through unchanged, so its role is reported as written.
+      roleAttr = discovered.role || undefined;
+      role = roleAttrForMatching(discovered.role) ?? undefined;
       ariaLabel = discovered.accessibleName || undefined;
       // Use label property if available and no other label source
       if (!labelText && (element as { label?: string }).label) {
@@ -753,6 +764,7 @@ export class SearchEngine {
       placeholder,
       title,
       role,
+      roleAttr,
       tagName,
       type: element.type,
       aliases,
@@ -1651,10 +1663,10 @@ export class SearchEngine {
     role: string
   ): { score: number; reasons: string[] } {
     const reasons: string[] = [];
-    const normalizedRole = role.toLowerCase();
+    const normalizedRole = role.trim().toLowerCase();
 
-    // Direct role match
-    if (searchable.role?.toLowerCase() === normalizedRole) {
+    // Direct role match (`searchable.role` is already the matching form).
+    if (searchable.role === normalizedRole) {
       return { score: 1.0, reasons: [`role: ${role}`] };
     }
 
@@ -2043,7 +2055,7 @@ export class SearchEngine {
             type: searchable.type,
             label: scrubContentByVerdict(registeredSource.label, verdict),
             tagName: searchable.tagName,
-            role: searchable.role,
+            role: searchable.roleAttr,
             accessibleName: scrubContentByVerdict(searchable.ariaLabel, verdict),
             actions: registeredSource.actions,
             // The element's custom actions, via the ONE canonical projection.
