@@ -18,6 +18,7 @@ import {
 } from './scroll-visibility';
 import type { UIBridgeRegistry } from '../core/registry';
 import { serializeRegisteredElement, serializeRegisteredComponent } from '../core/registry';
+import { withSiblingIndexPass } from '../core/sibling-index';
 import { serializeElementCustomActions } from '../core/element-actions';
 // The ONE `ElementState` reader — the same one behind every registry snapshot
 // entry. This file used to carry a private copy whose `visible` was
@@ -2873,8 +2874,10 @@ export class DefaultActionExecutor implements ActionExecutor {
       // the registry, server-fallback, and relay paths. The legacy inline
       // map here merged customActions into `actions`; the canonical shape
       // keeps them in the separate `customActions` field.
-      elements: elements.map(
-        (el) => serializeRegisteredElement(el) as unknown as ControlSnapshot['elements'][number]
+      elements: withSiblingIndexPass(() =>
+        elements.map(
+          (el) => serializeRegisteredElement(el) as unknown as ControlSnapshot['elements'][number]
+        )
       ),
       components: components.map(
         (comp) =>

@@ -12,6 +12,7 @@
  */
 
 import type { ElementIdentifier } from './types';
+import { childPosition, sameTagSlot } from './sibling-index';
 
 /**
  * Data attributes used for element identification (in priority order).
@@ -62,13 +63,9 @@ export function generateXPath(element: HTMLElement): string {
     // Calculate position among siblings with same tag
     const parentEl: HTMLElement | null = current.parentElement;
     if (parentEl) {
-      const currentEl = current;
-      const siblings = Array.from(parentEl.children).filter(
-        (child): child is Element => child.nodeName === currentEl.nodeName
-      );
-      if (siblings.length > 1) {
-        const index = siblings.indexOf(currentEl) + 1;
-        selector += `[${index}]`;
+      const slot = sameTagSlot(parentEl, current);
+      if (slot && slot.group.length > 1) {
+        selector += `[${slot.index + 1}]`;
       }
     }
 
@@ -120,15 +117,9 @@ export function generateCSSSelector(element: HTMLElement): string {
     // Add nth-child if needed for uniqueness
     const parentEl: HTMLElement | null = current.parentElement;
     if (parentEl) {
-      const currentEl = current;
-      const siblings = Array.from(parentEl.children);
-      const sameTagSiblings = siblings.filter(
-        (s): s is Element => s.nodeName === currentEl.nodeName
-      );
-
-      if (sameTagSiblings.length > 1) {
-        const index = siblings.indexOf(currentEl) + 1;
-        selector += `:nth-child(${index})`;
+      const slot = sameTagSlot(parentEl, current);
+      if (slot && slot.group.length > 1) {
+        selector += `:nth-child(${childPosition(parentEl, current) + 1})`;
       }
     }
 

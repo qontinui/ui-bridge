@@ -18,6 +18,7 @@ import {
 // a captured element's `state` is the same state the registry snapshot reports.
 import { getElementState, withVisibilityPass } from '../core/element-state';
 import { createElementIdentifier, getBestIdentifier } from '../core/element-identifier';
+import { withSiblingIndexPass } from '../core/sibling-index';
 import { truncateCodePoints } from '../core/text';
 import { pageViewportContext } from '../control/page-scroll-container';
 import { withoutInspectorPanelRecords } from '../core/inspector-panel';
@@ -313,7 +314,7 @@ export function captureDOMSnapshot(options: CaptureOptions = {}): DOMSnapshot {
     }
   }
 
-  withVisibilityPass(() => traverse(root, 0));
+  withVisibilityPass(() => withSiblingIndexPass(() => traverse(root, 0)));
 
   const endTime = performance.now();
 

@@ -20,6 +20,7 @@ import {
   serializeRegisteredComponent,
 } from '../core/registry';
 import { serializeElementCustomActions } from '../core/element-actions';
+import { withSiblingIndexPass } from '../core/sibling-index';
 import {
   applyCanonicalFindFilter,
   isFindRefusalError,
@@ -1769,7 +1770,9 @@ export async function executeCommand(
         ...(route !== undefined ? { route } : {}),
         ...(visibility !== undefined ? { visibility } : {}),
         registration,
-        elements: elements.map((el) => serializeRegisteredElement(el, serializeOpts)),
+        elements: withSiblingIndexPass(() =>
+          elements.map((el) => serializeRegisteredElement(el, serializeOpts))
+        ),
         // Delegate to the canonical `serializeRegisteredComponent` so the
         // relay emits the same shape as `createSnapshot()` — canonical
         // `ComponentActionInfo` action objects (the previous inline map

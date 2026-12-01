@@ -12,7 +12,8 @@
 
 import type { UIBridgeRegistry } from './registry';
 import type { RegisteredElement } from './types';
-import { classString, classList } from './class-name';
+import { classList } from './class-name';
+import { sameTagAndClassSlot, withSiblingIndexPass } from './sibling-index';
 import { readAriaLabelAttr, readAriaLabelledbyAttr, readPlaceholderAttr } from './a11y';
 import { truncateCodePoints } from './text';
 import { isContentRedacted, REDACTED_VALUE, textExcludingBoundaries } from './redaction';
@@ -353,31 +354,17 @@ function computeRepeatPattern(element: HTMLElement): RepeatPatternData | undefin
     containerType = 'table';
   }
 
-  // Fallback: check if parent has 3+ children with identical tag+class
+  // The siblings sharing the element's tag+class, in document order.
+  const slot = sameTagAndClassSlot(parent, element);
+  const matchingSiblings = slot?.group ?? [];
+
+  // Fallback: infer a list when the parent has 3+ children with identical tag+class
   if (!containerType) {
-    const children = Array.from(parent.children);
-    if (children.length >= 3) {
-      const signature = (el: Element) => `${el.tagName}|${classString(el)}`;
-      const sig = signature(element);
-      const matches = children.filter((c) => signature(c) === sig);
-      if (matches.length >= 3) {
-        containerType = 'list'; // Infer as list
-      } else {
-        return undefined;
-      }
-    } else {
-      return undefined;
-    }
+    if (matchingSiblings.length < 3) return undefined;
+    containerType = 'list';
   }
 
-  // Compute index and total
-  const siblings = Array.from(parent.children);
-  const itemTag = element.tagName;
-  const itemClass = classString(element);
-  const matchingSiblings = siblings.filter(
-    (s) => s.tagName === itemTag && classString(s) === itemClass
-  );
-  const index = matchingSiblings.indexOf(element);
+  const index = slot?.index ?? -1;
 
   // Generate selectors
   const containerSelector = generateSimpleSelector(parent);
@@ -496,15 +483,17 @@ export function computeAllFingerprints(
   const result = new Map<string, ElementFingerprintData>();
   const elements = registry.getAllElements();
 
-  for (const registered of elements) {
-    if (!registered.mounted || !registered.element.isConnected) continue;
+  withSiblingIndexPass(() => {
+    for (const registered of elements) {
+      if (!registered.mounted || !registered.element.isConnected) continue;
 
-    const fingerprint = computeElementFingerprint(registered.element);
-    // First-write wins for duplicate hashes (deduplicates repeating items)
-    if (!result.has(fingerprint.hash)) {
-      result.set(fingerprint.hash, fingerprint);
+      const fingerprint = computeElementFingerprint(registered.element);
+      // First-write wins for duplicate hashes (deduplicates repeating items)
+      if (!result.has(fingerprint.hash)) {
+        result.set(fingerprint.hash, fingerprint);
+      }
     }
-  }
+  });
 
   return result;
 }
@@ -527,20 +516,22 @@ export function computeFingerprintsWithMapping(registry: UIBridgeRegistry): {
 
   const elements = registry.getAllElements();
 
-  for (const registered of elements) {
-    if (!registered.mounted || !registered.element.isConnected) continue;
+  withSiblingIndexPass(() => {
+    for (const registered of elements) {
+      if (!registered.mounted || !registered.element.isConnected) continue;
 
-    const fingerprint = computeElementFingerprint(registered.element);
+      const fingerprint = computeElementFingerprint(registered.element);
 
-    if (!fingerprints.has(fingerprint.hash)) {
-      fingerprints.set(fingerprint.hash, fingerprint);
+      if (!fingerprints.has(fingerprint.hash)) {
+        fingerprints.set(fingerprint.hash, fingerprint);
+      }
+
+      const ids = hashToElementIds.get(fingerprint.hash) || [];
+      ids.push(registered.id);
+      hashToElementIds.set(fingerprint.hash, ids);
+      elementIdToHash.set(registered.id, fingerprint.hash);
     }
-
-    const ids = hashToElementIds.get(fingerprint.hash) || [];
-    ids.push(registered.id);
-    hashToElementIds.set(fingerprint.hash, ids);
-    elementIdToHash.set(registered.id, fingerprint.hash);
-  }
+  });
 
   return { fingerprints, hashToElementIds, elementIdToHash };
 }

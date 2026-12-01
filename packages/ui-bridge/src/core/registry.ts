@@ -42,6 +42,7 @@ import type { SnapshotModalContext } from '../modal/types';
 import type { ElementEventLog } from '../debug/element-event-log';
 import { createElementIdentifier } from './element-identifier';
 import { computeElementFingerprint } from './element-fingerprint';
+import { withSiblingIndexPass } from './sibling-index';
 import { readAriaLabelAttr, readTitleAttr, readPlaceholderAttr } from './a11y';
 // The ONE `ElementState` reader. It lived here until plan
 // `2026-11-08-ui-bridge-element-state-has-two-readers-and-no-aria-busy` moved
@@ -3114,7 +3115,9 @@ export class UIBridgeRegistry {
       ...(visibility !== undefined ? { visibility } : {}),
       registration: this.buildRegistrationMetadata(),
       elements: withVisibilityPass(() =>
-        this.getAllElements().map((el) => serializeRegisteredElement(el, options))
+        withSiblingIndexPass(() =>
+          this.getAllElements().map((el) => serializeRegisteredElement(el, options))
+        )
       ),
       components: this.getAllComponents().map((comp) =>
         serializeRegisteredComponent(comp, options)
@@ -3134,10 +3137,14 @@ export class UIBridgeRegistry {
   }
 
   /**
-   * Create a snapshot asynchronously, processing elements in batches to avoid
-   * blocking the main thread. This prevents "Page Unresponsive" dialogs when
-   * there are many registered elements (200-500+), since getState() and
-   * getIdentifier() force layout/style recalculation for each element.
+   * Create a snapshot asynchronously, processing elements in batches and
+   * yielding between them so a page with many registered elements (200-500+)
+   * does not block the main thread long enough to raise "Page Unresponsive".
+   * Each batch is one visibility pass and one sibling-index pass, so a
+   * parent's children are indexed once per batch rather than once per element
+   * (the per-element sibling scans, not layout reads, were what made a wide
+   * parent slow); the memos are rebuilt per batch because the DOM may change
+   * across a yield.
    */
   async createSnapshotAsync(
     batchSize = 50,
@@ -3164,12 +3171,14 @@ export class UIBridgeRegistry {
 
     for (let i = 0; i < allElements.length; i += batchSize) {
       const batch = allElements.slice(i, i + batchSize);
-      // One pass per batch: the memo never spans the yield below.
-      withVisibilityPass(() => {
-        for (const el of batch) {
-          elementSnapshots.push(serializeRegisteredElement(el, options));
-        }
-      });
+      // One pass per batch: neither memo spans the yield below.
+      withVisibilityPass(() =>
+        withSiblingIndexPass(() => {
+          for (const el of batch) {
+            elementSnapshots.push(serializeRegisteredElement(el, options));
+          }
+        })
+      );
       // Yield to main thread between batches to keep UI responsive
       if (i + batchSize < allElements.length) {
         await new Promise((resolve) => setTimeout(resolve, 0));

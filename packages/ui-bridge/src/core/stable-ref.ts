@@ -16,6 +16,7 @@
 import type { RegisteredElement } from './types';
 import { getGlobalRegistry } from './registry';
 import { computeElementFingerprint, findNearestRegisteredElement } from './element-fingerprint';
+import { withSiblingIndexPass } from './sibling-index';
 import {
   buildElementResolution,
   scoreResolution,
@@ -208,13 +209,15 @@ function tryUiBridgeIdAttr(ref: StableElementRef): RegisteredElement | null {
  */
 function tryFingerprint(ref: StableElementRef): RegisteredElement | null {
   if (!ref.fingerprint) return null;
+  const fingerprint = ref.fingerprint;
   const registry = getGlobalRegistry();
-  for (const el of registry.getAllElements()) {
-    if (!el.mounted || !el.element.isConnected) continue;
-    const fp = computeElementFingerprint(el.element);
-    if (fp.hash === ref.fingerprint) return el;
-  }
-  return null;
+  return withSiblingIndexPass(() => {
+    for (const el of registry.getAllElements()) {
+      if (!el.mounted || !el.element.isConnected) continue;
+      if (computeElementFingerprint(el.element).hash === fingerprint) return el;
+    }
+    return null;
+  });
 }
 
 /**
