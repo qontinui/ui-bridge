@@ -80,6 +80,7 @@ import {
 import { answersToNamedType } from '../core/element-kind';
 import { buildComponentNotFoundError } from './component-not-found';
 import { describeInnerFailure } from './inner-failure';
+import { noCapture } from '../core/instrument-unavailable';
 import { readControlBatchRequest, runControlBatch } from '../control/control-batch';
 import {
   readValuePrimitive,
@@ -658,6 +659,13 @@ export interface BrowserEventCaptureLike extends ConsoleCapturelike {
   getRecent(n?: number): AnyCapturedEvent[];
   getByType(type: BrowserEventType): AnyCapturedEvent[];
   getFrameworkOverlays?(): import('../debug/captures/framework-overlays').DetectedErrorOverlay[];
+  /**
+   * Receive every captured event without taking the capture's single
+   * `setOnEvent` slot (`BrowserEventCapture.subscribe`). `createHandlers`
+   * feeds its error sessions, snapshots and event stream ONLY through this:
+   * a capture without it is not claimed as a feed.
+   */
+  subscribe?(cb: (event: AnyCapturedEvent) => void): () => void;
 }
 
 /**
@@ -694,6 +702,20 @@ export interface CreateHandlersConfig {
   /**
    * Browser event capture instance for error/event monitoring.
    * Accepts either the full BrowserEventCaptureLike or the legacy ConsoleCapturelike.
+   *
+   * When it has `subscribe` (`BrowserEventCapture` does), `createHandlers`
+   * subscribes to it to feed the error-session manager, the snapshot buffer
+   * and the browser event stream. A subscription is one of many: no write to
+   * the capture's `setOnEvent` slot (the provider's `onBrowserEvent` prop,
+   * written on every mount and cleared on unmount) displaces it, so the
+   * handlers own no slot and assume nothing about who else listens. One
+   * handlers instance feeds from a capture at a time: a later `createHandlers`
+   * on the same capture takes the feed, after which this instance's error
+   * session, snapshot and error report reads refuse (`UB-OBS-PRODUCER-NOT-RUN`,
+   * naming the displacement) and its `subscribeBrowserEvents` listeners stop
+   * receiving events. A capture without `subscribe` feeds none of those
+   * stores, and their reads refuse as UNKNOWN rather than answer from a feed
+   * nobody guarantees.
    */
   consoleCapture?: BrowserEventCaptureLike | ConsoleCapturelike;
   /**
@@ -1065,6 +1087,18 @@ function noPageRuntime(handler: string): APIResponse<unknown> {
 }
 
 /**
+ * What a capture-less direct read names as missing (`noCapture`'s `missing`).
+ * The `!hasFullEventAPI` arms are ALSO taken when a legacy console-only capture
+ * is installed, so they never say "no capture is installed".
+ */
+const NO_CAPTURE = 'No browser capture is installed';
+const NO_CONSOLE_CAPTURE = 'No console capture is installed';
+const NO_FULL_EVENT_CAPTURE = 'No full browser event capture is installed';
+const NO_FEEDING_CAPTURE = 'No browser capture feeding error sessions and snapshots is installed';
+const FEED_DISPLACED =
+  'The browser capture these handlers were built on now feeds a later createHandlers instead of these';
+
+/**
  * Lift a failure a shared command RETURNED (the page's own answer) onto the
  * envelope, by the shared inner-failure rule the relay seam applies too: the
  * canonical `UB-*` code on the envelope, the command's answer verbatim under
@@ -1287,6 +1321,13 @@ const PAGE_ONLY_HANDLERS = [
   'navigateByAdapter',
 ] as const satisfies readonly (keyof UIBridgeServerHandlers)[];
 
+/**
+ * The unsubscriber of the handlers' error feed on each capture — one feed per
+ * capture, owned by the latest `createHandlers` built on it (see the feed
+ * wiring in `createHandlers`). Weak, so a dropped capture is not kept alive.
+ */
+const handlerFeedByCapture = new WeakMap<object, () => void>();
+
 export function createHandlers(
   registry: RegistryLike,
   rawActionExecutor: ActionExecutorLike,
@@ -1415,50 +1456,103 @@ export function createHandlers(
   // can subscribe without displacing the existing session/snapshot/streaming handlers.
   const browserEventListeners: Array<(event: AnyCapturedEvent) => void> = [];
 
-  // Wire BrowserEventCapture's onEvent callback to feed sessions, snapshots, and streaming
-  if (
-    consoleCapture &&
-    'setOnEvent' in consoleCapture &&
-    typeof (consoleCapture as { setOnEvent?: unknown }).setOnEvent === 'function'
-  ) {
+  // Whether the capture CAN feed the error-session manager and the snapshot
+  // buffer (it has `subscribe`). Decided once, here. The arms that read those
+  // stores refuse on `feedLive` below — whether this instance's subscription
+  // feeds them now — and this flag only picks the reason `feedMissing()`
+  // gives: never fed, or displaced by a later `createHandlers` on the same
+  // capture. No `setOnEvent` write (the provider writes that slot on mount and
+  // unmount) displaces the subscription.
+  const captureSubscribe: BrowserEventCaptureLike['subscribe'] =
+    consoleCapture !== null &&
+    'subscribe' in consoleCapture &&
+    typeof (consoleCapture as { subscribe?: unknown }).subscribe === 'function'
+      ? (consoleCapture as Required<Pick<BrowserEventCaptureLike, 'subscribe'>>).subscribe.bind(
+          consoleCapture
+        )
+      : undefined;
+  const captureFeedsErrorState = captureSubscribe !== undefined;
+  // Live, not decided once: true while THIS instance's subscription feeds the
+  // stores. A later `createHandlers` on the same capture takes the feed (below)
+  // and flips it false, so this instance's reads refuse instead of answering
+  // from stores nothing feeds any more.
+  let feedLive = false;
+  /**
+   * Set when the capture can feed these handlers (it has `subscribe`). Run once
+   * construction has finished: it subscribes, then takes the feed from any
+   * earlier instance on the same capture.
+   */
+  let takeCaptureFeed: (() => void) | null = null;
+  /** Why the stores are unfed: never subscribed, or displaced by a later instance. */
+  const feedMissing = (): string => (captureFeedsErrorState ? FEED_DISPLACED : NO_FEEDING_CAPTURE);
+
+  // Feed sessions, snapshots, and streaming from every captured event. The
+  // handlers have no destroy hook, so nothing can unsubscribe them when they
+  // are dropped. To keep a long-lived capture from accumulating one permanent
+  // subscriber per `createHandlers` call (each keeping a stale handlers
+  // instance fed), the LATEST handlers built on a capture own its feed: a new
+  // `createHandlers` on the same capture unsubscribes the previous one's —
+  // the same last-writer-wins the `setOnEvent` slot had, without letting any
+  // other `setOnEvent` writer displace it.
+  if (captureSubscribe && consoleCapture !== null) {
     const emitBrowserEvent = config.onBrowserEvent;
 
-    (consoleCapture as { setOnEvent: (cb: (event: AnyCapturedEvent) => void) => void }).setOnEvent(
-      (event: AnyCapturedEvent) => {
-        // Feed error session manager
-        errorSessionManager.recordEvent(event);
+    // The feed itself. Nothing subscribes it until construction has finished
+    // (`takeCaptureFeed`, run just before `return handlers`), so a throw
+    // anywhere in construction leaves no subscription behind.
+    const feed = (event: AnyCapturedEvent) => {
+      // Feed error session manager
+      errorSessionManager.recordEvent(event);
 
-        // Feed error snapshot buffer
-        errorSnapshotBuffer.processEvent(event);
+      // Feed error snapshot buffer
+      errorSnapshotBuffer.processEvent(event);
 
-        // Feed browser event stream (for WebSocket subscribers)
-        const messages = browserEventStream.processEvent(event);
-        if (emitBrowserEvent && messages.size > 0) {
-          const { severity } = classifyEvent(event);
-          const eventType: import('../core').BridgeEventType =
-            severity === 'crash'
-              ? 'browser:crash'
-              : severity === 'error'
-                ? 'browser:error'
-                : 'browser:warning';
+      // Feed browser event stream (for WebSocket subscribers)
+      const messages = browserEventStream.processEvent(event);
+      if (emitBrowserEvent && messages.size > 0) {
+        const { severity } = classifyEvent(event);
+        const eventType: import('../core').BridgeEventType =
+          severity === 'crash'
+            ? 'browser:crash'
+            : severity === 'error'
+              ? 'browser:error'
+              : 'browser:warning';
 
-          emitBrowserEvent({
-            type: eventType,
-            timestamp: Date.now(),
-            data: { event, severity },
-          });
-        }
+        emitBrowserEvent({
+          type: eventType,
+          timestamp: Date.now(),
+          data: { event, severity },
+        });
+      }
 
-        // Tier 3.3: broadcast to change-buffer subscribers
-        for (const listener of browserEventListeners) {
-          try {
-            listener(event);
-          } catch {
-            /* ignore */
-          }
+      // Tier 3.3: broadcast to change-buffer subscribers
+      for (const listener of browserEventListeners) {
+        try {
+          listener(event);
+        } catch {
+          /* ignore */
         }
       }
-    );
+    };
+    // Subscribe FIRST, then displace the earlier instance's feed: if this
+    // capture's `subscribe` throws, the earlier instance keeps its feed and
+    // its reads — only a subscription that actually took may displace it.
+    takeCaptureFeed = () => {
+      const unsubscribeFeed = captureSubscribe(feed);
+      try {
+        handlerFeedByCapture.get(consoleCapture)?.();
+      } catch (err) {
+        // The earlier feed could not be removed: do not take over a capture
+        // two instances would then both claim. Drop our own subscription.
+        unsubscribeFeed();
+        throw err;
+      }
+      feedLive = true;
+      handlerFeedByCapture.set(consoleCapture, () => {
+        unsubscribeFeed();
+        feedLive = false;
+      });
+    };
   }
 
   // Annotation store
@@ -1636,30 +1730,33 @@ export function createHandlers(
     },
 
     // Tier 3.3: hook into BrowserEventCapture for console errors via the shared broadcaster
-    subscribeBrowserEvents:
-      consoleCapture && 'setOnEvent' in consoleCapture
-        ? (callback) => {
-            const listener = (event: AnyCapturedEvent) => {
-              if (event.type === 'console') {
-                callback({
-                  type: event.type,
-                  timestamp: event.timestamp,
-                  level: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
-                    .level,
-                  message: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
-                    .message,
-                  stack: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
-                    .stack,
-                });
-              }
-            };
-            browserEventListeners.push(listener);
-            return () => {
-              const idx = browserEventListeners.indexOf(listener);
-              if (idx >= 0) browserEventListeners.splice(idx, 1);
-            };
-          }
-        : undefined,
+    // Offered only when the capture feeds the broadcaster (`subscribe`). Once a
+    // later `createHandlers` takes this capture's feed, this broadcaster gets
+    // no more events: silence on such a subscription is UNKNOWN, not "no
+    // console events" (see `subscribeBrowserEvents` in change-tracker.ts).
+    subscribeBrowserEvents: captureFeedsErrorState
+      ? (callback) => {
+          const listener = (event: AnyCapturedEvent) => {
+            if (event.type === 'console') {
+              callback({
+                type: event.type,
+                timestamp: event.timestamp,
+                level: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
+                  .level,
+                message: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
+                  .message,
+                stack: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
+                  .stack,
+              });
+            }
+          };
+          browserEventListeners.push(listener);
+          return () => {
+            const idx = browserEventListeners.indexOf(listener);
+            if (idx >= 0) browserEventListeners.splice(idx, 1);
+          };
+        }
+      : undefined,
 
     // Tier 3.3: hook into NetworkRequestTracker for network requests
     subscribeNetworkEvents: networkTracker
@@ -3014,17 +3111,12 @@ export function createHandlers(
       >
     > => {
       try {
+        // Flat and grouped alike: no capture means the errors are UNKNOWN —
+        // the same failure the relay transport answers.
         if (!consoleCapture) {
-          if (params?.group) {
-            return success({ groups: [], totalErrors: 0, totalGroups: 0 });
-          }
-          return success({
-            errors: [],
-            count: 0,
-            nextSinceId: typeof params?.sinceId === 'number' ? params.sinceId : 0,
-            droppedCount: 0,
-            bufferedCount: 0,
-          });
+          return liftInnerFailure(
+            noCapture('its console errors are UNKNOWN (not zero)', NO_CONSOLE_CAPTURE)
+          );
         }
 
         // Cursor path — `sinceId` takes precedence over the legacy `since`
@@ -5083,7 +5175,9 @@ export function createHandlers(
               : consoleCapture.getConsoleRecent(params?.limit ?? 50);
             return success({ events: errors, count: errors.length });
           }
-          return success({ events: [], count: 0 });
+          return liftInnerFailure(
+            noCapture('its browser events are UNKNOWN (not none)', NO_CAPTURE)
+          );
         }
 
         // Full browser event API available
@@ -5133,7 +5227,9 @@ export function createHandlers(
     }): Promise<APIResponse<{ entries: TimelineEntry[]; count: number }>> => {
       try {
         if (!hasFullEventAPI(consoleCapture)) {
-          return success({ entries: [], count: 0 });
+          return liftInnerFailure(
+            noCapture('its event timeline is UNKNOWN (not empty)', NO_FULL_EVENT_CAPTURE)
+          );
         }
 
         const entries = timelineBuffer.getTimeline(consoleCapture, {
@@ -5154,16 +5250,12 @@ export function createHandlers(
 
     getHealthReport: async (params?: { windowMs?: number }): Promise<APIResponse<HealthReport>> => {
       try {
+        // No full capture: the health is UNKNOWN, never `healthy` / 100 (the
+        // relay transport answers the same UB-OBS-PRODUCER-NOT-RUN).
         if (!hasFullEventAPI(consoleCapture)) {
-          return success({
-            status: 'healthy' as const,
-            score: 100,
-            summary: 'No event capture available',
-            breakdown: { crashes: 0, errors: 0, warnings: 0 },
-            errorRate: 0,
-            windowMs: params?.windowMs ?? 60_000,
-            timestamp: Date.now(),
-          });
+          return liftInnerFailure(
+            noCapture('its health is UNKNOWN (not healthy)', NO_FULL_EVENT_CAPTURE)
+          );
         }
 
         const report = computeHealthReport(consoleCapture, {
@@ -5239,7 +5331,16 @@ export function createHandlers(
       label?: string;
     }): Promise<APIResponse<{ sessionId: string }>> => {
       try {
-        const session = errorSessionManager.startSession(request.label);
+        // Refused, not started: a session nothing feeds would report "no errors".
+        if (!feedLive) {
+          return liftInnerFailure(
+            noCapture(
+              'its errors are UNKNOWN, and an error session cannot be started',
+              feedMissing()
+            )
+          );
+        }
+        const session = errorSessionManager.startSession(request?.label);
         return success({ sessionId: session.id });
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
@@ -5248,6 +5349,12 @@ export function createHandlers(
 
     endErrorSession: async (): Promise<APIResponse<ErrorSessionSummary | null>> => {
       try {
+        // Refused before the session state is touched.
+        if (!feedLive) {
+          return liftInnerFailure(
+            noCapture("the error session's errors are UNKNOWN (not none)", feedMissing())
+          );
+        }
         const summary = errorSessionManager.endSession();
         return success(summary);
       } catch (err) {
@@ -5257,6 +5364,14 @@ export function createHandlers(
 
     getErrorSessions: async (): Promise<APIResponse<ErrorSessionSummary[]>> => {
       try {
+        // A displaced instance's sessions stopped counting at displacement, so
+        // their summaries are not a measurement any more. Never fed: no session
+        // could have started, and `[]` is honest.
+        if (!feedLive && captureFeedsErrorState) {
+          return liftInnerFailure(
+            noCapture("its error sessions' counts are UNKNOWN (not final)", feedMissing())
+          );
+        }
         return success(errorSessionManager.getSessions());
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
@@ -5314,6 +5429,11 @@ export function createHandlers(
       limit?: number;
     }): Promise<APIResponse<{ snapshots: ErrorSnapshot[]; count: number }>> => {
       try {
+        if (!feedLive) {
+          return liftInnerFailure(
+            noCapture('its error snapshots are UNKNOWN (not none)', feedMissing())
+          );
+        }
         const snapshots = errorSnapshotBuffer.getRecent(params?.limit ?? 10);
         return success({ snapshots, count: snapshots.length });
       } catch (err) {
@@ -5334,23 +5454,34 @@ export function createHandlers(
       }>
     > => {
       try {
+        // Refused as a WHOLE read (not per half): a report whose health and
+        // errors are unmeasured is not a report, and the relay transport
+        // refuses it the same way.
+        if (!hasFullEventAPI(consoleCapture)) {
+          return liftInnerFailure(
+            noCapture('its error report is UNKNOWN (not healthy)', NO_FULL_EVENT_CAPTURE)
+          );
+        }
+        // Its snapshots and active session come from stores only a feeding
+        // capture fills; unfed they would read as an empty `[]` / `null`. Still
+        // refused as a whole read, so the report is never half measured.
+        if (!feedLive) {
+          return liftInnerFailure(
+            noCapture(
+              "its error report's session and snapshots are UNKNOWN (not none)",
+              feedMissing()
+            )
+          );
+        }
+
         // Health report
-        const health = hasFullEventAPI(consoleCapture)
-          ? computeHealthReport(consoleCapture)
-          : {
-              status: 'healthy' as const,
-              score: 100,
-              summary: 'No event capture available',
-              breakdown: { crashes: 0, errors: 0, warnings: 0 },
-              errorRate: 0,
-              windowMs: 60_000,
-              timestamp: Date.now(),
-            };
+        const health = computeHealthReport(consoleCapture);
 
         // Recent errors (last 30s, error severity or above)
-        const recentErrors = hasFullEventAPI(consoleCapture)
-          ? filterBySeverity(consoleCapture.getSince(Date.now() - 30_000), 'error')
-          : [];
+        const recentErrors = filterBySeverity(
+          consoleCapture.getSince(Date.now() - 30_000),
+          'error'
+        );
 
         // Active session summary
         const activeSession = errorSessionManager.getActive()?.getSummary() ?? null;
@@ -5882,13 +6013,29 @@ export function createHandlers(
 
         const modalOpen = (snapshot.modalStack?.count ?? 0) > 0;
 
-        let hasErrors = false;
-        if (consoleCapture) {
+        // Three-state: an unmeasured buffer answers `null` plus its reason,
+        // never a default `false` ("no errors" from a read nobody made).
+        let hasErrors: boolean | null = null;
+        let hasErrorsUnmeasuredReason: string | null = null;
+        if (!consoleCapture) {
+          hasErrorsUnmeasuredReason = noCapture(
+            'its console errors are UNKNOWN (not zero)',
+            NO_CONSOLE_CAPTURE
+          ).error;
+        } else {
           try {
-            const recent = consoleCapture.getConsoleRecent(1);
-            hasErrors = Array.isArray(recent) && recent.length > 0;
-          } catch {
-            hasErrors = false;
+            const recent: unknown = consoleCapture.getConsoleRecent(1);
+            if (Array.isArray(recent)) {
+              hasErrors = recent.length > 0;
+            } else {
+              hasErrorsUnmeasuredReason = `getConsoleRecent returned ${
+                recent === null ? 'null' : typeof recent
+              }, not an array, so its console errors are UNKNOWN (not zero)`;
+            }
+          } catch (err) {
+            hasErrorsUnmeasuredReason = `getConsoleRecent threw (${
+              err instanceof Error ? err.message : String(err)
+            }), so its console errors are UNKNOWN (not zero)`;
           }
         }
 
@@ -5898,6 +6045,7 @@ export function createHandlers(
           visibleElementCount,
           modalOpen,
           hasErrors,
+          hasErrorsUnmeasuredReason,
           idleSignals,
           registeredComponents: snapshot.components.length,
           route: snapshot.route ?? null,
@@ -7553,6 +7701,7 @@ export function createHandlers(
       (handlers as unknown as Record<string, unknown>)[name] = async () => noPageRuntime(name);
     }
   }
+  takeCaptureFeed?.();
   return handlers;
 }
 

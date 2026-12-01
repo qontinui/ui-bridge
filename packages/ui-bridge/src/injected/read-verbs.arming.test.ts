@@ -200,10 +200,14 @@ describe('injected execute("getDiagnostics")', () => {
     expect(diag.registered_elements).toBe(4);
     expect(diag.page_url).toBe('http://localhost:3000/');
     expect(diag.page_url).toBe(window.location.href);
-    // Exec mode mounts no provider: no `window.__UI_BRIDGE__`, no adapter.
-    expect(diag.sdk_initialized).toBe(false);
+    // Exec mode mounts no provider and no adapter, but the injected runtime
+    // publishes its console capture on `window.__UI_BRIDGE__` (plan
+    // 2026-11-08-ui-bridge-relay-client-drops-refused-results-and-heartbeats-silently,
+    // Phase 8): the realm is initialized and the page carries `debug`.
+    expect(diag.sdk_initialized).toBe(true);
+    expect(diag.providers_mounted).toEqual([]);
     expect(diag.navigation_adapter).toBe('window-location');
-    expect(diag.capabilities).toEqual(['control', 'find', 'ai']);
+    expect(diag.capabilities).toEqual(['control', 'find', 'ai', 'debug']);
     expect(diag.dom_interactive_elements).toBe(4);
   }, 30_000);
 });

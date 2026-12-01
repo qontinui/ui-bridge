@@ -343,14 +343,38 @@ export interface ElementExpectResponse {
  * page in a sensible state right now?". Synthesized from the live snapshot,
  * console-errors buffer, and idle detector so the caller spends one round-
  * trip instead of four. Distinct from the NL `/ai/page-summary` digest.
+ *
+ * On the relay, a success's snapshot-derived fields (`visibleElementCount`,
+ * `modalOpen`, `registeredComponents`, `route`, `activeTab`) were measured by
+ * a tab, but may be stale — see `_meta.stale` / `_meta.cacheAgeMs`. An
+ * unpinned summary whose caller cache no tab ever filled reads the tab first,
+ * and refuses when none answers.
  */
 export interface StateSummary {
   /** Count of snapshot elements that are both layout-positioned and visible. */
   visibleElementCount: number;
   /** True when the snapshot's `modalStack` has at least one entry. */
   modalOpen: boolean;
-  /** True when the console-errors buffer has at least one entry. */
-  hasErrors: boolean;
+  /**
+   * True when the console buffer read has at least one entry, false when it
+   * was read and is empty. `null` when it was not measured (no console
+   * capture, the read failed, the tab did not answer, nothing cached);
+   * `hasErrorsUnmeasuredReason` says why. Never a default `false`.
+   *
+   * What "read" means differs by transport. Direct: the capture's own buffer,
+   * read now — any console or hmr entry the capture keeps at its configured
+   * levels counts (warnings included, not only errors). Relay, pinned (`tabId`):
+   * that tab's `getConsoleErrors`, read now. Relay, unpinned: the caller's
+   * last cached ungrouped `getConsoleErrors` read, of unstated age and with
+   * whatever tab and filter that read used — not a fresh measurement.
+   */
+  hasErrors: boolean | null;
+  /**
+   * Why `hasErrors` is `null` — `null` iff `hasErrors !== null`. A capture-less
+   * page answers the same `CAPTURE_UNAVAILABLE: …` text its console-errors
+   * read refuses with.
+   */
+  hasErrorsUnmeasuredReason: string | null;
   /**
    * Pass-through of the idle detector's composite status, or `null` when
    * idle detection is disabled. Lets callers gate work on idle without

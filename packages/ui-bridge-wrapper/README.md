@@ -147,7 +147,12 @@ When installing the wrapper standalone you must therefore also:
 > already on the module path.
 
 Credentials for the login/capture bins come from `--email`/`--password` or the
-env vars `UIB_LOGIN_EMAIL` / `UIB_LOGIN_PASSWORD`. Git Bash callers should
+env vars `UIB_LOGIN_EMAIL` / `UIB_LOGIN_PASSWORD`. `ui-bridge-login-web` also
+takes `--password-stdin` (since 0.16.0), which reads the password from stdin —
+`ui-bridge-login-web --email "$E" --password-stdin <<<"$PASS"` — so it is in
+no argv and no environment, which matters for a `--keep-open` process that
+stays alive for the whole run. Exactly one trailing newline is stripped, and
+`--password` with it is refused. Git Bash callers should
 prefix `MSYS_NO_PATHCONV=1` so a leading-slash `--success` / path value is not
 rewritten into a Windows path before the bin sees it.
 

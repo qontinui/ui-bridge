@@ -44,10 +44,7 @@ export const ERROR_SUGGESTIONS: Record<UiBridgeErrorCode, RecoverySuggestion[]> 
  * Values are coerced to strings at substitution time; `undefined`/`null`
  * entries leave their placeholder untouched (treated as "unknown key").
  */
-export type RecoveryRenderContext = Record<
-  string,
-  string | number | boolean | null | undefined
->;
+export type RecoveryRenderContext = Record<string, string | number | boolean | null | undefined>;
 
 const PLACEHOLDER_RE = /\$\{([^}]+)\}/g;
 
@@ -60,10 +57,7 @@ const PLACEHOLDER_RE = /\$\{([^}]+)\}/g;
  * - Unknown placeholders (key absent, or value `undefined`/`null`) are left
  *   **verbatim** and nothing is logged (per Phase 3 spec).
  */
-function renderTemplateString(
-  template: string,
-  context: RecoveryRenderContext
-): string {
+function renderTemplateString(template: string, context: RecoveryRenderContext): string {
   if (template.indexOf('${') === -1) return template;
   return template.replace(PLACEHOLDER_RE, (whole, key: string) => {
     const value = context[key];
@@ -228,6 +222,12 @@ export const INTERNAL_CODE_TO_CANONICAL: Readonly<Record<string, UiBridgeErrorCo
   INTERNAL_ERROR: 'UB-UNKNOWN-ERROR',
   // A transport-level failure carried as a typed code (see `codeOfThrown`).
   NETWORK_ERROR: 'UB-NET-ERROR',
+  // A read whose instrument is not running (`core/instrument-unavailable.ts`
+  // `createInstrumentUnavailable`, used in the page and by the direct
+  // transport): no browser capture, no idle detector. The observation is unknown — neither "no
+  // errors" nor "idle". The raw code stays in `failureDetails.errorCode`.
+  CAPTURE_UNAVAILABLE: 'UB-OBS-PRODUCER-NOT-RUN',
+  IDLE_DETECTOR_UNAVAILABLE: 'UB-OBS-PRODUCER-NOT-RUN',
   // Node socket errors, which carry their cause as a string `code`.
   ECONNREFUSED: 'UB-NET-ERROR',
   ECONNRESET: 'UB-NET-ERROR',
@@ -236,10 +236,7 @@ export const INTERNAL_CODE_TO_CANONICAL: Readonly<Record<string, UiBridgeErrorCo
   ETIMEDOUT: 'UB-ACTION-TIMEOUT',
 };
 
-export function mapInternalErrorCode(
-  internalCode?: string,
-  message?: string
-): UiBridgeErrorCode {
+export function mapInternalErrorCode(internalCode?: string, message?: string): UiBridgeErrorCode {
   if (internalCode) {
     // Already canonical — pass through.
     if (Object.prototype.hasOwnProperty.call(DIAGNOSTICS, internalCode)) {
@@ -251,26 +248,19 @@ export function mapInternalErrorCode(
     // Generic `*_ERROR` convention → categorise by family below, else unknown.
     if (internalCode.endsWith('_ERROR')) {
       const m = (message ?? '').toLowerCase();
-      if (m.includes('not found') || m.includes('does not exist'))
-        return 'UB-ELEM-NOT-FOUND';
-      if (m.includes('timeout') || m.includes('timed out'))
-        return 'UB-ACTION-TIMEOUT';
+      if (m.includes('not found') || m.includes('does not exist')) return 'UB-ELEM-NOT-FOUND';
+      if (m.includes('timeout') || m.includes('timed out')) return 'UB-ACTION-TIMEOUT';
       return 'UB-UNKNOWN-ERROR';
     }
   }
 
   const m = (message ?? '').toLowerCase();
-  if (m.includes('not found') || m.includes('does not exist'))
-    return 'UB-ELEM-NOT-FOUND';
-  if (m.includes('not visible') || m.includes('hidden'))
-    return 'UB-ELEM-NOT-VISIBLE';
+  if (m.includes('not found') || m.includes('does not exist')) return 'UB-ELEM-NOT-FOUND';
+  if (m.includes('not visible') || m.includes('hidden')) return 'UB-ELEM-NOT-VISIBLE';
   if (m.includes('disabled')) return 'UB-ELEM-DISABLED';
-  if (m.includes('timeout') || m.includes('timed out'))
-    return 'UB-ACTION-TIMEOUT';
-  if (m.includes('required') || m.includes('invalid'))
-    return 'UB-VALIDATION-ERROR';
-  if (m.includes('network') || m.includes('disconnected'))
-    return 'UB-NET-ERROR';
+  if (m.includes('timeout') || m.includes('timed out')) return 'UB-ACTION-TIMEOUT';
+  if (m.includes('required') || m.includes('invalid')) return 'UB-VALIDATION-ERROR';
+  if (m.includes('network') || m.includes('disconnected')) return 'UB-NET-ERROR';
 
   return 'UB-UNKNOWN-ERROR';
 }

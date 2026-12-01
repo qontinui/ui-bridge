@@ -144,10 +144,28 @@ describe('getElementReactState · one projection on the page and in-process', ()
 describe('getDiagnostics · one builder on the page and in-process', () => {
   it('the answers deep-equal', async () => {
     const page = await api.execute('getDiagnostics', {});
-    const envelope = await handlers.getDiagnostics();
+    // The injected runtime installs a console capture into the realm (plan
+    // 2026-11-08-ui-bridge-relay-client-drops-refused-results-and-heartbeats-silently,
+    // Phase 8), so the page reports `debug`; the in-process server is given
+    // the same capture, as a server wired with one would be.
+    const capture = (window as unknown as { __UI_BRIDGE__: { browserCapture: unknown } })
+      .__UI_BRIDGE__.browserCapture;
+    expect(capture).toBeTruthy();
+    const withCapture = createHandlers(
+      getGlobalRegistry() as unknown as RegistryLike,
+      new DefaultActionExecutor(getGlobalRegistry()) as never,
+      { consoleCapture: capture as never }
+    );
+    const envelope = await withCapture.getDiagnostics();
     expect(envelope.success).toBe(true);
     expect(envelope.data).toEqual(page);
     expect((page as { registered_elements: number }).registered_elements).toBe(2);
+    expect((page as { capabilities: string[] }).capabilities).toEqual([
+      'control',
+      'find',
+      'ai',
+      'debug',
+    ]);
   });
 });
 

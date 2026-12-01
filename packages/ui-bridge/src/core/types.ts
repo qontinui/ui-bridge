@@ -23,6 +23,7 @@ import type { SnapshotUndoContext } from '../undo/types';
 import type { SnapshotShortcutContext } from '../shortcuts/types';
 import type { Scrubbed } from './redaction';
 import type { Observation } from '../observation/observation';
+import type { DensityLandmark } from '../density/schema';
 // Snapshot identity (plan `2026-08-20-ui-bridge-snapshot-identity-and-selector-candidates`
 // Phase 1). `snapshot-signature` imports nothing, so this creates no cycle.
 import type { SnapshotFreshness, SnapshotSignature } from './snapshot-signature';
@@ -2060,6 +2061,28 @@ export interface SnapshotRegistrationMetadata {
    * `activeTab` by the runner's snapshot handler for the same reason.
    */
   route?: string;
+  /**
+   * How many content elements (headings, paragraphs, cells — anything that
+   * passed `shouldRegisterContent`) are on the page with NO row, because a
+   * registration cap was full: the injected seeder's 500, or an embedded
+   * `useAutoRegister`'s `contentDiscovery.maxContentElements`. Exact, not a
+   * lower bound, and current: a refused element that later gets a row leaves
+   * the count. A check that reads text rows (`text_over_image_contrast`) has not
+   * seen the whole page when this is above 0. A number only — no page text.
+   *
+   * Exact across sources: it is the union of every source's refused elements,
+   * less any that left the page or that some source (another hook, the seeder)
+   * has since given a row, so two sources over one page do not double-count.
+   * Each source re-derives its set on its own passes, so an element that stops
+   * being registrable without leaving the page (its text cleared) stays counted
+   * until that source's next pass.
+   *
+   * This SDK sends it once every counting source has measured, 0 when nothing
+   * was refused. ABSENT is UNKNOWN, never 0: an SDK that predates the field, or
+   * a source that has not measured yet (a hook before its first content pass,
+   * any source right after a registry `clear()`).
+   */
+  contentDropped?: number;
 }
 
 /**
@@ -3547,6 +3570,144 @@ export interface ElementDesignData {
     y: number;
     width: number;
     height: number;
+  };
+  /**
+   * The element's place in the page, read only for `/design/evaluate` (the
+   * structural quality metrics read it; `collectDesignData` with
+   * `structure: true`). Absent on every other design route, and on design data
+   * a caller built by hand — a metric that needs it then reports what it could
+   * not measure instead of a score it did not earn.
+   */
+  structure?: ElementStructure;
+}
+
+/** The kind of functional group an element belongs to (`ElementStructure.group`). */
+export type QualityGroupKind =
+  | 'search'
+  | 'form'
+  | 'table'
+  | 'toolbar'
+  | 'dialog'
+  | 'nav'
+  | 'list'
+  | 'region';
+
+/**
+ * Why an element is not rendered (`ElementStructure.hiddenReason`): the
+ * canonical visibility verdict's `hidden` (display none, visibility hidden,
+ * opacity 0 on it or an ancestor) and `no-layout` (no box), plus `clipped` for
+ * an element an ancestor's overflow clips away entirely with no scroll to
+ * bring it back (the visually-hidden pattern), and `detached`.
+ */
+export type QualityHiddenReason = 'hidden' | 'no-layout' | 'clipped' | 'detached';
+
+/**
+ * Structure the quality metrics read beside an element's rect and styles:
+ * whether it is rendered, its nearest registered ancestor, its scroll extent,
+ * its scrubbed text (text-bearing elements only), and the functional group
+ * (form, search, table, ...) it sits in. All rects are viewport-relative, as
+ * `ElementDesignData.rect` is.
+ */
+export interface ElementStructure {
+  /** Lower-case tag name. */
+  tagName: string;
+  /** Computed ARIA role, when one resolves. */
+  role?: string;
+  /** The nearest ancestor that is also in the evaluated batch. */
+  parentId?: string;
+  /**
+   * False when the element is not rendered (see `hiddenReason`). An element
+   * that is rendered but outside the viewport is `true`: off-screen is a
+   * position, not a visibility.
+   */
+  visible: boolean;
+  hiddenReason?: QualityHiddenReason;
+  /** Share of the element another element paints over, 0-100 (in-viewport elements only). */
+  occludedPct?: number;
+  scrollWidth: number;
+  clientWidth: number;
+  scrollHeight: number;
+  clientHeight: number;
+  /** Computed `text-overflow` (`clip`, `ellipsis`, ...). */
+  textOverflow?: string;
+  /** An ancestor below the page root scrolls or clips horizontally, registered or not. */
+  insideHorizontalScroller?: boolean;
+  /** A direct DOM child is a table or grid (tag `table`, role table/grid/treegrid), registered or not. */
+  holdsGridDirectly?: boolean;
+  /**
+   * Whether a truncated value has a way back to its full form, by attribute
+   * PRESENCE only (no text is read): a `title`, an `aria-label`, or an
+   * enclosing `<abbr>`.
+   */
+  fullValueRecovery?: { title: boolean; ariaLabel: boolean; abbr: boolean };
+  /**
+   * Whitespace-normalised text, read through the redaction-safe reader
+   * (`readScrubbedText`) and capped; only for text-bearing elements (headings,
+   * paragraphs, labels, header cells, captions, buttons, links, selects). The redaction
+   * sentinel when the element is inside a redaction boundary.
+   */
+  text?: string;
+  /** The `type` attribute of a `button` or `input`. */
+  controlType?: string;
+  /**
+   * The nearest landmark ancestor in the DOM (the element itself included),
+   * registered or not; null when none. Starts from the density metric's rule
+   * (`density/structure.ts` `landmarkOfRole` / `landmarkOfTag`: an explicit
+   * landmark role wins; a `header` / `footer` is banner / contentinfo only
+   * outside `article`/`aside`/`main`/`nav`/`section`), plus role-aware
+   * ancestor scoping that density's tag-only input cannot see (an ancestor's
+   * explicit sectioning role scopes; any other explicit role, `none` /
+   * `presentation` / `generic` included, removes its tag's scoping).
+   * Collection sets it on every element, so absent means "not collected",
+   * never "no landmark".
+   *
+   * Contract for design data built or posted by a producer other than this
+   * package's collection: set `landmark` on every element whose ancestry you
+   * know. It is the ONLY ancestry the quality metrics read for page chrome —
+   * `parentId` is not walked (the primary-content and disproportionate-space
+   * metrics stopped deriving chrome from the registered parent chain). So a
+   * leaf posted with `parentId` pointing into a registered `header` / `nav`
+   * but no `landmark` is classified by its own tag, role and group alone, and
+   * counts as prose / other, not chrome, in `primary-below-fold`'s `above`
+   * partition (the score is unaffected). Send `null` for a known "no
+   * landmark"; leave it absent only when the ancestry is genuinely unknown.
+   */
+  landmark?: DensityLandmark | null;
+  /** The nearest functional group ancestor (or the element itself). */
+  group?: {
+    /** The group element's registered id, else `<kind>#<n>` in document order. */
+    key: string;
+    kind: QualityGroupKind;
+    rect: { x: number; y: number; width: number; height: number };
+    /** The group's accessible label, or its labelled section's, scrubbed. */
+    label?: string;
+    /**
+     * A `list` group's item count, of rendered items only: the `li` /
+     * `role=listitem` elements whose nearest list is this one (a nested list's
+     * items, and those of a `ul[role=menu]` inside it, are not counted), or for
+     * a `role=feed` its top-level `article` / `role=article` children, else
+     * every top-level child. Absent on every other kind, and on design data a
+     * caller built by hand — a list without it is not ranked as the primary
+     * content (its items were not read).
+     */
+    itemCount?: number;
+    /**
+     * True on a `list` group that sits inside another list group (a tag list in a
+     * result card). The enclosing list is found by walking outward past lists too
+     * small to be primary content, so a tag list in a 2-item facet list in a
+     * 10-item results list is nested in the results, however far out they are.
+     */
+    nestedInList?: boolean;
+    /**
+     * True on a `list` group inside the page's own chrome, decided by the
+     * list's collected landmark (the same resolver as `landmark`): any
+     * landmark but `main` — `banner`, `navigation`, `contentinfo`,
+     * `complementary`. So a `header` / `footer` counts only when unscoped (one
+     * inside `main`, `article`, `section`, `aside`, `nav` or an ancestor with
+     * such a role is not a landmark), and an `aside` always does. A link list
+     * there is not the page's answer. A footer no landmark marks is not caught.
+     */
+    pageChrome?: boolean;
   };
 }
 
