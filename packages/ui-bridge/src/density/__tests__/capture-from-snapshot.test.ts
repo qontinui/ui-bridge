@@ -758,3 +758,27 @@ describe('captureDensityFromSnapshot stores the role in one spelling (ARIA token
     expect(one({ id: 'd', tag: 'div', role: '   ', text: 'Hello' }).role).toBeNull();
   });
 });
+
+describe('a capture read back from JSON stores the role in the same one spelling', () => {
+  it('normalises a role an older SDK stored as written', () => {
+    const cap = measured(
+      densityTestSnapshot({ elements: [{ id: 'app.nav', tag: 'div', role: 'navigation' }] })
+    );
+    const legacy = JSON.parse(JSON.stringify(cap)) as { items: Array<{ role: string | null }> };
+    legacy.items[0].role = 'x-custom Navigation';
+    const r = parseDensityCapture(legacy);
+    if (!r.ok) throw new Error(JSON.stringify(r.problems));
+    expect(r.value.items[0].role).toBe('navigation');
+  });
+
+  it('refuses a declared matcher role with no non-space character', () => {
+    const r = parseDensityTargets({
+      schema: 'ui-bridge/density-targets@1',
+      surface: '/',
+      profile: 'audience_profile/synthetic@1',
+      classify: [{ match: { role: '   ' }, kind: 'chrome' }],
+      roles: [],
+    });
+    expect(r.ok).toBe(false);
+  });
+});

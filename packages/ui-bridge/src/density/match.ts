@@ -297,12 +297,12 @@ export function resolveDensityMatcher(
 
   const idSet = matcher.ids ? new Set(matcher.ids) : null;
   const glob = matcher.idGlob !== undefined ? globToRegExp(matcher.idGlob) : null;
-  // `item.role` is stored by `densityRoleForMatching`; the declared role is a
-  // REQUEST for one role, read as core's `requestedRole` reads one: ASCII-folded
-  // and trimmed, never split as a token list. `Navigation` names navigation;
-  // `x-custom navigation` names a role of that exact spelling. A blank declared
-  // role names no role, so it matches nothing.
-  const role = matcher.role !== undefined ? densityAsciiFold(matcher.role) || null : undefined;
+  // `item.role` is stored by `densityRoleForMatching`, and the declared role is
+  // read by the same rule (core's `requestedRole` is the same function on both
+  // sides), so a role a capture REPORTS finds its own item again: `Navigation`
+  // and `x-custom navigation` both name navigation. The schema refuses a blank
+  // declared role.
+  const role = matcher.role !== undefined ? densityRoleForMatching(matcher.role) : undefined;
   const ids = capture.items
     .filter((item) => {
       if (idSet && !idSet.has(item.id)) return false;
