@@ -6,6 +6,15 @@
  * {@link withSiblingIndexPass} and inside one, and both are checked against a
  * transcription of the per-element sibling scans the index replaced, so the
  * comparison cannot pass by both sides being wrong the same way.
+ *
+ * One deliberate divergence from the base: the base decided whether a repeat
+ * pattern exists by a `${tagName}|${class}` string, so a parser-created tag
+ * containing `|` (`<div|a class="b">`) collided with a sibling whose class held
+ * the rest (`<div class="A|b">`) and the two counted as one group. The index
+ * groups by tag and class as two fields, so they no longer merge. The oracle
+ * below transcribes the two-field rule, and `#collide` pins the new answer.
+ * The fingerprint hash never included the repeat pattern, so stable refs are
+ * unaffected.
  */
 
 import { it, expect, beforeEach, afterEach } from 'vitest';
@@ -23,7 +32,11 @@ function scannedRepeatSlot(el: Element): { index: number; totalCount: number } {
   return { index: Math.max(0, matching.indexOf(el)), totalCount: matching.length };
 }
 
-/** Whether the base `computeRepeatPattern` reported a pattern for `el` at all. */
+/**
+ * Whether `computeRepeatPattern` reports a pattern for `el` at all: the base's
+ * rule with tag and class compared as two fields (see the header for the one
+ * input where that differs from the base's joined-string signature).
+ */
 function scannedHasPattern(el: Element): boolean {
   const parent = el.parentElement!;
   const role = parent.getAttribute('role');

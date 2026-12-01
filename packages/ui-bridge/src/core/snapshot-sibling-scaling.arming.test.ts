@@ -4,7 +4,7 @@
  *
  * `createSnapshot` serializes every registered element, and each serialized
  * element locates itself among its siblings three times: the fingerprint's
- * repeat pattern (siblings by `tagName|class`), the identifier's XPath position
+ * repeat pattern (siblings by tag and class string), the identifier's XPath position
  * (by tag) and its `:nth-child` selector (by tag, then position) — the latter
  * two at every ancestor level. Scanning the whole sibling list once PER ELEMENT
  * made the snapshot quadratic in fan-out at any level: 500 `<td>` in one `<tr>`
