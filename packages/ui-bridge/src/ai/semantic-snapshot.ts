@@ -18,6 +18,7 @@ import type {
 import { SearchEngine } from './search-engine';
 import { truncateCodePoints } from '../core/text';
 import { answersToNamedType, impliedAriaRole } from '../core/element-kind';
+import { roleAttrForMatching } from '../core/aria-role';
 import { generatePageSummary, inferPageType } from './summary-generator';
 import {
   generateAliases,
@@ -299,8 +300,12 @@ export class SemanticSnapshotManager {
       // (already trimmed + scrubbed) directly.
       label: scrubContentByVerdict(element.label, redactionVerdict),
       tagName: this.inferTagName(element.type),
-      // `core/element-kind`'s one map, which names every kind.
-      role: impliedAriaRole(element.type),
+      // The role the row already carries (`serializeRegisteredElement`: the
+      // computed role, else the registration hint), read by the one role rule
+      // (`core/aria-role`) so it stays lower-cased like the implicit role it
+      // used to always be; else `core/element-kind`'s one map, which names
+      // every kind.
+      role: roleAttrForMatching(element.role) ?? impliedAriaRole(element.type),
       accessibleName:
         scrubContentByVerdict(element.label, redactionVerdict) ?? element.state.textContent,
       actions: element.actions,

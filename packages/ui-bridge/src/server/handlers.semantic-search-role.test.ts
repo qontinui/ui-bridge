@@ -77,8 +77,8 @@ describe('aiSemanticSearch role filter uses the one role rule', () => {
 
   // The element side is read by the same rule: an element whose role is a
   // mixed-case token list is found by the role its first recognised token names.
-  // The filter reads the registration `role` option, not the DOM attribute, so
-  // this element carries the token list in the option alone.
+  // The element carries no `role` attribute, so the filter falls back to the
+  // registration `role` option, which holds the token list alone.
   it('an element role token list is matched by its first recognised token', async () => {
     const el = document.createElement('button');
     el.textContent = 'Mixed item';
@@ -89,5 +89,39 @@ describe('aiSemanticSearch role filter uses the one role rule', () => {
       role: 'x-custom Button',
     });
     expect(await searchIds('button')).toEqual(['mixed', 'save']);
+  });
+});
+
+// Plan 2026-12-01-ui-bridge-role-rule-reaches-every-role-surface (Phase 2): the
+// filter reads the live `role` attribute, then the registration hint, then the
+// implicit role of the kind — not the registration hint alone.
+describe('aiSemanticSearch finds an element by its live or implicit role', () => {
+  function registerBare(id: string, el: HTMLElement, type: string, label: string): void {
+    el.textContent = label;
+    document.body.appendChild(el);
+    getGlobalRegistry().registerElement(id, el, { type: type as never, label });
+  }
+
+  it('a native <button> and a <div role="button">, registered without the role option, are found by button', async () => {
+    registerBare('native', document.createElement('button'), 'button', 'Native item');
+    const div = document.createElement('div');
+    div.setAttribute('role', 'button');
+    // `custom` implies no role, so only the live attribute can make it a button.
+    registerBare('divbutton', div, 'custom', 'Div item');
+    expect(await searchIds('button')).toEqual(['divbutton', 'native', 'save']);
+  });
+
+  it('the live role attribute beats a stale registration hint', async () => {
+    const div = document.createElement('div');
+    div.setAttribute('role', 'link');
+    div.textContent = 'Stale item';
+    document.body.appendChild(div);
+    getGlobalRegistry().registerElement('stale', div, {
+      type: 'custom' as never,
+      label: 'Stale item',
+      role: 'button',
+    });
+    expect(await searchIds('link')).toEqual(['docs', 'stale']);
+    expect(await searchIds('button')).toEqual(['save']);
   });
 });

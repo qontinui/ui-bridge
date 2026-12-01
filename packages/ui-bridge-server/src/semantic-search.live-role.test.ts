@@ -1,0 +1,61 @@
+// @vitest-environment jsdom
+/**
+ * The server package's `aiSemanticSearch` finds an element by its live role.
+ *
+ * It searches a semantic snapshot built by `@qontinui/ui-bridge`'s
+ * `SemanticSnapshotManager`, whose `convertElement` used to set every row's
+ * `role` to the implicit role of its kind and so discarded the role the
+ * control row already carries (`serializeRegisteredElement`: the computed
+ * role, else the registration hint). A `<div role="button">` registered
+ * without the `role` option therefore had no role a search could match.
+ *
+ * The rows come from a real `UIBridgeRegistry` over a jsdom element, so the
+ * row role is the one the engine computes from the live DOM.
+ *
+ * Plan: 2026-12-01-ui-bridge-role-rule-reaches-every-role-surface (Phase 2).
+ */
+
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { UIBridgeRegistry } from '@qontinui/ui-bridge/core';
+import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
+
+const executor: ActionExecutorLike = {
+  executeAction: async () => ({ success: true }) as never,
+};
+
+// jsdom has no `CSS.escape`, which the registry uses to build a selector for
+// the registered id; the engine package polyfills it in its test setup. The
+// ids here are plain word characters, so escaping them is the identity.
+beforeAll(() => {
+  const g = globalThis as unknown as { CSS?: { escape?: (s: string) => string } };
+  g.CSS ??= {};
+  g.CSS.escape ??= (s: string) => s;
+});
+
+afterEach(() => {
+  document.body.innerHTML = '';
+});
+
+describe('server aiSemanticSearch reads the live role', () => {
+  it('a <div role="button"> registered without the role option is found by button', async () => {
+    const reg = new UIBridgeRegistry();
+    const div = document.createElement('div');
+    div.setAttribute('role', 'button');
+    div.textContent = 'Div item';
+    document.body.appendChild(div);
+    // `custom` implies no role, so only the live attribute can make it a button.
+    reg.registerElement('divbutton', div, { type: 'custom' as never, label: 'Div item' });
+
+    const handlers = createHandlers(reg as unknown as RegistryLike, executor);
+    const res = (await handlers.aiSemanticSearch!({
+      query: 'item',
+      threshold: 0,
+      role: 'button',
+    })) as {
+      success: boolean;
+      data?: { results: Array<{ element: { id: string } }> };
+    };
+    expect(res.success).toBe(true);
+    expect(res.data!.results.map((r) => r.element.id)).toEqual(['divbutton']);
+  });
+});

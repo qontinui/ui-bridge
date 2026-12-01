@@ -77,8 +77,8 @@ import {
   selectorTypeMatches,
   type MatchableElement,
 } from './selector-match';
-import { answersToNamedType } from '../core/element-kind';
-import { requestedRole, roleAttrForMatching } from '../core/aria-role';
+import { answersToNamedType, impliedAriaRole } from '../core/element-kind';
+import { requestedRole, roleAttrForMatching, roleForMatching } from '../core/aria-role';
 import { buildComponentNotFoundError } from './component-not-found';
 import { describeInnerFailure } from './inner-failure';
 import { noCapture } from '../core/instrument-unavailable';
@@ -4339,59 +4339,72 @@ export function createHandlers(
         const allElements = registry.getAllElements() as unknown as RegistryElementView[];
 
         // Convert to AI discovered elements for semantic search
-        const aiElements: Array<{ element: AIDiscoveredElement; text: string }> = allElements.map(
-          (el) => {
-            // Build searchable text from element properties
-            const textParts: string[] = [];
+        const aiElements: Array<{
+          element: AIDiscoveredElement;
+          text: string;
+          matchRole: string | null;
+        }> = allElements.map((el) => {
+          // Build searchable text from element properties
+          const textParts: string[] = [];
 
-            // Prioritize description and accessible name for semantic matching
-            const state = 'getState' in el && el.getState ? el.getState() : el.state;
-            const textContent = state?.textContent || '';
-            // §4.6 CONTENT axis: `getAllElements()` hands back the registry's
-            // RAW row — the registry scrubs `label` only when it serializes —
-            // so a `data-bridge-redact` element's label (and any other
-            // descriptive field a row carries) is scrubbed here, before it can
-            // reach `element.label` / `description` / `embeddedText` or score a
-            // match. `getState()` is already scrubbed at its source.
-            // `Element`, not `HTMLElement`: a registered `<svg>` is an
-            // SVGElement, and a null element finds no boundary (as in
-            // `materializeElements`).
-            const domEl = el.element instanceof Element ? (el.element as HTMLElement) : null;
-            const label = scrubContent(el.label, domEl) || '';
-            const accessibleName = scrubContent(el.accessibleName, domEl) || '';
-            const placeholder = scrubContent(el.placeholder, domEl) || '';
-            const title = scrubContent(el.title, domEl) || '';
+          // Prioritize description and accessible name for semantic matching
+          const state = 'getState' in el && el.getState ? el.getState() : el.state;
+          const textContent = state?.textContent || '';
+          // §4.6 CONTENT axis: `getAllElements()` hands back the registry's
+          // RAW row — the registry scrubs `label` only when it serializes —
+          // so a `data-bridge-redact` element's label (and any other
+          // descriptive field a row carries) is scrubbed here, before it can
+          // reach `element.label` / `description` / `embeddedText` or score a
+          // match. `getState()` is already scrubbed at its source.
+          // `Element`, not `HTMLElement`: a registered `<svg>` is an
+          // SVGElement, and a null element finds no boundary (as in
+          // `materializeElements`).
+          const domEl = el.element instanceof Element ? (el.element as HTMLElement) : null;
+          const label = scrubContent(el.label, domEl) || '';
+          const accessibleName = scrubContent(el.accessibleName, domEl) || '';
+          const placeholder = scrubContent(el.placeholder, domEl) || '';
+          const title = scrubContent(el.title, domEl) || '';
 
-            if (label) textParts.push(label);
-            if (accessibleName && accessibleName !== label) textParts.push(accessibleName);
-            if (textContent && textContent !== label && textContent !== accessibleName) {
-              textParts.push(textContent);
-            }
-            if (placeholder) textParts.push(`placeholder: ${placeholder}`);
-            if (title) textParts.push(title);
-
-            const combinedText = textParts.join(' ').trim() || el.id;
-
-            return {
-              element: {
-                id: el.id,
-                type: el.type,
-                // The scrubbed reads above — never the raw row (§4.6).
-                label: label || undefined,
-                tagName: el.tagName || el.type,
-                role: el.role,
-                accessibleName: accessibleName || undefined,
-                actions: el.actions || [],
-                state: state || {},
-                registered: true,
-                description: label || el.id,
-                aliases: [],
-                suggestedActions: [],
-              } as unknown as AIDiscoveredElement,
-              text: combinedText,
-            };
+          if (label) textParts.push(label);
+          if (accessibleName && accessibleName !== label) textParts.push(accessibleName);
+          if (textContent && textContent !== label && textContent !== accessibleName) {
+            textParts.push(textContent);
           }
-        );
+          if (placeholder) textParts.push(`placeholder: ${placeholder}`);
+          if (title) textParts.push(title);
+
+          const combinedText = textParts.join(' ').trim() || el.id;
+
+          return {
+            element: {
+              id: el.id,
+              type: el.type,
+              // The scrubbed reads above — never the raw row (§4.6).
+              label: label || undefined,
+              tagName: el.tagName || el.type,
+              role: el.role,
+              accessibleName: accessibleName || undefined,
+              actions: el.actions || [],
+              state: state || {},
+              registered: true,
+              description: label || el.id,
+              aliases: [],
+              suggestedActions: [],
+            } as unknown as AIDiscoveredElement,
+            text: combinedText,
+            // The role the filter matches: the live `role` attribute, else
+            // the registration hint, else the implicit role of the kind —
+            // registry `find`'s precedence (live, then implicit) with the
+            // hint kept before the implicit role, the computed-first order
+            // `serializeRegisteredElement` uses. The REPORTED `role` above
+            // stays the hint as registered.
+            matchRole:
+              (domEl ? roleForMatching(domEl) : null) ??
+              roleAttrForMatching(el.role) ??
+              (el.type ? impliedAriaRole(el.type) : undefined) ??
+              null,
+          };
+        });
 
         // Apply type/role filters if specified
         let filteredElements = aiElements;
@@ -4405,9 +4418,7 @@ export function createHandlers(
         // role, and both sides are read by first recognised token, ASCII-folded.
         const wantedRole = requestedRole(criteria.role);
         if (wantedRole !== null) {
-          filteredElements = filteredElements.filter(
-            ({ element }) => roleAttrForMatching(element.role) === wantedRole
-          );
+          filteredElements = filteredElements.filter(({ matchRole }) => matchRole === wantedRole);
         }
 
         // NOTE: Semantic search with embeddings requires server-side embedding support.
