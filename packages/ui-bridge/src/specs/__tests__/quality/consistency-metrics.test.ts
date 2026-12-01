@@ -1521,6 +1521,16 @@ describe('headingHierarchy reads real SDK-registered headings', () => {
     expect(headingLevelOf(el('heading-9-x', 'heading', box(0)))).toBe(0);
   });
 
+  it('a legacy h-digit id on a collected non-heading element is not a heading', () => {
+    expect(headingLevelOf(el('toggle-h2-details', 'button', box(0), { tagName: 'button' }))).toBe(
+      0
+    );
+  });
+
+  it('an h1-h6 whose computed role was overridden is not a heading', () => {
+    expect(headingLevelOf(el('t', 'tab', box(0), { tagName: 'h2', role: 'tab' }))).toBe(0);
+  });
+
   it('aria-level wins over the tag, as ARIA exposes it', () => {
     expect(headingLevelOf(el('t', 'heading', box(0), { tagName: 'h2', ariaLevel: 3 }))).toBe(3);
   });
