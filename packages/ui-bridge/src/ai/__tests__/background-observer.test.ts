@@ -60,6 +60,8 @@ function snapshot(elements: ElementSpec[], url = 'http://localhost/a'): Semantic
     activeModals: [],
     summary: 's',
     elementCounts: {},
+    elementsTotal: elements.length,
+    elementsTruncated: false,
   } as unknown as SemanticSnapshot;
 }
 

@@ -647,17 +647,41 @@ interface VisibilityVerdict {
 }
 
 /**
+ * The two attributes that make an element registered, and what its registry
+ * id is: `data-ui-bridge-id` is the id verbatim; `data-ui-bridge-content` (a
+ * semantic content element, `react/useAutoRegister`
+ * `registerSemanticContentElement`) is the id trimmed — the same string the
+ * registry and every snapshot key it by.
+ */
+const REGISTERED_ANCESTOR_SELECTOR = '[data-ui-bridge-id],[data-ui-bridge-content]';
+
+function registryIdOf(el: Element): string | undefined {
+  const id = el.getAttribute('data-ui-bridge-id');
+  if (id) return id;
+  const content = el.getAttribute('data-ui-bridge-content')?.trim();
+  return content ? content : undefined;
+}
+
+/**
  * Best-effort identifier for whatever is covering an element. Prefers the
- * UI Bridge registry id, because that is the name every downstream report
- * and assertion speaks; falls back to a DOM-shaped descriptor so an
- * unregistered overlay is still NAMED rather than reported as an anonymous
- * "something".
+ * UI Bridge registry id of the NEAREST registered ancestor (the hit itself
+ * included) — registered by `data-ui-bridge-id` or as content by
+ * `data-ui-bridge-content`, whichever is closer — because that is the name
+ * every downstream report and assertion speaks, and the name an effect
+ * prediction's `coveredBy` matches. A hit on an overlay's padding or an
+ * unregistered child therefore still names the overlay. Falls back to a
+ * DOM-shaped descriptor so an unregistered overlay is still NAMED rather than
+ * reported as an anonymous "something".
  */
 function describeOccluder(hit: Element): string {
   const el = hit as HTMLElement;
-  const registered = el.closest<HTMLElement>('[data-ui-bridge-id]');
-  const id = registered?.getAttribute('data-ui-bridge-id');
-  if (id) return id;
+  let registered = el.closest(REGISTERED_ANCESTOR_SELECTOR);
+  while (registered) {
+    const id = registryIdOf(registered);
+    if (id) return id;
+    // An empty attribute registers nothing; keep walking outward.
+    registered = registered.parentElement?.closest(REGISTERED_ANCESTOR_SELECTOR) ?? null;
+  }
   const tag = el.tagName.toLowerCase();
   if (el.id) return `${tag}#${el.id}`;
   // `classList(el)`, never raw `.className`: an SVG element's className is an

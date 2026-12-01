@@ -52,6 +52,18 @@ export interface ConcurrentChange {
   description?: string;
   type?: string;
   semanticType?: string;
+  /** For a `'modified'` change: the tracked property that changed (`visible`, `value`, …). */
+  property?: string;
+  /**
+   * For a `'modified'` `visible` change: the element's `visibilityReason` on
+   * the side where it was NOT visible — the tick's TO state when it went
+   * `true → false`, the FROM state when it went `false → true`. Recorded at
+   * observation time, so a covered-then-uncovered element inside one window
+   * keeps the occluder of each change.
+   */
+  visibilityReason?: string;
+  /** The `occludedBy` read from the same state as {@link visibilityReason}. */
+  occludedBy?: string;
 }
 
 /**

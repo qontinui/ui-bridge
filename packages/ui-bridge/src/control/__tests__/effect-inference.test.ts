@@ -108,6 +108,8 @@ function makeEmptySnapshot(): SemanticSnapshot {
     activeModals: [],
     summary: 's',
     elementCounts: {},
+    elementsTotal: 0,
+    elementsTruncated: false,
   };
 }
 
@@ -294,6 +296,7 @@ describe('inferred prediction is checkable by computeVerification', () => {
     const result = computeVerification(
       predicted,
       observed,
+      makeEmptySnapshot(),
       makeEmptySnapshot(),
       sig.scope,
       'causal',

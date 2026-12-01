@@ -74,7 +74,8 @@ function observedFromSnapshots(
   pre: SemanticSnapshot,
   post: SemanticSnapshot,
 ): ObservedDelta {
-  const diff = computeDiff(pre, post);
+  // Uncapped, as the verifier's: the 20-change default is a display limit.
+  const diff = computeDiff(pre, post, { maxModifications: Infinity });
   return {
     appeared: diff.changes.appeared,
     disappeared: diff.changes.disappeared,
@@ -197,7 +198,9 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
   /** Lazy snapshot manager — built on first use so the off-path stays cheap. */
   private getSnapshotManager(): SemanticSnapshotManager {
     if (!this.snapshotManager) {
-      this.snapshotManager = createSnapshotManager();
+      // Uncapped: composition verification diffs this snapshot, and a 500-
+      // element display cap would hide every change past it from O ⊆ P.
+      this.snapshotManager = createSnapshotManager({ maxElements: Infinity });
     }
     return this.snapshotManager;
   }
@@ -400,6 +403,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
       composed.predicted,
       observed,
       preSnapshot,
+      post,
       composed.scope,
       'causal',
       durationMs,

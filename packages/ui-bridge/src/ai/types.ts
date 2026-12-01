@@ -605,8 +605,21 @@ export interface SemanticSnapshot {
   snapshotId: string;
   /** Page information */
   page: PageContext;
-  /** All elements with AI metadata */
+  /**
+   * Elements with AI metadata. May be a prefix of the page's elements when the
+   * snapshot was capped (`maxElements`) or token-budget pruned — read
+   * {@link elementsTruncated} before treating an absence here as absence on
+   * the page.
+   */
   elements: AIDiscoveredElement[];
+  /** How many elements the page had before any cap or token-budget pruning. */
+  elementsTotal: number;
+  /**
+   * True when {@link elements} holds fewer than {@link elementsTotal} — the
+   * snapshot dropped elements, so it is a display view, not a complete record.
+   * The effect verifier captures uncapped and never reads a truncated snapshot.
+   */
+  elementsTruncated: boolean;
   /** Form states */
   forms: FormState[];
   /** Active modals */
@@ -747,9 +760,18 @@ export interface SemanticDiff {
     appeared: ElementChange[];
     /** Elements that disappeared */
     disappeared: ElementChange[];
-    /** Elements that were modified */
+    /**
+     * Elements that were modified — the first `maxModifications` of them
+     * (snapshot order). Read {@link SemanticDiff.modifiedTruncated} before
+     * treating this as the complete list; a containment check must call
+     * `computeDiff` with `maxModifications: Infinity`.
+     */
     modified: ElementModification[];
   };
+  /** How many modifications the diff found before the `maxModifications` cap. */
+  modifiedTotal: number;
+  /** True when `changes.modified` holds fewer than {@link modifiedTotal} entries. */
+  modifiedTruncated: boolean;
   /** Content-specific changes (text, metrics, statuses) */
   contentChanges?: ContentChanges;
   /** Probable trigger for the changes */

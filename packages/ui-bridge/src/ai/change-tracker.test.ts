@@ -81,6 +81,8 @@ function createMockSnapshot(
     activeModals: [],
     summary: 'Test snapshot',
     elementCounts: {},
+    elementsTotal: elements.length,
+    elementsTruncated: false,
   };
 }
 

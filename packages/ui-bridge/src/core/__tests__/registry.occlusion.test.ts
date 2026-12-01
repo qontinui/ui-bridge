@@ -588,3 +588,97 @@ describe('ElementState clip reporting', () => {
     expect(st.clippedPct).toBe(100);
   });
 });
+
+/**
+ * `occludedBy` names the nearest REGISTERED ancestor of the hit, whether it is
+ * registered by `data-ui-bridge-id` or as content by `data-ui-bridge-content`
+ * (plan `2026-12-01-ui-bridge-verifies-an-overlay-without-the-product-hiding-the-page`,
+ * Phase 3). A content-registered dropdown panel used to be named by a DOM
+ * descriptor whenever a sample landed on its padding, so an effect
+ * prediction's `coveredBy` could never match it.
+ */
+describe('occludedBy — the nearest registered ancestor', () => {
+  /** A covering box with no `data-ui-bridge-id`, under `parent`. */
+  function coverIn(parent: HTMLElement, attrs: Record<string, string>): HTMLElement {
+    const el = placeIn(parent, 'unused', 0, 0, 400, 400);
+    el.removeAttribute('data-ui-bridge-id');
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    return el;
+  }
+
+  function coveredLabel(registry: UIBridgeRegistry): void {
+    const label = place('label', 0, 0, 100, 20, 'important');
+    registry.registerElement('label', label, { type: 'generic' });
+  }
+
+  it('a content-registered occluder yields its registry id', () => {
+    const registry = new UIBridgeRegistry();
+    coveredLabel(registry);
+    const panel = document.createElement('div');
+    panel.setAttribute('data-ui-bridge-content', '  shell.account.menu  ');
+    panel.id = 'shell-account-menu';
+    document.body.appendChild(panel);
+    // The hit lands on the panel's padding wrapper, an unregistered child.
+    coverIn(panel, { id: 'panel-padding' });
+
+    const st = stateOf(registry, 'label');
+    expect(st.visibilityReason).toBe('occluded');
+    expect(st.occludedBy).toBe('shell.account.menu');
+  });
+
+  it('an id-registered ancestor nearer than a content one wins', () => {
+    const registry = new UIBridgeRegistry();
+    coveredLabel(registry);
+    const outer = document.createElement('div');
+    outer.setAttribute('data-ui-bridge-content', 'outer.content');
+    document.body.appendChild(outer);
+    const inner = document.createElement('div');
+    inner.setAttribute('data-ui-bridge-id', 'inner.id');
+    outer.appendChild(inner);
+    coverIn(inner, {});
+
+    expect(stateOf(registry, 'label').occludedBy).toBe('inner.id');
+  });
+
+  it('a content-registered ancestor nearer than an id one wins', () => {
+    const registry = new UIBridgeRegistry();
+    coveredLabel(registry);
+    const outer = document.createElement('div');
+    outer.setAttribute('data-ui-bridge-id', 'outer.id');
+    document.body.appendChild(outer);
+    const inner = document.createElement('div');
+    inner.setAttribute('data-ui-bridge-content', 'inner.content');
+    outer.appendChild(inner);
+    coverIn(inner, {});
+
+    expect(stateOf(registry, 'label').occludedBy).toBe('inner.content');
+  });
+
+  it('an empty content attribute registers nothing — the walk continues outward', () => {
+    const registry = new UIBridgeRegistry();
+    coveredLabel(registry);
+    const outer = document.createElement('div');
+    outer.setAttribute('data-ui-bridge-id', 'outer.id');
+    document.body.appendChild(outer);
+    const inner = document.createElement('div');
+    inner.setAttribute('data-ui-bridge-content', '   ');
+    outer.appendChild(inner);
+    coverIn(inner, {});
+
+    expect(stateOf(registry, 'label').occludedBy).toBe('outer.id');
+  });
+
+  it('an unregistered occluder still yields the tag#id / tag.class descriptor', () => {
+    const registry = new UIBridgeRegistry();
+    coveredLabel(registry);
+    coverIn(document.body, { id: 'shell-account-menu' });
+    expect(stateOf(registry, 'label').occludedBy).toBe('div#shell-account-menu');
+
+    boxes = [];
+    document.body.innerHTML = '';
+    const registry2 = new UIBridgeRegistry();
+    coveredLabel(registry2);
+    coverIn(document.body, { class: 'menu open' });
+    expect(stateOf(registry2, 'label').occludedBy).toBe('div.menu');
+  });
+});

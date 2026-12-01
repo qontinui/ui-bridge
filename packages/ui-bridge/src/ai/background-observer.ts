@@ -161,10 +161,12 @@ export class BackgroundObserver {
       let isRealChange = false;
       let changes: ConcurrentChange[] = [];
       if (this.lastSnapshot) {
-        const diff = computeDiff(this.lastSnapshot, snapshot);
+        // Uncapped: concurrent attribution must see every change, not the
+        // first 20 the display cap keeps.
+        const diff = computeDiff(this.lastSnapshot, snapshot, { maxModifications: Infinity });
         isSignificant = hasSignificantChanges(diff);
         isRealChange = isSignificant;
-        if (isRealChange) changes = concurrentChangesOf(diff);
+        if (isRealChange) changes = concurrentChangesOf(diff, this.lastSnapshot, snapshot);
       } else {
         // First snapshot is always significant (bootstrap), but it is NOT a
         // real diff-detected change, so it must not flag action windows.
@@ -308,10 +310,20 @@ export class BackgroundObserver {
  * The changes one significant diff contains, as recorded into open action
  * windows: appeared, disappeared, the significant modifications, the content
  * changes' element ids (a text-only change is visible only here), and a
- * `'page'` change when the URL moved.
+ * `'page'` change when the URL moved. A modification carries its `property`,
+ * and a `visible` one also carries the occlusion attribution (`visibilityReason`,
+ * `occludedBy`) of the side where the element was not visible, read from this
+ * tick's `from` / `to` snapshots — so the verifier can attribute an element a
+ * declared overlay covered (`PredictedDelta.coveredBy`) to the action.
  */
-function concurrentChangesOf(diff: SemanticDiff): ConcurrentChange[] {
+function concurrentChangesOf(
+  diff: SemanticDiff,
+  from: SemanticSnapshot,
+  to: SemanticSnapshot
+): ConcurrentChange[] {
   const out: ConcurrentChange[] = [];
+  const fromById = new Map(from.elements.map((el) => [el.id, el]));
+  const toById = new Map(to.elements.map((el) => [el.id, el]));
   for (const c of diff.changes.appeared) {
     out.push({
       kind: 'appeared',
@@ -332,7 +344,24 @@ function concurrentChangesOf(diff: SemanticDiff): ConcurrentChange[] {
   }
   for (const m of diff.changes.modified) {
     if (!m.significant) continue;
-    out.push({ kind: 'modified', elementId: m.elementId, description: m.description });
+    const change: ConcurrentChange = {
+      kind: 'modified',
+      elementId: m.elementId,
+      description: m.description,
+      property: m.property,
+    };
+    if (m.property === 'visible') {
+      // The attribution lives on the side where the element is NOT visible:
+      // the TO state when it was hidden, the FROM state when it was revealed.
+      const hiddenSide = m.to === 'false' ? toById.get(m.elementId) : fromById.get(m.elementId);
+      if (hiddenSide?.state.visibilityReason !== undefined) {
+        change.visibilityReason = hiddenSide.state.visibilityReason;
+      }
+      if (hiddenSide?.state.occludedBy !== undefined) {
+        change.occludedBy = hiddenSide.state.occludedBy;
+      }
+    }
+    out.push(change);
   }
   const cc = diff.contentChanges;
   if (cc) {

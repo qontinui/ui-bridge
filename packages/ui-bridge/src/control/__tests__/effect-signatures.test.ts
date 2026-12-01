@@ -17,6 +17,8 @@ function makeEmptySnapshot(): SemanticSnapshot {
     activeModals: [],
     summary: 's',
     elementCounts: {},
+    elementsTotal: 0,
+    elementsTruncated: false,
   };
 }
 

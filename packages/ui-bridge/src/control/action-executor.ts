@@ -1212,7 +1212,11 @@ export class DefaultActionExecutor implements ActionExecutor {
    */
   private async captureSemanticSnapshot(_scope: ObservabilityScope): Promise<SemanticSnapshot> {
     const control = await this.getSnapshot();
-    if (!this.snapshotManager) this.snapshotManager = createSnapshotManager();
+    // Uncapped: the snapshot's 500-element default is a display limit, and an
+    // element past it would be invisible to the containment check.
+    if (!this.snapshotManager) {
+      this.snapshotManager = createSnapshotManager({ maxElements: Infinity });
+    }
     return this.snapshotManager.createSnapshot(control);
   }
 

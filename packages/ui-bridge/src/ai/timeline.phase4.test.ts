@@ -103,6 +103,8 @@ function domSnapshot(): SemanticSnapshot {
     activeModals: [],
     summary: 'fixture',
     elementCounts: {},
+    elementsTotal: ids.length,
+    elementsTruncated: false,
   } as unknown as SemanticSnapshot;
 }
 

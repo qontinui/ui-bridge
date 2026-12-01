@@ -94,6 +94,28 @@ export interface PredictedDelta {
   stateActivates?: string[];
   /** Named app states predicted to deactivate. */
   stateDeactivates?: string[];
+  /**
+   * Overlays this action opens or closes, named by registry id (exact or glob,
+   * e.g. `[{ id: 'menu.*' }]`). Which elements an overlay covers depends on
+   * its box, which does not exist until it opens, so no prediction written
+   * from the pre-snapshot can list them. `coveredBy` lets the prediction say
+   * "whatever this overlay turns out to cover" and the verifier resolve it
+   * from the occlusion sweep's own verdict.
+   *
+   * It absorbs ONLY a `visible` modification, and only when:
+   *   - `true → false` and the POST state reads `visibilityReason: 'occluded'`
+   *     with `occludedBy` matching a criterion's `id` (covered), or
+   *   - `false → true` and the PRE state read the same (uncovered).
+   * Any other property change on the element still needs its own prediction;
+   * `clipped`, `hidden` and every other reason never match; a DOM-descriptor
+   * occluder (`div.menu`, an unregistered overlay) never matches, so register
+   * the overlay with a `data-ui-bridge-id`. Only the criterion's `id` is read.
+   *
+   * It asserts nothing must change (P ⊆ O is untouched) — the overlay's own
+   * appearance stays an `elementsAppear` / `elementsModify` prediction. Every
+   * absorbed change is reported in {@link EffectVerification.occlusionAbsorbed}.
+   */
+  coveredBy?: IRElementCriteria[];
 }
 
 // ---------------------------------------------------------------------------
@@ -248,8 +270,26 @@ export interface EffectVerification {
     /** Fraction of the predicted scope that was observable, 0..1. */
     coverage: number;
   };
+  /**
+   * Every observed `visible` change that {@link PredictedDelta.coveredBy}
+   * absorbed, in observation order: `elementId` was covered (`true → false`)
+   * or uncovered (`false → true`) by the registered occluder `by`. Present
+   * (possibly empty) whenever the prediction carried `coveredBy`, absent
+   * otherwise. Absorbed changes are a reported class, never silently dropped.
+   */
+  occlusionAbsorbed?: OcclusionAbsorption[];
   /** Attribution of the observed delta to this action. */
   cause: EffectCause;
   /** Wall-clock duration of the verify cycle, ms. */
   durationMs: number;
+}
+
+/** One `visible` change absorbed by {@link PredictedDelta.coveredBy}. */
+export interface OcclusionAbsorption {
+  /** The element whose visibility changed. */
+  elementId: string;
+  /** The registered occluder id (`occludedBy`) that covered it. */
+  by: string;
+  /** `covered`: `true → false`; `uncovered`: `false → true`. */
+  direction: 'covered' | 'uncovered';
 }
