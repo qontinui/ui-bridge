@@ -13,6 +13,7 @@ import {
   colorHarmony,
   containerEfficiency,
   headingHierarchy,
+  headingLevelOf,
   horizontalBalance,
   inputConsistency,
   interGroupSpacingRatio,
@@ -1475,6 +1476,60 @@ describe('headingHierarchy with headings all of one level', () => {
       unmeasured: 'every heading has the same level',
       headingCount: 3,
     });
+  });
+});
+
+describe('headingHierarchy reads real SDK-registered headings', () => {
+  const box = (i: number) => ({ x: 0, y: i * 100, width: 400, height: 30 });
+
+  it('type "heading" with tagName h1/h2 and heading-N ids is measured, not unmeasured', () => {
+    const page = [
+      el('heading-1-x', 'heading', box(0), { tagName: 'h1' }, { fontSize: '32px' }),
+      el('heading-2-y', 'heading', box(1), { tagName: 'h2' }, { fontSize: '24px' }),
+    ];
+    const result = headingHierarchy(page, DESKTOP);
+    expect(result.rawData?.unmeasured).toBeUndefined();
+    expect(result.score).toBe(100);
+    expect(result.rawData).toMatchObject({ headingCount: 2, levels: [1, 2] });
+  });
+
+  it('reads the level from structure.tagName (case-insensitive)', () => {
+    expect(headingLevelOf(el('content-heading-a', 'heading', box(0), { tagName: 'H3' }))).toBe(3);
+  });
+
+  it('reads the level from structure.ariaLevel when the tag is not h1-h6', () => {
+    expect(
+      headingLevelOf(el('content-heading-a', 'heading', box(0), { tagName: 'div', ariaLevel: 4 }))
+    ).toBe(4);
+  });
+
+  it('reads the level from a heading-N- content id when no structure was collected', () => {
+    expect(headingLevelOf(el('heading-2-material-je-projekt', 'heading', box(0)))).toBe(2);
+  });
+
+  it('keeps the legacy type and elementId forms', () => {
+    expect(headingLevelOf(el('title', 'h5', box(0)))).toBe(5);
+    expect(headingLevelOf(el('section-h3', 'heading', box(0)))).toBe(3);
+  });
+
+  it('tagName wins over a disagreeing id', () => {
+    expect(headingLevelOf(el('heading-4-x', 'heading', box(0), { tagName: 'h2' }))).toBe(2);
+  });
+
+  it('an element with no level source is not a heading', () => {
+    expect(headingLevelOf(el('content-heading-a', 'heading', box(0), { tagName: 'span' }))).toBe(0);
+    expect(headingLevelOf(el('heading-9-x', 'heading', box(0)))).toBe(0);
+  });
+
+  it('a skipped level (h1 -> h3) is still penalised', () => {
+    const page = [
+      el('heading-1-x', 'heading', box(0), { tagName: 'h1' }, { fontSize: '32px' }),
+      el('heading-3-y', 'heading', box(1), { tagName: 'h3' }, { fontSize: '20px' }),
+    ];
+    const result = headingHierarchy(page, DESKTOP);
+    // One size check passes, the one level-step check fails.
+    expect(result.score).toBe(50);
+    expect(result.findings[0]?.message).toContain('Skipped heading level: h1 to h3');
   });
 });
 

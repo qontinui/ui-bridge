@@ -1776,24 +1776,36 @@ export const fontWeightConsistency: MetricFunction = (elements) => {
   );
 };
 
+/**
+ * A heading's level (1-6), or 0 when none can be read. Sources, in order: the
+ * collected tag name (`h1`-`h6`), the collected `aria-level`, an auto-discovered
+ * content id (`heading-2-...`), then the legacy `type` / `elementId` forms
+ * (`h2`, `section-h3`). Real SDK-registered headings carry `type: 'heading'`,
+ * so the tag name and the `heading-N` id are what normally answer.
+ */
+export function headingLevelOf(el: ElementDesignData): number {
+  const valid = (n: number): number => (Number.isInteger(n) && n >= 1 && n <= 6 ? n : 0);
+  const tag = el.structure?.tagName?.toLowerCase().match(/^h([1-6])$/);
+  if (tag) return parseInt(tag[1], 10);
+  const aria = valid(el.structure?.ariaLevel ?? 0);
+  if (aria) return aria;
+  const contentId = el.elementId?.match(/(?:^|[^a-z0-9])heading-([1-6])-/i);
+  if (contentId) return parseInt(contentId[1], 10);
+  const type = el.type.toLowerCase();
+  if (type === 'heading' || type.startsWith('h')) {
+    const match = type.match(/h(\d)/);
+    if (match) return valid(parseInt(match[1], 10));
+  }
+  const byId = el.elementId?.match(/h(\d)/i);
+  return byId ? valid(parseInt(byId[1], 10)) : 0;
+}
+
 export const headingHierarchy: MetricFunction = (elements) => {
   // Find heading elements
   const headings: Array<{ level: number; fontSize: number; elementId: string }> = [];
 
   for (const el of elements) {
-    const type = el.type.toLowerCase();
-    let level = 0;
-
-    if (type === 'heading' || type.startsWith('h')) {
-      const match = type.match(/h(\d)/);
-      if (match) level = parseInt(match[1], 10);
-    }
-    // Also check by id pattern
-    if (level === 0 && el.elementId) {
-      const match = el.elementId.match(/h(\d)/i);
-      if (match) level = parseInt(match[1], 10);
-    }
-
+    const level = headingLevelOf(el);
     if (level >= 1 && level <= 6) {
       headings.push({ level, fontSize: parsePx(el.styles.fontSize), elementId: el.elementId });
     }
