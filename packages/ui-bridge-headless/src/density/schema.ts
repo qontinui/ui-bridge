@@ -20,6 +20,7 @@
  */
 
 import { isUnknownCode, type UnknownCode } from '../observation/observation';
+import { densityRoleForMatching } from './match';
 import type { DensityShape } from './shape';
 
 // ============================================================================
@@ -700,7 +701,8 @@ function readItem(r: Reader, value: unknown, path: string): DensityItem | null {
     path: o.path === null ? null : r.array(o.path, `${path}.path`, (v, p) => r.string(v, p)),
     structureBy: r.oneOf(o.structureBy, `${path}.structureBy`, ['xpath', 'geometry'] as const),
     tag: r.string(o.tag, `${path}.tag`),
-    role: r.stringOrNull(o.role, `${path}.role`),
+    // One spelling for every reader, whichever SDK version wrote the capture.
+    role: densityRoleForMatching(r.stringOrNull(o.role, `${path}.role`)),
     interactive: r.boolean(o.interactive, `${path}.interactive`),
     authorId: r.boolean(o.authorId, `${path}.authorId`),
     landmark: r.oneOfOrNull(o.landmark, `${path}.landmark`, DENSITY_LANDMARKS),
@@ -1069,7 +1071,12 @@ function readMatcher(r: Reader, value: unknown, path: string): DensityMatcher {
   }
   if ('idPrefix' in o) m.idPrefix = r.string(o.idPrefix, `${path}.idPrefix`, { nonEmpty: true });
   if ('idGlob' in o) m.idGlob = r.string(o.idGlob, `${path}.idGlob`, { nonEmpty: true });
-  if ('role' in o) m.role = r.string(o.role, `${path}.role`, { nonEmpty: true });
+  if ('role' in o) {
+    m.role = r.string(o.role, `${path}.role`, { nonEmpty: true });
+    if (m.role !== '' && m.role.trim() === '') {
+      r.fail(`${path}.role`, 'must contain a non-space character');
+    }
+  }
   if ('tag' in o) m.tag = r.string(o.tag, `${path}.tag`, { nonEmpty: true });
   if ('text' in o) {
     m.text = r.string(o.text, `${path}.text`);

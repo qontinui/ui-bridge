@@ -50,9 +50,10 @@ describe('roleAttrForMatching / roleForMatching', () => {
 });
 
 describe('requestedRole: one normalization for the role a caller asks for', () => {
-  it('trims and lower-cases; blank is no role; the token rule is not applied', () => {
+  it('reads a request by the element-side rule; blank is no role', () => {
     expect(requestedRole(' Button ')).toBe('button');
-    expect(requestedRole('x-custom button')).toBe('x-custom button');
+    expect(requestedRole('x-custom button')).toBe('button');
+    expect(requestedRole(' X-Custom ')).toBe('x-custom');
     expect(requestedRole('   ')).toBe(null);
     expect(requestedRole(undefined)).toBe(null);
   });
@@ -131,5 +132,25 @@ describe('SearchEngine.search over registered elements', () => {
     expect(response.bestMatch?.element.id).toBe('custom-btn');
     expect(response.bestMatch?.scores.role).toBe(1);
     expect(response.bestMatch?.element.role).toBe('x-custom Button');
+  });
+});
+
+describe('a role a result reports finds its own element again', () => {
+  it('withRole, registry search, SearchEngine and the find filter round-trip role="x-custom Button"', () => {
+    const el = registerDiv('custom-btn', 'x-custom Button', 'Go');
+    registerDiv('other', 'region', 'Other');
+    const engine = new SearchEngine({ includeHidden: true });
+    engine.updateElements(registry.getAllElements());
+    const reported = engine.search({ role: 'button' }).bestMatch?.element.role;
+    expect(reported).toBe('x-custom Button');
+
+    expect(UIQuery.from(registry).withRole(reported!).allDom()).toEqual([el]);
+    const hits = registry.searchElements({ role: reported!, fuzzy: true });
+    expect(hits.map((r) => r.element.id)).toEqual(['custom-btn']);
+    expect(engine.search({ role: reported! }).bestMatch?.scores.role).toBe(1);
+    const rows = [{ id: 'custom-btn', type: 'generic' as const, role: reported!, state: {} }];
+    expect(applyCanonicalFindFilter(rows, { role: reported! }).map((e) => e.id)).toEqual([
+      'custom-btn',
+    ]);
   });
 });

@@ -163,14 +163,15 @@ export function roleAttrForMatching(value: string | null | undefined): string | 
 
 /**
  * The role a caller REQUESTS on a role-query surface (`withRole`, registry
- * `find`, `SearchEngine` role scoring, the find filter), in the one spelling
- * the element side ({@link roleAttrForMatching}) is compared in: trimmed and
- * lower-cased, or null when blank or absent — a blank request names no role,
- * so it constrains nothing. The token rule is NOT applied: a query names one
- * role, it is not a token list.
+ * `find`, `SearchEngine` role scoring, the find filter), read by the SAME rule
+ * as the element side ({@link roleAttrForMatching}): the first recognised
+ * token, else the folded value, else null when blank or absent — a blank
+ * request names no role, so it constrains nothing. One function on both sides
+ * means a role a result REPORTS (the attribute as written, e.g.
+ * `x-custom Button`) finds its own element again when passed back as a query.
  */
 export function requestedRole(value: string | null | undefined): string | null {
-  return asciiFold(value ?? '') || null;
+  return roleAttrForMatching(value);
 }
 
 /** {@link roleAttrForMatching} on the element's live `role` attribute. */
@@ -204,7 +205,11 @@ export function hasExplicitAriaRole(el: Element | null | undefined, ...roles: st
  * empty `roles` is the empty string, which a caller must not query alone.
  */
 export function explicitRoleSelector(roles: readonly string[], compound = ''): string {
-  return roles
+  // Built once per (roles, compound): the scans that use it run per mutation.
+  const key = `${compound}\u0000${roles.join(' ')}`;
+  const cached = ROLE_SELECTOR_CACHE.get(key);
+  if (cached !== undefined) return cached;
+  const selector = roles
     .map((role) => {
       if (!/^[a-z]+$/.test(role)) {
         throw new Error(`explicitRoleSelector: not an ARIA role literal: ${JSON.stringify(role)}`);
@@ -212,7 +217,12 @@ export function explicitRoleSelector(roles: readonly string[], compound = ''): s
       return `${compound}[role~="${role}" i]`;
     })
     .join(', ');
+  ROLE_SELECTOR_CACHE.set(key, selector);
+  return selector;
 }
+
+/** {@link explicitRoleSelector}'s results; the (roles, compound) keys come from code, so it stays small. */
+const ROLE_SELECTOR_CACHE = new Map<string, string>();
 
 /** The nearest of `el` and its ancestors that `pred` accepts, else null. */
 export function closestWhere(
