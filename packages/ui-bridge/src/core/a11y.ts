@@ -52,7 +52,9 @@ function normalizeWhitespace(s: string): string {
  * `"checkbox"`). Returns `undefined` if the element has no applicable role
  * (e.g. plain `<div>`). A recognised role is reported lower-cased, whatever
  * the author's casing (`role="Main"` reports `main`), so a case-sensitive
- * consumer compares one spelling; an unrecognised token keeps its raw value.
+ * consumer compares one spelling. An unrecognised role keeps its raw value:
+ * `getRole`'s first space-separated token, or the whole trimmed attribute on
+ * the fallback path, so it can be a whole list.
  */
 export function computeRoleSafe(node: Element): string | undefined {
   try {
