@@ -32,6 +32,7 @@ beforeAll(() => {
 afterAll(() => {
   vi.restoreAllMocks();
   delete window.__uiBridgeInjectedConfig;
+  delete window.__uiBridgeInjected;
   document.body.innerHTML = '';
 });
 
@@ -54,7 +55,9 @@ it('the injected bootstrap serves registration.contentDropped = 11 for 510 cells
   await import('./bootstrap');
   const runtime = window.__uiBridgeInjected!;
   expect(runtime.ready).toBe(true);
-  const settled = await runtime.whenSettled(30_000);
+  // Bounded below the package's 30 s testTimeout, so a wedged settle fails on the
+  // settle assertions below rather than as an unexplained test timeout.
+  const settled = await runtime.whenSettled(15_000);
   // A clean quiet-window settle, not the hard cap.
   expect(settled.settled).toBe(true);
   expect(settled.settledByTimeout).toBe(false);
