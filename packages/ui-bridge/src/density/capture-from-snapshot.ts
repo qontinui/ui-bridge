@@ -51,7 +51,11 @@ import {
   DENSITY_MAX_COORDINATE_PX,
 } from './schema';
 import { densityShapeOf } from './shape';
-import { resolveDensityStructure, type DensityStructureHint } from './structure';
+import {
+  densityRoleForMatching,
+  resolveDensityStructure,
+  type DensityStructureHint,
+} from './structure';
 
 /** Options of {@link captureDensityFromSnapshot}. */
 export interface DensityCaptureOptions {
@@ -364,7 +368,8 @@ function buildItem(
       path: null,
       structureBy: xpath !== null && xpath !== '' ? 'xpath' : 'geometry',
       tag: tagName !== null ? tagName.toLowerCase() : '',
-      role: str(el.role) ?? str(state.role),
+      // One spelling (ARIA's token rule) for every density reader of the role.
+      role: densityRoleForMatching(str(el.role) ?? str(state.role)),
       interactive: category === 'interactive',
       authorId,
       landmark: null,

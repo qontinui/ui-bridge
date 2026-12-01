@@ -744,3 +744,17 @@ describe('captureDensityFromSnapshot', () => {
     expect(c.items[0].role).toBe('button');
   });
 });
+
+describe('captureDensityFromSnapshot stores the role in one spelling (ARIA token rule)', () => {
+  it('stores a mixed-case or token-list role as its recognised token', () => {
+    expect(one({ id: 'a', tag: 'div', role: 'x-custom Note', text: 'Shipping is free' }).role).toBe(
+      'note'
+    );
+    expect(one({ id: 'b', tag: 'div', role: 'Status', text: 'Saved' }).role).toBe('status');
+  });
+
+  it('keeps an unrecognised custom role, lower-cased, and an empty one as null', () => {
+    expect(one({ id: 'c', tag: 'div', role: 'X-Custom', text: 'Hello' }).role).toBe('x-custom');
+    expect(one({ id: 'd', tag: 'div', role: '   ', text: 'Hello' }).role).toBeNull();
+  });
+});
