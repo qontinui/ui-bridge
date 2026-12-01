@@ -85,7 +85,7 @@ import {
 } from './element-projection';
 import { isMediaObservation, mediaFactsOf, unmeasuredMediaDimension } from './media-observation';
 import { hasNestedQuantifiers } from './param-schema';
-import { roleAttrForMatching, roleForMatching } from './aria-role';
+import { requestedRole, roleAttrForMatching, roleForMatching } from './aria-role';
 import { answersToNamedType, impliedAriaRole } from './element-kind';
 import { readElementVisibility, withVisibilityPass } from './element-state';
 import {
@@ -569,7 +569,7 @@ function resolveCriteria(raw: CanonicalFindCriteria, ctx: CanonicalFindContext):
     types: given(typesRaw) ? (typesRaw as readonly string[]) : undefined,
     textLc: text?.toLowerCase(),
     exactTextLc: exactText?.toLowerCase(),
-    roleLc: role?.toLowerCase(),
+    roleLc: requestedRole(role) ?? undefined,
     labelLc: label?.toLowerCase(),
     testId: readString(ctx, c, 'testId'),
     root: readString(ctx, c, 'root') || undefined,

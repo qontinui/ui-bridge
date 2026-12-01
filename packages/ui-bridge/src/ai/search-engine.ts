@@ -44,6 +44,7 @@ import {
   readAriaLabelAttr,
   readPlaceholderAttr,
   readTitleAttr,
+  requestedRole,
   roleAttrForMatching,
 } from '../core/a11y';
 
@@ -1298,8 +1299,10 @@ export class SearchEngine {
     }
 
     // Role matching
-    if (criteria.role) {
-      const roleScore = this.scoreRoleMatch(searchable, criteria.role);
+    // A blank requested role names no role (`requestedRole`), so it scores nothing.
+    const askedRole = criteria.role;
+    if (askedRole !== undefined && requestedRole(askedRole) !== null) {
+      const roleScore = this.scoreRoleMatch(searchable, askedRole);
       scores.role = roleScore.score;
       if (roleScore.score > 0) {
         matchReasons.push(...roleScore.reasons);
@@ -1663,7 +1666,7 @@ export class SearchEngine {
     role: string
   ): { score: number; reasons: string[] } {
     const reasons: string[] = [];
-    const normalizedRole = role.trim().toLowerCase();
+    const normalizedRole = requestedRole(role) ?? '';
 
     // Direct role match (`searchable.role` is already the matching form).
     if (searchable.role === normalizedRole) {

@@ -12,7 +12,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { roleAttrForMatching, roleForMatching } from '../aria-role';
+import { requestedRole, roleAttrForMatching, roleForMatching } from '../aria-role';
+import { applyCanonicalFindFilter } from '../find-filter';
 import { UIQuery } from '../query-builder';
 import { UIBridgeRegistry } from '../registry';
 import { SearchEngine } from '../../ai/search-engine';
@@ -45,6 +46,36 @@ describe('roleAttrForMatching / roleForMatching', () => {
     const el = document.createElement('div');
     el.setAttribute('role', 'Navigation');
     expect(roleForMatching(el)).toBe('navigation');
+  });
+});
+
+describe('requestedRole: one normalization for the role a caller asks for', () => {
+  it('trims and lower-cases; blank is no role; the token rule is not applied', () => {
+    expect(requestedRole(' Button ')).toBe('button');
+    expect(requestedRole('x-custom button')).toBe('x-custom button');
+    expect(requestedRole('   ')).toBe(null);
+    expect(requestedRole(undefined)).toBe(null);
+  });
+
+  it('the find filter matches a button for a requested role of " button"', () => {
+    const elements = [
+      { id: 'save', type: 'button' as const, role: 'button', state: {} },
+      { id: 'nav', type: 'generic' as const, role: 'navigation', state: {} },
+    ];
+    expect(applyCanonicalFindFilter(elements, { role: ' button' }).map((e) => e.id)).toEqual([
+      'save',
+    ]);
+  });
+
+  it('withRole, registry search and SearchEngine trim the requested role too', () => {
+    const el = registerDiv('btn', 'button', 'Go');
+    registerDiv('other', 'region');
+    expect(UIQuery.from(registry).withRole(' Button ').allDom()).toEqual([el]);
+    const hits = registry.searchElements({ role: ' button ', fuzzy: true });
+    expect(hits.map((r) => r.element.id)).toEqual(['btn']);
+    const engine = new SearchEngine({ includeHidden: true });
+    engine.updateElements(registry.getAllElements());
+    expect(engine.search({ role: ' BUTTON ' }).bestMatch?.scores.role).toBe(1);
   });
 });
 

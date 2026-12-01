@@ -23,7 +23,7 @@
  * {@link matchesNonRoleOrRole}.
  */
 
-import { hasExplicitAriaRole } from './aria-role';
+import { explicitRoleSelector, hasExplicitAriaRole } from './aria-role';
 
 /**
  * The non-role part of the interactive definition, one selector per entry: the
@@ -125,14 +125,19 @@ export function matchesNonRoleOrRole(
 /**
  * Every descendant of `root` that {@link matchesNonRoleOrRole}, in document
  * order and without duplicates: one `querySelectorAll` of the non-role part
- * plus `[role]`, filtered by the predicate.
+ * plus each role's token nomination ({@link explicitRoleSelector}: only
+ * elements whose `role` holds one of `roles` as a token, any case, not every
+ * `[role]` element), filtered by the predicate.
  */
 export function queryByNonRoleOrRole(
   root: ParentNode,
   nonRoleSelector: string,
   roles: readonly string[]
 ): Element[] {
-  const selector = nonRoleSelector === '' ? '[role]' : `${nonRoleSelector}, [role]`;
+  const selector = [nonRoleSelector, explicitRoleSelector(roles)]
+    .filter((part) => part !== '')
+    .join(', ');
+  if (selector === '') return [];
   return Array.from(root.querySelectorAll(selector)).filter((el) =>
     matchesNonRoleOrRole(el, nonRoleSelector, roles)
   );

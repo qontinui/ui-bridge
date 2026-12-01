@@ -82,6 +82,32 @@ describe('resolveDensityMatcher', () => {
     });
   });
 
+  it('a declared role is read by the stored-role rule (case, token list)', () => {
+    const obs = captureDensityFromSnapshot(
+      densityTestSnapshot({
+        elements: [
+          { id: 'app.nav', tag: 'div', role: 'navigation' },
+          { id: 'app.custom', tag: 'div', role: 'X-Widget' },
+          { id: 'app.plain', tag: 'div' },
+        ],
+      }),
+      { producer: DENSITY_TEST_PRODUCER, evaluatedAt: '2026-11-23T10:00:00.000Z' }
+    );
+    if (obs.status !== 'measured') throw new Error(obs.status);
+    const ids = (role: string) => {
+      const r = resolveDensityMatcher(obs.value, { role });
+      return r.status === 'resolved' ? r.ids : r.reason;
+    };
+    expect(ids('Navigation')).toEqual(['app.nav']);
+    expect(ids('x-custom navigation')).toEqual(['app.nav']);
+    expect(ids(' NAVIGATION ')).toEqual(['app.nav']);
+    // An unrecognised custom role is matched in its one stored spelling.
+    expect(ids('x-widget')).toEqual(['app.custom']);
+    expect(ids('X-Widget')).toEqual(['app.custom']);
+    // A blank declared role names no role, so it never selects the role-less item.
+    expect(ids('  ')).toBe('no-match');
+  });
+
   it('within is unresolved while the capture has no structure', () => {
     expect(
       resolveDensityMatcher(

@@ -87,6 +87,7 @@ import { classString } from '../core/class-name';
 import {
   closestWithExplicitRole,
   explicitAriaRole,
+  explicitRoleSelector,
   hasExplicitAriaRole,
   readAriaLabelAttr,
 } from '../core/a11y';
@@ -107,8 +108,9 @@ import { AnnouncementBudgets } from './announcement-budget';
 
 /**
  * One way a toast is found: an element `query` matches that `accept` (when
- * given) also accepts. A rule on a role queries `[role]` and decides the role
- * with `hasExplicitAriaRole`, so `role="Status"` and `role="x-custom status"`
+ * given) also accepts. A rule on a role nominates by role token
+ * (`explicitRoleSelector`, any case) and decides the role with
+ * `hasExplicitAriaRole`, so `role="Status"` and `role="x-custom status"`
  * count — ARIA role tokens are case-insensitive and the first recognised one
  * wins, which a `[role="status"]` attribute selector cannot express. The same
  * holds for the Bootstrap rule's "not inside a dialog" (an ancestor with the
@@ -129,7 +131,10 @@ interface ToastRule {
 // can register their own selectors via `customSelectors`.
 const BUILT_IN_RULES: ToastRule[] = [
   // ARIA roles
-  { query: '[role]', accept: (el) => hasExplicitAriaRole(el, 'alert', 'status') },
+  {
+    query: explicitRoleSelector(['alert', 'status']),
+    accept: (el) => hasExplicitAriaRole(el, 'alert', 'status'),
+  },
   // Sonner
   { query: '[data-sonner-toast]' },
   // Radix (children of viewport)
@@ -806,7 +811,8 @@ export class ToastCapture {
     try {
       // One query of every rule's union keeps document order with no
       // duplicates; a rule's `accept` then decides what its query only
-      // nominated (a `[role]` element is a toast only by an accepted role).
+      // nominated (an element nominated by a role token is a toast only by an
+      // accepted role).
       elements = Array.from(document.querySelectorAll(this.unionSelector)).filter((el) =>
         this.isToastElement(el)
       );

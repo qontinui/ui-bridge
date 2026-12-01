@@ -47,7 +47,9 @@ export {
   closestWhere,
   closestWithExplicitRole,
   explicitAriaRole,
+  explicitRoleSelector,
   hasExplicitAriaRole,
+  requestedRole,
   roleAttrForMatching,
   roleForMatching,
 } from './aria-role';

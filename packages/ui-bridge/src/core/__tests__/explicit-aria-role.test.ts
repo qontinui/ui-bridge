@@ -16,6 +16,7 @@ import {
   closestWhere,
   closestWithExplicitRole,
   explicitAriaRole,
+  explicitRoleSelector,
   hasExplicitAriaRole,
 } from '../a11y';
 import {
@@ -286,5 +287,47 @@ describe('queryByNonRoleOrRole / matchesNonRoleOrRole', () => {
       '<button id="x"></button><div id="y" role="x-custom Alert"></div><div id="z" role="status"></div>';
     expect(queryByNonRoleOrRole(container, '', ['alert']).map((e) => e.id)).toEqual(['y']);
     expect(matchesNonRoleOrRole(container.querySelector('#x')!, '', ['alert'])).toBe(false);
+  });
+});
+
+describe('explicitRoleSelector (role-token nomination)', () => {
+  it('nominates by token in any case, with an optional compound prefix', () => {
+    expect(explicitRoleSelector(['dialog'], '[aria-modal="true"]')).toBe(
+      '[aria-modal="true"][role~="dialog" i]'
+    );
+    container.innerHTML = [
+      '<div id="a" role="x-custom Navigation"></div>',
+      '<div id="b" role="gridcell"></div>',
+      '<div id="c" role="NAVIGATION"></div>',
+      '<div id="d" role="navigationx"></div>',
+    ].join('');
+    const ids = Array.from(container.querySelectorAll(explicitRoleSelector(['navigation']))).map(
+      (e) => e.id
+    );
+    expect(ids).toEqual(['a', 'c']);
+  });
+
+  it('refuses anything but a role literal, and an empty list is the empty string', () => {
+    expect(() => explicitRoleSelector(['x"] *, [a'])).toThrow(/not an ARIA role literal/);
+    expect(() => explicitRoleSelector(['Dialog'])).toThrow(/not an ARIA role literal/);
+    expect(explicitRoleSelector([])).toBe('');
+  });
+
+  it('queryByNonRoleOrRole does not nominate an element with an unrelated role', () => {
+    container.innerHTML =
+      '<div id="g" role="gridcell"></div><div id="b" role="x-custom button"></div><a id="l" href="#"></a>';
+    const seen: string[] = [];
+    const real = container.querySelectorAll.bind(container);
+    container.querySelectorAll = ((sel: string) => {
+      const found = real(sel);
+      found.forEach((e) => seen.push(e.id));
+      return found;
+    }) as typeof container.querySelectorAll;
+    expect(queryByNonRoleOrRole(container, 'a[href]', ['button']).map((e) => e.id)).toEqual([
+      'b',
+      'l',
+    ]);
+    expect(seen).toEqual(['b', 'l']);
+    expect(queryByNonRoleOrRole(container, '', [])).toEqual([]);
   });
 });

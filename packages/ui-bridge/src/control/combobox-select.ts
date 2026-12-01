@@ -33,7 +33,7 @@
  */
 
 import { readAriaLabelAttr } from '../core/a11y';
-import { hasExplicitAriaRole } from '../core/aria-role';
+import { explicitRoleSelector, hasExplicitAriaRole } from '../core/aria-role';
 import { queryByNonRoleOrRole } from '../core/interactive';
 import { opensListbox } from '../core/element-kind';
 import type { AutocompleteAction, SelectAction } from './types';
@@ -123,8 +123,9 @@ function actuateTrigger(element: HTMLElement): void {
 /**
  * The elements under `root` matching `selector` that `keep` accepts, in
  * document order. Roles are never matched with a `[role="x"]` selector here (an
- * exact, case-sensitive string): a site queries `[role]` and keeps the ones
- * whose explicit role is right by `hasExplicitAriaRole` (ARIA's token rule).
+ * exact, case-sensitive string): a site nominates by role token
+ * (`explicitRoleSelector`) and keeps the ones whose explicit role is right by
+ * `hasExplicitAriaRole` (ARIA's token rule).
  */
 function queryWhere(root: ParentNode, selector: string, keep: (e: Element) => boolean): Element[] {
   return Array.from(root.querySelectorAll(selector)).filter(keep);
@@ -160,7 +161,7 @@ export function findOpenDropdown(trigger: HTMLElement): Element | null {
   // 2. Radix / shadcn popper
   const radixListbox = queryWhere(
     document,
-    '[role]',
+    explicitRoleSelector(['listbox']),
     isListboxInside('[data-radix-popper-content-wrapper], [data-state="open"]')
   )[0];
   if (radixListbox) return radixListbox;
@@ -172,7 +173,7 @@ export function findOpenDropdown(trigger: HTMLElement): Element | null {
   // 4. MUI Select (renders a popover with role="presentation" containing <ul role="listbox">)
   const muiListbox = queryWhere(
     document,
-    '.MuiMenu-list, [role]',
+    `.MuiMenu-list, ${explicitRoleSelector(['listbox'])}`,
     (e) => e.matches('.MuiMenu-list') || isListboxInside('.MuiPopover-root, .MuiPopper-root')(e)
   )[0];
   if (muiListbox) return muiListbox;
@@ -192,7 +193,7 @@ export function findOpenDropdown(trigger: HTMLElement): Element | null {
   // 7. Headless UI listbox
   const headlessListbox = queryWhere(
     document,
-    '[role]',
+    explicitRoleSelector(['listbox']),
     isListboxInside('[data-headlessui-state~="open"]')
   )[0];
   if (headlessListbox) return headlessListbox;
@@ -202,7 +203,7 @@ export function findOpenDropdown(trigger: HTMLElement): Element | null {
   return (
     queryWhere(
       document,
-      '[role][data-state="open"], .dropdown-menu.show',
+      `${explicitRoleSelector(['menu'], '[data-state="open"]')}, .dropdown-menu.show`,
       (e) => e.matches('.dropdown-menu.show') || hasExplicitAriaRole(e, 'menu')
     )[0] ?? null
   );
@@ -219,14 +220,12 @@ export function findDropdownOption(
 ): HTMLElement | null {
   const targetLower = targetValue.toLowerCase();
 
-  const isOption = (e: Element): boolean => hasExplicitAriaRole(e, 'option');
   const all = (selector: string) => (d: Element) => Array.from(d.querySelectorAll(selector));
   const optionFinders: ReadonlyArray<(d: Element) => Element[]> = [
-    (d) => queryByNonRoleOrRole(d, '', ['option']), // ARIA standard
+    (d) => queryByNonRoleOrRole(d, '', ['option']), // ARIA standard (Headless UI's options included)
     all('.ant-select-item-option'), // Ant Design
     all('.select2-results__option'), // Select2
     all('.MuiMenuItem-root'), // MUI
-    (d) => queryWhere(d, '[role]', (e) => isOption(e) && isInside(e, '[data-headlessui-state]')), // Headless UI
     all('li[data-value]'), // Generic data-value
   ];
 

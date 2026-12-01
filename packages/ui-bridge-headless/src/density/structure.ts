@@ -24,7 +24,7 @@
  * Plan: 2026-11-23-ui-bridge-measures-information-density-as-reach-per-role-and-plans-the-change (Phase 3).
  */
 
-import { resolveDensityMatcher, type DensityUnresolvedReason } from './match';
+import { densityRoleFromAttr, resolveDensityMatcher, type DensityUnresolvedReason } from './match';
 import {
   DENSITY_MAX_COORDINATE_PX,
   type DensityCapture,
@@ -33,6 +33,8 @@ import {
   type DensityRect,
   type DensityTargets,
 } from './schema';
+
+export { DENSITY_ARIA_ROLES, densityRoleFromAttr, densityRoleForMatching } from './match';
 
 // ============================================================================
 // Capture-time structure
@@ -186,124 +188,6 @@ export function landmarkOfTag(
     default:
       return null;
   }
-}
-
-/**
- * The recognised (non-abstract) ARIA roles, for reading a captured `role`
- * value by ARIA's token rule. A copy of `ARIA_ROLES` (`core/aria-role.ts`):
- * the density core imports nothing outside its directory
- * (`__tests__/core-boundary.test.ts`), and `__tests__/structure.test.ts` pins
- * the two sets equal.
- */
-export const DENSITY_ARIA_ROLES: ReadonlySet<string> = new Set([
-  'alert',
-  'alertdialog',
-  'application',
-  'article',
-  'banner',
-  'blockquote',
-  'button',
-  'caption',
-  'cell',
-  'checkbox',
-  'code',
-  'columnheader',
-  'combobox',
-  'complementary',
-  'contentinfo',
-  'definition',
-  'deletion',
-  'dialog',
-  'directory',
-  'document',
-  'emphasis',
-  'feed',
-  'figure',
-  'form',
-  'generic',
-  'grid',
-  'gridcell',
-  'group',
-  'heading',
-  'image',
-  'img',
-  'insertion',
-  'link',
-  'list',
-  'listbox',
-  'listitem',
-  'log',
-  'main',
-  'marquee',
-  'math',
-  'menu',
-  'menubar',
-  'menuitem',
-  'menuitemcheckbox',
-  'menuitemradio',
-  'meter',
-  'navigation',
-  'none',
-  'note',
-  'option',
-  'paragraph',
-  'presentation',
-  'progressbar',
-  'radio',
-  'radiogroup',
-  'region',
-  'row',
-  'rowgroup',
-  'rowheader',
-  'scrollbar',
-  'search',
-  'searchbox',
-  'separator',
-  'slider',
-  'spinbutton',
-  'status',
-  'strong',
-  'subscript',
-  'superscript',
-  'switch',
-  'tab',
-  'table',
-  'tablist',
-  'tabpanel',
-  'term',
-  'textbox',
-  'time',
-  'timer',
-  'toolbar',
-  'tooltip',
-  'tree',
-  'treegrid',
-  'treeitem',
-]);
-
-/**
- * A `role` attribute value read as ARIA reads it — lower-cased, the first
- * token that is a recognised role, else null — so `Navigation` and `x-custom
- * navigation` are navigation and `button navigation` is a button. The rule of
- * `ariaRoleFromAttr` (`core/aria-role.ts`), which this directory cannot import.
- */
-export function densityRoleFromAttr(value: string): string | null {
-  const tokens = value.trim().toLowerCase().split(/\s+/);
-  return tokens.find((t) => DENSITY_ARIA_ROLES.has(t)) ?? null;
-}
-
-/**
- * The spelling a captured item's `role` is stored in: the first recognised
- * token, else the value trimmed and lower-cased (so an unrecognised custom role
- * is kept, in one spelling), else null for an empty value. Every density reader
- * of `DensityItem.role` (classify, affordances, repeats, structure) then
- * compares one spelling. The rule of `roleAttrForMatching` (`core/aria-role.ts`).
- */
-export function densityRoleForMatching(value: string | null | undefined): string | null {
-  if (value === null || value === undefined) return null;
-  const trimmed = value.trim().toLowerCase();
-  if (trimmed === '') return null;
-  return densityRoleFromAttr(trimmed) ?? trimmed;
 }
 
 /**
