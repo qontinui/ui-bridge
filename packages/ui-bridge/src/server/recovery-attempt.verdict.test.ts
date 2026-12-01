@@ -832,3 +832,69 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
     expect(res.data!.originalActionPerformed).toBe(true);
   });
 });
+
+describe('attemptRecovery · RECOVERY_FAILED says what stopped the attempt', () => {
+  beforeEach(() => resetGlobalRegistry());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetGlobalRegistry();
+  });
+
+  const three = [
+    { suggestion: 'a', command: 'scroll a', confidence: 0.9, retryable: true },
+    { suggestion: 'b', command: 'scroll b', confidence: 0.8, retryable: true },
+    { suggestion: 'c', command: 'scroll c', confidence: 0.7, retryable: true },
+  ];
+
+  it('names the used-up budget and what it left untried', async () => {
+    vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(false));
+    const handlers = createHandlers(makeRegistryLike(), executor as never);
+
+    const res = await handlers.attemptRecovery({
+      failure: { ...failure, suggestedActions: three },
+      instruction: 'click btn',
+      elementId: 'btn',
+      maxRetries: 2,
+    });
+
+    expect(res.error).toBe(
+      'RECOVERY_FAILED: action budget of 2 used up (1 suggestion(s) untried, the direct-instruction fallback not run)'
+    );
+  });
+
+  it('names strategies the at-most-once guard skipped', async () => {
+    vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(false));
+    const handlers = createHandlers(makeRegistryLike(), executor as never);
+
+    const res = await handlers.attemptRecovery({
+      failure: {
+        ...failure,
+        suggestedActions: [
+          { suggestion: 'x', confidence: 0.9, retryable: true },
+          { suggestion: 'y', confidence: 0.8, retryable: true },
+        ],
+      },
+      instruction: 'click btn',
+      elementId: 'btn',
+      maxRetries: 5,
+    });
+
+    expect(res.error).toBe(
+      'RECOVERY_FAILED: 1 strategy(ies) skipped because the original action already ran'
+    );
+  });
+
+  it('keeps "All recovery strategies exhausted" when every strategy ran', async () => {
+    vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(false));
+    const handlers = createHandlers(makeRegistryLike(), executor as never);
+
+    const res = await handlers.attemptRecovery({
+      failure,
+      instruction: 'click btn',
+      elementId: 'btn',
+      maxRetries: 2,
+    });
+
+    expect(res.error).toBe('RECOVERY_FAILED: All recovery strategies exhausted');
+  });
+});
