@@ -554,7 +554,7 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
           tagName === 'button' || tagName === 'input'
             ? (element.getAttribute('type') ?? '').toLowerCase()
             : undefined,
-        ariaLevel: role === 'heading' ? readAriaLevel(element) : undefined,
+        ariaLevel: role?.trim().toLowerCase() === 'heading' ? readAriaLevel(element) : undefined,
         group: groups.groupOf(element),
         landmark: landmarkOf(element),
       });

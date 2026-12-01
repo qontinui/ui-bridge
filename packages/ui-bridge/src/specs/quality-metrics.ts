@@ -1781,13 +1781,17 @@ export const fontWeightConsistency: MetricFunction = (elements) => {
  * A heading's level (1-6), or 0 when none can be read. Sources, in order: the
  * collected `aria-level` (browsers expose an author's `aria-level` over an
  * h1-h6's implicit level, so it wins over the tag), the collected tag name
- * (`h1`-`h6`, unless the computed role was overridden to something other than
- * `heading`), an auto-discovered content id (`heading-2-...`), ARIA's default
+ * (`h1`-`h6`), an auto-discovered content id (`heading-2-...`), ARIA's default
  * level 2 for a `role="heading"` element with no level, then the legacy `type` /
  * `elementId` forms (`h2`, `section-h3`). The id forms are read only on a
  * heading-typed or heading-role element, or on wire data that carries no
  * collected structure. Real SDK-registered headings carry `type: 'heading'`, so
  * the tag name and the `heading-N` id are what normally answer.
+ *
+ * An element whose computed role is a recognised ARIA role other than
+ * `heading` (compared case-insensitively) is no heading at all: that role
+ * suppresses every source above, the id and type forms included. An
+ * unrecognised token is treated as no explicit role.
  *
  * Note: content discovery's `generateContentId` ranks `data-content-level`
  * over the tag when it builds the `heading-N-` id; this scorer follows what
@@ -1800,8 +1804,8 @@ export function headingLevelOf(el: ElementDesignData): number {
   const headingRole = role === 'heading';
   // An element whose computed role is a RECOGNISED ARIA role other than
   // heading is exposed as that role, whatever its tag, type or id say (an
-  // <h2 role="tab">). An unknown token (role="x-custom") is ignored, as
-  // browsers ignore it.
+  // <h2 role="tab">). An unrecognised token (role="x-custom") is treated
+  // as no explicit role.
   if (role !== undefined && !headingRole && ARIA_ROLES.has(role)) return 0;
   const aria = valid(el.structure?.ariaLevel ?? 0);
   if (aria) return aria;
