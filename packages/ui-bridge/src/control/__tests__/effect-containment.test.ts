@@ -345,6 +345,24 @@ describe('computeVerification — role criteria use the one role rule', () => {
     const change = appeared('modal-1', { type: 'dialog', semanticType: 'modal' });
     expect(roleMatches(role, change, 'modal-1')).toBe(true);
   });
+
+  // The same rule holds on the active-negation path: a blank role reads
+  // exactly as no role, so `{ role: '' }` is the wildcard `{}` already is
+  // and an unrelated disappearance contradicts the prediction.
+  it.each(['', '  '])('on the negation path a blank role %j reads as no role', (role) => {
+    const observed = emptyObserved({
+      disappeared: [appeared('spinner', { type: 'status', semanticType: 'loading' })],
+    });
+    const verify = (predicted: PredictedDelta) =>
+      computeVerification(predicted, observed, makeSnapshot(['btn']), WHOLE_PAGE, 'causal', 5);
+
+    const blank = verify({ elementsAppear: [{ role }] });
+    const none = verify({ elementsAppear: [{}] });
+
+    expect(blank.outcome).toBe(none.outcome);
+    expect(blank.containment).toEqual(none.containment);
+    expect(blank.containment.activeNegation).toBe(true);
+  });
 });
 
 describe('computeVerification — elementsModify', () => {
