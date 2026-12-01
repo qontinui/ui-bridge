@@ -162,6 +162,7 @@ export type {
   EffectSignatureId,
   ObservedDelta,
   EffectVerification,
+  OcclusionAbsorption,
 } from './effect-types';
 export { computeVerification } from './effect-containment';
 export { DEFAULT_SETTLE_MS, FALLBACK_SETTLE_MS, settleMsForAction } from './settle-windows';

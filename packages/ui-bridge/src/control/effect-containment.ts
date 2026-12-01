@@ -26,6 +26,7 @@ import type {
   EffectCause,
   EffectOutcome,
   EffectVerification,
+  OcclusionAbsorption,
 } from './effect-types';
 
 // ---------------------------------------------------------------------------
@@ -246,10 +247,104 @@ function stateDeactivatedInObserved(state: string, observed: ObservedDelta): boo
 }
 
 // ---------------------------------------------------------------------------
+// Declared-overlay occlusion (`PredictedDelta.coveredBy`, plan D1)
+// ---------------------------------------------------------------------------
+
+/**
+ * The registered occluder a `coveredBy` criterion names, when the element's
+ * attribution on its NOT-visible side reads `visibilityReason: 'occluded'`
+ * and its `occludedBy` matches a criterion's `id` (exact or glob). Every
+ * other reason — `clipped`, `hidden`, `off-screen`, `no-layout`, none —
+ * returns `undefined`, as does an occluder no criterion names. `occludedBy`
+ * is a registry id only when the occluder (or an ancestor) carries
+ * `data-ui-bridge-id`; an unregistered overlay is a DOM descriptor
+ * (`div.menu`), which a criterion naming registry ids does not match, so it
+ * reads `Surprise`, never a silent pass. Only the criterion's `id` is read.
+ */
+function declaredOccluder(
+  visibilityReason: string | undefined,
+  occludedBy: string | undefined,
+  coveredBy: readonly IRElementCriteria[] | undefined
+): string | undefined {
+  if (coveredBy === undefined || coveredBy.length === 0) return undefined;
+  if (visibilityReason !== 'occluded' || occludedBy === undefined) return undefined;
+  const named = coveredBy.some((c) => c.id !== undefined && idMatches(c.id, occludedBy));
+  return named ? occludedBy : undefined;
+}
+
+/**
+ * Does `coveredBy` absorb this observed modification? Only a `visible`
+ * change qualifies (D1):
+ *   - `true → false` (covered): read the element's POST state;
+ *   - `false → true` (uncovered): read its PRE state.
+ * The state is looked up by element id in the corresponding snapshot. Any
+ * other property, direction or missing state is not absorbed.
+ */
+function occlusionAbsorption(
+  mod: ElementModification,
+  coveredBy: readonly IRElementCriteria[] | undefined,
+  omegaPre: SemanticSnapshot,
+  omegaPost: SemanticSnapshot
+): OcclusionAbsorption | undefined {
+  if (mod.property !== 'visible') return undefined;
+  let direction: OcclusionAbsorption['direction'];
+  let hiddenSide: SemanticSnapshot;
+  if (mod.from === 'true' && mod.to === 'false') {
+    direction = 'covered';
+    hiddenSide = omegaPost;
+  } else if (mod.from === 'false' && mod.to === 'true') {
+    direction = 'uncovered';
+    hiddenSide = omegaPre;
+  } else {
+    return undefined;
+  }
+  const state = hiddenSide.elements.find((el) => el.id === mod.elementId)?.state;
+  const by = declaredOccluder(state?.visibilityReason, state?.occludedBy, coveredBy);
+  return by === undefined ? undefined : { elementId: mod.elementId, by, direction };
+}
+
+/** Is a modification covered by an `elementsModify` prediction or a state (de)activation? */
+function modificationPredicted(predicted: PredictedDelta, mod: ElementModification): boolean {
+  const covered = (predicted.elementsModify ?? []).some((m) =>
+    criteriaMatchesModification(m.criteria, Object.keys(m.expect ?? {}), mod)
+  );
+  // A modification can also realise a predicted state (de)activation.
+  const coveredByState =
+    (predicted.stateActivates ?? []).some((s) => idMatches(s, mod.elementId)) ||
+    (predicted.stateDeactivates ?? []).some((s) => idMatches(s, mod.elementId));
+  return covered || coveredByState;
+}
+
+/**
+ * The observed modifications `coveredBy` absorbs, in observation order. A
+ * modification an explicit prediction already covers is not listed — it was
+ * predicted, not absorbed.
+ */
+function absorbedOcclusions(
+  predicted: PredictedDelta,
+  observed: ObservedDelta,
+  omegaPre: SemanticSnapshot,
+  omegaPost: SemanticSnapshot
+): Map<ElementModification, OcclusionAbsorption> {
+  const out = new Map<ElementModification, OcclusionAbsorption>();
+  if (predicted.coveredBy === undefined) return out;
+  for (const mod of observed.modified) {
+    if (modificationPredicted(predicted, mod)) continue;
+    const absorption = occlusionAbsorption(mod, predicted.coveredBy, omegaPre, omegaPost);
+    if (absorption !== undefined) out.set(mod, absorption);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // O ⊆ P — every observed change was predicted (nothing extra)
 // ---------------------------------------------------------------------------
 
-function observedSubsetOfPredicted(predicted: PredictedDelta, observed: ObservedDelta): boolean {
+function observedSubsetOfPredicted(
+  predicted: PredictedDelta,
+  observed: ObservedDelta,
+  absorbed: ReadonlyMap<ElementModification, OcclusionAbsorption>
+): boolean {
   const appearCriteria = predicted.elementsAppear ?? [];
   const stateActivates = predicted.stateActivates ?? [];
   for (const change of observed.appeared) {
@@ -270,16 +365,9 @@ function observedSubsetOfPredicted(predicted: PredictedDelta, observed: Observed
     if (!predictedByDisappear && !predictedByState) return false;
   }
 
-  const modifyPredictions = predicted.elementsModify ?? [];
   for (const mod of observed.modified) {
-    const covered = modifyPredictions.some((m) =>
-      criteriaMatchesModification(m.criteria, Object.keys(m.expect ?? {}), mod)
-    );
-    // A modification can also realise a predicted state (de)activation.
-    const coveredByState =
-      stateActivates.some((s) => idMatches(s, mod.elementId)) ||
-      stateDeactivates.some((s) => idMatches(s, mod.elementId));
-    if (!covered && !coveredByState) return false;
+    // Predicted explicitly, or a `visible` change a declared overlay absorbs.
+    if (!modificationPredicted(predicted, mod) && !absorbed.has(mod)) return false;
   }
 
   if (observed.navigatedTo !== undefined) {
@@ -357,6 +445,14 @@ function detectActiveNegation(
  *   - else ¬P⊆O ∧ activeNegation → `Contradiction`.
  *   - else (¬P⊆O ∧ ¬activeNegation) → `Failure`.
  *
+ * Declared-overlay occlusion: `omegaPost` is read only to resolve
+ * {@link PredictedDelta.coveredBy} — a `visible` `true → false` modification
+ * whose POST state reads `occluded` by a named overlay (and `false → true`
+ * from the PRE state) counts as predicted for O ⊆ P and is listed in
+ * `occlusionAbsorbed`. `observed` must be the UNCAPPED diff
+ * (`computeDiff(..., { maxModifications: Infinity })`): a modification the
+ * diff dropped is invisible to O ⊆ P.
+ *
  * Attribution downgrade: if `cause` is `'mixed'` or `'unknown'` and the
  * outcome would be `Confirmed`, it is downgraded to `Surprise`. `'mixed'`: a
  * concurrent observational change happened alongside the causal one.
@@ -370,12 +466,14 @@ export function computeVerification(
   predicted: PredictedDelta,
   observed: ObservedDelta,
   omegaPre: SemanticSnapshot,
+  omegaPost: SemanticSnapshot,
   scope: ObservabilityScope,
   cause: EffectCause,
   durationMs: number
 ): EffectVerification {
+  const absorbed = absorbedOcclusions(predicted, observed, omegaPre, omegaPost);
   const predictedSubsetObserved = predictedSubsetOfObserved(predicted, observed);
-  const observedSubsetPredicted = observedSubsetOfPredicted(predicted, observed);
+  const observedSubsetPredicted = observedSubsetOfPredicted(predicted, observed, absorbed);
   const activeNegation = detectActiveNegation(predicted, observed, omegaPre);
   const coverage = computeCoverage(predicted, scope);
 
@@ -399,7 +497,7 @@ export function computeVerification(
     outcome = 'Surprise';
   }
 
-  return {
+  const verification: EffectVerification = {
     outcome,
     predicted,
     observed,
@@ -412,6 +510,10 @@ export function computeVerification(
     cause,
     durationMs,
   };
+  if (predicted.coveredBy !== undefined) {
+    verification.occlusionAbsorbed = [...absorbed.values()];
+  }
+  return verification;
 }
 
 // ---------------------------------------------------------------------------
@@ -457,7 +559,12 @@ function preReflects(change: ConcurrentChange, pre: SemanticSnapshot): boolean {
  *      inside the window reads foreign (fails toward `mixed`, never `causal`);
  *   5. a change is owned when its id matches an owned id, or it satisfies a
  *      predicted criterion or an `incidental` criterion;
- *   6. anything else is foreign.
+ *   6. a `'modified'` `visible` change is owned when a declared overlay
+ *      absorbs it — the same D1 rule containment applies: the attribution the
+ *      observer recorded from the element's not-visible side reads `occluded`
+ *      by an occluder `predicted.coveredBy` names. Recorded per tick, so an
+ *      element covered then uncovered inside one window is exact both times;
+ *   7. anything else is foreign.
  *
  * Deliberately NOT owned: ids in the post-vs-pre net delta. A transient
  * spinner is in neither snapshot, and a persistent concurrent change already
@@ -481,6 +588,14 @@ export function attributeConcurrentChanges(
     if (preReflects(change, pre)) continue;
     const id = change.elementId;
     if (owned.elementIds.some((pattern) => idMatches(pattern, id))) continue;
+    if (
+      change.kind === 'modified' &&
+      change.property === 'visible' &&
+      declaredOccluder(change.visibilityReason, change.occludedBy, predicted.coveredBy) !==
+        undefined
+    ) {
+      continue;
+    }
     const asChange: ElementChange = {
       elementId: id,
       description: change.description ?? '',

@@ -29,7 +29,12 @@ export interface SemanticDiffConfig {
   trackedProperties: string[];
   /** Generate suggested actions */
   generateSuggestions: boolean;
-  /** Maximum modifications to report */
+  /**
+   * Maximum modifications to report in `changes.modified`, the summary and the
+   * suggested actions. A DISPLAY limit only: the result still carries
+   * `modifiedTotal` / `modifiedTruncated`, and any check that must see every
+   * change (effect containment, concurrent attribution) passes `Infinity`.
+   */
   maxModifications: number;
 }
 
@@ -99,8 +104,9 @@ export function computeDiff(
     }
   }
 
-  // Limit modifications
+  // Limit modifications (display only — the truncation is reported below).
   const limitedModifications = modified.slice(0, finalConfig.maxModifications);
+  const modifiedTruncated = limitedModifications.length < modified.length;
 
   // Detect probable trigger
   const probableTrigger = detectTrigger(appeared, disappeared, limitedModifications);
@@ -132,6 +138,8 @@ export function computeDiff(
       disappeared,
       modified: limitedModifications,
     },
+    modifiedTotal: modified.length,
+    modifiedTruncated,
     contentChanges: contentChanges || undefined,
     probableTrigger,
     suggestedActions,

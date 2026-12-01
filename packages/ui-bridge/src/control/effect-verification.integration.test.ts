@@ -402,6 +402,8 @@ describe('EffectVerifier — the settle window is anchored to the real settle', 
       activeModals: [],
       summary: 's',
       elementCounts: {},
+      elementsTotal: elementIds.length,
+      elementsTruncated: false,
     };
   }
 

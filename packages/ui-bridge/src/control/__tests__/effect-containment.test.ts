@@ -51,6 +51,8 @@ function makeSnapshot(elementIds: string[]): SemanticSnapshot {
     activeModals: [],
     summary: 's',
     elementCounts: {},
+    elementsTotal: elementIds.length,
+    elementsTruncated: false,
   };
 }
 
@@ -78,7 +80,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved({ appeared: [appeared('modal-1')] });
     const pre = makeSnapshot(['btn']); // modal not present pre
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Confirmed');
     expect(v.containment.predictedSubsetObserved).toBe(true);
@@ -92,7 +94,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved({ appeared: [appeared('modal-1'), appeared('toast-x')] });
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Surprise');
     expect(v.containment.predictedSubsetObserved).toBe(true);
@@ -104,7 +106,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved();
     const pre = makeSnapshot(['btn']); // modal-1 absent pre
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Failure');
     expect(v.containment.predictedSubsetObserved).toBe(false);
@@ -116,7 +118,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved({ disappeared: [appeared('modal-1')] });
     const pre = makeSnapshot(['btn', 'modal-1']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Contradiction');
     expect(v.containment.predictedSubsetObserved).toBe(false);
@@ -128,7 +130,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved({ appeared: [appeared('spinner')] });
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Contradiction');
     expect(v.containment.activeNegation).toBe(true);
@@ -139,7 +141,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved(); // empty delta for modal-1
     const pre = makeSnapshot(['btn', 'modal-1']); // already present pre
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Failure');
     expect(v.containment.activeNegation).toBe(false);
@@ -157,7 +159,7 @@ describe('computeVerification — outcome table', () => {
     const pre = makeSnapshot(['btn']);
     const scope: ObservabilityScope = { elementIds: ['card-1'] };
 
-    const v = computeVerification(predicted, observed, pre, scope, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, scope, 'causal', 5);
 
     expect(v.outcome).toBe('Partial');
     expect(v.containment.coverage).toBeLessThan(1);
@@ -169,7 +171,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved({ appeared: [appeared('modal-1')] });
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'mixed', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'mixed', 5);
 
     expect(v.outcome).toBe('Surprise');
     expect(v.cause).toBe('mixed');
@@ -180,7 +182,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved({ appeared: [appeared('modal-1')] });
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'unknown', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'unknown', 5);
 
     expect(v.outcome).toBe('Surprise');
     expect(v.cause).toBe('unknown');
@@ -192,7 +194,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved();
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'unknown', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'unknown', 5);
 
     expect(v.outcome).toBe('Failure');
   });
@@ -202,7 +204,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved();
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'mixed', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'mixed', 5);
 
     expect(v.outcome).toBe('Failure');
   });
@@ -212,7 +214,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved();
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Confirmed');
     expect(v.containment.coverage).toBe(1);
@@ -225,7 +227,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved({ appeared: [appeared('surprise-el')] });
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Surprise');
     expect(v.containment.observedSubsetPredicted).toBe(false);
@@ -238,7 +240,7 @@ describe('computeVerification — navigation', () => {
     const observed = emptyObserved({ navigatedTo: '/dashboard' });
     const pre = makeSnapshot([]);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
     expect(v.outcome).toBe('Confirmed');
   });
 
@@ -247,7 +249,7 @@ describe('computeVerification — navigation', () => {
     const observed = emptyObserved();
     const pre = makeSnapshot([]);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
     expect(v.outcome).toBe('Failure');
   });
 
@@ -256,7 +258,7 @@ describe('computeVerification — navigation', () => {
     const observed = emptyObserved({ navigatedTo: '/tasks/42' });
     const pre = makeSnapshot([]);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
     expect(v.outcome).toBe('Confirmed');
   });
 
@@ -265,7 +267,7 @@ describe('computeVerification — navigation', () => {
     const observed = emptyObserved({ appeared: [appeared('x')], navigatedTo: '/elsewhere' });
     const pre = makeSnapshot([]);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
     expect(v.outcome).toBe('Surprise');
   });
 });
@@ -276,7 +278,7 @@ describe('computeVerification — errors', () => {
     const observed = emptyObserved({ errorsAppeared: 0 });
     const pre = makeSnapshot([]);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
     expect(v.outcome).toBe('Confirmed');
   });
 
@@ -288,7 +290,7 @@ describe('computeVerification — errors', () => {
     });
     const pre = makeSnapshot([]);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
     // P⊄O (none-prediction violated) and no active negation → Failure.
     expect(v.outcome).toBe('Failure');
     expect(v.containment.predictedSubsetObserved).toBe(false);
@@ -301,7 +303,7 @@ describe('computeVerification — glob id matching (reveals)', () => {
     const observed = emptyObserved({ appeared: [appeared('session-card-7')] });
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, { elementIds: ['session-card-*'] }, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, { elementIds: ['session-card-*'] }, 'causal', 5);
     expect(v.outcome).toBe('Confirmed');
     expect(v.containment.coverage).toBe(1);
   });
@@ -315,7 +317,7 @@ describe('computeVerification — elementsModify', () => {
     const observed = emptyObserved({ modified: [modification('input-1', 'value')] });
     const pre = makeSnapshot(['input-1']);
 
-    const v = computeVerification(predicted, observed, pre, { elementIds: ['input-1'] }, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, { elementIds: ['input-1'] }, 'causal', 5);
     expect(v.outcome).toBe('Confirmed');
   });
 
@@ -326,7 +328,7 @@ describe('computeVerification — elementsModify', () => {
     const observed = emptyObserved({ modified: [modification('input-1', 'focused')] });
     const pre = makeSnapshot(['input-1']);
 
-    const v = computeVerification(predicted, observed, pre, { elementIds: ['input-1'] }, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, { elementIds: ['input-1'] }, 'causal', 5);
     // predicted value-mod not satisfied (property mismatch) AND observed
     // focused-mod not predicted → P⊄O, no active negation → Failure.
     expect(v.outcome).toBe('Failure');

@@ -200,7 +200,10 @@ export class EffectVerifier {
       const cause: EffectCause = foreign ? 'mixed' : anchored ? 'causal' : 'unknown';
 
       // 8. Observed delta via the existing diff engine (reused, not reimplemented).
-      const diff = computeDiff(pre, post);
+      //    UNCAPPED: the diff's default `maxModifications` (20) is a display
+      //    limit, and a modification past it would be invisible to O ⊆ P —
+      //    an action changing 25 things, 5 unpredicted, would read Confirmed.
+      const diff = computeDiff(pre, post, { maxModifications: Infinity });
       const observed: ObservedDelta = {
         appeared: diff.changes.appeared,
         disappeared: diff.changes.disappeared,
@@ -216,6 +219,7 @@ export class EffectVerifier {
         predicted,
         observed,
         pre,
+        post,
         signature.scope,
         cause,
         durationMs,
