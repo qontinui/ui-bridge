@@ -39,7 +39,7 @@ describe('computeRoleSafe', () => {
   // the recognised-role fold is ASCII-only, so the KELVIN SIGN is not `k`.
   it('does not report role="LIN\\u212A" (KELVIN SIGN) as link', () => {
     const el = document.createElement('div');
-    el.setAttribute('role', 'LINK');
+    el.setAttribute('role', 'LIN\u212A');
     container.appendChild(el);
     expect(computeRoleSafe(el)).not.toBe('link');
     // Control: the ASCII upper-case spelling is a link.

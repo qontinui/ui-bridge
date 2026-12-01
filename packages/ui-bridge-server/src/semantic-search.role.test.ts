@@ -69,7 +69,7 @@ describe('server aiSemanticSearch role filter uses the one role rule', () => {
   });
 
   it('a KELVIN SIGN is not folded to k, so LIN\\u212A finds no link', async () => {
-    expect(await searchIds(ROWS, 'LINK')).toEqual([]);
+    expect(await searchIds(ROWS, 'LIN\u212A')).toEqual([]);
     // Control: the ASCII spelling does find it.
     expect(await searchIds(ROWS, 'LINK')).toEqual(['docs']);
   });

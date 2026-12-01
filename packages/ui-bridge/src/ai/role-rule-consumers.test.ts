@@ -1,7 +1,7 @@
 /**
  * The `ai/` readers of an element's role read it by the one role rule
  * (`core/aria-role`): the first recognised token wins and matching is ASCII
- * case-insensitive, so `x-custom Link` is a link and `LINK` (KELVIN SIGN)
+ * case-insensitive, so `x-custom Link` is a link and `LIN\u212A` (KELVIN SIGN)
  * is not. Each of these sites used to fold the raw role with a Unicode
  * `toLowerCase`, which applies no token rule and folds the KELVIN SIGN to `k`.
  *
@@ -42,7 +42,7 @@ describe('navigation-map isNavigationElement', () => {
   });
 
   it('a KELVIN SIGN is not folded to k, so LIN\\u212A is not a link', () => {
-    expect(isNavigationElement(aiElement({ role: 'LINK' }))).toBe(false);
+    expect(isNavigationElement(aiElement({ role: 'LIN\u212A' }))).toBe(false);
   });
 });
 
