@@ -141,9 +141,11 @@ it('a stopped seeder withdraws what it refused', () => {
 // Seeding past 500 cells under jsdom is slow on a CI runner, so these carry their
 // own bound, as the cap test in content-seed.arming.test.ts does. 60 s was not
 // enough: under the full parallel suite on a loaded self-hosted runner the
-// 511-element cap test read 61.4 s, 64.5 s and 70.1 s (2026-12-01, main 5ae86b78
-// and two PR heads), against about 15 s alone. The bound is a hang guard, not a
-// performance budget, so it sits well above the measured tail.
+// 511-element cap test read 61.4 s (main 5ae86b78, job 142674946202), 64.5 s
+// (job 142690803471) and 70.1 s (run 46638655296), all on 2026-12-01. The bound
+// is not a performance budget, so it sits well above that tail. The cap test
+// seeds synchronously, so for it the bound marks a slow run red rather than
+// interrupting a hang.
 it('at the cap, the snapshot states exactly how many rows were refused, and no text', () => {
   // 510 cells and a heading are 511 registrable elements against a cap of 500.
   const registry = seed(`<table><tr>${cells(510)}</tr></table><h1>Hero heading</h1>`);
