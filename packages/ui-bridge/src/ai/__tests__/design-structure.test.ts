@@ -8,8 +8,9 @@
  * (`getBoundingClientRect`) — the one input a browser would compute.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEXT_BLOCK_CAP, TEXT_BLOCK_SCREENS, collectStructure } from '../design-structure';
+import { backdropResolver } from '../design-backdrop';
 import { collectGroups } from '../../specs/quality/functional-groups';
 import { isRendered } from '../../specs/quality/geometry';
 import { selectPrimaryContent } from '../../specs/quality/primary-content';
@@ -1344,6 +1345,162 @@ describe('collectStructure fullValueRecovery', () => {
       expect(structure.get('fvr-child-of-title')?.fullValueRecovery).toEqual({ title: false, abbr: false });
     } finally {
       page.remove();
+    }
+  });
+});
+
+// Plan: 2026-12-02-wcag-contrast-compliance-resolves-the-painted-backdrop-not-white (Phase 3)
+describe('collectStructure: the backdrop painted behind each element', () => {
+  let page: HTMLElement;
+
+  beforeEach(() => {
+    page = document.createElement('div');
+    document.body.appendChild(page);
+  });
+
+  afterEach(() => {
+    page.remove();
+    document.body.removeAttribute('style');
+    document.documentElement.removeAttribute('style');
+  });
+
+  it("a transparent paragraph inside a dark unregistered wrapper resolves the wrapper's colour", () => {
+    page.innerHTML = `
+      <div style="background-color: rgb(17, 24, 39)">
+        <div><p id="bd-p">Lieferungen</p></div>
+      </div>`;
+    const { structure } = collectStructure([{ id: 'reg.p', element: byId('bd-p') }]);
+    expect(structure.get('reg.p')?.backdrop).toEqual({
+      kind: 'color',
+      color: 'rgb(17, 24, 39)',
+      from: 'ancestor',
+      groupOpacity: 1,
+    });
+  });
+
+  it('a translucent ancestor over a dark body is composited over the body', () => {
+    document.body.style.backgroundColor = 'rgb(17, 24, 39)';
+    page.innerHTML = `<div style="background-color: rgba(255, 255, 255, 0.1)"><p id="bd-p">x</p></div>`;
+    expect(backdropResolver(document)(byId('bd-p'))).toEqual({
+      kind: 'color',
+      color: 'rgb(41, 47, 61)',
+      from: 'canvas',
+      groupOpacity: 1,
+    });
+  });
+
+  it('an ancestor gradient is image, and so is an opaque ancestor colour under a gradient', () => {
+    page.innerHTML = `
+      <div style="background-image: linear-gradient(red, blue)"><p id="bd-g">x</p></div>
+      <div style="background-color: rgb(17, 24, 39); background-image: linear-gradient(red, blue)">
+        <p id="bd-gc">x</p>
+      </div>`;
+    const resolve = backdropResolver(document);
+    expect(resolve(byId('bd-g'))).toEqual({ kind: 'unmeasured', reason: 'image' });
+    expect(resolve(byId('bd-gc'))).toEqual({ kind: 'unmeasured', reason: 'image' });
+  });
+
+  it("an absolute child outside its painted parent's box escapes", () => {
+    page.innerHTML = `
+      <div id="bd-card" style="background-color: rgb(17, 24, 39)">
+        <span id="bd-in" style="position: absolute">inside</span>
+        <span id="bd-out" style="position: absolute">outside</span>
+      </div>`;
+    box(byId('bd-card'), 0, 0, 100, 100);
+    box(byId('bd-in'), 10, 10, 50, 20);
+    box(byId('bd-out'), 200, 200, 50, 20);
+    const resolve = backdropResolver(document);
+    expect(resolve(byId('bd-out'))).toEqual({ kind: 'unmeasured', reason: 'escapes' });
+    expect(resolve(byId('bd-in'))).toMatchObject({ kind: 'color', color: 'rgb(17, 24, 39)' });
+  });
+
+  it('white text in an opacity: 0.5 wrapper over a dark card keeps the card colour and serves groupOpacity 0.5', () => {
+    page.innerHTML = `
+      <div style="background-color: rgb(17, 24, 39)">
+        <div style="opacity: 0.5"><p id="bd-p" style="color: #ffffff">x</p></div>
+      </div>`;
+    expect(backdropResolver(document)(byId('bd-p'))).toEqual({
+      kind: 'color',
+      color: 'rgb(17, 24, 39)',
+      from: 'ancestor',
+      groupOpacity: 0.5,
+    });
+  });
+
+  it('an opaque opacity: 0.5 card over a dark body keeps walking and composites over the body', () => {
+    document.body.style.backgroundColor = 'rgb(17, 24, 39)';
+    page.innerHTML = `
+      <div style="background-color: rgb(255, 255, 255); opacity: 0.5"><p id="bd-p">x</p></div>`;
+    expect(backdropResolver(document)(byId('bd-p'))).toEqual({
+      kind: 'color',
+      color: 'rgb(136, 140, 147)',
+      from: 'canvas',
+      groupOpacity: 0.5,
+    });
+  });
+
+  it('a translucent body is composited once over the Canvas colour, not twice', () => {
+    document.body.style.backgroundColor = 'rgba(0, 0, 0, 0.5)';
+    page.innerHTML = `<p id="bd-p">x</p>`;
+    expect(backdropResolver(document)(byId('bd-p'))).toEqual({
+      kind: 'color',
+      color: 'rgb(128, 128, 128)',
+      from: 'canvas',
+      groupOpacity: 1,
+    });
+  });
+
+  it("a slotted child resolves its slot's flat-tree colour, not its light-DOM host's", () => {
+    page.innerHTML = `<div style="background-color: rgb(255, 255, 255)"><div id="bd-host"></div></div>`;
+    const host = byId('bd-host');
+    host.attachShadow({ mode: 'open' }).innerHTML =
+      `<div style="background-color: rgb(17, 24, 39)"><slot></slot></div>`;
+    const child = document.createElement('p');
+    host.appendChild(child);
+    expect(backdropResolver(document)(child)).toMatchObject({
+      kind: 'color',
+      color: 'rgb(17, 24, 39)',
+      from: 'ancestor',
+    });
+  });
+
+  it('a transparent open popover has no paint parent: its content escapes', () => {
+    page.innerHTML = `
+      <div style="background-color: rgb(17, 24, 39)">
+        <div id="bd-pop" popover><p id="bd-p">x</p></div>
+      </div>`;
+    const pop = byId('bd-pop');
+    const matches = pop.matches.bind(pop);
+    pop.matches = (selector: string) => selector === ':popover-open' || matches(selector);
+    const resolve = backdropResolver(document);
+    expect(resolve(byId('bd-p'))).toEqual({ kind: 'unmeasured', reason: 'escapes' });
+    expect(resolve(pop)).toEqual({ kind: 'unmeasured', reason: 'escapes' });
+  });
+
+  it('nothing painted under color-scheme: dark is the dark Canvas colour', () => {
+    document.documentElement.style.colorScheme = 'dark';
+    page.innerHTML = `<div><p id="bd-p">x</p></div>`;
+    expect(backdropResolver(document)(byId('bd-p'))).toEqual({
+      kind: 'color',
+      color: 'rgb(18, 18, 18)',
+      from: 'canvasDefault',
+      groupOpacity: 1,
+    });
+  });
+
+  it("500 siblings under one painted parent read that parent's style once", () => {
+    page.innerHTML = `<div id="bd-parent" style="background-color: rgb(17, 24, 39)"></div>`;
+    const parent = byId('bd-parent');
+    const kids = Array.from({ length: 500 }, () => parent.appendChild(document.createElement('p')));
+    const spy = vi.spyOn(window, 'getComputedStyle');
+    try {
+      const resolve = backdropResolver(document);
+      for (const kid of kids) {
+        expect(resolve(kid)).toMatchObject({ kind: 'color', color: 'rgb(17, 24, 39)' });
+      }
+      expect(spy.mock.calls.filter(([e]) => e === parent)).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
     }
   });
 });

@@ -3718,7 +3718,50 @@ export interface ElementStructure {
      */
     pageChrome?: boolean;
   };
+  /**
+   * What is painted BEHIND the element, read in the page at collection time
+   * (`ai/design-backdrop.ts`): its paint ancestors' backgrounds composited up
+   * to the first opaque layer, else the page canvas (`core/page-canvas.ts`).
+   * The element's own background is NOT folded in; the metrics composite it.
+   * Absent means "not read" (hand-built design data, `ui-bridge-native`),
+   * never "white".
+   */
+  backdrop?: ElementBackdrop;
 }
+
+/**
+ * `ElementStructure.backdrop`.
+ *
+ * - `color`: an opaque `rgb()` colour. `from: 'ancestor'` — a painted paint
+ *   ancestor (below `body`) resolved it; `'canvas'` — the walk reached the
+ *   page and the root's or body's background resolved it; `'canvasDefault'` —
+ *   nothing painted, so it is the `Canvas` colour of the root's
+ *   `color-scheme`. `groupOpacity` is the product of the `opacity` of the
+ *   element and every paint ancestor between it and the resolved layer; a
+ *   reader applies it to the element's foreground and own background before
+ *   compositing them over `color` (exact when the faded layers paint nothing
+ *   themselves, an approximation when a faded layer also paints).
+ * - `unmeasured`: no colour is claimed. `image` — a layer reached carries a
+ *   `background-image` (it paints above its own colour); `unparseable` — a
+ *   layer's colour, or the page's, is outside the colour grammar; `escapes` —
+ *   the element, or an out-of-flow ancestor below the resolved layer, is not
+ *   inside that layer's box, or it sits in the top layer with no paint parent.
+ *
+ * Blind spot: the walk follows paint ANCESTORS only. A foreign layer that is
+ * not an ancestor (a positioned sibling underneath, an in-flow element over a
+ * negatively z-indexed sibling) is not seen; out-of-flow elements are caught
+ * by `escapes`, in-flow ones are read from their ancestors. `contrast_meets_wcag`
+ * hit-tests the paint stack instead.
+ */
+export type ElementBackdrop =
+  | {
+      kind: 'color';
+      /** `rgb(r, g, b)`, channels rounded. */
+      color: string;
+      from: 'ancestor' | 'canvas' | 'canvasDefault';
+      groupOpacity: number;
+    }
+  | { kind: 'unmeasured'; reason: 'image' | 'unparseable' | 'escapes' };
 
 /**
  * Design snapshot at a specific viewport width
