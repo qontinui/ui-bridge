@@ -33,17 +33,27 @@ export function sourceOver(top: RGBA, under: RGBA): RGBA {
   };
 }
 
+function isFiniteVector(v: unknown, length: number): v is number[] {
+  return Array.isArray(v) && v.length === length && v.every((x) => Number.isFinite(x));
+}
+
 /**
  * The opaque pixel the page shows for `paint`, the element's own isolated
  * pixel (straight alpha; its content composited over its own fill, BEFORE its
  * own opacity), drawn through `backdrop`: through its exact chain `map` when
  * served (a faded group), else the group faded by `backdrop.groupOpacity` and
  * composited over `backdrop.color` (exact when no faded ancestor paints).
- * `null` when the backdrop colour does not parse.
+ * `null` when the backdrop colour does not parse, or a served map is not 16 + 4
+ * finite numbers.
  */
 export function throughBackdrop(backdrop: ColorBackdrop, paint: RGBA): RGBA | null {
   const map = backdrop.map;
-  if (map && map.m.length === 16 && map.c.length === 4) {
+  if (map !== undefined) {
+    // A served map that is not 16 + 4 finite numbers (a corrupt or truncated
+    // deserialisation) is not trusted, and neither is the backdrop: null, so a
+    // reader counts it unmeasured rather than reading missing entries as 0.
+    const served = map as { m?: unknown; c?: unknown } | null;
+    if (!isFiniteVector(served?.m, 16) || !isFiniteVector(served?.c, 4)) return null;
     const v = [paint.r * paint.a, paint.g * paint.a, paint.b * paint.a, paint.a];
     const out = [0, 1, 2, 3].map(
       (i) =>
