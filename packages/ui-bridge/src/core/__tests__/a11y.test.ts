@@ -80,6 +80,35 @@ describe('registeredRowRole', () => {
     expect(registeredRowRole(el('div', { role: 'presentation' }), undefined)).toBe('presentation');
   });
 
+  // Review round 8.
+  it('a discarded presentation with no implicit role leaves the hint to answer', () => {
+    expect(
+      registeredRowRole(el('div', { role: 'presentation', 'aria-describedby': 'd' }), 'status')
+    ).toBe('status');
+  });
+
+  it('a discarded presentation with no implicit role and no hint is no role', () => {
+    expect(
+      registeredRowRole(el('span', { role: 'presentation', 'aria-label': 'x' }), undefined)
+    ).toBeUndefined();
+  });
+
+  it('an unrecognised role token does not hide the tag implicit role', () => {
+    expect(registeredRowRole(el('a', { href: '#x', role: 'x-a' }), 'button')).toBe('link');
+    expect(registeredRowRole(el('a', { href: '#x', role: 'x-a' }), undefined)).toBe('link');
+    expect(registeredRowRole(el('button', { role: 'x-cta' }), undefined)).toBe('button');
+  });
+
+  it('an unrecognised role token with no implicit role stays as written', () => {
+    expect(registeredRowRole(el('div', { role: 'x-a' }), undefined)).toBe('x-a');
+  });
+
+  it('a blank hint is no role; a non-blank one keeps its casing', () => {
+    expect(registeredRowRole(el('div'), '   ')).toBeUndefined();
+    expect(registeredRowRole(el('div'), '')).toBeUndefined();
+    expect(registeredRowRole(el('div'), 'X-Hint')).toBe('X-Hint');
+  });
+
   it('a live recognised role beats a stale hint', () => {
     expect(registeredRowRole(div('link'), 'button')).toBe('link');
   });

@@ -85,6 +85,14 @@ function build(): UIBridgeRegistry {
   hintedAnchor.setAttribute('href', '#y');
   add('hintedanchor', hintedAnchor, 'custom', 'button');
 
+  // An <a href role="x-a"> with the role option `button`: an unrecognised
+  // role token does not hide the tag's implicit role (link), which beats the
+  // hint (`registeredRowRole`).
+  const xaLink = document.createElement('a');
+  xaLink.setAttribute('href', '#z');
+  xaLink.setAttribute('role', 'x-a');
+  add('xalink', xaLink, 'custom', 'button');
+
   // An <li> registered as type menuitem with no role option: the recognised
   // tag-implicit row role (listitem) beats the registered kind
   // (`semanticRole`'s docstring).
@@ -112,7 +120,7 @@ async function ids(
 
 const CASES: Array<[role: string, expected: string[]]> = [
   ['button', ['a1', 'nativecustom']],
-  ['link', ['anchor', 'hintedanchor']],
+  ['link', ['anchor', 'hintedanchor', 'xalink']],
   ['textbox', []],
   ['x-a', ['a2']],
   ['x-a x-b', []],

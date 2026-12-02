@@ -116,14 +116,15 @@ export function computeRoleSafe(node: Element): string | undefined {
  * when the element has no recognised W3C role:
  *
  * 1. the live `role` attribute's first recognised token
- *    ({@link explicitAriaRole}) — except a `presentation` / `none` that
- *    getRole's presentational-conflict rule discarded, where the computed
- *    role it resolved to is taken instead;
- * 2. else the live computed role ({@link computeRoleSafe}) when it is a
- *    recognised role — the tag's implicit role (`<a href>` is a link);
+ *    ({@link explicitAriaRole}) — except a `presentation` that getRole's
+ *    presentational-conflict rule discarded, which reads as what getRole
+ *    resolved it to (the tag's implicit role, or none);
+ * 2. else the tag's implicit role when it is a recognised role
+ *    ({@link computeRoleSafe}; `<a href>` is a link) — also when the `role`
+ *    attribute holds no recognised token (`<a href role="x-a">` is a link);
  * 3. else the hint's first recognised token (lower-cased);
  * 4. else the live computed role as it reads (an unrecognised token);
- * 5. else the hint as written.
+ * 5. else the hint as written, when it has non-whitespace content.
  *
  * The hint never overrides a recognised W3C role because `data-ui-bridge-role`
  * carries a content vocabulary (`ContentRole`: `generic`, `status`,
@@ -141,21 +142,47 @@ export function registeredRowRole(
   hint: string | undefined
 ): string | undefined {
   const computed = node ? computeRoleSafe(node) : undefined;
-  const recognisedComputed = ariaRoleFromAttr(computed);
+  let recognisedComputed = ariaRoleFromAttr(computed);
   let explicit = node ? explicitAriaRole(node) : null;
-  // A presentational role in conflict: getRole (inside computeRoleSafe)
-  // discards `presentation` / `none` on an element ARIA says may not be
-  // presentational (one carrying a global ARIA attribute, e.g.
-  // `<button role="presentation" aria-describedby="d">` is a button), so its
-  // recognised computed role is the resolved one.
-  if (
-    (explicit === 'presentation' || explicit === 'none') &&
-    recognisedComputed !== null &&
-    recognisedComputed !== explicit
-  ) {
+  // A presentational role getRole discarded (its conflict rule: an element
+  // ARIA says may not be presentational, e.g. one carrying a global ARIA
+  // attribute) reads as what getRole resolved it to — the tag's implicit role
+  // (`<button role="presentation" aria-describedby="d">` is a button), or none
+  // at all, which leaves the hint to answer.
+  if ((explicit === 'presentation' || explicit === 'none') && recognisedComputed !== explicit) {
     explicit = recognisedComputed;
   }
-  return explicit ?? recognisedComputed ?? ariaRoleFromAttr(hint) ?? computed ?? hint ?? undefined;
+  // A `role` attribute with no recognised token: getRole reports that token,
+  // not the tag's implicit role, so resolve the implicit role separately.
+  if (node && explicit === null && recognisedComputed === null && node.hasAttribute?.('role')) {
+    recognisedComputed = ariaRoleFromAttr(tagImplicitRole(node));
+  }
+  return (
+    explicit ??
+    recognisedComputed ??
+    ariaRoleFromAttr(hint) ??
+    computed ??
+    (hint !== undefined && /[^\t\n\f\r ]/.test(hint) ? hint : undefined)
+  );
+}
+
+/**
+ * The tag's implicit role, ignoring the element's `role` attribute: getRole on
+ * a shallow, detached clone without that attribute (dom-accessibility-api
+ * exports no implicit-role function). Side-effect free: the clone is never
+ * inserted, and a custom element (a hyphenated name) or a customized built-in
+ * (`is`) is not cloned, since cloning one runs its constructor — those have no
+ * tag-implicit role anyway. Null when there is none or it cannot be read.
+ */
+function tagImplicitRole(node: Element): string | null {
+  if (node.localName.includes('-') || node.hasAttribute('is')) return null;
+  try {
+    const clone = node.cloneNode(false) as Element;
+    clone.removeAttribute('role');
+    return getRole(clone);
+  } catch {
+    return null;
+  }
 }
 
 /**
