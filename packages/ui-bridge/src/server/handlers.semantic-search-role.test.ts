@@ -98,10 +98,9 @@ describe('aiSemanticSearch role filter uses the one role rule', () => {
 });
 
 // Plan 2026-12-01-ui-bridge-role-rule-reaches-every-role-surface (Phase 2): the
-// filter reads `semanticRole` of the row role (`registeredRowRole`: the live
-// explicit role, else a recognised hint, else the tag's implicit role, else an
-// unrecognised live token, else the hint as written) and the kind — not the
-// registration hint alone — and the result reports that same role.
+// filter reads `semanticRole` of the row role and the kind — not the
+// registration hint alone — and the result reports that same role. The row
+// role's order: `registeredRowRole`'s docstring (`core/a11y`).
 describe('aiSemanticSearch finds an element by its live or implicit role', () => {
   function registerBare(id: string, el: HTMLElement, type: string, label: string): void {
     el.textContent = label;
@@ -126,8 +125,9 @@ describe('aiSemanticSearch finds an element by its live or implicit role', () =>
   });
 
   it('a <button role="x-cta"> registered as button is found by button', async () => {
-    // ARIA falls back from an unrecognised role to the implicit role, so the
-    // custom role does not hide the button.
+    // An unrecognised `role` token falls back to the tag's implicit role: the
+    // row role is the <button>'s `button` (`registeredRowRole`), so `x-cta`
+    // does not hide it.
     const el = document.createElement('button');
     el.setAttribute('role', 'x-cta');
     registerBare('cta', el, 'button', 'Cta item');

@@ -60,17 +60,19 @@ describe('server aiSemanticSearch reads the live role', () => {
     expect(res.data!.results.map((r) => r.element.id)).toEqual(['divbutton']);
   });
 
-  // A precedence pin, not a regression test of this plan's change: the base's
-  // implicit-role-only `convertElement` found this button too. It fails if a
-  // custom row role is read before the kind's implied role.
+  // A pin, not a regression test of this plan's change: the base's
+  // implicit-role-only `convertElement` found this button too. It fails if the
+  // unrecognised `x-cta` reaches the row role ahead of both the tag's implicit
+  // role and the registered kind's.
   it('a <button role="x-cta"> registered as button is found by button', async () => {
     const reg = new UIBridgeRegistry();
     const el = document.createElement('button');
     el.setAttribute('role', 'x-cta');
     el.textContent = 'Cta item';
     document.body.appendChild(el);
-    // ARIA falls back from an unrecognised role to the implicit role, so the
-    // row's custom role (`x-cta`) does not hide the button.
+    // An unrecognised `role` token falls back to the tag's implicit role: the
+    // row role is the <button>'s `button` (`registeredRowRole`), so `x-cta`
+    // does not hide it.
     reg.registerElement('cta', el, { type: 'button', label: 'Cta item' });
 
     const handlers = createHandlers(reg as unknown as RegistryLike, executor);
