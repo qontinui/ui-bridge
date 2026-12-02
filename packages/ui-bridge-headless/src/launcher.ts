@@ -467,7 +467,7 @@ export async function waitForUiBridgeRegistration(
   // ever registered" — the single most confusing failure this CLI can emit.
   if (lastStatus === 401 || lastStatus === 403) {
     process.stderr.write(
-      `[ui-bridge] relay ${url} returned HTTP ${lastStatus} for the registration poll` +
+      `[ui-bridge] relay ${redactSecrets(url)} returned HTTP ${lastStatus} for the registration poll` +
         `${auth?.authToken ? ' (the supplied auth token was rejected)' : ' — the relay is auth-gated but no auth token was supplied (pass --auth-token)'}` +
         `. The tab may well have registered; the POLL could not read it.\n`
     );
@@ -537,7 +537,7 @@ async function closeBrowserReportingFailure(browser: Browser, what: string): Pro
   } catch (closeError) {
     const detail = closeError instanceof Error ? closeError.message : String(closeError);
     process.stderr.write(
-      `[ui-bridge] could not close ${what}, so a Chromium may still be running: ${detail}\n`
+      `[ui-bridge] could not close ${what}, so a Chromium may still be running: ${redactSecrets(detail)}\n`
     );
   }
 }
@@ -591,7 +591,7 @@ async function closeTabReportingFailure(context: BrowserContext, browser: Browse
   } catch (closeError) {
     const detail = closeError instanceof Error ? closeError.message : String(closeError);
     process.stderr.write(
-      `[ui-bridge] could not close the tab's browser context (a recordHar archive or recordVideo file may be missing or incomplete): ${detail}\n`
+      `[ui-bridge] could not close the tab's browser context (a recordHar archive or recordVideo file may be missing or incomplete): ${redactSecrets(detail)}\n`
     );
   }
   await closeBrowserReportingFailure(browser, "the tab's browser");
