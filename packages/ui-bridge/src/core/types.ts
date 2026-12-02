@@ -2251,8 +2251,9 @@ export interface BridgeSnapshot {
      * explicit `role=` attribute when set, otherwise the implicit role for
      * the tag (e.g. `<button>` → `"button"`, `<input type="checkbox">` →
      * `"checkbox"`). Source of truth for `IrElementCriteria.role` consumed
-     * by Spec-Check's matcher. Falls back to `data-ui-bridge-role` for
-     * legacy content-tagged elements when the ARIA mapping returns nothing.
+     * by Spec-Check's matcher. A recognised registration role (the `role`
+     * option or `data-ui-bridge-role`) is used only when the element has no
+     * recognised W3C role; the order is `registeredRowRole`'s (`core/a11y`).
      */
     role?: string;
     /**

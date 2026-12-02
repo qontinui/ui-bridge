@@ -370,9 +370,10 @@ export function impliedAriaRole(type: string): string | undefined {
 
 /**
  * The role a semantic-search row answers to and reports, from the row's role
- * (`registeredRowRole`: recognised roles first across the live element and the
- * registration hint, an explicit role before a tag's implicit one) and its REGISTERED kind. Recognised roles first, then the
- * role the registered kind implies (`core/element-kind`'s map — not ARIA's
+ * (`registeredRowRole`: the W3C role — explicit, then the tag's implicit
+ * role — and the registration hint only when there is no recognised W3C
+ * role) and its REGISTERED kind. Recognised roles first, then the role the
+ * registered kind implies (`core/element-kind`'s map — not ARIA's
  * tag-implicit fallback, which the row role already carries through
  * `computeRoleSafe`), then a custom role: the row's role when it names a
  * recognised role (first recognised token), else the registered kind's
@@ -399,9 +400,9 @@ export function impliedAriaRole(type: string): string | undefined {
  * resort — `{ type: 'button', role: 'x-h' }` is a button, not `x-h`. A
  * recognised row role beats the registered kind even when it is only the
  * tag's implicit role (carried by `computeRoleSafe`): an `<li>` registered as
- * type `menuitem` with no `role` option reads `listitem`. Register a
- * recognised `role` option to override it (`registeredRowRole` reads a
- * recognised hint before the tag's implicit role).
+ * type `menuitem` (with or without a `menuitem` `role` option) reads
+ * `listitem`: `registeredRowRole` reads the tag's implicit role before the
+ * hint. Set an explicit `role` attribute on the element to override it.
  */
 export function semanticRole(
   rowRole: string | undefined | null,

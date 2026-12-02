@@ -859,7 +859,9 @@ export interface ControlSnapshot {
      * Canonical ARIA role per W3C ARIA-in-HTML mapping. Resolves the
      * explicit `role=` attribute when set, otherwise the implicit role
      * for the tag (e.g. `<button>` → `"button"`). Source of truth for
-     * `IrElementCriteria.role`.
+     * `IrElementCriteria.role`. A recognised registration role (the `role`
+     * option or `data-ui-bridge-role`) is used only when the element has no
+     * recognised W3C role; the order is `registeredRowRole`'s (`core/a11y`).
      */
     role?: string;
     /**
