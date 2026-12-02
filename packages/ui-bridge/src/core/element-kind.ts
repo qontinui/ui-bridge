@@ -396,7 +396,12 @@ export function impliedAriaRole(type: string): string | undefined {
  *
  * The order is intended: a registered kind answers by its kind, and an
  * unrecognised token (`x-h`) is not an ARIA role, so it is only the last
- * resort — `{ type: 'button', role: 'x-h' }` is a button, not `x-h`.
+ * resort — `{ type: 'button', role: 'x-h' }` is a button, not `x-h`. A
+ * recognised row role beats the registered kind even when it is only the
+ * tag's implicit role (carried by `computeRoleSafe`): an `<li>` registered as
+ * type `menuitem` with no `role` option reads `listitem`. Register a
+ * recognised `role` option to override it (`registeredRowRole` reads a
+ * recognised hint before the tag's implicit role).
  */
 export function semanticRole(
   rowRole: string | undefined | null,

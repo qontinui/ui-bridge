@@ -5,9 +5,10 @@
  * It searches a semantic snapshot built by `@qontinui/ui-bridge`'s
  * `SemanticSnapshotManager`, whose `convertElement` used to set every row's
  * `role` to the implicit role of its kind and so discarded the role the
- * control row already carries (`serializeRegisteredElement`: the computed
- * role, else the registration hint). A `<div role="button">` registered
- * without the `role` option therefore had no role a search could match.
+ * control row already carries (`serializeRegisteredElement`'s row role,
+ * `registeredRowRole` in `@qontinui/ui-bridge`'s `core/a11y` — its docstring
+ * states the order). A `<div role="button">` registered without the `role`
+ * option therefore had no role a search could match.
  *
  * The rows come from a real `UIBridgeRegistry` over a jsdom element, so the
  * row role is the one the engine computes from the live DOM.

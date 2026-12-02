@@ -187,10 +187,7 @@ export function serializeRegisteredElement(
       : undefined;
   // Structural-accessibility view (Stream-A A.5). Populated from the live
   // DOM node so Spec-Check's matcher reads these directly without rederiving.
-  // The role is `registeredRowRole`'s, recognised roles first across the live
-  // node and the legacy `el.role` hint (data-ui-bridge-role attribute or the
-  // `role` option): the live computed role when recognised, else the hint's
-  // first recognised token, else the live role as it reads, else the hint.
+  // The role: `registeredRowRole` (`./a11y`) — its docstring states the order.
   const ariaRole = registeredRowRole(el.element, el.role);
   // §4.6: these a11y projections re-derive content STRAIGHT from the raw DOM
   // (they do not read the already-scrubbed `state`), so they must scrub here

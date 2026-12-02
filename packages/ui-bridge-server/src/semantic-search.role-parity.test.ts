@@ -85,6 +85,13 @@ function build(): UIBridgeRegistry {
   hintedAnchor.setAttribute('href', '#y');
   add('hintedanchor', hintedAnchor, 'custom', 'button');
 
+  // An <li> registered as type menuitem with no role option: the recognised
+  // tag-implicit row role (listitem) beats the registered kind
+  // (`semanticRole`'s docstring).
+  const list = document.createElement('ul');
+  document.body.appendChild(list);
+  add('li', document.createElement('li'), 'menuitem', undefined, list);
+
   return reg;
 }
 
@@ -110,6 +117,8 @@ const CASES: Array<[role: string, expected: string[]]> = [
   ['x-a', ['a2']],
   ['x-a x-b', []],
   ['legend', ['legend']],
+  ['listitem', ['li']],
+  ['menuitem', []],
 ];
 
 describe('engine and server aiSemanticSearch agree on role', () => {
