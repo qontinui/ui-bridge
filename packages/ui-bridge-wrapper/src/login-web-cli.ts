@@ -272,7 +272,6 @@ const KNOWN_FLAGS = new Set([
   ...COMMON_FLAGS,
 ]);
 
-/** Validate cross-flag invariants. `--help` short-circuits (always valid). */
 /**
  * The injected-transport options this CLI launches with. `--quiet` drops
  * forwarded browser console entirely (`forwardConsole: false`), not only this
@@ -288,6 +287,7 @@ export function buildLoginTransportOptions(args: LoginCliArgs): Record<string, u
   };
 }
 
+/** Validate cross-flag invariants. `--help` short-circuits (always valid). */
 export function validateArgs(args: LoginCliArgs): void {
   if (args.help) return;
   if (!/^https?:\/\//i.test(args.url)) {
@@ -378,7 +378,7 @@ async function main(): Promise<void> {
     });
   } catch (err) {
     if (err instanceof LoginCliArgError) {
-      process.stderr.write(`${err.message}\n\n${USAGE}`);
+      process.stderr.write(`${redactSecrets(err.message)}\n\n${USAGE}`);
       process.exit(2);
     }
     throw err;

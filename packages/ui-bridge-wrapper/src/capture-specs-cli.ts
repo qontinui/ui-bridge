@@ -226,7 +226,6 @@ const VALUE_FLAGS = new Set([
 
 const KNOWN_FLAGS = new Set([...VALUE_FLAGS, ...COMMON_FLAGS]);
 
-/** Validate cross-flag invariants. `--help` short-circuits (always valid). */
 /**
  * The injected-transport options this CLI launches with. `--quiet` drops
  * forwarded browser console entirely (`forwardConsole: false`), not only this
@@ -244,6 +243,7 @@ export function buildCaptureTransportOptions(
   };
 }
 
+/** Validate cross-flag invariants. `--help` short-circuits (always valid). */
 export function validateArgs(args: CaptureCliArgs): void {
   if (args.help) return;
   if (!args.email || !args.password) {
@@ -274,7 +274,7 @@ async function main(): Promise<void> {
     args = parseArgs(process.argv.slice(2));
   } catch (err) {
     if (err instanceof CaptureCliArgError) {
-      process.stderr.write(`${err.message}\n\n${USAGE}`);
+      process.stderr.write(`${redactSecrets(err.message)}\n\n${USAGE}`);
       process.exit(2);
     }
     throw err;
