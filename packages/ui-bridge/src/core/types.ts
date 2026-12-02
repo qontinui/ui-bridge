@@ -3748,7 +3748,9 @@ export interface ElementStructure {
  *   `background-image` (it paints above its own colour); `unparseable` — a
  *   layer's colour, or the page's, is outside the colour grammar; `escapes` —
  *   the element, or an out-of-flow (`absolute` / `fixed`) ancestor below the
- *   resolved layer, is not inside that layer's box; or it, or such an
+ *   resolved layer, is outside the box of a painted layer between it and the
+ *   resolved layer (that layer included), so that paint is not under it; or
+ *   it, or such an
  *   ancestor, is `position: fixed` over the canvas (scrolled content passes
  *   under it); or it sits in the top layer with no paint parent. An
  *   `absolute` element over the canvas is measured: the canvas has no box and

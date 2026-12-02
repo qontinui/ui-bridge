@@ -1665,4 +1665,28 @@ describe('collectStructure: the backdrop painted behind each element', () => {
     expect(JSON.stringify(plain).length).toBeLessThan(100);
     expect(JSON.stringify(faded).length).toBeLessThan(260);
   });
+
+  // Review finding R3: an out-of-flow element outside ANY painted ancestor's box escapes.
+  it('a tooltip positioned outside its translucent wrapper escapes; one inside is measured', () => {
+    page.innerHTML = `
+      <div id="bd-veil" style="background-color: rgba(0, 0, 0, 0.6)">
+        <span id="bd-out" style="position: absolute">tip</span>
+        <div id="bd-box" style="position: absolute"><p id="bd-deep">tip</p></div>
+        <span id="bd-in" style="position: absolute">tip</span>
+      </div>`;
+    box(byId('bd-veil'), 0, 0, 100, 100);
+    box(byId('bd-out'), 200, 200, 50, 20);
+    box(byId('bd-box'), 200, 300, 50, 20);
+    box(byId('bd-in'), 10, 10, 50, 20);
+    const resolve = backdropResolver(document);
+    expect(resolve(byId('bd-out'))).toEqual({ kind: 'unmeasured', reason: 'escapes' });
+    expect(resolve(byId('bd-deep'))).toEqual({ kind: 'unmeasured', reason: 'escapes' });
+    // Inside the veil: 0.6 black over the white Canvas = rgb(102, 102, 102).
+    expect(resolve(byId('bd-in'))).toEqual({
+      kind: 'color',
+      color: 'rgb(102, 102, 102)',
+      from: 'canvasDefault',
+      groupOpacity: 1,
+    });
+  });
 });
