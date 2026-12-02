@@ -110,26 +110,29 @@ export function computeRoleSafe(node: Element): string | undefined {
 }
 
 /**
- * The role a registered element's row carries, recognised roles first across
- * the live element and the registration hint (`el.role`: the
- * `data-ui-bridge-role` attribute or the `role` option), and an explicit role
- * before a tag's implicit one:
+ * The role a registered element's row carries: the canonical W3C role first
+ * (explicit, then the tag's implicit role), and the registration hint
+ * (`el.role`: the `role` option or the `data-ui-bridge-role` attribute) only
+ * when the element has no recognised W3C role:
  *
  * 1. the live `role` attribute's first recognised token
  *    ({@link explicitAriaRole}) — except a `presentation` / `none` that
  *    getRole's presentational-conflict rule discarded, where the computed
  *    role it resolved to is taken instead;
- * 2. else the hint's first recognised token (lower-cased);
- * 3. else the live computed role ({@link computeRoleSafe}) when it is a
+ * 2. else the live computed role ({@link computeRoleSafe}) when it is a
  *    recognised role — the tag's implicit role (`<a href>` is a link);
+ * 3. else the hint's first recognised token (lower-cased);
  * 4. else the live computed role as it reads (an unrecognised token);
  * 5. else the hint as written.
  *
- * So a live explicit role beats a stale hint (`<div role="link">` with hint
- * `button` is a link), an explicit registration role beats the tag's implicit
- * role (`<a href>` registered with `role: 'button'` is a button), and a
- * recognised hint is never lost behind an unrecognised live token
- * (`<div role="x-a">` with hint `button` is a button).
+ * The hint never overrides a recognised W3C role because `data-ui-bridge-role`
+ * carries a content vocabulary (`ContentRole`: `generic`, `status`,
+ * `heading`, `navigation`, …) that overlaps ARIA's: an
+ * `<a href data-ui-bridge-role="generic">` stays a link. So a live explicit
+ * role beats a stale hint (`<div role="link">` with hint `button` is a link),
+ * a tag's implicit role beats a hint (`<a href>` with hint `button` is a
+ * link), and a recognised hint is never lost behind an unrecognised live
+ * token (`<div role="x-a">` with hint `button` is a button).
  * `serializeRegisteredElement` reports it as the row's `role`, and the
  * engine's `aiSemanticSearch` reads the same value.
  */
@@ -152,7 +155,7 @@ export function registeredRowRole(
   ) {
     explicit = recognisedComputed;
   }
-  return explicit ?? ariaRoleFromAttr(hint) ?? recognisedComputed ?? computed ?? hint ?? undefined;
+  return explicit ?? recognisedComputed ?? ariaRoleFromAttr(hint) ?? computed ?? hint ?? undefined;
 }
 
 /**

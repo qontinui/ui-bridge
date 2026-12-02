@@ -79,8 +79,8 @@ function build(): UIBridgeRegistry {
   anchor.setAttribute('href', '#x');
   add('anchor', anchor, 'button');
 
-  // An <a href> registered with the role option `button`: an explicit
-  // registration role beats the tag's implicit role (`registeredRowRole`).
+  // An <a href> registered with the role option `button`: the tag's implicit
+  // role (link) beats the registration hint (`registeredRowRole`).
   const hintedAnchor = document.createElement('a');
   hintedAnchor.setAttribute('href', '#y');
   add('hintedanchor', hintedAnchor, 'custom', 'button');
@@ -111,8 +111,8 @@ async function ids(
 }
 
 const CASES: Array<[role: string, expected: string[]]> = [
-  ['button', ['a1', 'hintedanchor', 'nativecustom']],
-  ['link', ['anchor']],
+  ['button', ['a1', 'nativecustom']],
+  ['link', ['anchor', 'hintedanchor']],
   ['textbox', []],
   ['x-a', ['a2']],
   ['x-a x-b', []],

@@ -38,7 +38,8 @@ describe('registeredRowRole', () => {
     expect(registeredRowRole(div('x-a'), 'button')).toBe('button');
   });
 
-  // Review round 5: an explicit registration role beats a tag's IMPLICIT role.
+  // Review round 7: the W3C role (explicit, then the tag's implicit role)
+  // beats the registration hint, which may come from data-ui-bridge-role.
   function el(tag: string, attrs: Record<string, string> = {}): HTMLElement {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -46,12 +47,18 @@ describe('registeredRowRole', () => {
     return e;
   }
 
-  it('a hint beats the implicit role of an <a href>', () => {
-    expect(registeredRowRole(el('a', { href: '#x' }), 'button')).toBe('button');
+  it('the implicit role of an <a href> beats a hint', () => {
+    expect(registeredRowRole(el('a', { href: '#x' }), 'button')).toBe('link');
   });
 
-  it('a hint beats the implicit role of an <li>', () => {
-    expect(registeredRowRole(el('li'), 'menuitem')).toBe('menuitem');
+  it('the implicit role of an <li> beats a hint', () => {
+    expect(registeredRowRole(el('li'), 'menuitem')).toBe('listitem');
+  });
+
+  it('a data-ui-bridge-role content role does not override an <a href>', () => {
+    // As auto-register passes it: the hint is the data-ui-bridge-role value.
+    const a = el('a', { href: '#x', 'data-ui-bridge-role': 'generic' });
+    expect(registeredRowRole(a, a.getAttribute('data-ui-bridge-role') ?? undefined)).toBe('link');
   });
 
   it('with no hint an <a href> is its implicit link', () => {
