@@ -24,9 +24,9 @@
  *
  * This package cannot import these files: `@qontinui/ui-bridge` does not
  * export them, in 0.70.0 (this package's dependency floor) or any release
- * before it. Exporting them would need a new release and this package's floor
- * raised to it. So the copies are compared as SOURCE. If a sibling file cannot be found, this test FAILS
- * rather than skips.
+ * before it. Exporting them would need a new release and this package's
+ * floor raised to it. So the copies are compared as SOURCE. If a sibling
+ * file cannot be found, this test FAILS rather than skips.
  */
 
 import { describe, it, expect } from 'vitest';

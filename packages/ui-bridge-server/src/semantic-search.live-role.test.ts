@@ -59,6 +59,9 @@ describe('server aiSemanticSearch reads the live role', () => {
     expect(res.data!.results.map((r) => r.element.id)).toEqual(['divbutton']);
   });
 
+  // A precedence pin, not a regression test of this plan's change: the base's
+  // implicit-role-only `convertElement` found this button too. It fails if a
+  // custom row role is read before the kind's implied role.
   it('a <button role="x-cta"> registered as button is found by button', async () => {
     const reg = new UIBridgeRegistry();
     const el = document.createElement('button');
