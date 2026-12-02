@@ -2256,8 +2256,10 @@ export interface BridgeSnapshot {
      * registration role (the `role` option or `data-ui-bridge-role`) only
      * when the element has no recognised W3C role, in `registeredRowRole`'s
      * order (`core/a11y`); a row from the engine's `materializeElements`
-     * (the `/control/snapshot` family) carries `computeRoleSafe` alone, with
-     * no hint fallback.
+     * (among others `/control/elements`, `/control/element/:id`, find,
+     * rank, the `/ai/wait-for-element*` routes, and `/control/snapshot`'s
+     * empty-snapshot fallbacks) carries `computeRoleSafe` alone, with no
+     * hint fallback.
      */
     role?: string;
     /**

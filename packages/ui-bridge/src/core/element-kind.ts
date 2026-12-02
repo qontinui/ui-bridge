@@ -380,7 +380,7 @@ export function impliedAriaRole(type: string): string | undefined {
  * implied role, else the row's role as a custom role (trimmed,
  * ASCII-lower-cased), else `undefined`. Lower-cased in every arm.
  *
- * Shared by exactly the two HTTP semantic-search surfaces: the engine's
+ * Shared by the two direct (non-relay) HTTP semantic-search surfaces: the engine's
  * `createHandlers` `aiSemanticSearch` (`server/handlers.ts`), and
  * `@qontinui/ui-bridge-server`'s `createHandlers` `aiSemanticSearch`, which
  * searches rows built by `SemanticSnapshotManager.convertElement`. Because

@@ -210,7 +210,7 @@ const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
  * (dom-accessibility-api exports no implicit-role function): `getRole` on a
  * detached PROBE — a fresh element of the same name and namespace carrying
  * only {@link IMPLICIT_ROLE_PROBE_ATTRIBUTES}, and no `role`. Not a clone: a
- * clone of an `<img>`, `<video>`, `<iframe>` or `<input type="image">` copies
+ * clone of an `<img>`, `<video>`, `<audio>` or `<input type="image">` copies
  * `src` and starts a load even while detached; the probe never carries one.
  * The probe is never inserted. A custom element (a hyphenated name) or a
  * customized built-in (`is`) is skipped, since creating one runs its
