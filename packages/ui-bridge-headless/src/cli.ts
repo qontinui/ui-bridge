@@ -15,6 +15,7 @@
 import { consumeValue, parsePositiveInt, type ArgErrorFactory } from '@qontinui/ui-bridge-cli-args';
 import { isEntryModule } from './entry-guard.js';
 import { launchHeadlessTab, type LaunchHeadlessTabResult } from './launcher.js';
+import { redactSecrets } from './redact-secrets.js';
 
 /**
  * Error raised by {@link parseArgs} on bad CLI input. `parseArgs` throws this
@@ -156,7 +157,7 @@ export function parseArgs(argv: string[]): CliArgs {
 }
 
 function log(quiet: boolean, msg: string) {
-  if (!quiet) process.stdout.write(`${msg}\n`);
+  if (!quiet) process.stdout.write(`${redactSecrets(msg)}\n`);
 }
 
 async function main(): Promise<void> {
@@ -193,12 +194,12 @@ async function main(): Promise<void> {
       onPageUrl: args.quiet
         ? undefined
         : (url: string) => {
-            process.stdout.write(`[ui-bridge-tab] navigated: ${url}\n`);
+            process.stdout.write(`[ui-bridge-tab] navigated: ${redactSecrets(url)}\n`);
           },
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`[ui-bridge-tab] launch failed: ${msg}\n`);
+    process.stderr.write(`[ui-bridge-tab] launch failed: ${redactSecrets(msg)}\n`);
     process.exit(1);
   }
 
@@ -208,7 +209,7 @@ async function main(): Promise<void> {
     } else {
       process.stderr.write(
         `[ui-bridge-tab] WARN: UI Bridge did not report a registered tab within ${args.waitForUiBridgeMs}ms. ` +
-          `Verify the app at ${args.url} loads @qontinui/ui-bridge.\n`
+          `Verify the app at ${redactSecrets(args.url)} loads @qontinui/ui-bridge.\n`
       );
     }
   }

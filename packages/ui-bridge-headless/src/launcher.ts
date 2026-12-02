@@ -24,6 +24,7 @@ import {
   splitSessionStorageArtifact,
   type StorageStateArtifact,
 } from './storage-state.js';
+import { redactSecrets } from './redact-secrets.js';
 
 /** The two `prefers-color-scheme` values a launch can emulate. */
 export type LaunchColorScheme = 'light' | 'dark';
@@ -623,7 +624,8 @@ interface ForwardedConsoleMessage {
  * ` @ <url>` when Playwright reports a source location. The text of a
  * `Failed to load resource: ... status of 429` error names no URL; the
  * location does, and without it a failed load on stderr cannot be attributed.
- * A location that is absent, empty or throws is omitted, never guessed.
+ * A location that is absent, empty or throws is omitted, never guessed. The
+ * whole line is redacted (`redactSecrets`): pages log token-bearing URLs.
  */
 function formatConsoleLine(msg: ForwardedConsoleMessage): string {
   let url: string;
@@ -633,7 +635,7 @@ function formatConsoleLine(msg: ForwardedConsoleMessage): string {
     url = '';
   }
   const suffix = url ? ` @ ${url}` : '';
-  return `[browser.${msg.type()}] ${msg.text()}${suffix}\n`;
+  return `${redactSecrets(`[browser.${msg.type()}] ${msg.text()}${suffix}`)}\n`;
 }
 
 /**
@@ -770,7 +772,7 @@ export async function launchHeadlessTab(
         process.stderr.write(formatConsoleLine(msg));
       });
       page.on('pageerror', (err) => {
-        process.stderr.write(`[browser.pageerror] ${err.message}\n`);
+        process.stderr.write(`${redactSecrets(`[browser.pageerror] ${err.message}`)}\n`);
       });
     }
 
