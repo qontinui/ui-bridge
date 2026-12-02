@@ -460,7 +460,7 @@ export class HeadlessTransport extends BaseTransport {
     };
 
     if (forwardConsole && !routerCalled && !contextOptionsRequested) {
-      // A peer below the 0.8.0 floor never called initRouter, so nothing is
+      // A peer below the 0.8.1 floor never called initRouter, so nothing is
       // forwarding the browser console. Say so once rather than go silent —
       // and never fall back to the launcher's raw forwarder.
       process.stderr.write(

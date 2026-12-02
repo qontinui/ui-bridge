@@ -36,7 +36,7 @@ import { join, resolve } from 'node:path';
 import { createTransport } from './create-transport.js';
 import { consumeValue, parseNonNegativeInt, parsePositiveInt } from '@qontinui/ui-bridge-cli-args';
 import { InjectCliArgError } from './inject-cli-errors.js';
-import { redactSecrets } from './console-redaction.js';
+import { redactSecrets, redactStrings } from './console-redaction.js';
 import {
   applyNetworkEmulation,
   parseThrottle,
@@ -1284,6 +1284,20 @@ function writeStderr(text: string): void {
   process.stderr.write(redactSecrets(text));
 }
 
+/**
+ * Redact the CLI-authored error fields of one exec stdout line (`error`,
+ * `frameError`), which can quote a navigation URL carrying `?token=` or an
+ * OAuth `?code=`. `result` is the page's own answer and stays verbatim: that
+ * is the UI Bridge SDK's redaction boundary, not this CLI's.
+ */
+export function redactLineErrors<T extends object>(line: T): T {
+  const out: Record<string, unknown> = { ...(line as Record<string, unknown>) };
+  for (const key of ['error', 'frameError']) {
+    if (key in out) out[key] = redactStrings(out[key]);
+  }
+  return out as T;
+}
+
 function die(msg: string): never {
   writeStderr(`${msg}\n`);
   process.exit(2);
@@ -1583,7 +1597,7 @@ async function runExec(
         screenshot !== null && SNAPSHOT_ACTIONS.has(action)
           ? expandFramePath(screenshot, position)
           : null,
-      (line) => process.stdout.write(`${JSON.stringify(line)}\n`)
+      (line) => process.stdout.write(`${JSON.stringify(redactLineErrors(line))}\n`)
     );
   } finally {
     await transport.close().catch(() => {});
@@ -1810,7 +1824,7 @@ async function runMatrix(args: InjectCliArgs): Promise<void> {
           status: report.status,
           frames: report.pairs.filter((p) => p.frame !== null).length,
           dir: cellDir,
-          ...(report.error ? { error: report.error } : {}),
+          ...(report.error ? { error: redactStrings(report.error) } : {}),
         })}\n`
       );
     });
