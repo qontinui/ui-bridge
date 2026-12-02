@@ -1503,4 +1503,96 @@ describe('collectStructure: the backdrop painted behind each element', () => {
       spy.mockRestore();
     }
   });
+
+  // Review finding A1: the body is an ordinary layer when the root paints the canvas.
+  it('a painted root does not hide a painted body: the body colour is the backdrop', () => {
+    document.documentElement.style.backgroundColor = '#ffffff';
+    document.body.style.backgroundColor = 'rgb(17, 24, 39)';
+    page.innerHTML = `<p id="bd-p">x</p>`;
+    expect(backdropResolver(document)(byId('bd-p'))).toEqual({
+      kind: 'color',
+      color: 'rgb(17, 24, 39)',
+      from: 'ancestor',
+      groupOpacity: 1,
+    });
+  });
+
+  it('a painted root and a body gradient is image', () => {
+    document.documentElement.style.backgroundColor = '#ffffff';
+    document.body.style.backgroundImage = 'linear-gradient(red, blue)';
+    page.innerHTML = `<p id="bd-p">x</p>`;
+    expect(backdropResolver(document)(byId('bd-p'))).toEqual({
+      kind: 'unmeasured',
+      reason: 'image',
+    });
+  });
+
+  it('a faded body over a painted root composites over the root and serves its opacity', () => {
+    document.documentElement.style.backgroundColor = '#ffffff';
+    document.body.style.backgroundColor = 'rgb(17, 24, 39)';
+    document.body.style.opacity = '0.5';
+    page.innerHTML = `<p id="bd-p">x</p>`;
+    expect(backdropResolver(document)(byId('bd-p'))).toEqual({
+      kind: 'color',
+      color: 'rgb(136, 140, 147)',
+      from: 'canvas',
+      groupOpacity: 0.5,
+    });
+  });
+
+  it('body and html opacity reach groupOpacity when the body colour is the canvas', () => {
+    document.body.style.backgroundColor = 'rgb(17, 24, 39)';
+    document.body.style.opacity = '0.5';
+    document.documentElement.style.opacity = '0.8';
+    page.innerHTML = `<p id="bd-p">x</p>`;
+    expect(backdropResolver(document)(byId('bd-p'))).toEqual({
+      kind: 'color',
+      color: 'rgb(17, 24, 39)',
+      from: 'canvas',
+      groupOpacity: 0.4,
+    });
+  });
+
+  // Review finding A4: an out-of-flow element over the canvas.
+  it('a fixed overlay over the canvas escapes: scrolled content passes under it', () => {
+    document.body.style.backgroundColor = 'rgb(17, 24, 39)';
+    page.innerHTML = `<div id="bd-fixed" style="position: fixed"><p id="bd-p">x</p></div>`;
+    const resolve = backdropResolver(document);
+    expect(resolve(byId('bd-fixed'))).toEqual({ kind: 'unmeasured', reason: 'escapes' });
+    expect(resolve(byId('bd-p'))).toEqual({ kind: 'unmeasured', reason: 'escapes' });
+  });
+
+  it('an absolute child of a relative wrapper over the canvas is measured over the canvas', () => {
+    document.body.style.backgroundColor = 'rgb(17, 24, 39)';
+    page.innerHTML = `
+      <div id="bd-wrap" style="position: relative">
+        <span id="bd-abs" style="position: absolute">x</span>
+      </div>`;
+    box(byId('bd-wrap'), 0, 0, 1280, 2000);
+    box(byId('bd-abs'), 1500, 10, 50, 20);
+    expect(backdropResolver(document)(byId('bd-abs'))).toEqual({
+      kind: 'color',
+      color: 'rgb(17, 24, 39)',
+      from: 'canvas',
+      groupOpacity: 1,
+    });
+  });
+
+  // Review finding A5: every intermediate node's chain is memoised.
+  it('50 nested wrappers with a paragraph at every depth resolve each ancestor once', () => {
+    page.innerHTML = `<div id="bd-top" style="background-color: rgb(17, 24, 39)"></div>`;
+    let at = byId('bd-top');
+    const paragraphs: HTMLElement[] = [];
+    for (let i = 0; i < 49; i++) {
+      paragraphs.push(at.appendChild(document.createElement('p')));
+      at = at.appendChild(document.createElement('div'));
+    }
+    paragraphs.push(at.appendChild(document.createElement('p')));
+    const resolve = backdropResolver(document);
+    for (const p of [...paragraphs].reverse()) {
+      expect(resolve(p)).toMatchObject({ kind: 'color', color: 'rgb(17, 24, 39)' });
+    }
+    // bd-top plus its 49 nested wrappers: 50 chains, each computed once.
+    expect(resolve.resolvedNodes).toBe(50);
+  });
 });

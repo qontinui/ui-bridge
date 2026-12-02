@@ -3733,19 +3733,25 @@ export interface ElementStructure {
  * `ElementStructure.backdrop`.
  *
  * - `color`: an opaque `rgb()` colour. `from: 'ancestor'` — a painted paint
- *   ancestor (below `body`) resolved it; `'canvas'` — the walk reached the
- *   page and the root's or body's background resolved it; `'canvasDefault'` —
- *   nothing painted, so it is the `Canvas` colour of the root's
- *   `color-scheme`. `groupOpacity` is the product of the `opacity` of the
- *   element and every paint ancestor between it and the resolved layer; a
+ *   ancestor resolved it (the body included, when the root paints and so the
+ *   body's background is not propagated to the canvas); `'canvas'` — the walk
+ *   reached the canvas, painted by the root's or (with a transparent root) the
+ *   body's background; `'canvasDefault'` — nothing painted, so it is the
+ *   `Canvas` colour of the root's `color-scheme`. `groupOpacity` is the
+ *   product of the `opacity` of the element and every paint ancestor between
+ *   it and the resolved layer (`body` and `html` included); a
  *   reader applies it to the element's foreground and own background before
  *   compositing them over `color` (exact when the faded layers paint nothing
  *   themselves, an approximation when a faded layer also paints).
  * - `unmeasured`: no colour is claimed. `image` — a layer reached carries a
  *   `background-image` (it paints above its own colour); `unparseable` — a
  *   layer's colour, or the page's, is outside the colour grammar; `escapes` —
- *   the element, or an out-of-flow ancestor below the resolved layer, is not
- *   inside that layer's box, or it sits in the top layer with no paint parent.
+ *   the element, or an out-of-flow (`absolute` / `fixed`) ancestor below the
+ *   resolved layer, is not inside that layer's box; or it, or such an
+ *   ancestor, is `position: fixed` over the canvas (scrolled content passes
+ *   under it); or it sits in the top layer with no paint parent. An
+ *   `absolute` element over the canvas is measured: the canvas has no box and
+ *   lies under the whole page, so ordinary page content is not flagged.
  *
  * Blind spot: the walk follows paint ANCESTORS only. A foreign layer that is
  * not an ancestor (a positioned sibling underneath, an in-flow element over a
