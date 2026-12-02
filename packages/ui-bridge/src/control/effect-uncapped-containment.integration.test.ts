@@ -115,7 +115,7 @@ describe('effect containment is uncapped', () => {
     });
 
     it(
-      '600 registered elements with one unpredicted change at index 550 reads Surprise',
+      'unpredicted change at index 550 of 600 reads Surprise',
       async () => {
         const buttons = registerButtons(600);
         registry.registerComponent('far', {
