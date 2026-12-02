@@ -35,7 +35,7 @@ import {
   truncateKeepingSentinel,
   type RedactionVerdict,
 } from './redaction';
-import { ARIA_ROLES, explicitAriaRole } from './aria-role';
+import { ARIA_ROLES, asciiLower, explicitAriaRole } from './aria-role';
 
 // The explicit-role predicate family lives in `./aria-role`, a module with no
 // imports, so a bundle that needs only the role rule (the native counter, via
@@ -97,7 +97,7 @@ export function computeRoleSafe(node: Element): string | undefined {
     // `role="presentation"` there reports the implicit role.
     // ASCII-only fold: a Unicode `toLowerCase` would turn the KELVIN SIGN into
     // `k`, so `LIN\u212A` would report `link`.
-    const lower = role.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const lower = asciiLower(role);
     if (ARIA_ROLES.has(lower)) return lower;
     return explicitAriaRole(node) ?? role;
   } catch {

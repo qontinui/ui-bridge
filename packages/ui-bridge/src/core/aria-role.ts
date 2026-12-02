@@ -144,9 +144,16 @@ const ASCII_WHITESPACE = /[\t\n\f\r ]+/;
  * disagreeing with CSS's ASCII-only `i` flag.
  */
 function asciiFold(value: string): string {
-  return value
-    .replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
-    .replace(/[A-Z]/g, (c) => c.toLowerCase());
+  return asciiLower(value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, ''));
+}
+
+/**
+ * ASCII-only lower-casing, as ARIA's role matching is an ASCII
+ * case-insensitive match: `A`–`Z` fold, nothing else does. A Unicode
+ * `toLowerCase` would also fold the KELVIN SIGN to `k`.
+ */
+export function asciiLower(value: string): string {
+  return value.replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
 /**

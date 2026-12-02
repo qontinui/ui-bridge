@@ -347,6 +347,15 @@ const IMPLIED_ARIA_ROLES: Record<ElementType, string | undefined> = {
   picture: 'img',
 };
 
+/**
+ * Whether `type` is a kind this map names — including the kinds that
+ * deliberately imply no role (`form`, `generic`, …), for which
+ * {@link impliedAriaRole} answers `undefined`.
+ */
+export function isElementKind(type: string): type is ElementType {
+  return Object.prototype.hasOwnProperty.call(IMPLIED_ARIA_ROLES, type);
+}
+
 /** The ARIA role a kind implies (`input` → `textbox`), or `undefined`. */
 export function impliedAriaRole(type: string): string | undefined {
   return Object.prototype.hasOwnProperty.call(IMPLIED_ARIA_ROLES, type)

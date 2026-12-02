@@ -104,6 +104,10 @@ describe('search-engine role inference from the kind', () => {
     expect(roleScore(row('field', 'input', 'div'), 'textbox')).toBe(0.8);
   });
 
+  // This pins the fallback for a type that is not a kind (`ariaRoleFromAttr`
+  // on the type): it fails if the fallback is removed and the kind map alone
+  // is read. It is not a regression test of the old fold — the base's
+  // `type.toLowerCase()` passed it too.
   it('a type that names an ARIA role itself (a content heading) is inferred that role', () => {
     expect(roleScore(row('title', 'heading', 'div'), 'heading')).toBe(0.8);
   });
