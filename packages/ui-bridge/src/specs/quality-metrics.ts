@@ -1511,7 +1511,7 @@ function textUnderlay(el: ElementDesignData, backdrop: RGBA | null): RGBA | null
  * the element's collected backdrop (`structure.backdrop`), a text colour over
  * the element's own effective background (its own opaque fill, else its own
  * translucent fill over the backdrop, else the backdrop). A translucent colour
- * with no resolved backdrop is excluded and counted in
+ * with no resolved backdrop is excluded and its distinct colours counted in
  * `translucentUnresolved`, never composited over an assumed white page.
  * Colours are deduplicated by the rendered (composited) `rgb()`, so one
  * translucent colour over two backdrops is two colours. A background lighter
@@ -1529,7 +1529,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
     fill: new Map(),
   };
   const lightBackgrounds = new Set<string>();
-  let translucentUnresolved = 0;
+  const unresolved = new Set<string>();
 
   for (const el of elements.filter(isRendered)) {
     const backdrop = backdropColour(el);
@@ -1540,7 +1540,9 @@ export const saturationConsistency: MetricFunction = (elements) => {
       if (parsed.a < 1) {
         const under = prop === 'backgroundColor' ? backdrop : textUnderlay(el, backdrop);
         if (under === null) {
-          translucentUnresolved++;
+          // Counted as a distinct raw colour, as excludedLightBackgrounds is.
+          const rgb = `${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)}`;
+          unresolved.add(`rgba(${rgb}, ${Math.round(parsed.a * 100) / 100})`);
           continue;
         }
         shown = compositeOver(parsed, under);
@@ -1586,7 +1588,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
       unmeasured: 'no colour role has 2+ distinct chromatic colours',
       roles,
       excludedLightBackgrounds: lightBackgrounds.size,
-      translucentUnresolved,
+      translucentUnresolved: unresolved.size,
     });
 
   const score = weighted / weight;
@@ -1602,7 +1604,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
   return makeResult('saturationConsistency', 'Saturation Consistency', 'color', score, findings, {
     roles,
     excludedLightBackgrounds: lightBackgrounds.size,
-    translucentUnresolved,
+    translucentUnresolved: unresolved.size,
   });
 };
 
