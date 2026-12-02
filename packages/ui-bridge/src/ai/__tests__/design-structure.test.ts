@@ -1663,7 +1663,23 @@ describe('collectStructure: the backdrop painted behind each element', () => {
     expect(plain).not.toHaveProperty('map');
     // Payload per element, as /design/evaluate serialises it.
     expect(JSON.stringify(plain).length).toBeLessThan(100);
-    expect(JSON.stringify(faded).length).toBeLessThanOrEqual(225);
+    expect(JSON.stringify(faded).length).toBeLessThanOrEqual(228);
+  });
+
+  // Review finding N1: the map is served at fixed precision, so a tiny
+  // opacity cannot lengthen it with leading zeros.
+  it('a near-invisible faded element serves its map at 6 decimals', () => {
+    document.body.style.backgroundColor = 'rgb(0, 0, 0)';
+    page.innerHTML = `
+      <div style="background-color: rgba(1, 2, 3, 0.0123); opacity: 0.0117">
+        <p id="bd-tiny" style="opacity: 0.0213">x</p>
+      </div>`;
+    const backdrop = backdropResolver(document)(byId('bd-tiny'));
+    if (backdrop.kind !== 'color' || backdrop.map === undefined) throw new Error('no map');
+    const entries = [...backdrop.map.m, ...backdrop.map.c];
+    expect(entries.every((v) => Math.abs(v * 1e6 - Math.round(v * 1e6)) < 1e-6)).toBe(true);
+    expect(entries.some((v) => Object.is(v, -0))).toBe(false);
+    expect(JSON.stringify(backdrop).length).toBeLessThanOrEqual(228);
   });
 
   // Payload worst case: non-round nested opacities over translucent coloured fills.
@@ -1678,12 +1694,15 @@ describe('collectStructure: the backdrop painted behind each element', () => {
     if (backdrop.kind !== 'color' || backdrop.map === undefined) throw new Error('no map');
     // Only the 3 rgb diagonal, the 3 alpha-column and the c entries can be
     // non-zero (a layer map scales each channel and adds the backdrop through
-    // alpha), so 10 numbers of at most 10 characters bound it at 225 bytes.
+    // alpha). At 6 decimals the diagonal is in [0, 1], the alpha column in
+    // [-255, 0] and c in [0, 255] (c[3] is 1), which bounds a faded payload
+    // at 228 bytes.
     const { m } = backdrop.map;
     const free = new Set([0, 3, 5, 7, 10, 11]);
     expect(m.every((v, i) => free.has(i) || v === 0)).toBe(true);
-    // Measured 208 bytes for this fixture.
-    expect(JSON.stringify(backdrop).length).toBeLessThanOrEqual(210);
+    // Measured 225 bytes for this fixture (221 under a dark canvas); the
+    // structural maximum is 228.
+    expect(JSON.stringify(backdrop).length).toBeLessThanOrEqual(228);
   });
 
   // Review finding R3: an out-of-flow element outside ANY painted ancestor's box escapes.

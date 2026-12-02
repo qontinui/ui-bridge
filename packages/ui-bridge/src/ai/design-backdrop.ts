@@ -107,9 +107,14 @@ function rgbString(v: Vec): string {
   return `rgb(${c(v[0])}, ${c(v[1])}, ${c(v[2])})`;
 }
 
-/** 6 significant digits, and no negative zero: the served map stays small. */
+/**
+ * Fixed precision, 6 decimals, and no negative zero: the served map stays
+ * small at every opacity (significant digits would spell a tiny opacity's
+ * entries out with leading zeros) and float noise in a structural zero
+ * serialises as 0.
+ */
 function compact(x: number): number {
-  const v = Number(x.toPrecision(6));
+  const v = Math.round(x * 1e6) / 1e6;
   return v === 0 ? 0 : v;
 }
 
