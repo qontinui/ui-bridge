@@ -204,6 +204,7 @@ import {
   type UnmeasuredDimension,
 } from '../observation/observation';
 import { parseColor, type RGBA } from '../specs/color-utils';
+import { pageCanvas } from '../core/page-canvas';
 import { computeVisibleText, isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
 import { classList } from '../core/class-name';
 import {
@@ -955,10 +956,6 @@ function isReplaced(el: Element): boolean {
   // outermost one is the box to treat as unreadable.
   return el.tagName.toLowerCase() === 'svg' && !(el.parentElement?.closest('svg') ?? null);
 }
-
-/** Chrome's `Canvas` system colours, light and dark. */
-const CANVAS_LIGHT: RGBA = { r: 255, g: 255, b: 255, a: 1 };
-const CANVAS_DARK: RGBA = { r: 18, g: 18, b: 18, a: 1 };
 
 /** Premultiplied colour plus the share of it painted by an UNKNOWN layer. */
 interface Paint {
@@ -3183,56 +3180,32 @@ class TabMeasurement {
    * one of them is propagated to the canvas — over the `Canvas` colour of the
    * root's used `color-scheme`. A page background the DOM cannot read (an
    * image, an unparseable colour) is an unreadable base: it decides nothing
-   * where an opaque layer covers it.
+   * where an opaque layer covers it. Resolved by `core/page-canvas.ts`
+   * `pageCanvas`, the one canvas resolver the quality metrics' backdrop reader
+   * shares; this adapter keeps the premultiplied form, the label and
+   * `canvasFrom`.
    */
   private canvasPaint(): { paint: Paint; label: string } {
     if (this.canvas) return this.canvas;
-    const base = this.prefersDarkCanvas() ? CANVAS_DARK : CANVAS_LIGHT;
-    let result = { paint: premultiply(base), label: 'the canvas' };
-    for (const el of [document.documentElement, document.body]) {
-      if (!el) continue;
-      const st = this.style(el);
-      const bg = parseColor(st.backgroundColor);
-      if (st.backgroundImage !== 'none' || !bg) {
-        const what = !bg
-          ? `colour ${JSON.stringify(st.backgroundColor)}`
-          : `image of ${this.describe(el)}`;
+    const base = pageCanvas(document, (el) => this.style(el));
+    let result: { paint: Paint; label: string };
+    if (base.from === 'canvasDefault') {
+      result = { paint: premultiply(base.rgba), label: 'the canvas' };
+    } else {
+      const layer = base.from === 'root' ? document.documentElement : document.body;
+      this.canvasFrom = layer;
+      if (base.kind === 'color') {
+        result = { paint: premultiply(base.rgba), label: this.describe(layer) };
+      } else {
+        const what =
+          base.reason === 'unparseable'
+            ? `colour ${JSON.stringify(this.style(layer).backgroundColor)}`
+            : `image of ${this.describe(layer)}`;
         result = { paint: UNREADABLE, label: `the page background ${what}` };
-        this.canvasFrom = el;
-        break;
-      }
-      if (bg.a > 0) {
-        result = { paint: over(premultiply(bg), premultiply(base)), label: this.describe(el) };
-        this.canvasFrom = el;
-        break;
       }
     }
     this.canvas = result;
     return result;
-  }
-
-  /** Whether the root's used colour scheme is dark (its `color-scheme`, else the meta tag). */
-  private prefersDarkCanvas(): boolean {
-    let tokens = (this.style(document.documentElement).colorScheme ?? '')
-      .toLowerCase()
-      .split(/\s+/)
-      .filter(Boolean);
-    if (tokens.length === 0 || tokens.includes('normal')) {
-      const meta = document.querySelector('meta[name="color-scheme"]');
-      tokens = (meta?.getAttribute('content') ?? '')
-        .toLowerCase()
-        .split(/[\s,]+/)
-        .filter(Boolean);
-    }
-    const dark = tokens.includes('dark');
-    const light = tokens.includes('light');
-    if (dark && !light) return true;
-    if (dark && light) {
-      return typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-color-scheme: dark)').matches
-        : false;
-    }
-    return false;
   }
 
   /** Does `el` start a stacking context? (The subset that decides a negative-z pseudo's place.) */
