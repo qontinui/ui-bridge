@@ -2247,13 +2247,17 @@ export interface BridgeSnapshot {
      */
     content?: Scrubbed<string>;
     /**
-     * Canonical ARIA role per the W3C ARIA-in-HTML mapping. Resolves the
-     * explicit `role=` attribute when set, otherwise the implicit role for
-     * the tag (e.g. `<button>` → `"button"`, `<input type="checkbox">` →
+     * Canonical ARIA role per the W3C ARIA-in-HTML mapping: the explicit
+     * `role` attribute's first recognised token, otherwise the tag's implicit
+     * role (e.g. `<button>` → `"button"`, `<input type="checkbox">` →
      * `"checkbox"`). Source of truth for `IrElementCriteria.role` consumed
-     * by Spec-Check's matcher. A recognised registration role (the `role`
-     * option or `data-ui-bridge-role`) is used only when the element has no
-     * recognised W3C role; the order is `registeredRowRole`'s (`core/a11y`).
+     * by Spec-Check's matcher. Which rows carry what: a registry-serialized
+     * row (`serializeRegisteredElement`) falls back to a recognised
+     * registration role (the `role` option or `data-ui-bridge-role`) only
+     * when the element has no recognised W3C role, in `registeredRowRole`'s
+     * order (`core/a11y`); a row from the engine's `materializeElements`
+     * (the `/control/snapshot` family) carries `computeRoleSafe` alone, with
+     * no hint fallback.
      */
     role?: string;
     /**
