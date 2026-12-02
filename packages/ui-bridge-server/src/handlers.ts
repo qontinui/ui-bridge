@@ -1095,21 +1095,10 @@ export function createHandlers(
         }
         // The one role-query rule (`@qontinui/ui-bridge/core`'s `aria-role`):
         // a blank role names no role, and both sides are read by first
-        // recognised token, ASCII-folded. The row's `role` was resolved by
-        // the engine's `SemanticSnapshotManager.convertElement` with
-        // `semanticRole` (`@qontinui/ui-bridge/core`) of the row role
-        // `serializeRegisteredElement` reports — the same call, on the same
-        // row role, the engine's own `aiSemanticSearch` makes — so the two
-        // surfaces find, and report, the same elements by role
-        // (`semantic-search.role-parity.test.ts`).
-        // Shared by exactly the two HTTP semantic-search surfaces (engine
-        // `createHandlers` and `@qontinui/ui-bridge-server` `createHandlers`).
-        // Not covered: the engine control-snapshot materializer
-        // (`@qontinui/ui-bridge` `server/handlers.ts` `materializeElements`, `computeRoleSafe` alone).
-        // Not covered: registry `find` (`core/registry.ts`, the explicit attribute
-        // then the kind).
-        // Not covered: the relay transport (`react/commandHandlers.ts`
-        // `aiSemanticSearch`, which scores with `SearchEngine`).
+        // recognised token, ASCII-folded. The row's `role` is `semanticRole`
+        // (`@qontinui/ui-bridge/core`), set by the engine's `convertElement`;
+        // what it is shared with and what it is not: `semanticRole`'s docstring
+        // (`semantic-search.role-parity.test.ts` pins the shared part).
         const wantedRole = requestedRole(criteria.role);
         if (wantedRole !== null) {
           filteredElements = filteredElements.filter(

@@ -299,20 +299,10 @@ export class SemanticSnapshotManager {
       // (already trimmed + scrubbed) directly.
       label: scrubContentByVerdict(element.label, redactionVerdict),
       tagName: this.inferTagName(element.type),
-      // The ONE semantic-search role (`core/element-kind` `semanticRole`) of
-      // the row's role (`serializeRegisteredElement`: `registeredRowRole`)
-      // and kind — the same call, on the same row role, the engine's
-      // `aiSemanticSearch` makes, so the server package's search over these
-      // rows matches and reports what the engine's does. Lower-cased, like
-      // the implicit role this field used to always be.
-      // Shared by exactly the two HTTP semantic-search surfaces (engine
-      // `createHandlers` and `@qontinui/ui-bridge-server` `createHandlers`).
-      // Not covered: the engine control-snapshot materializer
-      // (`server/handlers.ts` `materializeElements`, `computeRoleSafe` alone).
-      // Not covered: registry `find` (`core/registry.ts`, the explicit attribute
-      // then the kind).
-      // Not covered: the relay transport (`react/commandHandlers.ts`
-      // `aiSemanticSearch`, which scores with `SearchEngine`).
+      // The ONE semantic-search role: `semanticRole` (`core/element-kind`) of
+      // the row role `serializeRegisteredElement` reports (`registeredRowRole`)
+      // and the kind. Every `SemanticSnapshot` element's `role` is this; what
+      // it is shared with and what it is not: `semanticRole`'s docstring.
       role: semanticRole(element.role, element.type),
       accessibleName:
         scrubContentByVerdict(element.label, redactionVerdict) ?? element.state.textContent,

@@ -371,7 +371,7 @@ export function impliedAriaRole(type: string): string | undefined {
 /**
  * The role a semantic-search row answers to and reports, from the row's role
  * (`registeredRowRole`: recognised roles first across the live element and the
- * registration hint) and its REGISTERED kind. Recognised roles first, then the
+ * registration hint, an explicit role before a tag's implicit one) and its REGISTERED kind. Recognised roles first, then the
  * role the registered kind implies (`core/element-kind`'s map — not ARIA's
  * tag-implicit fallback, which the row role already carries through
  * `computeRoleSafe`), then a custom role: the row's role when it names a
@@ -379,12 +379,14 @@ export function impliedAriaRole(type: string): string | undefined {
  * implied role, else the row's role as a custom role (trimmed,
  * ASCII-lower-cased), else `undefined`. Lower-cased in every arm.
  *
- * The ONE rule both HTTP semantic-search surfaces read: the engine's
- * `aiSemanticSearch` (`server/handlers.ts`) and
- * `SemanticSnapshotManager.convertElement`, whose rows the server package's
- * `aiSemanticSearch` searches.
- * Shared by exactly the two HTTP semantic-search surfaces (engine
- * `createHandlers` and `@qontinui/ui-bridge-server` `createHandlers`).
+ * Shared by exactly the two HTTP semantic-search surfaces: the engine's
+ * `createHandlers` `aiSemanticSearch` (`server/handlers.ts`), and
+ * `@qontinui/ui-bridge-server`'s `createHandlers` `aiSemanticSearch`, which
+ * searches rows built by `SemanticSnapshotManager.convertElement`. Because
+ * `convertElement` builds EVERY `SemanticSnapshot`, this is also the `role`
+ * of every semantic snapshot element: the `/ai/snapshot`, diff and summary
+ * routes, the change tracker, the background observer and the `ai/`
+ * analyzers all see it.
  * Not covered: the engine control-snapshot materializer
  * (`server/handlers.ts` `materializeElements`, `computeRoleSafe` alone).
  * Not covered: registry `find` (`core/registry.ts`, the explicit attribute

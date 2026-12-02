@@ -4373,20 +4373,10 @@ export function createHandlers(
 
             const combinedText = textParts.join(' ').trim() || el.id;
 
-            // The ONE semantic-search role (`semanticRole`), of the row role
-            // `serializeRegisteredElement` reports (`registeredRowRole`) — the
-            // same call `SemanticSnapshotManager.convertElement` makes for the
-            // server package's rows, so both surfaces match and report the same
-            // role. It is both the role filtered on and the role reported, so a
-            // reported role passed back as a query finds its element again.
-            // Shared by exactly the two HTTP semantic-search surfaces (engine
-            // `createHandlers` and `@qontinui/ui-bridge-server` `createHandlers`).
-            // Not covered: the engine control-snapshot materializer
-            // (`server/handlers.ts` `materializeElements`, `computeRoleSafe` alone).
-            // Not covered: registry `find` (`core/registry.ts`, the explicit attribute
-            // then the kind).
-            // Not covered: the relay transport (`react/commandHandlers.ts`
-            // `aiSemanticSearch`, which scores with `SearchEngine`).
+            // The ONE semantic-search role: `semanticRole` of the row role
+            // `serializeRegisteredElement` reports (`registeredRowRole`), filtered
+            // on and reported, so a reported role passed back as a query finds
+            // its element again. Scope: `semanticRole`'s docstring.
             const role = semanticRole(registeredRowRole(domEl, el.role), el.type);
 
             return {
