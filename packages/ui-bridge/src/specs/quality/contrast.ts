@@ -35,7 +35,7 @@ import type { ElementDesignData } from '../../core/types';
 import type { MetricFinding, MetricFunction } from '../quality-types';
 import { makeResult } from './metric-result';
 import { isRendered } from './geometry';
-import { sourceOver, throughBackdrop } from './backdrop';
+import { isFadedGroup, sourceOver, throughBackdrop } from './backdrop';
 import { hasBackgroundImage } from '../../core/page-canvas';
 import {
   NON_COLOR_VALUES,
@@ -101,11 +101,7 @@ export function measureElementContrast(el: ElementDesignData): ElementContrast {
   // backdrop. `groupOpacity` is only known from a resolved backdrop, so with
   // the backdrop not read or unmeasured the own-fill reading stands (any fade
   // is unknown there; the pair read is still the element's own text on fill).
-  const fadedOverBackdrop =
-    backdrop?.kind === 'color' &&
-    Number.isFinite(backdrop.groupOpacity) &&
-    backdrop.groupOpacity < 1;
-  if (own !== null && own.a >= 1 && !fadedOverBackdrop) {
+  if (own !== null && own.a >= 1 && !isFadedGroup(backdrop)) {
     return {
       kind: 'measured',
       ratio: contrastRatio(compositeOver(fg, own), own),

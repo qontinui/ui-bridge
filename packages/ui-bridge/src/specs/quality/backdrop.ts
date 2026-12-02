@@ -33,6 +33,21 @@ export function sourceOver(top: RGBA, under: RGBA): RGBA {
   };
 }
 
+/**
+ * Whether `backdrop` is a resolved colour whose group is faded: a finite
+ * `groupOpacity` below 1, or a served `map` (served only for a faded group,
+ * so it wins over a `groupOpacity` that disagrees). The one predicate both
+ * contrast and saturationConsistency use to read an element through its
+ * backdrop rather than its own fill alone.
+ */
+export function isFadedGroup(backdrop: ElementBackdrop | undefined): backdrop is ColorBackdrop {
+  if (backdrop?.kind !== 'color') return false;
+  return (
+    (Number.isFinite(backdrop.groupOpacity) && backdrop.groupOpacity < 1) ||
+    backdrop.map !== undefined
+  );
+}
+
 function isFiniteVector(v: unknown, length: number): v is number[] {
   return Array.isArray(v) && v.length === length && v.every((x) => Number.isFinite(x));
 }
