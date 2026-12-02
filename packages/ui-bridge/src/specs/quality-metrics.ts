@@ -1480,17 +1480,47 @@ function relativeChroma(lch: { l: number; c: number; h: number }): number {
   return lo > 0 ? Math.min(1, lch.c / lo) : 0;
 }
 
-const WHITE: RGBA = { r: 255, g: 255, b: 255, a: 1 };
+/** The element's collected opaque backdrop (`structure.backdrop`), or null when none resolved. */
+function backdropColour(el: ElementDesignData): RGBA | null {
+  const backdrop = el.structure?.backdrop;
+  if (backdrop?.kind !== 'color') return null;
+  const c = parseColor(backdrop.color);
+  return c !== null && c.a >= 1 ? c : null;
+}
+
+/**
+ * What a translucent text colour renders over: the element's own opaque fill,
+ * else its own translucent fill over the backdrop, else the backdrop; null
+ * when that needs a backdrop that did not resolve, or the own fill is unreadable.
+ */
+function textUnderlay(el: ElementDesignData, backdrop: RGBA | null): RGBA | null {
+  const raw: unknown = el.styles.backgroundColor;
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  const ownFill = parseColor(value);
+  if (ownFill === null && (!NON_COLOR_VALUES.has(value) || value === 'currentcolor')) return null;
+  if (ownFill !== null && ownFill.a >= 1) return ownFill;
+  if (backdrop === null) return null;
+  if (ownFill !== null && ownFill.a > 0) return compositeOver(ownFill, backdrop);
+  return backdrop;
+}
 
 /**
  * How consistent the palette's saturation is, compared within a colour role:
  * `text` (`color`) and `fill` (`backgroundColor`), over rendered elements
- * only. A translucent colour is first composited over white (its alpha stays
- * in its dedup key). A background lighter than OKLab L 0.85 with OKLCH chroma
- * below `LIGHT_TINT_MAX_CHROMA` is a near-neutral surface or pale tint: excluded, and its distinct colours counted in `excludedLightBackgrounds`. Neutrals —
- * OKLCH chroma below `NEUTRAL_CHROMA` — are excluded. Each role with 2+
- * DISTINCT chromatic colours is scored 100 - 100 x CV of their relative
- * chroma (`relativeChroma`); the score is the mean of those, weighted by
+ * only. A translucent colour is read as it renders: a fill composited over
+ * the element's collected backdrop (`structure.backdrop`), a text colour over
+ * the element's own effective background (its own opaque fill, else its own
+ * translucent fill over the backdrop, else the backdrop). A translucent colour
+ * with no resolved backdrop is excluded and counted in
+ * `translucentUnresolved`, never composited over an assumed white page.
+ * Colours are deduplicated by the rendered (composited) `rgb()`, so one
+ * translucent colour over two backdrops is two colours. A background lighter
+ * than OKLab L 0.85 with OKLCH chroma below `LIGHT_TINT_MAX_CHROMA` is a
+ * near-neutral surface or pale tint: excluded, and its distinct colours
+ * counted in `excludedLightBackgrounds`. Neutrals — OKLCH chroma below
+ * `NEUTRAL_CHROMA` — are excluded. Each role with 2+ DISTINCT chromatic
+ * colours is scored 100 - 100 x CV of their relative chroma
+ * (`relativeChroma`); the score is the mean of those, weighted by
  * distinct-colour count. Text and fill colours are never compared.
  */
 export const saturationConsistency: MetricFunction = (elements) => {
@@ -1499,18 +1529,24 @@ export const saturationConsistency: MetricFunction = (elements) => {
     fill: new Map(),
   };
   const lightBackgrounds = new Set<string>();
+  let translucentUnresolved = 0;
 
   for (const el of elements.filter(isRendered)) {
+    const backdrop = backdropColour(el);
     for (const prop of ['color', 'backgroundColor'] as const) {
       const parsed = parseColor(el.styles[prop]);
       if (!isVisibleColor(parsed)) continue;
-      // A translucent colour is read as it renders: composited over white (the
-      // backdrop wcagContrastCompliance assumes).
-      const shown = parsed.a < 1 ? compositeOver(parsed, WHITE) : parsed;
+      let shown: RGBA = parsed;
+      if (parsed.a < 1) {
+        const under = prop === 'backgroundColor' ? backdrop : textUnderlay(el, backdrop);
+        if (under === null) {
+          translucentUnresolved++;
+          continue;
+        }
+        shown = compositeOver(parsed, under);
+      }
       const lch = oklch(shown);
-      const rgb = `${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)}`;
-      const key =
-        parsed.a < 1 ? `rgba(${rgb}, ${Math.round(parsed.a * 100) / 100})` : `rgb(${rgb})`;
+      const key = `rgb(${Math.round(shown.r)}, ${Math.round(shown.g)}, ${Math.round(shown.b)})`;
       if (
         prop === 'backgroundColor' &&
         lch.l > LIGHT_BACKGROUND_L &&
@@ -1550,6 +1586,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
       unmeasured: 'no colour role has 2+ distinct chromatic colours',
       roles,
       excludedLightBackgrounds: lightBackgrounds.size,
+      translucentUnresolved,
     });
 
   const score = weighted / weight;
@@ -1565,6 +1602,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
   return makeResult('saturationConsistency', 'Saturation Consistency', 'color', score, findings, {
     roles,
     excludedLightBackgrounds: lightBackgrounds.size,
+    translucentUnresolved,
   });
 };
 
