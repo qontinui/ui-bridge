@@ -89,6 +89,22 @@ function makeElement(
   };
 }
 
+/** `el` with a structure whose backdrop is the opaque `color`, read from an ancestor. */
+function withBackdrop(el: ElementDesignData, color: string): ElementDesignData {
+  return {
+    ...el,
+    structure: {
+      tagName: 'p',
+      visible: true,
+      scrollWidth: el.rect.width,
+      clientWidth: el.rect.width,
+      scrollHeight: el.rect.height,
+      clientHeight: el.rect.height,
+      backdrop: { kind: 'color', color, from: 'ancestor', groupOpacity: 1 },
+    },
+  };
+}
+
 function makeContainer(
   id: string,
   rect: { x: number; y: number; width: number; height: number }
@@ -623,33 +639,45 @@ describe('colour metrics read oklch', () => {
     expect(painted.score).toBeLessThan(100);
   });
 
-  it('wcagContrastCompliance composites a partly transparent background over its assumed white page, and counts the assumption', () => {
-    const elements = [
-      // A dark translucent background over white renders mid grey, and #767676
-      // on that grey fails (~1.1:1). On the raw channels (#767676 on black,
-      // ~4.6:1) it would pass, so the composite is what decides.
-      makeElement(
-        'veil',
-        'paragraph',
-        { x: 0, y: 0, width: 200, height: 20 },
-        {
-          color: '#767676',
-          backgroundColor: 'rgba(0, 0, 0, 0.5)',
-        }
-      ),
-      makeElement(
-        'own',
-        'paragraph',
-        { x: 0, y: 30, width: 200, height: 20 },
-        {
-          color: '#000000',
-          backgroundColor: '#ffffff',
-        }
-      ),
-    ];
-    const result = wcagContrastCompliance(elements, DEFAULT_VIEWPORT);
-    expect(result.findings[0].elementIds).toEqual(['veil']);
-    expect(result.rawData).toMatchObject({ passing: 1, total: 2, assumedWhiteBackdrop: 1 });
+  it('wcagContrastCompliance composites a partly transparent background over the painted backdrop, not a white page', () => {
+    // rgba(0, 0, 0, 0.5) over the dark backdrop rgb(17, 24, 39) renders
+    // rgb(8.5, 12, 19.5), and #8a8a8a on it passes (~5.7:1). Over a white
+    // backdrop the same veil renders mid grey and #8a8a8a fails (~1.2:1): the
+    // painted backdrop decides, not an assumed white page.
+    const veil = (backdrop: string) =>
+      withBackdrop(
+        makeElement(
+          'veil',
+          'paragraph',
+          { x: 0, y: 0, width: 200, height: 20 },
+          {
+            color: '#8a8a8a',
+            backgroundColor: 'rgba(0, 0, 0, 0.5)',
+          }
+        ),
+        backdrop
+      );
+    const own = makeElement(
+      'own',
+      'paragraph',
+      { x: 0, y: 30, width: 200, height: 20 },
+      {
+        color: '#000000',
+        backgroundColor: '#ffffff',
+      }
+    );
+    const dark = wcagContrastCompliance([veil('rgb(17, 24, 39)'), own], DEFAULT_VIEWPORT);
+    expect(dark.findings).toEqual([]);
+    expect(dark.score).toBe(100);
+    expect(dark.rawData).toMatchObject({
+      passing: 2,
+      total: 2,
+      backdropFrom: { own: 1, ancestor: 1, canvas: 0, canvasDefault: 0 },
+    });
+    expect(dark.rawData).not.toHaveProperty('assumedWhiteBackdrop');
+    const white = wcagContrastCompliance([veil('rgb(255, 255, 255)'), own], DEFAULT_VIEWPORT);
+    expect(white.findings[0].elementIds).toEqual(['veil']);
+    expect(white.rawData).toMatchObject({ passing: 1, total: 2 });
   });
 
   it('customPropertyConsistency drops a parsed colour that is not shown, and keeps an unreadable one', () => {
@@ -705,8 +733,12 @@ describe('colour metrics read oklch', () => {
       ),
     ];
     const result = wcagContrastCompliance(elements, DEFAULT_VIEWPORT);
-    // White text on a dark p3 panel is not scored as white-on-white.
-    expect(result.findings).toEqual([]);
+    // White text on a dark p3 panel is not scored as white-on-white: no
+    // failure, only the info finding that one element was not measured.
+    expect(result.findings.map((f) => f.severity)).toEqual(['info']);
+    expect(result.findings[0].message).toMatch(
+      /1 text element\(s\) were not measured.*ownBackground 1/
+    );
     expect(result.rawData).toMatchObject({ passing: 1, total: 1, unreadableBackground: 1 });
   });
 
@@ -752,7 +784,7 @@ describe('colour metrics read oklch', () => {
     ).toThrow(/from 0 to 100/);
   });
 
-  it('wcagContrastCompliance reads a CSS-wide keyword background as no background', () => {
+  it('wcagContrastCompliance reads a CSS-wide keyword background as no background, measured over the backdrop read', () => {
     const elements = ['unset', 'REVERT', 'Inherit', 'none'].map((backgroundColor, i) =>
       makeElement(
         `k${i}`,
@@ -764,11 +796,26 @@ describe('colour metrics read oklch', () => {
         }
       )
     );
-    const result = wcagContrastCompliance(elements, DEFAULT_VIEWPORT);
-    expect(result.rawData).toMatchObject({
-      total: 4,
+    // No backdrop was read: not measured, and never against an assumed white page.
+    const unread = wcagContrastCompliance(elements, DEFAULT_VIEWPORT);
+    expect(unread.score).toBeNull();
+    expect(unread.rawData).toMatchObject({
+      total: 0,
       unreadableBackground: 0,
-      assumedWhiteBackdrop: 4,
+      unmeasuredCount: 4,
+      unmeasuredBy: { notRead: 4, ownBackground: 0 },
+    });
+    // With a white backdrop supplied, all four are measured over it.
+    const read = wcagContrastCompliance(
+      elements.map((e) => withBackdrop(e, 'rgb(255, 255, 255)')),
+      DEFAULT_VIEWPORT
+    );
+    expect(read.rawData).toMatchObject({
+      total: 4,
+      passing: 4,
+      unreadableBackground: 0,
+      unmeasuredCount: 0,
+      backdropFrom: { ancestor: 4 },
     });
   });
 

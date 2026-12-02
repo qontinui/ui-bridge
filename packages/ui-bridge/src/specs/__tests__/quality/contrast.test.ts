@@ -1,0 +1,181 @@
+/**
+ * `wcagContrastCompliance` reads the backdrop the page paints
+ * (`structure.backdrop`), never an assumed white page, and scores `null` when
+ * nothing, or a majority, could not be measured.
+ *
+ * Plan: 2026-12-02-wcag-contrast-compliance-resolves-the-painted-backdrop-not-white (Phase 4)
+ */
+
+import { describe, expect, it } from 'vitest';
+import {
+  CONTRAST_UNMEASURED_MAX_SHARE,
+  measureElementContrast,
+  wcagContrastCompliance,
+} from '../../quality/contrast';
+import type { ElementBackdrop } from '../../../core/types';
+import { DESKTOP, el } from './fixtures';
+
+const rect = { x: 0, y: 0, width: 200, height: 20 };
+
+/** A text element with the given styles and (when given) a collected backdrop. */
+function text(id: string, styleOverrides: Record<string, string>, backdrop?: ElementBackdrop) {
+  return el(id, 'paragraph', rect, backdrop ? { tagName: 'p', backdrop } : undefined, {
+    backgroundColor: 'rgba(0, 0, 0, 0)',
+    ...styleOverrides,
+  });
+}
+
+const dark = (
+  color: string,
+  from: 'ancestor' | 'canvas' | 'canvasDefault' = 'ancestor',
+  groupOpacity = 1
+): ElementBackdrop => ({ kind: 'color', color, from, groupOpacity });
+
+describe('wcagContrastCompliance reads the painted backdrop', () => {
+  it('light text on a dark painted backdrop passes', () => {
+    const result = wcagContrastCompliance(
+      [text('t', { color: '#ffffff' }, dark('rgb(18, 18, 18)', 'canvasDefault'))],
+      DESKTOP
+    );
+    expect(result.score).toBe(100);
+    expect(result.rawData).toMatchObject({
+      passing: 1,
+      total: 1,
+      unmeasuredCount: 0,
+      backdropFrom: { own: 0, ancestor: 0, canvas: 0, canvasDefault: 1 },
+    });
+  });
+
+  it('the live shape: 2784 transparent elements with rgb(138, 138, 138) text over rgb(17, 24, 39) pass', () => {
+    const page = Array.from({ length: 2784 }, (_, i) =>
+      text(`t${i}`, { color: 'rgb(138, 138, 138)' }, dark('rgb(17, 24, 39)'))
+    );
+    const result = wcagContrastCompliance(page, DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.findings).toEqual([]);
+    expect(result.rawData).toEqual({
+      passing: 2784,
+      total: 2784,
+      unmeasuredCount: 0,
+      unmeasuredBy: { ownBackground: 0, image: 0, unparseable: 0, escapes: 0, notRead: 0 },
+      backdropFrom: { own: 0, ancestor: 2784, canvas: 0, canvasDefault: 0 },
+      unreadableBackground: 0,
+    });
+  });
+
+  it('the null line is a majority unmeasured: share 0.5 exactly', () => {
+    expect(CONTRAST_UNMEASURED_MAX_SHARE).toBe(0.5);
+  });
+
+  it('3 measured + 4 notRead is null, naming notRead', () => {
+    const page = [
+      ...[0, 1, 2].map((i) => text(`m${i}`, { color: '#ffffff' }, dark('rgb(17, 24, 39)'))),
+      ...[0, 1, 2, 3].map((i) => text(`u${i}`, { color: '#ffffff' })),
+    ];
+    const result = wcagContrastCompliance(page, DESKTOP);
+    expect(result.score).toBeNull();
+    expect(result.findings).toEqual([]);
+    expect(result.rawData).toMatchObject({
+      passing: 3,
+      total: 3,
+      unmeasuredCount: 4,
+      unmeasuredBy: { notRead: 4 },
+    });
+    expect(result.rawData?.unmeasured).toBe(
+      '4 of 7 text elements (57%) sit over a backdrop that could not be read (notRead 4); a score over the 3 measured would not describe the page.'
+    );
+  });
+
+  it('4 measured + 3 unmeasured keeps the score and adds an info finding', () => {
+    const page = [
+      ...[0, 1, 2, 3].map((i) => text(`m${i}`, { color: '#ffffff' }, dark('rgb(17, 24, 39)'))),
+      text('e', { color: '#ffffff' }, { kind: 'unmeasured', reason: 'escapes' }),
+      text('i', { color: '#ffffff' }, { kind: 'unmeasured', reason: 'image' }),
+      text('n', { color: '#ffffff' }),
+    ];
+    const result = wcagContrastCompliance(page, DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0].severity).toBe('info');
+    expect(result.findings[0].message).toBe(
+      '3 text element(s) were not measured: their backdrop could not be read (image 1, escapes 1, notRead 1).'
+    );
+    expect(result.rawData).toMatchObject({
+      unmeasuredCount: 3,
+      unmeasuredBy: { image: 1, escapes: 1, notRead: 1, ownBackground: 0, unparseable: 0 },
+    });
+  });
+
+  it('at exactly half unmeasured (2 + 2) the score stands', () => {
+    const page = [
+      text('m0', { color: '#ffffff' }, dark('rgb(17, 24, 39)')),
+      text('m1', { color: '#ffffff' }, dark('rgb(17, 24, 39)')),
+      text('u0', { color: '#ffffff' }),
+      text('u1', { color: '#ffffff' }),
+    ];
+    const result = wcagContrastCompliance(page, DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.rawData?.unmeasured).toBeUndefined();
+  });
+
+  it('an own gradient is image, even over an own opaque colour', () => {
+    const gradient = 'linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255))';
+    const page = [
+      text('g', { color: '#ffffff', backgroundImage: gradient }, dark('rgb(17, 24, 39)')),
+      text(
+        'gc',
+        { color: '#ffffff', backgroundColor: 'rgb(0, 0, 0)', backgroundImage: gradient },
+        dark('rgb(17, 24, 39)')
+      ),
+    ];
+    expect(page.map((e) => measureElementContrast(e))).toEqual([
+      { kind: 'unmeasured', reason: 'image' },
+      { kind: 'unmeasured', reason: 'image' },
+    ]);
+    const result = wcagContrastCompliance(page, DESKTOP);
+    expect(result.score).toBeNull();
+    expect(result.rawData).toMatchObject({ total: 0, unmeasuredBy: { image: 2 } });
+  });
+
+  it('a backdrop colour outside the grammar is unparseable, not white', () => {
+    expect(
+      measureElementContrast(text('p', { color: '#000000' }, dark('color(display-p3 1 1 1)')))
+    ).toEqual({ kind: 'unmeasured', reason: 'unparseable' });
+  });
+
+  it('groupOpacity 0.5 fades the foreground before the ratio', () => {
+    const white = measureElementContrast(
+      text('w', { color: '#ffffff' }, dark('rgb(17, 24, 39)', 'ancestor', 0.5))
+    );
+    expect(white).toMatchObject({
+      kind: 'measured',
+      text: { r: 136, g: 139.5, b: 147, a: 1 },
+      under: { r: 17, g: 24, b: 39, a: 1 },
+      from: 'ancestor',
+    });
+    expect(white.kind === 'measured' && white.ratio).toBeCloseTo(5.2292, 4);
+    // rgb(150, 150, 150) passes at full opacity (6.0:1) and fails faded (2.45:1).
+    const grey = (g: number) =>
+      wcagContrastCompliance(
+        [text('g', { color: 'rgb(150, 150, 150)' }, dark('rgb(17, 24, 39)', 'ancestor', g))],
+        DESKTOP
+      );
+    expect(grey(1).score).toBe(100);
+    expect(grey(0.5).score).toBe(0);
+  });
+
+  it('a translucent own background is faded by groupOpacity and composited over the backdrop', () => {
+    const reading = measureElementContrast(
+      text(
+        'v',
+        { color: 'rgb(255, 255, 255)', backgroundColor: 'rgba(255, 255, 255, 0.5)' },
+        dark('rgb(0, 0, 0)', 'ancestor', 0.5)
+      )
+    );
+    // Own 50% white at group 0.5 → 25% white over black: rgb(63.75, 63.75, 63.75).
+    expect(reading).toMatchObject({
+      kind: 'measured',
+      under: { r: 63.75, g: 63.75, b: 63.75, a: 1 },
+    });
+  });
+});
