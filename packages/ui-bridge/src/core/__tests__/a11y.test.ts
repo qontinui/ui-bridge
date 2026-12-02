@@ -38,6 +38,30 @@ describe('registeredRowRole', () => {
     expect(registeredRowRole(div('x-a'), 'button')).toBe('button');
   });
 
+  // Review round 5: an explicit registration role beats a tag's IMPLICIT role.
+  function el(tag: string, attrs: Record<string, string> = {}): HTMLElement {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    document.body.appendChild(e);
+    return e;
+  }
+
+  it('a hint beats the implicit role of an <a href>', () => {
+    expect(registeredRowRole(el('a', { href: '#x' }), 'button')).toBe('button');
+  });
+
+  it('a hint beats the implicit role of an <li>', () => {
+    expect(registeredRowRole(el('li'), 'menuitem')).toBe('menuitem');
+  });
+
+  it('with no hint an <a href> is its implicit link', () => {
+    expect(registeredRowRole(el('a', { href: '#x' }), undefined)).toBe('link');
+  });
+
+  it('with no hint a native <button> is its implicit button', () => {
+    expect(registeredRowRole(el('button'), undefined)).toBe('button');
+  });
+
   it('a live recognised role beats a stale hint', () => {
     expect(registeredRowRole(div('link'), 'button')).toBe('link');
   });

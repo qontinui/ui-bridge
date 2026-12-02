@@ -73,10 +73,17 @@ function build(): UIBridgeRegistry {
   // A native <button> registered as a kind that implies no role.
   add('nativecustom', document.createElement('button'), 'custom');
 
-  // An <a href> registered as a button: the computed role wins over the kind.
+  // An <a href> registered as a button, with no role option: the tag's
+  // implicit role (link) wins over the registered kind.
   const anchor = document.createElement('a');
   anchor.setAttribute('href', '#x');
   add('anchor', anchor, 'button');
+
+  // An <a href> registered with the role option `button`: an explicit
+  // registration role beats the tag's implicit role (`registeredRowRole`).
+  const hintedAnchor = document.createElement('a');
+  hintedAnchor.setAttribute('href', '#y');
+  add('hintedanchor', hintedAnchor, 'custom', 'button');
 
   return reg;
 }
@@ -97,7 +104,7 @@ async function ids(
 }
 
 const CASES: Array<[role: string, expected: string[]]> = [
-  ['button', ['a1', 'nativecustom']],
+  ['button', ['a1', 'hintedanchor', 'nativecustom']],
   ['link', ['anchor']],
   ['textbox', []],
   ['x-a', ['a2']],

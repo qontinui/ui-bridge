@@ -98,9 +98,10 @@ describe('aiSemanticSearch role filter uses the one role rule', () => {
 });
 
 // Plan 2026-12-01-ui-bridge-role-rule-reaches-every-role-surface (Phase 2): the
-// filter reads `semanticRole` of the row role (the live computed role, else the
-// registration hint) and the kind — not the registration hint alone — and the
-// result reports that same role.
+// filter reads `semanticRole` of the row role (`registeredRowRole`: the live
+// explicit role, else a recognised hint, else the tag's implicit role, else an
+// unrecognised live token, else the hint as written) and the kind — not the
+// registration hint alone — and the result reports that same role.
 describe('aiSemanticSearch finds an element by its live or implicit role', () => {
   function registerBare(id: string, el: HTMLElement, type: string, label: string): void {
     el.textContent = label;

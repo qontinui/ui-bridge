@@ -112,26 +112,39 @@ export function computeRoleSafe(node: Element): string | undefined {
 /**
  * The role a registered element's row carries, recognised roles first across
  * the live element and the registration hint (`el.role`: the
- * `data-ui-bridge-role` attribute or the `role` option):
+ * `data-ui-bridge-role` attribute or the `role` option), and an explicit role
+ * before a tag's implicit one:
  *
- * 1. the live computed role ({@link computeRoleSafe}: the explicit role, else
- *    the tag's implicit role) when it is a recognised role;
+ * 1. the live `role` attribute's first recognised token
+ *    ({@link explicitAriaRole});
  * 2. else the hint's first recognised token (lower-cased);
- * 3. else the live computed role as it reads (an unrecognised token);
- * 4. else the hint as written.
+ * 3. else the live computed role ({@link computeRoleSafe}) when it is a
+ *    recognised role — the tag's implicit role (`<a href>` is a link);
+ * 4. else the live computed role as it reads (an unrecognised token);
+ * 5. else the hint as written.
  *
- * So a recognised hint is never lost behind an unrecognised live token
- * (`<div role="x-a">` with hint `button` is a button), while a live
- * recognised role still beats a stale hint. `serializeRegisteredElement`
- * reports it as the row's `role`, and the engine's `aiSemanticSearch` reads the
- * same value, so the two semantic-search surfaces start from one row role.
+ * So a live explicit role beats a stale hint (`<div role="link">` with hint
+ * `button` is a link), an explicit registration role beats the tag's implicit
+ * role (`<a href>` registered with `role: 'button'` is a button), and a
+ * recognised hint is never lost behind an unrecognised live token
+ * (`<div role="x-a">` with hint `button` is a button).
+ * `serializeRegisteredElement` reports it as the row's `role`, and the
+ * engine's `aiSemanticSearch` reads the same value.
  */
 export function registeredRowRole(
   node: Element | null | undefined,
   hint: string | undefined
 ): string | undefined {
-  const live = node ? computeRoleSafe(node) : undefined;
-  return ariaRoleFromAttr(live) ?? ariaRoleFromAttr(hint) ?? live ?? hint ?? undefined;
+  const explicit = node ? explicitAriaRole(node) : null;
+  const computed = node ? computeRoleSafe(node) : undefined;
+  return (
+    explicit ??
+    ariaRoleFromAttr(hint) ??
+    ariaRoleFromAttr(computed) ??
+    computed ??
+    hint ??
+    undefined
+  );
 }
 
 /**
