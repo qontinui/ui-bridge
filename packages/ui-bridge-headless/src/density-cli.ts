@@ -56,6 +56,7 @@
 
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isEntryModule } from './entry-guard.js';
+import { redactSecrets } from './redact-secrets.js';
 import {
   DensityCliArgError,
   densityCliVersion,
@@ -339,7 +340,7 @@ async function main(): Promise<void> {
       }
       if (stream === process.stdout) {
         // Exit once the line is written, as every other exit here does.
-        process.stderr.write(`ui-bridge-density: internal error: stdout: ${err.message}\n`, () =>
+        process.stderr.write(`ui-bridge-density: internal error: stdout: ${redactSecrets(err.message)}\n`, () =>
           process.exit(1)
         );
         return;
@@ -418,7 +419,7 @@ if (isEntryModule(import.meta.url)) {
     internalErrorExit = true;
     // Exit once the stack is written: an asynchronous stderr could drop it.
     process.stderr.write(
-      `ui-bridge-density: internal error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`,
+      `ui-bridge-density: internal error: ${redactSecrets(err instanceof Error ? (err.stack ?? err.message) : String(err))}\n`,
       () => process.exit(1)
     );
   });
