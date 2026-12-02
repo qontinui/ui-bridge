@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   parseArgs,
+  buildLoginTransportOptions,
   validateArgs,
   LoginCliArgError,
   USAGE,
@@ -300,5 +301,25 @@ describe('stripOneTrailingNewline', () => {
 
   it('leaves a value with no trailing newline untouched', () => {
     expect(stripOneTrailingNewline('pw')).toBe('pw');
+  });
+});
+
+describe('buildLoginTransportOptions', () => {
+  it('--quiet drops forwarded browser console (forwardConsole: false)', () => {
+    expect(buildLoginTransportOptions(parseArgs([...CREDS, '--quiet'])).forwardConsole).toBe(false);
+  });
+
+  it('without --quiet, forwards (redacted) browser console', () => {
+    expect(buildLoginTransportOptions(parseArgs([...CREDS])).forwardConsole).toBe(true);
+  });
+
+  it('keeps the launch options the CLI always used', () => {
+    expect(buildLoginTransportOptions(parseArgs([...CREDS, '--headed']))).toEqual({
+      targetUrl: 'https://qontinui.io/login',
+      waitForSettle: false,
+      readyTimeoutMs: 45000,
+      headed: true,
+      forwardConsole: true,
+    });
   });
 });

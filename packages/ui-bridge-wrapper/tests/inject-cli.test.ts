@@ -601,3 +601,15 @@ describe('parseArgs — integer values are read whole', () => {
     expect(parseArgs([...BASE, '--settle-quiet', '0']).settleQuietMs).toBe(0);
   });
 });
+
+describe('--quiet and browser console forwarding', () => {
+  it('--quiet drops forwarded browser console (forwardConsole: false)', () => {
+    const args = parseArgs(['--url', 'http://localhost:3001/x', '--exec', 'find {}', '--quiet']);
+    expect(buildTransportOptions(args).forwardConsole).toBe(false);
+  });
+
+  it('without --quiet, forwarding stays at the transport default', () => {
+    const args = parseArgs(['--url', 'http://localhost:3001/x', '--exec', 'find {}']);
+    expect('forwardConsole' in buildTransportOptions(args)).toBe(false);
+  });
+});
