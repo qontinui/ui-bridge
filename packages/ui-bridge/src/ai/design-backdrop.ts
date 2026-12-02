@@ -6,15 +6,36 @@
  *
  * The walk steps by `paintParent` (the flat tree: a slotted element's parent
  * is its slot; a top-layer element has none) and composites each layer's
- * `background-color` and `opacity` under what it has, premultiplied, until the
- * composite is opaque at a layer with no `opacity < 1` at or above it. It stops
- * BEFORE `body` / `html` and hands over to `pageCanvas`, which folds the root,
- * then the body, over the Canvas colour once. A `background-image` on any
- * layer reached is `image`, a colour outside the grammar is `unparseable`, and
- * an out-of-flow element (the element itself, or one in the walk below the
- * resolved layer) outside the resolved layer's box is `escapes` — what paints
- * under it may not be an ancestor. The element's own background is NOT folded
- * in; the metrics composite it, so the own / ancestor split stays visible.
+ * `background-color` under what it has and its `opacity` over it,
+ * premultiplied. It stops at the first layer whose own colour is opaque with
+ * no `opacity < 1` at or above it (`from: 'ancestor'`), else it reaches the
+ * page and composites over the canvas `pageCanvas` resolves (`from: 'canvas'`
+ * or `'canvasDefault'`).
+ *
+ * The page: CSS propagates the body's background to the canvas only when the
+ * root's is transparent. So when the root paints (`pageCanvas` `from:
+ * 'root'`), the body is an ordinary layer of the walk — its image, colour and
+ * opacity read like any other — and the root's colour is the canvas under it.
+ * Otherwise the body's background IS the canvas (folded in once by
+ * `pageCanvas`), and only its opacity is applied. The root's opacity is
+ * applied to everything above the canvas.
+ *
+ * Stop rules: a `background-image` on any layer reached is `image`, a colour
+ * outside the grammar is `unparseable`, and `escapes` when what paints under
+ * the element may not be an ancestor: an out-of-flow (`absolute` / `fixed`)
+ * element — the element itself or one in the walk — outside the resolved
+ * layer's box, a `position: fixed` element over the canvas (scrolled content
+ * passes under it), or a top-layer element with no paint parent. An
+ * `absolute` element over the canvas is not `escapes`: the canvas has no box,
+ * it lies under the whole page.
+ *
+ * The element's own background is NOT folded in; the metrics composite it, so
+ * the own / ancestor split stays visible.
+ *
+ * Every node's chain is memoised once per pass. A chain is an affine map from
+ * what a node's descendants composited (premultiplied) to the final pixel, so
+ * a node's chain is its own layer composed with its paint parent's chain,
+ * independent of which child asked.
  */
 
 import type { ElementBackdrop } from '../core/types';
@@ -28,28 +49,50 @@ type BackdropStyle = Pick<
   'backgroundColor' | 'backgroundImage' | 'colorScheme' | 'opacity' | 'position'
 >;
 
-/** A premultiplied colour. */
-interface Premul {
-  r: number;
-  g: number;
-  b: number;
-  a: number;
+/** A premultiplied colour as `[r, g, b, a]`. */
+type Vec = [number, number, number, number];
+/** A 4x4 matrix, row-major. */
+type Mat = number[];
+
+/**
+ * An affine map `v => m·v + c` on premultiplied colours. Source-over under a
+ * layer `B` faded by `o` is `v => o·(v + B - v.a·B)`: affine in `v`.
+ */
+interface Affine {
+  m: Mat;
+  c: Vec;
 }
 
-const CLEAR: Premul = { r: 0, g: 0, b: 0, a: 0 };
-
-/** Porter-Duff source-over, premultiplied. */
-function over(src: Premul, dst: Premul): Premul {
-  const k = 1 - src.a;
-  return { r: src.r + dst.r * k, g: src.g + dst.g * k, b: src.b + dst.b * k, a: src.a + dst.a * k };
+function identity(scaleBy = 1): Mat {
+  const m = new Array<number>(16).fill(0);
+  for (let i = 0; i < 4; i++) m[i * 5] = scaleBy;
+  return m;
 }
 
-function premultiply(c: RGBA): Premul {
-  return { r: c.r * c.a, g: c.g * c.a, b: c.b * c.a, a: c.a };
+/** `v => o·(v over b)`, with `b` premultiplied. */
+function layerMap(b: Vec, o: number): Affine {
+  const m = identity(o);
+  for (let i = 0; i < 4; i++) m[i * 4 + 3] -= o * b[i];
+  return { m, c: [o * b[0], o * b[1], o * b[2], o * b[3]] };
 }
 
-function scale(p: Premul, f: number): Premul {
-  return { r: p.r * f, g: p.g * f, b: p.b * f, a: p.a * f };
+/** `outer ∘ inner`: apply `inner`, then `outer`. */
+function compose(outer: Affine, inner: Affine): Affine {
+  const m = new Array<number>(16).fill(0);
+  const c: Vec = [outer.c[0], outer.c[1], outer.c[2], outer.c[3]];
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j < 4; j++) {
+      let sum = 0;
+      for (let k = 0; k < 4; k++) sum += outer.m[i * 4 + k] * inner.m[k * 4 + j];
+      m[i * 4 + j] = sum;
+      c[i] += outer.m[i * 4 + j] * inner.c[j];
+    }
+  }
+  return { m, c };
+}
+
+function premultiply(c: RGBA): Vec {
+  return [c.r * c.a, c.g * c.a, c.b * c.a, c.a];
 }
 
 /** Alpha within this of 1 is opaque (float drift from compositing). */
@@ -57,10 +100,10 @@ const OPAQUE_EPSILON = 1e-6;
 /** A box edge may sit this far outside the layer's box and still be inside. */
 const CONTAIN_TOLERANCE_PX = 1;
 
-function rgbString(p: Premul): string {
-  // `p.a` is 1 here, so the premultiplied channels are the colour.
-  const c = (v: number) => Math.round(Math.min(255, Math.max(0, v)));
-  return `rgb(${c(p.r)}, ${c(p.g)}, ${c(p.b)})`;
+function rgbString(v: Vec): string {
+  // The final pixel is opaque, so the premultiplied channels are the colour.
+  const c = (x: number) => Math.round(Math.min(255, Math.max(0, x)));
+  return `rgb(${c(v[0])}, ${c(v[1])}, ${c(v[2])})`;
 }
 
 function opacityOf(st: BackdropStyle): number {
@@ -81,32 +124,32 @@ function contains(outer: DOMRect, inner: DOMRect): boolean {
   );
 }
 
-/** What a paint parent's chain resolves to, for any child that paints nothing itself. */
+/** A node's chain: what its descendants' composite becomes, up to the resolved layer. */
 type Chain =
   | {
       kind: 'color';
-      color: string;
+      map: Affine;
       from: 'ancestor' | 'canvas' | 'canvasDefault';
-      /** Product of the opacities walked, from the paint parent to the resolved layer. */
+      /** Product of the opacities from this node to the resolved layer. */
       opacity: number;
-      /** The resolved layer; null for the canvas (it has no box, nothing escapes it). */
+      /** The resolved layer; null for the canvas (it has no box). */
       layer: Element | null;
     }
   | { kind: 'unmeasured'; reason: 'image' | 'unparseable' | 'escapes' };
 
-/** The page canvas, premultiplied (opaque), or why it is unreadable. */
-type PageBase =
-  | { kind: 'color'; under: Premul; from: 'canvas' | 'canvasDefault' }
-  | { kind: 'unmeasured'; reason: 'image' | 'unparseable' };
+/** A per-pass resolver; `resolvedNodes` counts the chains computed (each node once). */
+export interface BackdropResolver {
+  (el: Element): ElementBackdrop;
+  readonly resolvedNodes: number;
+}
 
 /**
- * A resolver for one collection pass: `(el) => ElementBackdrop`. Every style
- * read goes through one per-pass cache (the `readStyle` hook
- * `effectiveOpacity` takes), and each paint parent's chain is memoised, so
- * 500 siblings under one painted parent read that parent's style once. Scope
- * it to ONE pass: styles may change between collections.
+ * A resolver for one collection pass. Every style read goes through one
+ * per-pass cache (the `readStyle` hook `effectiveOpacity` takes), and every
+ * node's chain is memoised. Scope it to ONE pass: styles may change between
+ * collections.
  */
-export function backdropResolver(doc: Document = document): (el: Element) => ElementBackdrop {
+export function backdropResolver(doc: Document = document): BackdropResolver {
   const view = doc.defaultView ?? window;
   const styles = new Map<Element, BackdropStyle>();
   const readStyle = (el: Element): BackdropStyle => {
@@ -119,90 +162,91 @@ export function backdropResolver(doc: Document = document): (el: Element) => Ele
   };
   const opacityMemo = new Map<Element, number>();
   const chains = new Map<Element, Chain>();
-  let canvas: PageBase | null = null;
+  let resolvedNodes = 0;
 
-  const pageBase = (): PageBase => {
-    if (canvas) return canvas;
-    const c = pageCanvas(doc, readStyle);
-    canvas =
-      c.kind === 'unreadable'
-        ? { kind: 'unmeasured', reason: c.reason }
-        : {
-            kind: 'color',
-            under: premultiply(c.rgba),
-            from: c.from === 'canvasDefault' ? 'canvasDefault' : 'canvas',
-          };
-    return canvas;
+  const canvas = pageCanvas(doc, readStyle);
+  const root = doc.documentElement;
+  const body = doc.body;
+
+  /** The canvas: `v => v over base`. */
+  const canvasChain = (): Chain => {
+    if (canvas.kind === 'unreadable') return { kind: 'unmeasured', reason: canvas.reason };
+    return {
+      kind: 'color',
+      map: layerMap(premultiply(canvas.rgba), 1),
+      from: canvas.from === 'canvasDefault' ? 'canvasDefault' : 'canvas',
+      opacity: 1,
+      layer: null,
+    };
   };
 
-  /** `acc` (premultiplied, what the walk gathered) over the page base. */
-  const onPage = (acc: Premul, opacity: number): Chain => {
-    const base = pageBase();
-    if (base.kind === 'unmeasured') return base;
-    const color = rgbString(over(acc, base.under));
-    return { kind: 'color', color, from: base.from, opacity, layer: null };
-  };
+  /** `parent`'s chain after a layer whose own map is `own` and opacity `o`. */
+  const above = (parent: Chain, own: Affine, o: number): Chain =>
+    parent.kind === 'unmeasured'
+      ? parent
+      : { ...parent, map: compose(parent.map, own), opacity: parent.opacity * o };
 
-  const isPage = (el: Element): boolean => el === doc.body || el === doc.documentElement;
-
-  /** Walk from `start` (a paint parent) up to an opaque layer or the canvas. */
-  const walk = (start: Element): Chain => {
-    let acc = CLEAR;
-    let opacity = 1;
-    const floating: Element[] = [];
-    for (let x: Element | null = start; ; x = paintParent(x)) {
-      if (x === null) return { kind: 'unmeasured', reason: 'escapes' };
-      if (isPage(x)) return onPage(acc, opacity);
-      const st = readStyle(x);
-      if (hasBackgroundImage(st.backgroundImage)) return { kind: 'unmeasured', reason: 'image' };
-      const bg = readBackgroundColor(st.backgroundColor);
-      if (bg === null) return { kind: 'unmeasured', reason: 'unparseable' };
-      const o = opacityOf(st);
-      acc = scale(over(acc, premultiply(bg)), o);
-      opacity *= o;
-      if (
-        acc.a >= 1 - OPAQUE_EPSILON &&
-        effectiveOpacity(x, view, opacityMemo, { readStyle }) === 1
-      ) {
-        const box = x.getBoundingClientRect();
-        for (const f of floating) {
-          if (!contains(box, f.getBoundingClientRect())) {
-            return { kind: 'unmeasured', reason: 'escapes' };
-          }
-        }
-        return { kind: 'color', color: rgbString(acc), from: 'ancestor', opacity, layer: x };
-      }
-      if (outOfFlow(st)) floating.push(x);
+  const compute = (x: Element): Chain => {
+    const st = readStyle(x);
+    const o = opacityOf(st);
+    if (x === root) return above(canvasChain(), { m: identity(o), c: [0, 0, 0, 0] }, o);
+    if (x === body && canvas.kind === 'color' && canvas.from !== 'root') {
+      // The body's background is the canvas already: only its opacity applies.
+      return above(chainOf(root), { m: identity(o), c: [0, 0, 0, 0] }, o);
     }
+    if (hasBackgroundImage(st.backgroundImage)) return { kind: 'unmeasured', reason: 'image' };
+    const bg = readBackgroundColor(st.backgroundColor);
+    if (bg === null) return { kind: 'unmeasured', reason: 'unparseable' };
+    const own = layerMap(premultiply(bg), o);
+    if (bg.a >= 1 - OPAQUE_EPSILON && effectiveOpacity(x, view, opacityMemo, { readStyle }) === 1) {
+      return { kind: 'color', map: own, from: 'ancestor', opacity: 1, layer: x };
+    }
+    const next = paintParent(x);
+    if (next === null) return { kind: 'unmeasured', reason: 'escapes' };
+    const parent = chainOf(next);
+    if (parent.kind === 'unmeasured') return parent;
+    if (outOfFlow(st)) {
+      if (parent.layer === null ? st.position === 'fixed' : !containedIn(parent.layer, x)) {
+        return { kind: 'unmeasured', reason: 'escapes' };
+      }
+    }
+    return above(parent, own, o);
   };
 
-  const chainOf = (parent: Element): Chain => {
-    let chain = chains.get(parent);
+  const containedIn = (layer: Element, x: Element): boolean =>
+    contains(layer.getBoundingClientRect(), x.getBoundingClientRect());
+
+  const chainOf = (x: Element): Chain => {
+    let chain = chains.get(x);
     if (!chain) {
-      chain = walk(parent);
-      chains.set(parent, chain);
+      resolvedNodes++;
+      chain = compute(x);
+      chains.set(x, chain);
     }
     return chain;
   };
 
-  return (el: Element): ElementBackdrop => {
+  const resolve = (el: Element): ElementBackdrop => {
+    const st = readStyle(el);
     let chain: Chain;
-    if (isPage(el)) chain = onPage(CLEAR, 1);
+    if (el === root) chain = canvasChain();
     else {
       const parent = paintParent(el);
       if (parent === null) return { kind: 'unmeasured', reason: 'escapes' };
-      chain = isPage(parent) ? onPage(CLEAR, 1) : chainOf(parent);
+      chain = chainOf(parent);
     }
     if (chain.kind === 'unmeasured') return { kind: 'unmeasured', reason: chain.reason };
-    const st = readStyle(el);
-    if (
-      chain.layer !== null &&
-      outOfFlow(st) &&
-      !contains(chain.layer.getBoundingClientRect(), el.getBoundingClientRect())
-    ) {
-      return { kind: 'unmeasured', reason: 'escapes' };
+    if (outOfFlow(st) && el !== root) {
+      if (chain.layer === null ? st.position === 'fixed' : !containedIn(chain.layer, el)) {
+        return { kind: 'unmeasured', reason: 'escapes' };
+      }
     }
     const groupOpacity = Math.round(opacityOf(st) * chain.opacity * 10000) / 10000;
-    return { kind: 'color', color: chain.color, from: chain.from, groupOpacity };
+    // What the element's descendants see behind them: the chain applied to nothing.
+    return { kind: 'color', color: rgbString(chain.map.c), from: chain.from, groupOpacity };
   };
+
+  return Object.defineProperty(resolve, 'resolvedNodes', {
+    get: () => resolvedNodes,
+  }) as BackdropResolver;
 }
