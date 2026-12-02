@@ -1480,15 +1480,21 @@ function relativeChroma(lch: { l: number; c: number; h: number }): number {
   return lo > 0 ? Math.min(1, lch.c / lo) : 0;
 }
 
+/** Whether `el` sits in a group faded by opacity (its backdrop says so). */
+function inFadedGroup(el: ElementDesignData): boolean {
+  const backdrop = el.structure?.backdrop;
+  return backdrop?.kind === 'color' && (backdrop.groupOpacity < 1 || backdrop.map !== undefined);
+}
+
 /**
- * How a translucent colour of `el` renders, through its collected backdrop
+ * How a colour of `el` renders, through its collected backdrop
  * (`quality/backdrop.ts`, the helper contrast uses): a fill as the element's
  * group with only that fill; a text colour over the element's own fill (the
  * group flattened first). Null when that needs a backdrop that did not
  * resolve, or the own fill is unreadable. With an own opaque fill and no
  * backdrop, the text is read over that fill alone.
  */
-function renderedTranslucent(
+function renderedColour(
   el: ElementDesignData,
   prop: 'color' | 'backgroundColor',
   colour: RGBA
@@ -1507,7 +1513,7 @@ function renderedTranslucent(
 /**
  * How consistent the palette's saturation is, compared within a colour role:
  * `text` (`color`) and `fill` (`backgroundColor`), over rendered elements
- * only. A translucent colour is read as it renders, through the element's
+ * only. A translucent colour, and any colour in a faded group, is read as it renders, through the element's
  * collected backdrop (`structure.backdrop`, its group fade included;
  * `quality/backdrop.ts` `throughBackdrop`): a fill alone, a text colour over
  * the element's own fill. A translucent colour
@@ -1536,8 +1542,9 @@ export const saturationConsistency: MetricFunction = (elements) => {
       const parsed = parseColor(el.styles[prop]);
       if (!isVisibleColor(parsed)) continue;
       let shown: RGBA = parsed;
-      if (parsed.a < 1) {
-        const rendered = renderedTranslucent(el, prop, parsed);
+      // A translucent colour, or any colour in a faded group, is read as it renders.
+      if (parsed.a < 1 || inFadedGroup(el)) {
+        const rendered = renderedColour(el, prop, parsed);
         if (rendered === null) {
           // Counted as a distinct raw colour, as excludedLightBackgrounds is.
           const rgb = `${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)}`;
