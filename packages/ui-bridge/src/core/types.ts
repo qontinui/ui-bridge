@@ -3779,7 +3779,9 @@ export type ElementBackdrop =
        * opacity and every ancestor's fill and opacity up to the canvas. `c`
        * is the map of nothing, the unrounded `color`. Entries are rounded to 6
        * significant digits. Without it a reader fades by `groupOpacity` over
-       * `color`, exact only when the faded ancestors paint nothing.
+       * `color`, exact only when the faded ancestors paint nothing. A map that
+       * is present but not 16 + 4 finite numbers is a corrupt backdrop: the
+       * metrics count it unmeasured (`unparseable`), never read it as zeros.
        */
       map?: { m: number[]; c: number[] };
     }

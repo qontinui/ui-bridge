@@ -1688,6 +1688,33 @@ describe('saturationConsistency reads a translucent colour as it renders over it
     expect(roles.fill.colors).toEqual(['rgb(38, 77, 143)']);
   });
 
+  // Review finding F3: a corrupt served map is not trusted.
+  it('a translucent fill whose backdrop map is corrupt is unresolved, not read as zeros', () => {
+    const page = [
+      el(
+        'f',
+        'button',
+        { x: 0, y: 0, width: 10, height: 10 },
+        {
+          backdrop: {
+            ...DARK_BACKDROP,
+            groupOpacity: 0.5,
+            // A deserialised map with one null entry: it would read as a silent 0.
+            map: {
+              m: [null, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0] as unknown as number[],
+              c: [8.5, 12, 20, 1],
+            },
+          },
+        },
+        { color: 'rgb(255, 255, 255)', backgroundColor: 'rgba(59, 130, 246, 0.6)' }
+      ),
+    ];
+    const result = saturationConsistency(page, DESKTOP);
+    expect((result.rawData?.roles as Roles).fill.colors).toEqual([]);
+    // The fill and the (opaque, faded-group) white text are both unresolved.
+    expect(result.rawData?.translucentUnresolved).toBe(2);
+  });
+
   it('translucentUnresolved counts distinct colours, not elements', () => {
     const page = [0, 1, 2].map((i) =>
       el(`t${i}`, 'button', { x: 0, y: i * 20, width: 10, height: 10 }, undefined, {

@@ -13,6 +13,7 @@ import {
   wcagContrastCompliance,
 } from '../../quality/contrast';
 import type { ElementBackdrop } from '../../../core/types';
+import { throughBackdrop, type ColorBackdrop } from '../../quality/backdrop';
 import { DESKTOP, el } from './fixtures';
 
 const rect = { x: 0, y: 0, width: 200, height: 20 };
@@ -247,5 +248,34 @@ describe('wcagContrastCompliance reads the painted backdrop', () => {
     expect(
       measureElementContrast(text('c', own, { kind: 'unmeasured', reason: 'escapes' }))
     ).toMatchObject({ from: 'own' });
+  });
+
+  // Review finding F3: a corrupt served map is not trusted.
+  it('a backdrop map with a non-finite entry or the wrong shape is unparseable, not zeros', () => {
+    const identityish = [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0];
+    const corrupt = (map: { m: number[]; c: number[] }): ElementBackdrop => ({
+      kind: 'color',
+      color: 'rgb(0, 0, 0)',
+      from: 'ancestor',
+      groupOpacity: 0.5,
+      map,
+    });
+    const withNull = { m: [null, ...identityish.slice(1)] as unknown as number[], c: [0, 0, 0, 1] };
+    const withNaN = { m: identityish, c: [Number.NaN, 0, 0, 1] };
+    const short = { m: identityish.slice(0, 15), c: [0, 0, 0, 1] };
+    for (const map of [withNull, withNaN, short, null as unknown as { m: number[]; c: number[] }]) {
+      expect(
+        throughBackdrop(corrupt(map) as ColorBackdrop, { r: 255, g: 255, b: 255, a: 1 })
+      ).toBeNull();
+      expect(measureElementContrast(text('t', { color: '#ffffff' }, corrupt(map)))).toEqual({
+        kind: 'unmeasured',
+        reason: 'unparseable',
+      });
+    }
+    const result = wcagContrastCompliance(
+      [text('t', { color: '#ffffff' }, corrupt(withNull))],
+      DESKTOP
+    );
+    expect(result.rawData).toMatchObject({ total: 0, unmeasuredBy: { unparseable: 1 } });
   });
 });
