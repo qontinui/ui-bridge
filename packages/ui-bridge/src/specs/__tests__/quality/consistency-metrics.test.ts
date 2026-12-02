@@ -32,6 +32,7 @@ import {
 } from '../../quality-metrics';
 import { STRUCTURE_TEXT_MAX } from '../../../ai/design-structure';
 import type { MetricResult } from '../../quality-types';
+import type { ElementDesignData } from '../../../core/types';
 import type { MetricFunction } from '../../quality-types';
 import { evaluateQuality } from '../../quality-evaluator';
 import { DESKTOP, el } from './fixtures';
@@ -1578,30 +1579,132 @@ describe('headingHierarchy reads real SDK-registered headings', () => {
   });
 });
 
-describe('saturationConsistency reads a translucent colour as it renders over white', () => {
-  it('a translucent fill that stays chromatic keeps its alpha in the key', () => {
-    // rgba(59, 130, 246, 0.6) over white: OKLab L 0.766, C 0.111 — a fill.
+describe('saturationConsistency reads a translucent colour as it renders over its painted backdrop', () => {
+  const WHITE_BACKDROP = {
+    kind: 'color' as const,
+    color: 'rgb(255, 255, 255)',
+    from: 'canvasDefault' as const,
+    groupOpacity: 1,
+  };
+  const DARK_BACKDROP = {
+    kind: 'color' as const,
+    color: 'rgb(17, 24, 39)',
+    from: 'canvas' as const,
+    groupOpacity: 1,
+  };
+  type Roles = Record<string, { colors: string[] }>;
+
+  const blueFills = (soft: ElementDesignData) => [
+    el('f1', 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+      color: 'rgb(255, 255, 255)',
+      backgroundColor: 'rgb(59, 130, 246)',
+    }),
+    el('f2', 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+      color: 'rgb(255, 255, 255)',
+      backgroundColor: 'rgb(60, 131, 247)',
+    }),
+    soft,
+  ];
+  const soft = (structure?: Parameters<typeof el>[3]) =>
+    el('soft', 'generic', { x: 0, y: 0, width: 10, height: 10 }, structure, {
+      color: 'rgb(255, 255, 255)',
+      backgroundColor: 'rgba(59, 130, 246, 0.6)',
+    });
+
+  it('over a white backdrop a translucent fill that stays chromatic is keyed by its rendered colour', () => {
+    // rgba(59, 130, 246, 0.6) over white renders rgb(137, 180, 250): OKLab L 0.766, C 0.111 — a fill.
+    const result = saturationConsistency(blueFills(soft({ backdrop: WHITE_BACKDROP })), DESKTOP);
+    expect((result.rawData?.roles as Roles).fill.colors).toEqual([
+      'rgb(59, 130, 246)',
+      'rgb(60, 131, 247)',
+      'rgb(137, 180, 250)',
+    ]);
+    expect(result.rawData?.translucentUnresolved).toBe(0);
+  });
+
+  it('with no backdrop read, the translucent fill is excluded and counted, not composited over white', () => {
+    const result = saturationConsistency(blueFills(soft()), DESKTOP);
+    expect((result.rawData?.roles as Roles).fill.colors).toEqual([
+      'rgb(59, 130, 246)',
+      'rgb(60, 131, 247)',
+    ]);
+    expect(result.rawData?.translucentUnresolved).toBe(1);
+  });
+
+  it('a translucent fill without structure is counted, not scored', () => {
     const page = [
-      el('f1', 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
-        color: 'rgb(255, 255, 255)',
-        backgroundColor: 'rgb(59, 130, 246)',
-      }),
-      el('f2', 'button', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
-        color: 'rgb(255, 255, 255)',
-        backgroundColor: 'rgb(60, 131, 247)',
-      }),
-      el('soft', 'generic', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
-        color: 'rgb(255, 255, 255)',
-        backgroundColor: 'rgba(59, 130, 246, 0.6)',
+      el('t', 'generic', { x: 0, y: 0, width: 10, height: 10 }, undefined, {
+        color: 'rgba(37, 99, 235, 0.5)',
+        backgroundColor: 'rgba(59, 130, 246, 0.2)',
       }),
     ];
     const result = saturationConsistency(page, DESKTOP);
-    const roles = result.rawData?.roles as Record<string, { colors: string[] }>;
-    expect(roles.fill.colors).toEqual([
-      'rgb(59, 130, 246)',
-      'rgb(60, 131, 247)',
-      'rgba(59, 130, 246, 0.6)',
+    expect(result.score).toBeNull();
+    expect(result.rawData?.translucentUnresolved).toBe(2);
+    expect((result.rawData?.roles as Roles).fill.colors).toEqual([]);
+    expect((result.rawData?.roles as Roles).text.colors).toEqual([]);
+  });
+
+  it('rgba(59, 130, 246, 0.2) is a pale surface over white and a dark blue fill over a dark backdrop', () => {
+    const fill = (backdrop: typeof WHITE_BACKDROP | typeof DARK_BACKDROP) => [
+      el(
+        't',
+        'generic',
+        { x: 0, y: 0, width: 10, height: 10 },
+        { backdrop },
+        {
+          color: 'rgb(17, 17, 17)',
+          backgroundColor: 'rgba(59, 130, 246, 0.2)',
+        }
+      ),
+    ];
+    // Over white: rgb(216, 230, 253), OKLab L above 0.85 with low chroma — excluded.
+    expect(
+      saturationConsistency(fill(WHITE_BACKDROP), DESKTOP).rawData?.excludedLightBackgrounds
+    ).toBe(1);
+    // Over rgb(17, 24, 39): rgb(25, 45, 80), dark — a fill, not a light surface.
+    const dark = saturationConsistency(fill(DARK_BACKDROP), DESKTOP);
+    expect(dark.rawData?.excludedLightBackgrounds).toBe(0);
+    expect((dark.rawData?.roles as Roles).fill.colors).toEqual(['rgb(25, 45, 80)']);
+  });
+
+  it('one rgba fill over a white and over a dark backdrop is two rendered colours', () => {
+    const page = [WHITE_BACKDROP, DARK_BACKDROP].map((backdrop, i) =>
+      el(
+        `s${i}`,
+        'button',
+        { x: 0, y: i * 20, width: 10, height: 10 },
+        { backdrop },
+        {
+          color: 'rgb(255, 255, 255)',
+          backgroundColor: 'rgba(59, 130, 246, 0.6)',
+        }
+      )
+    );
+    const result = saturationConsistency(page, DESKTOP);
+    expect((result.rawData?.roles as Roles).fill.colors).toEqual([
+      'rgb(137, 180, 250)',
+      'rgb(42, 88, 163)',
     ]);
+  });
+
+  it('a translucent text colour renders over its own translucent fill over the backdrop', () => {
+    // Fill rgba(255, 255, 255, 0.5) over rgb(17, 24, 39) is rgb(136, 139.5, 147);
+    // text rgba(37, 99, 235, 0.5) over that is rgb(86.5, 119.25, 191) → rgb(87, 119, 191).
+    const page = [
+      el(
+        't',
+        'generic',
+        { x: 0, y: 0, width: 10, height: 10 },
+        { backdrop: DARK_BACKDROP },
+        {
+          color: 'rgba(37, 99, 235, 0.5)',
+          backgroundColor: 'rgba(255, 255, 255, 0.5)',
+        }
+      ),
+    ];
+    const result = saturationConsistency(page, DESKTOP);
+    expect((result.rawData?.roles as Roles).text.colors).toEqual(['rgb(87, 119, 191)']);
   });
 });
 
