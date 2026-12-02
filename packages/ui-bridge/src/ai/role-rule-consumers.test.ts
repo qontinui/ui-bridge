@@ -15,6 +15,7 @@ import { isNavigationElement } from './navigation-map';
 import { classifyRegionType } from './region-segmentation';
 import { matchElements } from './cross-app-diff';
 import { SearchEngine } from './search-engine';
+import { extractStructuredData } from './table-extraction';
 
 function aiElement(fields: Partial<AIDiscoveredElement>): AIDiscoveredElement {
   return {
@@ -110,5 +111,24 @@ describe('search-engine role inference from the kind', () => {
   // `type.toLowerCase()` passed it too.
   it('a type that names an ARIA role itself (a content heading) is inferred that role', () => {
     expect(roleScore(row('title', 'heading', 'div'), 'heading')).toBe(0.8);
+  });
+});
+
+describe('table-extraction extractStructuredData list candidates', () => {
+  it('a token-list role is read by its first recognised token', () => {
+    const items = [0, 1, 2].map((i) =>
+      aiElement({
+        id: `opt${i}`,
+        role: 'x-custom Option',
+        state: {
+          visible: true,
+          enabled: true,
+          focused: false,
+          textContent: `Option ${i}`,
+          rect: { x: 10, y: 100 + i * 40, width: 80, height: 30 },
+        } as never,
+      })
+    );
+    expect(extractStructuredData(items).lists).toHaveLength(1);
   });
 });

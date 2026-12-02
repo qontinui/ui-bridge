@@ -15,6 +15,7 @@ import type {
   DataType,
 } from './types';
 import { classifyDataType } from './data-extraction';
+import { roleAttrForMatching } from '../core/aria-role';
 
 export interface TableExtractionConfig {
   /** Minimum columns to consider a group a table */
@@ -242,7 +243,9 @@ export function extractStructuredData(
   // Try to detect list from elements that have repeating patterns
   // Filter to elements with specific roles that commonly form lists
   const listCandidates = elements.filter((el) => {
-    const role = el.role || el.type;
+    // The one role rule (`core/aria-role`): first recognised token,
+    // ASCII-folded; else the kind.
+    const role = roleAttrForMatching(el.role) ?? (el.type || '').toLowerCase();
     return ['listitem', 'row', 'option', 'link', 'button'].includes(role);
   });
 
