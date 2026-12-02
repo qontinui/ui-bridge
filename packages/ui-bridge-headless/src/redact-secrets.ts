@@ -4,9 +4,8 @@
  * WebSocket URL, an OAuth `?code=`), and these streams end up in agent
  * transcripts and CI logs.
  *
- * Duplicated, not imported: `packages/ui-bridge-wrapper/src/console-redaction.ts`
- * in this repo carries the same rule (the wrapper takes this package only as an
- * optional peer, so neither can import the other). Change both together.
+ * Local to this package: `@qontinui/ui-bridge-wrapper` does not forward browser
+ * console output, so no other copy of this rule exists.
  */
 
 /** The marker every redacted value is replaced with. */
