@@ -129,6 +129,14 @@ jobs:
       - name: Lint
         run: npm run lint --if-present
       - name: Build
+        env:
+          # The tsup DTS worker needs between 3.1 and 3.6 GB of heap on node 20
+          # (measured 2026-12-02 on main 9435bd5e: OOM at
+          # --max-old-space-size=3100, green at 3600, peak RSS ~6 GB). node's
+          # default heap on a hosted runner sits at that edge, so this job
+          # died with ERR_WORKER_OUT_OF_MEMORY on ui-bridge#566 while main had
+          # passed. publish.yml's Build step carries the same setting.
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build --if-present
       - name: Test
         run: npm test --if-present
