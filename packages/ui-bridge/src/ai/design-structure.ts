@@ -13,6 +13,9 @@
  *    complementary), registered or not, starting from the density metric's
  *    rule plus role-aware ancestor scoping;
  *  - scroll extent, tag, computed role, a button/input `type`;
+ *  - the backdrop painted behind it (`backdrop`, `ai/design-backdrop.ts`):
+ *    its paint ancestors' backgrounds composited up to an opaque layer or the
+ *    page canvas, or why that is unmeasured;
  *  - the text of text-bearing elements, through the redaction-safe reader only.
  *
  * and, per page, the document's scroll extent (`pageViewportContext`) and the
@@ -32,6 +35,7 @@ import {
 import { isGridElement, isMainPane } from '../specs/quality/overflow';
 import { readScrubbedText, scrubContent } from '../core/redaction';
 import { readElementVisibility, withVisibilityPass } from '../core/element-state';
+import { backdropResolver } from './design-backdrop';
 import { pageViewportContext } from '../control/page-scroll-container';
 import type { QualityTextBlock, ViewportDimensions } from '../specs/quality-types';
 import { PRIMARY_LIST_MIN_ITEMS } from '../specs/quality/primary-content';
@@ -508,6 +512,7 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
       scan
     );
     const landmarkOf = landmarkResolver();
+    const backdropOf = backdropResolver(live[0]?.element.ownerDocument ?? document);
     const groups = buildGroupIndex([...live.map((l) => l.element), ...blockEls], idOf, landmarkOf);
 
     const structure = new Map<string, ElementStructure>();
@@ -554,6 +559,7 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
         ariaLevel: role?.trim().toLowerCase() === 'heading' ? readAriaLevel(element) : undefined,
         group: groups.groupOf(element),
         landmark: landmarkOf(element),
+        backdrop: backdropOf(element),
       });
     }
 
