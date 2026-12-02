@@ -5,7 +5,8 @@
  * Each rendered element (`isRendered`; not faded to `groupOpacity` 0) with a
  * readable, painted foreground is MEASURED when its
  * effective backdrop resolves to an opaque colour: its own opaque background
- * (`backdropFrom.own`), else its own translucent background — or none —
+ * (`backdropFrom.own`; when its group is faded, `groupOpacity < 1`, over a
+ * resolved backdrop, that fill is composited over the backdrop instead), else its own translucent background — or none —
  * composited over `structure.backdrop`, the backdrop read in the page at
  * collection time (`ai/design-backdrop.ts`; `backdropFrom.ancestor | canvas |
  * canvasDefault`). `structure.backdrop.groupOpacity` is applied to the
@@ -98,7 +99,17 @@ export function measureElementContrast(el: ElementDesignData): ElementContrast {
   if (hasBackgroundImage(el.styles.backgroundImage)) {
     return { kind: 'unmeasured', reason: 'image' };
   }
-  if (own !== null && own.a >= 1) {
+  // An own opaque fill decides alone unless its group is faded over a resolved
+  // backdrop. `groupOpacity` is only known from a resolved backdrop, so with
+  // the backdrop not read or unmeasured the own-fill reading stands (any fade
+  // is unknown there; the pair read is still the element's own text on fill).
+  // Faded over a resolved backdrop, the fill is composited like a translucent
+  // one and `backdropFrom` names the backdrop.
+  const fadedOverBackdrop =
+    backdrop?.kind === 'color' &&
+    Number.isFinite(backdrop.groupOpacity) &&
+    backdrop.groupOpacity < 1;
+  if (own !== null && own.a >= 1 && !fadedOverBackdrop) {
     return {
       kind: 'measured',
       ratio: contrastRatio(compositeOver(fg, own), own),
