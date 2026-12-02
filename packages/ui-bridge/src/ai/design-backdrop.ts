@@ -164,7 +164,8 @@ export interface BackdropResolver {
 
 /**
  * A resolver for one collection pass. Every style read goes through one
- * per-pass cache (the `readStyle` hook `effectiveOpacity` takes), and every
+ * per-pass cache (the `readStyle` hook `effectiveOpacity` takes), every box
+ * read through another, and every
  * node's chain is memoised. Scope it to ONE pass: styles may change between
  * collections.
  */
@@ -254,8 +255,17 @@ export function backdropResolver(doc: Document = document): BackdropResolver {
     return above(parent, own, o, bg.a > 0 ? x : null);
   };
 
-  const containedIn = (layer: Element, x: Element): boolean =>
-    contains(layer.getBoundingClientRect(), x.getBoundingClientRect());
+  // One box read per element per pass, beside the style cache.
+  const rects = new Map<Element, DOMRect>();
+  const rectOf = (el: Element): DOMRect => {
+    let r = rects.get(el);
+    if (!r) {
+      r = el.getBoundingClientRect();
+      rects.set(el, r);
+    }
+    return r;
+  };
+  const containedIn = (layer: Element, x: Element): boolean => contains(rectOf(layer), rectOf(x));
 
   const chainOf = (x: Element): Chain => {
     let chain = chains.get(x);
