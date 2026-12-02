@@ -1645,6 +1645,23 @@ describe('saturationConsistency reads a translucent colour as it renders over it
     expect((result.rawData?.roles as Roles).text.colors).toEqual([]);
   });
 
+  // Review finding A7: counted in distinct colours, as excludedLightBackgrounds is.
+  it('translucentUnresolved counts distinct colours, not elements', () => {
+    const page = [0, 1, 2].map((i) =>
+      el(`t${i}`, 'button', { x: 0, y: i * 20, width: 10, height: 10 }, undefined, {
+        color: 'rgb(255, 255, 255)',
+        backgroundColor: 'rgba(59, 130, 246, 0.2)',
+      })
+    );
+    page.push(
+      el('u', 'button', { x: 0, y: 80, width: 10, height: 10 }, undefined, {
+        color: 'rgb(255, 255, 255)',
+        backgroundColor: 'rgba(37, 99, 235, 0.4)',
+      })
+    );
+    expect(saturationConsistency(page, DESKTOP).rawData?.translucentUnresolved).toBe(2);
+  });
+
   it('rgba(59, 130, 246, 0.2) is a pale surface over white and a dark blue fill over a dark backdrop', () => {
     const fill = (backdrop: typeof WHITE_BACKDROP | typeof DARK_BACKDROP) => [
       el(
