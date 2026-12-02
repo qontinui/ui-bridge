@@ -18,7 +18,7 @@ import type {
 import { SearchEngine } from './search-engine';
 import { truncateCodePoints } from '../core/text';
 import { answersToNamedType, impliedAriaRole } from '../core/element-kind';
-import { roleAttrForMatching } from '../core/aria-role';
+import { ariaRoleFromAttr, roleAttrForMatching } from '../core/aria-role';
 import { generatePageSummary, inferPageType } from './summary-generator';
 import {
   generateAliases,
@@ -300,12 +300,19 @@ export class SemanticSnapshotManager {
       // (already trimmed + scrubbed) directly.
       label: scrubContentByVerdict(element.label, redactionVerdict),
       tagName: this.inferTagName(element.type),
-      // The role the row already carries (`serializeRegisteredElement`: the
-      // computed role, else the registration hint), read by the one role rule
-      // (`core/aria-role`) so it stays lower-cased like the implicit role it
-      // used to always be; else `core/element-kind`'s one map, which names
-      // every kind.
-      role: roleAttrForMatching(element.role) ?? impliedAriaRole(element.type),
+      // Recognised roles first and the implicit role before a custom one, as
+      // ARIA falls back from an unrecognised role to the implicit role: the
+      // role the row carries (`serializeRegisteredElement`: the computed role,
+      // else the registration hint) when it names a recognised role, else
+      // `core/element-kind`'s one map, else the row's role as a custom role.
+      // Read by the one role rule (`core/aria-role`), so it stays lower-cased
+      // like the implicit role it used to always be. The engine's
+      // `aiSemanticSearch` matches in the same order.
+      role:
+        ariaRoleFromAttr(element.role) ??
+        impliedAriaRole(element.type) ??
+        roleAttrForMatching(element.role) ??
+        undefined,
       accessibleName:
         scrubContentByVerdict(element.label, redactionVerdict) ?? element.state.textContent,
       actions: element.actions,

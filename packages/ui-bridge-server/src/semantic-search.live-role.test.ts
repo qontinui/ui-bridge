@@ -58,4 +58,27 @@ describe('server aiSemanticSearch reads the live role', () => {
     expect(res.success).toBe(true);
     expect(res.data!.results.map((r) => r.element.id)).toEqual(['divbutton']);
   });
+
+  it('a <button role="x-cta"> registered as button is found by button', async () => {
+    const reg = new UIBridgeRegistry();
+    const el = document.createElement('button');
+    el.setAttribute('role', 'x-cta');
+    el.textContent = 'Cta item';
+    document.body.appendChild(el);
+    // ARIA falls back from an unrecognised role to the implicit role, so the
+    // row's custom role (`x-cta`) does not hide the button.
+    reg.registerElement('cta', el, { type: 'button', label: 'Cta item' });
+
+    const handlers = createHandlers(reg as unknown as RegistryLike, executor);
+    const res = (await handlers.aiSemanticSearch!({
+      query: 'item',
+      threshold: 0,
+      role: 'button',
+    })) as {
+      success: boolean;
+      data?: { results: Array<{ element: { id: string } }> };
+    };
+    expect(res.success).toBe(true);
+    expect(res.data!.results.map((r) => r.element.id)).toEqual(['cta']);
+  });
 });

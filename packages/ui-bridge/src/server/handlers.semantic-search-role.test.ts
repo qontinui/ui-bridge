@@ -111,6 +111,29 @@ describe('aiSemanticSearch finds an element by its live or implicit role', () =>
     expect(await searchIds('button')).toEqual(['divbutton', 'native', 'save']);
   });
 
+  it('a native <button> registered as type custom is found by button', async () => {
+    // `custom` implies no role and there is no `role` attribute, so only the
+    // tag's implicit role (the computed role) makes it a button.
+    registerBare('nativecustom', document.createElement('button'), 'custom', 'Native item');
+    expect(await searchIds('button')).toEqual(['nativecustom', 'save']);
+  });
+
+  it('a <button role="x-cta"> registered as button is found by button', async () => {
+    // ARIA falls back from an unrecognised role to the implicit role, so the
+    // custom role does not hide the button; it stays findable as written too.
+    const el = document.createElement('button');
+    el.setAttribute('role', 'x-cta');
+    registerBare('cta', el, 'button', 'Cta item');
+    expect(await searchIds('button')).toEqual(['cta', 'save']);
+  });
+
+  it('a custom role with no implicit role behind it is found as written', async () => {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'x-cta');
+    registerBare('ctadiv', el, 'custom', 'Cta item');
+    expect(await searchIds('X-CTA')).toEqual(['ctadiv']);
+  });
+
   it('the live role attribute beats a stale registration hint', async () => {
     const div = document.createElement('div');
     div.setAttribute('role', 'link');

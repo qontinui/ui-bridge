@@ -78,7 +78,12 @@ import {
   type MatchableElement,
 } from './selector-match';
 import { answersToNamedType, impliedAriaRole } from '../core/element-kind';
-import { requestedRole, roleAttrForMatching, roleForMatching } from '../core/aria-role';
+import {
+  ariaRoleFromAttr,
+  requestedRole,
+  roleAttrForMatching,
+  roleForMatching,
+} from '../core/aria-role';
 import { buildComponentNotFoundError } from './component-not-found';
 import { describeInnerFailure } from './inner-failure';
 import { noCapture } from '../core/instrument-unavailable';
@@ -4392,16 +4397,22 @@ export function createHandlers(
               suggestedActions: [],
             } as unknown as AIDiscoveredElement,
             text: combinedText,
-            // The role the filter matches: the live `role` attribute, else
-            // the registration hint, else the implicit role of the kind —
-            // registry `find`'s precedence (live, then implicit) with the
-            // hint kept before the implicit role, the computed-first order
-            // `serializeRegisteredElement` uses. The REPORTED `role` above
-            // stays the hint as registered.
+            // The role the filter matches, recognised roles first and the
+            // implicit role before a custom one, as ARIA falls back from an
+            // unrecognised role to the implicit role: the live computed role
+            // (explicit, else the tag's implicit role — what
+            // `serializeRegisteredElement` gives the server package's rows),
+            // else a recognised registration hint, else the kind's implied
+            // role, else a custom role (the live attribute's, else the
+            // hint's). The server package's
+            // `SemanticSnapshotManager.convertElement` reads its rows in the
+            // same order. The REPORTED `role` above stays the hint.
             matchRole:
+              ariaRoleFromAttr(domEl ? computeRoleSafe(domEl) : null) ??
+              ariaRoleFromAttr(el.role) ??
+              (el.type ? impliedAriaRole(el.type) : undefined) ??
               (domEl ? roleForMatching(domEl) : null) ??
               roleAttrForMatching(el.role) ??
-              (el.type ? impliedAriaRole(el.type) : undefined) ??
               null,
           };
         });

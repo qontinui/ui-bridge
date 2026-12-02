@@ -1095,7 +1095,11 @@ export function createHandlers(
         }
         // The one role-query rule (`@qontinui/ui-bridge/core`'s `aria-role`):
         // a blank role names no role, and both sides are read by first
-        // recognised token, ASCII-folded — as the engine's own handler does.
+        // recognised token, ASCII-folded. The row's `role` was resolved by
+        // the engine's `SemanticSnapshotManager.convertElement` in the same
+        // order the engine's own `aiSemanticSearch` matches (a recognised
+        // role, else the kind's implied role, else a custom role), so the two
+        // surfaces find the same elements.
         const wantedRole = requestedRole(criteria.role);
         if (wantedRole !== null) {
           filteredElements = filteredElements.filter(
