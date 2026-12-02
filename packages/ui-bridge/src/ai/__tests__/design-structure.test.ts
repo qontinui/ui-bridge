@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TEXT_BLOCK_CAP, TEXT_BLOCK_SCREENS, collectStructure } from '../design-structure';
 import { backdropResolver } from '../design-backdrop';
+import { measureElementContrast } from '../../specs/quality/contrast';
 import { collectGroups } from '../../specs/quality/functional-groups';
 import { isRendered } from '../../specs/quality/geometry';
 import { selectPrimaryContent } from '../../specs/quality/primary-content';
@@ -1419,7 +1420,7 @@ describe('collectStructure: the backdrop painted behind each element', () => {
       <div style="background-color: rgb(17, 24, 39)">
         <div style="opacity: 0.5"><p id="bd-p" style="color: #ffffff">x</p></div>
       </div>`;
-    expect(backdropResolver(document)(byId('bd-p'))).toEqual({
+    expect(backdropResolver(document)(byId('bd-p'))).toMatchObject({
       kind: 'color',
       color: 'rgb(17, 24, 39)',
       from: 'ancestor',
@@ -1431,7 +1432,7 @@ describe('collectStructure: the backdrop painted behind each element', () => {
     document.body.style.backgroundColor = 'rgb(17, 24, 39)';
     page.innerHTML = `
       <div style="background-color: rgb(255, 255, 255); opacity: 0.5"><p id="bd-p">x</p></div>`;
-    expect(backdropResolver(document)(byId('bd-p'))).toEqual({
+    expect(backdropResolver(document)(byId('bd-p'))).toMatchObject({
       kind: 'color',
       color: 'rgb(136, 140, 147)',
       from: 'canvas',
@@ -1532,7 +1533,7 @@ describe('collectStructure: the backdrop painted behind each element', () => {
     document.body.style.backgroundColor = 'rgb(17, 24, 39)';
     document.body.style.opacity = '0.5';
     page.innerHTML = `<p id="bd-p">x</p>`;
-    expect(backdropResolver(document)(byId('bd-p'))).toEqual({
+    expect(backdropResolver(document)(byId('bd-p'))).toMatchObject({
       kind: 'color',
       color: 'rgb(136, 140, 147)',
       from: 'canvas',
@@ -1545,7 +1546,7 @@ describe('collectStructure: the backdrop painted behind each element', () => {
     document.body.style.opacity = '0.5';
     document.documentElement.style.opacity = '0.8';
     page.innerHTML = `<p id="bd-p">x</p>`;
-    expect(backdropResolver(document)(byId('bd-p'))).toEqual({
+    expect(backdropResolver(document)(byId('bd-p'))).toMatchObject({
       kind: 'color',
       color: 'rgb(17, 24, 39)',
       from: 'canvas',
@@ -1594,5 +1595,74 @@ describe('collectStructure: the backdrop painted behind each element', () => {
     }
     // bd-top plus its 49 nested wrappers: 50 chains, each computed once.
     expect(resolve.resolvedNodes).toBe(50);
+  });
+
+  // Review finding R2: a faded PAINTED ancestor is composited exactly, through the chain map.
+  /** Premultiplied [r, g, b, a], channels 0-255, alpha 0-1. */
+  type P = [number, number, number, number];
+  const pm = (r: number, g: number, b: number, a = 1): P => [r * a, g * a, b * a, a];
+  const overP = (top: P, under: P): P => top.map((v, i) => v + under[i] * (1 - top[3])) as P;
+  const fadeP = (v: P, o: number): P => v.map((x) => x * o) as P;
+  const measure = (element: HTMLElement, styles: Record<string, string>) =>
+    measureElementContrast(
+      el(
+        'x',
+        'paragraph',
+        { x: 0, y: 0, width: 100, height: 20 },
+        { tagName: 'p', backdrop: backdropResolver(document)(element) },
+        { backgroundColor: 'rgba(0, 0, 0, 0)', ...styles }
+      )
+    );
+
+  it('black text in a white opacity: 0.5 card on a black page measures as it renders (5.28:1)', () => {
+    document.body.style.backgroundColor = 'rgb(0, 0, 0)';
+    page.innerHTML = `
+      <div style="background-color: rgb(255, 255, 255); opacity: 0.5"><p id="bd-p">x</p></div>`;
+    // The card group: black text over white = black; at 0.5 over black = black.
+    // The card's fill: white at 0.5 over black = 127.5.
+    const reading = measure(byId('bd-p'), { color: 'rgb(0, 0, 0)' });
+    expect(reading.kind).toBe('measured');
+    if (reading.kind !== 'measured') return;
+    expect(reading.text.r).toBeCloseTo(0, 3);
+    expect(reading.under.r).toBeCloseTo(127.5, 3);
+    expect(reading.ratio).toBeCloseTo(5.2808, 3);
+  });
+
+  it('nested opacity 0.5 inside 0.5 with fills at both levels composites exactly', () => {
+    page.innerHTML = `
+      <div style="background-color: rgb(200, 0, 0); opacity: 0.5">
+        <div style="background-color: rgb(0, 0, 200); opacity: 0.5"><p id="bd-p">x</p></div>
+      </div>`;
+    const canvas = pm(255, 255, 255);
+    const outer = pm(200, 0, 0);
+    const inner = pm(0, 0, 200);
+    const group = (content: P): P =>
+      overP(fadeP(overP(fadeP(overP(content, inner), 0.5), outer), 0.5), canvas);
+    const expectedText = group(pm(255, 255, 255)); // 241.25, 191.25, 191.25
+    const expectedUnder = group([0, 0, 0, 0]); // 177.5, 127.5, 177.5
+    const reading = measure(byId('bd-p'), { color: 'rgb(255, 255, 255)' });
+    expect(reading.kind).toBe('measured');
+    if (reading.kind !== 'measured') return;
+    expect([reading.text.r, reading.text.g, reading.text.b]).toEqual(
+      expectedText.slice(0, 3).map((v) => expect.closeTo(v, 2))
+    );
+    expect([reading.under.r, reading.under.g, reading.under.b]).toEqual(
+      expectedUnder.slice(0, 3).map((v) => expect.closeTo(v, 2))
+    );
+  });
+
+  it('the chain map is served only when the group is faded', () => {
+    document.body.style.backgroundColor = 'rgb(0, 0, 0)';
+    page.innerHTML = `
+      <div style="background-color: rgb(255, 255, 255); opacity: 0.5"><p id="bd-faded">x</p></div>
+      <div style="background-color: rgb(17, 24, 39)"><p id="bd-plain">x</p></div>`;
+    const resolve = backdropResolver(document);
+    const faded = resolve(byId('bd-faded'));
+    const plain = resolve(byId('bd-plain'));
+    expect(faded).toHaveProperty('map');
+    expect(plain).not.toHaveProperty('map');
+    // Payload per element, as /design/evaluate serialises it.
+    expect(JSON.stringify(plain).length).toBeLessThan(100);
+    expect(JSON.stringify(faded).length).toBeLessThan(260);
   });
 });

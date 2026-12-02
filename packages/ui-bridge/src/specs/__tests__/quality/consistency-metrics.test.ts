@@ -1646,6 +1646,22 @@ describe('saturationConsistency reads a translucent colour as it renders over it
   });
 
   // Review finding A7: counted in distinct colours, as excludedLightBackgrounds is.
+  // Review finding R2: one helper; a translucent colour in a faded group renders through it.
+  it('a translucent fill in a faded group is read through the backdrop with the group fade', () => {
+    const page = [
+      el(
+        'f',
+        'button',
+        { x: 0, y: 0, width: 10, height: 10 },
+        { backdrop: { ...DARK_BACKDROP, groupOpacity: 0.5 } },
+        { color: 'rgb(255, 255, 255)', backgroundColor: 'rgba(59, 130, 246, 0.6)' }
+      ),
+    ];
+    // 0.6 x 0.5 = 0.3 over rgb(17, 24, 39): rgb(29.6, 55.8, 101.1).
+    const roles = saturationConsistency(page, DESKTOP).rawData?.roles as Roles;
+    expect(roles.fill.colors).toEqual(['rgb(30, 56, 101)']);
+  });
+
   it('translucentUnresolved counts distinct colours, not elements', () => {
     const page = [0, 1, 2].map((i) =>
       el(`t${i}`, 'button', { x: 0, y: i * 20, width: 10, height: 10 }, undefined, {

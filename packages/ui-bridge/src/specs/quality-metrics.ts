@@ -14,6 +14,7 @@ import type { MetricFinding, MetricFunction, QualityMetricId } from './quality-t
 import { makeResult } from './quality/metric-result';
 import { contentOverflow } from './quality/overflow';
 import { wcagContrastCompliance } from './quality/contrast';
+import { sourceOver, throughBackdrop } from './quality/backdrop';
 import { informationDensity } from './quality/information-density';
 import { elementDensity, whitespaceRatio } from './quality/coverage';
 import { isInteractive } from './quality/functional-groups';
@@ -44,7 +45,6 @@ import {
   isGrayscale,
   hueDistance,
   isVisibleColor,
-  compositeOver,
   type RGBA,
 } from './color-utils';
 
@@ -1480,37 +1480,37 @@ function relativeChroma(lch: { l: number; c: number; h: number }): number {
   return lo > 0 ? Math.min(1, lch.c / lo) : 0;
 }
 
-/** The element's collected opaque backdrop (`structure.backdrop`), or null when none resolved. */
-function backdropColour(el: ElementDesignData): RGBA | null {
-  const backdrop = el.structure?.backdrop;
-  if (backdrop?.kind !== 'color') return null;
-  const c = parseColor(backdrop.color);
-  return c !== null && c.a >= 1 ? c : null;
-}
-
 /**
- * What a translucent text colour renders over: the element's own opaque fill,
- * else its own translucent fill over the backdrop, else the backdrop; null
- * when that needs a backdrop that did not resolve, or the own fill is unreadable.
+ * How a translucent colour of `el` renders, through its collected backdrop
+ * (`quality/backdrop.ts`, the helper contrast uses): a fill as the element's
+ * group with only that fill; a text colour over the element's own fill (the
+ * group flattened first). Null when that needs a backdrop that did not
+ * resolve, or the own fill is unreadable. With an own opaque fill and no
+ * backdrop, the text is read over that fill alone.
  */
-function textUnderlay(el: ElementDesignData, backdrop: RGBA | null): RGBA | null {
+function renderedTranslucent(
+  el: ElementDesignData,
+  prop: 'color' | 'backgroundColor',
+  colour: RGBA
+): RGBA | null {
+  const backdrop = el.structure?.backdrop?.kind === 'color' ? el.structure.backdrop : null;
+  if (prop === 'backgroundColor') return backdrop ? throughBackdrop(backdrop, colour) : null;
   const raw: unknown = el.styles.backgroundColor;
   const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
   const ownFill = parseColor(value);
   if (ownFill === null && (!NON_COLOR_VALUES.has(value) || value === 'currentcolor')) return null;
-  if (ownFill !== null && ownFill.a >= 1) return ownFill;
-  if (backdrop === null) return null;
-  if (ownFill !== null && ownFill.a > 0) return compositeOver(ownFill, backdrop);
-  return backdrop;
+  const group = ownFill !== null && ownFill.a > 0 ? sourceOver(colour, ownFill) : colour;
+  if (backdrop) return throughBackdrop(backdrop, group);
+  return ownFill !== null && ownFill.a >= 1 ? group : null;
 }
 
 /**
  * How consistent the palette's saturation is, compared within a colour role:
  * `text` (`color`) and `fill` (`backgroundColor`), over rendered elements
- * only. A translucent colour is read as it renders: a fill composited over
- * the element's collected backdrop (`structure.backdrop`), a text colour over
- * the element's own effective background (its own opaque fill, else its own
- * translucent fill over the backdrop, else the backdrop). A translucent colour
+ * only. A translucent colour is read as it renders, through the element's
+ * collected backdrop (`structure.backdrop`, its group fade included;
+ * `quality/backdrop.ts` `throughBackdrop`): a fill alone, a text colour over
+ * the element's own fill. A translucent colour
  * with no resolved backdrop is excluded and its distinct colours counted in
  * `translucentUnresolved`, never composited over an assumed white page.
  * Colours are deduplicated by the rendered (composited) `rgb()`, so one
@@ -1532,20 +1532,19 @@ export const saturationConsistency: MetricFunction = (elements) => {
   const unresolved = new Set<string>();
 
   for (const el of elements.filter(isRendered)) {
-    const backdrop = backdropColour(el);
     for (const prop of ['color', 'backgroundColor'] as const) {
       const parsed = parseColor(el.styles[prop]);
       if (!isVisibleColor(parsed)) continue;
       let shown: RGBA = parsed;
       if (parsed.a < 1) {
-        const under = prop === 'backgroundColor' ? backdrop : textUnderlay(el, backdrop);
-        if (under === null) {
+        const rendered = renderedTranslucent(el, prop, parsed);
+        if (rendered === null) {
           // Counted as a distinct raw colour, as excludedLightBackgrounds is.
           const rgb = `${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)}`;
           unresolved.add(`rgba(${rgb}, ${Math.round(parsed.a * 100) / 100})`);
           continue;
         }
-        shown = compositeOver(parsed, under);
+        shown = rendered;
       }
       const lch = oklch(shown);
       const key = `rgb(${Math.round(shown.r)}, ${Math.round(shown.g)}, ${Math.round(shown.b)})`;
