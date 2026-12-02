@@ -13,7 +13,8 @@ import {
   wcagContrastCompliance,
 } from '../../quality/contrast';
 import type { ElementBackdrop } from '../../../core/types';
-import { throughBackdrop, type ColorBackdrop } from '../../quality/backdrop';
+import { isFadedGroup, throughBackdrop, type ColorBackdrop } from '../../quality/backdrop';
+import { saturationConsistency } from '../../quality-metrics';
 import { DESKTOP, el } from './fixtures';
 
 const rect = { x: 0, y: 0, width: 200, height: 20 };
@@ -277,5 +278,40 @@ describe('wcagContrastCompliance reads the painted backdrop', () => {
       DESKTOP
     );
     expect(result.rawData).toMatchObject({ total: 0, unmeasuredBy: { unparseable: 1 } });
+  });
+
+  // Review finding N3: one predicate decides "faded" for both metrics.
+  it('a served map with groupOpacity 1 is faded for contrast and saturation alike', () => {
+    // Fade 0.5 over a black canvas, as a map; the groupOpacity field disagrees.
+    const backdrop: ElementBackdrop = {
+      kind: 'color',
+      color: 'rgb(0, 0, 0)',
+      from: 'ancestor',
+      groupOpacity: 1,
+      map: { m: [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0], c: [0, 0, 0, 1] },
+    };
+    const element = text('t', { color: '#ff0000', backgroundColor: 'rgb(200, 100, 50)' }, backdrop);
+    expect(isFadedGroup(backdrop)).toBe(true);
+    const reading = measureElementContrast(element);
+    expect(reading).toMatchObject({
+      kind: 'measured',
+      from: 'ancestor',
+      under: { r: 100, g: 50, b: 25 },
+      text: { r: 127.5, g: 0, b: 0 },
+    });
+    const roles = saturationConsistency([element], DESKTOP).rawData?.roles as {
+      text: { colors: string[] };
+      fill: { colors: string[] };
+    };
+    expect(roles.fill.colors).toEqual(['rgb(100, 50, 25)']);
+    expect(roles.text.colors).toEqual(['rgb(128, 0, 0)']);
+  });
+
+  it('isFadedGroup: a finite groupOpacity below 1, or a map; never an unmeasured backdrop', () => {
+    expect(isFadedGroup(dark('rgb(0, 0, 0)', 'ancestor', 0.5))).toBe(true);
+    expect(isFadedGroup(dark('rgb(0, 0, 0)', 'ancestor', 1))).toBe(false);
+    expect(isFadedGroup(dark('rgb(0, 0, 0)', 'ancestor', Number.NaN))).toBe(false);
+    expect(isFadedGroup({ kind: 'unmeasured', reason: 'escapes' })).toBe(false);
+    expect(isFadedGroup(undefined)).toBe(false);
   });
 });

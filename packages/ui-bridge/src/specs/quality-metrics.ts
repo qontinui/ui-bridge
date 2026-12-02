@@ -14,7 +14,7 @@ import type { MetricFinding, MetricFunction, QualityMetricId } from './quality-t
 import { makeResult } from './quality/metric-result';
 import { contentOverflow } from './quality/overflow';
 import { wcagContrastCompliance } from './quality/contrast';
-import { sourceOver, throughBackdrop } from './quality/backdrop';
+import { isFadedGroup, sourceOver, throughBackdrop } from './quality/backdrop';
 import { informationDensity } from './quality/information-density';
 import { elementDensity, whitespaceRatio } from './quality/coverage';
 import { isInteractive } from './quality/functional-groups';
@@ -1480,12 +1480,6 @@ function relativeChroma(lch: { l: number; c: number; h: number }): number {
   return lo > 0 ? Math.min(1, lch.c / lo) : 0;
 }
 
-/** Whether `el` sits in a group faded by opacity (its backdrop says so). */
-function inFadedGroup(el: ElementDesignData): boolean {
-  const backdrop = el.structure?.backdrop;
-  return backdrop?.kind === 'color' && (backdrop.groupOpacity < 1 || backdrop.map !== undefined);
-}
-
 /**
  * How a colour of `el` renders, through its collected backdrop
  * (`quality/backdrop.ts`, the helper contrast uses): a fill as the element's
@@ -1516,9 +1510,10 @@ function renderedColour(
  * only. A translucent colour, and any colour in a faded group, is read as it renders, through the element's
  * collected backdrop (`structure.backdrop`, its group fade included;
  * `quality/backdrop.ts` `throughBackdrop`): a fill alone, a text colour over
- * the element's own fill. A translucent colour
- * with no resolved backdrop is excluded and its distinct colours counted in
- * `translucentUnresolved`, never composited over an assumed white page.
+ * the element's own fill. A translucent colour, or any colour in a faded
+ * group (`isFadedGroup`), whose rendering does not resolve is excluded and
+ * its distinct raw colours counted in `translucentUnresolved`, never
+ * composited over an assumed white page.
  * Colours are deduplicated by the rendered (composited) `rgb()`, so one
  * translucent colour over two backdrops is two colours. A background lighter
  * than OKLab L 0.85 with OKLCH chroma below `LIGHT_TINT_MAX_CHROMA` is a
@@ -1543,7 +1538,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
       if (!isVisibleColor(parsed)) continue;
       let shown: RGBA = parsed;
       // A translucent colour, or any colour in a faded group, is read as it renders.
-      if (parsed.a < 1 || inFadedGroup(el)) {
+      if (parsed.a < 1 || isFadedGroup(el.structure?.backdrop)) {
         const rendered = renderedColour(el, prop, parsed);
         if (rendered === null) {
           // Counted as a distinct raw colour, as excludedLightBackgrounds is.
