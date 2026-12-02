@@ -1662,6 +1662,32 @@ describe('saturationConsistency reads a translucent colour as it renders over it
     expect(roles.fill.colors).toEqual(['rgb(30, 56, 101)']);
   });
 
+  // Review finding F1: an opaque colour in a faded group is faded too.
+  it('an opaque fill and a 0.999-alpha fill in one faded group read as one colour', () => {
+    const faded = {
+      kind: 'color' as const,
+      color: 'rgb(17, 24, 40)',
+      from: 'ancestor' as const,
+      groupOpacity: 0.5,
+    };
+    const page = ['rgb(59, 130, 246)', 'rgba(59, 130, 246, 0.999)'].map((fill, i) =>
+      el(
+        `f${i}`,
+        'button',
+        { x: 0, y: i * 20, width: 10, height: 10 },
+        { backdrop: faded },
+        {
+          color: 'rgb(255, 255, 255)',
+          backgroundColor: fill,
+        }
+      )
+    );
+    // 0.5 x rgb(59, 130, 246) + 0.5 x rgb(17, 24, 40) = rgb(38, 77, 143); the
+    // 0.999 one lands on the same rounded colour.
+    const roles = saturationConsistency(page, DESKTOP).rawData?.roles as Roles;
+    expect(roles.fill.colors).toEqual(['rgb(38, 77, 143)']);
+  });
+
   it('translucentUnresolved counts distinct colours, not elements', () => {
     const page = [0, 1, 2].map((i) =>
       el(`t${i}`, 'button', { x: 0, y: i * 20, width: 10, height: 10 }, undefined, {
