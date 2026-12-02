@@ -23,8 +23,9 @@
  * Stop rules: a `background-image` on any layer reached is `image`, a colour
  * outside the grammar is `unparseable`, and `escapes` when what paints under
  * the element may not be an ancestor: an out-of-flow (`absolute` / `fixed`)
- * element — the element itself or one in the walk — outside the resolved
- * layer's box, a `position: fixed` element over the canvas (scrolled content
+ * element — the element itself or one in the walk — outside the box of any
+ * PAINTED layer between it and the resolved layer (the resolved layer
+ * included), a `position: fixed` element over the canvas (scrolled content
  * passes under it), or a top-layer element with no paint parent. An
  * `absolute` element over the canvas is not `escapes`: the canvas has no box,
  * it lies under the whole page.
@@ -140,8 +141,20 @@ type Chain =
       opacity: number;
       /** The resolved layer; null for the canvas (it has no box). */
       layer: Element | null;
+      /**
+       * The painted (alpha > 0) layers from this node up to the resolved
+       * layer, innermost first: an out-of-flow element outside any of their
+       * boxes is not over that paint.
+       */
+      painted: Painted | null;
     }
   | { kind: 'unmeasured'; reason: 'image' | 'unparseable' | 'escapes' };
+
+/** A linked list of painted layers (shared tails across memoised chains). */
+interface Painted {
+  el: Element;
+  next: Painted | null;
+}
 
 /** A per-pass resolver; `resolvedNodes` counts the chains computed (each node once). */
 export interface BackdropResolver {
@@ -183,14 +196,33 @@ export function backdropResolver(doc: Document = document): BackdropResolver {
       from: canvas.from === 'canvasDefault' ? 'canvasDefault' : 'canvas',
       opacity: 1,
       layer: null,
+      painted: null,
     };
   };
 
-  /** `parent`'s chain after a layer whose own map is `own` and opacity `o`. */
-  const above = (parent: Chain, own: Affine, o: number): Chain =>
+  /** `parent`'s chain after a layer whose own map is `own` and opacity `o`; `paints` when it paints. */
+  const above = (parent: Chain, own: Affine, o: number, paints: Element | null = null): Chain =>
     parent.kind === 'unmeasured'
       ? parent
-      : { ...parent, map: compose(parent.map, own), opacity: parent.opacity * o };
+      : {
+          ...parent,
+          map: compose(parent.map, own),
+          opacity: parent.opacity * o,
+          painted: paints ? { el: paints, next: parent.painted } : parent.painted,
+        };
+
+  /**
+   * Whether out-of-flow `x` (style `st`) escapes `parent`'s chain: it lies
+   * outside the box of a painted layer in that chain (that paint is not under
+   * it), or it is `position: fixed` over the canvas (scrolled content passes
+   * under it). An `absolute` element over the canvas alone stays measured.
+   */
+  const escapes = (parent: Extract<Chain, { kind: 'color' }>, x: Element, st: BackdropStyle) => {
+    if (!outOfFlow(st)) return false;
+    if (parent.layer === null && st.position === 'fixed') return true;
+    for (let p = parent.painted; p; p = p.next) if (!containedIn(p.el, x)) return true;
+    return false;
+  };
 
   const compute = (x: Element): Chain => {
     const st = readStyle(x);
@@ -205,18 +237,21 @@ export function backdropResolver(doc: Document = document): BackdropResolver {
     if (bg === null) return { kind: 'unmeasured', reason: 'unparseable' };
     const own = layerMap(premultiply(bg), o);
     if (bg.a >= 1 - OPAQUE_EPSILON && effectiveOpacity(x, view, opacityMemo, { readStyle }) === 1) {
-      return { kind: 'color', map: own, from: 'ancestor', opacity: 1, layer: x };
+      return {
+        kind: 'color',
+        map: own,
+        from: 'ancestor',
+        opacity: 1,
+        layer: x,
+        painted: { el: x, next: null },
+      };
     }
     const next = paintParent(x);
     if (next === null) return { kind: 'unmeasured', reason: 'escapes' };
     const parent = chainOf(next);
     if (parent.kind === 'unmeasured') return parent;
-    if (outOfFlow(st)) {
-      if (parent.layer === null ? st.position === 'fixed' : !containedIn(parent.layer, x)) {
-        return { kind: 'unmeasured', reason: 'escapes' };
-      }
-    }
-    return above(parent, own, o);
+    if (escapes(parent, x, st)) return { kind: 'unmeasured', reason: 'escapes' };
+    return above(parent, own, o, bg.a > 0 ? x : null);
   };
 
   const containedIn = (layer: Element, x: Element): boolean =>
@@ -242,11 +277,7 @@ export function backdropResolver(doc: Document = document): BackdropResolver {
       chain = chainOf(parent);
     }
     if (chain.kind === 'unmeasured') return { kind: 'unmeasured', reason: chain.reason };
-    if (outOfFlow(st) && el !== root) {
-      if (chain.layer === null ? st.position === 'fixed' : !containedIn(chain.layer, el)) {
-        return { kind: 'unmeasured', reason: 'escapes' };
-      }
-    }
+    if (el !== root && escapes(chain, el, st)) return { kind: 'unmeasured', reason: 'escapes' };
     const groupOpacity = Math.round(opacityOf(st) * chain.opacity * 10000) / 10000;
     // What the element's descendants see behind them: the chain applied to nothing.
     const color = rgbString(chain.map.c);
