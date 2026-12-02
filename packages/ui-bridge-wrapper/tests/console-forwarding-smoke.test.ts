@@ -57,10 +57,13 @@ afterAll(async () => {
   if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
-/** Capture every write to stdout and stderr while `fn` runs. */
+const out: string[] = [];
+const err: string[] = [];
+
+/** Capture every write to stdout and stderr (into `out` / `err`) while `fn` runs. */
 async function captureStreams(fn: () => Promise<void>): Promise<{ out: string[]; err: string[] }> {
-  const out: string[] = [];
-  const err: string[] = [];
+  out.length = 0;
+  err.length = 0;
   const outSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
     out.push(String(chunk));
     return true;
@@ -103,11 +106,11 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('console forwarding (real Chromium)', () 
   }, 60_000);
 
   it('the transport forwards that line to stderr redacted, and writes nothing to stdout', async () => {
-    const { out, err } = await captureStreams(async () => {
+    await captureStreams(async () => {
       const transport = createTransport({ kind: 'headless', options: { targetUrl: baseUrl } });
       try {
         await transport.ready();
-        await waitFor(() => false, 1000);
+        await waitFor(() => err.some((l) => l.startsWith('[browser.error]')));
       } finally {
         await transport.close();
       }
@@ -121,13 +124,14 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('console forwarding (real Chromium)', () 
   }, 60_000);
 
   it('forwardConsole: false forwards nothing at all', async () => {
-    const { out, err } = await captureStreams(async () => {
+    await captureStreams(async () => {
       const transport = createTransport({
         kind: 'headless',
         options: { targetUrl: baseUrl, forwardConsole: false },
       });
       try {
         await transport.ready();
+        // Nothing can arrive; give the page the same window a forwarded line takes.
         await waitFor(() => false, 1000);
       } finally {
         await transport.close();
