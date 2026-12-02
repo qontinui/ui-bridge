@@ -3740,9 +3740,10 @@ export interface ElementStructure {
  *   `Canvas` colour of the root's `color-scheme`. `groupOpacity` is the
  *   product of the `opacity` of the element and every paint ancestor between
  *   it and the resolved layer (`body` and `html` included); a
- *   reader applies it to the element's foreground and own background before
- *   compositing them over `color` (exact when the faded layers paint nothing
- *   themselves, an approximation when a faded layer also paints).
+ *   reader flattens the element's own paint first (its text over its own
+ *   fill), then fades that group by it over `color`
+ *   (`specs/quality/backdrop.ts` `throughBackdrop`; exact when the faded
+ *   ancestors paint nothing themselves, an approximation when one also paints).
  * - `unmeasured`: no colour is claimed. `image` — a layer reached carries a
  *   `background-image` (it paints above its own colour); `unparseable` — a
  *   layer's colour, or the page's, is outside the colour grammar; `escapes` —
