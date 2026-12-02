@@ -33,7 +33,12 @@
  *   (`control/element-arms.ts`), so that half cannot drift from them.
  */
 
-import { explicitAriaRole, hasExplicitAriaRole } from './aria-role';
+import {
+  ariaRoleFromAttr,
+  explicitAriaRole,
+  hasExplicitAriaRole,
+  roleAttrForMatching,
+} from './aria-role';
 import type { ElementType, MediaType, StandardAction } from './types';
 
 /**
@@ -361,6 +366,32 @@ export function impliedAriaRole(type: string): string | undefined {
   return Object.prototype.hasOwnProperty.call(IMPLIED_ARIA_ROLES, type)
     ? IMPLIED_ARIA_ROLES[type as ElementType]
     : undefined;
+}
+
+/**
+ * The role a semantic-search row answers to and reports, from the row's role
+ * (`registeredRowRole`: the live computed role, else the registration hint)
+ * and its kind. Recognised roles first and the implicit role before a custom
+ * one, as ARIA falls back from an unrecognised role to the implicit role: the
+ * row's role when it names a recognised role (first recognised token), else
+ * the role the kind implies, else the row's role as a custom role (trimmed,
+ * ASCII-lower-cased), else `undefined`. Lower-cased in every arm.
+ *
+ * The ONE rule both semantic-search surfaces read: the engine's
+ * `aiSemanticSearch` (`server/handlers.ts`) and
+ * `SemanticSnapshotManager.convertElement`, whose rows the server package's
+ * `aiSemanticSearch` searches.
+ */
+export function semanticRole(
+  rowRole: string | undefined | null,
+  type: string | undefined
+): string | undefined {
+  return (
+    ariaRoleFromAttr(rowRole) ??
+    (type ? impliedAriaRole(type) : undefined) ??
+    roleAttrForMatching(rowRole) ??
+    undefined
+  );
 }
 
 /**

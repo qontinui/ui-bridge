@@ -17,8 +17,7 @@ import type {
 } from './types';
 import { SearchEngine } from './search-engine';
 import { truncateCodePoints } from '../core/text';
-import { answersToNamedType, impliedAriaRole } from '../core/element-kind';
-import { ariaRoleFromAttr, roleAttrForMatching } from '../core/aria-role';
+import { answersToNamedType, semanticRole } from '../core/element-kind';
 import { generatePageSummary, inferPageType } from './summary-generator';
 import {
   generateAliases,
@@ -300,19 +299,13 @@ export class SemanticSnapshotManager {
       // (already trimmed + scrubbed) directly.
       label: scrubContentByVerdict(element.label, redactionVerdict),
       tagName: this.inferTagName(element.type),
-      // Recognised roles first and the implicit role before a custom one, as
-      // ARIA falls back from an unrecognised role to the implicit role: the
-      // role the row carries (`serializeRegisteredElement`: the computed role,
-      // else the registration hint) when it names a recognised role, else
-      // `core/element-kind`'s one map, else the row's role as a custom role.
-      // Read by the one role rule (`core/aria-role`), so it stays lower-cased
-      // like the implicit role it used to always be. The engine's
-      // `aiSemanticSearch` matches in the same order.
-      role:
-        ariaRoleFromAttr(element.role) ??
-        impliedAriaRole(element.type) ??
-        roleAttrForMatching(element.role) ??
-        undefined,
+      // The ONE semantic-search role (`core/element-kind` `semanticRole`) of
+      // the row's role (`serializeRegisteredElement`: `registeredRowRole`)
+      // and kind — the same call, on the same row role, the engine's
+      // `aiSemanticSearch` makes, so the server package's search over these
+      // rows matches and reports what the engine's does. Lower-cased, like
+      // the implicit role this field used to always be.
+      role: semanticRole(element.role, element.type),
       accessibleName:
         scrubContentByVerdict(element.label, redactionVerdict) ?? element.state.textContent,
       actions: element.actions,

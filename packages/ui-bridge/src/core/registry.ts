@@ -81,8 +81,8 @@ import type { SearchCriteria, SearchResult, AIDiscoveredElement } from '../ai/ty
 import {
   computeAriaLabel,
   resolveAccessibleName,
-  computeRoleSafe,
   computeVisibleText,
+  registeredRowRole,
   requestedRole,
   roleForMatching,
 } from './a11y';
@@ -190,7 +190,7 @@ export function serializeRegisteredElement(
   // Falls back to the legacy `el.role` (data-ui-bridge-role attribute) when
   // the ARIA mapping returns nothing — keeps existing content-element
   // callers working while preferring the canonical W3C role.
-  const ariaRole = computeRoleSafe(el.element) ?? el.role;
+  const ariaRole = registeredRowRole(el.element, el.role);
   // §4.6: these a11y projections re-derive content STRAIGHT from the raw DOM
   // (they do not read the already-scrubbed `state`), so they must scrub here
   // too or a `data-bridge-redact` subtree's secret ships on every snapshot.

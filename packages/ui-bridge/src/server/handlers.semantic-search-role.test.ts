@@ -40,13 +40,17 @@ function register(id: string, tag: string, role: string, label: string): void {
   });
 }
 
-async function searchIds(role: string): Promise<string[]> {
+async function searchRows(role: string): Promise<Array<{ id: string; role?: string }>> {
   const res = (await makeHandlers().aiSemanticSearch!({ query: 'item', threshold: 0, role })) as {
     success: boolean;
-    data?: { results: Array<{ element: { id: string } }> };
+    data?: { results: Array<{ element: { id: string; role?: string } }> };
   };
   expect(res.success).toBe(true);
-  return res.data!.results.map((r) => r.element.id).sort();
+  return res.data!.results.map((r) => ({ id: r.element.id, role: r.element.role }));
+}
+
+async function searchIds(role: string): Promise<string[]> {
+  return (await searchRows(role)).map((r) => r.id).sort();
 }
 
 beforeEach(() => {
@@ -77,14 +81,15 @@ describe('aiSemanticSearch role filter uses the one role rule', () => {
 
   // The element side is read by the same rule: an element whose role is a
   // mixed-case token list is found by the role its first recognised token names.
-  // The element carries no `role` attribute, so the filter falls back to the
-  // registration `role` option, which holds the token list alone.
+  // A <div> with no `role` attribute computes no role and `custom` implies
+  // none, so the registration `role` option, which holds the token list alone,
+  // is the only source of the row role.
   it('an element role token list is matched by its first recognised token', async () => {
-    const el = document.createElement('button');
+    const el = document.createElement('div');
     el.textContent = 'Mixed item';
     document.body.appendChild(el);
     getGlobalRegistry().registerElement('mixed', el, {
-      type: 'button',
+      type: 'custom' as never,
       label: 'Mixed item',
       role: 'x-custom Button',
     });
@@ -93,8 +98,9 @@ describe('aiSemanticSearch role filter uses the one role rule', () => {
 });
 
 // Plan 2026-12-01-ui-bridge-role-rule-reaches-every-role-surface (Phase 2): the
-// filter reads the live `role` attribute, then the registration hint, then the
-// implicit role of the kind — not the registration hint alone.
+// filter reads `semanticRole` of the row role (the live computed role, else the
+// registration hint) and the kind — not the registration hint alone — and the
+// result reports that same role.
 describe('aiSemanticSearch finds an element by its live or implicit role', () => {
   function registerBare(id: string, el: HTMLElement, type: string, label: string): void {
     el.textContent = label;
@@ -120,7 +126,7 @@ describe('aiSemanticSearch finds an element by its live or implicit role', () =>
 
   it('a <button role="x-cta"> registered as button is found by button', async () => {
     // ARIA falls back from an unrecognised role to the implicit role, so the
-    // custom role does not hide the button; it stays findable as written too.
+    // custom role does not hide the button.
     const el = document.createElement('button');
     el.setAttribute('role', 'x-cta');
     registerBare('cta', el, 'button', 'Cta item');
@@ -146,5 +152,18 @@ describe('aiSemanticSearch finds an element by its live or implicit role', () =>
     });
     expect(await searchIds('link')).toEqual(['docs', 'stale']);
     expect(await searchIds('button')).toEqual(['save']);
+    // It reports the role it was found by, not the stale hint.
+    expect((await searchRows('link')).find((r) => r.id === 'stale')?.role).toBe('link');
+  });
+
+  // A reported role passed back as a query finds its element again
+  // (`requestedRole`'s round trip, `core/aria-role`).
+  it('the reported role finds its element again', async () => {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'x-custom Tab');
+    registerBare('tab', el, 'custom', 'Tab item');
+    const reported = (await searchRows('tab')).find((r) => r.id === 'tab')?.role;
+    expect(reported).toBe('tab');
+    expect(await searchIds(reported!)).toEqual(['tab']);
   });
 });

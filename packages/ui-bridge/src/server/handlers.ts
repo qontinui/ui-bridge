@@ -77,13 +77,8 @@ import {
   selectorTypeMatches,
   type MatchableElement,
 } from './selector-match';
-import { answersToNamedType, impliedAriaRole } from '../core/element-kind';
-import {
-  ariaRoleFromAttr,
-  requestedRole,
-  roleAttrForMatching,
-  roleForMatching,
-} from '../core/aria-role';
+import { answersToNamedType, semanticRole } from '../core/element-kind';
+import { requestedRole, roleAttrForMatching } from '../core/aria-role';
 import { buildComponentNotFoundError } from './component-not-found';
 import { describeInnerFailure } from './inner-failure';
 import { noCapture } from '../core/instrument-unavailable';
@@ -136,6 +131,7 @@ import {
   computeRoleSafe,
   computeVisibleText,
   isInteractionBlocked,
+  registeredRowRole,
   readAriaLabelAttr,
   readInteractionBlockers,
   readTitleAttr,
@@ -4344,78 +4340,67 @@ export function createHandlers(
         const allElements = registry.getAllElements() as unknown as RegistryElementView[];
 
         // Convert to AI discovered elements for semantic search
-        const aiElements: Array<{
-          element: AIDiscoveredElement;
-          text: string;
-          matchRole: string | null;
-        }> = allElements.map((el) => {
-          // Build searchable text from element properties
-          const textParts: string[] = [];
+        const aiElements: Array<{ element: AIDiscoveredElement; text: string }> = allElements.map(
+          (el) => {
+            // Build searchable text from element properties
+            const textParts: string[] = [];
 
-          // Prioritize description and accessible name for semantic matching
-          const state = 'getState' in el && el.getState ? el.getState() : el.state;
-          const textContent = state?.textContent || '';
-          // §4.6 CONTENT axis: `getAllElements()` hands back the registry's
-          // RAW row — the registry scrubs `label` only when it serializes —
-          // so a `data-bridge-redact` element's label (and any other
-          // descriptive field a row carries) is scrubbed here, before it can
-          // reach `element.label` / `description` / `embeddedText` or score a
-          // match. `getState()` is already scrubbed at its source.
-          // `Element`, not `HTMLElement`: a registered `<svg>` is an
-          // SVGElement, and a null element finds no boundary (as in
-          // `materializeElements`).
-          const domEl = el.element instanceof Element ? (el.element as HTMLElement) : null;
-          const label = scrubContent(el.label, domEl) || '';
-          const accessibleName = scrubContent(el.accessibleName, domEl) || '';
-          const placeholder = scrubContent(el.placeholder, domEl) || '';
-          const title = scrubContent(el.title, domEl) || '';
+            // Prioritize description and accessible name for semantic matching
+            const state = 'getState' in el && el.getState ? el.getState() : el.state;
+            const textContent = state?.textContent || '';
+            // §4.6 CONTENT axis: `getAllElements()` hands back the registry's
+            // RAW row — the registry scrubs `label` only when it serializes —
+            // so a `data-bridge-redact` element's label (and any other
+            // descriptive field a row carries) is scrubbed here, before it can
+            // reach `element.label` / `description` / `embeddedText` or score a
+            // match. `getState()` is already scrubbed at its source.
+            // `Element`, not `HTMLElement`: a registered `<svg>` is an
+            // SVGElement, and a null element finds no boundary (as in
+            // `materializeElements`).
+            const domEl = el.element instanceof Element ? (el.element as HTMLElement) : null;
+            const label = scrubContent(el.label, domEl) || '';
+            const accessibleName = scrubContent(el.accessibleName, domEl) || '';
+            const placeholder = scrubContent(el.placeholder, domEl) || '';
+            const title = scrubContent(el.title, domEl) || '';
 
-          if (label) textParts.push(label);
-          if (accessibleName && accessibleName !== label) textParts.push(accessibleName);
-          if (textContent && textContent !== label && textContent !== accessibleName) {
-            textParts.push(textContent);
+            if (label) textParts.push(label);
+            if (accessibleName && accessibleName !== label) textParts.push(accessibleName);
+            if (textContent && textContent !== label && textContent !== accessibleName) {
+              textParts.push(textContent);
+            }
+            if (placeholder) textParts.push(`placeholder: ${placeholder}`);
+            if (title) textParts.push(title);
+
+            const combinedText = textParts.join(' ').trim() || el.id;
+
+            // The ONE semantic-search role (`semanticRole`), of the row role
+            // `serializeRegisteredElement` reports (`registeredRowRole`) — the
+            // same call `SemanticSnapshotManager.convertElement` makes for the
+            // server package's rows, so both surfaces match and report the same
+            // role. It is both the role filtered on and the role reported, so a
+            // reported role passed back as a query finds its element again.
+            const role = semanticRole(registeredRowRole(domEl, el.role), el.type);
+
+            return {
+              element: {
+                id: el.id,
+                type: el.type,
+                // The scrubbed reads above — never the raw row (§4.6).
+                label: label || undefined,
+                tagName: el.tagName || el.type,
+                role,
+                accessibleName: accessibleName || undefined,
+                actions: el.actions || [],
+                state: state || {},
+                registered: true,
+                description: label || el.id,
+                aliases: [],
+                suggestedActions: [],
+              } as unknown as AIDiscoveredElement,
+              text: combinedText,
+            };
           }
-          if (placeholder) textParts.push(`placeholder: ${placeholder}`);
-          if (title) textParts.push(title);
-
-          const combinedText = textParts.join(' ').trim() || el.id;
-
-          return {
-            element: {
-              id: el.id,
-              type: el.type,
-              // The scrubbed reads above — never the raw row (§4.6).
-              label: label || undefined,
-              tagName: el.tagName || el.type,
-              role: el.role,
-              accessibleName: accessibleName || undefined,
-              actions: el.actions || [],
-              state: state || {},
-              registered: true,
-              description: label || el.id,
-              aliases: [],
-              suggestedActions: [],
-            } as unknown as AIDiscoveredElement,
-            text: combinedText,
-            // The role the filter matches, recognised roles first and the
-            // implicit role before a custom one, as ARIA falls back from an
-            // unrecognised role to the implicit role: the live computed role
-            // (explicit, else the tag's implicit role — what
-            // `serializeRegisteredElement` gives the server package's rows),
-            // else a recognised registration hint, else the kind's implied
-            // role, else a custom role (the live attribute's, else the
-            // hint's). The server package's
-            // `SemanticSnapshotManager.convertElement` reads its rows in the
-            // same order. The REPORTED `role` above stays the hint.
-            matchRole:
-              ariaRoleFromAttr(domEl ? computeRoleSafe(domEl) : null) ??
-              ariaRoleFromAttr(el.role) ??
-              (el.type ? impliedAriaRole(el.type) : undefined) ??
-              (domEl ? roleForMatching(domEl) : null) ??
-              roleAttrForMatching(el.role) ??
-              null,
-          };
-        });
+        );
 
         // Apply type/role filters if specified
         let filteredElements = aiElements;
@@ -4429,7 +4414,9 @@ export function createHandlers(
         // role, and both sides are read by first recognised token, ASCII-folded.
         const wantedRole = requestedRole(criteria.role);
         if (wantedRole !== null) {
-          filteredElements = filteredElements.filter(({ matchRole }) => matchRole === wantedRole);
+          filteredElements = filteredElements.filter(
+            ({ element }) => roleAttrForMatching(element.role) === wantedRole
+          );
         }
 
         // NOTE: Semantic search with embeddings requires server-side embedding support.

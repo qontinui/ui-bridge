@@ -57,6 +57,13 @@ export {
   explicitAriaRole,
 } from './aria-role';
 
+// The ONE semantic-search role: the row role a registered element reports
+// (`registeredRowRole`) and the role a semantic-search row answers to and
+// reports (`semanticRole`). Both semantic-search surfaces — this package's
+// `aiSemanticSearch` and the one in `@qontinui/ui-bridge-server` — read it.
+export { registeredRowRole } from './a11y';
+export { semanticRole } from './element-kind';
+
 // Chainable query DSL
 export { UIQuery } from './query-builder';
 export type { QueryResult } from './query-builder';

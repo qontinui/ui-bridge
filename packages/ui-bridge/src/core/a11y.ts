@@ -110,6 +110,21 @@ export function computeRoleSafe(node: Element): string | undefined {
 }
 
 /**
+ * The role a registered element's row carries: the live computed role
+ * ({@link computeRoleSafe}: the explicit role, else the tag's implicit role),
+ * else the registration hint (`el.role`, the `data-ui-bridge-role` attribute
+ * or the `role` option). `serializeRegisteredElement` reports it as the row's
+ * `role`, and the engine's `aiSemanticSearch` reads the same value, so the two
+ * semantic-search surfaces start from one row role.
+ */
+export function registeredRowRole(
+  node: Element | null | undefined,
+  hint: string | undefined
+): string | undefined {
+  return (node ? computeRoleSafe(node) : undefined) ?? hint;
+}
+
+/**
  * Computed `aria-label` per the schema contract: explicit `aria-label`
  * attribute, with `aria-labelledby` reference resolution as fallback
  * (multiple ids joined by single spaces). Returns `undefined` if neither
