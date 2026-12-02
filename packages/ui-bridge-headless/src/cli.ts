@@ -166,7 +166,7 @@ async function main(): Promise<void> {
     args = parseArgs(process.argv.slice(2));
   } catch (err) {
     if (err instanceof HeadlessCliArgError) {
-      process.stderr.write(`${err.message}\n`);
+      process.stderr.write(`${redactSecrets(err.message)}\n`);
       process.exit(2);
     }
     throw err;
