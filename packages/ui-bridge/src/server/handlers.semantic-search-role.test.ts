@@ -140,6 +140,23 @@ describe('aiSemanticSearch finds an element by its live or implicit role', () =>
     expect(await searchIds('X-CTA')).toEqual(['ctadiv']);
   });
 
+  // Intended (`semanticRole`'s order): a registered kind answers by its kind,
+  // and an unrecognised token is not an ARIA role, so it is only the last
+  // resort — a custom hint does not override the kind it was registered as.
+  it('a custom hint on a registered button answers as the button, not the hint', async () => {
+    const el = document.createElement('div');
+    el.textContent = 'Hinted item';
+    document.body.appendChild(el);
+    getGlobalRegistry().registerElement('hinted', el, {
+      type: 'button',
+      label: 'Hinted item',
+      role: 'x-h',
+    });
+    expect(await searchIds('button')).toEqual(['hinted', 'save']);
+    expect(await searchIds('x-h')).toEqual([]);
+    expect((await searchRows('button')).find((r) => r.id === 'hinted')?.role).toBe('button');
+  });
+
   it('the live role attribute beats a stale registration hint', async () => {
     const div = document.createElement('div');
     div.setAttribute('role', 'link');

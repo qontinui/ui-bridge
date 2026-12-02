@@ -1102,6 +1102,14 @@ export function createHandlers(
         // row role, the engine's own `aiSemanticSearch` makes — so the two
         // surfaces find, and report, the same elements by role
         // (`semantic-search.role-parity.test.ts`).
+        // Shared by exactly the two HTTP semantic-search surfaces (engine
+        // `createHandlers` and `@qontinui/ui-bridge-server` `createHandlers`).
+        // Not covered: the engine control-snapshot materializer
+        // (`@qontinui/ui-bridge` `server/handlers.ts` `materializeElements`, `computeRoleSafe` alone).
+        // Not covered: registry `find` (`core/registry.ts`, the explicit attribute
+        // then the kind).
+        // Not covered: the relay transport (`react/commandHandlers.ts`
+        // `aiSemanticSearch`, which scores with `SearchEngine`).
         const wantedRole = requestedRole(criteria.role);
         if (wantedRole !== null) {
           filteredElements = filteredElements.filter(

@@ -305,6 +305,14 @@ export class SemanticSnapshotManager {
       // `aiSemanticSearch` makes, so the server package's search over these
       // rows matches and reports what the engine's does. Lower-cased, like
       // the implicit role this field used to always be.
+      // Shared by exactly the two HTTP semantic-search surfaces (engine
+      // `createHandlers` and `@qontinui/ui-bridge-server` `createHandlers`).
+      // Not covered: the engine control-snapshot materializer
+      // (`server/handlers.ts` `materializeElements`, `computeRoleSafe` alone).
+      // Not covered: registry `find` (`core/registry.ts`, the explicit attribute
+      // then the kind).
+      // Not covered: the relay transport (`react/commandHandlers.ts`
+      // `aiSemanticSearch`, which scores with `SearchEngine`).
       role: semanticRole(element.role, element.type),
       accessibleName:
         scrubContentByVerdict(element.label, redactionVerdict) ?? element.state.textContent,

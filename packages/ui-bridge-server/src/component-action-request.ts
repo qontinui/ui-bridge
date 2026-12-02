@@ -2,10 +2,11 @@
  * How this package reads a component-action request off its transports.
  *
  * `@qontinui/ui-bridge` does the same for its own server
- * (`src/server/component-action-invocation.ts`). This package keeps its own
- * because it resolves `@qontinui/ui-bridge` by range (`>=0.70.0 <1`), and no
- * published version exports that module. Two things differ here, both because
- * the installed `@qontinui/ui-bridge` may be older or newer than this package:
+ * (`src/server/component-action-invocation.ts`, re-exported from
+ * `@qontinui/ui-bridge/control`). This package keeps its own copy for the
+ * behaviour below. It resolves `@qontinui/ui-bridge` by range
+ * (`>=0.70.0 <1`), so the installed engine may be older or newer than this
+ * package, and both differences follow from that:
  *   - The whole-request hops (the direct handler and the WebSocket handler)
  *     hand the request on minus their own keys, not by the field list. So a
  *     field that a later `@qontinui/ui-bridge` adds is carried, even though this

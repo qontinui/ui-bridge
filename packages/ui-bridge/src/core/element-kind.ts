@@ -379,10 +379,22 @@ export function impliedAriaRole(type: string): string | undefined {
  * implied role, else the row's role as a custom role (trimmed,
  * ASCII-lower-cased), else `undefined`. Lower-cased in every arm.
  *
- * The ONE rule both semantic-search surfaces read: the engine's
+ * The ONE rule both HTTP semantic-search surfaces read: the engine's
  * `aiSemanticSearch` (`server/handlers.ts`) and
  * `SemanticSnapshotManager.convertElement`, whose rows the server package's
  * `aiSemanticSearch` searches.
+ * Shared by exactly the two HTTP semantic-search surfaces (engine
+ * `createHandlers` and `@qontinui/ui-bridge-server` `createHandlers`).
+ * Not covered: the engine control-snapshot materializer
+ * (`server/handlers.ts` `materializeElements`, `computeRoleSafe` alone).
+ * Not covered: registry `find` (`core/registry.ts`, the explicit attribute
+ * then the kind).
+ * Not covered: the relay transport (`react/commandHandlers.ts`
+ * `aiSemanticSearch`, which scores with `SearchEngine`).
+ *
+ * The order is intended: a registered kind answers by its kind, and an
+ * unrecognised token (`x-h`) is not an ARIA role, so it is only the last
+ * resort — `{ type: 'button', role: 'x-h' }` is a button, not `x-h`.
  */
 export function semanticRole(
   rowRole: string | undefined | null,
