@@ -19,8 +19,8 @@
 
 import type { ElementBackdrop } from '../core/types';
 import { effectiveOpacity, paintParent } from '../core/composed-tree';
-import { hasBackgroundImage, pageCanvas } from '../core/page-canvas';
-import { parseColor, type RGBA } from '../specs/color-utils';
+import { hasBackgroundImage, pageCanvas, readBackgroundColor } from '../core/page-canvas';
+import type { RGBA } from '../specs/color-utils';
 
 /** The style fields the walk reads. */
 type BackdropStyle = Pick<
@@ -155,8 +155,7 @@ export function backdropResolver(doc: Document = document): (el: Element) => Ele
       if (isPage(x)) return onPage(acc, opacity);
       const st = readStyle(x);
       if (hasBackgroundImage(st.backgroundImage)) return { kind: 'unmeasured', reason: 'image' };
-      const raw = typeof st.backgroundColor === 'string' ? st.backgroundColor.trim() : '';
-      const bg = raw === '' ? { r: 0, g: 0, b: 0, a: 0 } : parseColor(raw);
+      const bg = readBackgroundColor(st.backgroundColor);
       if (bg === null) return { kind: 'unmeasured', reason: 'unparseable' };
       const o = opacityOf(st);
       acc = scale(over(acc, premultiply(bg)), o);

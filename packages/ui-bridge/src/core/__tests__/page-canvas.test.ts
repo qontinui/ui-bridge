@@ -112,4 +112,14 @@ describe('pageCanvas', () => {
       scheme: 'dark',
     });
   });
+
+  it('an empty computed background colour is transparent, as the backdrop walk reads it', () => {
+    const c = pageCanvas(document, reader({ backgroundColor: '' }, { backgroundColor: '' }));
+    expect(c).toEqual({
+      kind: 'color',
+      rgba: { r: 255, g: 255, b: 255, a: 1 },
+      from: 'canvasDefault',
+      scheme: 'light',
+    });
+  });
 });
