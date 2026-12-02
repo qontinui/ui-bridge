@@ -1663,7 +1663,27 @@ describe('collectStructure: the backdrop painted behind each element', () => {
     expect(plain).not.toHaveProperty('map');
     // Payload per element, as /design/evaluate serialises it.
     expect(JSON.stringify(plain).length).toBeLessThan(100);
-    expect(JSON.stringify(faded).length).toBeLessThan(260);
+    expect(JSON.stringify(faded).length).toBeLessThanOrEqual(225);
+  });
+
+  // Payload worst case: non-round nested opacities over translucent coloured fills.
+  it('a faded element payload stays within the measured realistic worst case', () => {
+    page.innerHTML = `
+      <div style="background-color: rgba(201, 113, 7, 0.71); opacity: 0.83">
+        <div style="background-color: rgba(123, 145, 167, 0.53); opacity: 0.37">
+          <p id="bd-worst" style="opacity: 0.91">x</p>
+        </div>
+      </div>`;
+    const backdrop = backdropResolver(document)(byId('bd-worst'));
+    if (backdrop.kind !== 'color' || backdrop.map === undefined) throw new Error('no map');
+    // Only the 3 rgb diagonal, the 3 alpha-column and the c entries can be
+    // non-zero (a layer map scales each channel and adds the backdrop through
+    // alpha), so 10 numbers of at most 10 characters bound it at 225 bytes.
+    const { m } = backdrop.map;
+    const free = new Set([0, 3, 5, 7, 10, 11]);
+    expect(m.every((v, i) => free.has(i) || v === 0)).toBe(true);
+    // Measured 208 bytes for this fixture.
+    expect(JSON.stringify(backdrop).length).toBeLessThanOrEqual(210);
   });
 
   // Review finding R3: an out-of-flow element outside ANY painted ancestor's box escapes.
