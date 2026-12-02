@@ -2,7 +2,8 @@
  * `wcagContrastCompliance` — the share of text elements whose foreground
  * meets WCAG AA (4.5:1) against the backdrop the page actually paints.
  *
- * Each element with a readable, painted foreground is MEASURED when its
+ * Each rendered element (`isRendered`; not faded to `groupOpacity` 0) with a
+ * readable, painted foreground is MEASURED when its
  * effective backdrop resolves to an opaque colour: its own opaque background
  * (`backdropFrom.own`), else its own translucent background — or none —
  * composited over `structure.backdrop`, the backdrop read in the page at
@@ -31,6 +32,7 @@
 import type { ElementDesignData } from '../../core/types';
 import type { MetricFinding, MetricFunction } from '../quality-types';
 import { makeResult } from './metric-result';
+import { isRendered } from './geometry';
 import { hasBackgroundImage } from '../../core/page-canvas';
 import {
   NON_COLOR_VALUES,
@@ -72,14 +74,18 @@ function faded(c: RGBA, opacity: number): RGBA {
 }
 
 /**
- * Read one element's contrast. `skipped`: no readable foreground, or one that
- * paints nothing (alpha 0: a transparent colour, or gradient text clipped to
+ * Read one element's contrast. `skipped`: not rendered (`isRendered`), no
+ * readable foreground, or one that paints nothing (alpha 0: a transparent colour, or gradient text clipped to
  * its background). Any other foreground is composited, so faint text measures
  * as faint.
  */
 export function measureElementContrast(el: ElementDesignData): ElementContrast {
+  if (!isRendered(el)) return { kind: 'skipped' };
   const fg = parseColor(el.styles.color);
   if (fg === null || fg.a === 0) return { kind: 'skipped' };
+  // A group faded to nothing (an `opacity: 0` ancestor) paints nothing either.
+  const backdrop = el.structure?.backdrop;
+  if (backdrop?.kind === 'color' && backdrop.groupOpacity === 0) return { kind: 'skipped' };
   const rawValue: unknown = el.styles.backgroundColor;
   const raw = typeof rawValue === 'string' ? rawValue.trim().toLowerCase() : '';
   const own = parseColor(raw);
@@ -101,7 +107,6 @@ export function measureElementContrast(el: ElementDesignData): ElementContrast {
       from: 'own',
     };
   }
-  const backdrop = el.structure?.backdrop;
   if (!backdrop) return { kind: 'unmeasured', reason: 'notRead' };
   if (backdrop.kind === 'unmeasured') return { kind: 'unmeasured', reason: backdrop.reason };
   const base = parseColor(backdrop.color);
