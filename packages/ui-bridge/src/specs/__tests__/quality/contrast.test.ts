@@ -173,8 +173,10 @@ describe('wcagContrastCompliance reads the painted backdrop', () => {
       )
     );
     // Own 50% white at group 0.5 → 25% white over black: rgb(63.75, 63.75, 63.75).
+    // White text over that fill is white; the group at 0.5 over black: rgb(127.5, ...).
     expect(reading).toMatchObject({
       kind: 'measured',
+      text: { r: 127.5, g: 127.5, b: 127.5, a: 1 },
       under: { r: 63.75, g: 63.75, b: 63.75, a: 1 },
     });
   });
@@ -198,7 +200,8 @@ describe('wcagContrastCompliance reads the painted backdrop', () => {
   });
 
   // Review finding A3: a faded element with an opaque fill is faded over its backdrop.
-  it('an own opaque fill in a faded group is composited over the backdrop', () => {
+  // Review findings A3 + R1: opacity flattens the GROUP (text over its fill), then fades it.
+  it('an own opaque fill in a faded group is flattened with its text, then faded over the backdrop', () => {
     const reading = measureElementContrast(
       text(
         'card',
@@ -206,14 +209,32 @@ describe('wcagContrastCompliance reads the painted backdrop', () => {
         dark('rgb(255, 255, 255)', 'ancestor', 0.5)
       )
     );
-    // Black at 0.5 over white: rgb(127.5, 127.5, 127.5); white at 0.5 over that: rgb(191.25, ...).
+    // Group: white text over black = white; at 0.5 over white = white.
+    // Fill: black at 0.5 over white = rgb(127.5, 127.5, 127.5).
     expect(reading).toMatchObject({
       kind: 'measured',
-      text: { r: 191.25, g: 191.25, b: 191.25, a: 1 },
+      text: { r: 255, g: 255, b: 255, a: 1 },
       under: { r: 127.5, g: 127.5, b: 127.5, a: 1 },
       from: 'ancestor',
     });
-    expect(reading.kind === 'measured' && reading.ratio).toBeCloseTo(2.1683, 4);
+    expect(reading.kind === 'measured' && reading.ratio).toBeCloseTo(3.9767, 4);
+  });
+
+  it('a disabled button (opacity 0.5, white fill, black text) on a black page passes', () => {
+    const button = text(
+      'button',
+      { color: 'rgb(0, 0, 0)', backgroundColor: 'rgb(255, 255, 255)' },
+      dark('rgb(0, 0, 0)', 'ancestor', 0.5)
+    );
+    const reading = measureElementContrast(button);
+    // Group: black over white = black, at 0.5 over black = black. Fill: white at 0.5 over black = 127.5.
+    expect(reading).toMatchObject({
+      kind: 'measured',
+      text: { r: 0, g: 0, b: 0, a: 1 },
+      under: { r: 127.5, g: 127.5, b: 127.5, a: 1 },
+    });
+    expect(reading.kind === 'measured' && reading.ratio).toBeCloseTo(5.2808, 4);
+    expect(wcagContrastCompliance([button], DESKTOP).score).toBe(100);
   });
 
   it('an own opaque fill at groupOpacity 1, or with no backdrop read, is measured on its own', () => {

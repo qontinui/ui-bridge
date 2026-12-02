@@ -9,8 +9,9 @@
  * resolved backdrop, that fill is composited over the backdrop instead), else its own translucent background — or none —
  * composited over `structure.backdrop`, the backdrop read in the page at
  * collection time (`ai/design-backdrop.ts`; `backdropFrom.ancestor | canvas |
- * canvasDefault`). `structure.backdrop.groupOpacity` is applied to the
- * foreground and the own background first. Otherwise the element is
+ * canvasDefault`). A faded group is flattened first — the text over its own
+ * fill — and the group is then composited through the backdrop
+ * (`quality/backdrop.ts` `throughBackdrop`). Otherwise the element is
  * UNMEASURED with one reason (`unmeasuredBy`):
  *
  *  - `ownBackground` — its own background is present but unreadable (a
@@ -34,6 +35,7 @@ import type { ElementDesignData } from '../../core/types';
 import type { MetricFinding, MetricFunction } from '../quality-types';
 import { makeResult } from './metric-result';
 import { isRendered } from './geometry';
+import { sourceOver, throughBackdrop } from './backdrop';
 import { hasBackgroundImage } from '../../core/page-canvas';
 import {
   NON_COLOR_VALUES,
@@ -70,10 +72,6 @@ export type ElementContrast =
       from: ContrastBackdropFrom;
     };
 
-function faded(c: RGBA, opacity: number): RGBA {
-  return { ...c, a: c.a * opacity };
-}
-
 /**
  * Read one element's contrast. `skipped`: not rendered (`isRendered`), no
  * readable foreground, or one that paints nothing (alpha 0: a transparent colour, or gradient text clipped to
@@ -103,8 +101,6 @@ export function measureElementContrast(el: ElementDesignData): ElementContrast {
   // backdrop. `groupOpacity` is only known from a resolved backdrop, so with
   // the backdrop not read or unmeasured the own-fill reading stands (any fade
   // is unknown there; the pair read is still the element's own text on fill).
-  // Faded over a resolved backdrop, the fill is composited like a translucent
-  // one and `backdropFrom` names the backdrop.
   const fadedOverBackdrop =
     backdrop?.kind === 'color' &&
     Number.isFinite(backdrop.groupOpacity) &&
@@ -120,11 +116,13 @@ export function measureElementContrast(el: ElementDesignData): ElementContrast {
   }
   if (!backdrop) return { kind: 'unmeasured', reason: 'notRead' };
   if (backdrop.kind === 'unmeasured') return { kind: 'unmeasured', reason: backdrop.reason };
-  const base = parseColor(backdrop.color);
-  if (base === null || base.a < 1) return { kind: 'unmeasured', reason: 'unparseable' };
-  const g = Number.isFinite(backdrop.groupOpacity) ? backdrop.groupOpacity : 1;
-  const under = own !== null && own.a > 0 ? compositeOver(faded(own, g), base) : base;
-  const text = compositeOver(faded(fg, g), under);
+  // Opacity flattens the group first: the text over its own fill, then the
+  // whole group faded through the backdrop (`throughBackdrop`). The fill alone
+  // is the same group without the text.
+  const fill: RGBA = own !== null && own.a > 0 ? own : { r: 0, g: 0, b: 0, a: 0 };
+  const under = throughBackdrop(backdrop, fill);
+  const text = throughBackdrop(backdrop, sourceOver(fg, fill));
+  if (under === null || text === null) return { kind: 'unmeasured', reason: 'unparseable' };
   return { kind: 'measured', ratio: contrastRatio(text, under), text, under, from: backdrop.from };
 }
 
