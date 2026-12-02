@@ -1692,7 +1692,8 @@ export class SearchEngine {
     // reads it (`input` is a textbox, `form` deliberately none), not the
     // kind's name folded. Only a type that is NOT a kind and names an ARIA
     // role itself (a content row's `heading`) answers as that role, read by
-    // the one role rule.
+    // the one role rule. The type role is compared only when the requested
+    // role is a key of `tagRoleMap` above; any other role never reaches it.
     const typeRole = isElementKind(searchable.type)
       ? impliedAriaRole(searchable.type)
       : ariaRoleFromAttr(searchable.type);

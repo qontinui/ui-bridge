@@ -15,8 +15,43 @@ import {
   computeAccessibleNameSafe,
   computeRoleSafe,
   computeVisibleText,
+  registeredRowRole,
 } from '../a11y';
 import { getGlobalRegistry, resetGlobalRegistry } from '../registry';
+
+// Plan 2026-12-01-ui-bridge-role-rule-reaches-every-role-surface (review
+// round 3): the row role is recognised-first across the live element and the
+// registration hint, so a recognised hint is not lost behind an unrecognised
+// live token, and a live recognised role still beats a stale hint.
+describe('registeredRowRole', () => {
+  function div(role?: string): HTMLDivElement {
+    const el = document.createElement('div');
+    if (role !== undefined) el.setAttribute('role', role);
+    document.body.appendChild(el);
+    return el;
+  }
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('a recognised hint beats an unrecognised live token', () => {
+    expect(registeredRowRole(div('x-a'), 'button')).toBe('button');
+  });
+
+  it('a live recognised role beats a stale hint', () => {
+    expect(registeredRowRole(div('link'), 'button')).toBe('link');
+  });
+
+  it('a hint token list reads as its first recognised token', () => {
+    expect(registeredRowRole(div(), 'x-custom Button')).toBe('button');
+  });
+
+  it('an unrecognised live token is kept when the hint names no role', () => {
+    expect(registeredRowRole(div('x-a'), undefined)).toBe('x-a');
+    expect(registeredRowRole(div(), 'x-hint')).toBe('x-hint');
+    expect(registeredRowRole(null, undefined)).toBeUndefined();
+  });
+});
 
 describe('computeRoleSafe', () => {
   let container: HTMLDivElement;

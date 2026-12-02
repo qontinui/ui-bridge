@@ -370,11 +370,13 @@ export function impliedAriaRole(type: string): string | undefined {
 
 /**
  * The role a semantic-search row answers to and reports, from the row's role
- * (`registeredRowRole`: the live computed role, else the registration hint)
- * and its kind. Recognised roles first and the implicit role before a custom
- * one, as ARIA falls back from an unrecognised role to the implicit role: the
- * row's role when it names a recognised role (first recognised token), else
- * the role the kind implies, else the row's role as a custom role (trimmed,
+ * (`registeredRowRole`: recognised roles first across the live element and the
+ * registration hint) and its REGISTERED kind. Recognised roles first, then the
+ * role the registered kind implies (`core/element-kind`'s map — not ARIA's
+ * tag-implicit fallback, which the row role already carries through
+ * `computeRoleSafe`), then a custom role: the row's role when it names a
+ * recognised role (first recognised token), else the registered kind's
+ * implied role, else the row's role as a custom role (trimmed,
  * ASCII-lower-cased), else `undefined`. Lower-cased in every arm.
  *
  * The ONE rule both semantic-search surfaces read: the engine's

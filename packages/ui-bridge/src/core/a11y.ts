@@ -35,7 +35,7 @@ import {
   truncateKeepingSentinel,
   type RedactionVerdict,
 } from './redaction';
-import { ARIA_ROLES, asciiLower, explicitAriaRole } from './aria-role';
+import { ARIA_ROLES, ariaRoleFromAttr, asciiLower, explicitAriaRole } from './aria-role';
 
 // The explicit-role predicate family lives in `./aria-role`, a module with no
 // imports, so a bundle that needs only the role rule (the native counter, via
@@ -110,18 +110,28 @@ export function computeRoleSafe(node: Element): string | undefined {
 }
 
 /**
- * The role a registered element's row carries: the live computed role
- * ({@link computeRoleSafe}: the explicit role, else the tag's implicit role),
- * else the registration hint (`el.role`, the `data-ui-bridge-role` attribute
- * or the `role` option). `serializeRegisteredElement` reports it as the row's
- * `role`, and the engine's `aiSemanticSearch` reads the same value, so the two
- * semantic-search surfaces start from one row role.
+ * The role a registered element's row carries, recognised roles first across
+ * the live element and the registration hint (`el.role`: the
+ * `data-ui-bridge-role` attribute or the `role` option):
+ *
+ * 1. the live computed role ({@link computeRoleSafe}: the explicit role, else
+ *    the tag's implicit role) when it is a recognised role;
+ * 2. else the hint's first recognised token (lower-cased);
+ * 3. else the live computed role as it reads (an unrecognised token);
+ * 4. else the hint as written.
+ *
+ * So a recognised hint is never lost behind an unrecognised live token
+ * (`<div role="x-a">` with hint `button` is a button), while a live
+ * recognised role still beats a stale hint. `serializeRegisteredElement`
+ * reports it as the row's `role`, and the engine's `aiSemanticSearch` reads the
+ * same value, so the two semantic-search surfaces start from one row role.
  */
 export function registeredRowRole(
   node: Element | null | undefined,
   hint: string | undefined
 ): string | undefined {
-  return (node ? computeRoleSafe(node) : undefined) ?? hint;
+  const live = node ? computeRoleSafe(node) : undefined;
+  return ariaRoleFromAttr(live) ?? ariaRoleFromAttr(hint) ?? live ?? hint ?? undefined;
 }
 
 /**

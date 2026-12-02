@@ -53,8 +53,9 @@ function build(): UIBridgeRegistry {
     reg.registerElement(id, el, { type: type as never, label: `${id} item`, role });
   };
 
-  // An unrecognised live role with a recognised hint: the live row role
-  // (`x-a`) wins over the hint, and the kind's implied role over `x-a`.
+  // An unrecognised live role with a recognised hint: the row role is
+  // recognised-first across live and hint (`registeredRowRole`), so the hint
+  // (`button`) wins over the live `x-a`, and over the kind's implied textbox.
   const a1 = document.createElement('div');
   a1.setAttribute('role', 'x-a');
   add('a1', a1, 'input', 'button');
@@ -96,9 +97,9 @@ async function ids(
 }
 
 const CASES: Array<[role: string, expected: string[]]> = [
-  ['button', ['nativecustom']],
+  ['button', ['a1', 'nativecustom']],
   ['link', ['anchor']],
-  ['textbox', ['a1']],
+  ['textbox', []],
   ['x-a', ['a2']],
   ['x-a x-b', []],
   ['legend', ['legend']],
