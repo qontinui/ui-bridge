@@ -178,4 +178,22 @@ describe('wcagContrastCompliance reads the painted backdrop', () => {
       under: { r: 63.75, g: 63.75, b: 63.75, a: 1 },
     });
   });
+
+  // Review finding A2: what is not rendered is not judged.
+  it('an unrendered element and one at groupOpacity 0 are skipped, not failed', () => {
+    const hidden = el(
+      'hidden',
+      'paragraph',
+      rect,
+      { tagName: 'p', visible: false, hiddenReason: 'hidden', backdrop: dark('rgb(17, 24, 39)') },
+      { color: 'rgb(17, 24, 39)', backgroundColor: 'rgba(0, 0, 0, 0)' }
+    );
+    const faded = text('faded', { color: '#ffffff' }, dark('rgb(17, 24, 39)', 'ancestor', 0));
+    const shown = text('shown', { color: '#ffffff' }, dark('rgb(17, 24, 39)'));
+    expect(measureElementContrast(faded)).toEqual({ kind: 'skipped' });
+    const result = wcagContrastCompliance([hidden, faded, shown], DESKTOP);
+    expect(result.score).toBe(100);
+    expect(result.findings).toEqual([]);
+    expect(result.rawData).toMatchObject({ passing: 1, total: 1, unmeasuredCount: 0 });
+  });
 });
