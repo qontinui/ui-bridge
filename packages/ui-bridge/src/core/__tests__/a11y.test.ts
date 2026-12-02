@@ -9,7 +9,7 @@
  * Implementation lives in `../a11y.ts` (helpers) and `../registry.ts`
  * (`serializeRegisteredElement` populates from the live DOM node).
  */
-import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import {
   computeAriaLabel,
   computeAccessibleNameSafe,
@@ -97,6 +97,33 @@ describe('registeredRowRole', () => {
     expect(registeredRowRole(el('a', { href: '#x', role: 'x-a' }), 'button')).toBe('link');
     expect(registeredRowRole(el('a', { href: '#x', role: 'x-a' }), undefined)).toBe('link');
     expect(registeredRowRole(el('button', { role: 'x-cta' }), undefined)).toBe('button');
+  });
+
+  // Review round 9: the implicit role is read from a fresh probe carrying only
+  // the attributes getRole needs, never a clone — a clone of an <img> copies
+  // `src` and starts a load even while detached.
+  it('reads an <img role="x-a"> as img without creating an element that carries src', () => {
+    const img = el('img', { role: 'x-a', src: 'x.png', alt: 'a' });
+    const created: Element[] = [];
+    const create = document.createElement.bind(document);
+    const spy = vi.spyOn(document, 'createElement').mockImplementation(((
+      tag: string,
+      opts?: ElementCreationOptions
+    ) => {
+      const made = create(tag, opts);
+      created.push(made);
+      return made;
+    }) as typeof document.createElement);
+    const clone = vi.spyOn(img, 'cloneNode');
+    try {
+      expect(registeredRowRole(img, undefined)).toBe('img');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(clone).not.toHaveBeenCalled();
+    expect(created.map((e) => e.localName)).toEqual(['img']);
+    expect(created.some((e) => e.hasAttribute('src'))).toBe(false);
+    expect(created[0].getAttribute('alt')).toBe('a');
   });
 
   it('an unrecognised role token with no implicit role stays as written', () => {

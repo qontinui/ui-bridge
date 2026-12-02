@@ -135,7 +135,10 @@ export function computeRoleSafe(node: Element): string | undefined {
  * link), and a recognised hint is never lost behind an unrecognised live
  * token (`<div role="x-a">` with hint `button` is a button).
  * `serializeRegisteredElement` reports it as the row's `role`, and the
- * engine's `aiSemanticSearch` reads the same value.
+ * engine's `aiSemanticSearch` reads the same value for a same-realm element
+ * (an element from another realm, such as an iframe's document, fails that
+ * handler's `instanceof Element` check and is read from its hint alone — a
+ * filed follow-up).
  */
 export function registeredRowRole(
   node: Element | null | undefined,
@@ -167,19 +170,67 @@ export function registeredRowRole(
 }
 
 /**
- * The tag's implicit role, ignoring the element's `role` attribute: getRole on
- * a shallow, detached clone without that attribute (dom-accessibility-api
- * exports no implicit-role function). Side-effect free: the clone is never
- * inserted, and a custom element (a hyphenated name) or a customized built-in
- * (`is`) is not cloned, since cloning one runs its constructor — those have no
- * tag-implicit role anyway. Null when there is none or it cannot be read.
+ * The attributes dom-accessibility-api's `getRole` reads to compute an
+ * IMPLICIT role (0.5.x `getImplicitRole`): `href` (`a` / `area` / `link`),
+ * `alt` (`img`), `type` and `list` (`input`), `multiple` and `size`
+ * (`select`), and the global ARIA attributes its presentational-conflict test
+ * (`hasGlobalAriaAttributes`, consulted for `<img alt="">`) checks. Nothing
+ * that loads a resource (`src`, `srcset`, `poster`, `data`, …) is on it.
+ */
+const IMPLICIT_ROLE_PROBE_ATTRIBUTES: readonly string[] = [
+  'href',
+  'alt',
+  'type',
+  'list',
+  'multiple',
+  'size',
+  'aria-atomic',
+  'aria-busy',
+  'aria-controls',
+  'aria-current',
+  'aria-describedby',
+  'aria-details',
+  'aria-dropeffect',
+  'aria-flowto',
+  'aria-grabbed',
+  'aria-hidden',
+  'aria-keyshortcuts',
+  'aria-label',
+  'aria-labelledby',
+  'aria-live',
+  'aria-owns',
+  'aria-relevant',
+  'aria-roledescription',
+];
+
+const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
+
+/**
+ * The tag's implicit role, ignoring the element's `role` attribute
+ * (dom-accessibility-api exports no implicit-role function): `getRole` on a
+ * detached PROBE — a fresh element of the same name and namespace carrying
+ * only {@link IMPLICIT_ROLE_PROBE_ATTRIBUTES}, and no `role`. Not a clone: a
+ * clone of an `<img>`, `<video>`, `<iframe>` or `<input type="image">` copies
+ * `src` and starts a load even while detached; the probe never carries one.
+ * The probe is never inserted. A custom element (a hyphenated name) or a
+ * customized built-in (`is`) is skipped, since creating one runs its
+ * constructor — those have no tag-implicit role anyway. Null when there is
+ * none or it cannot be read.
  */
 function tagImplicitRole(node: Element): string | null {
   if (node.localName.includes('-') || node.hasAttribute('is')) return null;
+  const doc = node.ownerDocument;
+  if (!doc) return null;
   try {
-    const clone = node.cloneNode(false) as Element;
-    clone.removeAttribute('role');
-    return getRole(clone);
+    const probe =
+      node.namespaceURI === null || node.namespaceURI === XHTML_NAMESPACE
+        ? doc.createElement(node.localName)
+        : doc.createElementNS(node.namespaceURI, node.localName);
+    for (const name of IMPLICIT_ROLE_PROBE_ATTRIBUTES) {
+      const value = node.getAttribute(name);
+      if (value !== null) probe.setAttribute(name, value);
+    }
+    return getRole(probe);
   } catch {
     return null;
   }
