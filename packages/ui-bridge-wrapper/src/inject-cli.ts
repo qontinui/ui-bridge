@@ -36,6 +36,7 @@ import { join, resolve } from 'node:path';
 import { createTransport } from './create-transport.js';
 import { consumeValue, parseNonNegativeInt, parsePositiveInt } from '@qontinui/ui-bridge-cli-args';
 import { InjectCliArgError } from './inject-cli-errors.js';
+import { redactSecrets } from './console-redaction.js';
 import {
   applyNetworkEmulation,
   parseThrottle,
@@ -382,7 +383,8 @@ Optional:
                                (--disable-features=LocalNetworkAccessChecks,...) are
                                auto-appended — Chromium otherwise blocks the
                                https-page → loopback-relay fetch (Local Network Access).
-  --quiet                      Suppress human-readable logs (JSON results still print)
+  --quiet                      Suppress human-readable logs and drop forwarded
+                               browser console (JSON results still print)
   --help, -h                   Print this help and exit
 
 Examples:
@@ -1055,6 +1057,8 @@ export function buildTransportOptions(args: InjectCliArgs): Record<string, unkno
     colorScheme: args.colorSchemes[0] ?? null,
   });
   if (args.storageState) options.storageStatePath = args.storageState;
+  // --quiet drops forwarded browser console entirely, not just this CLI's logs.
+  if (args.quiet) options.forwardConsole = false;
   return options;
 }
 
@@ -1271,13 +1275,22 @@ async function applyNetwork(
   return (await transport.dispatch(APPLY_NETWORK_ACTION)) as NetworkEmulation | null;
 }
 
+/**
+ * Every human-readable stderr line this CLI writes goes through here, so a
+ * page URL carrying a credential (`?token=`, an OAuth `?code=`) or an error
+ * message quoting one never reaches the stream unredacted.
+ */
+function writeStderr(text: string): void {
+  process.stderr.write(redactSecrets(text));
+}
+
 function die(msg: string): never {
-  process.stderr.write(`${msg}\n`);
+  writeStderr(`${msg}\n`);
   process.exit(2);
 }
 
 function log(quiet: boolean, msg: string): void {
-  if (!quiet) process.stderr.write(`${msg}\n`);
+  if (!quiet) writeStderr(`${msg}\n`);
 }
 
 /** Read all of stdin to a string. */
@@ -1552,7 +1565,7 @@ async function runExec(
     network = await applyNetwork(transport, args);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`[ui-bridge-inject] ready failed: ${msg}\n`);
+    writeStderr(`[ui-bridge-inject] ready failed: ${msg}\n`);
     await transport.close().catch(() => {});
     process.exit(1);
   }
@@ -1825,7 +1838,7 @@ async function runRelay(
     network = await applyNetwork(transport, args);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`[ui-bridge-inject] ready failed: ${msg}\n`);
+    writeStderr(`[ui-bridge-inject] ready failed: ${msg}\n`);
     await transport.close().catch(() => {});
     process.exit(1);
   }
@@ -1838,13 +1851,13 @@ async function runRelay(
     `${JSON.stringify({
       tabId: info.tabId,
       uiBridgeRegistered: info.uiBridgeRegistered,
-      url: args.url,
+      url: redactSecrets(args.url),
       network,
     })}\n`
   );
 
   if (!info.uiBridgeRegistered) {
-    process.stderr.write(
+    writeStderr(
       `[ui-bridge-inject] WARN: the injected runtime did not report a registered relay tab. ` +
         `Verify the relay at ${args.relay} is reachable and accepts the registration.\n`
     );
@@ -1894,7 +1907,7 @@ const isMain =
 if (isMain) {
   void main().catch((err: unknown) => {
     const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`[ui-bridge-inject] fatal: ${msg}\n`);
+    writeStderr(`[ui-bridge-inject] fatal: ${msg}\n`);
     process.exit(1);
   });
 }
