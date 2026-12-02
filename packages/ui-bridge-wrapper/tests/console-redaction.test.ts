@@ -74,6 +74,38 @@ describe('redactSecrets', () => {
     expect(redactSecrets(line)).toBe(line);
   });
 
+  it('redacts an opaque (non-JWT) token under a quoted JSON key', () => {
+    expect(redactSecrets('{"access_token":"opaqueABC","expires_in":3600}')).toBe(
+      '{"access_token":"<redacted>","expires_in":3600}'
+    );
+  });
+
+  it('redacts a credential parameter percent-encoded inside a redirect URL', () => {
+    expect(
+      redactSecrets('https://a.example/login?next=https%3A%2F%2Fb%2Fcb%3Fcode%3Dabc%26state%3Ds')
+    ).toBe('https://a.example/login?next=https%3A%2F%2Fb%2Fcb%3Fcode%3D<redacted>%26state%3Ds');
+  });
+
+  it('redacts an AWS presigned session token', () => {
+    expect(redactSecrets('https://s3.example/o?X-Amz-Security-Token=FQoGZXIv&X-Amz-Date=1')).toBe(
+      'https://s3.example/o?X-Amz-Security-Token=<redacted>&X-Amz-Date=1'
+    );
+  });
+
+  it('redacts any Authorization header scheme, and a bare document.cookie string', () => {
+    expect(redactSecrets('Authorization: Token opaque123')).toBe('Authorization: Token <redacted>');
+    expect(redactSecrets('Authorization: Basic dXNlcjpwYXNz')).toBe(
+      'Authorization: Basic <redacted>'
+    );
+    expect(redactSecrets('cookies: sid=abc123; csrftoken=xyz')).toBe(
+      'cookies: sid=<redacted>; csrftoken=<redacted>'
+    );
+  });
+
+  it('leaves prose that only mentions an auth scheme byte-identical', () => {
+    expect(redactSecrets('Basic usage of the API')).toBe('Basic usage of the API');
+  });
+
   it('does not redact a parameter-like word that does not follow ? & # ;', () => {
     expect(redactSecrets('HTTP status code=500')).toBe('HTTP status code=500');
     expect(redactSecrets('errorcode=x')).toBe('errorcode=x');

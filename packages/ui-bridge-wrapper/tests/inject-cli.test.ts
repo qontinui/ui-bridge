@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   parseArgs,
   buildTransportOptions,
+  redactLineErrors,
   buildLaunchArgs,
   isLoopbackHost,
   LNA_DISABLE_FEATURES,
@@ -611,5 +612,22 @@ describe('--quiet and browser console forwarding', () => {
   it('without --quiet, forwarding stays at the transport default', () => {
     const args = parseArgs(['--url', 'http://localhost:3001/x', '--exec', 'find {}']);
     expect('forwardConsole' in buildTransportOptions(args)).toBe(false);
+  });
+});
+
+describe('redactLineErrors', () => {
+  it('redacts error and frameError but leaves the page result verbatim', () => {
+    const line = {
+      action: 'navigate',
+      result: { href: 'https://a.example/?code=keep' },
+      error: { message: 'page.goto: net::ERR at https://a.example/cb?code=abc&state=s' },
+      frameError: 'screenshot of https://a.example/?token=t0k failed',
+    };
+    expect(redactLineErrors(line)).toEqual({
+      action: 'navigate',
+      result: { href: 'https://a.example/?code=keep' },
+      error: { message: 'page.goto: net::ERR at https://a.example/cb?code=<redacted>&state=s' },
+      frameError: 'screenshot of https://a.example/?token=<redacted> failed',
+    });
   });
 });
