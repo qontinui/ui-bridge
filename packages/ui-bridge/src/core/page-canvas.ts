@@ -52,6 +52,17 @@ export function hasBackgroundImage(value: unknown): boolean {
   return v !== '' && v !== 'none';
 }
 
+/**
+ * A computed `background-color` as a colour: an empty value (an environment
+ * that does not compute the property) is transparent; anything else goes
+ * through the one colour grammar, `null` when it is outside it. Shared by the
+ * canvas resolution and the backdrop walk so both read `''` the same way.
+ */
+export function readBackgroundColor(value: unknown): RGBA | null {
+  if (typeof value === 'string' && value.trim() === '') return { r: 0, g: 0, b: 0, a: 0 };
+  return parseColor(value);
+}
+
 function defaultReader(doc: Document): CanvasStyleReader {
   const view = doc.defaultView ?? window;
   return (el) => view.getComputedStyle(el);
@@ -99,7 +110,7 @@ export function pageCanvas(
   for (const [el, from] of layers) {
     if (!el) continue;
     const st = readStyle(el);
-    const bg = parseColor(st.backgroundColor);
+    const bg = readBackgroundColor(st.backgroundColor);
     if (!bg) return { kind: 'unreadable', reason: 'unparseable', from };
     if (hasBackgroundImage(st.backgroundImage))
       return { kind: 'unreadable', reason: 'image', from };
