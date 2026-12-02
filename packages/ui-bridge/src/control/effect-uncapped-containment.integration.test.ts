@@ -175,7 +175,7 @@ describe('effect containment is uncapped', () => {
       return res.compositionVerification;
     }
 
-    it('25 modifications with 5 unpredicted reads Surprise', async () => {
+    it('25 modifications with 5 unpredicted reads Surprise (composition)', async () => {
       const buttons = registerButtons(25);
       const v = await runComposed(
         () => {
@@ -189,7 +189,7 @@ describe('effect containment is uncapped', () => {
     });
 
     it(
-      '600 registered elements with one unpredicted change at index 550 reads Surprise',
+      '600 registered elements with one unpredicted change at index 550 reads Surprise (composition)',
       async () => {
         const buttons = registerButtons(600);
         const v = await runComposed(() => {

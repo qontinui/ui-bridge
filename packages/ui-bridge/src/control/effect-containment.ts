@@ -284,6 +284,24 @@ function declaredOccluder(
  * The state is looked up by element id in the corresponding snapshot. Any
  * other property, direction or missing state is not absorbed.
  */
+const ELEMENT_INDEX = new WeakMap<
+  SemanticSnapshot,
+  Map<string, SemanticSnapshot['elements'][number]>
+>();
+
+/** id -> element for one snapshot, built once per snapshot so absorbing M changes costs O(M + N). */
+function elementIndex(
+  snapshot: SemanticSnapshot
+): Map<string, SemanticSnapshot['elements'][number]> {
+  let index = ELEMENT_INDEX.get(snapshot);
+  if (index === undefined) {
+    index = new Map();
+    for (const el of snapshot.elements) if (!index.has(el.id)) index.set(el.id, el);
+    ELEMENT_INDEX.set(snapshot, index);
+  }
+  return index;
+}
+
 function occlusionAbsorption(
   mod: ElementModification,
   coveredBy: readonly IRElementCriteria[] | undefined,
@@ -302,7 +320,7 @@ function occlusionAbsorption(
   } else {
     return undefined;
   }
-  const state = hiddenSide.elements.find((el) => el.id === mod.elementId)?.state;
+  const state = elementIndex(hiddenSide).get(mod.elementId)?.state;
   const by = declaredOccluder(state?.visibilityReason, state?.occludedBy, coveredBy);
   return by === undefined ? undefined : { elementId: mod.elementId, by, direction };
 }
