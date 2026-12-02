@@ -106,6 +106,12 @@ function rgbString(v: Vec): string {
   return `rgb(${c(v[0])}, ${c(v[1])}, ${c(v[2])})`;
 }
 
+/** 6 significant digits, and no negative zero: the served map stays small. */
+function compact(x: number): number {
+  const v = Number(x.toPrecision(6));
+  return v === 0 ? 0 : v;
+}
+
 function opacityOf(st: BackdropStyle): number {
   const o = parseFloat(st.opacity);
   return Number.isNaN(o) ? 1 : Math.min(1, Math.max(0, o));
@@ -243,7 +249,18 @@ export function backdropResolver(doc: Document = document): BackdropResolver {
     }
     const groupOpacity = Math.round(opacityOf(st) * chain.opacity * 10000) / 10000;
     // What the element's descendants see behind them: the chain applied to nothing.
-    return { kind: 'color', color: rgbString(chain.map.c), from: chain.from, groupOpacity };
+    const color = rgbString(chain.map.c);
+    if (groupOpacity >= 1) return { kind: 'color', color, from: chain.from, groupOpacity };
+    // Faded: serve the exact chain with the element's own opacity folded in,
+    // so a reader composites the element's isolated pixel through it.
+    const own = compose(chain.map, { m: identity(opacityOf(st)), c: [0, 0, 0, 0] });
+    return {
+      kind: 'color',
+      color,
+      from: chain.from,
+      groupOpacity,
+      map: { m: own.m.map(compact), c: own.c.map(compact) },
+    };
   };
 
   return Object.defineProperty(resolve, 'resolvedNodes', {

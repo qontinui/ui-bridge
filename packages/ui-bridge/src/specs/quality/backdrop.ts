@@ -36,11 +36,27 @@ export function sourceOver(top: RGBA, under: RGBA): RGBA {
 /**
  * The opaque pixel the page shows for `paint`, the element's own isolated
  * pixel (straight alpha; its content composited over its own fill, BEFORE its
- * own opacity), drawn through `backdrop`: the group faded by
- * `backdrop.groupOpacity` and composited over `backdrop.color`. `null` when
- * the backdrop colour does not parse.
+ * own opacity), drawn through `backdrop`: through its exact chain `map` when
+ * served (a faded group), else the group faded by `backdrop.groupOpacity` and
+ * composited over `backdrop.color` (exact when no faded ancestor paints).
+ * `null` when the backdrop colour does not parse.
  */
 export function throughBackdrop(backdrop: ColorBackdrop, paint: RGBA): RGBA | null {
+  const map = backdrop.map;
+  if (map && map.m.length === 16 && map.c.length === 4) {
+    const v = [paint.r * paint.a, paint.g * paint.a, paint.b * paint.a, paint.a];
+    const out = [0, 1, 2, 3].map(
+      (i) =>
+        map.c[i] +
+        map.m[i * 4] * v[0] +
+        map.m[i * 4 + 1] * v[1] +
+        map.m[i * 4 + 2] * v[2] +
+        map.m[i * 4 + 3] * v[3]
+    );
+    // The chain ends on the opaque canvas or an opaque layer: alpha is 1 up to rounding.
+    if (!(out[3] > 0)) return null;
+    return { r: out[0] / out[3], g: out[1] / out[3], b: out[2] / out[3], a: 1 };
+  }
   const base = parseColor(backdrop.color);
   if (base === null || base.a < 1) return null;
   const g = Number.isFinite(backdrop.groupOpacity) ? backdrop.groupOpacity : 1;

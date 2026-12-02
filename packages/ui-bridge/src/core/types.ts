@@ -3767,6 +3767,19 @@ export type ElementBackdrop =
       color: string;
       from: 'ancestor' | 'canvas' | 'canvasDefault';
       groupOpacity: number;
+      /**
+       * The exact chain, served only when `groupOpacity < 1` (with every
+       * opacity 1 the chain is exactly "the element's pixel over `color`").
+       * An affine map on PREMULTIPLIED `[r, g, b, a]` (channels 0-255, alpha
+       * 0-1): `shown = m·v + c`, `m` a row-major 4x4. Its input `v` is the
+       * element's own isolated pixel — its content composited over its own
+       * fill, BEFORE its own opacity; the map applies the element's own
+       * opacity and every ancestor's fill and opacity up to the canvas. `c`
+       * is the map of nothing, the unrounded `color`. Entries are rounded to 6
+       * significant digits. Without it a reader fades by `groupOpacity` over
+       * `color`, exact only when the faded ancestors paint nothing.
+       */
+      map?: { m: number[]; c: number[] };
     }
   | { kind: 'unmeasured'; reason: 'image' | 'unparseable' | 'escapes' };
 
