@@ -17,7 +17,14 @@ const fake = vi.hoisted(() => ({
   callsInitRouter: true,
   closed: 0,
   launchArgs: [] as Record<string, unknown>[],
-  context: { marker: 'context' } as Record<string, unknown>,
+  /** Events the wrapper's console forwarder subscribed to on the context. */
+  subscribed: [] as string[],
+  context: {
+    marker: 'context',
+    on: (event: string) => {
+      fake.subscribed.push(event);
+    },
+  } as Record<string, unknown>,
 }));
 
 vi.mock('@qontinui/ui-bridge-headless', () => ({
@@ -45,6 +52,7 @@ beforeEach(() => {
   fake.callsInitRouter = true;
   fake.closed = 0;
   fake.launchArgs.length = 0;
+  fake.subscribed.length = 0;
 });
 
 const transport = (options: Record<string, unknown>) =>
@@ -141,13 +149,60 @@ describe('HeadlessTransport context options passthrough', () => {
     expect((err as Error).message).toBe('route install failed');
   });
 
-  it('sends none of the four keys when none was requested', async () => {
-    const t = transport({});
+  it('sends none of the four keys when none was requested and forwarding is off', async () => {
+    const t = transport({ forwardConsole: false });
     await t.ready();
     for (const key of ['recordHar', 'recordVideo', 'serviceWorkers', 'initRouter']) {
       expect(key in fake.launchArgs[0]!).toBe(false);
     }
+    expect(fake.subscribed).toEqual([]);
     await t.close();
+  });
+});
+
+describe('HeadlessTransport browser console forwarding', () => {
+  it("always switches the launcher's own (unredacted) forwarder off", async () => {
+    for (const options of [{}, { forwardConsole: true }, { forwardConsole: false }]) {
+      fake.launchArgs.length = 0;
+      const t = transport(options);
+      await t.ready();
+      expect(fake.launchArgs[0]!['forwardConsole']).toBe(false);
+      await t.close();
+    }
+  });
+
+  it('installs the redacting forwarder on the context by default, through initRouter', async () => {
+    const t = transport({});
+    await t.ready();
+    expect(typeof fake.launchArgs[0]!['initRouter']).toBe('function');
+    expect(fake.subscribed).toEqual(['console', 'weberror']);
+    await t.close();
+  });
+
+  it('installs no forwarder when forwardConsole is false', async () => {
+    const t = transport({ forwardConsole: false, recordHar: { path: '/tmp/x.zip' } });
+    await t.ready();
+    expect(fake.subscribed).toEqual([]);
+    await t.close();
+  });
+
+  it('says once that forwarding is unavailable when an old peer never calls initRouter', async () => {
+    fake.callsInitRouter = false;
+    const err: string[] = [];
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+      err.push(String(chunk));
+      return true;
+    });
+    try {
+      const t = transport({});
+      await t.ready();
+      await t.close();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(err).toEqual([
+      '[ui-bridge-wrapper] browser console forwarding unavailable: headless peer did not call initRouter\n',
+    ]);
   });
 
   it.each([

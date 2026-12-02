@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import {
   parseArgs,
+  buildCaptureTransportOptions,
   validateArgs,
   parsePages,
   defaultTargets,
@@ -147,5 +148,21 @@ describe('parseArgs — a value that looks like a short flag', () => {
 
   it('rejects --timeout 10abc instead of reading it as 10', () => {
     expect(() => parseArgs([...CREDS, '--timeout', '10abc'])).toThrow(CaptureCliArgError);
+  });
+});
+
+describe('buildCaptureTransportOptions', () => {
+  it('--quiet drops forwarded browser console (forwardConsole: false)', () => {
+    const opts = buildCaptureTransportOptions(parseArgs([...CREDS, '--quiet']), `${ORIGIN}/login`);
+    expect(opts.forwardConsole).toBe(false);
+  });
+
+  it('without --quiet, forwards (redacted) browser console', () => {
+    expect(buildCaptureTransportOptions(parseArgs([...CREDS]), `${ORIGIN}/login`)).toEqual({
+      targetUrl: `${ORIGIN}/login`,
+      waitForSettle: false,
+      readyTimeoutMs: 45000,
+      forwardConsole: true,
+    });
   });
 });

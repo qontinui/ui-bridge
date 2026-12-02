@@ -16,6 +16,7 @@
 import type { Browser, BrowserContext, BrowserContextOptions, Page } from 'playwright';
 import { BaseTransport } from '../base-transport.js';
 import { HandlerRegistry } from '../handler-registry.js';
+import { installRedactedConsoleForwarder } from '../console-redaction.js';
 import type { TransportConfig, WrapperTransportKind } from '../types.js';
 import { WrapperTransportError } from '../types.js';
 
@@ -45,7 +46,12 @@ export interface HeadlessTransportOptions {
   waitForUiBridgeMs?: number;
   /** User agent override. */
   userAgent?: string;
-  /** Forward browser console/page errors to the Node process stderr. */
+  /**
+   * Forward browser console messages and uncaught page errors to the Node
+   * process STDERR (never stdout), each line passed through `redactSecrets`.
+   * Defaults to true; `false` installs no forwarder at all. The wrapper owns
+   * this forwarder: the launcher's own, unredacted one is always switched off.
+   */
   forwardConsole?: boolean;
   /**
    * Extra Chromium command-line arguments passed through to
@@ -378,11 +384,19 @@ export class HeadlessTransport extends BaseTransport {
       recordVideo !== undefined ||
       serviceWorkers === 'block' ||
       callerRouter !== undefined;
+    // Browser console forwarding is the wrapper's, not the launcher's: the
+    // launcher writes console text and its source URL verbatim, and pages log
+    // credentials (a `?token=<jwt>` WebSocket URL, an OAuth `?code=`). So the
+    // launcher's forwarder is always off, and the wrapper subscribes a
+    // redacting one on the context from inside `initRouter`, before the first
+    // page exists. It does NOT demand the CONTEXT_OPTIONS_NOT_APPLIED proof.
+    const forwardConsole = this.options.forwardConsole !== false;
     let routerCalled = false;
     const initRouter =
-      contextOptionsRequested || serviceWorkers !== undefined
+      contextOptionsRequested || serviceWorkers !== undefined || forwardConsole
         ? async (context: BrowserContext): Promise<void> => {
             routerCalled = true;
+            if (forwardConsole) installRedactedConsoleForwarder(context);
             if (callerRouter) await callerRouter(context);
           }
         : undefined;
@@ -403,7 +417,7 @@ export class HeadlessTransport extends BaseTransport {
           ? { colorScheme: this.options.colorScheme }
           : {}),
         userAgent: this.options.userAgent,
-        forwardConsole: this.options.forwardConsole,
+        forwardConsole: false,
         initScripts: initScripts.length > 0 ? initScripts : undefined,
         launchArgs:
           this.options.launchArgs && this.options.launchArgs.length > 0
@@ -444,6 +458,16 @@ export class HeadlessTransport extends BaseTransport {
       tabId: tab.tabId,
       close: tab.close,
     };
+
+    if (forwardConsole && !routerCalled && !contextOptionsRequested) {
+      // A peer below the 0.8.0 floor never called initRouter, so nothing is
+      // forwarding the browser console. Say so once rather than go silent —
+      // and never fall back to the launcher's raw forwarder.
+      process.stderr.write(
+        '[ui-bridge-wrapper] browser console forwarding unavailable: ' +
+          'headless peer did not call initRouter\n'
+      );
+    }
 
     if (contextOptionsRequested && !routerCalled) {
       await this.onClose().catch(() => {});
