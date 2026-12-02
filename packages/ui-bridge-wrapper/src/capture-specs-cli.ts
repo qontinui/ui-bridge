@@ -24,6 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createTransport } from './create-transport.js';
+import { redactSecrets, redactStrings } from './console-redaction.js';
 import {
   ArgReader,
   COMMON_FLAGS,
@@ -49,8 +50,9 @@ Options:
                                  the two admin coord pages.
   --device <id>                  device_id query for the default trees page.
   --timeout <ms>                 Per-hop wait budget (default 70000).
-  --quiet                        Suppress human-readable stderr logs (the per-page
-                                 JSON lines still print).
+  --quiet                        Suppress human-readable stderr logs and drop
+                                 forwarded browser console (the per-page JSON
+                                 lines still print).
   --help, -h                     Print this help and exit.
 
 Prerequisites (packaged bin): the optional @qontinui/ui-bridge-headless peer must
@@ -225,6 +227,23 @@ const VALUE_FLAGS = new Set([
 const KNOWN_FLAGS = new Set([...VALUE_FLAGS, ...COMMON_FLAGS]);
 
 /** Validate cross-flag invariants. `--help` short-circuits (always valid). */
+/**
+ * The injected-transport options this CLI launches with. `--quiet` drops
+ * forwarded browser console entirely (`forwardConsole: false`), not only this
+ * CLI's own logs.
+ */
+export function buildCaptureTransportOptions(
+  args: CaptureCliArgs,
+  loginUrl: string
+): Record<string, unknown> {
+  return {
+    targetUrl: loginUrl,
+    waitForSettle: false,
+    readyTimeoutMs: 45000,
+    forwardConsole: !args.quiet,
+  };
+}
+
 export function validateArgs(args: CaptureCliArgs): void {
   if (args.help) return;
   if (!args.email || !args.password) {
@@ -267,13 +286,16 @@ async function main(): Promise<void> {
   }
 
   const { email, password, out, origin, device, timeoutMs } = args;
-  const log = makeLogger('[capture]', args.quiet);
+  const rawLog = makeLogger('[capture]', args.quiet);
+  // Every log line — this CLI's and loginDrive's — is redacted: a Cognito
+  // callback URL carries the authorization `code=`.
+  const log = (msg: string): void => rawLog(redactSecrets(msg));
   const targets = args.pages ?? defaultTargets(origin, device);
   const { loginUrl } = computeLoginUrl(targets, origin);
 
   const transport = createTransport({
     kind: 'injected',
-    options: { targetUrl: loginUrl, waitForSettle: false, readyTimeoutMs: 45000 },
+    options: buildCaptureTransportOptions(args, loginUrl),
   });
 
   transport.register<unknown, CaptureRow[], InjectedContext>('run', async (_p, ctx) => {
@@ -357,14 +379,16 @@ async function main(): Promise<void> {
       const f = path.join(out, `${r.slug}.snapshot.json`);
       fs.writeFileSync(f, JSON.stringify(r.snapshot ?? { error: r.error }, null, 2));
       process.stdout.write(
-        JSON.stringify({
-          slug: r.slug,
-          finalUrl: r.finalUrl,
-          route: r.route,
-          totalRegistered: r.totalRegistered,
-          onLogin: r.onLogin,
-          file: f,
-        }) + '\n'
+        JSON.stringify(
+          redactStrings({
+            slug: r.slug,
+            finalUrl: r.finalUrl,
+            route: r.route,
+            totalRegistered: r.totalRegistered,
+            onLogin: r.onLogin,
+            file: f,
+          })
+        ) + '\n'
       );
     }
     // Exit non-zero if any capture failed — a snapshot of a login bounce or an
@@ -372,7 +396,7 @@ async function main(): Promise<void> {
     // exit 0 with garbage snapshot files.)
     if (result.some((r) => r.onLogin || r.error)) code = 1;
   } else {
-    process.stdout.write(JSON.stringify(result) + '\n');
+    process.stdout.write(JSON.stringify(redactStrings(result)) + '\n');
   }
   process.exit(code);
 }
@@ -398,7 +422,7 @@ const isMain =
 if (isMain) {
   void main().catch((err: unknown) => {
     const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`[capture] fatal: ${msg}\n`);
+    process.stderr.write(redactSecrets(`[capture] fatal: ${msg}\n`));
     process.exit(1);
   });
 }
