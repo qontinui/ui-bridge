@@ -36,6 +36,22 @@ export function isVisibleColor(color: RGBA | null): color is RGBA {
   return color !== null && color.a >= VISIBLE_ALPHA;
 }
 
+/**
+ * Colour values that are not a colour choice: not resolved, a CSS-wide
+ * keyword, or a reference to another colour (`currentcolor`). Compared
+ * lower-cased.
+ */
+export const NON_COLOR_VALUES: ReadonlySet<string> = new Set([
+  '',
+  'none',
+  'inherit',
+  'initial',
+  'unset',
+  'revert',
+  'revert-layer',
+  'currentcolor',
+]);
+
 export interface HSL {
   h: number; // 0-360
   s: number; // 0-100
