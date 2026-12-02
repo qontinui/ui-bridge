@@ -116,7 +116,9 @@ export function computeRoleSafe(node: Element): string | undefined {
  * before a tag's implicit one:
  *
  * 1. the live `role` attribute's first recognised token
- *    ({@link explicitAriaRole});
+ *    ({@link explicitAriaRole}) — except a `presentation` / `none` that
+ *    getRole's presentational-conflict rule discarded, where the computed
+ *    role it resolved to is taken instead;
  * 2. else the hint's first recognised token (lower-cased);
  * 3. else the live computed role ({@link computeRoleSafe}) when it is a
  *    recognised role — the tag's implicit role (`<a href>` is a link);
@@ -135,16 +137,22 @@ export function registeredRowRole(
   node: Element | null | undefined,
   hint: string | undefined
 ): string | undefined {
-  const explicit = node ? explicitAriaRole(node) : null;
   const computed = node ? computeRoleSafe(node) : undefined;
-  return (
-    explicit ??
-    ariaRoleFromAttr(hint) ??
-    ariaRoleFromAttr(computed) ??
-    computed ??
-    hint ??
-    undefined
-  );
+  const recognisedComputed = ariaRoleFromAttr(computed);
+  let explicit = node ? explicitAriaRole(node) : null;
+  // A presentational role in conflict: getRole (inside computeRoleSafe)
+  // discards `presentation` / `none` on an element ARIA says may not be
+  // presentational (one carrying a global ARIA attribute, e.g.
+  // `<button role="presentation" aria-describedby="d">` is a button), so its
+  // recognised computed role is the resolved one.
+  if (
+    (explicit === 'presentation' || explicit === 'none') &&
+    recognisedComputed !== null &&
+    recognisedComputed !== explicit
+  ) {
+    explicit = recognisedComputed;
+  }
+  return explicit ?? ariaRoleFromAttr(hint) ?? recognisedComputed ?? computed ?? hint ?? undefined;
 }
 
 /**

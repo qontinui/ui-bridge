@@ -62,6 +62,17 @@ describe('registeredRowRole', () => {
     expect(registeredRowRole(el('button'), undefined)).toBe('button');
   });
 
+  // Review round 6: getRole's presentational-conflict rule is kept.
+  it('a presentational role getRole discarded reads as the computed role', () => {
+    expect(
+      registeredRowRole(el('button', { role: 'presentation', 'aria-describedby': 'd' }), undefined)
+    ).toBe('button');
+  });
+
+  it('a presentational role with no conflict stays presentation', () => {
+    expect(registeredRowRole(el('div', { role: 'presentation' }), undefined)).toBe('presentation');
+  });
+
   it('a live recognised role beats a stale hint', () => {
     expect(registeredRowRole(div('link'), 'button')).toBe('link');
   });
