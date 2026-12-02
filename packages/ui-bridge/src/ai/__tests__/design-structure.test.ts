@@ -1689,4 +1689,32 @@ describe('collectStructure: the backdrop painted behind each element', () => {
       groupOpacity: 1,
     });
   });
+
+  // Review finding F2: one rect read per element per pass.
+  it('20 absolute spans in a painted veil read the veil box once and each span box once', () => {
+    page.innerHTML = `<div id="bd-veil" style="background-color: rgba(0, 0, 0, 0.6)"></div>`;
+    const veil = byId('bd-veil');
+    const reads = new Map<Element, number>();
+    const counted = (node: Element, x: number, y: number, w: number, h: number) => {
+      (node as HTMLElement).getBoundingClientRect = () => {
+        reads.set(node, (reads.get(node) ?? 0) + 1);
+        return new DOMRect(x, y, w, h);
+      };
+    };
+    counted(veil, 0, 0, 1000, 1000);
+    const spans = Array.from({ length: 20 }, (_, i) => {
+      const span = veil.appendChild(document.createElement('span'));
+      span.style.position = 'absolute';
+      const inner = span.appendChild(document.createElement('b'));
+      counted(span, 10, i * 20, 50, 20);
+      return inner;
+    });
+    const resolve = backdropResolver(document);
+    for (const inner of spans) {
+      expect(resolve(inner)).toMatchObject({ kind: 'color', color: 'rgb(102, 102, 102)' });
+      expect(resolve(inner.parentElement as Element)).toMatchObject({ kind: 'color' });
+    }
+    expect(reads.get(veil)).toBe(1);
+    expect([...reads.values()].every((n) => n === 1)).toBe(true);
+  });
 });
