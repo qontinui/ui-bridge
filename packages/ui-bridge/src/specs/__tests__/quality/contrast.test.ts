@@ -196,4 +196,35 @@ describe('wcagContrastCompliance reads the painted backdrop', () => {
     expect(result.findings).toEqual([]);
     expect(result.rawData).toMatchObject({ passing: 1, total: 1, unmeasuredCount: 0 });
   });
+
+  // Review finding A3: a faded element with an opaque fill is faded over its backdrop.
+  it('an own opaque fill in a faded group is composited over the backdrop', () => {
+    const reading = measureElementContrast(
+      text(
+        'card',
+        { color: '#ffffff', backgroundColor: 'rgb(0, 0, 0)' },
+        dark('rgb(255, 255, 255)', 'ancestor', 0.5)
+      )
+    );
+    // Black at 0.5 over white: rgb(127.5, 127.5, 127.5); white at 0.5 over that: rgb(191.25, ...).
+    expect(reading).toMatchObject({
+      kind: 'measured',
+      text: { r: 191.25, g: 191.25, b: 191.25, a: 1 },
+      under: { r: 127.5, g: 127.5, b: 127.5, a: 1 },
+      from: 'ancestor',
+    });
+    expect(reading.kind === 'measured' && reading.ratio).toBeCloseTo(2.1683, 4);
+  });
+
+  it('an own opaque fill at groupOpacity 1, or with no backdrop read, is measured on its own', () => {
+    const own = { color: '#ffffff', backgroundColor: 'rgb(0, 0, 0)' };
+    expect(measureElementContrast(text('a', own, dark('rgb(255, 255, 255)')))).toMatchObject({
+      under: { r: 0, g: 0, b: 0, a: 1 },
+      from: 'own',
+    });
+    expect(measureElementContrast(text('b', own))).toMatchObject({ from: 'own' });
+    expect(
+      measureElementContrast(text('c', own, { kind: 'unmeasured', reason: 'escapes' }))
+    ).toMatchObject({ from: 'own' });
+  });
 });
