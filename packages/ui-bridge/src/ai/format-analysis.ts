@@ -6,7 +6,12 @@
  */
 
 import type { AIDiscoveredElement, DataType, FormatDescriptor, FormatMismatch } from './types';
-import { classifyDataType, parseNumberForm, type NumberForm } from './data-extraction';
+import {
+  classifyDataType,
+  currencyBody,
+  parseNumberForm,
+  type NumberForm,
+} from './data-extraction';
 
 export interface FormatAnalysisConfig {
   /** Treat minor format differences (e.g., comma vs period for thousands) as warnings rather than errors */
@@ -16,6 +21,19 @@ export interface FormatAnalysisConfig {
 export const DEFAULT_FORMAT_ANALYSIS_CONFIG: FormatAnalysisConfig = {
   lenientFormatting: true,
 };
+
+/**
+ * The pattern of a parsed numeric amount: its separators and every group
+ * after the leading one, so 1.234.567 (`#.###.###`) differs from decimal
+ * 1.234 (`#.###`) and lakh 12,34,567 (`#,##,###`) from western 1,234,567
+ * (`#,###,###`).
+ */
+function numberPattern(form: NumberForm): string {
+  const thousands = form.thousands ?? '';
+  const integer = '#' + form.groups.map((n) => thousands + '#'.repeat(n)).join('');
+  const fraction = form.decimal ? form.decimal + '#'.repeat(form.decimals) : '';
+  return integer + fraction;
+}
 
 /**
  * Detect the format pattern of a value.
@@ -28,17 +46,22 @@ export function detectFormatPattern(value: string, dataType: DataType): string {
       // Detect currency symbol position and thousand/decimal separators
       const hasLeadingSymbol = /^-?\s?[£$€¥₹]/.test(trimmed);
       const hasTrailingSymbol = /[£$€¥₹]$/.test(trimmed);
-      const usesCommaThousands = /\d{1,3}(,\d{3})+/.test(trimmed);
-      const usesPeriodThousands = /\d{1,3}(\.\d{3})+,/.test(trimmed);
-
+      // The amount reads exactly as a number does (group-aware: ₹12,34,567
+      // is `$#,##,###`, $1,234,567 is `$#,###,###`).
+      const body = currencyBody(trimmed);
+      const form = body === null ? null : parseNumberForm(body);
       let pattern = hasLeadingSymbol ? '$' : '';
-      if (usesCommaThousands) pattern += '#,###';
-      else if (usesPeriodThousands) pattern += '#.###';
-      else pattern += '#';
-
-      if (/\.\d{2}$/.test(trimmed)) pattern += '.##';
-      else if (/,\d{2}$/.test(trimmed)) pattern += ',##';
-
+      if (form) {
+        pattern += numberPattern(form);
+      } else {
+        const usesCommaThousands = /\d{1,3}(,\d{3})+/.test(trimmed);
+        const usesPeriodThousands = /\d{1,3}(\.\d{3})+,/.test(trimmed);
+        if (usesCommaThousands) pattern += '#,###';
+        else if (usesPeriodThousands) pattern += '#.###';
+        else pattern += '#';
+        if (/\.\d{2}$/.test(trimmed)) pattern += '.##';
+        else if (/,\d{2}$/.test(trimmed)) pattern += ',##';
+      }
       if (hasTrailingSymbol) pattern += '$';
       return pattern;
     }
@@ -68,12 +91,7 @@ export function detectFormatPattern(value: string, dataType: DataType): string {
       // `#,###.##`, 1.234.567 is `#.###.###` (not the decimal `#.###` of
       // 1.234), and lakh 12,34,567 is `#,##,###` (not western `#,###,###`).
       const form = parseNumberForm(trimmed);
-      if (form) {
-        const thousands = form.thousands ?? '';
-        const integer = '#' + form.groups.map((n) => thousands + '#'.repeat(n)).join('');
-        const fraction = form.decimal ? form.decimal + '#'.repeat(form.decimals) : '';
-        return integer + fraction;
-      }
+      if (form) return numberPattern(form);
       const hasCommas = /,/.test(trimmed);
       const decimalPlaces = trimmed.includes('.') ? trimmed.split('.')[1]?.length || 0 : 0;
       return (
@@ -184,13 +202,36 @@ function dateFieldOrder(example: string): 'day' | 'month' | 'either' | null {
  * two orders.
  */
 function sameDateFormat(source: FormatDescriptor, target: FormatDescriptor): boolean {
-  if (source.pattern === target.pattern) return true;
-  const orderless = (p: string) => p.replace(/DD|MM/g, 'NN');
-  if (orderless(source.pattern) !== orderless(target.pattern)) return false;
   const a = dateFieldOrder(source.example);
   const b = dateFieldOrder(target.example);
-  if (a === null || b === null) return false;
-  return a === 'either' || b === 'either' || a === b;
+  // Two definite, different orders differ even under one pattern: unpadded
+  // and two-digit-year forms (13-5-2026 and 5-13-2026 are both `date`,
+  // 13/5/26 and 5/13/26 both `M/D/YY`) do not name their order.
+  const definite = (o: typeof a) => o === 'day' || o === 'month';
+  if (definite(a) && definite(b) && a !== b) return false;
+  if (source.pattern === target.pattern) return true;
+  // Patterns that differ only in day/month order: the orders already agree
+  // (the check above), so they match when both examples show a d-d-y form.
+  const orderless = (p: string) => p.replace(/DD|MM/g, 'NN');
+  if (orderless(source.pattern) !== orderless(target.pattern)) return false;
+  return a !== null && b !== null;
+}
+
+/**
+ * The parsed amount of a number or currency descriptor (a currency's amount
+ * without its symbol), or `null` for any other type or an unparsable example.
+ */
+function amountForm(descriptor: FormatDescriptor): NumberForm | null {
+  const text = descriptor.example.trim();
+  if (descriptor.dataType === 'number') return parseNumberForm(text);
+  if (descriptor.dataType !== 'currency') return null;
+  const body = currencyBody(text);
+  return body === null ? null : parseNumberForm(body);
+}
+
+/** Where a currency pattern puts its symbol (`$` marks it): `lead`, `trail`, both or neither. */
+function symbolSides(pattern: string): string {
+  return `${pattern.startsWith('$') ? 'lead' : ''}|${pattern.endsWith('$') ? 'trail' : ''}`;
 }
 
 /**
@@ -204,15 +245,19 @@ function sameDateFormat(source: FormatDescriptor, target: FormatDescriptor): boo
  * 1.234.567,89, and on a lakh page 12,345 and 1,23,456; ungrouped 1234 and
  * 1,234 do not, nor do decimal 1.234 (a `.` decimal) and 1.234.567 (`.`
  * thousands), lakh 12,34,567 and western 1,234,567, or 1,234.5 and 1,234.56.
- * Dates compare by `sameDateFormat`. `pattern` stays the descriptive form a
- * caller reads. Every other type, and a number whose example does not parse,
+ * A currency amount follows the same rules, plus the side its symbol is on
+ * ($999.00 and $1,000.00 match; ₹12,34,567 and ₹1,234,567 do not). Dates
+ * compare by `sameDateFormat`. `pattern` stays the descriptive form a caller
+ * reads. Every other type, and an amount whose example does not parse,
  * compares by `pattern`.
  */
 function sameFormat(source: FormatDescriptor, target: FormatDescriptor): boolean {
   if (source.dataType === 'date') return sameDateFormat(source, target);
-  const a = source.dataType === 'number' ? parseNumberForm(source.example.trim()) : null;
-  const b = target.dataType === 'number' ? parseNumberForm(target.example.trim()) : null;
+  const a = amountForm(source);
+  const b = amountForm(target);
   if (!a || !b) return source.pattern === target.pattern;
+  // A currency symbol before or after the amount is format, not magnitude.
+  if (symbolSides(source.pattern) !== symbolSides(target.pattern)) return false;
   if (a.decimal !== b.decimal || a.decimals !== b.decimals) return false;
   if (a.thousands && b.thousands && a.thousands !== b.thousands) return false;
   return stylesAgree(groupingStyle(a), groupingStyle(b));
@@ -225,8 +270,8 @@ function sameFormat(source: FormatDescriptor, target: FormatDescriptor): boolean
  */
 function describeFormat(descriptor: FormatDescriptor, other: FormatDescriptor): string {
   const quoted = `"${descriptor.pattern}"`;
-  if (descriptor.pattern !== other.pattern || descriptor.dataType !== 'number') return quoted;
-  const form = parseNumberForm(descriptor.example.trim());
+  if (descriptor.pattern !== other.pattern) return quoted;
+  const form = amountForm(descriptor);
   if (!form) return quoted;
   const parts: string[] = [];
   if (form.thousands) parts.push(`thousands "${form.thousands}"`);

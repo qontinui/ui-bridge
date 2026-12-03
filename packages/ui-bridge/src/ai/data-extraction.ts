@@ -126,8 +126,12 @@ const LEADING_CURRENCY = /^(-?)\s?[£$€¥₹]\s?(.+)$/;
 const TRAILING_CURRENCY = /^(.+?)\s?[£$€¥₹]$/;
 const PERCENTAGE = /^(.+?)\s?%$/;
 
-/** The numeric body of a currency amount, or `null` when it is not one. */
-function currencyBody(text: string): string | null {
+/**
+ * The numeric body of a currency amount, or `null` when it is not one. Shared
+ * with `detectFormatPattern` and `compareFormats`; not re-exported by
+ * `ai/index.ts`.
+ */
+export function currencyBody(text: string): string | null {
   const lead = LEADING_CURRENCY.exec(text);
   if (lead && !lead[2].startsWith('-') && parseNumberForm(lead[2])) return lead[1] + lead[2];
   if (lead && !lead[1] && parseNumberForm(lead[2])) return lead[2];
@@ -341,10 +345,11 @@ function firstNumericRun(text: string): string {
   const run = /\d[\d.,]*/.exec(text);
   if (!run) return '';
   // Only a minus sign directly before the run (spaces allowed) and not after a
-  // letter, combining mark or digit of any script negates it, so `ID-5`,
-  // `Fuß-5`, `Код-5`, `आईडी-5` (ending in a vowel sign) and NFD `café-5`
-  // (ending in a combining accent) stay positive.
-  const sign = /(?:^|[^\p{L}\p{M}\p{N}_])[-−]\s*$/u.test(text.slice(0, run.index)) ? '-' : '';
+  // letter, combining mark, digit or format character (ZWJ, ZWNJ) of any
+  // script negates it, so `ID-5`, `Fuß-5`, `Код-5`, `आईडी-5` (ending in a
+  // vowel sign), NFD `café-5` (ending in a combining accent) and a word ending
+  // in a zero-width joiner stay positive.
+  const sign = /(?:^|[^\p{L}\p{M}\p{N}\p{Cf}_])[-−]\s*$/u.test(text.slice(0, run.index)) ? '-' : '';
   return sign + run[0].replace(/[.,]+$/, '');
 }
 

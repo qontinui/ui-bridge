@@ -123,6 +123,54 @@ describe('compareFormats', () => {
     );
   });
 
+  it('compareFormats reports unpadded hyphen dates 13-5-2026 and 5-13-2026 in opposite orders', () => {
+    expect(compare('13-5-2026', '5-13-2026')).toHaveLength(1);
+  });
+
+  it('compareFormats reports two-digit-year dates 13/5/26 and 5/13/26 in opposite orders', () => {
+    expect(compare('13/5/26', '5/13/26')).toHaveLength(1);
+  });
+
+  it('compareFormats does not mismatch ambiguous 5/6/26 against month-first 5/13/26', () => {
+    expect(compare('5/6/26', '5/13/26')).toEqual([]);
+  });
+
+  it('compareFormats reports ambiguous dates written with different separators', () => {
+    expect(compare('05.06.2026', '05-06-2026')).toHaveLength(1);
+  });
+
+  it('compareFormats reports a day/month pattern pair whose example shows no order', () => {
+    const date = (pattern: string, example: string) => ({
+      elementId: pattern,
+      label: 'Due',
+      dataType: 'date' as const,
+      pattern,
+      example,
+    });
+    const mismatches = compareFormats(
+      [date('DD-MM-YYYY', 'soon')],
+      [date('MM-DD-YYYY', '12-25-2026')],
+      strict
+    );
+    expect(mismatches).toHaveLength(1);
+  });
+
+  it('compareFormats reports lakh currency ₹12,34,567 against western ₹1,234,567', () => {
+    const mismatches = compare('₹12,34,567', '₹1,234,567');
+    expect(mismatches).toHaveLength(1);
+    expect(mismatches[0].description).toBe(
+      'Format differs: source uses "$#,##,###", target uses "$#,###,###"'
+    );
+  });
+
+  it('compareFormats reports a leading currency symbol against a trailing one', () => {
+    expect(compare('$1,234.56', '1,234.56 $')).toHaveLength(1);
+  });
+
+  it('compareFormats does not mismatch currency $999.00 against $1,000.00', () => {
+    expect(compare('$999.00', '$1,000.00')).toEqual([]);
+  });
+
   it('compareFormats still reports a different decimal count', () => {
     expect(compare('1,234.5', '1,234.56')).toHaveLength(1);
   });
