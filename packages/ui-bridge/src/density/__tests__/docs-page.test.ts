@@ -4,14 +4,19 @@
  * README are the reader's copy of the registry and the command. A quantity
  * added to `DENSITY_QUANTITIES` without a row on the page, a row naming a
  * quantity the registry does not have, a row whose unit, scope or definition
- * drifted from the registry, and a verb that one of the two documents does not
- * show all fail here.
+ * drifted from the registry, a verb of `DENSITY_CLI_VERBS` that one of the two
+ * documents does not show, and a `plan` generator list that differs from
+ * `DENSITY_GENERATORS` all fail here.
  *
  * Plan: 2026-11-23-ui-bridge-measures-information-density-as-reach-per-role-and-plans-the-change (Phase 9).
+ * Plan: 2026-12-03-ui-bridge-density-release-1-followups-to-zero (Phase 6): the verb
+ * and generator lists are read from the core, not restated here.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { DENSITY_CLI_VERBS } from '../cli-verbs';
+import { DENSITY_GENERATORS } from '../plan';
 import { DENSITY_QUANTITIES } from '../quantities';
 
 const REPO_ROOT = join(__dirname, '..', '..', '..', '..', '..');
@@ -92,11 +97,24 @@ describe('the density docs page', () => {
   });
 
   it('shows every verb, in the page and in the headless README', () => {
-    const verbs = ['init', 'lint', 'fit', 'measure', 'plan', 'assert', 'diff'];
+    const verbs = [...DENSITY_CLI_VERBS];
     const shown = (doc: string) =>
       verbs.filter((v) => new RegExp(`^ui-bridge-density +${v} `, 'm').test(doc));
     expect(shown(section(PAGE, 'The verbs'))).toEqual(verbs);
     expect(shown(section(README, '`ui-bridge-density`'))).toEqual(verbs);
+  });
+
+  it("lists DENSITY_GENERATORS as the plan verb's generators, in the page and in the headless README", () => {
+    /** The first run of comma-separated backticked names in the `plan` bullet. */
+    const generatorsIn = (doc: string): string[] => {
+      const bullet = doc.split(/\n(?=- )/).find((b) => /^- (\*\*)?`plan`/.test(b));
+      if (bullet === undefined) throw new Error('no `plan` bullet');
+      const list = /`[a-z-]+`(?:,\s*`[a-z-]+`)+/.exec(bullet);
+      if (list === null) throw new Error('no generator list in the `plan` bullet');
+      return list[0].split(',').map((g) => g.trim().replace(/^`|`$/g, ''));
+    };
+    expect(generatorsIn(section(PAGE, 'The verbs'))).toEqual([...DENSITY_GENERATORS]);
+    expect(generatorsIn(section(README, '`ui-bridge-density`'))).toEqual([...DENSITY_GENERATORS]);
   });
 
   it('names the exit codes the command returns', () => {

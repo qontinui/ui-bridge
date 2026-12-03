@@ -267,7 +267,7 @@ ui-bridge-density diff    --before before.json --after after.json [--targets tar
   input. `--capture-out` writes the text-free `ui-bridge/density-capture@1`;
   `--capture` measures saved captures instead (one cell each).
 - `plan` lists proposals (`demote`, `order`, `pitch`, `one-line`, `chrome`,
-  `disclose`, `find`, `dedupe`), each with its evidence, its edits, per-cell
+  `disclose`, `finder`, `dedupe`), each with its evidence, its edits, per-cell
   predicted deltas with bounds, its costs and its conflicts. A prediction is
   `measure` of the capture with the edits applied (`column-shift@1`).
   Proposals are unranked unless `--ordered-by` names a quantity.
