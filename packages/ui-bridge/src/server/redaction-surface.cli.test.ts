@@ -16,6 +16,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -103,5 +104,26 @@ describe('node scripts/check-redaction-surface.cjs', () => {
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('ERROR: the lint run does not cover every guarded SDK file');
     expect(r.stderr).toContain('the root `lint` script (package.json) does not lint');
+  }, 120_000);
+
+  it('exits 1 naming the CI workflow read, not the route table, when ci.yml cannot be read', () => {
+    // Untracked as well as moved, so the earlier tracked-file scans (which read
+    // every tracked workflow) do not fail first: only the lint-coverage read does.
+    const rel = '.github/workflows/ci.yml';
+    const file = join(fixture, rel);
+    execFileSync('git', ['rm', '-q', '--cached', rel], { cwd: fixture });
+    renameSync(file, `${file}.moved`);
+    let r;
+    try {
+      r = runCheck();
+    } finally {
+      renameSync(`${file}.moved`, file);
+      execFileSync('git', ['add', rel], { cwd: fixture });
+    }
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(
+      'ERROR: could not read the lint run from package.json or .github/workflows/ci.yml'
+    );
+    expect(r.stderr).not.toContain('If the route table style changed');
   }, 120_000);
 });

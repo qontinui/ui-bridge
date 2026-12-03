@@ -400,7 +400,6 @@ async function main() {
     };
     unratcheted = unratchetedSrcRefs();
     reach = await liveGuardReach(surface);
-    coverage = liveLintCoverage(reach.guardedFiles);
     surface.globallyIgnoredSources = reach.ignoredSdkFiles;
     surface.layer1Selectors = reach.layer1Selectors;
     surface.projectionSelectors = reach.projectionSelectors;
@@ -414,6 +413,22 @@ async function main() {
     console.error(
       '  If the route table style changed, update the parser in scripts/check-redaction-surface.cjs.'
     );
+    process.exit(1);
+  }
+
+  // The lint-coverage read has its own failure: it reads package.json and the
+  // CI workflow, not the route table, so the remedy above would mislead.
+  try {
+    coverage = liveLintCoverage(reach.guardedFiles);
+  } catch (e) {
+    console.error(
+      `ERROR: could not read the lint run from package.json or ${CI_WORKFLOW} (fail closed):`
+    );
+    console.error(`  ${e.message}`);
+    console.error(
+      `  Check that package.json parses and ${CI_WORKFLOW} is readable YAML; the lint-coverage`
+    );
+    console.error('  reader is scripts/lib/lint-coverage.cjs.');
     process.exit(1);
   }
 
