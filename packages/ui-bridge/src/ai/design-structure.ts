@@ -27,7 +27,6 @@ import {
   explicitAriaRole,
   explicitRoleSelector,
   hasExplicitAriaRole,
-  readAriaLabelAttr,
   readTitleAttr,
 } from '../core/a11y';
 import { isGridElement, isMainPane } from '../specs/quality/overflow';
@@ -537,8 +536,8 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
         insideHorizontalScroller: insideHorizontalScroller(element, scrollerMemo, vp),
         holdsGridDirectly: holdsGridDirectly(element),
         fullValueRecovery: {
-          title: readTitleAttr(element) !== null,
-          ariaLabel: readAriaLabelAttr(element) !== null,
+          // A non-empty own `title` only: an empty one shows nothing on hover.
+          title: (readTitleAttr(element) ?? '') !== '',
           abbr: element.closest('abbr') !== null,
         },
         text: text ? String(text) : undefined,

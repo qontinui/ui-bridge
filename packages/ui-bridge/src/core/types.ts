@@ -3635,11 +3635,13 @@ export interface ElementStructure {
   /** A direct DOM child is a table or grid (tag `table`, role table/grid/treegrid), registered or not. */
   holdsGridDirectly?: boolean;
   /**
-   * Whether a truncated value has a way back to its full form, by attribute
-   * PRESENCE only (no text is read): a `title`, an `aria-label`, or an
-   * enclosing `<abbr>`.
+   * Whether a truncated value has a way back to its full form that a sighted
+   * reader can reach, by attribute presence only (no text is read): a
+   * non-empty `title` on the element itself, or an enclosing `<abbr>`. An
+   * `aria-label` is not one: it reaches assistive technology only and never
+   * shows the clipped text.
    */
-  fullValueRecovery?: { title: boolean; ariaLabel: boolean; abbr: boolean };
+  fullValueRecovery?: { title: boolean; abbr: boolean };
   /**
    * Whitespace-normalised text, read through the redaction-safe reader
    * (`readScrubbedText`) and capped; only for text-bearing elements (headings,
