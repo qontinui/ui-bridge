@@ -156,6 +156,18 @@ function commandsOf(script) {
       i = at - 1;
       continue;
     }
+    // A newline right after `&&`, `||` or `|` (with nothing but blanks or a
+    // comment since) does not end the list: bash reads the next line as the
+    // operator's right side.
+    if (
+      c === '\n' &&
+      cur.trim() === '' &&
+      out.length &&
+      ['&&', '||', '|'].includes(out[out.length - 1].op)
+    ) {
+      cur += ' ';
+      continue;
+    }
     const two = s.slice(i, i + 2);
     if (two === '&&' || two === '||') {
       emit(two);
@@ -223,6 +235,13 @@ function commandWord(ws) {
       i++;
       while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[i] || '')) i++;
     } else if (ws[i] === 'exec') i++;
+    // Wrappers that run their command and pass its exit status through:
+    // `time` (and `time -p`), and `timeout <duration>` / `nice` only with
+    // no options — an option can change the status (`timeout --preserve-status`
+    // aside, `-k`/`-s` reshape it) or what runs, so a flagged form is not read.
+    else if (ws[i] === 'time') i += ws[i + 1] === '-p' ? 2 : 1;
+    else if (ws[i] === 'timeout' && /^\d+(\.\d+)?[smhd]?$/.test(ws[i + 1] || '')) i += 2;
+    else if (ws[i] === 'nice' && !(ws[i + 1] || '').startsWith('-')) i++;
     else break;
   }
   return { at: i, negated };
@@ -253,7 +272,9 @@ function commandWord(ws) {
  *
  * @param {string} script  a package script, or a step's `run:`
  * @param {Record<string,string>} scripts  the root package.json scripts
- * @param {{errexit?: boolean, pipefail?: boolean}} [opts]  the shell's starting state
+ * @param {{errexit?: boolean, pipefail?: boolean, wrappers?: Set<string>}} [opts]  the shell's
+ *   starting state; `wrappers`, when given, collects each uncredited command word found
+ *   in front of an eslint or package-manager word
  */
 function eslintRuns(script, scripts, opts = {}, seen = new Set()) {
   const runs = [];
@@ -273,7 +294,11 @@ function eslintRuns(script, scripts, opts = {}, seen = new Set()) {
         if (CLOSES.has(ws[0])) depth = Math.max(0, depth - 1);
         ws = ws.slice(1);
       }
-      if (ws.length && (OPENS.has(ws[0]) || /^[\w-]+\(\)$/.test(ws[0]))) depth++;
+      // A function definition opens a body too: `name() {`, `name () {`, and
+      // `function name {` (the `function` keyword is in OPENS).
+      if (ws.length && (OPENS.has(ws[0]) || /^[\w-]+\(\)$/.test(ws[0]) || ws[1] === '()')) {
+        depth++;
+      }
       if (ws.length === 0) return;
       if (ws[0] === 'set') {
         const flags = ws.slice(1).join(' ');
@@ -355,10 +380,29 @@ function eslintRuns(script, scripts, opts = {}, seen = new Set()) {
             : forwarded.filter((w) => w !== '--');
         const added = patternsOf(extra);
         // npm, pnpm and yarn run a script under `sh -c`: no errexit, no pipefail.
-        const inner = eslintRuns(scripts[name], scripts, {}, new Set([...seen, name]));
+        const inner = eslintRuns(
+          scripts[name],
+          scripts,
+          { wrappers: opts.wrappers },
+          new Set([...seen, name])
+        );
         for (const run of inner) found.push([...run, ...added]);
       }
-      if (found.length === 0) return;
+      if (found.length === 0) {
+        // An eslint or package-manager word behind a command word this reader
+        // does not credit (`xargs npm run lint`, `timeout -k 5 60 npx eslint`):
+        // record the word, so the refusal can name it.
+        const PM_OR_ESLINT = (w) => isEslintBin(w) || /^(npm|pnpm|yarn|npx)$/.test(w);
+        if (
+          opts.wrappers &&
+          at < ws.length &&
+          !PM_OR_ESLINT(ws[at]) &&
+          ws.slice(at + 1).some(PM_OR_ESLINT)
+        ) {
+          opts.wrappers.add(ws[at]);
+        }
+        return;
+      }
 
       const before = list.slice(0, k);
       const after = list.slice(k);
@@ -416,6 +460,13 @@ function uncovered(runs, files) {
   );
 }
 
+/** The refusal's note naming the command words it saw an eslint run behind and did not credit. */
+function wrapperNote(wrappers) {
+  if (!wrappers.size) return '';
+  const list = [...wrappers].map((w) => `\`${w}\``).join(', ');
+  return ` (an eslint run behind ${list} is not credited: only \`time\`, and \`timeout <duration>\` or \`nice\` without options, pass its status through as read here)`;
+}
+
 function missingProblem(what, missing) {
   return (
     `${what} does not lint ${missing.length} guarded SDK file(s) ` +
@@ -449,9 +500,12 @@ function lintCoverageProblems({ guardedFiles, packageJson, workflow, job }) {
     problems.push('the root package.json has no `lint` script, so nothing lints the guarded files');
   } else {
     // npm runs a script under `sh -c`: no errexit, no pipefail.
-    const runs = eslintRuns(scripts.lint, scripts, {}, new Set(['lint']));
+    const wrappers = new Set();
+    const runs = eslintRuns(scripts.lint, scripts, { wrappers }, new Set(['lint']));
     if (runs.length === 0) {
-      problems.push(`the root \`lint\` script (${JSON.stringify(scripts.lint)}) runs no eslint`);
+      problems.push(
+        `the root \`lint\` script (${JSON.stringify(scripts.lint)}) runs no eslint${wrapperNote(wrappers)}`
+      );
     } else {
       const missing = uncovered(runs, guardedFiles);
       if (missing.length)
@@ -481,6 +535,7 @@ function lintCoverageProblems({ guardedFiles, packageJson, workflow, job }) {
     (jobDef.defaults && jobDef.defaults.run && jobDef.defaults.run[key]) ??
     (doc.defaults && doc.defaults.run && doc.defaults.run[key]);
   const runs = [];
+  const ciWrappers = new Set();
   // A job that may be skipped, or whose failure is let through, credits nothing.
   const jobCounts = triviallyTrue(jobDef.if) && !mayContinue(jobDef['continue-on-error']);
   for (const step of jobCounts ? jobDef.steps : []) {
@@ -495,11 +550,17 @@ function lintCoverageProblems({ guardedFiles, packageJson, workflow, job }) {
     // whose failure is the step's final status is credited.
     const shell = step.shell ?? runDefault('shell');
     const errexit = shell === undefined || shell === 'bash' || shell === 'sh';
-    runs.push(...eslintRuns(step.run, scripts, { errexit, pipefail: shell === 'bash' }));
+    runs.push(
+      ...eslintRuns(step.run, scripts, {
+        errexit,
+        pipefail: shell === 'bash',
+        wrappers: ciWrappers,
+      })
+    );
   }
   if (runs.length === 0) {
     problems.push(
-      `${workflow.rel} job \`${job}\` runs no eslint at the repo root whose failure fails the job, so CI lints no guarded file`
+      `${workflow.rel} job \`${job}\` runs no eslint at the repo root whose failure fails the job, so CI lints no guarded file${wrapperNote(ciWrappers)}`
     );
   } else {
     const missing = uncovered(runs, guardedFiles);

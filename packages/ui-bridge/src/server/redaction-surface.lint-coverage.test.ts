@@ -322,13 +322,7 @@ describe('the lint-coverage check of the redaction-surface ratchet', () => {
   });
 
   it('credits only npm run, run-script and rr as a script run, skipping flags before the name', () => {
-    for (const ciRun of [
-      'npm lint',
-      'npm test',
-      'npm exec lint',
-      'pnpm -r lint',
-      'pnpm --recursive lint',
-    ]) {
+    for (const ciRun of ['npm lint', 'npm exec lint', 'pnpm -r lint', 'pnpm --recursive lint']) {
       expect(ciProblems(WORKFLOW(ciRun)), ciRun).toContain(NO_RUN);
     }
     for (const ciRun of [
@@ -342,5 +336,73 @@ describe('the lint-coverage check of the redaction-surface ratchet', () => {
     ]) {
       expect(ciProblems(WORKFLOW(ciRun)), ciRun).toBe('');
     }
+  });
+
+  // ---- re-review of 7567a76d ----
+  it('credits npm test as the test script it runs, and npm lint as no script run', () => {
+    const withScripts = (ciRun: string) =>
+      lintCoverageProblems({
+        guardedFiles: GUARDED,
+        packageJson: JSON.stringify({
+          scripts: { lint: 'eslint "packages/*/src/**/*.{ts,tsx}"', test: 'eslint packages' },
+        }),
+        workflow: { rel: '.github/workflows/ci.yml', text: WORKFLOW(ciRun) },
+        job: 'lint-and-test',
+      }).join('\n');
+    // The lifecycle verb runs the `test` script, which lints every guarded file.
+    expect(withScripts('npm test')).toBe('');
+    expect(withScripts('npm t')).toBe('');
+    // With both scripts present, `npm lint` still runs neither.
+    expect(withScripts('npm lint')).toContain(NO_RUN);
+  });
+
+  it('continues a list across a newline after a trailing &&, || or |', () => {
+    for (const ciRun of [
+      '|\n          npm run build &&\n            npm run lint\n          echo done',
+      '|\n          [ -n "$SKIP" ] ||\n            npm run lint',
+      '|\n          npm run lint |\n            tee lint.log',
+      '|\n          npm run build && # then lint\n            npm run lint\n          echo done',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toContain(NO_RUN);
+    }
+    // As the step's last list, the continued and-list still decides the step.
+    expect(ciProblems(WORKFLOW('|\n          npm run build &&\n            npm run lint'))).toBe(
+      ''
+    );
+  });
+
+  it('does not credit a lint run in a function body written with a space before the parens', () => {
+    for (const ciRun of [
+      '|\n          lint () {\n            npm run lint\n          }\n          lint',
+      '|\n          function lint {\n            npm run lint\n          }\n          lint',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toContain(NO_RUN);
+    }
+  });
+
+  it('credits a lint run through time, and timeout or nice without options, naming any other wrapper', () => {
+    for (const ciRun of [
+      'time npm run lint',
+      'time -p npm run lint',
+      'timeout 600 npm run lint',
+      'timeout 10m npx eslint packages',
+      'nice npm run lint',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toBe('');
+    }
+    for (const [ciRun, wrapper] of [
+      ['timeout -k 5 600 npm run lint', 'timeout'],
+      ['nice -n 5 npm run lint', 'nice'],
+      ['xargs npm run lint', 'xargs'],
+      ['eval npm run lint', 'eval'],
+    ]) {
+      const problems = ciProblems(WORKFLOW(ciRun));
+      expect(problems, ciRun).toContain(NO_RUN);
+      expect(problems, ciRun).toContain(`an eslint run behind \`${wrapper}\` is not credited`);
+    }
+    // The root lint script's refusal names the wrapper too.
+    expect(ciProblems(WORKFLOW('npm run lint'), 'xargs eslint packages')).toContain(
+      'runs no eslint (an eslint run behind `xargs` is not credited'
+    );
   });
 });
