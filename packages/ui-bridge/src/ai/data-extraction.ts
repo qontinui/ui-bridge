@@ -341,9 +341,10 @@ function firstNumericRun(text: string): string {
   const run = /\d[\d.,]*/.exec(text);
   if (!run) return '';
   // Only a minus sign directly before the run (spaces allowed) and not after a
-  // letter or digit of any script negates it, so `ID-5`, `Fuß-5` and `Код-5`
-  // stay positive.
-  const sign = /(?:^|[^\p{L}\p{N}_])[-−]\s*$/u.test(text.slice(0, run.index)) ? '-' : '';
+  // letter, combining mark or digit of any script negates it, so `ID-5`,
+  // `Fuß-5`, `Код-5`, `आईडी-5` (ending in a vowel sign) and NFD `café-5`
+  // (ending in a combining accent) stay positive.
+  const sign = /(?:^|[^\p{L}\p{M}\p{N}_])[-−]\s*$/u.test(text.slice(0, run.index)) ? '-' : '';
   return sign + run[0].replace(/[.,]+$/, '');
 }
 
