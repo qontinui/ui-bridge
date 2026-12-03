@@ -1521,4 +1521,20 @@ describe('ui-bridge-density: internal-error lines are redacted', () => {
     );
     expect(exits).toEqual([1]);
   });
+
+  it('a throw while registering the signal handlers is reported redacted and exits 1', async () => {
+    const stderr = recordingStderr();
+    const { host, exits } = failingHost(stderr);
+    host.onSignal = () => {
+      throw new Error('register via wss://relay.example/ws?token=opaque9&tab=t1 failed');
+    };
+    // Unfixed, the setup throw rejects the bin's void-ed promise and Node
+    // prints the raw stack, token included.
+    await expect(runDensityCliProcess(host)).resolves.toBeUndefined();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(stderr.lines[0]).toContain('ui-bridge-density: internal error: ');
+    expect(stderr.lines[0]).toContain('wss://relay.example/ws?token=<redacted>&tab=t1');
+    expect(stderr.lines[0]).not.toContain('opaque9');
+    expect(exits).toEqual([1]);
+  });
 });

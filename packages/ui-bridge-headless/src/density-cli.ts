@@ -379,68 +379,70 @@ export async function runDensityCliProcess(host: DensityCliHost): Promise<void> 
       host.exit(reachedCode());
     }
   };
-  for (const stream of [host.stdout, host.stderr]) {
-    stream.on('error', (err: NodeJS.ErrnoException) => {
-      // The reader went away (`| head`, a closed terminal after SIGHUP), or the
-      // run's code is already decided by a signal or an internal error:
-      // nothing is left to tell anyone, so the run ends with the code it reached.
-      if (err.code === 'EPIPE' || err.code === 'EIO' || signalCode !== null || internalError) {
-        host.exit(reachedCode());
-        return;
-      }
-      if (stream === host.stdout) {
-        // Exit once the line is written, as every other exit here does.
-        exitWithInternalError(
-          `ui-bridge-density: internal error: stdout: ${redactSecrets(err.message)}\n`
-        );
-        return;
-      }
-      host.exit(1);
-    });
-  }
-  for (const signal of Object.keys(SIGNAL_EXIT) as DensityCliSignal[]) {
-    host.onSignal(signal, () => {
-      const code = SIGNAL_EXIT[signal];
-      // A bug is being reported, and the line may never flush (a reader that
-      // stopped reading). The signal still types the run's end: it exits at
-      // once with the first signal's code, as an interruption does.
-      if (internalError) {
-        signalCode ??= code;
-        host.exit(signalCode);
-        return;
-      }
-      // A second signal while the first one's flush is pending ends the run at
-      // once (a reader that stopped reading may never let it complete): with
-      // the run's own code if it had answered, else with the FIRST signal's,
-      // which the interrupted document already names.
-      if (interrupting) {
-        host.exit(finished ? reachedCode() : printed ? 0 : (signalCode ?? code));
-        return;
-      }
-      interrupting = true;
-      // The run already answered — the report, the usage or the version on
-      // stdout, or a usage error on stderr, with its code decided. Signals are
-      // delivered only between event-loop turns, so this is the branch any
-      // signal after an answer takes: the run is complete, says that the
-      // verdict it printed stands, and ends with its own code once what it
-      // printed is flushed.
-      if (finished || printed) {
-        tracked(
-          host.stderr,
-          `ui-bridge-density: ${signal} after the verdict was printed; the verdict stands\n`
-        );
-        exitWhenFlushed(finished ? reachedCode() : 0);
-        return;
-      }
-      signalCode = code;
-      const doc = `${JSON.stringify({ command, interrupted: { signal, step } }, null, 2)}\n`;
-      // Exit only once the document is flushed: on a pipe, a write followed
-      // at once by an exit can drop it.
-      host.stdout.write(doc, () => host.exit(code));
-    });
-  }
   let code: number;
+  // One catch covers the handler registration as well as the run: a throw from
+  // either is reported redacted, never left to Node's raw unhandled-rejection stack.
   try {
+    for (const stream of [host.stdout, host.stderr]) {
+      stream.on('error', (err: NodeJS.ErrnoException) => {
+        // The reader went away (`| head`, a closed terminal after SIGHUP), or the
+        // run's code is already decided by a signal or an internal error:
+        // nothing is left to tell anyone, so the run ends with the code it reached.
+        if (err.code === 'EPIPE' || err.code === 'EIO' || signalCode !== null || internalError) {
+          host.exit(reachedCode());
+          return;
+        }
+        if (stream === host.stdout) {
+          // Exit once the line is written, as every other exit here does.
+          exitWithInternalError(
+            `ui-bridge-density: internal error: stdout: ${redactSecrets(err.message)}\n`
+          );
+          return;
+        }
+        host.exit(1);
+      });
+    }
+    for (const signal of Object.keys(SIGNAL_EXIT) as DensityCliSignal[]) {
+      host.onSignal(signal, () => {
+        const code = SIGNAL_EXIT[signal];
+        // A bug is being reported, and the line may never flush (a reader that
+        // stopped reading). The signal still types the run's end: it exits at
+        // once with the first signal's code, as an interruption does.
+        if (internalError) {
+          signalCode ??= code;
+          host.exit(signalCode);
+          return;
+        }
+        // A second signal while the first one's flush is pending ends the run at
+        // once (a reader that stopped reading may never let it complete): with
+        // the run's own code if it had answered, else with the FIRST signal's,
+        // which the interrupted document already names.
+        if (interrupting) {
+          host.exit(finished ? reachedCode() : printed ? 0 : (signalCode ?? code));
+          return;
+        }
+        interrupting = true;
+        // The run already answered — the report, the usage or the version on
+        // stdout, or a usage error on stderr, with its code decided. Signals are
+        // delivered only between event-loop turns, so this is the branch any
+        // signal after an answer takes: the run is complete, says that the
+        // verdict it printed stands, and ends with its own code once what it
+        // printed is flushed.
+        if (finished || printed) {
+          tracked(
+            host.stderr,
+            `ui-bridge-density: ${signal} after the verdict was printed; the verdict stands\n`
+          );
+          exitWhenFlushed(finished ? reachedCode() : 0);
+          return;
+        }
+        signalCode = code;
+        const doc = `${JSON.stringify({ command, interrupted: { signal, step } }, null, 2)}\n`;
+        // Exit only once the document is flushed: on a pipe, a write followed
+        // at once by an exit can drop it.
+        host.stdout.write(doc, () => host.exit(code));
+      });
+    }
     code = await (host.run ?? runDensityCli)(
       argv,
       {
