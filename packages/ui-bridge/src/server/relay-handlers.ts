@@ -2183,8 +2183,12 @@ export function createRelayHandlers(
             ownedBy(effectiveUserId)?.ownerCheck
           );
         }
-        // No browser connected — return cached snapshot with fallback screenshot
+        // No browser connected — return cached snapshot with fallback screenshot.
+        // The copy and what describes it (its staleness, its tab) are taken in
+        // one synchronous step: a refill of the shared cache while the
+        // screenshot is awaited must not relabel this copy.
         const snapshot = { ...scope.cache.controlSnapshot, timestamp: Date.now() };
+        const copyMeta = { ...staleMeta(scope), ...cachedAnsweredBy() };
         if (screenshotFallbackUrl) {
           const fallback = await fetchFallbackScreenshot(screenshotFallbackUrl, 'no_listeners');
           if (fallback) {
@@ -2193,9 +2197,8 @@ export function createRelayHandlers(
         }
         // The cache's answer for want of a live one: nothing could carry the read.
         return success(snapshot, {
-          ...staleMeta(scope),
+          ...copyMeta,
           ...cacheFallbackMeta('getControlSnapshot', notDeliveredCause()),
-          ...cachedAnsweredBy(),
         });
       }
 
@@ -2281,7 +2284,10 @@ export function createRelayHandlers(
           ? error(MALFORMED_SNAPSHOT_MESSAGE)
           : relayErrorResponse(noAnswerError, ownedBy(effectiveUserId)?.ownerCheck);
       }
+      // The copy and what describes it are taken together, before the await
+      // (as on the no-listeners path above).
       const snapshot = { ...scope.cache.controlSnapshot, timestamp: Date.now() };
+      const copyMeta = { ...staleMeta(scope), ...cachedAnsweredBy() };
       if (screenshotFallbackUrl) {
         const fallback = await fetchFallbackScreenshot(screenshotFallbackUrl, fallbackReason);
         if (fallback) {
@@ -2289,9 +2295,8 @@ export function createRelayHandlers(
         }
       }
       return success(snapshot, {
-        ...staleMeta(scope),
+        ...copyMeta,
         ...cacheFallbackMeta('getControlSnapshot', cause),
-        ...cachedAnsweredBy(),
       });
     },
 
@@ -3139,6 +3144,9 @@ export function createRelayHandlers(
         route?: string;
         activeTab?: string;
       };
+      // The tab this snapshot is from, read with it: the cache may be refilled
+      // by another read while the idle status below is awaited.
+      const snapshotAnsweredBy = scope.cache.controlSnapshotAnsweredBy;
       const visibleElementCount = snapshot.elements.reduce((acc, el) => {
         const state = el.state as
           | { rect?: { width: number; height: number }; visible?: boolean }
@@ -3204,7 +3212,7 @@ export function createRelayHandlers(
           activeTab: snapshot.activeTab ?? null,
         },
         // The summary is read off one tab's snapshot: name it when known.
-        { ...meta, ...answeredByMeta(scope.cache.controlSnapshotAnsweredBy) }
+        { ...meta, ...answeredByMeta(snapshotAnsweredBy) }
       );
     },
 
