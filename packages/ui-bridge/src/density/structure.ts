@@ -600,14 +600,18 @@ export function resolveDensityStructure(
   // row of the table whose registered cells sit in two or more columns (their
   // union is wider than any one of them). A table of one column (row headers
   // only), or a row whose cells share one column, gives no such extent, so its
-  // rows stay data rows. Each table's extents are read once, deduplicated, and
-  // each row's verdict once, so a long table costs linear time.
-  const extentsOfTable = new Map<string, Array<{ left: number; right: number }>>();
-  const multiColumnExtents = (c: string): Array<{ left: number; right: number }> => {
+  // rows stay data rows. Each table's rows are read once, and only the
+  // extents that contain no other are kept: a cell covering a wider extent
+  // covers every narrower one inside it. Those are sorted by left edge, and
+  // with no extent containing another their right edges rise too, so the
+  // narrowest candidate a cell could cover is found by one binary search.
+  // A table costs O(rows) rect reads and O(rows log extents) comparisons.
+  type Extent = { left: number; right: number };
+  const extentsOfTable = new Map<string, Extent[]>();
+  const multiColumnExtents = (c: string): Extent[] => {
     let out = extentsOfTable.get(c);
     if (out) return out;
-    const seen = new Set<string>();
-    out = [];
+    const all: Extent[] = [];
     for (const row of rowsOfTable.get(c) ?? []) {
       const cells = rowCells.get(row)!;
       if (cells.length < 2) continue;
@@ -628,13 +632,37 @@ export function resolveDensityStructure(
       // Cells that share one column (a value and a note stacked in one cell's
       // place) are not columns.
       if (!known || right - left <= widest + SPAN_TOLERANCE_PX) continue;
-      const key = `${left}:${right}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({ left, right });
+      all.push({ left, right });
     }
+    // Keep the extents that contain no other: scanning from the rightmost
+    // left edge (narrowest first among equal lefts), an extent is kept only
+    // when its right edge is left of every kept one's.
+    all.sort((a, b) => b.left - a.left || a.right - b.right);
+    out = [];
+    let minRight = Infinity;
+    for (const e of all) {
+      if (e.right < minRight) {
+        out.push(e);
+        minRight = e.right;
+      }
+    }
+    out.reverse();
     extentsOfTable.set(c, out);
     return out;
+  };
+  /** Whether a cell from `left` to `right` covers some multi-column extent of table `c`. */
+  const coversAnExtent = (c: string, left: number, right: number): boolean => {
+    const ext = multiColumnExtents(c);
+    // The first extent whose left edge is inside the cell's (within tolerance)
+    // has the smallest right edge of all such; it decides.
+    let lo = 0;
+    let hi = ext.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ext[mid].left + SPAN_TOLERANCE_PX >= left) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo < ext.length && ext[lo].right - SPAN_TOLERANCE_PX <= right;
   };
   const sectionHeaderVerdict = new Map<string, boolean>();
   const isSectionHeaderRow = (c: string, r: string): boolean => {
@@ -644,13 +672,7 @@ export function resolveDensityStructure(
     const cells = rowCells.get(r)!;
     if (cells.length === 1 && rowAllTh.get(r) === true) {
       const rect = densityLayoutRect(items[cells[0]]);
-      verdict =
-        rect !== null &&
-        multiColumnExtents(c).some(
-          (e) =>
-            rect.x <= e.left + SPAN_TOLERANCE_PX &&
-            rect.x + rect.w >= e.right - SPAN_TOLERANCE_PX
-        );
+      verdict = rect !== null && coversAnExtent(c, rect.x, rect.x + rect.w);
     }
     sectionHeaderVerdict.set(r, verdict);
     return verdict;

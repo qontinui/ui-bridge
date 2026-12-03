@@ -353,21 +353,23 @@ export function densityAffordances(
         // directly in it and page links in its `ul > li > a` are one pager,
         // and two such landmarks are two elements, so they stay apart. A
         // control whose chain does not name its landmark's element (an older
-        // capture, an own-id xpath) falls back to the parent element it shares
-        // with its siblings (their sibling key, or the unregistered row a
-        // link list's links sit in).
+        // capture, an own-id xpath) joins the one such landmark whose keyed
+        // controls' band it sits in ({@link joinUnkeyedLandmarkControls});
+        // failing that it falls back to the parent element it shares with its
+        // siblings (their sibling key, or the unregistered row a link list's
+        // links sit in).
         const landmark = navigationLandmarkOf(item);
         const key =
           densityNavPrefix(item) ??
           (landmark !== null
             ? `landmark:${landmark}`
             : item.landmark === 'navigation' && item.landmarkKey !== null
-              ? `unregistered-landmark:${item.landmarkKey}`
-              : `unregistered-landmark:${item.cousinKey ?? item.siblingKey ?? item.parent ?? `self:${item.id}`}`);
+              ? `${KEYED_LANDMARK}${item.landmarkKey}`
+              : `${UNKEYED_LANDMARK}${item.cousinKey ?? item.siblingKey ?? item.parent ?? `self:${item.id}`}`);
         pagerControls.push({ key, item });
       }
     }
-    for (const controls of densityPagerGroups(pagerControls)) {
+    for (const controls of densityPagerGroups(joinUnkeyedLandmarkControls(pagerControls))) {
       add(controls[0], 'nav-after-repeat', null, {
         repeat: rep.id,
         members: controls.map((c) => c.id),
@@ -375,6 +377,42 @@ export function densityAffordances(
     }
   }
   return out;
+}
+
+/** The pager key prefix of a control in an unregistered landmark its chain does not name. */
+const UNKEYED_LANDMARK = 'unkeyed-landmark:';
+/** The pager key prefix of a control in an unregistered landmark its chain names. */
+const KEYED_LANDMARK = 'unregistered-landmark:';
+
+/**
+ * Pager controls of an unregistered navigation landmark whose chain does not
+ * name the landmark's element (an own-id xpath, an ambiguous chain) rekeyed to
+ * the landmark whose keyed controls they sit among: the one keyed landmark
+ * whose controls' vertical band (top of the highest to bottom of the lowest)
+ * holds the control's centre. A control in no such band, or in the bands of
+ * two landmarks, keeps its own key: which landmark it is in is unknown.
+ */
+function joinUnkeyedLandmarkControls(
+  controls: ReadonlyArray<{ key: string; item: DensityItem }>
+): Array<{ key: string; item: DensityItem }> {
+  const bands = new Map<string, { top: number; bottom: number }>();
+  for (const { key, item } of controls) {
+    if (!key.startsWith(KEYED_LANDMARK) || item.rect === null) continue;
+    const b = bands.get(key);
+    const top = item.rect.y;
+    const bottom = item.rect.y + item.rect.h;
+    if (b) {
+      b.top = Math.min(b.top, top);
+      b.bottom = Math.max(b.bottom, bottom);
+    } else bands.set(key, { top, bottom });
+  }
+  return controls.map((c) => {
+    if (!c.key.startsWith(UNKEYED_LANDMARK) || c.item.landmark !== 'navigation') return c;
+    const cy = centreY(c.item);
+    if (cy === null) return c;
+    const homes = [...bands].filter(([, b]) => cy >= b.top && cy <= b.bottom).map(([k]) => k);
+    return homes.length === 1 ? { key: homes[0], item: c.item } : c;
+  });
 }
 
 /**
