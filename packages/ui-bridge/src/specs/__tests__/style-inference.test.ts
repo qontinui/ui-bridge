@@ -16,11 +16,11 @@ import {
   inferStyleGuideFromInventory,
   normalizeShadow,
   styleValuesEquivalent,
+  type DeepPartialTokens,
   type StyleSample,
 } from '../style-inference';
 import { canonicalColor, colorDistance, deltaE2000, parseColor } from '../style-color';
 import { evaluateConstraint } from '../style-validator';
-import type { DesignTokens } from '../style-types';
 import type { ExtendedComputedStyles } from '../../core/types';
 
 function sample(
@@ -352,17 +352,16 @@ describe('inferStyleGuideFromInventory', () => {
 // ============================================================================
 
 /** A declared set shaped like qontinui-design-tokens (hex colours, unitless line heights). */
-const declaredTokens: Partial<DesignTokens> & { typography: Partial<DesignTokens['typography']> } =
-  {
-    colors: { primary: '#4A90D9', canvas: '#111115', text: '#FFFFFF' },
-    typography: {
-      fontSizes: { body: 'calc(22 * var(--qontinui-type-unit))', sm: '14px' },
-      lineHeights: { normal: '1.25', loose: '1.5' },
-      fontWeights: { regular: '400', bold: '700' },
-    },
-    spacing: { sm: '8px', md: '16px', lg: '24px' },
-    breakpoints: { md: '768px' },
-  };
+const declaredTokens: DeepPartialTokens = {
+  colors: { primary: '#4A90D9', canvas: '#111115', text: '#FFFFFF' },
+  typography: {
+    fontSizes: { body: 'calc(22 * var(--qontinui-type-unit))', sm: '14px' },
+    lineHeights: { normal: '1.25', loose: '1.5' },
+    fontWeights: { regular: '400', bold: '700' },
+  },
+  spacing: { sm: '8px', md: '16px', lg: '24px' },
+  breakpoints: { md: '768px' },
+};
 
 describe('computeTokenDrift', () => {
   const inUse = [

@@ -24,7 +24,7 @@ import { parseColor } from '../color-utils';
 import { evaluateQuality, qualityContextProblem } from '../quality-evaluator';
 import { BUILT_IN_CONTEXTS } from '../quality-contexts';
 import type { ElementDesignData, ExtendedComputedStyles } from '../../core/types';
-import type { ViewportDimensions } from '../quality-types';
+import type { QualityContext, ViewportDimensions } from '../quality-types';
 
 // ============================================================================
 // Test Helpers
@@ -32,47 +32,68 @@ import type { ViewportDimensions } from '../quality-types';
 
 const DEFAULT_VIEWPORT: ViewportDimensions = { width: 1280, height: 800 };
 
+/**
+ * A browser's computed defaults for a block element. The base literal is
+ * checked with `satisfies`, so a key `ExtendedComputedStyles` does not declare
+ * (or one it declares and the fixture omits) fails `npm run typecheck`
+ * through tsconfig.test.json, rather than silently feeding a metric nothing.
+ */
 function makeStyles(overrides: Partial<ExtendedComputedStyles> = {}): ExtendedComputedStyles {
-  return {
+  const base = {
     display: 'block',
-    visibility: 'visible',
-    opacity: '1',
-    pointerEvents: 'auto',
-    color: '#000000',
-    backgroundColor: '',
-    fontSize: '16px',
-    fontFamily: 'Inter',
-    fontWeight: '400',
-    lineHeight: '24px',
-    letterSpacing: '0px',
-    textAlign: 'left',
-    textDecoration: 'none',
-    textTransform: 'none',
-    borderStyle: 'none',
-    borderWidth: '0px',
-    borderColor: '',
-    borderRadius: '0px',
-    paddingTop: '0px',
-    paddingRight: '0px',
-    paddingBottom: '0px',
-    paddingLeft: '0px',
-    marginTop: '0px',
-    marginRight: '0px',
-    marginBottom: '0px',
-    marginLeft: '0px',
+    position: 'static',
+    boxSizing: 'content-box',
     width: 'auto',
     height: 'auto',
     minWidth: '',
     maxWidth: '',
     minHeight: '',
     maxHeight: '',
-    position: 'static',
+    margin: '0px',
+    marginTop: '0px',
+    marginRight: '0px',
+    marginBottom: '0px',
+    marginLeft: '0px',
+    padding: '0px',
+    paddingTop: '0px',
+    paddingRight: '0px',
+    paddingBottom: '0px',
+    paddingLeft: '0px',
     overflow: 'visible',
-    zIndex: 'auto',
+    overflowX: 'visible',
+    overflowY: 'visible',
+    flexDirection: 'row',
+    flexWrap: 'nowrap',
+    justifyContent: 'normal',
+    alignItems: 'normal',
+    alignSelf: 'auto',
+    gap: 'normal',
+    gridTemplateColumns: 'none',
+    gridTemplateRows: 'none',
+    fontFamily: 'Inter',
+    fontSize: '16px',
+    fontWeight: '400',
+    lineHeight: '24px',
+    letterSpacing: '0px',
+    textAlign: 'left',
+    textTransform: 'none',
+    textDecoration: 'none',
+    color: '#000000',
+    backgroundColor: '',
+    backgroundImage: 'none',
+    border: '0px none rgb(0, 0, 0)',
+    borderRadius: '0px',
     boxShadow: 'none',
+    opacity: '1',
+    outline: 'rgb(0, 0, 0) none 0px',
+    transform: 'none',
+    transition: 'all',
     cursor: 'default',
-    ...overrides,
-  };
+    zIndex: 'auto',
+    visibility: 'visible',
+    pointerEvents: 'auto',
+  } satisfies ExtendedComputedStyles;
+  return { ...base, ...overrides };
 }
 
 function makeElement(
@@ -743,10 +764,10 @@ describe('colour metrics read oklch', () => {
   });
 
   it('evaluateQuality refuses a custom context threshold outside 0-100 (every transport)', () => {
-    const ctx = (thresholds: { good: number; warning: number }) => ({
+    const ctx = (thresholds: { good: number; warning: number }): QualityContext => ({
       name: 'mine',
       description: '',
-      metrics: { contentOverflow: { thresholds } },
+      metrics: { contentOverflow: { enabled: true, weight: 1, thresholds } },
     });
     // good above 100; warning below 0; good below warning (a warning above 100
     // is implied by the other two, so it has no case of its own).

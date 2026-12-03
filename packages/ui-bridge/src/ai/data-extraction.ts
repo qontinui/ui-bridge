@@ -29,6 +29,12 @@ export interface NumberForm {
   decimal: ',' | '.' | null;
   /** Digits after the decimal separator (0 without one). */
   decimals: number;
+  /**
+   * Digit counts of the groups after the leading one, left to right: `[3, 3]`
+   * for 1,234,567, `[2, 2, 3]` for 12,34,567 (lakh), `[]` with no thousands
+   * separator. The leading group's own width is not part of the form.
+   */
+  groups: number[];
 }
 
 /**
@@ -52,7 +58,7 @@ export function parseNumberForm(text: string): NumberForm | null {
   const bare = /^(-?)\.(\d+)$/.exec(text);
   if (bare) {
     const value = Number(`${bare[1]}0.${bare[2]}`);
-    return { value, thousands: null, decimal: '.', decimals: bare[2].length };
+    return { value, thousands: null, decimal: '.', decimals: bare[2].length, groups: [] };
   }
 
   const m = /^(-?)(\d[\d.,]*)$/.exec(text);
@@ -66,9 +72,10 @@ export function parseNumberForm(text: string): NumberForm | null {
     thousands: NumberForm['thousands'],
     decimal: NumberForm['decimal']
   ): NumberForm => {
-    const digits = thousands ? intPart.split(thousands).join('') : intPart;
-    const value = Number(`${sign}${digits}${fraction ? `.${fraction}` : ''}`);
-    return { value, thousands, decimal, decimals: fraction.length };
+    const parts = thousands ? intPart.split(thousands) : [intPart];
+    const value = Number(`${sign}${parts.join('')}${fraction ? `.${fraction}` : ''}`);
+    const groups = parts.slice(1).map((group) => group.length);
+    return { value, thousands, decimal, decimals: fraction.length, groups };
   };
 
   // 15 significant digits is the most a double is guaranteed to round-trip.
@@ -148,7 +155,10 @@ const ISO_DATE =
 const SLASH_DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/;
 /** Dotted form, day first: 16.10.2026. */
 const DOTTED_DATE = /^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$/;
-/** Hyphenated form, day first: 16-10-2026. */
+/**
+ * Hyphenated form, day first (16-10-2026), month first only when the second
+ * field cannot be a month (12-25-2026).
+ */
 const HYPHEN_DATE = /^(\d{1,2})-(\d{1,2})-(\d{4})$/;
 /**
  * Month-name form: Oct 16, 2026 / October 16 2026. Letters only, so a spaced
@@ -227,7 +237,12 @@ function isoDateFromParts(text: string): string | null {
   } else if ((m = DOTTED_DATE.exec(text))) {
     [day, month, year] = [Number(m[1]), Number(m[2]), fullYear(m[3])];
   } else if ((m = HYPHEN_DATE.exec(text))) {
-    [day, month, year] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    // Day first, unless that reading is impossible and the month-first one is
+    // not: 12-25-2026 has only the month-first reading. An ambiguous value
+    // (05-06-2026) keeps the day-first reading.
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    [day, month] = a <= 12 && b > 12 ? [b, a] : [a, b];
+    year = Number(m[3]);
     if (year < HYPHEN_YEAR_MIN || year > HYPHEN_YEAR_MAX) return null;
   } else if ((m = SLASH_DATE.exec(text))) {
     // Month first, unless the first field cannot be a month and the second

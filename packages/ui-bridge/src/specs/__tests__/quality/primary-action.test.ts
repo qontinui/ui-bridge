@@ -11,7 +11,7 @@ import { shiftAll } from './table-shift';
 const fold = (elements: ElementDesignData[]) =>
   category(informationDensity(elements, DESKTOP).rawData, 'primaryActionBelowFold');
 
-type Hit = { elementIds: string[]; kind?: string; screensBelow?: number; groupsAbove: string[]; reason: string };
+type Hit = { elementIds: string[]; kind?: string; screensBelow?: number; groupsAbove?: string[]; reason: string };
 
 /** Move every member of a group (and the group's rect) down by `dy`. */
 function shiftGroup(page: ElementDesignData[], key: string, dy: number): ElementDesignData[] {
