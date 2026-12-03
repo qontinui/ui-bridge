@@ -55,9 +55,12 @@ const {
     rootConfigFile?: string;
     readSource?: (relFile: string) => string;
     suppressionInputs?: SuppressionInputs;
+    additiveScopes?: string[];
   }) => Promise<{
     problems: string[];
     sourceBypassProblems: string[];
+    checkProblems: string[];
+    guardedFiles: string[];
     ignoredSdkFiles: string[];
     layer1Selectors: string[];
     projectionSelectors: string[];
@@ -165,9 +168,13 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
       lintOptions: { cwd: ROOT },
       rootConfigFile: join(ROOT, 'eslint.config.js'),
       suppressionInputs: inputs,
+      additiveScopes: manifest.additiveGuardScopes,
     });
     expect(result.problems).toEqual([]);
     expect(result.sourceBypassProblems).toEqual([]);
+    expect(result.checkProblems).toEqual([]);
+    // The density core is guarded by the additive block too.
+    expect(result.guardedFiles).toContain(`${SRC}density/affordances.ts`);
     expect(result.ignoredSdkFiles).toEqual(manifest.globallyIgnoredSources);
     expect(result.layer1Selectors).toEqual(manifest.layer1Selectors);
     expect(result.projectionSelectors).toEqual(manifest.projectionSelectors);
@@ -178,6 +185,12 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
     expect(await check(BASE)).toEqual({
       problems: [],
       sourceBypassProblems: [],
+      checkProblems: [],
+      guardedFiles: [
+        `${SRC}core/dom-walk.ts`,
+        `${SRC}density/reach.ts`,
+        `${SRC}server/handlers.ts`,
+      ],
       ignoredSdkFiles: [],
       layer1Selectors: [L1_SEL[0].selector],
       projectionSelectors: [L1_SEL[0].selector, L2_SEL[0].selector].sort(),
@@ -440,7 +453,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
         sanctioned: SANCTIONED,
         readSource: sourceOf(),
         ESLint: Eslint,
-      } as never).then((r) => r.sourceBypassProblems.join('\n'));
+      } as never).then((r) => r.checkProblems.join('\n'));
     // Blind: suppressions are dropped and the probe always reports cleanly.
     const blind = await run(
       stubbed((r) => {
@@ -460,7 +473,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
         };
       })
     );
-    expect(blind).toContain('the inline-configuration check did not see');
+    expect(blind).toContain('the inline-configuration check of `no-restricted-syntax` did not see');
     // Over-eager: every result loses its probe reports, clean canary included.
     const eager = await run(
       stubbed((r) => ({
@@ -471,6 +484,170 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
       }))
     );
     expect(eager).toContain('refused the clean canary');
+  });
+
+  it('counts a positive-control form that does not parse as not seen', async () => {
+    // Every lint result is a parse failure: the verdict is non-null ("does not
+    // parse"), but no directive was SEEN, so the control must report blindness.
+    const { ESLint: RealESLint } = await import('eslint');
+    class Unparseable extends RealESLint {
+      async lintText(...args: Parameters<RealESLint['lintText']>) {
+        const results = await super.lintText(...args);
+        return results.map((r) => ({
+          ...r,
+          suppressedMessages: [],
+          messages: [{ ruleId: null, fatal: true, severity: 2, message: 'Parsing error', line: 1 }],
+        })) as never;
+      }
+    }
+    const result = await guardReachProblems({
+      configs: BASE,
+      cwd: ROOT,
+      sdkFiles: SDK,
+      sanctioned: SANCTIONED,
+      readSource: sourceOf(),
+      ESLint: Unparseable,
+    } as never);
+    expect(result.checkProblems.join('\n')).toContain(
+      'the inline-configuration check of `no-restricted-syntax` did not see 13 injected directive(s)'
+    );
+  });
+
+  it('reports a blind positive control under checkProblems, never as a bypass', async () => {
+    const { ESLint: RealESLint } = await import('eslint');
+    class Blind extends RealESLint {
+      async lintText(...args: Parameters<RealESLint['lintText']>) {
+        const results = await super.lintText(...args);
+        return results.map((r) => {
+          const probe = [...r.messages, ...(r.suppressedMessages ?? [])].find(
+            (m) => m.ruleId === 'no-restricted-syntax'
+          );
+          return {
+            ...r,
+            suppressedMessages: [],
+            messages: [
+              {
+                ruleId: 'no-restricted-syntax',
+                severity: 2,
+                message: probe ? probe.message : 'x',
+                line: 1,
+              },
+            ],
+          };
+        }) as never;
+      }
+    }
+    const result = await guardReachProblems({
+      configs: BASE,
+      cwd: ROOT,
+      sdkFiles: SDK,
+      sanctioned: SANCTIONED,
+      readSource: sourceOf(),
+      ESLint: Blind,
+    } as never);
+    expect(result.sourceBypassProblems).toEqual([]);
+    expect(result.checkProblems.join('\n')).toContain('did not see');
+  });
+
+  // ---- the additive guard blocks (the density core's purity block) -----------
+  // Follow-up b771dc76: the same inline-directive probe, per rule, over the
+  // files an additive block reaches.
+  const DENSITY_PURITY: Block = {
+    files: [`${SRC}density/**/*.ts`],
+    ignores: [`${SRC}density/__tests__/**`],
+    rules: {
+      'no-restricted-globals': ['error', 'document'],
+      'no-restricted-imports': [
+        'error',
+        { patterns: [{ regex: '^(?!\\./[a-z-]+$)', message: 'siblings only' }] },
+      ],
+    },
+  };
+  const ADDITIVE_SCOPES = [`${SRC}density/**/*.ts`, `${SRC}density/__tests__/**`];
+  const additive = (
+    configs: unknown[],
+    overrides: Record<string, string> = {},
+    scopes = ADDITIVE_SCOPES
+  ) =>
+    guardReachProblems({
+      configs,
+      cwd: ROOT,
+      sdkFiles: SDK,
+      sanctioned: SANCTIONED,
+      readSource: sourceOf(overrides),
+      additiveScopes: scopes,
+    });
+  const PURE = [TS_BASE, LAYER1, PROJECTION, DENSITY_PURITY];
+
+  it('refuses an inline directive that switches the density purity rules off in a core file', async () => {
+    const clean = await additive(PURE);
+    expect(clean.problems).toEqual([]);
+    expect(clean.sourceBypassProblems).toEqual([]);
+    expect(clean.checkProblems).toEqual([]);
+    expect(clean.inlineDirectiveControls).toContain('/* eslint no-restricted-globals: off */');
+    expect(clean.inlineDirectiveControls).toContain(
+      '// eslint-disable-next-line no-restricted-imports'
+    );
+
+    const off = await additive(PURE, {
+      [REACH]: `/* eslint no-restricted-globals: off */\n${CLEAN_SOURCE}`,
+    });
+    expect(off.sourceBypassProblems.join('\n')).toContain(
+      `${REACH}: an inline \`/* eslint no-restricted-globals: ... */\` comment switches the rule off or replaces its options`
+    );
+    const nextLine = await additive(PURE, {
+      [REACH]: `// eslint-disable-next-line no-restricted-imports\nimport { x } from 'lodash';\nexport const y = x;\n`,
+    });
+    expect(nextLine.sourceBypassProblems.join('\n')).toContain(
+      `${REACH}: an eslint-disable directive suppresses \`no-restricted-imports\` on 1 line(s) (2)`
+    );
+    const disabled = await additive(PURE, {
+      [REACH]: `/* eslint-disable no-restricted-globals */\nexport const d = document;\n`,
+    });
+    expect(disabled.sourceBypassProblems.join('\n')).toContain(
+      `${REACH}: an eslint-disable directive suppresses \`no-restricted-globals\``
+    );
+    // A file the purity block does not reach may carry the directive.
+    const outside = await additive(PURE, {
+      [`${SRC}core/dom-walk.ts`]: `/* eslint no-restricted-globals: off */\n${CLEAN_SOURCE}`,
+    });
+    expect(outside.sourceBypassProblems).toEqual([]);
+  });
+
+  it('refuses a later block that weakens the additive guard for the files it reaches', async () => {
+    const result = await additive([
+      ...PURE,
+      { files: ['**/density/**'], rules: { 'no-restricted-globals': 'off' } },
+    ]);
+    expect(result.problems.join('\n')).toContain(
+      'do not resolve `no-restricted-globals` as it sets it (e.g. packages/ui-bridge/src/density/reach.ts)'
+    );
+  });
+
+  it('refuses an additive-guard-scopes list that matches no config block', async () => {
+    const result = await additive(PURE, {}, [`${SRC}nowhere/**/*.ts`]);
+    expect(result.problems.join('\n')).toContain(
+      'no config block is the additive guard block the additive-guard-scopes list names'
+    );
+  });
+
+  it('joins a multi-line plain run: scalar so a flag on its continuation line is seen', () => {
+    const problems = suppressionProblems({
+      suppressionFiles: [],
+      packageFiles: [],
+      workflowFiles: [
+        {
+          rel: '.github/workflows/ci.yml',
+          text:
+            'jobs:\n  lint:\n    steps:\n      - name: Lint\n        run: npm run lint\n' +
+            '          -- --suppress-all\n      - name: Quoted\n        run: "npx eslint src\n' +
+            '          --no-config-lookup"\n        shell: bash\n',
+        },
+      ],
+      srcPrefix: SRC,
+    }).join('\n');
+    expect(problems).toContain('.github/workflows/ci.yml:5 runs eslint with --suppress-all');
+    expect(problems).toContain('.github/workflows/ci.yml:8 runs eslint with --no-config-lookup');
   });
 
   // ---- ESLint's bulk suppressions, the comment-free twin ----------------------
@@ -696,7 +873,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
       readSource: sourceOf(),
       rootConfigFile: join(ROOT, 'eslint.config.js'),
     });
-    expect(unwired.sourceBypassProblems.join('\n')).toContain(
+    expect(unwired.checkProblems.join('\n')).toContain(
       'no suppressionInputs were passed with rootConfigFile'
     );
     expect(await problemsOf([PROJECTION])).toContain('no config block is the sanctioned Layer-1');
