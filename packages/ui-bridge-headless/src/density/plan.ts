@@ -641,14 +641,17 @@ function oneLine(ctx: CellContext): Candidate[] {
         const labels = p.leaves.filter((l) => kindOf.get(l.id) === 'label');
         const widest = labels.sort((a, b) => b.rect!.w - a.rect!.w)[0];
         const narrowed = widest ? widest.rect!.w - (p.need - p.width) : 0;
-        // A label narrower than two em of its own font is no longer read.
-        if (!widest || (widest.fontPx !== null && narrowed < 2 * widest.fontPx)) {
+        // A label narrower than two em of its own font is no longer read; one
+        // narrowed to no width fits at no font size. Every row is read before
+        // deciding: a row that provably cannot fit outranks one whose fit is
+        // unknown, wherever either sits.
+        if (!widest || narrowed <= 0 || (widest.fontPx !== null && narrowed < 2 * widest.fontPx)) {
           cannotFit = true;
           break;
         }
         if (widest.fontPx === null) {
           fitUnknown = true;
-          break;
+          continue;
         }
         edits.push({ op: 'abbreviate', item: widest.id, widthPx: narrowed });
       }

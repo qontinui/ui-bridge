@@ -136,6 +136,33 @@ describe('plan follow-ups: removing a control inline in a paragraph', () => {
     expect([y('app.text'), y('app.next')]).toEqual([100, 130]);
   });
 
+  it('removing an input set on its own line below a label text frees its height', () => {
+    // A label is phrasing content, but CSS can put its input on a line of its
+    // own: the label's own text fills one line (100-120), the input starts at 124.
+    const before = planCapture([
+      {
+        id: 'app.email',
+        tag: 'label',
+        xpath: `${S}/label`,
+        rect: [0, 100, 600, 48],
+        text: 'Email address',
+      },
+      {
+        id: 'app.email.input',
+        tag: 'input',
+        role: 'textbox',
+        category: 'interactive',
+        xpath: `${S}/label/input`,
+        rect: [0, 124, 300, 24],
+        text: '',
+      },
+      { id: 'app.next', tag: 'p', xpath: `${S}/p`, rect: [0, 160, 600, 20], text: 'The next paragraph' },
+    ]);
+    const after = applyDensityEdits(before, [{ op: 'remove', subject: ['app.email.input'] }]);
+    if (!after.ok) throw new Error(JSON.stringify(after));
+    expect(after.capture.items.find((i) => i.id === 'app.next')!.rect!.y).toBeLessThan(160);
+  });
+
   it('removing the only control of a div still frees its height', () => {
     // A div is flow content: what it holds may sit on lines of its own. Its
     // own text here is all inside the button, so nothing holds the line.
