@@ -466,6 +466,15 @@ test('moduleEdges reports the line of each edge', () => {
   );
 });
 
+test('forbiddenImports refuses an ambient declare module in a core file', () => {
+  assert.deepEqual(
+    forbiddenImports('src/density/x.ts', "export {};\ndeclare module 'lodash';\n", ['a'], false),
+    [
+      "src/density/x.ts:2: an ambient declare module 'lodash' is not allowed in a vendored file (it declares or augments a module outside the copy)",
+    ]
+  );
+});
+
 test('moduleEdges reports an ambient declare module as an edge naming the module', () => {
   assert.deepEqual(moduleEdges("export {};\n\ndeclare module 'react' {\n  const v: 1;\n}\n"), [
     { kind: 'ambient', specifier: 'react', line: 3 },
