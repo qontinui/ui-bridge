@@ -405,4 +405,61 @@ describe('the lint-coverage check of the redaction-surface ratchet', () => {
       'runs no eslint (an eslint run behind `xargs` is not credited'
     );
   });
+
+  // ---- re-review of 304ae1b1 ----
+  it('does not count an eslint invocation that lints nothing as a lint of the root', () => {
+    const NARROW = 'npx eslint "packages/*/src/core/**/*.ts"';
+    for (const info of [
+      'npx eslint --version',
+      'npx eslint -v',
+      'npx eslint --help',
+      'npx eslint --env-info',
+      'npx eslint --init',
+      'npx eslint --inspect-config',
+      'npx eslint --print-config packages/ui-bridge/src/core/dom-walk.ts',
+      'npx eslint --stdin < packages/ui-bridge/src/core/dom-walk.ts',
+      'npm run lint -- --version',
+    ]) {
+      const workflow = `jobs:\n  lint-and-test:\n    steps:\n      - run: ${info}\n      - run: ${NARROW}\n`;
+      expect(ciProblems(workflow), info).toContain(
+        '.github/workflows/ci.yml job `lint-and-test` does not lint'
+      );
+    }
+    // A root lint script that only prints the version lints nothing.
+    expect(ciProblems(WORKFLOW('npm run lint'), 'eslint --version')).toContain(
+      'the root `lint` script ("eslint --version") runs no eslint'
+    );
+  });
+
+  it('credits a lint run whose failure an explicit || exit fails the job, and explains every other ||', () => {
+    for (const ciRun of [
+      '|\n          npm run lint || exit 1\n          echo done',
+      '|\n          npm run lint || exit $?\n          echo done',
+      '|\n          npm run lint || { echo "lint failed"; exit 2; }\n          echo done',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toBe('');
+    }
+    for (const ciRun of [
+      '|\n          npm run lint || exit 0\n          echo done',
+      '|\n          npm run lint || { echo "lint failed"; exit 0; }\n          echo done',
+      '|\n          npm run lint || { echo "lint failed" && exit 1; }\n          echo done',
+      '|\n          npm run lint || { exit 0; exit 1; }\n          echo done',
+      '|\n          npm run lint | tee lint.log; exit ${PIPESTATUS[0]}',
+    ]) {
+      const problems = ciProblems(WORKFLOW(ciRun));
+      expect(problems, ciRun).toContain(NO_RUN);
+      expect(problems, ciRun).toContain(
+        'an eslint run followed by `||` or piped onward is not credited'
+      );
+    }
+  });
+
+  it('reads a GitHub expression as one word, so a || inside it is no shell operator', () => {
+    expect(ciProblems(WORKFLOW('npm run lint -- --max-warnings ${{ inputs.max || 0 }}'))).toBe('');
+    expect(ciProblems(WORKFLOW('npx eslint packages --max-warnings ${{ inputs.max | 0 }}'))).toBe(
+      ''
+    );
+    // `${{ github.workspace }}` is still the repo root for cd.
+    expect(ciProblems(WORKFLOW('cd ${{ github.workspace }} && npm run lint'))).toBe('');
+  });
 });
