@@ -2,9 +2,9 @@
  * The verbs the `ui-bridge-density` command runs, in one list.
  *
  * The command lives in `@qontinui/ui-bridge-headless` and reads this list from
- * its generated copy (scripts/sync-density.mjs), so a consumer of the SDK — the
- * docs test above all — reads the same list the command parses, and a new verb
- * cannot be added to one without the other.
+ * its generated copy (scripts/sync-density.mjs): `density-cli.ts` names the
+ * verb of an interrupted run from it and re-exports it, and `@qontinui/ui-bridge/density`
+ * exports it, so any SDK consumer reads the same list the command parses.
  *
  * Plan: 2026-12-03-ui-bridge-density-release-1-followups-to-zero, Phase 5 (D4).
  */

@@ -179,3 +179,129 @@ describe('GET /control/snapshot carries _meta.answeredBy', () => {
     expect(answer._meta).toEqual({ stale: false, cacheAgeMs: 0 });
   });
 });
+
+/**
+ * One tab whose behaviour a test may change between commands. A `refuse` tab
+ * accepts nothing, so a command to it is provably not run and it is demoted.
+ */
+function switchableTab(relay: CommandRelay, tabId: string) {
+  const tab = { behavior: 'answer' as 'answer' | 'refuse' };
+  relay.subscribeToCommands((command) => {
+    if (tab.behavior === 'refuse') return false;
+    void relay.resolveCommand(command.commandId, snapshotFrom(tabId), tabId);
+    return undefined;
+  }, tabId);
+  relay.recordRegistration(tabId, { userId: 'u1', sessionId: `session-${tabId}` });
+  relay.receiveHeartbeat(tabId);
+  vi.setSystemTime(T0 + 1);
+  return tab;
+}
+
+/** A relay with no primary: its one tab was demoted, and has not heartbeated since. */
+async function relayWithNoPrimary(): Promise<CommandRelay> {
+  const relay = freshRelay();
+  const tab = switchableTab(relay, 'tab-a');
+  tab.behavior = 'refuse';
+  await expect(settled(relay.queueCommand('getControlSnapshot', {}))).rejects.toBeDefined();
+  tab.behavior = 'answer';
+  return relay;
+}
+
+describe('the relay names no tab it cannot name', () => {
+  it('a broadcast with no primary tab never calls onAnsweredBy', async () => {
+    const relay = await relayWithNoPrimary();
+    const told: string[] = [];
+
+    const result = await settled(
+      relay.queueCommand('getControlSnapshot', {}, { onAnsweredBy: (id) => told.push(id) })
+    );
+
+    expect((result as { elements: Array<{ id: string }> }).elements[0]!.id).toBe('tab-a.save');
+    expect(told).toEqual([]);
+  });
+
+  it('a snapshot answered by a broadcast with no primary carries no _meta.answeredBy', async () => {
+    const relay = await relayWithNoPrimary();
+
+    const answer = await settled(
+      createRelayHandlers(relay).getControlSnapshot({ recency: 'current' })
+    );
+
+    expect(answer.success).toBe(true);
+    expect(answer._meta).toEqual({ stale: false, cacheAgeMs: 0 });
+  });
+
+  it('onAnsweredBy stays silent when the command rejects', async () => {
+    const relay = freshRelay();
+    const tab = switchableTab(relay, 'tab-a');
+    tab.behavior = 'refuse';
+    const told: string[] = [];
+
+    await expect(
+      settled(
+        relay.queueCommand(
+          'getControlSnapshot',
+          {},
+          { targetTabId: 'tab-a', onAnsweredBy: (id) => told.push(id) }
+        )
+      )
+    ).rejects.toBeDefined();
+
+    expect(told).toEqual([]);
+  });
+
+  it('a throwing onAnsweredBy still resolves the command with its result', async () => {
+    const relay = freshRelay();
+    switchableTab(relay, 'tab-a');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const result = await settled(
+      relay.queueCommand(
+        'getControlSnapshot',
+        {},
+        {
+          onAnsweredBy: () => {
+            throw new Error('a caller bookkeeping bug');
+          },
+        }
+      )
+    );
+
+    expect(result).toEqual(snapshotFrom('tab-a'));
+    expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe('every cache fill records the tab that filled it', () => {
+  it('a snapshot refresh made for another route names its tab in the cached snapshot', async () => {
+    const relay = freshRelay();
+    openTabs(relay, [
+      ['tab-b', 'answer'],
+      ['tab-a', 'refuse'],
+    ]);
+    const handlers = createRelayHandlers(relay);
+    // The state summary fills an empty cache through refreshSnapshotIfNeeded.
+    const summary = await settled(handlers.getStateSummary());
+    expect(summary.success).toBe(true);
+
+    const cached = await settled(handlers.getControlSnapshot({ recency: 'any' }));
+
+    expect(cached._meta).toMatchObject({ answeredBy: 'tab-b' });
+    expect(summary._meta).toMatchObject({ answeredBy: 'tab-b' });
+  });
+
+  it('a pinned state summary names the pinned tab it read in _meta.answeredBy', async () => {
+    const relay = freshRelay();
+    openTabs(relay, [
+      ['tab-b', 'answer'],
+      ['tab-a', 'answer'],
+    ]);
+
+    const summary = await settled(
+      createRelayHandlers(relay).getStateSummary({ targetTabId: 'tab-b' })
+    );
+
+    expect(summary.success).toBe(true);
+    expect(summary._meta).toMatchObject({ answeredBy: 'tab-b' });
+  });
+});
