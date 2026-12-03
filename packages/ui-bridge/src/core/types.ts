@@ -3636,10 +3636,11 @@ export interface ElementStructure {
   holdsGridDirectly?: boolean;
   /**
    * Whether a truncated value has a way back to its full form that a sighted
-   * reader can reach, by attribute presence only (no text is read): a
-   * non-empty `title` on the element itself, or an enclosing `<abbr>`. An
-   * `aria-label` is not one: it reaches assistive technology only and never
-   * shows the clipped text.
+   * reader can reach: a non-blank `title` on the element itself, or an
+   * enclosing (or own) `<abbr>` with a non-blank `title`. The attribute value
+   * is checked for non-blankness only; no text is emitted. An `aria-label` is
+   * not one: it reaches assistive technology only and never shows the clipped
+   * text.
    */
   fullValueRecovery?: { title: boolean; abbr: boolean };
   /**
