@@ -76,8 +76,9 @@ describe('contentOverflow', () => {
     expect((r?.unmeasured as Array<{ input: string }>).map((u) => u.input)).toContain('textTruncationRecovery');
   });
 
-  // A clip whose full value is one hover away costs eachRecoverable (4); an
-  // unrecoverable or unmeasured one costs eachUnrecoverable (8); all under cap 24.
+  // Every clip charges a "clipped" half; an unrecoverable or unmeasured one also
+  // charges a "lost" half. Each half is 4 per clip up to 2 clips, then
+  // approaches 12 without reaching it.
   const clip = (id: string, y: number, recovery?: { title: boolean; abbr: boolean }) =>
     el(id, 'generic', { x: 0, y, width: 300, height: 24 }, {
       tagName: 'td', scrollWidth: 620, clientWidth: 300, textOverflow: 'ellipsis',
@@ -89,13 +90,13 @@ describe('contentOverflow', () => {
   type ClipKind = { count: number; recoverable: number; unrecoverable: number; unmeasured: number };
 
   it('charges a recoverable clip less than an unrecoverable one, and an unmeasured one in full', () => {
-    // 1 unrecoverable + 1 recoverable (title) + 1 unmeasured = 8 + 4 + 8 = 20 (< cap 24).
+    // 3 clips (clipped half 12 - 4/e) + 2 lost (lost half 8) = 18.53.
     const page = [clip('none', 0, NONE), clip('title', 40, TITLE), clip('unmeasured', 80)];
     const result = contentOverflow(page, { ...DESKTOP, documentWidth: 1280 });
     const kinds = result.rawData?.kinds as unknown as { clippedContent: ClipKind };
     expect(kinds.clippedContent).toMatchObject({ count: 3, recoverable: 1, unrecoverable: 1, unmeasured: 1 });
-    expect((result.rawData?.penalties as { clippedContent: number }).clippedContent).toBe(20);
-    expect(result.score).toBe(80);
+    expect((result.rawData?.penalties as { clippedContent: number }).clippedContent).toBeCloseTo(20 - 4 / Math.E, 10);
+    expect(result.score).toBe(81);
     expect(result.findings[0].message).toContain('1 with no title or abbr carrying the full value');
     expect(result.findings[0].message).toContain('1 recoverable by title or abbr (charged less)');
     expect(result.findings[0].message).toContain('1 not measured, charged as unrecoverable');
@@ -116,12 +117,59 @@ describe('contentOverflow', () => {
     expect(score([clip('a', 0, TITLE), clip('b', 40, TITLE)])).toBe(92);
   });
 
-  it('caps the clipped-content penalty at 24 across the two rates', () => {
-    // 3 unrecoverable (24) + 2 recoverable (8) = 32, capped at 24.
-    const page = [clip('u1', 0, NONE), clip('u2', 40, NONE), clip('u3', 80, NONE), clip('r1', 120, TITLE), clip('r2', 160, ABBR)];
-    const result = contentOverflow(page, { ...DESKTOP, documentWidth: 1280 });
-    expect((result.rawData?.penalties as { clippedContent: number }).clippedContent).toBe(24);
-    expect(result.score).toBe(76);
+  it('evaluateQuality rewards titling clips on a dense page, past the cap', () => {
+    // 6 clips: all unrecoverable 23.85 (76); all recoverable 11.93 (88). A
+    // shared min(24, 8u + 4r) cap scored both 76, hiding the remedy.
+    const vp = { ...DESKTOP, documentWidth: 1280 };
+    const page = (rec: typeof NONE) => Array.from({ length: 6 }, (_, i) => clip(`d${i}`, i * 40, rec));
+    const score = (p: ReturnType<typeof clip>[]) =>
+      evaluateQuality(p, vp).metrics.find((m) => m.metricId === 'contentOverflow')?.score;
+    expect(score(page(NONE))).toBe(76);
+    expect(score(page(TITLE))).toBe(88);
+  });
+
+  it('charges 3 unrecoverable + 2 recoverable clips more than 3 unrecoverable alone', () => {
+    const vp = { ...DESKTOP, documentWidth: 1280 };
+    const three = contentOverflow([clip('u1', 0, NONE), clip('u2', 40, NONE), clip('u3', 80, NONE)], vp);
+    const five = contentOverflow(
+      [clip('u1', 0, NONE), clip('u2', 40, NONE), clip('u3', 80, NONE), clip('r1', 120, TITLE), clip('r2', 160, ABBR)],
+      vp
+    );
+    const pen = (r: typeof three) => (r.rawData?.penalties as { clippedContent: number }).clippedContent;
+    expect(pen(three)).toBeCloseTo(24 - 8 / Math.E, 10);
+    expect(pen(five)).toBeGreaterThan(pen(three));
+    expect(pen(five)).toBeLessThan(24);
+    expect(five.score).toBe(78);
+    const kinds = five.rawData?.kinds as unknown as { clippedContent: { charge: { each: number; capPerHalf: number } } };
+    expect(kinds.clippedContent.charge).toMatchObject({ each: 4, capPerHalf: 12 });
+  });
+
+  it('adding a clip always costs more, and converting one to recoverable always costs less', () => {
+    // u unrecoverable + r recoverable clips. A shared min(24, 8u + 4r) cap
+    // fails conversion from 4 clips (both sit at the cap); a cap spread by mean
+    // weight fails adding (3U = 24 but 3U + 2R = 19.2); split per-class caps
+    // of 16 and 8 fail conversion at 3U -> 2U + 1R.
+    const vp = { ...DESKTOP, documentWidth: 1280 };
+    const charge = (u: number, r: number) => {
+      const page = [
+        ...Array.from({ length: u }, (_, i) => clip(`u${i}`, i * 40, NONE)),
+        ...Array.from({ length: r }, (_, i) => clip(`r${i}`, (u + i) * 40, TITLE)),
+      ];
+      return (contentOverflow(page, vp).rawData?.penalties as { clippedContent: number }).clippedContent;
+    };
+    const broken: string[] = [];
+    for (let u = 0; u <= 10; u++) {
+      for (let r = 0; u + r <= 10; r++) {
+        const c = charge(u, r);
+        if (!(charge(u + 1, r) > c)) broken.push(`add U at ${u}U+${r}R`);
+        if (!(charge(u, r + 1) > c)) broken.push(`add R at ${u}U+${r}R`);
+        if (u > 0 && !(charge(u - 1, r + 1) < c)) broken.push(`convert at ${u}U+${r}R`);
+      }
+    }
+    expect(broken).toEqual([]);
+    // Unchanged up to 2 clips: 8 per unrecoverable, 4 per recoverable.
+    expect([charge(1, 0), charge(0, 1), charge(2, 0), charge(1, 1), charge(0, 2)]).toEqual([8, 4, 16, 12, 8]);
+    for (let n = 1; n <= 30; n++) expect(charge(n, 0)).toBeLessThan(24);
   });
 
   it('charges clips whose recovery was never collected as unrecoverable, not as recovered', () => {

@@ -12,8 +12,13 @@
  *     hidden or clip with a scroll extent larger than the box (an ellipsis
  *     truncation included). Each reports `recoverable` — whether a non-empty
  *     `title` on the element or an enclosing `<abbr>` carries the full value —
- *     or `null` when that was not collected. A recoverable clip costs less than
- *     an unrecoverable one; an unmeasured (`null`) one costs the full charge;
+ *     or `null` when that was not collected. The charge has two halves: one
+ *     for content being clipped at all (every clip), one for its value being
+ *     lost (unrecoverable clips; an unmeasured `null` one counts as lost).
+ *     Each half rises toward its cap without reaching it, so adding a clip
+ *     always costs more and making any clip recoverable always costs less, at
+ *     every clip count up to ~36 in doubles (a plain capped sum stopped
+ *     rewarding it past the cap);
  *  4. `childPastClippingParent` — registered elements drawn past their nearest
  *     registered ancestor where that ancestor clips, so part of them is hidden.
  *
@@ -37,9 +42,40 @@ export const OVERFLOW_TOLERANCE_PX = 1;
 export const OVERFLOW_PENALTIES = {
   pageHorizontalScroll: { base: 40, cap: 40 },
   pastViewportX: { each: 10, cap: 30 },
-  clippedContent: { eachUnrecoverable: 8, eachRecoverable: 4, cap: 24 },
+  // Each half charges `each` per clip up to `linearClips`, then approaches
+  // `cap` (see saturating). Up to 2 clips in total, a recoverable clip costs
+  // 4 and an unrecoverable one 8.
+  clippedContent: { each: 4, linearClips: 2, cap: 12 },
   childPastClippingParent: { each: 4, cap: 16 },
 } as const;
+/**
+ * `each` points per unit up to `linear` units, then a smooth (C1) approach
+ * to `cap` that never reaches it: strictly increasing in `x`, so one more
+ * unit always costs more however many there are. In doubles the tail
+ * rounds to `cap` past ~36 units beyond `linear` (with each 4, cap 12).
+ */
+function saturating(x: number, each: number, linear: number, cap: number): number {
+  if (x <= linear) return each * x;
+  const room = cap - each * linear;
+  return cap - room * Math.exp((-each * (x - linear)) / room);
+}
+
+/**
+ * The `clippedContent` charge for `unrecoverable` (unmeasured included) and
+ * `recoverable` clips: a "content is clipped" half over all clips plus a
+ * "value is lost" half over the unrecoverable ones, each `saturating`.
+ * Adding any clip raises it; converting one to recoverable lowers it; it
+ * stays under 2 * cap. Equal to 4 per recoverable and 8 per unrecoverable
+ * clip while the total clip count is within `linearClips`.
+ */
+export function clippedContentCharge(unrecoverable: number, recoverable: number): number {
+  const { each, linearClips, cap } = OVERFLOW_PENALTIES.clippedContent;
+  return (
+    saturating(unrecoverable + recoverable, each, linearClips, cap) +
+    saturating(unrecoverable, each, linearClips, cap)
+  );
+}
+
 /** Element ids listed per kind, at most. */
 const ID_CAP = 20;
 
@@ -225,11 +261,7 @@ export const contentOverflow: MetricFunction = (elements, viewport) => {
     pastViewportX: Math.min(P.pastViewportX.cap, pastViewportX.length * P.pastViewportX.each),
     // A recoverable clip costs less: the full value is one hover away. An
     // unmeasured one is charged as unrecoverable, never as recovered.
-    clippedContent: Math.min(
-      P.clippedContent.cap,
-      (clipUnrecoverable + clipUnmeasured) * P.clippedContent.eachUnrecoverable +
-        clipRecoverable * P.clippedContent.eachRecoverable
-    ),
+    clippedContent: clippedContentCharge(clipUnrecoverable + clipUnmeasured, clipRecoverable),
     childPastClippingParent: Math.min(
       P.childPastClippingParent.cap,
       pastParent.length * P.childPastClippingParent.each
@@ -293,10 +325,11 @@ export const contentOverflow: MetricFunction = (elements, viewport) => {
         recoverable: clipRecoverable,
         unrecoverable: clipUnrecoverable,
         unmeasured: clipUnmeasured,
-        chargePerClip: {
-          unrecoverable: P.clippedContent.eachUnrecoverable,
-          recoverable: P.clippedContent.eachRecoverable,
-          unmeasured: P.clippedContent.eachUnrecoverable,
+        charge: {
+          each: P.clippedContent.each,
+          linearClips: P.clippedContent.linearClips,
+          capPerHalf: P.clippedContent.cap,
+          rule: 'saturating(all clips) + saturating(unrecoverable + unmeasured clips)',
         },
         elementIds: ids(clipped),
         elements: clipped.slice(0, ID_CAP).map((el) => ({
