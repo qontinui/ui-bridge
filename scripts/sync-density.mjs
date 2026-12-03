@@ -152,6 +152,10 @@ function isValueReference(id) {
  * - `require` — a `require(…)` call;
  * - `reference` — a triple-slash `reference` directive (types, a path, a lib),
  *   which pulls declarations in without an import;
+ * - `ambient` — a `declare module '<name>' { … }` block (or its body-less
+ *   shorthand): an ambient declaration or augmentation of another module,
+ *   which makes that module part of this file without an import, so the copy
+ *   would carry a dependency it cannot resolve (`specifier` is the name);
  * - `unparseable` — the file has a syntax error, so what it imports cannot be
  *   read with certainty (`specifier` carries the parser's message).
  *
@@ -215,6 +219,11 @@ export function moduleEdges(text, fileName = 'x.ts') {
       // `module.require`, or an alias (`const r = require`) — is a way to load
       // a module the copy cannot resolve, so the bare name is the edge.
       edges.push({ kind: 'require', specifier: null, line: lineOf(node.getStart(sf)) });
+    } else if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name)) {
+      // `declare module 'pkg' { … }` / `declare module 'pkg';`: an outside
+      // module named without an import. (`declare global` and a `namespace`
+      // have an identifier name and are not module edges.)
+      edges.push({ kind: 'ambient', specifier: node.name.text, line: lineOf(node.getStart(sf)) });
     } else if (ts.isImportTypeNode(node)) {
       // `type T = import('pkg').X`: a type-level module edge.
       const arg = node.argument;
@@ -251,6 +260,12 @@ export function forbiddenImports(sourceRel, text, siblings, isEnvelope) {
     }
     if (edge.kind === 'reference') {
       problems.push(`${at}: a triple-slash reference directive is not allowed in a vendored file`);
+      continue;
+    }
+    if (edge.kind === 'ambient') {
+      problems.push(
+        `${at}: an ambient declare module '${edge.specifier}' is not allowed in a vendored file (it declares or augments a module outside the copy)`
+      );
       continue;
     }
     if (edge.kind === 'require') {

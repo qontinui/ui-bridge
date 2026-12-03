@@ -365,6 +365,21 @@ const FORBIDDEN = [
     'x.ts:1: a triple-slash reference directive is not allowed',
   ],
   [
+    'an ambient declare module block naming a package',
+    "declare module 'lodash' {\n  export const x: number;\n}\nexport {};\n",
+    "x.ts:1: an ambient declare module 'lodash' is not allowed",
+  ],
+  [
+    'a body-less ambient declare module shorthand',
+    "export const a = 1;\ndeclare module 'node:fs';\n",
+    "x.ts:2: an ambient declare module 'node:fs' is not allowed",
+  ],
+  [
+    'an ambient declare module augmenting a sibling',
+    "export const b = 1;\ndeclare module './a' {\n  interface A { z: 1 }\n}\n",
+    "x.ts:2: an ambient declare module './a' is not allowed",
+  ],
+  [
     'a file that does not parse (an unterminated template)',
     "export const t = `open;\nconst fs = require('fs');\n",
     'the file does not parse (Unterminated template literal.)',
@@ -448,6 +463,21 @@ test('moduleEdges reports the line of each edge', () => {
       { kind: 'static', specifier: './b', line: 4 },
       { kind: 'require', specifier: null, line: 5 },
     ]
+  );
+});
+
+test('moduleEdges reports an ambient declare module as an edge naming the module', () => {
+  assert.deepEqual(moduleEdges("export {};\n\ndeclare module 'react' {\n  const v: 1;\n}\n"), [
+    { kind: 'ambient', specifier: 'react', line: 3 },
+  ]);
+});
+
+test('a namespace and declare global are not module edges', () => {
+  assert.deepEqual(
+    moduleEdges(
+      'export namespace N {\n  export const a = 1;\n}\ndeclare global {\n  interface W { q: 1 }\n}\n'
+    ),
+    []
   );
 });
 
