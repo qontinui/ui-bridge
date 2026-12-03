@@ -6,7 +6,7 @@
  */
 
 import type { AIDiscoveredElement, DataType, FormatDescriptor, FormatMismatch } from './types';
-import { classifyDataType, parseNumberForm } from './data-extraction';
+import { classifyDataType, parseNumberForm, type NumberForm } from './data-extraction';
 
 export interface FormatAnalysisConfig {
   /** Treat minor format differences (e.g., comma vs period for thousands) as warnings rather than errors */
@@ -133,22 +133,64 @@ export function analyzePageFormats(elements: AIDiscoveredElement[]): FormatDescr
 
 /**
  * How a number's integer part is grouped, as far as the value shows it:
- * `none` (no thousands separator, so any style), `three` (one group of three,
- * which western and lakh grouping both write), `western` (two or more groups
- * of three) or `lakh` (a group of two before the final three).
+ * `short` (three digits or fewer, too small to need a separator, so any
+ * style), `ungrouped` (four or more digits written with no separator),
+ * `three` (one group of three, which western and lakh grouping both write),
+ * `western` (two or more groups of three) or `lakh` (a group of two before
+ * the final three).
  */
-type GroupingStyle = 'none' | 'three' | 'western' | 'lakh';
+type GroupingStyle = 'short' | 'ungrouped' | 'three' | 'western' | 'lakh';
 
-function groupingStyle(groups: number[]): GroupingStyle {
-  if (groups.length === 0) return 'none';
+function groupingStyle(form: NumberForm): GroupingStyle {
+  const { groups } = form;
+  if (groups.length === 0) {
+    const integerDigits = String(Math.trunc(Math.abs(form.value))).length;
+    return integerDigits <= 3 ? 'short' : 'ungrouped';
+  }
   if (groups.some((n) => n === 2)) return 'lakh';
   return groups.length === 1 ? 'three' : 'western';
 }
 
-/** Two styles agree unless both are definite and differ. */
+/**
+ * Two styles agree when one of them does not show a style (`short`), when a
+ * lone group of three meets either grouped style, or when they are equal.
+ */
 function stylesAgree(a: GroupingStyle, b: GroupingStyle): boolean {
-  const definite = (s: GroupingStyle) => s === 'western' || s === 'lakh';
-  return !definite(a) || !definite(b) || a === b;
+  if (a === 'short' || b === 'short' || a === b) return true;
+  const grouped = (s: GroupingStyle) => s === 'three' || s === 'western' || s === 'lakh';
+  return (a === 'three' && grouped(b)) || (b === 'three' && grouped(a));
+}
+
+/**
+ * The order a d-d-y date example shows: `day` when its first field cannot be
+ * a month, `month` when its second cannot, `either` when both fields are 12
+ * or less, `null` when the example is not that form.
+ */
+function dateFieldOrder(example: string): 'day' | 'month' | 'either' | null {
+  const m = /^(\d{1,2})[-/.](\d{1,2})[-/.]\d{2,4}$/.exec(example.trim());
+  if (!m) return null;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  if (a > 12) return 'day';
+  if (b > 12) return 'month';
+  return 'either';
+}
+
+/**
+ * Whether two date descriptors are written in the same format. Two patterns
+ * that differ only in the order of day and month (`DD-MM-YYYY` and
+ * `MM-DD-YYYY`, `DD/MM/YYYY` and `MM/DD/YYYY`) match unless both examples
+ * show their order and the orders differ: an app showing 05-06-2026 and
+ * 12-25-2026 is one month-first app, while 13-05-2026 against 12-25-2026 is
+ * two orders.
+ */
+function sameDateFormat(source: FormatDescriptor, target: FormatDescriptor): boolean {
+  if (source.pattern === target.pattern) return true;
+  const orderless = (p: string) => p.replace(/DD|MM/g, 'NN');
+  if (orderless(source.pattern) !== orderless(target.pattern)) return false;
+  const a = dateFieldOrder(source.example);
+  const b = dateFieldOrder(target.example);
+  if (a === null || b === null) return false;
+  return a === 'either' || b === 'either' || a === b;
 }
 
 /**
@@ -156,22 +198,40 @@ function stylesAgree(a: GroupingStyle, b: GroupingStyle): boolean {
  *
  * A number's `pattern` names how many groups it has, which is magnitude, not
  * format, so numbers compare only what BOTH values show: the grouping style
- * when both are definite about it, the thousands separator when both have
- * one, and always the decimal separator and the number of decimals. So
+ * when both show one (see `stylesAgree`), the thousands separator when both
+ * have one, and always the decimal separator and the number of decimals. So
  * 999,500 and 1,000,500 match, as do 999 and 1,000, 1.234,56 and
- * 1.234.567,89, and on a lakh page 12,345 and 1,23,456; decimal 1.234 (a `.`
- * decimal) and 1.234.567 (`.` thousands) do not, nor do lakh 12,34,567 and
- * western 1,234,567, nor 1,234.5 and 1,234.56. `pattern` stays the
- * descriptive form a caller reads. Every other type, and a number whose
- * example does not parse, compares by `pattern`.
+ * 1.234.567,89, and on a lakh page 12,345 and 1,23,456; ungrouped 1234 and
+ * 1,234 do not, nor do decimal 1.234 (a `.` decimal) and 1.234.567 (`.`
+ * thousands), lakh 12,34,567 and western 1,234,567, or 1,234.5 and 1,234.56.
+ * Dates compare by `sameDateFormat`. `pattern` stays the descriptive form a
+ * caller reads. Every other type, and a number whose example does not parse,
+ * compares by `pattern`.
  */
 function sameFormat(source: FormatDescriptor, target: FormatDescriptor): boolean {
+  if (source.dataType === 'date') return sameDateFormat(source, target);
   const a = source.dataType === 'number' ? parseNumberForm(source.example.trim()) : null;
   const b = target.dataType === 'number' ? parseNumberForm(target.example.trim()) : null;
   if (!a || !b) return source.pattern === target.pattern;
   if (a.decimal !== b.decimal || a.decimals !== b.decimals) return false;
   if (a.thousands && b.thousands && a.thousands !== b.thousands) return false;
-  return stylesAgree(groupingStyle(a.groups), groupingStyle(b.groups));
+  return stylesAgree(groupingStyle(a), groupingStyle(b));
+}
+
+/**
+ * One side of a format-mismatch message. Two numbers can share a pattern and
+ * still differ (decimal-comma 0,123 and thousands 1,234 are both `#,###`), so
+ * then each side also names its separators.
+ */
+function describeFormat(descriptor: FormatDescriptor, other: FormatDescriptor): string {
+  const quoted = `"${descriptor.pattern}"`;
+  if (descriptor.pattern !== other.pattern || descriptor.dataType !== 'number') return quoted;
+  const form = parseNumberForm(descriptor.example.trim());
+  if (!form) return quoted;
+  const parts: string[] = [];
+  if (form.thousands) parts.push(`thousands "${form.thousands}"`);
+  if (form.decimal) parts.push(`decimal "${form.decimal}"`);
+  return `${quoted} (${parts.length > 0 ? parts.join(', ') : 'no separators'})`;
 }
 
 /**
@@ -214,7 +274,7 @@ export function compareFormats(
         sourceFormat: source,
         targetFormat: target,
         severity,
-        description: `Format differs: source uses "${source.pattern}", target uses "${target.pattern}"`,
+        description: `Format differs: source uses ${describeFormat(source, target)}, target uses ${describeFormat(target, source)}`,
       });
     }
   }
