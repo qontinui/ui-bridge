@@ -25,6 +25,8 @@ describe('classifyDataType', () => {
     ['16.10.2026', 'date'],
     ['2026-10-16', 'date'],
     ['16-10-2026', 'date'],
+    // a hyphen date whose second field cannot be a month reads month-first
+    ['12-25-2026', 'date'],
     ['12/31/2026', 'date'],
     ['Oct 16, 2026', 'date'],
     // numbers
@@ -112,6 +114,10 @@ describe('normalizeValue', () => {
     ['-$5.00', 'currency', '-5'],
     // a slash date whose first field cannot be a month reads day-first
     ['25/12/2026', 'date', '2026-12-25'],
+    // the hyphen form stays day-first, and reads month-first only when the
+    // day-first reading is impossible
+    ['12-25-2026', 'date', '2026-12-25'],
+    ['05-06-2026', 'date', '2026-06-05'],
     // Indian (lakh) grouping
     ['1,23,456', 'number', '123456'],
     ['₹12,34,567.50', 'currency', '1234567.5'],
@@ -138,6 +144,8 @@ describe('normalizeValue', () => {
     ['approx. -3,5', 'number', '-3.5'],
     // a hyphen inside a word is no minus sign
     ['Year-to-date 1,234', 'number', '1234'],
+    // a hyphen directly after a word is no minus sign either
+    ['ID-5', 'number', '5'],
   ];
 
   it.each(CALLER_TYPED)('normalises caller-typed %j (%s) to %j', (value, type, expected) => {

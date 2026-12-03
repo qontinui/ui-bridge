@@ -1,0 +1,11 @@
+{
+  "//": "Typechecks the spec tests, which tsconfig.json excludes (**/*.test.ts). Scoped to src/specs/__tests__ (plus the package's ambient src/**/*.d.ts, which tsconfig.json reaches through src/**/*) so a fixture that drifts from the types it builds (ExtendedComputedStyles) reddens `npm run typecheck`; widening it to every test file is a separate follow-up.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["src/**/*.d.ts", "src/specs/__tests__/**/*"],
+  "exclude": ["node_modules", "dist", "src/native/**"]
+}

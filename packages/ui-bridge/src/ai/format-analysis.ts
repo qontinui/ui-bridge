@@ -50,6 +50,9 @@ export function detectFormatPattern(value: string, dataType: DataType): string {
       if (/^(1[3-9]|[23]\d)\/(0[1-9]|1[0-2])\/\d{4}$/.test(trimmed)) return 'DD/MM/YYYY';
       if (/^\d{2}\/\d{2}\/\d{4}$/.test(trimmed)) return 'MM/DD/YYYY';
       if (/^\d{2}\.\d{2}\.\d{4}$/.test(trimmed)) return 'DD.MM.YYYY';
+      // Day first, unless the second field cannot be a month (12-25-2026),
+      // matching how normalizeValue reads the same value.
+      if (/^(0[1-9]|1[0-2])-(1[3-9]|[23]\d)-\d{4}$/.test(trimmed)) return 'MM-DD-YYYY';
       if (/^\d{2}-\d{2}-\d{4}$/.test(trimmed)) return 'DD-MM-YYYY';
       if (/^\d{1,2}\/\d{1,2}\/\d{2}$/.test(trimmed)) return 'M/D/YY';
       if (/^\w{3,9}\s+\d{1,2},?\s+\d{4}$/.test(trimmed)) return 'Month DD, YYYY';
@@ -60,11 +63,14 @@ export function detectFormatPattern(value: string, dataType: DataType): string {
       return /\s%$/.test(trimmed) ? '#.## %' : '#.##%';
 
     case 'number': {
-      // Name the separators the value was written with: 1.234,56 is
-      // `#.###,##`, 1,234.56 is `#,###.##`.
+      // Name the separators the value was written with, and every group
+      // after the leading one: 1.234,56 is `#.###,##`, 1,234.56 is
+      // `#,###.##`, 1.234.567 is `#.###.###` (not the decimal `#.###` of
+      // 1.234), and lakh 12,34,567 is `#,##,###` (not western `#,###,###`).
       const form = parseNumberForm(trimmed);
       if (form) {
-        const integer = form.thousands ? `#${form.thousands}###` : '#';
+        const thousands = form.thousands ?? '';
+        const integer = '#' + form.groups.map((n) => thousands + '#'.repeat(n)).join('');
         const fraction = form.decimal ? form.decimal + '#'.repeat(form.decimals) : '';
         return integer + fraction;
       }
