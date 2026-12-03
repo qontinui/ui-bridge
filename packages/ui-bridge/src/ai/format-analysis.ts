@@ -153,9 +153,10 @@ export function analyzePageFormats(elements: AIDiscoveredElement[]): FormatDescr
  * How a number's integer part is grouped, as far as the value shows it:
  * `short` (three digits or fewer, too small to need a separator, so any
  * style), `ungrouped` (four or more digits written with no separator),
- * `three` (one group of three, which western and lakh grouping both write),
- * `western` (two or more groups of three) or `lakh` (a group of two before
- * the final three).
+ * `three` (one group of three after a leading group of one or two digits,
+ * which western and lakh grouping both write), `western` (two or more groups
+ * of three, or one after a leading group of three) or `lakh` (a group of two
+ * before the final three).
  */
 type GroupingStyle = 'short' | 'ungrouped' | 'three' | 'western' | 'lakh';
 
@@ -166,7 +167,11 @@ function groupingStyle(form: NumberForm): GroupingStyle {
     return integerDigits <= 3 ? 'short' : 'ungrouped';
   }
   if (groups.some((n) => n === 2)) return 'lakh';
-  return groups.length === 1 ? 'three' : 'western';
+  // One group of three after a leading group of one or two digits (1,234,
+  // 12,345) is how both styles write it; after a leading group of three
+  // (123,456) it is western, since lakh writes that 1,23,456.
+  if (groups.length === 1) return form.leading === 3 ? 'western' : 'three';
+  return 'western';
 }
 
 /**
@@ -266,11 +271,18 @@ function sameFormat(source: FormatDescriptor, target: FormatDescriptor): boolean
 /**
  * One side of a format-mismatch message. Two numbers can share a pattern and
  * still differ (decimal-comma 0,123 and thousands 1,234 are both `#,###`), so
- * then each side also names its separators.
+ * then each side also names its separators; two dates can share one too
+ * (13-5-2026 and 5-13-2026 are both `date`), so then each names its order.
  */
 function describeFormat(descriptor: FormatDescriptor, other: FormatDescriptor): string {
   const quoted = `"${descriptor.pattern}"`;
   if (descriptor.pattern !== other.pattern) return quoted;
+  if (descriptor.dataType === 'date') {
+    const order = dateFieldOrder(descriptor.example);
+    if (order === 'day') return `${quoted} (day first)`;
+    if (order === 'month') return `${quoted} (month first)`;
+    return quoted;
+  }
   const form = amountForm(descriptor);
   if (!form) return quoted;
   const parts: string[] = [];

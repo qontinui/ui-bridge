@@ -167,6 +167,23 @@ describe('compareFormats', () => {
     expect(compare('$1,234.56', '1,234.56 $')).toHaveLength(1);
   });
 
+  it('compareFormats reports 123,456 against lakh 1,23,456, as number and as currency', () => {
+    expect(compare('123,456', '1,23,456')).toHaveLength(1);
+    expect(compare('\u20b9123,456', '\u20b91,23,456')).toHaveLength(1);
+  });
+
+  it('compareFormats reports western 999,999 against lakh 1,00,000', () => {
+    expect(compare('999,999', '1,00,000')).toHaveLength(1);
+  });
+
+  it('compareFormats names each order when day-first 13-5-2026 and month-first 5-13-2026 share a pattern', () => {
+    const mismatches = compare('13-5-2026', '5-13-2026');
+    expect(mismatches).toHaveLength(1);
+    expect(mismatches[0].description).toBe(
+      'Format differs: source uses "date" (day first), target uses "date" (month first)'
+    );
+  });
+
   it('compareFormats does not mismatch currency $999.00 against $1,000.00', () => {
     expect(compare('$999.00', '$1,000.00')).toEqual([]);
   });

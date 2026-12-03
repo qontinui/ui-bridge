@@ -82,6 +82,16 @@ describe('normalizeValue', () => {
     expect(normalizeValue('12-25-2026', 'date')).toBe('2026-12-25');
   });
 
+  it('normalizeValue keeps a minus sign after a bidi mark, as he/ar/fa number formatting writes it', () => {
+    // LRM U+200E, RLM U+200F, ALM U+061C directly before the minus
+    expect(normalizeValue('\u200e-5', 'number')).toBe('-5');
+    expect(normalizeValue('\u200f-5', 'number')).toBe('-5');
+    expect(normalizeValue('\u061c-5', 'number')).toBe('-5');
+    // what Intl itself writes (an LRM, then a hyphen-minus or U+2212)
+    expect(normalizeValue(new Intl.NumberFormat('he').format(-5), 'number')).toBe('-5');
+    expect(normalizeValue(new Intl.NumberFormat('fa-u-nu-latn').format(-5), 'number')).toBe('-5');
+  });
+
   it('normalizeValue reads a hyphen after a letter of any script as no minus sign', () => {
     expect(normalizeValue('ID-5', 'number')).toBe('5');
     expect(normalizeValue('Fuß-5', 'number')).toBe('5');
