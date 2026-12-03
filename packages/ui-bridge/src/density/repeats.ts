@@ -948,6 +948,30 @@ const LAYOUT_TAGS = new Set([
 const NESTED_ROW_TAGS = new Set(['li', 'tr']);
 
 /**
+ * The term a definition belongs to, read from geometry, for a definition list
+ * whose capture order is not document order: the nearest term at or above the
+ * definition's top, in the nearest column at or left of it (a list flowing
+ * into columns), or in any column when no term sits at or left of it (a list
+ * drawn term-right). `null` when no term starts at or above it.
+ */
+function geometricTermOf(def: DensityItem, terms: readonly DensityItem[]): string | null {
+  const d = def.rect!;
+  const above = terms.filter((t) => t.rect!.y <= d.y + DENSITY_REPEAT_TOLERANCE_PX);
+  if (above.length === 0) return null;
+  const leftOf = above.filter((t) => t.rect!.x <= d.x + DENSITY_REPEAT_TOLERANCE_PX);
+  let pool = above;
+  if (leftOf.length > 0) {
+    const column = maxOf(leftOf.map((t) => t.rect!.x));
+    pool = leftOf.filter((t) => t.rect!.x >= column - DENSITY_REPEAT_TOLERANCE_PX);
+  }
+  let best = pool[0];
+  for (const t of pool) {
+    if (t.rect!.y > best.rect!.y || (t.rect!.y === best.rect!.y && t.rect!.x > best.rect!.x)) best = t;
+  }
+  return best.id;
+}
+
+/**
  * Every repeat of `capture`, in document order. Precondition: the capture's
  * structure and repeat keys are resolved (`structureResolved`,
  * `repeatKeysResolved`); otherwise the answer is `[]` for want of keys, not
@@ -1068,16 +1092,32 @@ export function densityRepeats(
     //    order here: a `dl` that flows into columns puts the second column's
     //    first term beside the first column's first term, and reading order
     //    would hand the first column's definitions to it.
+    //    Capture order is document order only when the terms and definitions
+    //    were registered in one scan. Every term before every definition
+    //    (two or more of each) is two scans, `dt` then `dd`: that order says
+    //    nothing about which term a definition follows, and read as document
+    //    order it gives every definition to the last term. Such a list is
+    //    paired by geometry instead ({@link geometricTermOf}).
     if (g.tag === 'dt' && g.members.some((m) => m.tag === 'dd')) {
       const pairOf = new Map<string, string>();
-      let term: string | null = null;
       const free = g.members.filter((m) => !claimed.has(m.id));
       const documentOrder = free
         .slice()
         .sort((a, b) => captureIndex.get(a.id)! - captureIndex.get(b.id)!);
+      const terms = documentOrder.filter((m) => m.tag === 'dt');
+      const firstDef = documentOrder.findIndex((m) => m.tag === 'dd');
+      const separateScans =
+        terms.length >= 2 &&
+        documentOrder.length - terms.length >= 2 &&
+        documentOrder.slice(firstDef).every((m) => m.tag === 'dd');
+      let term: string | null = null;
       for (const m of documentOrder) {
-        if (m.tag === 'dt') term = m.id;
-        pairOf.set(m.id, m.tag === 'dt' ? m.id : (term ?? m.id));
+        if (m.tag === 'dt') {
+          term = m.id;
+          pairOf.set(m.id, m.id);
+        } else {
+          pairOf.set(m.id, (separateScans ? geometricTermOf(m, terms) : term) ?? m.id);
+        }
       }
       accept({ ...g, pairOf }, free);
       continue;

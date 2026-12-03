@@ -22,6 +22,7 @@ import { maxOf, minOf } from '../extrema';
 import { measureDensity, type DensityMeasureReport } from '../measure';
 import { densityQuantity, densityQuantityValues } from '../quantities';
 import { densityRepeats } from '../repeats';
+import { resolveDensityStructure } from '../structure';
 import {
   parseDensityCapture,
   parseDensityTargets,
@@ -37,6 +38,8 @@ import {
 } from './fixtures/snapshot-builder';
 
 const MAIN = '/html/body/main';
+/** The structure pass's rect reads per item, at most (it makes 2): a literal bound linear in items. */
+const READS_PER_ITEM = 3;
 
 function capture(
   elements: DensityTestElementSpec[],
@@ -584,6 +587,39 @@ describe('release-1 follow-ups: definition lists pair by document order', () => 
       ['repeat:app.dl.term-1', 3, 12, { topPx: 100, bottomPx: 180 }, { topPx: 260, bottomPx: 340 }],
     ]);
   });
+
+  /** The same list registered in two scans: every `dt`, then every `dd`. */
+  const twoScans = (els: DensityTestElementSpec[]) => [
+    ...els.filter((e) => e.tag === 'dt'),
+    ...els.filter((e) => e.tag === 'dd'),
+  ];
+
+  it('a definition list registered terms first then definitions pairs each definition by geometry', () => {
+    // Capture order is no document order here: read as one, every definition
+    // would join the last term, and the list would be three lone terms and one
+    // row holding all four definitions.
+    const els = twoScans(dl(4, (k, tag) => [0, 100 + 40 * (k - 1) + (tag === 'dd' ? 20 : 0), 400, 20]));
+    expect(els.map((e) => e.tag).join(' ')).toBe('dt dt dt dt dd dd dd dd');
+    const reps = densityRepeats(capture(els), null);
+    expect(reps.map((r) => [r.id, r.rows, r.members.length, r.firstRow, r.lastRow])).toEqual([
+      ['repeat:app.dl.term-1', 4, 8, { topPx: 100, bottomPx: 140 }, { topPx: 220, bottomPx: 260 }],
+    ]);
+  });
+
+  it('a column-flowing definition list registered in two scans keeps each term with its definition', () => {
+    const els = twoScans(
+      dl(6, (k, tag) => {
+        const col = k <= 3 ? 0 : 1;
+        const row = (k - 1) % 3;
+        const top = 100 + 20 * col + 80 * row + (tag === 'dd' ? 40 : 0);
+        return [col * 320 + (tag === 'dd' ? 20 : 0), top, 280, tag === 'dd' ? 20 : 10];
+      })
+    );
+    const reps = densityRepeats(capture(els), null);
+    expect(reps.map((r) => [r.id, r.rows, r.members.length, r.firstRow, r.lastRow])).toEqual([
+      ['repeat:app.dl.term-1', 3, 12, { topPx: 100, bottomPx: 180 }, { topPx: 260, bottomPx: 340 }],
+    ]);
+  });
 });
 
 describe('release-1 follow-ups: a mixed paginator in an unregistered landmark', () => {
@@ -650,6 +686,43 @@ describe('release-1 follow-ups: a mixed paginator in an unregistered landmark', 
           'app.s.nav1.page-2',
           'app.s.nav1.page-3',
         ],
+      ],
+    ]);
+  });
+
+  it('a previous button with an own-id xpath joins the page links of its unregistered landmark', () => {
+    // Its xpath is `//*[@id=...]`, so its chain names no landmark element; it
+    // sits in the band of landmark 1's keyed controls, not landmark 2's. An
+    // own-id chain names no block element either, so the section is declared
+    // a block to put the button in the list's scope.
+    const els = page(2).map((e) =>
+      e.id === 'app.s.nav1.button-1' ? { ...e, xpath: '//*[@id="rows-prev"]', htmlId: 'rows-prev' } : e
+    );
+    const parsed = parseDensityTargets({
+      schema: 'ui-bridge/density-targets@1',
+      surface: '/',
+      profile: 'audience_profile/synthetic@1',
+      roles: [{ role: 'buyer', asks: [] }],
+      blocks: [{ id: 'rows', match: { ids: ['app.s'] } }],
+    });
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
+    const c = capture(els, parsed.value);
+    expect(c.items.find((i) => i.id === 'app.s.nav1.button-1')!.landmarkKey).toBeNull();
+    const pagers = densityAffordances(c, parsed.value).filter((a) => a.kind === 'pager');
+    expect(pagers.map((a) => a.members)).toEqual([
+      [
+        'app.s.nav1.button-1',
+        'app.s.nav1.button-2',
+        'app.s.nav1.page-1',
+        'app.s.nav1.page-2',
+        'app.s.nav1.page-3',
+      ],
+      [
+        'app.s.nav2.button-1',
+        'app.s.nav2.button-2',
+        'app.s.nav2.page-1',
+        'app.s.nav2.page-2',
+        'app.s.nav2.page-3',
       ],
     ]);
   });
@@ -767,9 +840,50 @@ describe('release-1 follow-ups: a section-header row in tbody', () => {
     );
   });
 
-  it('a 20000-row table of row headers resolves in linear time and keeps every row', () => {
+  /**
+   * Re-run the structure pass over `cells`' capture with every item's `rect`
+   * behind a counting getter: how many rect reads the pass makes, and its items.
+   */
+  function rectReads(cells: DensityTestElementSpec[]): { reads: number; items: DensityItem[] } {
+    const c = capture(cells);
+    const xpathOf = new Map(cells.map((e) => [e.id, e.xpath ?? null]));
+    let reads = 0;
+    const items = c.items.map((item) => {
+      const { rect, ...rest } = item;
+      const counted = { ...rest } as DensityItem;
+      Object.defineProperty(counted, 'rect', {
+        enumerable: true,
+        get: () => {
+          reads++;
+          return rect;
+        },
+      });
+      return counted;
+    });
+    const hints = c.items.map((item) => ({
+      xpath: xpathOf.get(item.id) ?? null,
+      htmlId: null,
+      testId: null,
+      semanticPath: null,
+    }));
+    const out = resolveDensityStructure(items, hints);
+    return { reads, items: out };
+  }
+
+  it('a table alternating data rows and one-column th rows reads each rect a bounded number of times', () => {
+    const rows: Array<'data' | { th: number }> = [];
+    for (let k = 0; k < 500; k++) rows.push('data', { th: 300 });
+    const { reads, items } = rectReads(table(rows));
+    // No th row spans both columns: every row but the leading header row is a data row.
+    expect(items.filter((i) => i.cousinKey !== null)).toHaveLength(1_500);
+    // 1502 items. Re-reading every data row's cells for each th row would be
+    // 500 x 500 x 2 = 500000 reads more.
+    expect(reads).toBeLessThanOrEqual(READS_PER_ITEM * 1_502);
+  });
+
+  it('a 2000-row table of row headers reads each rect a bounded number of times and keeps every row', () => {
     const cells: DensityTestElementSpec[] = [];
-    for (let k = 1; k <= 20_000; k++) {
+    for (let k = 1; k <= 2_000; k++) {
       cells.push({
         id: `app.t.rh${k}`,
         tag: 'th',
@@ -778,25 +892,27 @@ describe('release-1 follow-ups: a section-header row in tbody', () => {
         text: `Row ${k}`,
       });
     }
-    const started = Date.now();
-    const c = capture(cells);
-    const elapsed = Date.now() - started;
-    expect(c.items.filter((i) => i.cousinKey !== null)).toHaveLength(20_000);
-    // Quadratic, this table is ~4e8 rect reads (minutes); linear, well under a second's work.
-    expect(elapsed).toBeLessThan(15_000);
-  }, 60_000);
+    const { reads, items } = rectReads(cells);
+    expect(items.filter((i) => i.cousinKey !== null)).toHaveLength(2_000);
+    expect(reads).toBeLessThanOrEqual(READS_PER_ITEM * 2_000);
+  });
 
-  it('a long table alternating data rows and one-column th rows reads its column extents once', () => {
-    const rows: Array<'data' | { th: number }> = [];
-    for (let k = 0; k < 8_000; k++) rows.push('data', { th: 300 });
-    const started = Date.now();
-    const c = capture(table(rows));
-    const elapsed = Date.now() - started;
-    // No th row spans both columns: every row but the leading header row is a data row.
-    expect(c.items.filter((i) => i.cousinKey !== null)).toHaveLength(24_000);
-    // Re-reading every data row's extent for every th row is ~1.3e8 rect reads.
-    expect(elapsed).toBeLessThan(10_000);
-  }, 120_000);
+  it('a th covering a narrower multi-column row is a section header though a wider row exists', () => {
+    // Rows 2-3 span 0-600; rows 5-6 span 0-900 (a third column). The th
+    // (0-600) covers the narrower extent, so it is a section header.
+    const cells = table(['data', 'data', { th: 600 }, 'data', 'data']);
+    for (const k of [5, 6]) {
+      cells.push({
+        id: `app.t.r${k}c3`,
+        tag: 'td',
+        xpath: `${T}/tr[${k}]/td[3]`,
+        rect: [600, 132 + 40 * (k - 2), 300, 40],
+        text: `R${k}C3`,
+      });
+    }
+    const c = capture(cells);
+    expect(c.items.find((i) => i.id === 'app.t.r4s')!.cousinKey).toBeNull();
+  });
 });
 
 describe('release-1 follow-ups: extrema without a spread argument list', () => {
