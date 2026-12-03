@@ -32,10 +32,16 @@ export interface NumberForm {
   /**
    * Digit counts of the groups after the leading one, left to right: `[3, 3]`
    * for 1,234,567, `[2, 3]` for 12,34,567 and `[2, 2, 3]` for 1,23,45,678
-   * (lakh), `[]` with no thousands separator. The leading group's own width
-   * is not part of the form.
+   * (lakh), `[]` with no thousands separator.
    */
   groups: number[];
+  /**
+   * Digit count of the integer part before the first thousands separator
+   * (the whole integer part without one; 0 for a bare `.5`): 3 for 123,456,
+   * 1 for 1,23,456. A leading group of three before one group of three is
+   * western grouping, since lakh writes 123456 as 1,23,456.
+   */
+  leading: number;
 }
 
 /**
@@ -59,7 +65,14 @@ export function parseNumberForm(text: string): NumberForm | null {
   const bare = /^(-?)\.(\d+)$/.exec(text);
   if (bare) {
     const value = Number(`${bare[1]}0.${bare[2]}`);
-    return { value, thousands: null, decimal: '.', decimals: bare[2].length, groups: [] };
+    return {
+      value,
+      thousands: null,
+      decimal: '.',
+      decimals: bare[2].length,
+      groups: [],
+      leading: 0,
+    };
   }
 
   const m = /^(-?)(\d[\d.,]*)$/.exec(text);
@@ -76,7 +89,8 @@ export function parseNumberForm(text: string): NumberForm | null {
     const parts = thousands ? intPart.split(thousands) : [intPart];
     const value = Number(`${sign}${parts.join('')}${fraction ? `.${fraction}` : ''}`);
     const groups = parts.slice(1).map((group) => group.length);
-    return { value, thousands, decimal, decimals: fraction.length, groups };
+    const leading = parts[0].length;
+    return { value, thousands, decimal, decimals: fraction.length, groups, leading };
   };
 
   // 15 significant digits is the most a double is guaranteed to round-trip.
@@ -345,11 +359,15 @@ function firstNumericRun(text: string): string {
   const run = /\d[\d.,]*/.exec(text);
   if (!run) return '';
   // Only a minus sign directly before the run (spaces allowed) and not after a
-  // letter, combining mark, digit or format character (ZWJ, ZWNJ) of any
-  // script negates it, so `ID-5`, `Fuß-5`, `Код-5`, `आईडी-5` (ending in a
-  // vowel sign), NFD `café-5` (ending in a combining accent) and a word ending
-  // in a zero-width joiner stay positive.
-  const sign = /(?:^|[^\p{L}\p{M}\p{N}\p{Cf}_])[-−]\s*$/u.test(text.slice(0, run.index)) ? '-' : '';
+  // letter, combining mark, digit or word-joining character (ZWNJ U+200C, ZWJ
+  // U+200D) of any script negates it, so `ID-5`, `Fuß-5`, `Код-5`, `आईडी-5`
+  // (ending in a vowel sign), NFD `café-5` (ending in a combining accent) and
+  // a word ending in a zero-width joiner stay positive. Other format
+  // characters do NOT join a word: a bidi mark (LRM, RLM, ALM) is what
+  // he/ar/fa number formatting puts before a minus, so `\u200E-5` is -5.
+  const sign = /(?:^|[^\p{L}\p{M}\p{N}_\u200C\u200D])[-−]\s*$/u.test(text.slice(0, run.index))
+    ? '-'
+    : '';
   return sign + run[0].replace(/[.,]+$/, '');
 }
 
