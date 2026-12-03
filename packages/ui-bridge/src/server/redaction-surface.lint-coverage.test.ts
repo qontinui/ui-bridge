@@ -145,7 +145,94 @@ describe('the lint-coverage check of the redaction-surface ratchet', () => {
   });
 
   it('does not credit a lint run after set +e in the step', () => {
-    expect(ciProblems(WORKFLOW('|\n          set +e\n          npm run lint'))).toContain(NO_RUN);
+    // With errexit off only the step's last status counts: a later command hides it.
+    expect(
+      ciProblems(WORKFLOW('|\n          set +e\n          npm run lint\n          echo done'))
+    ).toContain(NO_RUN);
+    expect(
+      ciProblems(
+        WORKFLOW('|\n          set +o errexit\n          npm run lint\n          echo done')
+      )
+    ).toContain(NO_RUN);
+    // As the last command its status is the step's.
+    expect(ciProblems(WORKFLOW('|\n          set +e\n          npm run lint'))).toBe('');
+  });
+
+  // ---- re-review of efdadde9: what counts as a command, and when it runs ----
+  it('credits eslint and the package manager only as the command word, never in a comment', () => {
+    for (const ciRun of [
+      'echo npm run lint',
+      'echo eslint packages',
+      '"# npm run lint"',
+      'printf %s npm run lint',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toContain(NO_RUN);
+    }
+    expect(ciProblems(WORKFLOW('|\n          npm ci # then npm run lint'))).toContain(NO_RUN);
+    // A comment tail is dropped before the line is split, so a command word
+    // inside it (after an operator) is not read either.
+    expect(ciProblems(WORKFLOW('|\n          npm ci # && npm run lint'))).toContain(NO_RUN);
+    // A `#` inside a word or quotes is not a comment.
+    expect(ciProblems(WORKFLOW("|\n          npx eslint 'packages' --rule-x=a#b"))).toBe('');
+    // The allowed prefixes still count.
+    for (const ciRun of [
+      'npx eslint packages',
+      'npx -y eslint packages',
+      'env CI=1 npm run lint',
+      'CI=1 npm run lint',
+      'exec npm run lint',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toBe('');
+    }
+  });
+
+  it('credits a package script eslint run only in its final and-list, and never a backgrounded one', () => {
+    const viaScript = (lint: string) =>
+      lintCoverageProblems({
+        guardedFiles: GUARDED,
+        packageJson: pkg(lint),
+        workflow: { rel: '.github/workflows/ci.yml', text: WORKFLOW('npm run lint') },
+        job: 'lint-and-test',
+      }).join('\n');
+    expect(viaScript('eslint packages ; echo done')).toContain(
+      'the root `lint` script ("eslint packages ; echo done") runs no eslint'
+    );
+    expect(viaScript('eslint packages &')).toContain('runs no eslint');
+    expect(viaScript('eslint packages & wait')).toContain('runs no eslint');
+    expect(viaScript('echo start ; eslint packages')).toBe('');
+    expect(viaScript('tsc --noEmit && eslint packages')).toBe('');
+  });
+
+  it('does not credit a lint run a short-circuit, an exit or a compound body may skip', () => {
+    for (const ciRun of [
+      'true || npm run lint',
+      'false && npm run lint',
+      '|\n          exit 0\n          npm run lint',
+      '"if false; then npm run lint; fi"',
+      '|\n          lint() { npm run lint; }\n          lint',
+      '|\n          case x in y) npm run lint ;; esac',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toContain(NO_RUN);
+    }
+  });
+
+  it('treats a custom step shell as errexit off, crediting only its last command', () => {
+    const shellStep = (shell: string, run: string) =>
+      `jobs:\n  lint-and-test:\n    steps:\n      - shell: ${shell}\n        run: ${run}\n`;
+    for (const shell of ['"bash {0}"', 'pwsh', 'cmd', 'python']) {
+      expect(
+        ciProblems(shellStep(shell, '|\n          npm run lint\n          echo ok')),
+        shell
+      ).toContain(NO_RUN);
+      expect(ciProblems(shellStep(shell, 'npm run lint')), shell).toBe('');
+    }
+    // bash and sh are errexit-on: a later command does not hide the failure.
+    for (const shell of ['bash', 'sh']) {
+      expect(
+        ciProblems(shellStep(shell, '|\n          npm run lint\n          echo ok')),
+        shell
+      ).toBe('');
+    }
   });
 
   it('does not credit a step or job with continue-on-error or a non-trivial if', () => {

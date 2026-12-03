@@ -74,107 +74,242 @@ function patternsOf(args) {
 }
 
 /**
- * The segments of one shell line, each with the operator that follows it
- * (`&&`, `||`, `;`, `|`, or '' at the end of the line).
+ * The commands of a shell script, in order, each with the operator that
+ * follows it: `&&`, `||`, `|`, `;` (a newline too), `&` (background), or ''
+ * at the end. Quote-aware; a `#` that starts a word outside quotes begins a
+ * comment that runs to the end of the line; backslash-newline joins lines;
+ * `>&` / `&>` redirections are not the background operator.
  */
-function segmentsOf(line) {
-  const parts = line.split(/(&&|\|\||;|\|)/);
+function commandsOf(script) {
+  const s = script.replace(/\\\r?\n/g, ' ').replace(/\r/g, '');
   const out = [];
-  for (let i = 0; i < parts.length; i += 2) {
-    out.push({ text: parts[i].trim(), op: parts[i + 1] || '' });
+  let cur = '';
+  let quote = null;
+  const emit = (op) => {
+    out.push({ text: cur.trim(), op });
+    cur = '';
+  };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quote) {
+      cur += c;
+      if (c === '\\' && quote === '"' && i + 1 < s.length) cur += s[++i];
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      cur += c;
+      continue;
+    }
+    if (c === '\\' && i + 1 < s.length) {
+      cur += c + s[++i];
+      continue;
+    }
+    if (c === '#' && (cur === '' || /\s$/.test(cur))) {
+      while (i + 1 < s.length && s[i + 1] !== '\n') i++;
+      continue;
+    }
+    const two = s.slice(i, i + 2);
+    if (two === '&&' || two === '||') {
+      emit(two);
+      i++;
+    } else if (c === '&' && (s[i - 1] === '>' || s[i + 1] === '>')) {
+      cur += c;
+    } else if (c === ';' || c === '|' || c === '&' || c === '\n') {
+      emit(c === '\n' ? ';' : c);
+    } else {
+      cur += c;
+    }
   }
+  emit('');
   return out;
 }
 
-/** A segment that changes directory (`cd x`, `pushd x`) somewhere other than the root. */
-function changesDirectory(ws) {
-  if (!/^(cd|pushd)$/.test(ws[0] || '')) return false;
-  const to = ws[1];
-  return !(
-    to === '.' ||
-    to === './' ||
-    /^(\$GITHUB_WORKSPACE|\$\{\{\s*github\.workspace\s*\}\})\/?$/.test(to || '')
-  );
+/**
+ * The lists of a script: runs of commands joined by `&&`, `||` or `|`, ended
+ * by `;`, a newline, `&` or the end. Empty commands (blank lines, a comment
+ * line) are dropped.
+ */
+function listsOf(script) {
+  const lists = [];
+  let cur = [];
+  for (const cmd of commandsOf(script)) {
+    const end = cmd.op === ';' || cmd.op === '&' || cmd.op === '';
+    if (cmd.text === '') {
+      // A blank line or a comment: it only ends the list being built.
+      if (end && cur.length) {
+        cur[cur.length - 1] = { ...cur[cur.length - 1], op: cur[cur.length - 1].op || ';' };
+        lists.push(cur);
+        cur = [];
+      }
+      continue;
+    }
+    cur.push(cmd);
+    if (end) {
+      lists.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) lists.push(cur);
+  return lists;
+}
+
+/** Words that open (or, for the second set, close) a compound command or a function body. */
+const OPENS = new Set(['if', 'while', 'until', 'for', 'select', 'case', 'function', '{', '(']);
+const CLOSES = new Set(['fi', 'done', 'esac', '}', ')']);
+const BODY_KEYWORDS = new Set(['then', 'do', 'else', 'elif']);
+
+/**
+ * Where a command's command word is: after a leading `!`, `VAR=value`
+ * assignments, `env [VAR=value...]` and `exec`. Returns `{ at, negated }`.
+ */
+function commandWord(ws) {
+  let i = 0;
+  let negated = false;
+  if (ws[i] === '!') {
+    negated = true;
+    i++;
+  }
+  for (;;) {
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[i] || '')) i++;
+    else if (ws[i] === 'env') {
+      i++;
+      while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[i] || '')) i++;
+    } else if (ws[i] === 'exec') i++;
+    else break;
+  }
+  return { at: i, negated };
 }
 
 /**
- * The eslint runs of a shell script that can FAIL it: each is the list of
- * file patterns of one eslint invocation at the repo root, following
+ * The eslint runs of a shell script whose failure FAILS it: each is the list
+ * of file patterns of one eslint invocation at the repo root, following
  * `npm|pnpm|yarn run <script>` into the root `scripts` (with forwarded
- * arguments). A run is not credited when its failure cannot fail the script:
- * a `||` later in its list (`npm run lint || true`, `eslint . || exit 0`), a
- * pipe into another command without pipefail (`npm run lint | tee x`), a
- * negation (`! eslint`), or after `set +e`. Nor is it credited after a `cd` /
- * `pushd` elsewhere, since it no longer runs at the repo root.
+ * arguments). Only a command word counts — `eslint`, `npx [opts] eslint`, or
+ * a package manager, after `!`, `VAR=…`, `env VAR=…` or `exec` — never a word
+ * further along (`echo npm run lint`), and never a comment.
  *
- * @param {string} script  one or more lines (a package script, a step's `run:`)
+ * A run is credited only when it surely runs:
+ *   - no `||` before it in its list (`true || npm run lint`), no literal
+ *     `false` before it in its list (`false && npm run lint`), no `exit`
+ *     anywhere before it, no `cd`/`pushd` away from the root before it;
+ *   - not inside an `if` / `case` / loop / function body: whether a body runs
+ *     depends on a condition this reader does not evaluate, so none of its
+ *     runs is credited — conservative, it can only under-credit;
+ * and only when its failure fails the script:
+ *   - not negated, not backgrounded (`&`), not piped onward unless pipefail is
+ *     on, and no `||` after it in its list;
+ *   - with errexit on (`bash -e`), it ends its `&&` chain or its list is the
+ *     script's last; with errexit off (a package script under `sh -c`, a
+ *     non-bash step shell, after `set +e`), its list is the script's last,
+ *     since only the last list's status is the script's.
+ *
+ * @param {string} script  a package script, or a step's `run:`
  * @param {Record<string,string>} scripts  the root package.json scripts
- * @param {{pipefail?: boolean}} [opts]  whether the shell starts with pipefail on
+ * @param {{errexit?: boolean, pipefail?: boolean}} [opts]  the shell's starting state
  */
 function eslintRuns(script, scripts, opts = {}, seen = new Set()) {
   const runs = [];
+  let errexit = Boolean(opts.errexit);
   let pipefail = Boolean(opts.pipefail);
-  let errexitOff = false;
   let moved = false;
-  for (const line of script.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
-    const segments = segmentsOf(line);
-    for (let i = 0; i < segments.length; i++) {
-      const { text, op } = segments[i];
-      const ws = words(text);
+  let exited = false;
+  let depth = 0;
+  const lists = listsOf(script);
+  lists.forEach((list, li) => {
+    const lastList = li === lists.length - 1;
+    list.forEach((cmd, k) => {
+      let ws = words(cmd.text);
+      // Compound commands: track how deep we are; a body keyword is stripped
+      // so the command after it is read (and, at depth > 0, not credited).
+      while (ws.length && (BODY_KEYWORDS.has(ws[0]) || CLOSES.has(ws[0]))) {
+        if (CLOSES.has(ws[0])) depth = Math.max(0, depth - 1);
+        ws = ws.slice(1);
+      }
+      if (ws.length && (OPENS.has(ws[0]) || /^[\w-]+\(\)$/.test(ws[0]))) depth++;
+      if (ws.length === 0) return;
       if (ws[0] === 'set') {
         const flags = ws.slice(1).join(' ');
         if (/(^|\s)-[a-z]*o\s+pipefail\b/.test(flags)) pipefail = true;
         if (/(^|\s)\+[a-z]*o\s+pipefail\b/.test(flags)) pipefail = false;
-        if (/(^|\s)\+[a-z]*e/.test(flags)) errexitOff = true;
-        if (/(^|\s)-[a-z]*e/.test(flags)) errexitOff = false;
-        continue;
+        if (/(^|\s)-[a-z]*o\s+errexit\b/.test(flags)) errexit = true;
+        if (/(^|\s)\+[a-z]*o\s+errexit\b/.test(flags)) errexit = false;
+        if (/(^|\s)\+[a-df-z]*e/.test(flags)) errexit = false;
+        if (/(^|\s)-[a-df-z]*e/.test(flags)) errexit = true;
+        return;
       }
-      if (changesDirectory(ws)) {
-        moved = true;
-        continue;
+      if (/^(cd|pushd)$/.test(ws[0])) {
+        const to = ws[1];
+        const home =
+          to === '.' ||
+          to === './' ||
+          /^(\$GITHUB_WORKSPACE|\$\{\{\s*github\.workspace\s*\}\})\/?$/.test(to || '');
+        if (!home) moved = true;
+        return;
       }
-      // Its failure is swallowed when a `||` follows it in the same list, or
-      // it is piped onward with no pipefail, or negated, or errexit is off.
-      let swallowed = errexitOff || ws[0] === '!' || (op === '|' && !pipefail);
-      for (let j = i; j < segments.length && segments[j].op !== ';'; j++) {
-        if (segments[j].op === '||') swallowed = true;
+      const { at, negated } = commandWord(ws);
+      if (ws[at] === 'exit') {
+        exited = true;
+        return;
       }
+
+      // The patterns of the eslint invocations this command makes, if any.
       const found = [];
-      const bin = ws.findIndex(isEslintBin);
-      if (bin !== -1) {
-        found.push(patternsOf(ws.slice(bin + 1)));
-      } else {
-        const pm = ws.findIndex((w) => /^(npm|pnpm|yarn)$/.test(w));
-        if (pm === -1) continue;
-        const rest = ws.slice(pm + 1);
+      let binAt = -1;
+      if (ws[at] === 'npx') {
+        let n = at + 1;
+        while (n < ws.length && ws[n].startsWith('-')) n++;
+        if (n < ws.length && isEslintBin(ws[n])) binAt = n;
+      } else if (at < ws.length && isEslintBin(ws[at])) binAt = at;
+      if (binAt !== -1) {
+        found.push(patternsOf(ws.slice(binAt + 1)));
+      } else if (/^(npm|pnpm|yarn)$/.test(ws[at] || '')) {
+        const rest = ws.slice(at + 1);
         // Another package's script lints that package, not this root's.
-        if (rest.some((w) => OTHER_PACKAGE.test(w))) continue;
+        if (rest.some((w) => OTHER_PACKAGE.test(w))) return;
         const verbAt = rest.findIndex((w) => !w.startsWith('-'));
-        if (verbAt === -1) continue;
+        if (verbAt === -1) return;
         const nameAt = ['run', 'run-script'].includes(rest[verbAt]) ? verbAt + 1 : verbAt;
         const name = rest[nameAt];
         if (!name || !Object.prototype.hasOwnProperty.call(scripts, name) || seen.has(name)) {
-          continue;
+          return;
         }
         // Arguments the package manager forwards to the script: npm only
         // those after `--`, pnpm and yarn every one after the name.
         const forwarded = rest.slice(nameAt + 1);
         const dashes = forwarded.indexOf('--');
         const extra =
-          ws[pm] === 'npm'
+          ws[at] === 'npm'
             ? dashes === -1
               ? []
               : forwarded.slice(dashes + 1)
             : forwarded.filter((w) => w !== '--');
         const added = patternsOf(extra);
-        // npm and pnpm run a script under `sh -c`: no pipefail.
-        for (const inner of eslintRuns(scripts[name], scripts, {}, new Set([...seen, name]))) {
-          found.push([...inner, ...added]);
-        }
+        // npm, pnpm and yarn run a script under `sh -c`: no errexit, no pipefail.
+        const inner = eslintRuns(scripts[name], scripts, {}, new Set([...seen, name]));
+        for (const run of inner) found.push([...run, ...added]);
       }
-      if (!swallowed && !moved) runs.push(...found);
-    }
-  }
+      if (found.length === 0) return;
+
+      const before = list.slice(0, k);
+      const after = list.slice(k);
+      const surelyRuns =
+        !moved &&
+        !exited &&
+        depth === 0 &&
+        !before.some((c) => c.op === '||') &&
+        !before.some((c) => /^\s*false\s*$/.test(c.text));
+      const pipedOn = cmd.op === '|';
+      const failureCounts =
+        !negated &&
+        cmd.op !== '&' &&
+        (!pipedOn || pipefail) &&
+        !after.some((c) => c.op === '||') &&
+        (lastList || (errexit && !after.some((c) => c.op === '&&')));
+      if (surelyRuns && failureCounts) runs.push(...found);
+    });
+  });
   return runs;
 }
 
@@ -241,7 +376,7 @@ function lintCoverageProblems({ guardedFiles, packageJson, workflow, job }) {
   if (typeof scripts.lint !== 'string') {
     problems.push('the root package.json has no `lint` script, so nothing lints the guarded files');
   } else {
-    // npm runs a script under `sh -c`: no pipefail.
+    // npm runs a script under `sh -c`: no errexit, no pipefail.
     const runs = eslintRuns(scripts.lint, scripts, {}, new Set(['lint']));
     if (runs.length === 0) {
       problems.push(`the root \`lint\` script (${JSON.stringify(scripts.lint)}) runs no eslint`);
@@ -281,10 +416,14 @@ function lintCoverageProblems({ guardedFiles, packageJson, workflow, job }) {
     if (!triviallyTrue(step.if) || mayContinue(step['continue-on-error'])) continue;
     const dir = step['working-directory'] ?? runDefault('working-directory');
     if (dir !== undefined && !['.', './', ''].includes(String(dir))) continue;
-    // GitHub runs a Linux step under `bash -e` by default, and under
-    // `bash -eo pipefail` only when `shell: bash` is named.
+    // GitHub runs a Linux step under `bash -e {0}` by default, under
+    // `bash --noprofile --norc -eo pipefail {0}` when `shell: bash` is named,
+    // and under `sh -e {0}` for `shell: sh`. Any other shell (`bash {0}`,
+    // `pwsh`, `cmd`, `python`, ...) is read with errexit off, so only a run
+    // whose failure is the step's final status is credited.
     const shell = step.shell ?? runDefault('shell');
-    runs.push(...eslintRuns(step.run, scripts, { pipefail: shell === 'bash' }));
+    const errexit = shell === undefined || shell === 'bash' || shell === 'sh';
+    runs.push(...eslintRuns(step.run, scripts, { errexit, pipefail: shell === 'bash' }));
   }
   if (runs.length === 0) {
     problems.push(
