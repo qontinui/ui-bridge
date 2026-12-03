@@ -5,6 +5,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { missingOutputMessage } from '../../../test-support/build-if-stale.mjs';
+import {
+  runDensityCliProcess,
+  type DensityCliHost,
+  type DensityCliSignal,
+  type DensityCliStream,
+} from './density-cli';
 
 /**
  * `ui-bridge-density` types its interruption in every verb (served policy
@@ -238,4 +244,61 @@ describe.skipIf(process.platform === 'win32')('ui-bridge-density interrupted', (
     expect(doc.interrupted).toBeUndefined();
     expect(doc.counts).toEqual({ pass: 0, fail: 0, unknown: 2000 });
   }, 60_000);
+});
+
+/**
+ * A bug is being reported on a stderr that never finishes the write (a reader
+ * that stopped reading): the signal still types the run's end. In process,
+ * over a stand-in host, so it runs on every platform.
+ */
+async function signalDuringInternalErrorWrite(signal: DensityCliSignal): Promise<number[]> {
+  const handlers = new Map<DensityCliSignal, () => void>();
+  const exits: number[] = [];
+  const written: string[] = [];
+  const hungStderr: DensityCliStream = {
+    // Accepted, never completed: the callback is never called.
+    write(text: string) {
+      written.push(text);
+      return false;
+    },
+    on() {},
+  };
+  const host: DensityCliHost = {
+    argv: ['lint', '--targets', 't.json', '--profile-text', '-'],
+    trace: false,
+    stdout: { write: () => true, on() {} },
+    stderr: hungStderr,
+    onSignal: (s, h) => {
+      handlers.set(s, h);
+    },
+    exit: (code) => {
+      exits.push(code);
+    },
+    setExitCode: () => {},
+    io: {
+      readFile: () => '',
+      readStdin: () => Promise.resolve(''),
+      writeFile: () => {},
+    },
+    run: () => Promise.reject(new Error('synthetic bug in the run')),
+  };
+  await runDensityCliProcess(host);
+  expect(written[0]).toContain('ui-bridge-density: internal error: ');
+  expect(exits).toEqual([]);
+  handlers.get(signal)!();
+  return exits;
+}
+
+describe('ui-bridge-density: a signal while an internal error is being written', () => {
+  it('SIGTERM while an internal error is being written exits 143', async () => {
+    expect(await signalDuringInternalErrorWrite('SIGTERM')).toEqual([143]);
+  });
+
+  it('SIGINT while an internal error is being written exits 130', async () => {
+    expect(await signalDuringInternalErrorWrite('SIGINT')).toEqual([130]);
+  });
+
+  it('SIGHUP while an internal error is being written exits 129', async () => {
+    expect(await signalDuringInternalErrorWrite('SIGHUP')).toEqual([129]);
+  });
 });

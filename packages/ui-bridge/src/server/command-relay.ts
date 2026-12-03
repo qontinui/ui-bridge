@@ -562,6 +562,33 @@ export interface TabOwnership {
   lastSeen: number;
 }
 
+/** The options of {@link CommandRelay.queueCommand}. */
+export interface QueueCommandOptions {
+  /** Dispatch to this tab only: it answers, or the command fails with a routing error. */
+  targetTabId?: string;
+  /** Reach only this user's tabs (per-user tab scoping, §4.2). */
+  ownerCheck?: { userId: string };
+  /**
+   * Told the id of the tab whose answer settled the command — the pinned tab,
+   * the primary, or the tab a failover re-sent it to — once the command has
+   * resolved. Not called when the command fails, nor when the relay cannot
+   * name the tab (a broadcast with no primary): the caller then holds the
+   * answering tab as UNKNOWN, never as the tab it asked for.
+   */
+  onAnsweredBy?: (tabId: string) => void;
+}
+
+/** A command's result and the tab whose answer it is, or `null` when the relay cannot name one. */
+interface RelayAnswer<T> {
+  result: T;
+  answeredBy: string | null;
+}
+
+/** Pair a dispatch's result with the tab it was sent to, once it resolves. */
+function answeredBy<T>(sent: Promise<T>, tabId: string | null): Promise<RelayAnswer<T>> {
+  return sent.then((result) => ({ result, answeredBy: tabId }));
+}
+
 // ============================================================================
 // CommandRelay
 // ============================================================================
@@ -1273,8 +1300,27 @@ export class CommandRelay {
   async queueCommand<T>(
     action: string,
     payload: unknown,
-    options?: { targetTabId?: string; ownerCheck?: { userId: string } }
+    options?: QueueCommandOptions
   ): Promise<T> {
+    if (options === undefined) return (await this.dispatchCommand<T>(action, payload)).result;
+    const { onAnsweredBy, ...routing } = options;
+    const answer = await this.dispatchCommand<T>(action, payload, routing);
+    // Told only when the relay knows which tab settled the command: a
+    // broadcast (no primary tab) names none, and the caller records UNKNOWN.
+    if (answer.answeredBy !== null) onAnsweredBy?.(answer.answeredBy);
+    return answer.result;
+  }
+
+  /**
+   * `queueCommand`'s dispatch: the result, and the tab whose answer it is —
+   * the pinned tab, the primary, or the tab a failover settled on — or `null`
+   * when the relay cannot name one (a broadcast).
+   */
+  private async dispatchCommand<T>(
+    action: string,
+    payload: unknown,
+    options?: { targetTabId?: string; ownerCheck?: { userId: string } }
+  ): Promise<RelayAnswer<T>> {
     // Owner-scoped fanout: when no targetTabId AND an ownerCheck is in
     // play, gate the "wait for any transport" branch on the caller's
     // OWN tabs, not the global registry. Without this, an unscoped
@@ -1472,7 +1518,7 @@ export class CommandRelay {
     payload: unknown,
     options: { targetTabId?: string; ownerCheck?: { userId: string } } | undefined,
     epoch: number
-  ): Promise<T> {
+  ): Promise<RelayAnswer<T>> {
     this.throwIfDestroyedSince(epoch);
     const targetTabId = options?.targetTabId;
     const ownerCheck = options?.ownerCheck;
@@ -1503,7 +1549,8 @@ export class CommandRelay {
         if (this.bus) {
           const known = await this.bus.isTabKnown(targetTabId);
           this.throwIfDestroyedSince(epoch);
-          if (known === true) return this.sendCommand<T>(action, payload, options);
+          if (known === true)
+            return answeredBy(this.sendCommand<T>(action, payload, options), targetTabId);
           // The registry could not be read: whether another instance holds the
           // tab is UNKNOWN, so neither "tab not found" (a confident absence
           // nobody measured) nor a bus dispatch to a holder that may not exist.
@@ -1583,7 +1630,7 @@ export class CommandRelay {
             `The tab will be pruned on the next sweep — retry without pinning, or pick another tab.`
         );
       }
-      return this.sendCommand<T>(action, payload, options);
+      return answeredBy(this.sendCommand<T>(action, payload, options), targetTabId);
     }
 
     // Owner-scoped unscoped fanout: the caller's own tabs, best first under
@@ -1607,10 +1654,13 @@ export class CommandRelay {
         );
       }
       const ownedPrimary = owned[0]!;
-      return this.sendCommand<T>(action, payload, {
-        targetTabId: ownedPrimary,
-        ownerCheck,
-      }).catch((firstError: Error) => {
+      return answeredBy(
+        this.sendCommand<T>(action, payload, {
+          targetTabId: ownedPrimary,
+          ownerCheck,
+        }),
+        ownedPrimary
+      ).catch((firstError: Error) => {
         // A command settled by `destroy()` fails over to nothing.
         this.throwIfDestroyedSince(epoch);
         // An owned tab that gave no live answer is demoted, so the NEXT owner-
@@ -1632,7 +1682,10 @@ export class CommandRelay {
         console.log(
           `[ui-bridge] Owned tab ${ownedPrimary} failed for ${action}, retrying on ${fallback}`
         );
-        return this.sendCommand<T>(action, payload, { targetTabId: fallback, ownerCheck });
+        return answeredBy(
+          this.sendCommand<T>(action, payload, { targetTabId: fallback, ownerCheck }),
+          fallback
+        );
       });
     }
 
@@ -1641,31 +1694,33 @@ export class CommandRelay {
     // or, for a declared read, did not answer in time (`mayFailOver`).
     const primaryId = this.getPrimaryTabId();
     if (primaryId) {
-      return this.sendCommand<T>(action, payload, { targetTabId: primaryId }).catch(
-        (firstError: Error) => {
-          // A command settled by `destroy()` fails over to nothing.
-          this.throwIfDestroyedSince(epoch);
-          // A primary that gave no live answer is demoted, so the NEXT command
-          // routes elsewhere until it heartbeats again (D4), whether or not
-          // this one is re-sent. A tab that answered is live, and keeps its
-          // standing.
-          // An eviction is queue overload, not that tab's silence.
-          if (isNoLiveAnswer(firstError) && !isEvictedNoLiveAnswer(firstError)) {
-            this.demotePrimaryTab(primaryId);
-          }
-          if (!mayFailOver(action, firstError)) throw firstError;
-          const retryId = this.selectPrimarySuccessor(primaryId);
-          if (!retryId) throw firstError;
-          console.log(
-            `[ui-bridge] Primary tab ${primaryId} failed for ${action}, retrying on ${retryId}`
-          );
-          return this.sendCommand<T>(action, payload, { targetTabId: retryId });
+      return answeredBy(
+        this.sendCommand<T>(action, payload, { targetTabId: primaryId }),
+        primaryId
+      ).catch((firstError: Error) => {
+        // A command settled by `destroy()` fails over to nothing.
+        this.throwIfDestroyedSince(epoch);
+        // A primary that gave no live answer is demoted, so the NEXT command
+        // routes elsewhere until it heartbeats again (D4), whether or not
+        // this one is re-sent. A tab that answered is live, and keeps its
+        // standing.
+        // An eviction is queue overload, not that tab's silence.
+        if (isNoLiveAnswer(firstError) && !isEvictedNoLiveAnswer(firstError)) {
+          this.demotePrimaryTab(primaryId);
         }
-      );
+        if (!mayFailOver(action, firstError)) throw firstError;
+        const retryId = this.selectPrimarySuccessor(primaryId);
+        if (!retryId) throw firstError;
+        console.log(
+          `[ui-bridge] Primary tab ${primaryId} failed for ${action}, retrying on ${retryId}`
+        );
+        return answeredBy(this.sendCommand<T>(action, payload, { targetTabId: retryId }), retryId);
+      });
     }
 
-    // No primary tab — broadcast to all
-    return this.sendCommand<T>(action, payload);
+    // No primary tab — broadcast to all. Which tab's answer settled it is not
+    // known here, so none is named.
+    return answeredBy(this.sendCommand<T>(action, payload), null);
   }
 
   /**

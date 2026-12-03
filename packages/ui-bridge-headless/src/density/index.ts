@@ -316,3 +316,4 @@ export {
   type DensityFitOptions,
   type DensityFitReport,
 } from './fit';
+export { DENSITY_CLI_VERBS, type DensityCliVerb } from './cli-verbs';
