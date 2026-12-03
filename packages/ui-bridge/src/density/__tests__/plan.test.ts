@@ -303,11 +303,12 @@ describe('density plan', () => {
       { id: 'B5', rank: 5, weight: 1, kind: 'lookup', answer: { ids: ['app.list.row20'] } },
     ]);
     const long = planCapture(listPageElements({ rows: 30, pitch: 48, helpY: 1700 }), { targets });
-    const find = byId(plan([long], targets), 'find:repeat:app.list.row1');
+    const find = byId(plan([long], targets), 'finder:repeat:app.list.row1');
+    expect(find.generator).toBe('finder');
     expect(find.edits).toEqual([
       {
         op: 'insert',
-        id: 'density-plan:find:repeat:app.list.row1:finder',
+        id: 'density-plan:finder:repeat:app.list.row1:finder',
         role: 'searchbox',
         above: ['app.list.row1'],
         widthPx: 600,
@@ -372,20 +373,23 @@ describe('density plan', () => {
     expect(demote.costs[0].costs!.unknownAsks).toEqual(['B5']);
   });
 
-  it('a one-line that cannot fit is unknown{no_expectation} without floors, and says why with them', () => {
+  it('a one-line that cannot fit is neither listed nor counted in byGenerator, with floors or without', () => {
     const els = kitchenElements().map((e) =>
       /^app.rows.value/.test(e.id) && e.rect
         ? { ...e, rect: [e.rect[0], e.rect[1], 450, e.rect[3]] as [number, number, number, number] }
         : e
     );
     const capture = planCapture(els, { targets: planTargets() });
-    const code = (floors: typeof PLAN_FLOORS | null) => {
-      const o = byId(plan([capture], planTargets(), { floors }), 'one-line:repeat:app.rows.row1')
-        .predicted[0].observation;
-      return o.status === 'unknown' ? o.unknown.code : o.status;
-    };
-    expect(code(null)).toBe('no_expectation');
-    expect(code(PLAN_FLOORS)).toBe('not_attempted_by_policy');
+    for (const floors of [null, PLAN_FLOORS]) {
+      const report = planDensity([capture], {
+        producer: DENSITY_TEST_PRODUCER,
+        targets: planTargets(),
+        floors,
+        evaluatedAt: AT,
+      });
+      expect(report.proposals.list.map((p) => p.generator)).not.toContain('one-line');
+      expect(report.byGenerator['one-line']).toBe(0);
+    }
   });
 
   it("the budget's volume reaches the prediction, and diff refuses a prediction made at another", () => {

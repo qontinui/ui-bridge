@@ -348,15 +348,22 @@ export function densityAffordances(
         // One pager per nav: its page links and its previous / next buttons
         // are one affordance. A navigation landmark with no `nav` tag is one
         // nav when it is registered. In a landmark nobody registered, the
-        // controls that share a parent element (their sibling key, or the
-        // unregistered row a link list's links sit in) are one pager; two such
-        // landmarks have different parent elements, so they stay apart.
+        // controls inside one landmark ELEMENT (its chain key, `landmarkKey`)
+        // are one pager, however deep each sits: previous / next buttons
+        // directly in it and page links in its `ul > li > a` are one pager,
+        // and two such landmarks are two elements, so they stay apart. A
+        // control whose chain does not name its landmark's element (an older
+        // capture, an own-id xpath) falls back to the parent element it shares
+        // with its siblings (their sibling key, or the unregistered row a
+        // link list's links sit in).
         const landmark = navigationLandmarkOf(item);
         const key =
           densityNavPrefix(item) ??
           (landmark !== null
             ? `landmark:${landmark}`
-            : `unregistered-landmark:${item.cousinKey ?? item.siblingKey ?? item.parent ?? `self:${item.id}`}`);
+            : item.landmark === 'navigation' && item.landmarkKey !== null
+              ? `unregistered-landmark:${item.landmarkKey}`
+              : `unregistered-landmark:${item.cousinKey ?? item.siblingKey ?? item.parent ?? `self:${item.id}`}`);
         pagerControls.push({ key, item });
       }
     }

@@ -27,6 +27,7 @@
  * Plan: 2026-11-23-ui-bridge-measures-information-density-as-reach-per-role-and-plans-the-change (Phase 5).
  */
 
+import { minOf } from './extrema';
 import type { DensityLedgerKind } from './ledger';
 import type { DensityCapture, DensityItem, DensityRect } from './schema';
 import { densitySameColumn } from './structure';
@@ -86,6 +87,34 @@ function capped(ids: string[], cap: number): DensityCappedIds {
     total: ids.length,
     truncated: shown.length < ids.length,
     ids: shown,
+  };
+}
+
+/**
+ * The bounds with every leaf list capped at `cap`. Each list of the input is a
+ * prefix of the full list and keeps its `total`, so capping an uncapped
+ * {@link densityBounds} answer gives what `densityBounds` answers at `cap`:
+ * one computation serves both the full and the printed form.
+ */
+export function capDensityBounds(bounds: DensityBounds, cap: number): DensityBounds {
+  const recap = (c: DensityCappedIds): DensityCappedIds => {
+    const ids = c.ids.slice(0, Math.max(0, cap));
+    return { shown: ids.length, total: c.total, truncated: ids.length < c.total, ids };
+  };
+  const bound = <T extends { atMin: DensityCappedIds } | DensityUnknownQuantity>(b: T): T =>
+    'atMin' in b ? { ...b, atMin: recap(b.atMin) } : b;
+  const truncatedIds = recap(bounds.truncated);
+  return {
+    ...bounds,
+    fontPx: bound(bounds.fontPx),
+    lineHeightRatio: bound(bounds.lineHeightRatio),
+    gapEm: bound(bounds.gapEm),
+    controls: { ...bounds.controls, minSidePx: bound(bounds.controls.minSidePx) },
+    truncated: {
+      ...truncatedIds,
+      list: bounds.truncated.list.slice(0, truncatedIds.shown),
+    },
+    occluded: recap(bounds.occluded),
   };
 }
 
@@ -199,7 +228,7 @@ export function densityBounds(
         'no drawn answer or value leaf with a font size has a painted leaf below it in its column',
     };
   } else {
-    const min = Math.min(...gaps.map((g) => g.v));
+    const min = minOf(gaps.map((g) => g.v));
     gapEm = {
       min,
       of: gaps.length,
@@ -220,7 +249,7 @@ export function densityBounds(
       const r = placed.get(c.id)!;
       return { id: c.id, v: Math.min(r.w, r.h) };
     });
-    const value = Math.min(...sides.map((s) => s.v));
+    const value = minOf(sides.map((s) => s.v));
     minSidePx = {
       value,
       atMin: capped(

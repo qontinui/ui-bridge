@@ -47,6 +47,7 @@
 
 import type { UnknownCode } from '../observation/observation';
 import { classifyDensityItems, type DensityClassification } from './classify';
+import { maxOf, minOf } from './extrema';
 import {
   DENSITY_MAX_COORDINATE_PX,
   DENSITY_MIN_TEXT_PX,
@@ -218,20 +219,6 @@ function takesSpace(item: DensityItem): boolean {
   return item.visibility !== 'hidden' && item.visibility !== 'no-layout';
 }
 
-/** The largest value, by a loop (a spread argument list has a length ceiling). */
-function maxOf(values: readonly number[]): number {
-  let out = -Infinity;
-  for (const v of values) if (v > out) out = v;
-  return out;
-}
-
-/** The smallest value, by a loop. */
-function minOf(values: readonly number[]): number {
-  let out = Infinity;
-  for (const v of values) if (v < out) out = v;
-  return out;
-}
-
 function median(values: readonly number[]): number | null {
   if (values.length === 0) return null;
   const s = values.slice().sort((a, b) => a - b);
@@ -263,7 +250,7 @@ function bandByOverlap(groups: DensityItem[][]): DensityItem[][] {
       bands.length > 0 &&
       (t - bandTop <= DENSITY_REPEAT_TOLERANCE_PX || t < bandBottom - DENSITY_REPEAT_TOLERANCE_PX);
     if (sameRow) {
-      bands[bands.length - 1].push(...g);
+      for (const m of g) bands[bands.length - 1].push(m);
       bandBottom = Math.max(bandBottom, bottom(g));
     } else {
       bands.push(g.slice());
@@ -829,7 +816,7 @@ function gridsOf(sameWidth: readonly DensityItem[]): DensityItem[][] {
       );
     });
     if (home) {
-      home.members.push(...column);
+      for (const m of column) home.members.push(m);
       // The grid's row tops: every top of either, in order.
       for (const t of tops) if (!home.tops.some((u) => near(t, u))) home.tops.push(t);
       home.tops.sort((a, b) => a - b);
@@ -1072,19 +1059,23 @@ export function densityRepeats(
   const sameWidth = (members: readonly DensityItem[]): boolean =>
     members.every((m) => Math.abs(m.rect!.w - members[0].rect!.w) <= DENSITY_REPEAT_TOLERANCE_PX);
   for (const g of byPath.values()) {
-    // 0. A definition list: each `dd` joins the `dt` before it in reading
-    //    order (top, tops within the tolerance being one line; then left;
-    //    then capture order), and the pairs are rows.
+    // 0. A definition list: each `dd` joins the `dt` before it in DOCUMENT
+    //    order, and the pairs are rows. Document order is read as capture
+    //    order: the snapshot lists elements in registration order, which for
+    //    siblings registered together (one scan, `querySelectorAll`) is the
+    //    tree's; the xpath's sibling index counts one tag only, so it cannot
+    //    say whether `dd[2]` follows `dt[2]` or `dt[3]`. Geometry is not an
+    //    order here: a `dl` that flows into columns puts the second column's
+    //    first term beside the first column's first term, and reading order
+    //    would hand the first column's definitions to it.
     if (g.tag === 'dt' && g.members.some((m) => m.tag === 'dd')) {
       const pairOf = new Map<string, string>();
       let term: string | null = null;
       const free = g.members.filter((m) => !claimed.has(m.id));
-      const reading = free.slice().sort((a, b) => {
-        const dy = a.rect!.y - b.rect!.y;
-        if (Math.abs(dy) > DENSITY_REPEAT_TOLERANCE_PX) return dy;
-        return a.rect!.x - b.rect!.x || captureIndex.get(a.id)! - captureIndex.get(b.id)!;
-      });
-      for (const m of reading) {
+      const documentOrder = free
+        .slice()
+        .sort((a, b) => captureIndex.get(a.id)! - captureIndex.get(b.id)!);
+      for (const m of documentOrder) {
         if (m.tag === 'dt') term = m.id;
         pairOf.set(m.id, m.tag === 'dt' ? m.id : (term ?? m.id));
       }

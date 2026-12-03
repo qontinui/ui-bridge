@@ -45,7 +45,7 @@ import {
   summarizeDensityAffordances,
   type DensityAffordancesReport,
 } from './affordances';
-import { densityBounds, type DensityBounds } from './bounds';
+import { capDensityBounds, densityBounds, type DensityBounds } from './bounds';
 import {
   DENSITY_BLOCK_LIST_CAP,
   DENSITY_KIND_BASES,
@@ -54,6 +54,7 @@ import {
   type DensityKindBy,
   type DensityStructureSummary,
 } from './classify';
+import { maxOf } from './extrema';
 import { densityAsksHash, densityTargetsHash, hashDensityCanonical } from './hash';
 import {
   densityLedger,
@@ -259,6 +260,34 @@ function cappedList<T>(all: T[], cap: number): DensityCappedList<T> {
   return { shown: list.length, total: all.length, truncated: list.length < all.length, list };
 }
 
+/** A capped list capped again at `cap`: its list is a prefix of the full one, and it keeps its `total`. */
+function recapped<T>(c: DensityCappedList<T>, cap: number): DensityCappedList<T> {
+  const list = c.list.slice(0, Math.max(0, cap));
+  return { shown: list.length, total: c.total, truncated: list.length < c.total, list };
+}
+
+/**
+ * A report with every capped list (blocks, unclaimed and possibly unclaimed
+ * blocks, the bounds' leaf lists) capped at `cap`. {@link measureDensity}
+ * computes each report uncapped and answers it through this function, so a
+ * caller holding an uncapped report (`cap: Number.MAX_SAFE_INTEGER`) derives
+ * the printed one without measuring the capture again.
+ */
+export function capDensityMeasureReport(
+  report: DensityMeasureReport,
+  cap: number = DENSITY_BLOCK_LIST_CAP
+): DensityMeasureReport {
+  return {
+    ...report,
+    blocks: recapped(report.blocks, cap),
+    ...(report.unclaimed ? { unclaimed: recapped(report.unclaimed, cap) } : {}),
+    ...(report.possiblyUnclaimed
+      ? { possiblyUnclaimed: recapped(report.possiblyUnclaimed, cap) }
+      : {}),
+    bounds: capDensityBounds(report.bounds, cap),
+  };
+}
+
 /** Each block's members' placed rects. */
 function memberRects(block: DensityBlock, placed: ReadonlyMap<string, DensityRect>): DensityRect[] {
   return block.members.map((m) => placed.get(m)).filter((r): r is DensityRect => r !== undefined);
@@ -312,7 +341,7 @@ function invarianceOf(
   if (new Set(cells.map((c) => `${c.viewport.width}x${c.viewport.height}`)).size > 1)
     across.push('viewport');
   if (new Set(cells.map((c) => c.fixture)).size > 1) across.push('fixture');
-  return { identical: Math.max(...groups.values()), of: holding.length, across };
+  return { identical: maxOf(groups.values()), of: holding.length, across };
 }
 
 function meanOf(
@@ -682,17 +711,18 @@ export function measureDensity(
     ledger,
     ...(role ? { role } : {}),
     ...(roleAbsent !== undefined ? { roleAbsent } : {}),
-    blocks: cappedList(blockReports, cap),
+    blocks: cappedList(blockReports, Infinity),
     ...(declared
       ? {
-          unclaimed: cappedList(unclaimedAll, cap),
-          possiblyUnclaimed: cappedList(possiblyAll, cap),
+          unclaimed: cappedList(unclaimedAll, Infinity),
+          possiblyUnclaimed: cappedList(possiblyAll, Infinity),
         }
       : {}),
     repeats: summarizeDensityRepeats(capture, targets, repeats),
     affordances: summarizeDensityAffordances(capture, targets, affordances),
-    bounds: densityBounds(capture, kinds, placed, cap, leaves.unknown),
+    bounds: densityBounds(capture, kinds, placed, Infinity, leaves.unknown),
     next,
   };
-  return Observation.measured(report, prov);
+  // Computed uncapped, answered capped: the printed form is the full one's prefix.
+  return Observation.measured(capDensityMeasureReport(report, cap), prov);
 }

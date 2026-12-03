@@ -392,6 +392,7 @@ function buildItem(
       siblingKey: null,
       cousinKey: null,
       cousinRowKey: null,
+      landmarkKey: null,
       textHash,
       shape,
       fontPx,

@@ -26,6 +26,7 @@
 
 import type { UnknownCode } from '../observation/observation';
 import type { DensityBounds } from './bounds';
+import { maxOf, minOf } from './extrema';
 import { hashDensityCanonical } from './hash';
 import type { DensityCappedList, DensityMeasureObservation, DensityNextStep } from './measure';
 import {
@@ -212,8 +213,8 @@ function hull(values: readonly DensityRuleValue[]): DensityInterval | null {
   const known = values.map((v) => v.measured).filter((m): m is DensityInterval => m !== null);
   if (known.length === 0) return null;
   return {
-    lo: Math.min(...known.map((m) => m.lo)),
-    hi: known.some((m) => m.hi === null) ? null : Math.max(...known.map((m) => m.hi as number)),
+    lo: minOf(known.map((m) => m.lo)),
+    hi: known.some((m) => m.hi === null) ? null : maxOf(known.map((m) => m.hi as number)),
   };
 }
 
