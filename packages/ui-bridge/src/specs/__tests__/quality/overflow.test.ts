@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { contentOverflow } from '../../quality-metrics';
+import { evaluateQuality } from '../../quality-evaluator';
 import { DESKTOP, el } from './fixtures';
 
 type Kinds = Record<string, { elementIds?: string[]; px?: number | null; measured?: boolean; elements?: Array<{ recoverable: boolean | null }> }>;
@@ -105,6 +106,14 @@ describe('contentOverflow', () => {
     const after = contentOverflow([clip('a', 0, TITLE), clip('b', 40, ABBR)], { ...DESKTOP, documentWidth: 1280 });
     expect(before.score).toBe(84);
     expect(after.score).toBe(92);
+  });
+
+  it('evaluateQuality reports the recoverable discount through the metric consumers read', () => {
+    const vp = { ...DESKTOP, documentWidth: 1280 };
+    const score = (page: ReturnType<typeof clip>[]) =>
+      evaluateQuality(page, vp).metrics.find((m) => m.metricId === 'contentOverflow')?.score;
+    expect(score([clip('a', 0, NONE), clip('b', 40, NONE)])).toBe(84);
+    expect(score([clip('a', 0, TITLE), clip('b', 40, TITLE)])).toBe(92);
   });
 
   it('caps the clipped-content penalty at 24 across the two rates', () => {
