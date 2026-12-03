@@ -104,6 +104,17 @@ describe('the density docs page', () => {
     expect(shown(section(README, '`ui-bridge-density`'))).toEqual(verbs);
   });
 
+  it('shows no verb the command does not run', () => {
+    const known = new Set<string>(DENSITY_CLI_VERBS);
+    const usageVerbs = (doc: string) =>
+      [...doc.matchAll(/^ui-bridge-density +(\S+) /gm)].map((m) => m[1]);
+    for (const doc of [section(PAGE, 'The verbs'), section(README, '`ui-bridge-density`')]) {
+      const verbs = usageVerbs(doc);
+      expect(verbs.length).toBeGreaterThan(0);
+      expect(verbs.filter((v) => !known.has(v))).toEqual([]);
+    }
+  });
+
   it("lists DENSITY_GENERATORS as the plan verb's generators, in the page and in the headless README", () => {
     /** The first run of comma-separated backticked names in the `plan` bullet. */
     const generatorsIn = (doc: string): string[] => {
@@ -115,6 +126,22 @@ describe('the density docs page', () => {
     };
     expect(generatorsIn(section(PAGE, 'The verbs'))).toEqual([...DENSITY_GENERATORS]);
     expect(generatorsIn(section(README, '`ui-bridge-density`'))).toEqual([...DENSITY_GENERATORS]);
+    const count = [
+      'zero',
+      'one',
+      'two',
+      'three',
+      'four',
+      'five',
+      'six',
+      'seven',
+      'eight',
+      'nine',
+      'ten',
+      'eleven',
+      'twelve',
+    ][DENSITY_GENERATORS.length];
+    expect(section(PAGE, 'The verbs')).toContain(`from ${count} generators`);
   });
 
   it('names the exit codes the command returns', () => {
