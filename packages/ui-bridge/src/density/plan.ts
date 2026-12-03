@@ -28,7 +28,7 @@
  *   at that viewport (a collapse whose summary row is one control high);
  * - **disclose** — a block answered only by `reference` asks: a summary row
  *   and a toggle (a collapse). Not evaluated while asks are unresolved;
- * - **find** — a `lookup` ask answered inside a repeat taller than a screen
+ * - **finder** — a `lookup` ask answered inside a repeat taller than a screen
  *   (at the declared `volume` when one is given), with no finder: a search box
  *   above its first row. The filtered state is not modelled, so the
  *   prediction is the layout's (it shows the box's cost, not the filter's
@@ -57,6 +57,8 @@
 import { Observation, type ObservationTime, type UnknownCode } from '../observation/observation';
 import type { DensityBounds } from './bounds';
 import { classifyDensityItems, type DensityClassification } from './classify';
+import { maxOf, minOf } from './extrema';
+import { DENSITY_QUANTITIES } from './quantities';
 import { densityTargetsHash } from './hash';
 import {
   densityCaptureHash,
@@ -76,6 +78,7 @@ import {
 } from './edits';
 import { DENSITY_GRID_PX, densityPlacedRects } from './ledger';
 import {
+  capDensityMeasureReport,
   measureDensity,
   type DensityMeasureObservation,
   type DensityMeasureReport,
@@ -125,7 +128,7 @@ export type DensityGenerator =
   | 'one-line'
   | 'chrome'
   | 'disclose'
-  | 'find'
+  | 'finder'
   | 'dedupe';
 
 export const DENSITY_GENERATORS: readonly DensityGenerator[] = [
@@ -135,7 +138,7 @@ export const DENSITY_GENERATORS: readonly DensityGenerator[] = [
   'one-line',
   'chrome',
   'disclose',
-  'find',
+  'finder',
   'dedupe',
 ];
 
@@ -223,7 +226,7 @@ export interface DensityProposal {
 
 /** The order the caller chose. */
 export interface DensityOrderedBy {
-  /** A quantity id, as `densityReportQuantities` names it (e.g. `answeredAt[0]`, `meanScrollPx`). */
+  /** A quantity id, as `densityReportQuantities` names it (e.g. `cell.items`, `ask.first.scrollPx[ask=B2,kind=reference]`). */
   quantity: string;
   direction: 'ascending' | 'descending';
   /** The index of the cell whose predicted delta orders the list. */
@@ -251,6 +254,26 @@ export interface DensityPlanOptions {
   orderedBy?: DensityOrderedBy | null;
   cap?: number;
   evaluatedAt?: ObservationTime;
+}
+
+/**
+ * Why an `orderedBy` cannot order the list, naming what is missing: a cell
+ * that was not measured, an id that is no density quantity, or a quantity the
+ * cell's report does not hold at that place (an ask, block or repeat it lacks).
+ */
+function orderedByRefusal(
+  orderedBy: DensityOrderedBy,
+  known: ReadonlyMap<string, DensityDeltaValue> | null
+): string {
+  const { quantity, cell } = orderedBy;
+  if (known === null) {
+    return `orderedBy names cell ${cell}, which was not measured (its observation is unknown or the cell does not exist), so no quantity of it can order the proposals`;
+  }
+  const base = quantity.replace(/\[.*\]$/s, '');
+  if (!DENSITY_QUANTITIES.some((q) => q.id === base)) {
+    return `orderedBy names ${quantity}, and ${base} is not a density quantity id`;
+  }
+  return `orderedBy names ${quantity}: ${base} is a density quantity, but cell ${cell}'s report holds no value of it at that place, so it was not measured there and cannot order the proposals`;
 }
 
 /** A caller's options that cannot be planned with (an `orderedBy` naming no quantity of the cell). */
@@ -473,9 +496,9 @@ function rowFacts(ctx: CellContext, r: DensityRepeat) {
     const ls = leavesBelow(ctx, row);
     const top = extentOfIds(ctx, row)?.y;
     if (ls.length === 0 || top === undefined) continue;
-    bandPx = Math.max(bandPx, Math.max(...ls.map((l) => l.rect!.y + l.rect!.h)) - top);
+    bandPx = Math.max(bandPx, maxOf(ls.map((l) => l.rect!.y + l.rect!.h)) - top);
   }
-  return { rows, fontPx: fonts.length > 0 ? Math.max(...fonts) : null, control, bandPx };
+  return { rows, fontPx: fonts.length > 0 ? maxOf(fonts) : null, control, bandPx };
 }
 
 function noFloors(what: string): { code: UnknownCode; reason: string } {
@@ -603,7 +626,10 @@ function oneLine(ctx: CellContext): Candidate[] {
     const fits = plans.every((p) => p.need <= p.width + EPS);
     const edits: DensityEdit[] = [];
     let form: 'line-up' | 'abbreviate' = 'line-up';
-    let infeasible: string | null = null;
+    /** A row that cannot be lined up even abbreviated: the trigger is false. */
+    let cannotFit = false;
+    /** A row whose fit turns on a font size the capture does not carry. */
+    let fitUnknown = false;
     for (const p of plans) {
       if (p.leaves.length < 2) continue;
       if (p.need > p.width + EPS) {
@@ -612,12 +638,12 @@ function oneLine(ctx: CellContext): Candidate[] {
         const widest = labels.sort((a, b) => b.rect!.w - a.rect!.w)[0];
         const narrowed = widest ? widest.rect!.w - (p.need - p.width) : 0;
         // A label narrower than two em of its own font is no longer read.
-        if (!widest || widest.fontPx === null || narrowed < 2 * widest.fontPx) {
-          infeasible = !widest
-            ? 'a row does not fit side by side and holds no label to abbreviate'
-            : widest.fontPx === null
-              ? 'a row does not fit side by side and its widest label has no known font size'
-              : 'a row does not fit side by side even with its widest label at two em';
+        if (!widest || (widest.fontPx !== null && narrowed < 2 * widest.fontPx)) {
+          cannotFit = true;
+          break;
+        }
+        if (widest.fontPx === null) {
+          fitUnknown = true;
           break;
         }
         edits.push({ op: 'abbreviate', item: widest.id, widthPx: narrowed });
@@ -628,7 +654,13 @@ function oneLine(ctx: CellContext): Candidate[] {
     values.fits = fits;
     const trigger =
       'linesPerRow > 1 and the row leaves fit its width side by side, or would with its widest label abbreviated';
-    if (infeasible !== null) {
+    // A repeat whose rows cannot be lined up even abbreviated (no label to
+    // abbreviate, or the widest one under two em of its font) is no proposal:
+    // its trigger is false, floors or not, so it is neither listed nor counted
+    // in `byGenerator`. One whose fit turns on an unknown font size is listed,
+    // its prediction unknown, never dropped as if it could not fit.
+    if (cannotFit) continue;
+    if (fitUnknown) {
       out.push({
         id,
         generator: 'one-line',
@@ -639,7 +671,11 @@ function oneLine(ctx: CellContext): Candidate[] {
         noEdit:
           ctx.floors === null
             ? noFloors('one-line')
-            : { code: 'not_attempted_by_policy', reason: infeasible },
+            : {
+                code: 'input_missing',
+                reason:
+                  'a row does not fit side by side and its widest label has no known font size, so whether it fits abbreviated is unknown',
+              },
       });
       continue;
     }
@@ -675,10 +711,10 @@ function oneLine(ctx: CellContext): Candidate[] {
       const own = ownPitches(ctx, rows, r.rowPitchPx);
       for (const [i, p] of plans.entries()) {
         if (p.leaves.length < 2) continue;
-        const tallest = Math.max(...p.leaves.map((l) => l.rect!.h));
+        const tallest = maxOf(p.leaves.map((l) => l.rect!.h));
         const band =
-          Math.max(...p.leaves.map((l) => l.rect!.y + l.rect!.h)) -
-          Math.min(...p.leaves.map((l) => l.rect!.y));
+          maxOf(p.leaves.map((l) => l.rect!.y + l.rect!.h)) -
+          minOf(p.leaves.map((l) => l.rect!.y));
         const newPitch = own[i] - (band - tallest);
         if (newPitch < floor - EPS)
           edits.push({ op: 'resize', subject: p.row, deltaPx: floor - newPitch });
@@ -718,7 +754,7 @@ function chrome(ctx: CellContext): Candidate[] {
       .filter((i) => isDensityNavControl(i) && i.rect !== null);
     if (controls.length < 2) continue;
     const ext = extentOfIds(ctx, ids);
-    const controlPx = Math.max(...controls.map((c) => c.rect!.h));
+    const controlPx = maxOf(controls.map((c) => c.rect!.h));
     if (!ext || !(ext.h > controlPx + EPS) || controlPx <= 0) continue;
     const id = `chrome:${ids[0]}`;
     const s = syntheticIds(id);
@@ -786,8 +822,8 @@ function disclose(ctx: CellContext): Candidate[] {
   return out;
 }
 
-// ---- find ----
-function find(ctx: CellContext, volume: number | null): Candidate[] {
+// ---- finder ----
+function finder(ctx: CellContext, volume: number | null): Candidate[] {
   const role = ctx.report.role;
   if (!role) return [];
   const out: Candidate[] = [];
@@ -813,7 +849,7 @@ function find(ctx: CellContext, volume: number | null): Candidate[] {
       const rows = rowsOf(ctx, r);
       const firstRow = rows[0] ?? [];
       const ext = extentOfIds(ctx, firstRow);
-      const id = `find:${r.id}`;
+      const id = `finder:${r.id}`;
       const h = finderHeight();
       const values = {
         ask: a.id,
@@ -827,7 +863,7 @@ function find(ctx: CellContext, volume: number | null): Candidate[] {
       if (h === null || !ext) {
         out.push({
           id,
-          generator: 'find',
+          generator: 'finder',
           subject: r.members,
           evidence: evidence(ctx, trigger, values),
           edits: null,
@@ -841,7 +877,7 @@ function find(ctx: CellContext, volume: number | null): Candidate[] {
       }
       out.push({
         id,
-        generator: 'find',
+        generator: 'finder',
         subject: r.members,
         evidence: evidence(ctx, trigger, values),
         edits: [
@@ -1013,8 +1049,19 @@ export function planDensity(
   });
 
   // ---- candidates, merged across cells ----
+  // A candidate found in several cells is one proposal when its edits are the
+  // same, matched on its generator id AND its edits, whichever cell listed it
+  // first; the same generator id with other edits is its own proposal, named
+  // `<id>@<cell>` (and `#<n>` past that, so no two proposals share an id).
   const candidates: Candidate[] = [];
+  const baseOf = new Map<string, string>();
   const evidenceById = new Map<string, DensityProposalEvidence[]>();
+  const uniqueId = (wanted: string): string => {
+    if (!evidenceById.has(wanted)) return wanted;
+    let n = 2;
+    while (evidenceById.has(`${wanted}#${n}`)) n++;
+    return `${wanted}#${n}`;
+  };
   for (const ctx of contexts) {
     if (ctx === null) continue;
     const found = [
@@ -1024,22 +1071,26 @@ export function planDensity(
       ...oneLine(ctx),
       ...chrome(ctx),
       ...disclose(ctx),
-      ...find(ctx, volume),
+      ...finder(ctx, volume),
       ...dedupe(ctx),
     ];
     for (const c of found) {
+      const edits = JSON.stringify(c.edits);
       const sameEdits = candidates.find(
-        (x) => x.id === c.id && JSON.stringify(x.edits) === JSON.stringify(c.edits)
+        (x) => baseOf.get(x.id) === c.id && JSON.stringify(x.edits) === edits
       );
       if (sameEdits) {
         evidenceById.get(sameEdits.id)!.push(c.evidence);
         continue;
       }
       // The same proposal with different edits in another cell is its own proposal.
-      const id = candidates.some((x) => x.id === c.id)
-        ? `${c.id}@${densityCellLabel(ctx.capture.cell)}`
-        : c.id;
+      const id = uniqueId(
+        candidates.some((x) => baseOf.get(x.id) === c.id)
+          ? `${c.id}@${densityCellLabel(ctx.capture.cell)}`
+          : c.id
+      );
       candidates.push({ ...c, id });
+      baseOf.set(id, c.id);
       evidenceById.set(id, [c.evidence]);
     }
   }
@@ -1077,6 +1128,8 @@ export function planDensity(
         return unknown('input_missing', 'this cell could not be measured');
       const applied = applyDensityEdits(capture, c.edits);
       if (!applied.ok) return unknown(applied.unknown, applied.reason);
+      // Measured once, uncapped: the deltas read every list in full, and the
+      // bounds are printed as a report prints them, derived from that one pass.
       const after = measureDensity(applied.capture, {
         ...measureOpts,
         captures: [applied.capture],
@@ -1088,14 +1141,7 @@ export function planDensity(
         beforeQuantities[i]!,
         densityReportQuantities(after.value)
       );
-      // The bounds as a report prints them: their leaf lists capped.
-      const shownAfter = measureDensity(applied.capture, {
-        ...measureOpts,
-        cap: undefined,
-        captures: [applied.capture],
-      });
-      const bounds =
-        shownAfter.status === 'measured' ? shownAfter.value.bounds : after.value.bounds;
+      const bounds = capDensityMeasureReport(after.value).bounds;
       predicted.push({
         cell: capture.cell,
         observation: Observation.measured(
@@ -1148,9 +1194,7 @@ export function planDensity(
   if (orderedBy !== null) {
     const known = beforeQuantities[orderedBy.cell];
     if (!known || !known.has(orderedBy.quantity)) {
-      throw new DensityPlanError(
-        `orderedBy names ${orderedBy.quantity}, which cell ${orderedBy.cell} does not report`
-      );
+      throw new DensityPlanError(orderedByRefusal(orderedBy, known ?? null));
     }
     const key = (p: DensityProposal): number | null => {
       const cell = p.predicted[orderedBy.cell];
@@ -1184,11 +1228,18 @@ export function planDensity(
     reflow: DENSITY_REFLOW,
     orderedBy,
     floorsGiven: floors !== null,
-    // Each cell as `measure` prints it, its lists capped.
-    cells: captures.map((c) => ({
-      cell: c.cell,
-      observation: measureDensity(c, { ...measureOpts, cap: undefined, captures }),
-    })),
+    // Each cell as `measure` prints it, its lists capped: the uncapped
+    // measurement above, capped, never a second pass over the capture.
+    cells: captures.map((c, i) => {
+      const m = measured[i];
+      return {
+        cell: c.cell,
+        observation:
+          m.status === 'measured'
+            ? Observation.measured(capDensityMeasureReport(m.value), m.provenance)
+            : m,
+      };
+    }),
     byGenerator,
     proposals: {
       shown: shown.length,

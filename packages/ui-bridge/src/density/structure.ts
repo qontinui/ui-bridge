@@ -48,6 +48,12 @@ export interface DensityStructureHint {
   semanticPath: string | null;
 }
 
+/**
+ * How far a section-header cell's edge may fall inside the outermost cell of
+ * the row it spans, px: borders and rounding, not a column.
+ */
+const SPAN_TOLERANCE_PX = 2;
+
 /** The tags that open a block by path (`by: path`). */
 export const DENSITY_BLOCK_TAGS: readonly string[] = [
   'section',
@@ -400,6 +406,8 @@ export function resolveDensityStructure(
   /** Whether `path` reaches the document root (every ancestor is known). */
   const complete: boolean[] = new Array<boolean>(n).fill(false);
   const landmark: Array<DensityLandmark | null | undefined> = new Array(n).fill(undefined);
+  /** The chain key of the element that answered `landmark`, when the chain names it. */
+  const landmarkKey: Array<string | null> = new Array<string | null>(n).fill(null);
   const blockKey: Array<string | null | undefined> = new Array(n).fill(undefined);
   const visiting = new Set<number>();
 
@@ -440,22 +448,36 @@ export function resolveDensityStructure(
     // role at all, so the tag still answers (as `ai/design-structure.ts`'s
     // `own()` reads it).
     const ownRole = item.role === null ? null : densityRoleFromAttr(item.role);
+    // The key of the chain element `distance` levels above the item; `null`
+    // when the chain does not reach it or repeats (an ambiguous key names
+    // every row at once).
+    const keyAbove = (distance: number): string | null => {
+      if (!p || p.ownId || p.keys.some(ambiguous)) return null;
+      const k = p.keys.length - 1 - distance;
+      return k >= 0 ? p.keys[k] : null;
+    };
     let lm: DensityLandmark | null = landmarkOfRole(ownRole);
     // Any recognised explicit role, `generic` included, overrides the tag's implicit landmark.
     if (lm === null && ownRole === null) {
       lm = landmarkOfTag(item.tag, own, full);
     }
+    let lmKey: string | null = lm !== null ? keyAbove(0) : null;
     if (lm === null) {
       let bestDistance = Infinity;
-      const consider = (distance: number, found: DensityLandmark | null): void => {
+      const consider = (
+        distance: number,
+        found: DensityLandmark | null,
+        foundKey: string | null
+      ): void => {
         if (found !== null && distance < bestDistance) {
           bestDistance = distance;
           lm = found;
+          lmKey = foundKey;
         }
       };
       // Semantic-path hints: one part per DOM level, the item's own part last.
       for (const hint of semanticRoleHintsByDistance(hints[i].semanticPath)) {
-        if (hint.distance > 0) consider(hint.distance, hint.landmark);
+        if (hint.distance > 0) consider(hint.distance, hint.landmark, keyAbove(hint.distance));
       }
       if (own !== null && p) {
         // The chain's own tags are the END of `own`; those after the parent's
@@ -463,15 +485,20 @@ export function resolveDensityStructure(
         const offset = own.length - (p.tags.length - 1);
         const stop = viaParent ? offset + parentDepth[i] + 1 : 0;
         for (let k = own.length - 1; k >= stop; k--) {
-          consider(own.length - k, landmarkOfTag(own[k], own.slice(0, k), full));
+          consider(
+            own.length - k,
+            landmarkOfTag(own[k], own.slice(0, k), full),
+            keyAbove(own.length - k)
+          );
         }
         // The xpath parent answers for itself and everything above it, at its own distance.
         if (pa !== null && viaParent) {
-          consider(p.tags.length - 1 - parentDepth[i], landmark[pa] ?? null);
+          consider(p.tags.length - 1 - parentDepth[i], landmark[pa] ?? null, landmarkKey[pa]);
         }
       }
     }
     landmark[i] = lm;
+    landmarkKey[i] = lmKey;
 
     // blockKey: the nearest block tag in the chain, self included.
     let bk: string | null = null;
@@ -539,23 +566,56 @@ export function resolveDensityStructure(
   const cousinRows = parsed.map(cousinOf);
   // A table row whose every cousin sits in a `th` is a header row (a table
   // with no `thead` keeps its header row in `tbody`), not a data row — when it
-  // comes before the table's first row holding a cell that is not a `th`. A
-  // row-header-only row after that (a data row whose `td` nobody registered)
-  // is a data row, and a table whose only registered cells are `th` (row
-  // headers) keeps them all.
+  // comes before the table's first row holding a cell that is not a `th`, or
+  // when it is one `th` spanning the table's columns (a section header). A
+  // row-header-only row after the first data row that does not span (a data
+  // row whose `td` nobody registered) is a data row, and a table whose only
+  // registered cells are `th` (row headers) keeps them all.
   const rowIndexOf = (r: string): number => {
     const m = /\[(\d+)\]$/.exec(r);
     return m ? Number(m[1]) : Infinity;
   };
   const rowAllTh = new Map<string, boolean>();
   const firstDataRow = new Map<string, number>();
-  for (const [c, r, viaTh] of cousinRows) {
-    if (c === null) continue;
+  /** Each row's cousin items, by row key. */
+  const rowCells = new Map<string, number[]>();
+  /** Each table's rows (cousin key -> row keys, first seen first). */
+  const rowsOfTable = new Map<string, string[]>();
+  cousinRows.forEach(([c, r, viaTh], i) => {
+    if (c === null) return;
     rowAllTh.set(r, (rowAllTh.get(r) ?? true) && viaTh);
     if (!viaTh) firstDataRow.set(c, Math.min(firstDataRow.get(c) ?? Infinity, rowIndexOf(r)));
-  }
+    const cells = rowCells.get(r);
+    if (cells) cells.push(i);
+    else {
+      rowCells.set(r, [i]);
+      const rows = rowsOfTable.get(c);
+      if (rows) rows.push(r);
+      else rowsOfTable.set(c, [r]);
+    }
+  });
+  // A section-header row: one `th` that spans the table's columns, wherever
+  // the row sits (a group label between data rows). Spanning is read from
+  // geometry: the cell's horizontal extent covers every cell of some other row
+  // of the table that registers two or more cells, so a table of one column
+  // (row headers only) has no such row and keeps every row.
+  const spans = (outer: DensityRect, inner: DensityRect): boolean =>
+    outer.x <= inner.x + SPAN_TOLERANCE_PX &&
+    outer.x + outer.w >= inner.x + inner.w - SPAN_TOLERANCE_PX;
+  const isSectionHeaderRow = (c: string, r: string): boolean => {
+    const cells = rowCells.get(r)!;
+    if (cells.length !== 1 || rowAllTh.get(r) !== true) return false;
+    const rect = densityLayoutRect(items[cells[0]]);
+    if (rect === null) return false;
+    return (rowsOfTable.get(c) ?? []).some((other) => {
+      if (other === r) return false;
+      const rects = rowCells.get(other)!.map((j) => densityLayoutRect(items[j]));
+      return rects.length >= 2 && rects.every((o) => o !== null && spans(rect, o));
+    });
+  };
   const isHeaderRow = (c: string, r: string): boolean =>
-    rowAllTh.get(r) === true && rowIndexOf(r) < (firstDataRow.get(c) ?? -Infinity);
+    (rowAllTh.get(r) === true && rowIndexOf(r) < (firstDataRow.get(c) ?? -Infinity)) ||
+    isSectionHeaderRow(c, r);
   const cousins = cousinRows.map(([c, r]): [string, string] | [null, null] =>
     c !== null && !isHeaderRow(c, r) ? [c, r] : [null, null]
   );
@@ -596,6 +656,7 @@ export function resolveDensityStructure(
       siblingKey: parsed[i]?.keys.some(ambiguous) ? null : siblingKeyOf(parsed[i]),
       cousinKey: cousins[i][0],
       cousinRowKey: cousins[i][1],
+      landmarkKey: landmark[i] === null || landmark[i] === undefined ? null : landmarkKey[i],
     };
   });
 }

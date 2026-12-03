@@ -52,8 +52,10 @@
  *   is put directly above `above` (a finder above a list's first row);
  * - `remove` — the subject is deleted; what followed it in its column moves up
  *   by its pitch (as for `move`), unless a sibling beside it in its row holds
- *   its band (a control inline with text frees no height; a sidebar in
- *   another column is not in the row).
+ *   its band, or it sits inline in an element of phrasing content only (a
+ *   paragraph, a heading, a label) that keeps text of its own (a control
+ *   inline with text frees no height; a sidebar in another column is not in
+ *   the row).
  *
  * The document's height follows its lowest laid-out item: a shift in a column
  * that does not reach the page's bottom (a main column beside a taller
@@ -63,6 +65,7 @@
  */
 
 import type { UnknownCode } from '../observation/observation';
+import { maxOf, minOf } from './extrema';
 import type { DensityCapture, DensityItem, DensityRect } from './schema';
 import { densityPinnedIds, densityPins, densityRectExtent } from './structure';
 
@@ -139,6 +142,50 @@ function shareColumn(a: DensityRect, b: DensityRect): boolean {
   const overlap = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
   return overlap > 0.5 * Math.min(a.w, b.w);
 }
+
+/**
+ * Elements whose content model is phrasing content only (HTML's content
+ * models): a control inside one flows in its lines of text, never on a line of
+ * its own.
+ */
+const PHRASING_ONLY_TAGS: ReadonlySet<string> = new Set([
+  'p',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'pre',
+  'span',
+  'label',
+  'a',
+  'em',
+  'strong',
+  'small',
+  'b',
+  'i',
+  'u',
+  's',
+  'q',
+  'cite',
+  'abbr',
+  'dfn',
+  'code',
+  'kbd',
+  'samp',
+  'var',
+  'mark',
+  'sub',
+  'sup',
+  'time',
+  'data',
+  'bdi',
+  'bdo',
+  'output',
+  'summary',
+  'legend',
+]);
 
 function bottomOf(r: DensityRect): number {
   return r.y + r.h;
@@ -438,6 +485,7 @@ function syntheticItem(
     siblingKey: null,
     cousinKey: null,
     cousinRowKey: null,
+    landmarkKey: null,
     textHash: null,
     shape: null,
     fontPx: null,
@@ -493,9 +541,8 @@ function growSpanning(
 ): void {
   const leafItems = leavesIn(state, subject);
   const leaves = new Set(leafItems.map((l) => l.id));
-  const leafBottom = Math.max(
-    -Infinity,
-    ...leafItems.filter((l) => l.rect !== null).map((l) => bottomOf(l.rect!))
+  const leafBottom = maxOf(
+    leafItems.filter((l) => l.rect !== null).map((l) => bottomOf(l.rect!))
   );
   for (const id of subject) {
     const item = state.byId.get(id)!;
@@ -577,6 +624,7 @@ function applyOne(state: State, edit: DensityEdit, what: string): void {
       const path = commonPrefix(roots.map((r) => r.path));
       const structureBy = roots.every((r) => r.structureBy === 'xpath') ? 'xpath' : 'geometry';
       const landmark = sameOrNull(roots.map((r) => r.landmark));
+      const landmarkKey = sameOrNull(roots.map((r) => r.landmarkKey));
       const blockKey = sameOrNull(leavesIn(state, s).map((l) => l.blockKey));
       const container = syntheticItem({
         id: edit.container,
@@ -587,6 +635,7 @@ function applyOne(state: State, edit: DensityEdit, what: string): void {
         role: null,
         interactive: false,
         landmark,
+        landmarkKey,
         rect: { x: ext.x, y: ext.y + edit.summaryPx, w: ext.w, h: ext.h },
         visibility: 'hidden',
         charsDrawn: null,
@@ -600,6 +649,7 @@ function applyOne(state: State, edit: DensityEdit, what: string): void {
         role: 'button',
         interactive: true,
         landmark,
+        landmarkKey,
         rect: { x: ext.x, y: ext.y, w: ext.w, h: edit.summaryPx },
         blockKey,
         expanded: false,
@@ -626,8 +676,8 @@ function applyOne(state: State, edit: DensityEdit, what: string): void {
         .sort((a, b) => a.rect!.y - b.rect!.y || a.rect!.x - b.rect!.x);
       if (leaves.length === 0)
         throw new Decline('input_missing', `${what}: the row has no leaf with a rect`);
-      const top = Math.min(...leaves.map((l) => l.rect!.y));
-      const oldBand = Math.max(...leaves.map((l) => bottomOf(l.rect!))) - top;
+      const top = minOf(leaves.map((l) => l.rect!.y));
+      const oldBand = maxOf(leaves.map((l) => bottomOf(l.rect!))) - top;
       const width =
         leaves.reduce((sum, l) => sum + l.rect!.w, 0) + edit.gapPx * (leaves.length - 1);
       if (width > ext.w + EPS) {
@@ -636,7 +686,7 @@ function applyOne(state: State, edit: DensityEdit, what: string): void {
           `${what}: the row's leaves need ${width} px side by side and the row is ${ext.w} px wide`
         );
       }
-      const delta = Math.max(...leaves.map((l) => l.rect!.h)) - oldBand;
+      const delta = maxOf(leaves.map((l) => l.rect!.h)) - oldBand;
       shift(state, s, ext, delta, what);
       let x = ext.x;
       for (const l of leaves) {
@@ -686,6 +736,7 @@ function applyOne(state: State, edit: DensityEdit, what: string): void {
         role: edit.role,
         interactive: true,
         landmark: sameOrNull(roots.map((r) => r.landmark)),
+        landmarkKey: sameOrNull(roots.map((r) => r.landmarkKey)),
         rect: { x: ext.x, y: ext.y, w: edit.widthPx, h: edit.heightPx },
         blockKey: sameOrNull(leavesIn(state, a).map((l) => l.blockKey)),
       });
@@ -699,7 +750,8 @@ function applyOne(state: State, edit: DensityEdit, what: string): void {
       // than half again the subject's) holds that band's height: removing a
       // control inline with text frees none. A sidebar in another column is
       // not in the row and holds nothing.
-      const parents = new Set(rootsOf(state, s).map((r) => r.parent));
+      const roots = rootsOf(state, s);
+      const parents = new Set(roots.map((r) => r.parent));
       const held = state.items.some((i) => {
         const r = i.rect;
         if (r === null || s.has(i.id) || !isLaidOut(i) || contains(r, ext)) return false;
@@ -707,7 +759,25 @@ function applyOne(state: State, edit: DensityEdit, what: string): void {
         const overlap = Math.min(bottomOf(r), bottomOf(ext)) - Math.max(r.y, ext.y);
         return overlap > 0.5 * ext.h && !shareColumn(ext, r);
       });
-      if (!held) shift(state, s, ext, -pitchOf(state, s, ext), what);
+      // So does the text of the element the subject sits inline in: a control
+      // inside a paragraph (an element whose content is phrasing only, so the
+      // control flows in its lines) that keeps text of its own leaves those
+      // lines standing. A registered sibling is not needed for that: the
+      // paragraph's own text is the row.
+      const inlineInText = roots.some((root) => {
+        const pa = root.parent === null ? undefined : state.byId.get(root.parent);
+        return (
+          pa !== undefined &&
+          !s.has(pa.id) &&
+          PHRASING_ONLY_TAGS.has(pa.tag) &&
+          pa.ownChars !== null &&
+          pa.ownChars > 0 &&
+          isLaidOut(pa) &&
+          pa.rect !== null &&
+          contains(pa.rect, ext)
+        );
+      });
+      if (!held && !inlineInText) shift(state, s, ext, -pitchOf(state, s, ext), what);
       state.items = state.items.filter((i) => !s.has(i.id));
       for (const id of s) state.byId.delete(id);
       state.shifted += s.size;

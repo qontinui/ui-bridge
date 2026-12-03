@@ -224,6 +224,17 @@ export interface DensityItem {
    * than by their tops. `null` exactly when `cousinKey` is. Optional on read.
    */
   cousinRowKey: string | null;
+  /**
+   * Opaque key of the element that makes `landmark` (the item itself, an
+   * ancestor whose tag opens the landmark, or an unregistered
+   * `div[role=navigation]` the semantic path names): items that share it sit in
+   * one landmark element. Built like `siblingKey`, it holds no page text.
+   * `null` with no landmark, when the chain does not reach the landmark's
+   * element (an own-id xpath, an ancestor above the chain's anchor), for a
+   * chain through an ambiguous key, or until structure is resolved. Optional
+   * on read, where absence is `null`.
+   */
+  landmarkKey: string | null;
   /** SHA-256 hex of the collapsed text; `null` when the text is redacted or empty. */
   textHash: string | null;
   shape: DensityShape | null;
@@ -692,6 +703,7 @@ function readItem(r: Reader, value: unknown, path: string): DensityItem | null {
     'siblingKey',
     'cousinKey',
     'cousinRowKey',
+    'landmarkKey',
     'selected',
     'filters',
   ]);
@@ -721,6 +733,8 @@ function readItem(r: Reader, value: unknown, path: string): DensityItem | null {
     cousinKey: o.cousinKey === undefined ? null : r.stringOrNull(o.cousinKey, `${path}.cousinKey`),
     cousinRowKey:
       o.cousinRowKey === undefined ? null : r.stringOrNull(o.cousinRowKey, `${path}.cousinRowKey`),
+    landmarkKey:
+      o.landmarkKey === undefined ? null : r.stringOrNull(o.landmarkKey, `${path}.landmarkKey`),
     textHash: readHashOrNull(r, o.textHash, `${path}.textHash`),
     shape: r.oneOfOrNull(o.shape, `${path}.shape`, DENSITY_SHAPES),
     fontPx: r.numberOrNull(o.fontPx, `${path}.fontPx`, { min: 0 }),

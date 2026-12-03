@@ -9,6 +9,8 @@
  *
  * Plan: 2026-11-23-ui-bridge-measures-information-density-as-reach-per-role-and-plans-the-change (follow-ups of Phases 4-6).
  */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   densityAffordances,
@@ -16,6 +18,7 @@ import {
   summarizeDensityAffordances,
 } from '../affordances';
 import { captureDensityFromSnapshot } from '../capture-from-snapshot';
+import { maxOf, minOf } from '../extrema';
 import { measureDensity, type DensityMeasureReport } from '../measure';
 import { densityQuantity, densityQuantityValues } from '../quantities';
 import { densityRepeats } from '../repeats';
@@ -517,5 +520,238 @@ describe('density follow-ups: a capture written before the repeat keys existed',
     });
     const total = densityQuantityValues(r, densityQuantity('cell.affordances')!);
     expect(total.map((v) => v.value)).toEqual([{ lo: 2, hi: null }]);
+  });
+});
+
+// ============================================================================
+// Plan 2026-12-03-ui-bridge-density-release-1-followups-to-zero, Phase 2:
+// follow-up edges c96828e0 (dt/dd pairing), b7efab7b (mixed paginator,
+// section-header rows, spread extrema).
+// ============================================================================
+
+describe('release-1 follow-ups: definition lists pair by document order', () => {
+  /** A `dl` of `n` pairs, each `dt` then its `dd` in the document, drawn by `at`. */
+  function dl(
+    n: number,
+    at: (k: number, tag: 'dt' | 'dd') => [number, number, number, number]
+  ): DensityTestElementSpec[] {
+    const els: DensityTestElementSpec[] = [];
+    for (let k = 1; k <= n; k++) {
+      els.push(
+        {
+          id: `app.dl.term-${k}`,
+          tag: 'dt',
+          xpath: `${MAIN}/dl/dt[${k}]`,
+          rect: at(k, 'dt'),
+          text: `Term ${k}`,
+        },
+        {
+          id: `app.dl.def-${k}`,
+          tag: 'dd',
+          xpath: `${MAIN}/dl/dd[${k}]`,
+          rect: at(k, 'dd'),
+          text: `Definition ${k}`,
+        }
+      );
+    }
+    return els;
+  }
+
+  it('a two-column definition list drawn term-right is one repeat of one row per pair', () => {
+    // An RTL key-value grid: each definition is drawn LEFT of its term. Read
+    // in reading order, every definition would join the previous row's term.
+    const els = dl(4, (k, tag) => [tag === 'dt' ? 300 : 0, 100 + 40 * (k - 1), 200, 20]);
+    const reps = densityRepeats(capture(els), null);
+    expect(reps.map((r) => [r.id, r.tag, r.rows, r.members.length, r.rowPitchPx, r.firstRow])).toEqual([
+      ['repeat:app.dl.term-1', 'dt', 4, 8, 40, { topPx: 100, bottomPx: 120 }],
+    ]);
+  });
+
+  it('a definition list flowing into two columns keeps each term with its own definitions', () => {
+    // CSS columns: pairs 1-3 in the left column, 4-6 in the right, the right
+    // column 20 px lower. A term is 10 px tall and its definition starts 40 px
+    // below it, so in reading order each right-column term falls between a
+    // left term and its definition and would take that definition, leaving
+    // the left term a row of its own (six rows, not three).
+    const els = dl(6, (k, tag) => {
+      const col = k <= 3 ? 0 : 1;
+      const row = (k - 1) % 3;
+      const top = 100 + 20 * col + 80 * row + (tag === 'dd' ? 40 : 0);
+      return [col * 320 + (tag === 'dd' ? 20 : 0), top, 280, tag === 'dd' ? 20 : 10];
+    });
+    const reps = densityRepeats(capture(els), null);
+    expect(reps.map((r) => [r.id, r.rows, r.members.length, r.firstRow, r.lastRow])).toEqual([
+      ['repeat:app.dl.term-1', 3, 12, { topPx: 100, bottomPx: 180 }, { topPx: 260, bottomPx: 340 }],
+    ]);
+  });
+});
+
+describe('release-1 follow-ups: a mixed paginator in an unregistered landmark', () => {
+  const S = `${MAIN}/section`;
+  /** Three list rows in a section, then `landmarks` unregistered navigation landmarks below them. */
+  function page(landmarks: number): DensityTestElementSpec[] {
+    const els: DensityTestElementSpec[] = [
+      { id: 'app.s', tag: 'section', xpath: S, rect: [0, 100, 600, 400], text: '' },
+    ];
+    for (let k = 1; k <= 3; k++) {
+      els.push({
+        id: `app.s.row-${k}`,
+        tag: 'li',
+        xpath: `${S}/ul/li[${k}]`,
+        rect: [0, 100 + 40 * (k - 1), 600, 36],
+        text: `Row ${k}`,
+      });
+    }
+    for (let n = 1; n <= landmarks; n++) {
+      const y = 230 + 40 * (n - 1);
+      const nav = `${S}/div[${n}]`;
+      // Previous / next buttons directly in the landmark ...
+      for (const [b, x] of [
+        [1, 0],
+        [2, 520],
+      ] as const) {
+        els.push({
+          id: `app.s.nav${n}.button-${b}`,
+          tag: 'button',
+          category: 'interactive',
+          xpath: `${nav}/button[${b}]`,
+          semanticPath: `section > div[role="navigation"] > button`,
+          rect: [x, y, 80, 28],
+          text: b === 1 ? 'Previous' : 'Next',
+        });
+      }
+      // ... and page links in its `ul > li > a`.
+      for (let p = 1; p <= 3; p++) {
+        els.push({
+          id: `app.s.nav${n}.page-${p}`,
+          tag: 'a',
+          category: 'interactive',
+          href: `/rows?page=${p}`,
+          xpath: `${nav}/ul/li[${p}]/a`,
+          semanticPath: `section > div[role="navigation"] > ul > li > a`,
+          rect: [100 + 60 * p, y, 40, 28],
+          text: `${p}`,
+        });
+      }
+    }
+    return els;
+  }
+
+  it('previous and next buttons and ul>li>a page links in one unregistered landmark are one pager', () => {
+    const pagers = densityAffordances(capture(page(1)), null).filter((a) => a.kind === 'pager');
+    expect(pagers.map((a) => [a.id, a.rule, a.members])).toEqual([
+      [
+        'app.s.nav1.button-1',
+        'nav-after-repeat',
+        [
+          'app.s.nav1.button-1',
+          'app.s.nav1.button-2',
+          'app.s.nav1.page-1',
+          'app.s.nav1.page-2',
+          'app.s.nav1.page-3',
+        ],
+      ],
+    ]);
+  });
+
+  it('two mixed paginators in two unregistered landmarks under one section stay two pagers', () => {
+    const pagers = densityAffordances(capture(page(2)), null).filter((a) => a.kind === 'pager');
+    expect(pagers.map((a) => a.members.length)).toEqual([5, 5]);
+    expect(pagers.map((a) => a.id)).toEqual(['app.s.nav1.button-1', 'app.s.nav2.button-1']);
+  });
+
+  it("a control's landmarkKey names its unregistered landmark element", () => {
+    const c = capture(page(1));
+    const keyOf = (id: string) => c.items.find((i) => i.id === id)!.landmarkKey;
+    expect([keyOf('app.s.nav1.button-1'), keyOf('app.s.nav1.page-2'), keyOf('app.s.row-1')]).toEqual([
+      '/html/body/main/section/div[1]',
+      '/html/body/main/section/div[1]',
+      '/html/body/main',
+    ]);
+  });
+
+  it("a capture item's landmarkKey is read back, and its absence reads null", () => {
+    const c = capture(page(1));
+    const round = parseDensityCapture(JSON.parse(JSON.stringify(c)));
+    if (!round.ok) throw new Error(JSON.stringify(round));
+    expect(round.value.items.find((i) => i.id === 'app.s.nav1.page-1')!.landmarkKey).toBe(
+      '/html/body/main/section/div[1]'
+    );
+    const old = { ...c, items: c.items.map(({ landmarkKey: _k, ...rest }) => rest) };
+    const parsed = parseDensityCapture(JSON.parse(JSON.stringify(old)));
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed));
+    expect(parsed.value.items.every((i) => i.landmarkKey === null)).toBe(true);
+  });
+});
+
+describe('release-1 follow-ups: a section-header row in tbody', () => {
+  const T = `${MAIN}/table/tbody`;
+  /** A two-column table: a leading header row, then `rows` (`'data'` or a one-`th` row `width` px wide). */
+  function table(rows: Array<'data' | { th: number }>): DensityTestElementSpec[] {
+    const cells: DensityTestElementSpec[] = [1, 2].map((j) => ({
+      id: `app.t.h${j}`,
+      tag: 'th',
+      xpath: `${T}/tr[1]/th[${j}]`,
+      rect: [300 * (j - 1), 100, 300, 32],
+      text: `Column ${j}`,
+    }));
+    rows.forEach((row, i) => {
+      const k = i + 2;
+      const y = 132 + 40 * i;
+      if (row === 'data') {
+        for (let j = 1; j <= 2; j++) {
+          cells.push({
+            id: `app.t.r${k}c${j}`,
+            tag: 'td',
+            xpath: `${T}/tr[${k}]/td[${j}]`,
+            rect: [300 * (j - 1), y, 300, 40],
+            text: `R${k}C${j}`,
+          });
+        }
+      } else {
+        cells.push({
+          id: `app.t.r${k}s`,
+          tag: 'th',
+          xpath: `${T}/tr[${k}]/th`,
+          rect: [0, y, row.th, 40],
+          text: `Section ${k}`,
+        });
+      }
+    });
+    return cells;
+  }
+
+  it('a single th spanning the table width between data rows is a section header, not a data row', () => {
+    const c = capture(table(['data', 'data', { th: 600 }, 'data', 'data']));
+    expect(c.items.find((i) => i.id === 'app.t.r4s')!.cousinKey).toBeNull();
+    const reps = densityRepeats(c, null);
+    expect(reps.map((r) => [r.id, r.rows, r.members.length])).toEqual([['repeat:app.t.r2c1', 4, 8]]);
+  });
+
+  it('a single th as wide as one column after a data row stays a data row', () => {
+    const c = capture(table(['data', 'data', { th: 300 }, 'data', 'data']));
+    expect(c.items.find((i) => i.id === 'app.t.r4s')!.cousinKey).not.toBeNull();
+    const reps = densityRepeats(c, null);
+    expect(reps.map((r) => [r.id, r.rows, r.members.length])).toEqual([['repeat:app.t.r2c1', 5, 9]]);
+  });
+});
+
+describe('release-1 follow-ups: extrema without a spread argument list', () => {
+  it('maxOf and minOf take a 200000-element list without a RangeError', () => {
+    const xs = Array.from({ length: 200_000 }, (_, i) => (i * 7919) % 200_000);
+    // The spread form this replaces fails at this length in this engine.
+    expect(() => Math.max(...xs)).toThrow(RangeError);
+    expect(maxOf(xs)).toBe(199_999);
+    expect(minOf(xs)).toBe(0);
+    expect([maxOf([]), minOf([])]).toEqual([-Infinity, Infinity]);
+  });
+
+  it('no density core file spreads a list into Math.max or Math.min', () => {
+    const dir = join(__dirname, '..');
+    const spread = /Math\.(max|min)\(\s*(-?Infinity\s*,\s*)?\.\.\./;
+    const offenders = readdirSync(dir)
+      .filter((f) => f.endsWith('.ts') && f !== 'extrema.ts')
+      .filter((f) => spread.test(readFileSync(join(dir, f), 'utf8')));
+    expect(offenders).toEqual([]);
   });
 });
