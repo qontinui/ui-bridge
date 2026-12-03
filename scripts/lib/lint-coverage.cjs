@@ -56,7 +56,21 @@ const VALUE_OPTIONS = new Set([
  * workspace's) rather than this root's: `-w x`, `--workspace=x`, `-ws`,
  * `--workspaces`, `--prefix`, pnpm's `--filter` / `-C` / `--dir`, yarn's `--cwd`.
  */
-const OTHER_PACKAGE = /^(-w|-ws|--workspaces?|--prefix|-C|--filter|--dir|--cwd)(=(?!false$)|$)/;
+const OTHER_PACKAGE =
+  /^(-w|-ws|--workspaces?|--prefix|-C|--filter|--dir|--cwd|-r|--recursive)(=(?!false$)|$)/;
+/** The verbs that run a named script (npm, pnpm and yarn all accept `run`). */
+const NPM_RUN_VERBS = new Set(['run', 'run-script', 'rr']);
+/** npm's built-in lifecycle verbs, and the script each runs. */
+const NPM_LIFECYCLE_VERBS = {
+  test: 'test',
+  t: 'test',
+  tst: 'test',
+  start: 'start',
+  stop: 'stop',
+  restart: 'restart',
+};
+/** Package manager options that take a separate value (`--loglevel silent`). */
+const PM_VALUE_OPTIONS = new Set(['--loglevel', '--userconfig', '--cache', '--registry']);
 
 /** The file patterns of the eslint argument list `args`; `[]` when none (eslint's default `.`). */
 function patternsOf(args) {
@@ -85,6 +99,7 @@ function commandsOf(script) {
   const out = [];
   let cur = '';
   let quote = null;
+  const heredocs = [];
   const emit = (op) => {
     out.push({ text: cur.trim(), op });
     cur = '';
@@ -108,6 +123,37 @@ function commandsOf(script) {
     }
     if (c === '#' && (cur === '' || /\s$/.test(cur))) {
       while (i + 1 < s.length && s[i + 1] !== '\n') i++;
+      continue;
+    }
+    // A here-document: `<<DELIM`, `<<-DELIM`, `<<'DELIM'`, `<<"DELIM"`. Its
+    // body (the lines after this one, up to the delimiter line) is data, not
+    // commands. `<<<` is a here-string and has no body.
+    if (s.startsWith('<<', i) && s[i + 2] !== '<' && s[i - 1] !== '<') {
+      const m = /^<<(-?)[ \t]*(['"]?)([A-Za-z0-9_]+)\2/.exec(s.slice(i));
+      if (m) {
+        heredocs.push({ delim: m[3], tabs: m[1] === '-' });
+        cur += m[0];
+        i += m[0].length - 1;
+        continue;
+      }
+    }
+    if (c === '\n' && heredocs.length) {
+      // Skip each pending here-document's body, in order.
+      let at = i + 1;
+      for (const { delim, tabs } of heredocs) {
+        for (;;) {
+          if (at >= s.length) break;
+          const end = s.indexOf('\n', at);
+          const line = s.slice(at, end === -1 ? s.length : end);
+          at = end === -1 ? s.length : end + 1;
+          // Exactly the delimiter (`<<-` also strips leading tabs); with no
+          // such line the body runs to the end of the script, as in bash.
+          if ((tabs ? line.replace(/^\t+/, '') : line) === delim) break;
+        }
+      }
+      heredocs.length = 0;
+      emit(';');
+      i = at - 1;
       continue;
     }
     const two = s.slice(i, i + 2);
@@ -268,10 +314,32 @@ function eslintRuns(script, scripts, opts = {}, seen = new Set()) {
         const rest = ws.slice(at + 1);
         // Another package's script lints that package, not this root's.
         if (rest.some((w) => OTHER_PACKAGE.test(w))) return;
-        const verbAt = rest.findIndex((w) => !w.startsWith('-'));
-        if (verbAt === -1) return;
-        const nameAt = ['run', 'run-script'].includes(rest[verbAt]) ? verbAt + 1 : verbAt;
-        const name = rest[nameAt];
+        // The script name: after the verb and any flags. npm runs a script only
+        // through `run` / `run-script` / `rr`, or a built-in lifecycle verb
+        // (`npm test`) — `npm lint` is no script run. pnpm and yarn also run a
+        // script named as the verb (`pnpm lint`).
+        const skipFlags = (n) => {
+          while (n < rest.length && rest[n].startsWith('-')) {
+            n += !rest[n].includes('=') && PM_VALUE_OPTIONS.has(rest[n]) ? 2 : 1;
+          }
+          return n;
+        };
+        const verbAt = skipFlags(0);
+        if (verbAt >= rest.length) return;
+        const verb = rest[verbAt];
+        let nameAt;
+        let name;
+        if (NPM_RUN_VERBS.has(verb)) {
+          nameAt = skipFlags(verbAt + 1);
+          name = rest[nameAt];
+        } else if (ws[at] === 'npm') {
+          if (!Object.prototype.hasOwnProperty.call(NPM_LIFECYCLE_VERBS, verb)) return;
+          nameAt = verbAt;
+          name = NPM_LIFECYCLE_VERBS[verb];
+        } else {
+          nameAt = verbAt;
+          name = verb;
+        }
         if (!name || !Object.prototype.hasOwnProperty.call(scripts, name) || seen.has(name)) {
           return;
         }
@@ -306,7 +374,11 @@ function eslintRuns(script, scripts, opts = {}, seen = new Set()) {
         cmd.op !== '&' &&
         (!pipedOn || pipefail) &&
         !after.some((c) => c.op === '||') &&
-        (lastList || (errexit && !after.some((c) => c.op === '&&')));
+        // In a list that is not the script's last, bash -e ignores a failure
+        // anywhere but the list's final command, and a command to the left of
+        // `&&` may not run this one at all — so only a run that starts its
+        // list and ends its and-chain is credited there.
+        (lastList || (errexit && before.length === 0 && !after.some((c) => c.op === '&&')));
       if (surelyRuns && failureCounts) runs.push(...found);
     });
   });

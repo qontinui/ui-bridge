@@ -286,4 +286,61 @@ describe('the lint-coverage check of the redaction-surface ratchet', () => {
       )
     ).toContain('.github/workflows/ci.yml job `lint-and-test` does not lint 2 guarded SDK file(s)');
   });
+
+  // ---- re-review of 6ebafa27 ----
+  it('does not credit a lint run right of && in an and-list that is not the step last', () => {
+    // bash -e ignores a failure of any command but the last in an and-list, and
+    // the left side may skip the lint entirely; a later list then decides the step.
+    for (const ciRun of [
+      '|\n          npm run build && npm run lint\n          echo done',
+      '|\n          [ "$X" = 1 ] && npm run lint\n          echo ok',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toContain(NO_RUN);
+    }
+    // The same and-list as the step's last list still decides the step.
+    expect(ciProblems(WORKFLOW('npm run build && npm run lint'))).toBe('');
+    // And a run that starts its list is still credited under errexit.
+    expect(ciProblems(WORKFLOW('|\n          npm run lint\n          echo done'))).toBe('');
+  });
+
+  it('does not credit a lint command written into a here-document body', () => {
+    for (const ciRun of [
+      '|\n          cat > s.sh <<EOF\n          npm run lint\n          EOF\n          echo ok',
+      "|\n          cat > s.sh <<'EOF'\n          npm run lint\n          EOF",
+      '|\n          cat > s.sh <<-EOF\n          npm run lint\n          EOF',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toContain(NO_RUN);
+    }
+    // A lint after the body is read again.
+    expect(
+      ciProblems(
+        WORKFLOW(
+          '|\n          cat > s.sh <<EOF\n          x\n          EOF\n          npm run lint'
+        )
+      )
+    ).toBe('');
+  });
+
+  it('credits only npm run, run-script and rr as a script run, skipping flags before the name', () => {
+    for (const ciRun of [
+      'npm lint',
+      'npm test',
+      'npm exec lint',
+      'pnpm -r lint',
+      'pnpm --recursive lint',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toContain(NO_RUN);
+    }
+    for (const ciRun of [
+      'npm run --silent lint',
+      'npm run -s lint',
+      'npm run-script lint',
+      'npm rr lint',
+      'npm --silent run lint',
+      'pnpm lint',
+      'yarn lint',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toBe('');
+    }
+  });
 });
