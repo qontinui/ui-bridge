@@ -479,6 +479,11 @@ function nearestRegistered(el: Element, idOf: Map<Element, string>): string | un
   return undefined;
 }
 
+/** The element carries a `title` with visible text (whitespace-only counts as none). */
+function hasTitle(element: Element | null): boolean {
+  return element !== null && (readTitleAttr(element) ?? '').trim() !== '';
+}
+
 /**
  * The structure of every element in the batch, keyed by its id, plus the
  * page's unregistered text blocks.
@@ -536,9 +541,10 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
         insideHorizontalScroller: insideHorizontalScroller(element, scrollerMemo, vp),
         holdsGridDirectly: holdsGridDirectly(element),
         fullValueRecovery: {
-          // A non-empty own `title` only: an empty one shows nothing on hover.
-          title: (readTitleAttr(element) ?? '') !== '',
-          abbr: element.closest('abbr') !== null,
+          // A non-blank own `title`, or an enclosing (or own) `<abbr>` with a
+          // non-blank `title`: a blank one shows nothing on hover.
+          title: hasTitle(element),
+          abbr: hasTitle(element.closest('abbr')),
         },
         text: text ? String(text) : undefined,
         controlType:
