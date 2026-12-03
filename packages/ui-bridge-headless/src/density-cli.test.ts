@@ -1470,3 +1470,55 @@ describe('ui-bridge-density: the verb list', () => {
     ]);
   });
 });
+
+/** A stderr that accepts and completes every write, keeping what it was given. */
+function recordingStderr(): DensityCliStream & { lines: string[] } {
+  const lines: string[] = [];
+  return {
+    lines,
+    write(text: string, done?: (err?: Error | null) => void) {
+      lines.push(text);
+      if (done) queueMicrotask(() => done(null));
+      return true;
+    },
+    on() {},
+  };
+}
+
+describe('ui-bridge-density: internal-error lines are redacted', () => {
+  it('the internal-error stack line redacts a token in the error', async () => {
+    const stderr = recordingStderr();
+    const { host, exits } = failingHost(stderr);
+    host.run = () =>
+      Promise.reject(new Error('dial wss://relay.example/ws?token=opaque1&tab=t1 failed'));
+    await runDensityCliProcess(host);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(stderr.lines[0]).toContain('wss://relay.example/ws?token=<redacted>&tab=t1');
+    expect(stderr.lines[0]).not.toContain('opaque1');
+    expect(exits).toEqual([1]);
+  });
+
+  it('the internal-error stdout line redacts a token in the stream error', async () => {
+    const stderr = recordingStderr();
+    const stdoutListeners: Array<(err: NodeJS.ErrnoException) => void> = [];
+    const { host, exits } = failingHost(stderr);
+    host.stdout = {
+      write: () => true,
+      on(_event: 'error', listener: (err: NodeJS.ErrnoException) => void) {
+        stdoutListeners.push(listener);
+      },
+    };
+    // The run never settles; the stdout error is what ends it.
+    host.run = () => new Promise<number>(() => {});
+    void runDensityCliProcess(host);
+    const err = Object.assign(new Error('write to Authorization: Bearer opaque123 failed'), {
+      code: 'EBADF',
+    });
+    for (const l of stdoutListeners) l(err);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(stderr.lines[0]).toBe(
+      'ui-bridge-density: internal error: stdout: write to Authorization: Bearer <redacted> failed\n'
+    );
+    expect(exits).toEqual([1]);
+  });
+});
