@@ -86,6 +86,7 @@ describe('normalizeValue', () => {
     expect(normalizeValue('ID-5', 'number')).toBe('5');
     expect(normalizeValue('Fuß-5', 'number')).toBe('5');
     expect(normalizeValue('Код-5', 'number')).toBe('5');
+    expect(normalizeValue('आईडी-5', 'number')).toBe('5');
     expect(normalizeValue('- 5', 'number')).toBe('-5');
   });
 
@@ -163,6 +164,10 @@ describe('normalizeValue', () => {
     // in any script
     ['Fuß-5', 'number', '5'],
     ['Код-5', 'number', '5'],
+    // a word ending in a combining mark: a Devanagari vowel sign, an NFD accent
+    ['आईडी-5', 'number', '5'],
+    // NFD café: `e` then U+0301 COMBINING ACUTE ACCENT, written as an escape
+    ['cafe\u0301-5', 'number', '5'],
   ];
 
   it.each(CALLER_TYPED)('normalises caller-typed %j (%s) to %j', (value, type, expected) => {
