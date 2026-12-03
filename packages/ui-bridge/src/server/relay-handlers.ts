@@ -2295,7 +2295,6 @@ export function createRelayHandlers(
         uptime: typeof process !== 'undefined' ? process.uptime() * 1000 : 0,
         memory: typeof process !== 'undefined' ? process.memoryUsage() : {},
         pendingCommands: relay.getTransportDiagnostics().pendingCommandCount,
-        commandQueueLength: relay.getTransportDiagnostics().commandQueueLength,
       });
     },
 
