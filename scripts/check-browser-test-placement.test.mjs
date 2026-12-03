@@ -71,11 +71,12 @@ function reader(modules) {
 /** checkPlacement over one test file, with `modules` as the helpers it may import. */
 const checkWith = (file, source, modules = {}) =>
   checkPlacement([{ file, source }], { read: reader(modules) });
+// A repo-relative path with POSIX separators whatever the OS, so the expected
+// literals below (`packages/ui-bridge-wrapper/...`) hold on Windows too, as
+// the check's own `rel` does.
+const posixRel = (file) => path.relative(REPO_ROOT, file).split(path.sep).join('/');
 const where = (entries) =>
-  entries.map(
-    (entry) =>
-      `${entry.file ? `${path.relative(REPO_ROOT, entry.file)} ` : ''}${entry.line}: ${entry.what}`
-  );
+  entries.map((entry) => `${entry.file ? `${posixRel(entry.file)} ` : ''}${entry.line}: ${entry.what}`);
 
 // Review case (iii): a test that gates on Chromium with no shared gate at all.
 const OWN_GATE = [
