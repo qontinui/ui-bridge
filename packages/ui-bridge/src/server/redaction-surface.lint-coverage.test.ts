@@ -112,4 +112,91 @@ describe('the lint-coverage check of the redaction-surface ratchet', () => {
       }).join('\n')
     ).toMatch(/no `lint` script[\s\S]*has no job `lint-and-test`/);
   });
+
+  // ---- an eslint run that cannot fail the job is not coverage ----------------
+  const ciProblems = (workflowText: string, lint = 'eslint packages') =>
+    lintCoverageProblems({
+      guardedFiles: GUARDED,
+      packageJson: pkg(lint),
+      workflow: { rel: '.github/workflows/ci.yml', text: workflowText },
+      job: 'lint-and-test',
+    }).join('\n');
+  const NO_RUN = 'runs no eslint at the repo root whose failure fails the job';
+
+  it('does not credit a lint run whose failure is swallowed by ||, a pipe or a negation', () => {
+    for (const ciRun of [
+      'npm run lint || true',
+      'npm run lint | tee lint.log',
+      'npx eslint packages || exit 0',
+      'npm run lint && echo ok || echo failed',
+      '"! npx eslint packages"',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toContain(NO_RUN);
+    }
+    // With pipefail (named `shell: bash`, or `set -o pipefail`) a pipe fails the job.
+    expect(
+      ciProblems(
+        'jobs:\n  lint-and-test:\n    steps:\n      - run: npm run lint | tee lint.log\n        shell: bash\n'
+      )
+    ).toBe('');
+    expect(
+      ciProblems(WORKFLOW('|\n          set -o pipefail\n          npm run lint | tee x'))
+    ).toBe('');
+  });
+
+  it('does not credit a lint run after set +e in the step', () => {
+    expect(ciProblems(WORKFLOW('|\n          set +e\n          npm run lint'))).toContain(NO_RUN);
+  });
+
+  it('does not credit a step or job with continue-on-error or a non-trivial if', () => {
+    const step = (extra: string) =>
+      `jobs:\n  lint-and-test:\n    steps:\n      - run: npm run lint\n${extra}`;
+    expect(ciProblems(step('        continue-on-error: true\n'))).toContain(NO_RUN);
+    expect(ciProblems(step("        if: github.event_name == 'push'\n"))).toContain(NO_RUN);
+    expect(ciProblems(step('        if: false\n'))).toContain(NO_RUN);
+    expect(
+      ciProblems(
+        'jobs:\n  lint-and-test:\n    continue-on-error: true\n    steps:\n      - run: npm run lint\n'
+      )
+    ).toContain(NO_RUN);
+    expect(
+      ciProblems('jobs:\n  lint-and-test:\n    if: false\n    steps:\n      - run: npm run lint\n')
+    ).toContain(NO_RUN);
+    // Always-true forms still count, as the live job's `if: ${{ !cancelled() }}` does.
+    expect(ciProblems(step('        if: ${{ !cancelled() }}\n'))).toBe('');
+    expect(ciProblems(step('        continue-on-error: false\n'))).toBe('');
+  });
+
+  it('does not credit a lint run in another working directory, or after cd or pushd', () => {
+    expect(
+      ciProblems(
+        'defaults:\n  run:\n    working-directory: packages/ui-bridge\njobs:\n  lint-and-test:\n    steps:\n      - run: npm run lint\n'
+      )
+    ).toContain(NO_RUN);
+    expect(ciProblems(WORKFLOW('cd packages/ui-bridge && npm run lint'))).toContain(NO_RUN);
+    expect(
+      ciProblems(WORKFLOW('|\n          pushd packages/x\n          npx eslint src'))
+    ).toContain(NO_RUN);
+    expect(ciProblems(WORKFLOW('cd . && npm run lint'))).toBe('');
+  });
+
+  it('does not credit a workspaces run of the lint script as the root lint', () => {
+    for (const ciRun of [
+      'npm run lint -ws',
+      'npm run lint --workspaces',
+      'npm --workspaces=true run lint',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toContain(NO_RUN);
+    }
+  });
+
+  it('lets patterns forwarded to a pattern-less lint script replace its default', () => {
+    // `eslint --max-warnings 0` alone lints `.`; forwarded patterns replace it.
+    expect(
+      ciProblems(
+        WORKFLOW('npm run lint -- "packages/*/src/core/**/*.ts"'),
+        'eslint --max-warnings 0'
+      )
+    ).toContain('.github/workflows/ci.yml job `lint-and-test` does not lint 2 guarded SDK file(s)');
+  });
 });

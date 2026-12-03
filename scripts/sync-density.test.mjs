@@ -475,6 +475,15 @@ test('forbiddenImports refuses an ambient declare module in a core file', () => 
   );
 });
 
+test('forbiddenImports words an ambient declare module of a relative sibling without "outside the copy"', () => {
+  assert.deepEqual(
+    forbiddenImports('src/density/x.ts', "export {};\ndeclare module './a' {}\n", ['a'], false),
+    [
+      "src/density/x.ts:2: an ambient declare module './a' is not allowed in a vendored file (it augments a relative module by an ambient declaration rather than an import)",
+    ]
+  );
+});
+
 test('moduleEdges reports an ambient declare module as an edge naming the module', () => {
   assert.deepEqual(moduleEdges("export {};\n\ndeclare module 'react' {\n  const v: 1;\n}\n"), [
     { kind: 'ambient', specifier: 'react', line: 3 },

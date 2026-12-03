@@ -263,8 +263,11 @@ export function forbiddenImports(sourceRel, text, siblings, isEnvelope) {
       continue;
     }
     if (edge.kind === 'ambient') {
+      const why = edge.specifier.startsWith('.')
+        ? 'it augments a relative module by an ambient declaration rather than an import'
+        : 'it declares or augments a module outside the copy';
       problems.push(
-        `${at}: an ambient declare module '${edge.specifier}' is not allowed in a vendored file (it declares or augments a module outside the copy)`
+        `${at}: an ambient declare module '${edge.specifier}' is not allowed in a vendored file (${why})`
       );
       continue;
     }

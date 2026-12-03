@@ -650,6 +650,29 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
     expect(problems).toContain('.github/workflows/ci.yml:8 runs eslint with --no-config-lookup');
   });
 
+  it('reads block headers with indentation and chomping indicators, and commented quoted scalars', () => {
+    const problems = suppressionProblems({
+      suppressionFiles: [],
+      packageFiles: [],
+      workflowFiles: [
+        {
+          rel: '.github/workflows/ci.yml',
+          text:
+            'jobs:\n  lint:\n    steps:\n' +
+            '      - run: >2-\n          npx eslint src\n          --suppress-all\n' +
+            '      - run: > # folded\n          npx eslint src\n          --no-config-lookup\n' +
+            '      - run: |2+\n          npx eslint src --suppress-rule x\n' +
+            '      - run: "npx eslint src --rule x" # quoted\n',
+        },
+      ],
+      srcPrefix: SRC,
+    }).join('\n');
+    expect(problems).toContain('.github/workflows/ci.yml:4 runs eslint with --suppress-all');
+    expect(problems).toContain('.github/workflows/ci.yml:7 runs eslint with --no-config-lookup');
+    expect(problems).toContain('.github/workflows/ci.yml:11 runs eslint with --suppress-rule');
+    expect(problems).toContain('.github/workflows/ci.yml:12 runs eslint with --rule');
+  });
+
   // ---- ESLint's bulk suppressions, the comment-free twin ----------------------
   it('refuses a tracked eslint-suppressions.json entry that silences the rule for SDK source', () => {
     const at = (rel: string, body: unknown) => ({ rel, text: JSON.stringify(body) });
