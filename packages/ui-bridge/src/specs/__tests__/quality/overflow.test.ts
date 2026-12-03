@@ -56,7 +56,7 @@ describe('contentOverflow', () => {
     const page = [
       el('cell', 'generic', { x: 0, y: 0, width: 300, height: 24 }, {
         tagName: 'td', scrollWidth: 620, clientWidth: 300, textOverflow: 'ellipsis',
-        fullValueRecovery: { title: false, ariaLabel: false, abbr: false },
+        fullValueRecovery: { title: false, abbr: false },
       }, { overflow: 'hidden' }),
       el('scroller', 'generic', { x: 0, y: 40, width: 300, height: 200 }, { tagName: 'div', scrollHeight: 900, clientHeight: 200 }, { overflow: 'auto' }),
     ];
@@ -73,6 +73,53 @@ describe('contentOverflow', () => {
     ];
     const r = contentOverflow(page, { ...DESKTOP, documentWidth: 1280 }).rawData;
     expect((r?.unmeasured as Array<{ input: string }>).map((u) => u.input)).toContain('textTruncationRecovery');
+  });
+
+  // A clip whose full value is one hover away costs eachRecoverable (4); an
+  // unrecoverable or unmeasured one costs eachUnrecoverable (8); all under cap 24.
+  const clip = (id: string, y: number, recovery?: { title: boolean; abbr: boolean }) =>
+    el(id, 'generic', { x: 0, y, width: 300, height: 24 }, {
+      tagName: 'td', scrollWidth: 620, clientWidth: 300, textOverflow: 'ellipsis',
+      ...(recovery ? { fullValueRecovery: recovery } : {}),
+    }, { overflow: 'hidden' });
+  const NONE = { title: false, abbr: false };
+  const TITLE = { title: true, abbr: false };
+  const ABBR = { title: false, abbr: true };
+  type ClipKind = { count: number; recoverable: number; unrecoverable: number; unmeasured: number };
+
+  it('charges a recoverable clip less than an unrecoverable one, and an unmeasured one in full', () => {
+    // 1 unrecoverable + 1 recoverable (title) + 1 unmeasured = 8 + 4 + 8 = 20 (< cap 24).
+    const page = [clip('none', 0, NONE), clip('title', 40, TITLE), clip('unmeasured', 80)];
+    const result = contentOverflow(page, { ...DESKTOP, documentWidth: 1280 });
+    const kinds = result.rawData?.kinds as unknown as { clippedContent: ClipKind };
+    expect(kinds.clippedContent).toMatchObject({ count: 3, recoverable: 1, unrecoverable: 1, unmeasured: 1 });
+    expect((result.rawData?.penalties as { clippedContent: number }).clippedContent).toBe(20);
+    expect(result.score).toBe(80);
+    expect(result.findings[0].message).toContain('1 with no title or abbr carrying the full value');
+    expect(result.findings[0].message).toContain('1 recoverable by title or abbr (charged less)');
+    expect(result.findings[0].message).toContain('1 not measured, charged as unrecoverable');
+  });
+
+  it('a recoverable clip moves the score: the remedy the finding recommends is rewarded', () => {
+    const before = contentOverflow([clip('a', 0, NONE), clip('b', 40, NONE)], { ...DESKTOP, documentWidth: 1280 });
+    const after = contentOverflow([clip('a', 0, TITLE), clip('b', 40, ABBR)], { ...DESKTOP, documentWidth: 1280 });
+    expect(before.score).toBe(84);
+    expect(after.score).toBe(92);
+  });
+
+  it('caps the clipped-content penalty at 24 across the two rates', () => {
+    // 3 unrecoverable (24) + 2 recoverable (8) = 32, capped at 24.
+    const page = [clip('u1', 0, NONE), clip('u2', 40, NONE), clip('u3', 80, NONE), clip('r1', 120, TITLE), clip('r2', 160, ABBR)];
+    const result = contentOverflow(page, { ...DESKTOP, documentWidth: 1280 });
+    expect((result.rawData?.penalties as { clippedContent: number }).clippedContent).toBe(24);
+    expect(result.score).toBe(76);
+  });
+
+  it('charges clips whose recovery was never collected as unrecoverable, not as recovered', () => {
+    const result = contentOverflow([clip('x', 0), clip('y', 40)], { ...DESKTOP, documentWidth: 1280 });
+    const kinds = result.rawData?.kinds as unknown as { clippedContent: ClipKind };
+    expect(kinds.clippedContent).toMatchObject({ recoverable: 0, unrecoverable: 0, unmeasured: 2 });
+    expect(result.score).toBe(84);
   });
 
   it('does not charge a vertical scroll pane (overflow-x hidden, overflow-y auto) or the children scrolled in it', () => {

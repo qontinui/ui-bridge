@@ -10,9 +10,10 @@
  *     or right edge, outside any ancestor that scrolls or clips horizontally;
  *  3. `clippedContent` — elements whose own content is cut off: `overflow`
  *     hidden or clip with a scroll extent larger than the box (an ellipsis
- *     truncation included). Each reports `recoverable` — whether a `title`,
- *     `aria-label` or `<abbr>` carries the full value — or `null` when that was
- *     not collected;
+ *     truncation included). Each reports `recoverable` — whether a non-empty
+ *     `title` on the element or an enclosing `<abbr>` carries the full value —
+ *     or `null` when that was not collected. A recoverable clip costs less than
+ *     an unrecoverable one; an unmeasured (`null`) one costs the full charge;
  *  4. `childPastClippingParent` — registered elements drawn past their nearest
  *     registered ancestor where that ancestor clips, so part of them is hidden.
  *
@@ -36,7 +37,7 @@ export const OVERFLOW_TOLERANCE_PX = 1;
 export const OVERFLOW_PENALTIES = {
   pageHorizontalScroll: { base: 40, cap: 40 },
   pastViewportX: { each: 10, cap: 30 },
-  clippedContent: { each: 8, cap: 24 },
+  clippedContent: { eachUnrecoverable: 8, eachRecoverable: 4, cap: 24 },
   childPastClippingParent: { each: 4, cap: 16 },
 } as const;
 /** Element ids listed per kind, at most. */
@@ -132,7 +133,7 @@ function isPageRoot(el: ElementDesignData): boolean {
 function recoverable(el: ElementDesignData): boolean | null {
   const r = el.structure?.fullValueRecovery;
   if (!r) return null;
-  return r.title || r.ariaLabel || r.abbr;
+  return r.title || r.abbr;
 }
 
 export const contentOverflow: MetricFunction = (elements, viewport) => {
@@ -214,11 +215,21 @@ export const contentOverflow: MetricFunction = (elements, viewport) => {
       })
     : [];
 
+  const clipRecoverable = clipped.filter((el) => recoverable(el) === true).length;
+  const clipUnrecoverable = clipped.filter((el) => recoverable(el) === false).length;
+  const clipUnmeasured = clipped.length - clipRecoverable - clipUnrecoverable;
+
   const P = OVERFLOW_PENALTIES;
   const penalties = {
     pageHorizontalScroll: pageHorizontalScroll ? P.pageHorizontalScroll.base : 0,
     pastViewportX: Math.min(P.pastViewportX.cap, pastViewportX.length * P.pastViewportX.each),
-    clippedContent: Math.min(P.clippedContent.cap, clipped.length * P.clippedContent.each),
+    // A recoverable clip costs less: the full value is one hover away. An
+    // unmeasured one is charged as unrecoverable, never as recovered.
+    clippedContent: Math.min(
+      P.clippedContent.cap,
+      (clipUnrecoverable + clipUnmeasured) * P.clippedContent.eachUnrecoverable +
+        clipRecoverable * P.clippedContent.eachRecoverable
+    ),
     childPastClippingParent: Math.min(
       P.childPastClippingParent.cap,
       pastParent.length * P.childPastClippingParent.each
@@ -246,10 +257,14 @@ export const contentOverflow: MetricFunction = (elements, viewport) => {
     });
   }
   if (clipped.length > 0) {
-    const unrecoverable = clipped.filter((el) => recoverable(el) === false).length;
+    const parts = [
+      clipUnrecoverable ? `${clipUnrecoverable} with no title or abbr carrying the full value` : '',
+      clipRecoverable ? `${clipRecoverable} recoverable by title or abbr (charged less)` : '',
+      clipUnmeasured ? `${clipUnmeasured} not measured, charged as unrecoverable` : '',
+    ].filter(Boolean);
     findings.push({
       severity: 'warning',
-      message: `${clipped.length} element(s) clip their content (overflow hidden with content larger than the box)${unrecoverable ? `, ${unrecoverable} with no title, aria-label or abbr carrying the full value` : ''}.`,
+      message: `${clipped.length} element(s) clip their content (overflow hidden with content larger than the box)${parts.length ? `: ${parts.join(', ')}` : ''}.`,
       recommendation:
         'Give the content room, or make the clipped part recoverable (wrap, scroll, title, expand).',
       elementIds: ids(clipped),
@@ -275,6 +290,14 @@ export const contentOverflow: MetricFunction = (elements, viewport) => {
       clippedContent: {
         measured: haveStructure,
         count: clipped.length,
+        recoverable: clipRecoverable,
+        unrecoverable: clipUnrecoverable,
+        unmeasured: clipUnmeasured,
+        chargePerClip: {
+          unrecoverable: P.clippedContent.eachUnrecoverable,
+          recoverable: P.clippedContent.eachRecoverable,
+          unmeasured: P.clippedContent.eachUnrecoverable,
+        },
         elementIds: ids(clipped),
         elements: clipped.slice(0, ID_CAP).map((el) => ({
           elementId: el.elementId,

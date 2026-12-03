@@ -1315,3 +1315,29 @@ describe('collectStructure: aria-level on a heading-role element', () => {
     }
   });
 });
+
+describe('collectStructure fullValueRecovery', () => {
+  it('counts a non-empty own title or an enclosing abbr, never aria-label or an empty title', () => {
+    const page = document.createElement('div');
+    page.innerHTML = `
+      <span id="fvr-title" title="Produkt: Bauhaus Profi">Produkt: Bau…</span>
+      <span id="fvr-empty" title="">Produkt: Bau…</span>
+      <span id="fvr-aria" aria-label="Produkt: Bauhaus Profi">Produkt: Bau…</span>
+      <abbr title="Bauhaus"><span id="fvr-abbr">Bau…</span></abbr>
+      <span title="Rollen: Einkauf"><span id="fvr-child-of-title">Rollen…</span></span>`;
+    document.body.appendChild(page);
+    try {
+      const ids = ['fvr-title', 'fvr-empty', 'fvr-aria', 'fvr-abbr', 'fvr-child-of-title'];
+      for (const id of ids) box(byId(id), 0, 0, 100, 20);
+      const { structure } = collectStructure(ids.map((id) => ({ id, element: byId(id) })));
+      expect(structure.get('fvr-title')?.fullValueRecovery).toEqual({ title: true, abbr: false });
+      expect(structure.get('fvr-empty')?.fullValueRecovery).toEqual({ title: false, abbr: false });
+      expect(structure.get('fvr-aria')?.fullValueRecovery).toEqual({ title: false, abbr: false });
+      expect(structure.get('fvr-abbr')?.fullValueRecovery).toEqual({ title: false, abbr: true });
+      // A title on an ancestor is not the clipping element's own: still unrecoverable.
+      expect(structure.get('fvr-child-of-title')?.fullValueRecovery).toEqual({ title: false, abbr: false });
+    } finally {
+      page.remove();
+    }
+  });
+});
