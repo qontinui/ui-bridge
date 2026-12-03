@@ -1307,7 +1307,18 @@ export class CommandRelay {
     const answer = await this.dispatchCommand<T>(action, payload, routing);
     // Told only when the relay knows which tab settled the command: a
     // broadcast (no primary tab) names none, and the caller records UNKNOWN.
-    if (answer.answeredBy !== null) onAnsweredBy?.(answer.answeredBy);
+    // A callback that throws must not turn a command that succeeded into a
+    // rejection: the failure is the caller's bookkeeping, not the command's.
+    if (answer.answeredBy !== null && onAnsweredBy) {
+      try {
+        onAnsweredBy(answer.answeredBy);
+      } catch (err) {
+        console.warn(
+          `[ui-bridge] onAnsweredBy for ${action} threw; the command's result stands`,
+          err
+        );
+      }
+    }
     return answer.result;
   }
 

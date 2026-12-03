@@ -535,6 +535,32 @@ Get a full snapshot of all controllable UI.
 }
 ```
 
+#### Response metadata (relay transport)
+
+Over the relay, the snapshot carries a `_meta` block saying where its data
+came from:
+
+```json
+{
+  "success": true,
+  "data": { "timestamp": 1234567890, "elements": [...], "...": "..." },
+  "_meta": { "stale": false, "cacheAgeMs": 0, "answeredBy": "tab-b" }
+}
+```
+
+| Field          | Meaning                                                                                                                                                              |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stale`        | `true` when the relay could not refresh the snapshot and answered from its cache, or the cache has aged past its staleness threshold.                                |
+| `staleSinceMs` | How long the cache has been known stale, when it is.                                                                                                                 |
+| `cacheAgeMs`   | The age of the snapshot answered (`0` for a live read).                                                                                                              |
+| `answeredBy`   | The tab whose answer `data` is: the pinned tab, the primary, or the tab a failover re-sent the read to; for an answer from the cache, the tab that filled the cache. |
+
+`answeredBy` is **absent** when the relay cannot name the tab (a broadcast with
+no primary tab, or an older relay). A reader treats that absence as UNKNOWN,
+**never as the tab it asked for**: after a failover the answering tab is not
+the requested one. `GET /control/state-summary` carries the same `answeredBy`
+for the snapshot it summarises.
+
 When the registry has no elements, the snapshot (and the DOM fallback of
 `POST /control/find`) lists DOM-fallback rows (`_domFallback: true`). A fallback
 row's `visible` and `state.visible` are the same verdict every other path

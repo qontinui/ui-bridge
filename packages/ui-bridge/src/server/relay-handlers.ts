@@ -3203,7 +3203,8 @@ export function createRelayHandlers(
           route: snapshot.route ?? null,
           activeTab: snapshot.activeTab ?? null,
         },
-        meta
+        // The summary is read off one tab's snapshot: name it when known.
+        { ...meta, ...answeredByMeta(scope.cache.controlSnapshotAnsweredBy) }
       );
     },
 
