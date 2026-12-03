@@ -734,24 +734,123 @@ describe('release-1 follow-ups: a section-header row in tbody', () => {
     const reps = densityRepeats(c, null);
     expect(reps.map((r) => [r.id, r.rows, r.members.length])).toEqual([['repeat:app.t.r2c1', 5, 9]]);
   });
+
+  it('a th as wide as a row whose two registered items share one column stays a data row', () => {
+    // Each data row registers two stacked spans inside its first cell: two
+    // items, one column. A th that wide spans no columns.
+    const cells: DensityTestElementSpec[] = [];
+    for (let k = 1; k <= 5; k++) {
+      const y = 100 + 44 * (k - 1);
+      if (k === 3) {
+        cells.push({
+          id: 'app.t.r3s',
+          tag: 'th',
+          xpath: `${T}/tr[3]/th`,
+          rect: [0, y, 300, 40],
+          text: 'Row 3',
+        });
+        continue;
+      }
+      for (const n of [1, 2]) {
+        cells.push({
+          id: `app.t.r${k}n${n}`,
+          tag: 'span',
+          xpath: `${T}/tr[${k}]/td/span[${n}]`,
+          rect: [0, y + 20 * (n - 1), 300, 20],
+          text: `R${k} line ${n}`,
+        });
+      }
+    }
+    const c = capture(cells);
+    expect(c.items.find((i) => i.id === 'app.t.r3s')!.cousinKey).toBe(
+      '/html/body/main/table/tbody/tr[*]'
+    );
+  });
+
+  it('a 20000-row table of row headers resolves in linear time and keeps every row', () => {
+    const cells: DensityTestElementSpec[] = [];
+    for (let k = 1; k <= 20_000; k++) {
+      cells.push({
+        id: `app.t.rh${k}`,
+        tag: 'th',
+        xpath: `${T}/tr[${k}]/th`,
+        rect: [0, 100 + 40 * (k - 1), 300, 40],
+        text: `Row ${k}`,
+      });
+    }
+    const started = Date.now();
+    const c = capture(cells);
+    const elapsed = Date.now() - started;
+    expect(c.items.filter((i) => i.cousinKey !== null)).toHaveLength(20_000);
+    // Quadratic, this table is ~4e8 rect reads (minutes); linear, well under a second's work.
+    expect(elapsed).toBeLessThan(15_000);
+  }, 60_000);
+
+  it('a long table alternating data rows and one-column th rows reads its column extents once', () => {
+    const rows: Array<'data' | { th: number }> = [];
+    for (let k = 0; k < 8_000; k++) rows.push('data', { th: 300 });
+    const started = Date.now();
+    const c = capture(table(rows));
+    const elapsed = Date.now() - started;
+    // No th row spans both columns: every row but the leading header row is a data row.
+    expect(c.items.filter((i) => i.cousinKey !== null)).toHaveLength(24_000);
+    // Re-reading every data row's extent for every th row is ~1.3e8 rect reads.
+    expect(elapsed).toBeLessThan(10_000);
+  }, 120_000);
 });
 
 describe('release-1 follow-ups: extrema without a spread argument list', () => {
   it('maxOf and minOf take a 200000-element list without a RangeError', () => {
     const xs = Array.from({ length: 200_000 }, (_, i) => (i * 7919) % 200_000);
-    // The spread form this replaces fails at this length in this engine.
-    expect(() => Math.max(...xs)).toThrow(RangeError);
     expect(maxOf(xs)).toBe(199_999);
     expect(minOf(xs)).toBe(0);
     expect([maxOf([]), minOf([])]).toEqual([-Infinity, Infinity]);
   });
 
+  it('maxOf and minOf answer NaN when any value is NaN', () => {
+    expect([maxOf([1, NaN, 3]), minOf([1, NaN, 3])]).toEqual([NaN, NaN]);
+    expect([maxOf([NaN]), minOf([2, 1, NaN])]).toEqual([NaN, NaN]);
+  });
+
   it('no density core file spreads a list into Math.max or Math.min', () => {
     const dir = join(__dirname, '..');
-    const spread = /Math\.(max|min)\(\s*(-?Infinity\s*,\s*)?\.\.\./;
+    /** Each `Math.max(` / `Math.min(` call whose argument list holds a spread, or an `.apply(` of either. */
+    const offences = (src: string): string[] => {
+      const out: string[] = [];
+      if (/Math\.(max|min)\s*\.\s*(apply|call)\s*\(/.test(src)) out.push('apply');
+      for (const m of src.matchAll(/Math\.(max|min)\s*\(/g)) {
+        let depth = 1;
+        let i = m.index! + m[0].length;
+        const start = i;
+        while (i < src.length && depth > 0) {
+          if (src[i] === '(') depth++;
+          else if (src[i] === ')') depth--;
+          i++;
+        }
+        // A spread at this call's own level (not inside a nested call or literal).
+        let level = 0;
+        const args = src.slice(start, i - 1);
+        for (let k = 0; k < args.length; k++) {
+          const ch = args[k];
+          if (ch === '(' || ch === '[' || ch === '{') level++;
+          else if (ch === ')' || ch === ']' || ch === '}') level--;
+          else if (level === 0 && args.startsWith('...', k)) {
+            out.push(src.slice(m.index!, i));
+            break;
+          }
+        }
+      }
+      return out;
+    };
+    // The scanner catches every form it is meant to.
+    expect(offences('Math.max(...xs)')).toHaveLength(1);
+    expect(offences('Math.max(\n  -Infinity,\n  ...xs.map((x) => x)\n)')).toHaveLength(1);
+    expect(offences('Math.min(0, a, ...xs)')).toHaveLength(1);
+    expect(offences('Math.max.apply(null, xs)')).toEqual(['apply']);
+    expect(offences('Math.max(0, f(...xs), [...ys].length)')).toEqual([]);
     const offenders = readdirSync(dir)
       .filter((f) => f.endsWith('.ts') && f !== 'extrema.ts')
-      .filter((f) => spread.test(readFileSync(join(dir, f), 'utf8')));
+      .filter((f) => offences(readFileSync(join(dir, f), 'utf8')).length > 0);
     expect(offenders).toEqual([]);
   });
 });

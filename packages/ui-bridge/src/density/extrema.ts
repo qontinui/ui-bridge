@@ -7,23 +7,29 @@
  * extremum over items, leaves, rects or groups in the density core goes
  * through these two.
  *
- * Over an empty list they answer what `Math.max()` / `Math.min()` answer:
- * `-Infinity` and `Infinity`. A `NaN` element is skipped (no comparison with it
- * is true); the core's values are finite before they get here.
+ * They answer what `Math.max(...xs)` / `Math.min(...xs)` answer: `-Infinity`
+ * and `Infinity` over an empty list, and `NaN` when any element is `NaN`, so a
+ * bad value stays visible instead of being skipped.
  *
  * Plan: 2026-12-03-ui-bridge-density-release-1-followups-to-zero (Phase 2).
  */
 
-/** The largest value; `-Infinity` for an empty list. */
+/** The largest value; `-Infinity` for an empty list, `NaN` when any value is. */
 export function maxOf(values: Iterable<number>): number {
   let out = -Infinity;
-  for (const v of values) if (v > out) out = v;
+  for (const v of values) {
+    if (Number.isNaN(v)) return NaN;
+    if (v > out) out = v;
+  }
   return out;
 }
 
-/** The smallest value; `Infinity` for an empty list. */
+/** The smallest value; `Infinity` for an empty list, `NaN` when any value is. */
 export function minOf(values: Iterable<number>): number {
   let out = Infinity;
-  for (const v of values) if (v < out) out = v;
+  for (const v of values) {
+    if (Number.isNaN(v)) return NaN;
+    if (v < out) out = v;
+  }
   return out;
 }
