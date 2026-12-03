@@ -57,7 +57,8 @@
  * - `remove` — the subject is deleted; what followed it in its column moves up
  *   by its pitch (as for `move`), unless a sibling beside it in its row holds
  *   its band, or it sits inline in an element of phrasing content only (a
- *   paragraph, a heading, a label) that keeps text of its own (a control
+ *   paragraph, a heading, a label) that keeps text of its own, starting on a
+ *   line that text fills (a control
  *   inline with text frees no height; a sidebar in another column is not in
  *   the row).
  *
@@ -70,6 +71,7 @@
 
 import type { UnknownCode } from '../observation/observation';
 import { maxOf, minOf } from './extrema';
+import { DENSITY_CHAR_WIDTH_EM } from './repeats';
 import type { DensityCapture, DensityItem, DensityRect } from './schema';
 import { densityPinnedIds, densityPins, densityRectExtent } from './structure';
 
@@ -190,6 +192,23 @@ const PHRASING_ONLY_TAGS: ReadonlySet<string> = new Set([
   'summary',
   'legend',
 ]);
+
+/**
+ * The bottom of the lines an element's own text fills, from its top: its own
+ * characters at {@link DENSITY_CHAR_WIDTH_EM} em each, wrapped at its width,
+ * one line height apiece. `null` when it has no own text, or its font size,
+ * line height or width is unknown.
+ */
+function ownTextBottom(item: DensityItem): number | null {
+  const r = item.rect;
+  const n = item.ownChars;
+  const font = item.fontPx;
+  const lh = item.lineHeightPx;
+  if (r === null || n === null || n <= 0 || font === null || lh === null) return null;
+  if (!(r.w > 0) || !(lh > 0) || !(font > 0)) return null;
+  const lines = Math.max(1, Math.ceil((n * DENSITY_CHAR_WIDTH_EM * font) / r.w));
+  return r.y + lines * lh;
+}
 
 function bottomOf(r: DensityRect): number {
   return r.y + r.h;
@@ -764,22 +783,26 @@ function applyOne(state: State, edit: DensityEdit, what: string): void {
         return overlap > 0.5 * ext.h && !shareColumn(ext, r);
       });
       // So does the text of the element the subject sits inline in: a control
-      // inside a paragraph (an element whose content is phrasing only, so the
-      // control flows in its lines) that keeps text of its own leaves those
-      // lines standing. A registered sibling is not needed for that: the
-      // paragraph's own text is the row.
+      // inside a paragraph (an element whose content is phrasing only) that
+      // keeps text of its own, on a line that text is drawn on, leaves that
+      // line standing. A registered sibling is not needed for that: the
+      // paragraph's own text is the row. The tag alone does not say the
+      // control flows in the text (CSS can put a label's input on a line of
+      // its own), so the subject must start within the lines the parent's own
+      // text fills, estimated as a repeat's lines are; unknown, it is not inline.
       const inlineInText = roots.some((root) => {
         const pa = root.parent === null ? undefined : state.byId.get(root.parent);
-        return (
-          pa !== undefined &&
-          !s.has(pa.id) &&
-          PHRASING_ONLY_TAGS.has(pa.tag) &&
-          pa.ownChars !== null &&
-          pa.ownChars > 0 &&
-          isLaidOut(pa) &&
-          pa.rect !== null &&
-          contains(pa.rect, ext)
-        );
+        if (
+          pa === undefined ||
+          s.has(pa.id) ||
+          !PHRASING_ONLY_TAGS.has(pa.tag) ||
+          !isLaidOut(pa) ||
+          pa.rect === null ||
+          !contains(pa.rect, ext)
+        )
+          return false;
+        const bottom = ownTextBottom(pa);
+        return bottom !== null && ext.y < bottom - EPS;
       });
       if (!held && !inlineInText) shift(state, s, ext, -pitchOf(state, s, ext), what);
       state.items = state.items.filter((i) => !s.has(i.id));

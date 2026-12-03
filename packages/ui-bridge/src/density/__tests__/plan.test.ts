@@ -392,6 +392,58 @@ describe('density plan', () => {
     }
   });
 
+  /** The kitchen rows with `label` labels, each listed value widened, and row 1's label carrying no font size. */
+  function kitchenWith(widths: Record<number, number>, row1FontUnknown: boolean) {
+    const els = kitchenElements().map((e) => {
+      const value = /^app\.rows\.value(\d)$/.exec(e.id);
+      if (value && widths[Number(value[1])] !== undefined && e.rect) {
+        const w = widths[Number(value[1])];
+        return { ...e, rect: [e.rect[0], e.rect[1], w, e.rect[3]] as [number, number, number, number] };
+      }
+      // Each row's first span is a `label` (so `one-line` may abbreviate it).
+      if (e.id.startsWith('app.rows.label')) {
+        const label = { ...e, tag: 'label', xpath: e.xpath!.replace('/span[1]', '/label') };
+        return row1FontUnknown && e.id === 'app.rows.label1'
+          ? { ...label, styles: false as const }
+          : label;
+      }
+      return e;
+    });
+    return planCapture(els, { targets: planTargets() });
+  }
+  const oneLineOf = (capture: DensityCapture, floors: typeof PLAN_FLOORS | null) =>
+    planDensity([capture], {
+      producer: DENSITY_TEST_PRODUCER,
+      targets: planTargets(),
+      floors,
+      evaluatedAt: AT,
+    }).proposals.list.filter((p) => p.generator === 'one-line');
+
+  it('a one-line whose overflowing row has a label of unknown font size is listed with its fit unknown', () => {
+    const capture = kitchenWith({ 1: 450 }, true);
+    expect(capture.items.find((i) => i.id === 'app.rows.label1')!.fontPx).toBeNull();
+    const code = (floors: typeof PLAN_FLOORS | null) =>
+      oneLineOf(capture, floors).map((p) => {
+        const o = p.predicted[0].observation;
+        return [p.id, p.edits, o.status === 'unknown' ? o.unknown.code : o.status];
+      });
+    expect(code(PLAN_FLOORS)).toEqual([['one-line:repeat:app.rows.row1', null, 'input_missing']]);
+    expect(code(null)).toEqual([['one-line:repeat:app.rows.row1', null, 'no_expectation']]);
+  });
+
+  it('a one-line with an unknown-font row before a row that cannot fit is dropped', () => {
+    // Row 1 cannot be judged (its label has no font size); row 3 provably
+    // cannot fit (its label would be narrowed under two em). Row 3 decides.
+    const capture = kitchenWith({ 1: 450, 3: 590 }, true);
+    expect(oneLineOf(capture, PLAN_FLOORS)).toEqual([]);
+    expect(oneLineOf(capture, null)).toEqual([]);
+  });
+
+  it('a one-line whose label would be narrowed to no width is dropped even with its font size unknown', () => {
+    const capture = kitchenWith({ 1: 700 }, true);
+    expect(oneLineOf(capture, PLAN_FLOORS)).toEqual([]);
+  });
+
   it("the budget's volume reaches the prediction, and diff refuses a prediction made at another", () => {
     const capture = planCapture(listPageElements({ rows: 5, pitch: 48, helpY: 400 }));
     const p = byId(plan([capture], planTargets(), { volume: 50 }), 'pitch:repeat:app.list.row1');

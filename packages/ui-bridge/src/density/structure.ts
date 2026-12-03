@@ -596,22 +596,64 @@ export function resolveDensityStructure(
   });
   // A section-header row: one `th` that spans the table's columns, wherever
   // the row sits (a group label between data rows). Spanning is read from
-  // geometry: the cell's horizontal extent covers every cell of some other row
-  // of the table that registers two or more cells, so a table of one column
-  // (row headers only) has no such row and keeps every row.
-  const spans = (outer: DensityRect, inner: DensityRect): boolean =>
-    outer.x <= inner.x + SPAN_TOLERANCE_PX &&
-    outer.x + outer.w >= inner.x + inner.w - SPAN_TOLERANCE_PX;
+  // geometry: the cell's horizontal extent covers the extent of some other
+  // row of the table whose registered cells sit in two or more columns (their
+  // union is wider than any one of them). A table of one column (row headers
+  // only), or a row whose cells share one column, gives no such extent, so its
+  // rows stay data rows. Each table's extents are read once, deduplicated, and
+  // each row's verdict once, so a long table costs linear time.
+  const extentsOfTable = new Map<string, Array<{ left: number; right: number }>>();
+  const multiColumnExtents = (c: string): Array<{ left: number; right: number }> => {
+    let out = extentsOfTable.get(c);
+    if (out) return out;
+    const seen = new Set<string>();
+    out = [];
+    for (const row of rowsOfTable.get(c) ?? []) {
+      const cells = rowCells.get(row)!;
+      if (cells.length < 2) continue;
+      let left = Infinity;
+      let right = -Infinity;
+      let widest = 0;
+      let known = true;
+      for (const j of cells) {
+        const rect = densityLayoutRect(items[j]);
+        if (rect === null) {
+          known = false;
+          break;
+        }
+        left = Math.min(left, rect.x);
+        right = Math.max(right, rect.x + rect.w);
+        widest = Math.max(widest, rect.w);
+      }
+      // Cells that share one column (a value and a note stacked in one cell's
+      // place) are not columns.
+      if (!known || right - left <= widest + SPAN_TOLERANCE_PX) continue;
+      const key = `${left}:${right}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ left, right });
+    }
+    extentsOfTable.set(c, out);
+    return out;
+  };
+  const sectionHeaderVerdict = new Map<string, boolean>();
   const isSectionHeaderRow = (c: string, r: string): boolean => {
+    const memo = sectionHeaderVerdict.get(r);
+    if (memo !== undefined) return memo;
+    let verdict = false;
     const cells = rowCells.get(r)!;
-    if (cells.length !== 1 || rowAllTh.get(r) !== true) return false;
-    const rect = densityLayoutRect(items[cells[0]]);
-    if (rect === null) return false;
-    return (rowsOfTable.get(c) ?? []).some((other) => {
-      if (other === r) return false;
-      const rects = rowCells.get(other)!.map((j) => densityLayoutRect(items[j]));
-      return rects.length >= 2 && rects.every((o) => o !== null && spans(rect, o));
-    });
+    if (cells.length === 1 && rowAllTh.get(r) === true) {
+      const rect = densityLayoutRect(items[cells[0]]);
+      verdict =
+        rect !== null &&
+        multiColumnExtents(c).some(
+          (e) =>
+            rect.x <= e.left + SPAN_TOLERANCE_PX &&
+            rect.x + rect.w >= e.right - SPAN_TOLERANCE_PX
+        );
+    }
+    sectionHeaderVerdict.set(r, verdict);
+    return verdict;
   };
   const isHeaderRow = (c: string, r: string): boolean =>
     (rowAllTh.get(r) === true && rowIndexOf(r) < (firstDataRow.get(c) ?? -Infinity)) ||
