@@ -58,7 +58,13 @@
 // `eslint-disable[-next]-line no-restricted-syntax`, ...) that suppresses,
 // weakens or replaces the guard there — directives for other rules are kept —
 // and ratchets the directive forms its positive control proves it refuses
-// (`inlineDirectiveControls`). Follow-up e9c61900.
+// (`inlineDirectiveControls`). Follow-up e9c61900. The same probe covers the
+// ADDITIVE guard blocks (the density core's purity block: no-restricted-globals
+// and no-restricted-imports), follow-up b771dc76. It asserts that the root
+// `lint` script and CI's lint job lint every guarded file (follow-up a75007b9),
+// and reports its own failures (a blind positive control, a lint that did not
+// run) under their own header, apart from bypasses to remove (follow-up
+// 697bfc0f).
 //
 // Usage:
 //   node scripts/check-redaction-surface.cjs            # verify (CI, before Lint)
@@ -75,6 +81,7 @@ const { execFileSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { additiveGuardBlockProblems } = require('./lib/additive-guard-block.cjs');
 const { guardReachProblems, trackedSuppressionInputs } = require('./lib/redaction-guard-reach.cjs');
+const { lintCoverageProblems } = require('./lib/lint-coverage.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const TYPES_TS = path.join(REPO_ROOT, 'packages/ui-bridge/src/server/types.ts');
@@ -344,6 +351,27 @@ async function liveGuardReach(lists) {
     // The comment-free twin: tracked eslint-suppressions.json files and the
     // lint commands (package scripts, workflow lines). Required in this mode.
     suppressionInputs: trackedSuppressionInputs(REPO_ROOT, SRC_PREFIX),
+    // The additive guard blocks (the density core's purity block): their
+    // rules get the same inline-directive probe over the files they reach.
+    additiveScopes: lists.additiveGuardScopes,
+  });
+}
+
+// --- 5. The lint run covers every guarded file -------------------------------
+// Every guard above is a lint rule, so it guards nothing in a file the lint
+// run never reaches: the root `lint` script and CI's lint job must both cover
+// every guarded file (scripts/lib/lint-coverage.cjs).
+const CI_WORKFLOW = '.github/workflows/ci.yml';
+const CI_LINT_JOB = 'lint-and-test';
+function liveLintCoverage(guardedFiles) {
+  return lintCoverageProblems({
+    guardedFiles,
+    packageJson: fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'),
+    workflow: {
+      rel: CI_WORKFLOW,
+      text: fs.readFileSync(path.join(REPO_ROOT, CI_WORKFLOW), 'utf8'),
+    },
+    job: CI_LINT_JOB,
   });
 }
 
@@ -352,6 +380,7 @@ async function main() {
   let surface;
   let unratcheted;
   let reach;
+  let coverage;
   try {
     surface = {
       $comment:
@@ -371,6 +400,7 @@ async function main() {
     };
     unratcheted = unratchetedSrcRefs();
     reach = await liveGuardReach(surface);
+    coverage = liveLintCoverage(reach.guardedFiles);
     surface.globallyIgnoredSources = reach.ignoredSdkFiles;
     surface.layer1Selectors = reach.layer1Selectors;
     surface.projectionSelectors = reach.projectionSelectors;
@@ -412,6 +442,37 @@ async function main() {
     process.exit(1);
   }
 
+  // Both modes: the check could not establish its own verdict. Reported apart
+  // from the bypasses below, because there is nothing in the tree to remove.
+  if (reach.checkProblems.length) {
+    console.error('');
+    console.error(
+      'ERROR: the guard-reach check itself failed (fail closed): it could not establish whether'
+    );
+    console.error(
+      '       a guard is switched off, so it does not pass. This is a defect in the check or its'
+    );
+    console.error(
+      '       environment (scripts/lib/redaction-guard-reach.cjs, inline-directive-probe.cjs),'
+    );
+    console.error('       not a directive to remove from SDK source.');
+    for (const p of reach.checkProblems) console.error(`   ! ${p}`);
+    process.exit(1);
+  }
+
+  // Both modes: the lint run itself does not reach every guarded file.
+  if (coverage.length) {
+    console.error('');
+    console.error(
+      'ERROR: the lint run does not cover every guarded SDK file. Every guard this check proves'
+    );
+    console.error(
+      '       is a lint rule, so it is off for a file `npm run lint` or CI never lints.'
+    );
+    for (const p of coverage) console.error(`   ! ${p}`);
+    process.exit(1);
+  }
+
   // Also both modes: the guard switched off from outside eslint.config.js.
   if (reach.sourceBypassProblems.length) {
     console.error('');
@@ -419,11 +480,12 @@ async function main() {
       'ERROR: something outside eslint.config.js switches the §4.6 Layer-1 guard off for SDK'
     );
     console.error(
-      '       source: an SDK file’s own inline configuration, a tracked eslint-suppressions.json,'
+      '       source (or an additive guard off for the files it reaches): an SDK file’s own inline'
     );
     console.error(
-      '       or a lint command flag. Each line names the file. Remove it; a sanctioned reader'
+      '       configuration, a tracked eslint-suppressions.json, or a lint command flag. Each line'
     );
+    console.error('       names the file. Remove it; for the §4.6 guard a sanctioned reader');
     console.error('       belongs in the package-guard-exemptions list in eslint.config.js.');
     for (const p of reach.sourceBypassProblems) console.error(`   ! ${p}`);
     process.exit(1);
@@ -615,10 +677,10 @@ async function main() {
       'ERROR: the inline-directive forms the guard-reach check proves it refuses on every run'
     );
     console.error(
-      '       (INLINE_DIRECTIVE_CONTROLS in scripts/lib/redaction-guard-reach.cjs) drifted from the'
+      '       (directiveControls in scripts/lib/inline-directive-probe.cjs, per guarded rule) drifted'
     );
     console.error(
-      '       manifest. A dropped form is a way to switch the §4.6 guard off in an SDK file that'
+      '       from the manifest. A dropped form is a way to switch a guard off in an SDK file that'
     );
     console.error('       is no longer proven caught. Confirm the change is deliberate, then run');
     console.error('       `npm run redaction:surface:update` and commit the manifest.');
@@ -660,7 +722,8 @@ async function main() {
       `surface (${surface.layer1Selectors.length} Layer-1 / ${surface.projectionSelectors.length} projection selectors); ` +
       `no other block reaches SDK source with no-restricted-syntax, every guarded file reports the §4.6 canary, ` +
       `no guarded file's inline configuration, tracked eslint-suppressions.json or lint flag switches the guard off ` +
-      `(${surface.inlineDirectiveControls.length} directive forms proven refused)`
+      `(${surface.inlineDirectiveControls.length} directive forms proven refused), and the root lint script and CI's ` +
+      `${CI_LINT_JOB} job lint every guarded file`
   );
 }
 

@@ -52,8 +52,14 @@
 //      report the file's own comments suppress, re-severity or replace is
 //      refused, whatever the directive's spelling. Directives that name other
 //      rules are untouched. A positive control proves on every run that the
-//      detector still sees each directive form (`INLINE_DIRECTIVE_CONTROLS`,
-//      returned so the caller can ratchet the list). `suppressionProblems`
+//      detector still sees each directive form (`directiveControls(rule)`,
+//      returned so the caller can ratchet the list). The probe lives in
+//      scripts/lib/inline-directive-probe.cjs, parameterised by rule, and
+//      the same mechanism guards every ADDITIVE guard block (`additiveScopes`,
+//      e.g. the density core's purity block): each rule that block sets is
+//      probed over the files it reaches, and the rule each such file resolves
+//      must be the value the block sets (a later block or a nested config
+//      that weakens it is refused). `suppressionProblems`
 //      covers the comment-free twin: ESLint's bulk `eslint-suppressions.json`,
 //      which the CLI applies by default and the API only under
 //      `applySuppressions: true` (the probe does not set it), plus the eslint
@@ -66,7 +72,12 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { additiveGuardProblems } = require('./additive-guard-reach.cjs');
+const {
+  directiveControls,
+  inlineConfigProblems,
+  inlineSuppression,
+} = require('./inline-directive-probe.cjs');
 
 const RULE = 'no-restricted-syntax';
 const SANCTIONED_KEYS = new Set(['files', 'ignores', 'rules', 'name']);
@@ -74,58 +85,6 @@ const SANCTIONED_KEYS = new Set(['files', 'ignores', 'rules', 'name']);
 const MATCH_KEYS = ['files', 'ignores', 'basePath'];
 const PROBE_MESSAGE = 'redaction-guard-reach probe';
 const MAX_EXAMPLES = 3;
-
-/**
- * Every inline-configuration shape that can switch `no-restricted-syntax` off
- * (or weaken it) for the code it covers. Each one is prepended to the canary
- * on every run and must be refused by `inlineSuppression`: a positive control
- * that the detector is not vacuous. Ratcheted by the caller, so dropping a
- * form is a manifest change.
- */
-const INLINE_DIRECTIVE_CONTROLS = [
-  `/* eslint ${RULE}: off */`,
-  `/* eslint ${RULE}: warn */`,
-  `/* eslint ${RULE}: ["error", { "selector": "DebuggerStatement" }] */`,
-  '/* eslint-disable */',
-  `/* eslint-disable ${RULE} */`,
-  `/* eslint-disable ${RULE} -- with a justification */`,
-  `// eslint-disable-next-line ${RULE}`,
-  `/* eslint-disable-next-line ${RULE} */`,
-  '// eslint-disable-next-line',
-  // Shapes that need code on their own line, or a range: each is a prefix of
-  // complete lines, so it still precedes the canary.
-  `void 0; // eslint-disable-line ${RULE}`,
-  `void 0; /* eslint-disable-line no-console, ${RULE} */`,
-  `/* eslint-disable no-console, ${RULE} */`,
-  `/* eslint-disable ${RULE} */\nvoid 0;\n/* eslint-enable ${RULE} */`,
-];
-
-/**
- * What a file's own inline configuration did to the nonce-tagged `*` probe,
- * or null when it did nothing. `result` is one ESLint lint result.
- */
-function inlineSuppression(result, nonce) {
-  const fatal = result.messages.find((m) => m.fatal);
-  if (fatal) return `does not parse (${fatal.message}), so its directives cannot be read`;
-  const suppressed = (result.suppressedMessages || []).filter((m) => m.ruleId === RULE);
-  if (suppressed.length) {
-    const lines = [...new Set(suppressed.map((m) => m.line))].sort((a, b) => a - b);
-    const shown =
-      lines.slice(0, MAX_EXAMPLES).join(', ') + (lines.length > MAX_EXAMPLES ? ', ...' : '');
-    return `an eslint-disable directive suppresses \`${RULE}\` on ${lines.length} line(s) (${shown})`;
-  }
-  const own = result.messages.filter((m) => m.ruleId === RULE);
-  if (own.length === 0) {
-    return `an inline \`/* eslint ${RULE}: ... */\` comment switches the rule off or replaces its selectors`;
-  }
-  if (own.some((m) => m.message !== nonce)) {
-    return `an inline \`/* eslint ${RULE}: ... */\` comment replaces its selectors`;
-  }
-  if (own.some((m) => m.severity !== 2)) {
-    return `an inline \`/* eslint ${RULE}: ... */\` comment lowers it below error`;
-  }
-  return null;
-}
 
 /**
  * One violation of every §4.6 Layer-1 selector (and, at the end, the two
@@ -278,10 +237,18 @@ function findUnique(configs, predicate, what, problems) {
  *   drops the comment-free half fails rather than passing.
  * @param {(relFile: string) => string} [opts.readSource]  a guarded file's real text, for the
  *   inline-configuration check. Default: read it from disk under `cwd`; a self-test injects text.
+ * @param {string[]} [opts.additiveScopes]  the ratcheted `files`/`ignores` strings of the
+ *   ADDITIVE guard blocks (the additive-guard-scopes sentinel list). Every block whose `files`
+ *   and `ignores` all come from this list is an additive guard: each rule it sets is probed for
+ *   inline configuration over the SDK files it reaches. A non-empty list that matches no block
+ *   is a problem (fail closed).
  * @param {typeof import('eslint').ESLint} [opts.ESLint]
- * @returns {Promise<{problems: string[], sourceBypassProblems: string[], ignoredSdkFiles: string[], layer1Selectors: string[], projectionSelectors: string[], inlineDirectiveControls: string[]}>}
+ * @returns {Promise<{problems: string[], sourceBypassProblems: string[], checkProblems: string[], guardedFiles: string[], ignoredSdkFiles: string[], layer1Selectors: string[], projectionSelectors: string[], inlineDirectiveControls: string[]}>}
  *   `problems` are eslint.config.js defects; `sourceBypassProblems` are the guard switched off
- *   from outside it (an SDK file's inline config, a suppressions file, a lint flag).
+ *   from outside it (an SDK file's inline config, a suppressions file, a lint flag);
+ *   `checkProblems` are this check failing to establish its own verdict (a blind positive
+ *   control, a lint that did not run) — fail closed, but not a bypass to remove;
+ *   `guardedFiles` are the SDK files some guard block (sanctioned or additive) reaches.
  */
 async function guardReachProblems({
   configs,
@@ -292,6 +259,7 @@ async function guardReachProblems({
   rootConfigFile,
   readSource,
   suppressionInputs,
+  additiveScopes = [],
   ESLint,
 }) {
   const Eslint = ESLint || require('eslint').ESLint;
@@ -300,8 +268,14 @@ async function guardReachProblems({
   // Steps 6 and 7: the guard switched off from OUTSIDE eslint.config.js (an
   // SDK file's own comments, a suppressions file, a lint flag), reported apart.
   const sourceBypassProblems = [];
+  // The check's own failures (a blind control, a lint that did not run).
+  const checkProblems = [];
+  const guardedFiles = new Set();
+  const controls = new Set(directiveControls(RULE));
   const empty = {
     sourceBypassProblems: [],
+    checkProblems: [],
+    guardedFiles: [],
     ignoredSdkFiles: [],
     layer1Selectors: [],
     projectionSelectors: [],
@@ -533,18 +507,51 @@ async function guardReachProblems({
     // allowed as the CLI allows it; a report the file's own comments
     // suppress, re-severity or replace is a guard switched off by a comment.
     const guarded = [...targets.keys()].filter((f) => !ignored.has(f)).sort();
-    if (guarded.length) {
-      sourceBypassProblems.push(
-        ...(await inlineConfigProblems(Eslint, cwd, configs, lintOptions, guarded, read))
-      );
-    }
+    for (const f of guarded) guardedFiles.add(f);
+    const verdict = await inlineConfigProblems({
+      Eslint,
+      cwd,
+      configs,
+      lintOptions,
+      target: {
+        rule: RULE,
+        files: guarded,
+        canary: CANARY,
+        guard: 'the §4.6 guard for SDK source',
+        remedy:
+          'a sanctioned reader belongs in the package-guard-exemptions list in eslint.config.js',
+      },
+      read,
+    });
+    sourceBypassProblems.push(...verdict.bypass);
+    checkProblems.push(...verdict.check);
+  }
+
+  // 6b. The ADDITIVE guard blocks (e.g. the density core's purity block): the
+  // same inline-configuration probe, for each rule the block sets, over the
+  // SDK files it reaches; and each of those files must resolve the rule as
+  // the block sets it.
+  if (whole) {
+    await additiveGuardProblems({
+      Eslint,
+      cwd,
+      configs,
+      lintOptions,
+      additiveScopes,
+      probeReach: (block) => probeReach(Eslint, cwd, globalIgnores, block, abs, rel),
+      describeBlock,
+      ignored: new Set(ignoredSdkFiles),
+      whole,
+      read,
+      out: { problems, sourceBypassProblems, checkProblems, guardedFiles, controls },
+    });
   }
 
   // 7. The comment-free twin: bulk suppressions and guard-defeating lint flags.
   if (suppressionInputs) {
     sourceBypassProblems.push(...suppressionProblems(suppressionInputs));
   } else if (rootConfigFile) {
-    sourceBypassProblems.push(
+    checkProblems.push(
       'no suppressionInputs were passed with rootConfigFile, so eslint-suppressions.json and ' +
         'the lint commands were not read (fail closed)'
     );
@@ -553,90 +560,13 @@ async function guardReachProblems({
   return {
     problems,
     sourceBypassProblems,
+    checkProblems,
+    guardedFiles: [...guardedFiles].sort(),
     ignoredSdkFiles: ignoredSdkFiles.sort(),
     layer1Selectors: [...new Set(l1Selectors || [])].sort(),
     projectionSelectors: [...new Set(projSelectorList)].sort(),
-    inlineDirectiveControls: [...INLINE_DIRECTIVE_CONTROLS].sort(),
+    inlineDirectiveControls: [...controls].sort(),
   };
-}
-
-/** Step 6: problems with inline configuration in `guarded` (repo-relative) files. */
-async function inlineConfigProblems(Eslint, cwd, configs, lintOptions, guarded, read) {
-  const problems = [];
-  const nonce = `redaction-guard-reach inline probe ${randomUUID()}`;
-  const probe = {
-    files: ['**/*.ts', '**/*.tsx'],
-    rules: { [RULE]: ['error', { selector: '*', message: nonce }] },
-  };
-  const base = lintOptions || { cwd, overrideConfigFile: true, overrideConfig: configs };
-  const prior = base.overrideConfig;
-  const priorList = prior === undefined ? [] : Array.isArray(prior) ? prior : [prior];
-  let eslint;
-  try {
-    eslint = new Eslint({
-      ...base,
-      overrideConfig: [...priorList, probe],
-      // What the CLI does: inline config is honoured unless the config itself
-      // sets `linterOptions.noInlineConfig`.
-      allowInlineConfig: true,
-      ruleFilter: ({ ruleId }) => ruleId === RULE,
-    });
-  } catch (e) {
-    return [`could not build the inline-configuration probe: ${e.message}`];
-  }
-  const lintAs = async (text, f) => {
-    const [result] = await eslint.lintText(text, { filePath: path.resolve(cwd, f) });
-    if (!result) throw new Error('no lint result');
-    return inlineSuppression(result, nonce);
-  };
-
-  // Positive control, on every run: each directive form, prepended to the
-  // canary and linted as the first guarded file, must be refused — and the
-  // canary alone, or under a directive for another rule, must not be.
-  const host = guarded[0];
-  try {
-    const blind = [];
-    for (const control of INLINE_DIRECTIVE_CONTROLS) {
-      if ((await lintAs(`${control}\n${CANARY}`, host)) === null) blind.push(control);
-    }
-    if (blind.length) {
-      problems.push(
-        `the inline-configuration check did not see ${blind.length} injected directive(s) ` +
-          `(first: ${JSON.stringify(blind[0])}) when the canary was linted as ${host}; it would ` +
-          `pass a real one too (fail closed)`
-      );
-    }
-    for (const clean of [CANARY, `// eslint-disable-next-line no-console\n${CANARY}`]) {
-      const verdict = await lintAs(clean, host);
-      if (verdict !== null) {
-        problems.push(
-          `the inline-configuration check refused the clean canary linted as ${host} (${verdict}); ` +
-            `it cannot tell a directive for another rule from one for \`${RULE}\` (fail closed)`
-        );
-      }
-    }
-  } catch (e) {
-    return [...problems, `could not run the inline-configuration control as ${host}: ${e.message}`];
-  }
-
-  const offending = [];
-  for (const f of guarded) {
-    let verdict;
-    try {
-      verdict = await lintAs(read(f), f);
-    } catch (e) {
-      problems.push(`could not lint ${f} for inline configuration: ${e.message}`);
-      break;
-    }
-    if (verdict !== null) offending.push({ f, verdict });
-  }
-  for (const { f, verdict } of offending) {
-    problems.push(
-      `${f}: ${verdict}. Inline configuration may not switch the §4.6 guard off for SDK source — ` +
-        `a sanctioned reader belongs in the package-guard-exemptions list in eslint.config.js`
-    );
-  }
-  return problems;
 }
 
 /**
@@ -787,24 +717,45 @@ function trackedSuppressionInputs(cwd, srcPrefix) {
 
 /**
  * The shell commands of a YAML file: every non-comment line, with backslash
- * continuations joined, and a folded block (`run: >`) joined into one line
- * (YAML folds it into one shell command). `line` is the 1-based first line.
+ * continuations joined, and a folded block (`run: >`) or a multi-line plain or
+ * quoted scalar (`run: npm run lint` continued on deeper lines) joined into
+ * one line (YAML folds each into one shell command). Deliberately not a YAML
+ * parse: a line that is not valid YAML is still scanned. `line` is the
+ * 1-based first line.
  */
 function yamlCommands(text) {
   const lines = text.split(/\r?\n/);
   const out = [];
   const indent = (l) => l.length - l.trimStart().length;
+  // The column continuation lines must pass: a folded block's are indented
+  // past its key line; a multi-line plain or quoted scalar's
+  // (`run: npm run lint` + an indented `--rule ...` line) past its key.
+  // In a plain scalar a `#` line is a comment that ends it; in a folded block
+  // it is content.
+  const more = (i, base, plain = false) =>
+    i + 1 < lines.length &&
+    (lines[i + 1].trim() === '' || indent(lines[i + 1]) > base) &&
+    !(plain && /^\s*#/.test(lines[i + 1]));
   for (let i = 0; i < lines.length; i++) {
     const start = i;
     let cmd = lines[i];
-    if (/:\s*>[-+]?\s*$/.test(cmd)) {
+    const inline = /^(\s*(?:-\s+)?)[^\s#'"][^:#]*:\s+(?![|>])\S/.exec(cmd);
+    if (/:\s*>[-+]?\d*\s*$/.test(cmd)) {
       const base = indent(cmd);
       const folded = [];
-      while (i + 1 < lines.length && (lines[i + 1].trim() === '' || indent(lines[i + 1]) > base)) {
-        folded.push(lines[++i].trim());
-      }
+      while (more(i, base)) folded.push(lines[++i].trim());
       cmd = folded.join(' ');
+    } else if (inline && more(i, inline[1].length, true)) {
+      // A key with its value on the same line followed by deeper lines can
+      // only be one multi-line scalar, which YAML folds into one line.
+      const parts = [cmd];
+      while (more(i, inline[1].length, true)) parts.push(lines[++i].trim());
+      cmd = parts.filter((p) => p !== '').join(' ');
     }
+    // A quoted scalar value (`run: "npx eslint src --rule ..."`) is one shell
+    // command, not one quoted word: unwrap the YAML quotes.
+    const quoted = /^(\s*(?:-\s+)?[^\s#'"][^:#]*:\s+)(["'])([\s\S]*)\2\s*$/.exec(cmd);
+    if (quoted) cmd = quoted[1] + quoted[3];
     while (/\\\s*$/.test(cmd) && i + 1 < lines.length) {
       cmd = cmd.replace(/\\\s*$/, ' ') + lines[++i];
     }
@@ -920,8 +871,13 @@ module.exports = {
   trackedSuppressionInputs,
   guardDefeatingFlags,
   inlineSuppression,
+  yamlCommands,
+  words,
+  isEslintBin,
+  eslintArgs,
   GUARD_DEFEATING_FLAGS,
   PROBE_MESSAGE,
   CANARY,
-  INLINE_DIRECTIVE_CONTROLS,
+  /** The §4.6 rule's directive forms (the positive control's list for it). */
+  INLINE_DIRECTIVE_CONTROLS: directiveControls(RULE),
 };
