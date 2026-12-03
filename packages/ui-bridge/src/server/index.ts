@@ -71,6 +71,7 @@ export {
   type TabInfo,
   type TransportDiagnostics,
   type CommandRelayOptions,
+  type QueueCommandOptions,
 } from './command-relay';
 
 // What became of a result a tab posted (resolveCommand / rejectCommand)

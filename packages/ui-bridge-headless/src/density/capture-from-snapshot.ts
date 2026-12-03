@@ -20,6 +20,7 @@
  * |---|---|
  * | an error envelope (`success: false`), or the adapter throws | `unknown{producer_failed}` |
  * | `_meta.stale` | `unknown{stale_input}` |
+ * | `_meta.answeredBy` absent (or a bare snapshot) | provenance `answeringTab: null` (UNKNOWN, never the requested tab) |
  * | no `elements` array, or no usable `viewport` block | `unknown{input_missing}` |
  * | zero elements and zero components | `unknown{producer_not_run}` |
  * | the role probe does not match | `unknown{input_missing}` (a snapshot taken as this role is the missing input) |
@@ -475,6 +476,10 @@ export function captureDensityFromSnapshot(
 
   let observedAt: number | null = null;
   let snapshotId: string | null = null;
+  // The tab whose answer the snapshot is, as the relay named it
+  // (`_meta.answeredBy`); `null` is UNKNOWN — a bare snapshot, or an envelope
+  // that names none — and is never filled in with the tab that was asked.
+  let answeringTab: string | null = null;
   const prov = (coverage?: {
     considered: number;
     measured: number;
@@ -490,6 +495,7 @@ export function captureDensityFromSnapshot(
         schema: DENSITY_CAPTURE_SCHEMA,
         snapshotId,
         targetsHash,
+        answeringTab,
       },
     });
 
@@ -506,6 +512,7 @@ export function captureDensityFromSnapshot(
         );
       }
       const meta = isRecord(input._meta) ? input._meta : null;
+      answeringTab = meta ? nonEmpty(meta.answeredBy) : null;
       if (meta && meta.stale === true) {
         return Observation.unknown(
           'stale_input',

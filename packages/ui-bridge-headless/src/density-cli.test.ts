@@ -15,12 +15,16 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { missingOutputMessage } from '../../../test-support/build-if-stale.mjs';
 import {
+  DENSITY_CLI_VERBS,
   measureDensityCell,
   runDensityCli,
+  runDensityCliProcess,
   sameFileOnDisk,
+  type DensityCliHost,
   type DensityCliIo,
+  type DensityCliStream,
 } from './density-cli';
-import { parseDensityTargets } from './density/index';
+import { DENSITY_CLI_VERBS as CORE_DENSITY_CLI_VERBS, parseDensityTargets } from './density/index';
 
 /**
  * `ui-bridge-density measure`, run as the built bin (dist/density-cli.js) over
@@ -1368,5 +1372,101 @@ describe('measureDensityCell: reach per ask (Phase 5)', () => {
       { block: 'path:/html/body/main/article', firstScreenPx: 600, displacementPx: (5 * 40) / 6 },
     ]);
     expect(v.possiblyUnclaimed!.list).toEqual([]);
+  });
+});
+
+/**
+ * A stand-in stderr whose reader is gone: every write fails. `mode` says how
+ * the failure reaches the run — an EPIPE `error` event that arrives before the
+ * write's own callback (which then never comes), or a write that throws.
+ */
+function closedStderr(mode: 'epipe-event' | 'throws'): DensityCliStream & { lines: string[] } {
+  const listeners: Array<(err: NodeJS.ErrnoException) => void> = [];
+  const lines: string[] = [];
+  return {
+    lines,
+    write(text: string) {
+      lines.push(text);
+      if (mode === 'throws') {
+        throw Object.assign(new Error('write after end'), { code: 'ERR_STREAM_DESTROYED' });
+      }
+      queueMicrotask(() => {
+        const err = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+        for (const l of listeners) l(err);
+      });
+      return false;
+    },
+    on(_event: 'error', listener: (err: NodeJS.ErrnoException) => void) {
+      listeners.push(listener);
+    },
+  };
+}
+
+/** A stdout that accepts every write at once. */
+function openStdout(): DensityCliStream {
+  return {
+    write(_text: string, done?: (err?: Error | null) => void) {
+      if (done) queueMicrotask(() => done(null));
+      return true;
+    },
+    on() {},
+  };
+}
+
+/** A host whose run fails with a bug, over `stderr`; `exits` records every exit asked for. */
+function failingHost(stderr: DensityCliStream): { host: DensityCliHost; exits: number[] } {
+  const exits: number[] = [];
+  const host: DensityCliHost = {
+    argv: ['measure', '--snapshot', 'x.json', '--role', 'buyer'],
+    trace: false,
+    stdout: openStdout(),
+    stderr,
+    onSignal: () => {},
+    exit: (code) => {
+      exits.push(code);
+    },
+    setExitCode: () => {},
+    io: {
+      readFile: () => '',
+      readStdin: () => Promise.resolve(''),
+      writeFile: () => {},
+    },
+    run: () => Promise.reject(new Error('synthetic bug in the run')),
+  };
+  return { host, exits };
+}
+
+describe('ui-bridge-density: an internal error with stderr closed', () => {
+  it('an internal error exits 1 when stderr reports EPIPE before the write completes', async () => {
+    const stderr = closedStderr('epipe-event');
+    const { host, exits } = failingHost(stderr);
+    await runDensityCliProcess(host);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(stderr.lines[0]).toContain('ui-bridge-density: internal error: ');
+    expect(exits[0]).toBe(1);
+  });
+
+  it('an internal error exits 1 when the write to a closed stderr throws', async () => {
+    const stderr = closedStderr('throws');
+    const { host, exits } = failingHost(stderr);
+    await runDensityCliProcess(host);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(exits).toEqual([1]);
+  });
+});
+
+describe('ui-bridge-density: the verb list', () => {
+  it('the CLI verb list is the density core list, vendored, not a second literal', () => {
+    // One list (plan D4): the bin exports the vendored core's own array.
+    expect(DENSITY_CLI_VERBS).toBe(CORE_DENSITY_CLI_VERBS);
+    expect([...DENSITY_CLI_VERBS]).toEqual([
+      'init',
+      'lint',
+      'measure',
+      'assert',
+      'plan',
+      'fit',
+      'diff',
+    ]);
   });
 });

@@ -57,6 +57,7 @@
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isEntryModule } from './entry-guard.js';
 import { redactSecrets } from './redact-secrets.js';
+import { DENSITY_CLI_VERBS } from './density/index.js';
 import {
   DensityCliArgError,
   densityCliVersion,
@@ -116,6 +117,8 @@ export {
   type DensityAssertReport,
 } from './density-cli-assert.js';
 export type { DensityInitArgs, DensityLintArgs } from './density-cli-lint.js';
+/** The verbs this build runs: the core's one list (`density/cli-verbs.ts`), vendored. */
+export { DENSITY_CLI_VERBS, type DensityCliVerb } from './density/index.js';
 
 const USAGE = `ui-bridge-density — reach per role, from a UI Bridge control snapshot
 
@@ -182,17 +185,6 @@ export type DensityCliArgs =
   | DensityPlanningArgs
   | { verb: 'help' }
   | { verb: 'version' };
-
-/** The verbs this build runs. */
-export const DENSITY_CLI_VERBS = [
-  'init',
-  'lint',
-  'measure',
-  'assert',
-  'plan',
-  'fit',
-  'diff',
-] as const;
 
 function parseMeasureArgs(rest: readonly string[]): DensityMeasureArgs | { verb: 'help' } {
   const values = readDensityFlags(rest, { ...DENSITY_CELL_FLAGS, '--capture-out': 'once' }, USAGE);
@@ -289,10 +281,46 @@ const SIGNAL_EXIT: Record<'SIGHUP' | 'SIGINT' | 'SIGTERM', number> = {
   SIGTERM: 143,
 };
 
-/** Set once main() has failed with a bug and is writing its stack before exit 1. */
-let internalErrorExit = false;
+/** A signal whose interruption the command types (exit 128 + n). */
+export type DensityCliSignal = keyof typeof SIGNAL_EXIT;
 
-async function main(): Promise<void> {
+/** A standard stream as the command drives it: a write with a completion callback, and its errors. */
+export interface DensityCliStream {
+  write(text: string, done?: (err?: Error | null) => void): unknown;
+  on(event: 'error', listener: (err: NodeJS.ErrnoException) => void): unknown;
+}
+
+/**
+ * The process one bin run drives. The bin passes the real one; a test passes a
+ * stand-in, so a closed stderr or a signal mid-write can be driven without a
+ * child process (and on Windows, where a child gets no catchable SIGTERM).
+ */
+export interface DensityCliHost {
+  /** The arguments after the script path. */
+  argv: readonly string[];
+  /** The opt-in step trace on stderr (`UI_BRIDGE_DENSITY_TRACE=1`). */
+  trace: boolean;
+  stdout: DensityCliStream;
+  stderr: DensityCliStream;
+  onSignal(signal: DensityCliSignal, handler: () => void): void;
+  /** End the process at once with `code` (`process.exit`). */
+  exit(code: number): void;
+  /** The code the process ends with once nothing is left to do (`process.exitCode`). */
+  setExitCode(code: number): void;
+  /** The file and standard-input half of the run's I/O. */
+  io: Omit<DensityCliIo, 'stdout' | 'stderr'>;
+  /** The run itself: `runDensityCli`, unless a test stands one in. */
+  run?: typeof runDensityCli;
+}
+
+/**
+ * One bin run over `host`: the run, its signal handling, its stream errors, and
+ * its exit code. An internal error (a bug, or a stdout that failed other than
+ * by its reader going away) exits 1 whatever then happens to stderr — a closed
+ * or broken stderr cannot turn it into a 0 — and a signal that arrives while
+ * that error is being written ends the run at once with the signal's own code.
+ */
+export async function runDensityCliProcess(host: DensityCliHost): Promise<void> {
   let step: DensityCliStep = 'parse-args';
   // Set once anything is on stdout (the report, the usage, the version): an
   // interruption after that point must not append a second document.
@@ -301,27 +329,36 @@ async function main(): Promise<void> {
   // still flushing prints nothing more and exits at once (a flush to a reader
   // that stopped reading may never complete).
   let interrupting = false;
-  const argv = process.argv.slice(2);
+  const argv = [...host.argv];
   // The verb named on the command line, when it is one; `null` before any.
   const command = (DENSITY_CLI_VERBS as readonly string[]).includes(argv[0] ?? '') ? argv[0] : null;
   // The code a signal ends the run with, once one has arrived.
   let signalCode: number | null = null;
+  // Set once the run has failed with a bug and the line reporting it is being
+  // written: from then on the run's code is 1 (or a signal's), never the 0 of
+  // a run that decided nothing.
+  let internalError = false;
+  // The code runDensityCli returned, once it has.
+  let runCode: number | null = null;
   // Writes to stdout or stderr still in flight; what the run printed is out
   // only when this is 0.
   let pending = 0;
   const exitWhenFlushed = (exitCode: number): void => {
     // A queued write is not yet a delivered one: where the streams' writes may
     // be asynchronous (Node's process-I/O note), exiting now could drop a tail.
-    if (pending === 0) process.exit(exitCode);
+    if (pending === 0) {
+      host.exit(exitCode);
+      return;
+    }
     let left = 2;
     const done = (): void => {
       left--;
-      if (left === 0) process.exit(exitCode);
+      if (left === 0) host.exit(exitCode);
     };
-    process.stdout.write('', done);
-    process.stderr.write('', done);
+    host.stdout.write('', done);
+    host.stderr.write('', done);
   };
-  const tracked = (stream: NodeJS.WriteStream, text: string): void => {
+  const tracked = (stream: DensityCliStream, text: string): void => {
     pending++;
     stream.write(text, () => {
       pending--;
@@ -329,36 +366,57 @@ async function main(): Promise<void> {
   };
   // Set once runDensityCli has returned: the run's code is decided.
   let finished = false;
-  const reachedCode = (): number =>
-    signalCode ?? (typeof process.exitCode === 'number' ? process.exitCode : 0);
-  for (const stream of [process.stdout, process.stderr]) {
+  const reachedCode = (): number => signalCode ?? (internalError ? 1 : (runCode ?? 0));
+  // Report an internal error on stderr and exit once the line is written (an
+  // asynchronous stderr could drop it). The code is read when the exit
+  // happens, so a write that fails, a stderr whose reader is gone, or one that
+  // throws still ends the run with 1.
+  const exitWithInternalError = (text: string): void => {
+    internalError = true;
+    try {
+      host.stderr.write(text, () => host.exit(reachedCode()));
+    } catch {
+      host.exit(reachedCode());
+    }
+  };
+  for (const stream of [host.stdout, host.stderr]) {
     stream.on('error', (err: NodeJS.ErrnoException) => {
-      // The reader went away (`| head`, a closed terminal after SIGHUP):
-      // nothing is left to tell it, so the run ends with the code it reached.
-      if (err.code === 'EPIPE' || err.code === 'EIO' || signalCode !== null) {
-        process.exit(reachedCode());
+      // The reader went away (`| head`, a closed terminal after SIGHUP), or the
+      // run's code is already decided by a signal or an internal error:
+      // nothing is left to tell anyone, so the run ends with the code it reached.
+      if (err.code === 'EPIPE' || err.code === 'EIO' || signalCode !== null || internalError) {
+        host.exit(reachedCode());
+        return;
       }
-      if (stream === process.stdout) {
+      if (stream === host.stdout) {
         // Exit once the line is written, as every other exit here does.
-        process.stderr.write(`ui-bridge-density: internal error: stdout: ${redactSecrets(err.message)}\n`, () =>
-          process.exit(1)
+        exitWithInternalError(
+          `ui-bridge-density: internal error: stdout: ${redactSecrets(err.message)}\n`
         );
         return;
       }
-      process.exit(1);
+      host.exit(1);
     });
   }
-  for (const signal of Object.keys(SIGNAL_EXIT) as Array<keyof typeof SIGNAL_EXIT>) {
-    process.on(signal, () => {
+  for (const signal of Object.keys(SIGNAL_EXIT) as DensityCliSignal[]) {
+    host.onSignal(signal, () => {
       const code = SIGNAL_EXIT[signal];
-      // A bug is being reported (exit 1 once its stack is written): a signal
-      // now is not an interruption of the run.
-      if (internalErrorExit) return;
+      // A bug is being reported, and the line may never flush (a reader that
+      // stopped reading). The signal still types the run's end: it exits at
+      // once with the first signal's code, as an interruption does.
+      if (internalError) {
+        signalCode ??= code;
+        host.exit(signalCode);
+        return;
+      }
       // A second signal while the first one's flush is pending ends the run at
       // once (a reader that stopped reading may never let it complete): with
       // the run's own code if it had answered, else with the FIRST signal's,
       // which the interrupted document already names.
-      if (interrupting) process.exit(finished ? reachedCode() : printed ? 0 : (signalCode ?? code));
+      if (interrupting) {
+        host.exit(finished ? reachedCode() : printed ? 0 : (signalCode ?? code));
+        return;
+      }
       interrupting = true;
       // The run already answered — the report, the usage or the version on
       // stdout, or a usage error on stderr, with its code decided. Signals are
@@ -368,7 +426,7 @@ async function main(): Promise<void> {
       // printed is flushed.
       if (finished || printed) {
         tracked(
-          process.stderr,
+          host.stderr,
           `ui-bridge-density: ${signal} after the verdict was printed; the verdict stands\n`
         );
         exitWhenFlushed(finished ? reachedCode() : 0);
@@ -377,50 +435,65 @@ async function main(): Promise<void> {
       signalCode = code;
       const doc = `${JSON.stringify({ command, interrupted: { signal, step } }, null, 2)}\n`;
       // Exit only once the document is flushed: on a pipe, a write followed
-      // at once by process.exit can drop it.
-      process.stdout.write(doc, () => process.exit(code));
+      // at once by an exit can drop it.
+      host.stdout.write(doc, () => host.exit(code));
     });
   }
-  const code = await runDensityCli(
-    argv,
-    {
+  let code: number;
+  try {
+    code = await (host.run ?? runDensityCli)(
+      argv,
+      {
+        ...host.io,
+        stdout: (t) => {
+          // Once a signal has printed the interrupted verdict, that verdict is
+          // the run's one document: a report finishing in the same turn is dropped.
+          if (signalCode !== null) return;
+          tracked(host.stdout, t);
+          // Any document on stdout (the report, the usage, the version) is the
+          // run's answer; an interruption after it prints nothing more.
+          printed = true;
+        },
+        stderr: (t) => tracked(host.stderr, t),
+      },
+      (s) => {
+        step = s;
+        // Opt-in progress trace on stderr, so a caller (or a test) can tell which
+        // step a run has reached without reading its stdout.
+        if (host.trace) host.stderr.write(`ui-bridge-density: step ${s}\n`);
+      }
+    );
+  } catch (err) {
+    exitWithInternalError(
+      `ui-bridge-density: internal error: ${redactSecrets(err instanceof Error ? (err.stack ?? err.message) : String(err))}\n`
+    );
+    return;
+  }
+  runCode = code;
+  host.setExitCode(code);
+  finished = true;
+}
+
+if (isEntryModule(import.meta.url)) {
+  void runDensityCliProcess({
+    argv: process.argv.slice(2),
+    trace: process.env.UI_BRIDGE_DENSITY_TRACE === '1',
+    stdout: process.stdout,
+    stderr: process.stderr,
+    onSignal: (signal, handler) => {
+      process.on(signal, handler);
+    },
+    exit: (code) => process.exit(code),
+    setExitCode: (code) => {
+      process.exitCode = code;
+    },
+    io: {
       readFile: (p) => readFileSync(p, 'utf8'),
       readStdin,
       writeFile: (p, t) => writeFileSync(p, t),
       exists: (p) => existsSync(p),
       sameFile: sameFileOnDisk,
       removeFile: (p) => unlinkSync(p),
-      stdout: (t) => {
-        // Once a signal has printed the interrupted verdict, that verdict is
-        // the run's one document: a report finishing in the same turn is dropped.
-        if (signalCode !== null) return;
-        tracked(process.stdout, t);
-        // Any document on stdout (the report, the usage, the version) is the
-        // run's answer; an interruption after it prints nothing more.
-        printed = true;
-      },
-      stderr: (t) => tracked(process.stderr, t),
     },
-    (s) => {
-      step = s;
-      // Opt-in progress trace on stderr, so a caller (or a test) can tell which
-      // step a run has reached without reading its stdout.
-      if (process.env.UI_BRIDGE_DENSITY_TRACE === '1') {
-        process.stderr.write(`ui-bridge-density: step ${s}\n`);
-      }
-    }
-  );
-  process.exitCode = code;
-  finished = true;
-}
-
-if (isEntryModule(import.meta.url)) {
-  main().catch((err: unknown) => {
-    internalErrorExit = true;
-    // Exit once the stack is written: an asynchronous stderr could drop it.
-    process.stderr.write(
-      `ui-bridge-density: internal error: ${redactSecrets(err instanceof Error ? (err.stack ?? err.message) : String(err))}\n`,
-      () => process.exit(1)
-    );
   });
 }

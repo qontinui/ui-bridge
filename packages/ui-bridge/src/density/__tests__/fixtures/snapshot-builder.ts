@@ -223,12 +223,12 @@ export function densityTestSnapshot(spec: DensityTestSnapshotSpec): DensityTestS
 /** The relay's answer around a snapshot. */
 export function densityTestEnvelope(
   snapshot: DensityTestSnapshot,
-  meta?: { stale?: boolean; cacheAgeMs?: number }
+  meta?: { stale?: boolean; cacheAgeMs?: number; answeredBy?: string }
 ): {
   success: true;
   data: DensityTestSnapshot;
   timestamp: number;
-  _meta?: { stale?: boolean; cacheAgeMs?: number };
+  _meta?: { stale?: boolean; cacheAgeMs?: number; answeredBy?: string };
 } {
   return {
     success: true,

@@ -204,6 +204,13 @@ export interface APIResponse<T = unknown> {
     cacheAgeMs?: number;
     fallback?: boolean;
     reason?: string;
+    /**
+     * The tab whose answer `data` is (the snapshot routes): the pinned tab,
+     * the primary, or the tab a failover settled on. Absent when the relay
+     * could not name one, which a reader holds as UNKNOWN — never as the tab
+     * it asked for.
+     */
+    answeredBy?: string;
   };
   /** Recovery suggestions for error responses */
   suggestions?: string[];
