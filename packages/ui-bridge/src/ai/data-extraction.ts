@@ -31,8 +31,9 @@ export interface NumberForm {
   decimals: number;
   /**
    * Digit counts of the groups after the leading one, left to right: `[3, 3]`
-   * for 1,234,567, `[2, 2, 3]` for 12,34,567 (lakh), `[]` with no thousands
-   * separator. The leading group's own width is not part of the form.
+   * for 1,234,567, `[2, 3]` for 12,34,567 and `[2, 2, 3]` for 1,23,45,678
+   * (lakh), `[]` with no thousands separator. The leading group's own width
+   * is not part of the form.
    */
   groups: number[];
 }
@@ -339,9 +340,10 @@ export function classifyDataType(value: string): { type: DataType; confidence: n
 function firstNumericRun(text: string): string {
   const run = /\d[\d.,]*/.exec(text);
   if (!run) return '';
-  // Only a minus sign directly before the run (spaces allowed) negates it, so
-  // `Year-to-date 1,234` stays positive.
-  const sign = /(?:^|[^\w])[-−]\s*$/.test(text.slice(0, run.index)) ? '-' : '';
+  // Only a minus sign directly before the run (spaces allowed) and not after a
+  // letter or digit of any script negates it, so `ID-5`, `Fuß-5` and `Код-5`
+  // stay positive.
+  const sign = /(?:^|[^\p{L}\p{N}_])[-−]\s*$/u.test(text.slice(0, run.index)) ? '-' : '';
   return sign + run[0].replace(/[.,]+$/, '');
 }
 

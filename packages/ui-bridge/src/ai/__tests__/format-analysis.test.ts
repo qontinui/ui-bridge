@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { analyzeFormat } from '../format-analysis';
+import { analyzeFormat, compareFormats } from '../format-analysis';
 
 describe('analyzeFormat', () => {
   const PATTERNS: Array<[string, string, string]> = [
@@ -35,5 +35,49 @@ describe('analyzeFormat', () => {
     const descriptor = analyzeFormat('el', 'Label', value);
     expect(descriptor.dataType).toBe(dataType);
     expect(descriptor.pattern).toBe(pattern);
+  });
+
+  it('analyzeFormat tells thousands-grouped 1.234.567 from decimal 1.234', () => {
+    expect(analyzeFormat('a', 'Total', '1.234').pattern).toBe('#.###');
+    expect(analyzeFormat('b', 'Total', '1.234.567').pattern).toBe('#.###.###');
+  });
+});
+
+describe('compareFormats', () => {
+  const strict = { lenientFormatting: false };
+  /** The mismatches for one label shown as `source` on one page and `target` on the other. */
+  const compare = (source: string, target: string) =>
+    compareFormats(
+      [analyzeFormat('s', 'Amount', source)],
+      [analyzeFormat('t', 'Amount', target)],
+      strict
+    );
+
+  it('compareFormats does not mismatch values that differ only in magnitude', () => {
+    expect(compare('999,500', '1,000,500')).toEqual([]);
+    expect(compare('1.234,56', '1.234.567,89')).toEqual([]);
+    expect(compare('1.234.567', '12.345.678')).toEqual([]);
+  });
+
+  it('compareFormats reports decimal 1.234 against thousands-grouped 1.234.567 as an error', () => {
+    const mismatches = compare('1.234', '1.234.567');
+    expect(mismatches).toHaveLength(1);
+    expect(mismatches[0].severity).toBe('error');
+    expect(mismatches[0].description).toBe(
+      'Format differs: source uses "#.###", target uses "#.###.###"'
+    );
+  });
+
+  it('compareFormats reports lakh 12,34,567 against western 1,234,567 as an error', () => {
+    const mismatches = compare('12,34,567', '1,234,567');
+    expect(mismatches).toHaveLength(1);
+    expect(mismatches[0].severity).toBe('error');
+    expect(mismatches[0].description).toBe(
+      'Format differs: source uses "#,##,###", target uses "#,###,###"'
+    );
+  });
+
+  it('compareFormats still reports a different decimal count', () => {
+    expect(compare('1,234.5', '1,234.56')).toHaveLength(1);
   });
 });
