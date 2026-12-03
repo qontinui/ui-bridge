@@ -409,7 +409,7 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
     expect(r.success).toBe(true);
     expect(r.data.hasErrors).toBeNull();
     expect(r.data.hasErrorsUnmeasuredReason).toBe(CAPTURE_MSG);
-    expect(r._meta).toEqual({ stale: false, cacheAgeMs: 0 });
+    expect(r._meta).toEqual({ stale: false, cacheAgeMs: 0, answeredBy: 'tab-a' });
     // The measured fields still answer from the pinned tab.
     expect(r.data.visibleElementCount).toBe(1);
   });
@@ -425,7 +425,7 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
     expect(r.success).toBe(true);
     expect(r.data.hasErrors).toBeNull();
     expect(r.data.hasErrorsUnmeasuredReason).toBe(CAPTURE_MSG);
-    expect(r._meta).toEqual({ stale: false, cacheAgeMs: 0 });
+    expect(r._meta).toEqual({ stale: false, cacheAgeMs: 0, answeredBy: 'tab-a' });
   });
 
   it('pinned, the tab never answers getConsoleErrors → null with a "did not answer" reason, live snapshot _meta', async () => {
@@ -441,7 +441,7 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
     expect(r.data.hasErrorsUnmeasuredReason).toMatch(
       /^the pinned tab did not answer getConsoleErrors \(.+\), so its console errors are UNKNOWN \(not zero\)$/
     );
-    expect(r._meta).toEqual({ stale: false, cacheAgeMs: 0 });
+    expect(r._meta).toEqual({ stale: false, cacheAgeMs: 0, answeredBy: 'tab-a' });
   });
 
   it('pinned, the tab answers getConsoleErrors with a non-object → null with the no-errors-object reason', async () => {
