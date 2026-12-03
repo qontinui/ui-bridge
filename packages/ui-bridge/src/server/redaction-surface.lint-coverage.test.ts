@@ -462,4 +462,83 @@ describe('the lint-coverage check of the redaction-surface ratchet', () => {
     // `${{ github.workspace }}` is still the repo root for cd.
     expect(ciProblems(WORKFLOW('cd ${{ github.workspace }} && npm run lint'))).toBe('');
   });
+
+  // ---- re-review of 46e4c576 ----
+  it('credits a later lint run after a failing || exit, but not after an exit that may pass', () => {
+    // A narrow first run, then the run that covers the guarded files: the
+    // first run's failing exit must not hide the second.
+    for (const ciRun of [
+      '|\n          npx eslint packages/other || exit 1\n          npx eslint packages || exit 1',
+      '|\n          npx eslint packages/other || { echo "other failed"; exit 1; }\n          npx eslint packages',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toBe('');
+    }
+    // An exit that can end the script with success still hides what follows.
+    for (const ciRun of [
+      '|\n          npx eslint packages/other || exit 0\n          npx eslint packages',
+      '|\n          if [ -n "$SKIP" ]; then exit 0; fi\n          npx eslint packages',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toContain(NO_RUN);
+    }
+  });
+
+  it('explains a piped or || run in the uncovered-files refusal too', () => {
+    // The widening run is swallowed; the narrow one is credited, so the
+    // refusal is "does not lint", and it must still say why the other was not counted.
+    const problems = ciProblems(
+      WORKFLOW(
+        '|\n          npx eslint packages/ui-bridge/src/core\n          npx eslint packages || true'
+      )
+    );
+    expect(problems).toContain('.github/workflows/ci.yml job `lint-and-test` does not lint');
+    expect(problems).toContain('an eslint run followed by `||` or piped onward is not credited');
+    // The same for the root lint script, and for a wrapper: the narrow run is
+    // credited, the wrapped one is not, and the "does not lint" refusal says why.
+    const root = ciProblems(
+      WORKFLOW('npm run lint'),
+      'eslint packages/ui-bridge/src/core && xargs eslint packages'
+    );
+    const rootLine = root
+      .split('\n')
+      .find((l) => l.startsWith('the root `lint` script (package.json) does not lint'));
+    expect(rootLine).toContain('an eslint run behind `xargs` is not credited');
+  });
+
+  it('does not credit an || exit group that is piped onward or backgrounded', () => {
+    for (const ciRun of [
+      '|\n          npm run lint || { echo "lint failed"; exit 1; } | cat\n          echo done',
+      '|\n          npm run lint || { echo "lint failed"; exit 1; } &\n          echo done',
+    ]) {
+      expect(ciProblems(WORKFLOW(ciRun)), ciRun).toContain(NO_RUN);
+    }
+  });
+
+  it('applies forwarded arguments only to the lint script last command', () => {
+    const viaScript = (lint: string, ciRun: string) =>
+      lintCoverageProblems({
+        guardedFiles: GUARDED,
+        packageJson: pkg(lint),
+        workflow: { rel: '.github/workflows/ci.yml', text: WORKFLOW(ciRun) },
+        job: 'lint-and-test',
+      }).join('\n');
+    // `--version` lands on `echo ok`, so the eslint run before it still lints.
+    expect(viaScript('eslint packages && echo ok', 'npm run lint -- --version')).toBe('');
+    // ...and on the eslint run when it is the last command.
+    expect(viaScript('echo start && eslint packages', 'npm run lint -- --version')).toContain(
+      'runs no eslint'
+    );
+    // Forwarded patterns widen only the last command's run.
+    expect(
+      viaScript('eslint packages/ui-bridge/src/core && echo ok', 'npm run lint -- packages')
+    ).toContain('does not lint 2 guarded SDK file(s)');
+  });
+
+  it('reads a pattern under the GitHub workspace as repo-relative', () => {
+    expect(ciProblems(WORKFLOW('npx eslint "${{ github.workspace }}/packages"'))).toBe('');
+    expect(ciProblems(WORKFLOW('npx eslint "$GITHUB_WORKSPACE/packages"'))).toBe('');
+    expect(ciProblems(WORKFLOW('npx eslint "${{ github.workspace }}"'))).toBe('');
+    expect(
+      ciProblems(WORKFLOW('npx eslint "${{ github.workspace }}/packages/ui-bridge/src/core"'))
+    ).toContain('does not lint 2 guarded SDK file(s)');
+  });
 });

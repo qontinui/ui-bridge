@@ -272,6 +272,8 @@ async function guardReachProblems({
   const checkProblems = [];
   const guardedFiles = new Set();
   const controls = new Set(directiveControls(RULE));
+  /** The inline-directive probe targets (step 6 and 6b), run together in step 6c. */
+  const inlineTargets = [];
   const empty = {
     sourceBypassProblems: [],
     checkProblems: [],
@@ -508,23 +510,14 @@ async function guardReachProblems({
     // suppress, re-severity or replace is a guard switched off by a comment.
     const guarded = [...targets.keys()].filter((f) => !ignored.has(f)).sort();
     for (const f of guarded) guardedFiles.add(f);
-    const verdict = await inlineConfigProblems({
-      Eslint,
-      cwd,
-      configs,
-      lintOptions,
-      target: {
-        rule: RULE,
-        files: guarded,
-        canary: CANARY,
-        guard: 'the §4.6 guard for SDK source',
-        remedy:
-          'a sanctioned reader belongs in the package-guard-exemptions list in eslint.config.js',
-      },
-      read,
+    inlineTargets.push({
+      rule: RULE,
+      files: guarded,
+      canary: CANARY,
+      guard: 'the §4.6 guard for SDK source',
+      remedy:
+        'a sanctioned reader belongs in the package-guard-exemptions list in eslint.config.js',
     });
-    sourceBypassProblems.push(...verdict.bypass);
-    checkProblems.push(...verdict.check);
   }
 
   // 6b. The ADDITIVE guard blocks (e.g. the density core's purity block): the
@@ -533,18 +526,38 @@ async function guardReachProblems({
   // the block sets it.
   if (whole) {
     await additiveGuardProblems({
-      Eslint,
       cwd,
       configs,
-      lintOptions,
       additiveScopes,
       probeReach: (block) => probeReach(Eslint, cwd, globalIgnores, block, abs, rel),
       describeBlock,
       ignored: new Set(ignoredSdkFiles),
       whole,
-      read,
-      out: { problems, sourceBypassProblems, checkProblems, guardedFiles, controls },
+      out: { problems, checkProblems, guardedFiles, controls, inlineTargets },
     });
+  }
+
+  // 6c. The inline-directive probes of 6 and 6b, together: one ESLint instance
+  // and one lint per file for every guard that reaches it (a file the §4.6
+  // guard and an additive block both reach is linted once). Guards of the same
+  // rule (two additive blocks) go in separate passes.
+  const batches = [];
+  for (const t of inlineTargets) {
+    const batch = batches.find((b) => !b.some((o) => o.rule === t.rule));
+    if (batch) batch.push(t);
+    else batches.push([t]);
+  }
+  for (const batch of batches) {
+    const verdict = await inlineConfigProblems({
+      Eslint,
+      cwd,
+      configs,
+      lintOptions,
+      targets: batch,
+      read,
+    });
+    sourceBypassProblems.push(...verdict.bypass);
+    checkProblems.push(...verdict.check);
   }
 
   // 7. The comment-free twin: bulk suppressions and guard-defeating lint flags.

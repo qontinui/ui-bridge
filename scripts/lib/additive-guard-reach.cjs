@@ -18,11 +18,7 @@
 'use strict';
 
 const path = require('node:path');
-const {
-  RULE_PROBES,
-  directiveControls,
-  inlineConfigProblems,
-} = require('./inline-directive-probe.cjs');
+const { RULE_PROBES, directiveControls } = require('./inline-directive-probe.cjs');
 
 const MAX_EXAMPLES = 3;
 
@@ -40,21 +36,20 @@ function normalisedRuleValue(value) {
 
 /**
  * Step 6b of guardReachProblems, writing into `out` ({problems,
- * sourceBypassProblems, checkProblems, guardedFiles, controls}).
+ * checkProblems, guardedFiles, controls, inlineTargets}): each rule's
+ * inline-directive probe target is queued in `out.inlineTargets`, for the
+ * caller to run with its own in one pass.
  * `probeReach(block)` resolves the repo-relative SDK files a block reaches;
  * `describeBlock(block, index)` names one in a message.
  */
 async function additiveGuardProblems({
-  Eslint,
   cwd,
   configs,
-  lintOptions,
   additiveScopes,
   probeReach,
   describeBlock,
   ignored,
   whole,
-  read,
   out,
 }) {
   if (!Array.isArray(additiveScopes) || additiveScopes.length === 0) return;
@@ -130,24 +125,17 @@ async function additiveGuardProblems({
         );
       }
       if (RULE_PROBES[rule]) for (const c of directiveControls(rule)) out.controls.add(c);
-      const verdict = await inlineConfigProblems({
-        Eslint,
-        cwd,
-        configs,
-        lintOptions,
-        target: {
-          rule,
-          value,
-          files: reached,
-          canary: RULE_PROBES[rule] ? RULE_PROBES[rule].codeLine : '',
-          guard: `the additive \`${rule}\` guard of ${describeBlock(block, i)}`,
-          remedy:
-            'remove the directive; where the guard applies is decided by that block in eslint.config.js',
-        },
-        read,
+      // The inline-directive probe runs with the §4.6 one, in one pass over
+      // the files (redaction-guard-reach.cjs step 6): queue its target.
+      out.inlineTargets.push({
+        rule,
+        value,
+        files: reached,
+        canary: RULE_PROBES[rule] ? RULE_PROBES[rule].codeLine : '',
+        guard: `the additive \`${rule}\` guard of ${describeBlock(block, i)}`,
+        remedy:
+          'remove the directive; where the guard applies is decided by that block in eslint.config.js',
       });
-      out.sourceBypassProblems.push(...verdict.bypass);
-      out.checkProblems.push(...verdict.check);
     }
   }
 }

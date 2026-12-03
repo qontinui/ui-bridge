@@ -309,6 +309,15 @@ function commandWord(ws) {
  *   in front of an eslint or package-manager word
  */
 function eslintRuns(script, scripts, opts = {}, seen = new Set()) {
+  return runsOf(script, scripts, opts, seen).map((r) => r.patterns);
+}
+
+/**
+ * `eslintRuns`, with each run's `last`: whether it is the script's last
+ * command — the one npm, pnpm and yarn append forwarded arguments to.
+ * @returns {{patterns: string[], last: boolean}[]}
+ */
+function runsOf(script, scripts, opts = {}, seen = new Set()) {
   const runs = [];
   let errexit = Boolean(opts.errexit);
   let pipefail = Boolean(opts.pipefail);
@@ -363,12 +372,20 @@ function eslintRuns(script, scripts, opts = {}, seen = new Set()) {
       }
       const { at, negated } = commandWord(ws);
       if (ws[at] === 'exit') {
-        exited = true;
+        // An exit that may skip a later run without failing the script hides
+        // that run. One that exits with a failure (`|| exit 1`, `exit $?` right
+        // of `||`, `{ ...; exit 1; }`) fails the job if it runs at all, so it
+        // hides nothing: a later run is still the job's lint if it gets there.
+        // (Conditional placement alone is not enough: `if c; then exit 0; fi`
+        // may skip a later lint and pass.)
+        const afterOr = k > 0 && list[k - 1].op === '||';
+        if (!isFailingExit(ws.slice(at).join(' '), afterOr)) exited = true;
         return;
       }
 
-      // The patterns of the eslint invocations this command makes, if any.
+      // The eslint invocations this command makes, if any.
       const found = [];
+      const isLast = offsets[li] + k === flat.length - 1;
       let binAt = -1;
       if (ws[at] === 'npx') {
         let n = at + 1;
@@ -377,7 +394,7 @@ function eslintRuns(script, scripts, opts = {}, seen = new Set()) {
       } else if (at < ws.length && isEslintBin(ws[at])) binAt = at;
       if (binAt !== -1) {
         const args = ws.slice(binAt + 1);
-        if (!lintsNothing(args)) found.push(patternsOf(args));
+        if (!lintsNothing(args)) found.push({ patterns: patternsOf(args), last: isLast });
       } else if (/^(npm|pnpm|yarn)$/.test(ws[at] || '')) {
         const rest = ws.slice(at + 1);
         // Another package's script lints that package, not this root's.
@@ -421,18 +438,23 @@ function eslintRuns(script, scripts, opts = {}, seen = new Set()) {
               ? []
               : forwarded.slice(dashes + 1)
             : forwarded.filter((w) => w !== '--');
-        // `npm run lint -- --version` forwards a flag that makes the script's
-        // eslint lint nothing.
-        if (lintsNothing(extra)) return;
         const added = patternsOf(extra);
         // npm, pnpm and yarn run a script under `sh -c`: no errexit, no pipefail.
-        const inner = eslintRuns(
+        const inner = runsOf(
           scripts[name],
           scripts,
           { wrappers: opts.wrappers, swallowed: opts.swallowed },
           new Set([...seen, name])
         );
-        for (const run of inner) found.push([...run, ...added]);
+        for (const run of inner) {
+          // The forwarded arguments reach only the script's last command:
+          // `npm run lint -- --version` makes that eslint lint nothing, and
+          // forwarded patterns widen only it.
+          if (!run.last) found.push({ patterns: run.patterns, last: false });
+          else if (!lintsNothing(extra)) {
+            found.push({ patterns: [...run.patterns, ...added], last: isLast });
+          }
+        }
       }
       if (found.length === 0) {
         // An eslint or package-manager word behind a command word this reader
@@ -516,6 +538,10 @@ function failsOnFailure(flat, idx) {
       const last = body[body.length - 1];
       return (
         ws.length === 1 &&
+        // Piped onward or backgrounded, the group runs in a subshell (or
+        // apart), and its `exit` ends only that, not the script.
+        flat[j].op !== '|' &&
+        flat[j].op !== '&' &&
         last !== undefined &&
         isFailingExit(last.text, false) &&
         body.every((c) => c.op === ';') &&
@@ -547,7 +573,12 @@ function mayContinue(value) {
 
 /** Whether the eslint pattern `pattern` (relative to the repo root) reaches `file`. */
 function covers(pattern, file) {
-  const p = pattern.replace(/^\.\//, '').replace(/\/+$/, '');
+  // `$GITHUB_WORKSPACE/x` (or `${{ github.workspace }}/x`, which eslintRuns
+  // reads as it) is the repo-relative `x`; the workspace itself is `.`.
+  const p = pattern
+    .replace(/^(\$GITHUB_WORKSPACE|\$\{GITHUB_WORKSPACE\})(\/+|$)/, '')
+    .replace(/^\.\//, '')
+    .replace(/\/+$/, '');
   if (p === '.' || p === '') return true;
   if (/[*?[\]{}!]/.test(p)) return minimatch(file, p, { dot: true });
   return file === p || file.startsWith(`${p}/`);
@@ -577,11 +608,11 @@ function wrapperNote(wrappers, swallowed = new Set()) {
   return notes.length ? ` (${notes.join('; ')})` : '';
 }
 
-function missingProblem(what, missing) {
+function missingProblem(what, missing, note = '') {
   return (
     `${what} does not lint ${missing.length} guarded SDK file(s) ` +
     `(e.g. ${missing.slice(0, MAX_EXAMPLES).join(', ')}), so every lint guard is off for them — ` +
-    `widen its file patterns back to cover packages/ui-bridge/src`
+    `widen its file patterns back to cover packages/ui-bridge/src${note}`
   );
 }
 
@@ -620,7 +651,13 @@ function lintCoverageProblems({ guardedFiles, packageJson, workflow, job }) {
     } else {
       const missing = uncovered(runs, guardedFiles);
       if (missing.length)
-        problems.push(missingProblem('the root `lint` script (package.json)', missing));
+        problems.push(
+          missingProblem(
+            'the root `lint` script (package.json)',
+            missing,
+            wrapperNote(wrappers, swallowed)
+          )
+        );
     }
   }
 
@@ -677,7 +714,15 @@ function lintCoverageProblems({ guardedFiles, packageJson, workflow, job }) {
     );
   } else {
     const missing = uncovered(runs, guardedFiles);
-    if (missing.length) problems.push(missingProblem(`${workflow.rel} job \`${job}\``, missing));
+    if (missing.length) {
+      problems.push(
+        missingProblem(
+          `${workflow.rel} job \`${job}\``,
+          missing,
+          wrapperNote(ciWrappers, ciSwallowed)
+        )
+      );
+    }
   }
   return problems;
 }

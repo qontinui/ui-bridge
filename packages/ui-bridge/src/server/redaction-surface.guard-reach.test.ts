@@ -179,7 +179,9 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
     expect(result.layer1Selectors).toEqual(manifest.layer1Selectors);
     expect(result.projectionSelectors).toEqual(manifest.projectionSelectors);
     expect(result.inlineDirectiveControls).toEqual(manifest.inlineDirectiveControls);
-  });
+    // The whole live config over every tracked SDK file: far past vitest's 30 s
+    // default on a loaded CI runner, so it carries its own budget.
+  }, 240_000);
 
   it('passes a synthetic config with only the sanctioned and additive blocks', async () => {
     expect(await check(BASE)).toEqual({
@@ -629,6 +631,41 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
     expect(result.problems.join('\n')).toContain(
       'no config block is the additive guard block the additive-guard-scopes list names'
     );
+  });
+
+  it('lints each guarded file once for the section 4.6 guard and the additive guard together', async () => {
+    // Count the lints of each file's REAL text (marked), whatever the guards.
+    const MARK = '// real-text-marker';
+    const seen = new Map<string, number>();
+    const { ESLint: RealESLint } = await import('eslint');
+    class Counting extends RealESLint {
+      async lintText(...args: Parameters<RealESLint['lintText']>) {
+        const [text, opts] = args;
+        if (text.includes(MARK) && opts?.filePath) {
+          const rel = opts.filePath
+            .split('\\')
+            .join('/')
+            .replace(/^.*?packages\//, 'packages/');
+          seen.set(rel, (seen.get(rel) ?? 0) + 1);
+        }
+        return super.lintText(...args);
+      }
+    }
+    const result = await guardReachProblems({
+      configs: PURE,
+      cwd: ROOT,
+      sdkFiles: SDK,
+      sanctioned: SANCTIONED,
+      readSource: () => `${CLEAN_SOURCE}${MARK}\n`,
+      additiveScopes: ADDITIVE_SCOPES,
+      ESLint: Counting,
+    } as never);
+    expect(result.problems).toEqual([]);
+    expect(result.checkProblems).toEqual([]);
+    // reach.ts is guarded by both: one lint, not one per rule.
+    expect(seen.get(REACH)).toBe(1);
+    expect([...seen.values()].every((n) => n === 1)).toBe(true);
+    expect([...seen.keys()].sort()).toEqual(result.guardedFiles);
   });
 
   it('joins a multi-line plain run: scalar so a flag on its continuation line is seen', () => {
