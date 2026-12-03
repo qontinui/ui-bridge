@@ -85,6 +85,44 @@ describe('compareFormats', () => {
     expect(compare('12,345', '1,23,456')).toEqual([]);
   });
 
+  it('compareFormats reports an ungrouped integer of four or more digits against a grouped one', () => {
+    expect(compare('1234', '1,234')).toHaveLength(1);
+    expect(compare('1234,56', '1.234,56')).toHaveLength(1);
+    expect(compare('123456', '1,23,456')).toHaveLength(1);
+  });
+
+  it('compareFormats reports thousands 1,234 against decimal 1.234', () => {
+    expect(compare('1,234', '1.234')).toHaveLength(1);
+  });
+
+  it('compareFormats reports 1,234.56 against 1.234,56', () => {
+    expect(compare('1,234.56', '1.234,56')).toHaveLength(1);
+  });
+
+  it('compareFormats names the separators when decimal-comma 0,123 and thousands 1,234 share a pattern', () => {
+    const mismatches = compare('0,123', '1,234');
+    expect(mismatches).toHaveLength(1);
+    expect(mismatches[0].description).toBe(
+      'Format differs: source uses "#,###" (decimal ","), target uses "#,###" (thousands ",")'
+    );
+  });
+
+  it('compareFormats does not mismatch an ambiguous hyphen date against a month-first one', () => {
+    expect(compare('05-06-2026', '12-25-2026')).toEqual([]);
+  });
+
+  it('compareFormats does not mismatch an ambiguous slash date against a day-first one', () => {
+    expect(compare('05/06/2026', '25/12/2026')).toEqual([]);
+  });
+
+  it('compareFormats reports day-first 13-05-2026 against month-first 12-25-2026', () => {
+    const mismatches = compare('13-05-2026', '12-25-2026');
+    expect(mismatches).toHaveLength(1);
+    expect(mismatches[0].description).toBe(
+      'Format differs: source uses "DD-MM-YYYY", target uses "MM-DD-YYYY"'
+    );
+  });
+
   it('compareFormats still reports a different decimal count', () => {
     expect(compare('1,234.5', '1,234.56')).toHaveLength(1);
   });
