@@ -153,38 +153,53 @@ function inlineSuppression(result, nonce, rule = 'no-restricted-syntax') {
 }
 
 /**
- * Inline configuration in the files one guard reaches.
+ * Inline configuration in the files the guards reach, for one or more guards
+ * at once: every rule's probe is set in ONE ESLint instance and each file is
+ * linted ONCE, carrying the probe tail of every guard that reaches it, so a
+ * file several guards reach (the density core: the §4.6 guard and the
+ * additive purity rules) costs one lint rather than one per rule.
  *
  * @param {object} opts
  * @param {typeof import('eslint').ESLint} opts.Eslint
  * @param {string} opts.cwd
  * @param {unknown[]} opts.configs     the config array (used when `lintOptions` is absent)
  * @param {object} [opts.lintOptions]  ESLint options for what actually runs
- * @param {{rule: string, value?: unknown, files: string[], canary: string, guard: string, remedy: string}} opts.target
- *   the guarded rule, the value its block sets, the repo-relative files it
- *   reaches, the canary the positive control prepends its forms to, the
- *   guard's name and what to do instead, for the messages
+ * @param {{rule: string, value?: unknown, files: string[], canary: string, guard: string, remedy: string}} [opts.target]
+ *   one guard: the guarded rule, the value its block sets, the repo-relative
+ *   files it reaches, the canary the positive control prepends its forms to,
+ *   the guard's name and what to do instead, for the messages
+ * @param {Array<object>} [opts.targets]  several guards, each shaped as `target`
+ *   (at most one per rule)
  * @param {(relFile: string) => string} opts.read  a guarded file's real text
  * @returns {Promise<{bypass: string[], check: string[]}>} `bypass`: a guarded
- *   file's own comments switch the guard off; `check`: this check itself could
- *   not establish that (its control is blind, a lint failed) — fail closed.
+ *   file's own comments switch a guard off; `check`: this check itself could
+ *   not establish that (a control is blind, a lint failed) — fail closed.
  */
-async function inlineConfigProblems({ Eslint, cwd, configs, lintOptions, target, read }) {
-  const { rule, value, files, canary, guard, remedy } = target;
+async function inlineConfigProblems({ Eslint, cwd, configs, lintOptions, target, targets, read }) {
   const bypass = [];
   const check = [];
-  const spec = RULE_PROBES[rule];
-  if (!spec) {
-    return {
-      bypass,
-      check: [
-        `no inline-directive probe exists for \`${rule}\`, so ${guard} is unprobed (fail closed)`,
-      ],
-    };
+  const wanted = [];
+  for (const t of targets || [target]) {
+    if (!RULE_PROBES[t.rule]) {
+      check.push(
+        `no inline-directive probe exists for \`${t.rule}\`, so ${t.guard} is unprobed (fail closed)`
+      );
+    } else if (wanted.some((w) => w.rule === t.rule)) {
+      check.push(`two guards of \`${t.rule}\` were probed together (fail closed)`);
+    } else if (t.files.length) {
+      wanted.push(t);
+    }
   }
-  if (!files.length) return { bypass, check };
+  if (!wanted.length) return { bypass, check };
+
   const nonce = `inline-directive probe ${randomUUID()}`;
-  const probe = { files: ['**/*.ts', '**/*.tsx'], rules: { [rule]: spec.probe(nonce, value) } };
+  const probe = {
+    files: ['**/*.ts', '**/*.tsx'],
+    rules: Object.fromEntries(
+      wanted.map((t) => [t.rule, RULE_PROBES[t.rule].probe(nonce, t.value)])
+    ),
+  };
+  const rules = new Set(wanted.map((t) => t.rule));
   const base = lintOptions || { cwd, overrideConfigFile: true, overrideConfig: configs };
   const prior = base.overrideConfig;
   const priorList = prior === undefined ? [] : Array.isArray(prior) ? prior : [prior];
@@ -196,69 +211,90 @@ async function inlineConfigProblems({ Eslint, cwd, configs, lintOptions, target,
       // What the CLI does: inline config is honoured unless the config itself
       // sets `linterOptions.noInlineConfig`.
       allowInlineConfig: true,
-      ruleFilter: ({ ruleId }) => ruleId === rule,
+      ruleFilter: ({ ruleId }) => rules.has(ruleId),
     });
   } catch (e) {
-    return {
-      bypass,
-      check: [`could not build the inline-configuration probe for \`${rule}\`: ${e.message}`],
-    };
+    for (const t of wanted) {
+      check.push(`could not build the inline-configuration probe for \`${t.rule}\`: ${e.message}`);
+    }
+    return { bypass, check };
   }
-  const lintAs = async (text, f) => {
-    const [result] = await eslint.lintText(`${text}${spec.tail}`, {
+  /** Lint `text` as `f` with the probe tails of `ts` appended; each guard's verdict. */
+  const lintAs = async (text, f, ts) => {
+    const tails = [...new Set(ts.map((t) => RULE_PROBES[t.rule].tail))].join('');
+    const [result] = await eslint.lintText(`${text}${tails}`, {
       filePath: path.resolve(cwd, f),
     });
     if (!result) throw new Error('no lint result');
     return {
-      verdict: inlineSuppression(result, nonce, rule),
+      verdicts: new Map(ts.map((t) => [t, inlineSuppression(result, nonce, t.rule)])),
       fatal: result.messages.some((m) => m.fatal),
     };
   };
 
-  // Positive control, on every run: each directive form, prepended to the
-  // canary and linted as the first guarded file, must be refused — and a form
-  // that does not parse was not SEEN, whatever the verdict says. The canary
-  // alone, or under a directive for another rule, must not be refused.
-  const host = files[0];
-  try {
-    const blind = [];
-    for (const control of directiveControls(rule)) {
-      const { verdict, fatal } = await lintAs(`${control}\n${canary}`, host);
-      if (verdict === null || fatal) blind.push(control);
-    }
-    if (blind.length) {
-      check.push(
-        `the inline-configuration check of \`${rule}\` did not see ${blind.length} injected ` +
-          `directive(s) (first: ${JSON.stringify(blind[0])}) when the canary was linted as ${host}; ` +
-          `it would pass a real one too (fail closed)`
-      );
-    }
-    for (const clean of [canary, `// eslint-disable-next-line no-console\n${canary}`]) {
-      const { verdict } = await lintAs(clean, host);
-      if (verdict !== null) {
+  // Positive control, on every run and per guard: each directive form,
+  // prepended to the canary and linted as the guard's first file, must be
+  // refused — and a form that does not parse was not SEEN, whatever the
+  // verdict says. The canary alone, or under a directive for another rule,
+  // must not be refused.
+  const live = [];
+  for (const t of wanted) {
+    const host = t.files[0];
+    try {
+      const blind = [];
+      for (const control of directiveControls(t.rule)) {
+        const { verdicts, fatal } = await lintAs(`${control}\n${t.canary}`, host, [t]);
+        if (verdicts.get(t) === null || fatal) blind.push(control);
+      }
+      if (blind.length) {
         check.push(
-          `the inline-configuration check refused the clean canary linted as ${host} (${verdict}); ` +
-            `it cannot tell a directive for another rule from one for \`${rule}\` (fail closed)`
+          `the inline-configuration check of \`${t.rule}\` did not see ${blind.length} injected ` +
+            `directive(s) (first: ${JSON.stringify(blind[0])}) when the canary was linted as ${host}; ` +
+            `it would pass a real one too (fail closed)`
         );
       }
+      for (const clean of [t.canary, `// eslint-disable-next-line no-console\n${t.canary}`]) {
+        const verdict = (await lintAs(clean, host, [t])).verdicts.get(t);
+        if (verdict !== null) {
+          check.push(
+            `the inline-configuration check refused the clean canary linted as ${host} (${verdict}); ` +
+              `it cannot tell a directive for another rule from one for \`${t.rule}\` (fail closed)`
+          );
+        }
+      }
+      live.push(t);
+    } catch (e) {
+      check.push(
+        `could not run the inline-configuration control of \`${t.rule}\` as ${host}: ${e.message}`
+      );
     }
-  } catch (e) {
-    check.push(
-      `could not run the inline-configuration control of \`${rule}\` as ${host}: ${e.message}`
-    );
-    return { bypass, check };
   }
 
-  for (const f of files) {
-    let verdict;
+  // Every file once, with every guard that reaches it.
+  const byFile = new Map();
+  for (const t of live) {
+    for (const f of t.files) {
+      if (!byFile.has(f)) byFile.set(f, []);
+      byFile.get(f).push(t);
+    }
+  }
+  for (const [f, ts] of byFile) {
+    let verdicts;
     try {
-      ({ verdict } = await lintAs(read(f), f));
+      ({ verdicts } = await lintAs(read(f), f, ts));
     } catch (e) {
-      check.push(`could not lint ${f} for inline configuration of \`${rule}\`: ${e.message}`);
+      for (const t of ts) {
+        check.push(`could not lint ${f} for inline configuration of \`${t.rule}\`: ${e.message}`);
+      }
       break;
     }
-    if (verdict !== null) {
-      bypass.push(`${f}: ${verdict}. Inline configuration may not switch ${guard} off — ${remedy}`);
+    for (const t of ts) {
+      const verdict = verdicts.get(t);
+      if (verdict !== null) {
+        bypass.push(
+          `${f}: ${verdict}. Inline configuration may not switch ${t.guard} off — ${t.remedy}`
+        );
+      }
     }
   }
   return { bypass, check };
