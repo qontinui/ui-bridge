@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { informationDensity } from '../../quality-metrics';
+import type { PrimaryBelowFoldHit } from '../../quality/primary-action';
 import type { ElementDesignData } from '../../../core/types';
 import { CREATE, DESKTOP, category, el, orderListPage, type Group } from './fixtures';
 import { shiftAll } from './table-shift';
@@ -11,7 +12,8 @@ import { shiftAll } from './table-shift';
 const fold = (elements: ElementDesignData[]) =>
   category(informationDensity(elements, DESKTOP).rawData, 'primaryActionBelowFold');
 
-type Hit = { elementIds: string[]; kind?: string; screensBelow?: number; groupsAbove?: string[]; reason: string };
+/** A reported hit: the metric's own hit, with its ids split by `informationDensity`. */
+type Hit = PrimaryBelowFoldHit & { regionIds: string[] };
 
 /** Move every member of a group (and the group's rect) down by `dy`. */
 function shiftGroup(page: ElementDesignData[], key: string, dy: number): ElementDesignData[] {
@@ -33,7 +35,7 @@ describe('informationDensity: primary action below the fold', () => {
     const hit = c.hits[0] as Hit;
     expect(hit.kind).toBe('form');
     expect(hit.elementIds).toEqual(['editor.create-submit', 'editor.create-name', 'editor.create-reference']);
-    expect((hit as Hit & { regionIds: string[] }).regionIds).toEqual(['form#2']);
+    expect(hit.regionIds).toEqual(['form#2']);
     // The first member starts at 1220 px: (1220 - 800) / 800 screens below.
     expect(hit.screensBelow).toBe(0.53);
     expect(c.score).toBe(60);

@@ -77,6 +77,14 @@ describe('compareFormats', () => {
     );
   });
 
+  it('compareFormats does not mismatch 999 against 1,000', () => {
+    expect(compare('999', '1,000')).toEqual([]);
+  });
+
+  it('compareFormats does not mismatch 12,345 against lakh 1,23,456', () => {
+    expect(compare('12,345', '1,23,456')).toEqual([]);
+  });
+
   it('compareFormats still reports a different decimal count', () => {
     expect(compare('1,234.5', '1,234.56')).toHaveLength(1);
   });
