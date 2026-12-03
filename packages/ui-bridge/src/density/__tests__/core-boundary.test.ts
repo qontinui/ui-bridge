@@ -42,6 +42,7 @@ describe('density core boundary', () => {
       'budget.ts',
       'capture-from-snapshot.ts',
       'classify.ts',
+      'cli-verbs.ts',
       'diff.ts',
       'edits.ts',
       'extrema.ts',

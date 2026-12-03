@@ -9,7 +9,7 @@
  * code. Instead, ~30 lines of setup produces a fully functional handler set.
  */
 
-import type { CommandRelay } from './command-relay';
+import type { CommandRelay, QueueCommandOptions } from './command-relay';
 import { mapInternalErrorCode, type UiBridgeErrorCode } from '../diagnostics';
 import { EMPTY_WAIT_PREDICATE_MESSAGE, predicateNamesAField } from '../core/wait-predicate';
 import { componentActionInvocation } from './component-action-invocation';
@@ -142,11 +142,21 @@ function success<T>(
     cacheAgeMs?: number;
     fallback?: boolean;
     reason?: string;
+    answeredBy?: string;
   }
 ): APIResponse<T> {
   const response: APIResponse<T> = { success: true, data, timestamp: Date.now() };
   if (_meta) response._meta = _meta;
   return response;
+}
+
+/**
+ * `_meta.answeredBy` for a snapshot answer: the tab whose answer the data is,
+ * when the relay named one. Absent when it did not — the reader holds the
+ * answering tab as UNKNOWN, never as the tab it asked for.
+ */
+function answeredByMeta(tabId: string | null): { answeredBy?: string } {
+  return tabId === null ? {} : { answeredBy: tabId };
 }
 
 function error(message: string, code?: string, suggestions?: string[]): APIResponse<never> {
@@ -583,6 +593,13 @@ export function createRelayHandlers(
   interface CallerCache {
     controlSnapshot: ControlSnapshot;
     /**
+     * The tab whose answer `controlSnapshot` is, or `null` while that is
+     * unknown (the empty seed, or a relay that named no tab). Set at every
+     * write of `controlSnapshot`, and reported as `_meta.answeredBy` when the
+     * cache answers a snapshot read.
+     */
+    controlSnapshotAnsweredBy: string | null;
+    /**
      * The last semantic snapshot a tab answered, and when it was read.
      * Served, marked as the cache's with its age, only when a later read got
      * no live answer.
@@ -639,6 +656,7 @@ export function createRelayHandlers(
         workflows: [],
         activeRuns: [],
       },
+      controlSnapshotAnsweredBy: null,
       semanticSnapshot: null,
       consoleErrors: null,
       filled: false,
@@ -837,6 +855,8 @@ export function createRelayHandlers(
     targetTabId?: string;
     ownerCheck?: { userId: string };
     context?: HandlerContext;
+    /** Told the tab whose answer settled the command (`QueueCommandOptions.onAnsweredBy`). */
+    onAnsweredBy?: (tabId: string) => void;
   };
 
   /**
@@ -850,7 +870,7 @@ export function createRelayHandlers(
     opts: RelayDispatchOpts | undefined
   ): {
     cleaned: unknown;
-    relayOpts: { targetTabId?: string; ownerCheck?: { userId: string } } | undefined;
+    relayOpts: QueueCommandOptions | undefined;
     ownerCheck: { userId: string } | undefined;
   } {
     const { targetTabId: payloadTabId, callerUserId, cleaned } = extractTabRouting(payload);
@@ -858,10 +878,11 @@ export function createRelayHandlers(
     const scopedUserId = scopedCaller(callerUserId, opts?.context);
     const ownerCheck = opts?.ownerCheck ?? (scopedUserId ? { userId: scopedUserId } : undefined);
     const relayOpts =
-      effectiveTabId || ownerCheck
+      effectiveTabId || ownerCheck || opts?.onAnsweredBy
         ? {
             ...(effectiveTabId ? { targetTabId: effectiveTabId } : {}),
             ...(ownerCheck ? { ownerCheck } : {}),
+            ...(opts?.onAnsweredBy ? { onAnsweredBy: opts.onAnsweredBy } : {}),
           }
         : undefined;
     return { cleaned, relayOpts, ownerCheck };
@@ -1225,10 +1246,16 @@ export function createRelayHandlers(
       try {
         // A scoped cache is filled from the caller's own tabs only, and a
         // pinned one from its tab only.
+        let answeringTab: string | null = null;
         const result = await relay.queueCommand<unknown>(
           'getControlSnapshot',
           {},
-          routedTo(scope.userId, scope.tabId)
+          {
+            ...routedTo(scope.userId, scope.tabId),
+            onAnsweredBy: (tabId) => {
+              answeringTab = tabId;
+            },
+          }
         );
         if (!isControlSnapshot(result)) {
           // A malformed answer is handled like a relay failure — never cached,
@@ -1240,6 +1267,7 @@ export function createRelayHandlers(
           return { kind: 'malformed' };
         }
         cache.controlSnapshot = result;
+        cache.controlSnapshotAnsweredBy = answeringTab;
         cache.filled = true;
         cache.staleSince = null;
         cache.lastRefreshFailure = null;
@@ -2105,12 +2133,16 @@ export function createRelayHandlers(
       // The pinned result deliberately does NOT overwrite the cache —
       // that would re-introduce the cross-tab pollution this fixes.
       if (targetTabId !== undefined) {
+        let pinnedAnsweredBy: string | null = null;
         const result = await relayCommand<ControlSnapshot>(
           'getControlSnapshot',
           {},
           {
             targetTabId,
             ...(effectiveUserId ? { ownerCheck: { userId: effectiveUserId } } : {}),
+            onAnsweredBy: (tabId) => {
+              pinnedAnsweredBy = tabId;
+            },
           }
         );
         if (!result.success) return result;
@@ -2120,13 +2152,21 @@ export function createRelayHandlers(
           warnMalformedSnapshot(result.data);
           return error(MALFORMED_SNAPSHOT_MESSAGE);
         }
-        return success(result.data, { stale: false, cacheAgeMs: 0 });
+        return success(result.data, {
+          stale: false,
+          cacheAgeMs: 0,
+          ...answeredByMeta(pinnedAnsweredBy),
+        });
       }
+
+      // Every answer from the cache names the tab that filled it, when known.
+      const cachedAnsweredBy = (): { answeredBy?: string } =>
+        answeredByMeta(scope.cache.controlSnapshotAnsweredBy);
 
       // Fast path: Recency.Any returns cached snapshot immediately
       if (recency.kind === 'any' && scope.cache.controlSnapshot.elements.length > 0) {
         const _meta = staleMeta(scope);
-        return success(scope.cache.controlSnapshot, _meta);
+        return success(scope.cache.controlSnapshot, { ..._meta, ...cachedAnsweredBy() });
       }
 
       // Check for no listeners before attempting the command
@@ -2155,6 +2195,7 @@ export function createRelayHandlers(
         return success(snapshot, {
           ...staleMeta(scope),
           ...cacheFallbackMeta('getControlSnapshot', notDeliveredCause()),
+          ...cachedAnsweredBy(),
         });
       }
 
@@ -2163,7 +2204,7 @@ export function createRelayHandlers(
         const ageMs = Date.now() - scope.cache.controlSnapshot.timestamp;
         if (isSatisfiedBy(recency, ageMs) && scope.cache.controlSnapshot.elements.length > 0) {
           const _meta = staleMeta(scope);
-          return success(scope.cache.controlSnapshot, _meta);
+          return success(scope.cache.controlSnapshot, { ..._meta, ...cachedAnsweredBy() });
         }
       }
 
@@ -2176,13 +2217,22 @@ export function createRelayHandlers(
       let cause: string;
       let noAnswerError: unknown;
       try {
+        // The tab whose answer this is: the primary, or the one a failover
+        // settled on. Unnamed (a broadcast), it stays null — UNKNOWN.
+        let liveAnsweredBy: string | null = null;
         const result = await relay.queueCommand<unknown>(
           'getControlSnapshot',
           {},
-          ownedBy(effectiveUserId)
+          {
+            ...ownedBy(effectiveUserId),
+            onAnsweredBy: (tabId) => {
+              liveAnsweredBy = tabId;
+            },
+          }
         );
         if (isControlSnapshot(result)) {
           scope.cache.controlSnapshot = result;
+          scope.cache.controlSnapshotAnsweredBy = liveAnsweredBy;
           scope.cache.filled = true;
           scope.cache.staleSince = null;
           scope.cache.lastRefreshFailure = null;
@@ -2195,12 +2245,16 @@ export function createRelayHandlers(
             if (fallback) {
               return success(
                 { ...result, fallbackScreenshot: fallback },
-                { stale: false, cacheAgeMs: 0 }
+                { stale: false, cacheAgeMs: 0, ...answeredByMeta(liveAnsweredBy) }
               );
             }
           }
 
-          return success(result, { stale: false, cacheAgeMs: 0 });
+          return success(result, {
+            stale: false,
+            cacheAgeMs: 0,
+            ...answeredByMeta(liveAnsweredBy),
+          });
         }
         // A malformed answer: never cached, previous good snapshot returned
         // and marked stale.
@@ -2237,6 +2291,7 @@ export function createRelayHandlers(
       return success(snapshot, {
         ...staleMeta(scope),
         ...cacheFallbackMeta('getControlSnapshot', cause),
+        ...cachedAnsweredBy(),
       });
     },
 
@@ -3009,10 +3064,16 @@ export function createRelayHandlers(
       // Why the pinned tab's console errors are UNKNOWN, when they are.
       let pinnedErrorsUnmeasured: string | null = null;
       if (scope.tabId !== undefined) {
+        let pinnedAnsweredBy: string | null = null;
         const live = await relayCommand<ControlSnapshot>(
           'getControlSnapshot',
           {},
-          routedTo(scope.userId, scope.tabId)
+          {
+            ...routedTo(scope.userId, scope.tabId),
+            onAnsweredBy: (tabId) => {
+              pinnedAnsweredBy = tabId;
+            },
+          }
         );
         if (!live.success) return live as unknown as APIResponse<StateSummary>;
         if (!isControlSnapshot(live.data)) {
@@ -3020,6 +3081,7 @@ export function createRelayHandlers(
           return error(MALFORMED_SNAPSHOT_MESSAGE);
         }
         scope.cache.controlSnapshot = live.data;
+        scope.cache.controlSnapshotAnsweredBy = pinnedAnsweredBy;
         scope.cache.filled = true;
         // The pinned tab's console errors, classified by the one rule every
         // relay read follows (`liveRelayRead`): a successful object answer is

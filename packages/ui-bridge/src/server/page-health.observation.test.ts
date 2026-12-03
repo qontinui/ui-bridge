@@ -429,7 +429,13 @@ describe('relay pageHealth handler', () => {
       workflows: [],
     } as never);
     const res = await createRelayHandlers(relay).pageHealth();
-    expect(queue).toHaveBeenCalledWith('getControlSnapshot', {}, undefined);
+    expect(queue).toHaveBeenCalledWith(
+      'getControlSnapshot',
+      {},
+      {
+        onAnsweredBy: expect.any(Function),
+      }
+    );
     expect(res.data?.status).toBe('measured');
     expect(res.data?.provenance.observedAt).toBe('2026-09-30T12:00:00.000Z');
   });

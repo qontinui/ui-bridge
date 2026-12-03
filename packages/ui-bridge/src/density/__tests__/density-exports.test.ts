@@ -30,6 +30,18 @@ describe('the ./density subpath', () => {
     expect(typeof document).toBe('undefined');
   });
 
+  it('exports the ui-bridge-density verb list', () => {
+    expect([...density.DENSITY_CLI_VERBS]).toEqual([
+      'init',
+      'lint',
+      'measure',
+      'assert',
+      'plan',
+      'fit',
+      'diff',
+    ]);
+  });
+
   it('the manifest maps ./density to the built density/index files', () => {
     const manifest = JSON.parse(readFileSync(join(PACKAGE_ROOT, 'package.json'), 'utf8')) as {
       exports: Record<string, unknown>;
@@ -68,6 +80,7 @@ describe('the ./density subpath', () => {
       'DENSITY_BUDGET_SCHEMA',
       'DENSITY_CAPTURE_SCHEMA',
       'DENSITY_CHAR_WIDTH_EM',
+      'DENSITY_CLI_VERBS',
       'DENSITY_COMPACTIONS',
       'DENSITY_DELTA_LIST_CAP',
       'DENSITY_EDIT_ASSUMPTIONS',
