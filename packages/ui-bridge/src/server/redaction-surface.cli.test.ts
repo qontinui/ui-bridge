@@ -8,8 +8,9 @@
  * real repo is never edited.
  *
  * Each case runs the whole ratchet (seconds locally, minutes on a loaded CI
- * runner), so only the end-to-end essentials live here: a clean pass, one
- * refusal, and the lint-coverage read failing closed. What each refusal says
+ * runner), so only the end-to-end essentials live here: a clean pass, a
+ * guard-reach refusal, a lint-coverage refusal, and the lint-coverage read
+ * failing closed. What each refusal says
  * is pinned by the library tests (guard-reach, lint-coverage).
  *
  * Plan: 2026-12-03-ui-bridge-density-release-1-followups-to-zero, Phase 4
@@ -87,8 +88,23 @@ describe('node scripts/check-redaction-surface.cjs', () => {
     const r = runWith(DENSITY_FILE, (t) => `/* eslint no-restricted-globals: off */\n${t}`);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain(
+      'ERROR: something outside eslint.config.js switches the §4.6 Layer-1 guard off'
+    );
+    expect(r.stderr).toContain(
       `${DENSITY_FILE}: an inline \`/* eslint no-restricted-globals: ... */\` comment switches the rule off`
     );
+  }, 300_000);
+
+  it('exits 1 when the root lint script is narrowed away from the guarded files', () => {
+    // The only end-to-end run of the lint-coverage half and its exit.
+    const r = runWith('package.json', (t) => {
+      const pkg = JSON.parse(t) as { scripts: Record<string, string> };
+      pkg.scripts.lint = 'eslint "packages/*/src/core/**/*.{ts,tsx}" --max-warnings 0';
+      return JSON.stringify(pkg, null, 2);
+    });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('ERROR: the lint run does not cover every guarded SDK file');
+    expect(r.stderr).toContain('the root `lint` script (package.json) does not lint');
   }, 300_000);
 
   it('exits 1 naming the CI workflow read, not the route table, when ci.yml cannot be read', () => {
