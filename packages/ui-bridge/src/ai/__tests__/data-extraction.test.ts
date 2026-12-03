@@ -168,6 +168,9 @@ describe('normalizeValue', () => {
     ['आईडी-5', 'number', '5'],
     // NFD café: `e` then U+0301 COMBINING ACUTE ACCENT, written as an escape
     ['cafe\u0301-5', 'number', '5'],
+    // a word ending in a format character: ZWJ, and ZWNJ as Persian writes it
+    ['a\u200d-5', 'number', '5'],
+    ['\u0645\u06cc\u200c-5', 'number', '5'],
   ];
 
   it.each(CALLER_TYPED)('normalises caller-typed %j (%s) to %j', (value, type, expected) => {
