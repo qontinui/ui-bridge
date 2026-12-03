@@ -132,6 +132,29 @@ export function analyzePageFormats(elements: AIDiscoveredElement[]): FormatDescr
 }
 
 /**
+ * What two descriptors of one field must share to be the same format.
+ *
+ * For a number this is the format with the magnitude taken out: the
+ * thousands separator and its grouping style (`western` groups of three,
+ * `lakh` groups of two before a final three, or `none`), the decimal
+ * separator and the number of decimals. So 999,500 and 1,000,500 match, as do
+ * 1.234,56 and 1.234.567,89; decimal 1.234 (no grouping, `.` decimal) and
+ * 1.234.567 (`.` thousands) do not, and neither do lakh 12,34,567 and western
+ * 1,234,567. `pattern` stays the descriptive form a caller reads. Every other
+ * type, and a number whose example does not parse, compares by `pattern`.
+ */
+function comparableFormat(descriptor: FormatDescriptor): string {
+  if (descriptor.dataType !== 'number') return descriptor.pattern;
+  const form = parseNumberForm(descriptor.example.trim());
+  if (!form) return descriptor.pattern;
+  const style =
+    form.groups.length === 0 ? 'none' : form.groups.some((n) => n === 2) ? 'lakh' : 'western';
+  return ['number', form.thousands ?? '', style, form.decimal ?? '', String(form.decimals)].join(
+    '|'
+  );
+}
+
+/**
  * Compare formats between source and target descriptors with matching labels.
  */
 export function compareFormats(
@@ -163,8 +186,9 @@ export function compareFormats(
       continue;
     }
 
-    // Same pattern?
-    if (source.pattern !== target.pattern) {
+    // Same format? A number's pattern names how many groups it has, which is
+    // magnitude, not format, so numbers compare by grouping style instead.
+    if (comparableFormat(source) !== comparableFormat(target)) {
       const severity = config.lenientFormatting ? 'warning' : 'error';
       mismatches.push({
         label: source.label,

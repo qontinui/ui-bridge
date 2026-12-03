@@ -27,6 +27,9 @@ describe('classifyDataType', () => {
     ['16-10-2026', 'date'],
     // a hyphen date whose second field cannot be a month reads month-first
     ['12-25-2026', 'date'],
+    // Trade-off, pinned: with the month-first fallback a US hyphen date is a
+    // date, so 10-20-2030 (a phone before it) now classifies as a date.
+    ['10-20-2030', 'date'],
     ['12/31/2026', 'date'],
     ['Oct 16, 2026', 'date'],
     // numbers
@@ -75,6 +78,17 @@ describe('classifyDataType', () => {
 });
 
 describe('normalizeValue', () => {
+  it('normalizeValue reads hyphen date 12-25-2026 month-first as 2026-12-25', () => {
+    expect(normalizeValue('12-25-2026', 'date')).toBe('2026-12-25');
+  });
+
+  it('normalizeValue reads a hyphen after a letter of any script as no minus sign', () => {
+    expect(normalizeValue('ID-5', 'number')).toBe('5');
+    expect(normalizeValue('Fuß-5', 'number')).toBe('5');
+    expect(normalizeValue('Код-5', 'number')).toBe('5');
+    expect(normalizeValue('- 5', 'number')).toBe('-5');
+  });
+
   const NORMALISATION: Array<[string, DataType, string]> = [
     ['16.10.2026', 'date', '2026-10-16'],
     ['2026-10-16', 'date', '2026-10-16'],
@@ -146,6 +160,9 @@ describe('normalizeValue', () => {
     ['Year-to-date 1,234', 'number', '1234'],
     // a hyphen directly after a word is no minus sign either
     ['ID-5', 'number', '5'],
+    // in any script
+    ['Fuß-5', 'number', '5'],
+    ['Код-5', 'number', '5'],
   ];
 
   it.each(CALLER_TYPED)('normalises caller-typed %j (%s) to %j', (value, type, expected) => {
