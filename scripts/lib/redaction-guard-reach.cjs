@@ -740,7 +740,10 @@ function yamlCommands(text) {
     const start = i;
     let cmd = lines[i];
     const inline = /^(\s*(?:-\s+)?)[^\s#'"][^:#]*:\s+(?![|>])\S/.exec(cmd);
-    if (/:\s*>[-+]?\d*\s*$/.test(cmd)) {
+    // A folded block header: `>`, with an optional indentation digit and
+    // chomping indicator in either order (`>2-`, `>-2`), and an optional
+    // trailing comment.
+    if (/:\s*>(?:[1-9][-+]?|[-+][1-9]?)?\s*(?:#.*)?$/.test(cmd)) {
       const base = indent(cmd);
       const folded = [];
       while (more(i, base)) folded.push(lines[++i].trim());
@@ -753,8 +756,9 @@ function yamlCommands(text) {
       cmd = parts.filter((p) => p !== '').join(' ');
     }
     // A quoted scalar value (`run: "npx eslint src --rule ..."`) is one shell
-    // command, not one quoted word: unwrap the YAML quotes.
-    const quoted = /^(\s*(?:-\s+)?[^\s#'"][^:#]*:\s+)(["'])([\s\S]*)\2\s*$/.exec(cmd);
+    // command, not one quoted word: unwrap the YAML quotes (and drop a
+    // trailing `# comment` after the closing quote).
+    const quoted = /^(\s*(?:-\s+)?[^\s#'"][^:#]*:\s+)(["'])([\s\S]*)\2\s*(?:#.*)?$/.exec(cmd);
     if (quoted) cmd = quoted[1] + quoted[3];
     while (/\\\s*$/.test(cmd) && i + 1 < lines.length) {
       cmd = cmd.replace(/\\\s*$/, ' ') + lines[++i];

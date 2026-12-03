@@ -15,12 +15,9 @@
 
 'use strict';
 
-const path = require('node:path');
-// The glob matcher ESLint itself resolves file patterns with, taken from
-// ESLint's own dependency tree (it is not a direct dependency of this repo).
-const { minimatch } = require(
-  require.resolve('minimatch', { paths: [path.dirname(require.resolve('eslint/package.json'))] })
-);
+// The glob matcher ESLint itself resolves file patterns with (a declared
+// root devDependency, at the version ESLint's own tree resolves).
+const { minimatch } = require('minimatch');
 const YAML = require('yaml');
 const { words, isEslintBin } = require('./redaction-guard-reach.cjs');
 
@@ -54,10 +51,14 @@ const VALUE_OPTIONS = new Set([
   '--suppressions-location',
   '--stdin-filename',
 ]);
-/** A package manager invocation that runs a root script, not a workspace's. */
-const OTHER_PACKAGE = /^(-w|--workspace|--prefix|-C|--filter|--dir|--cwd)(=|$)/;
+/**
+ * A package manager option that runs another package's script (or every
+ * workspace's) rather than this root's: `-w x`, `--workspace=x`, `-ws`,
+ * `--workspaces`, `--prefix`, pnpm's `--filter` / `-C` / `--dir`, yarn's `--cwd`.
+ */
+const OTHER_PACKAGE = /^(-w|-ws|--workspaces?|--prefix|-C|--filter|--dir|--cwd)(=(?!false$)|$)/;
 
-/** The file patterns of the eslint argument list `args` (`.` when there are none). */
+/** The file patterns of the eslint argument list `args`; `[]` when none (eslint's default `.`). */
 function patternsOf(args) {
   const out = [];
   for (let i = 0; i < args.length; i++) {
@@ -69,50 +70,128 @@ function patternsOf(args) {
     }
     out.push(a);
   }
-  return out.length ? out : ['.'];
+  return out;
 }
 
 /**
- * The file-pattern lists of every eslint invocation `cmd` makes at the repo
- * root, following `npm|pnpm|yarn run <script>` into the root `scripts`
- * (with any forwarded arguments). Returns `[]` when it runs no eslint.
+ * The segments of one shell line, each with the operator that follows it
+ * (`&&`, `||`, `;`, `|`, or '' at the end of the line).
  */
-function eslintRuns(cmd, scripts, seen = new Set()) {
+function segmentsOf(line) {
+  const parts = line.split(/(&&|\|\||;|\|)/);
+  const out = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    out.push({ text: parts[i].trim(), op: parts[i + 1] || '' });
+  }
+  return out;
+}
+
+/** A segment that changes directory (`cd x`, `pushd x`) somewhere other than the root. */
+function changesDirectory(ws) {
+  if (!/^(cd|pushd)$/.test(ws[0] || '')) return false;
+  const to = ws[1];
+  return !(
+    to === '.' ||
+    to === './' ||
+    /^(\$GITHUB_WORKSPACE|\$\{\{\s*github\.workspace\s*\}\})\/?$/.test(to || '')
+  );
+}
+
+/**
+ * The eslint runs of a shell script that can FAIL it: each is the list of
+ * file patterns of one eslint invocation at the repo root, following
+ * `npm|pnpm|yarn run <script>` into the root `scripts` (with forwarded
+ * arguments). A run is not credited when its failure cannot fail the script:
+ * a `||` later in its list (`npm run lint || true`, `eslint . || exit 0`), a
+ * pipe into another command without pipefail (`npm run lint | tee x`), a
+ * negation (`! eslint`), or after `set +e`. Nor is it credited after a `cd` /
+ * `pushd` elsewhere, since it no longer runs at the repo root.
+ *
+ * @param {string} script  one or more lines (a package script, a step's `run:`)
+ * @param {Record<string,string>} scripts  the root package.json scripts
+ * @param {{pipefail?: boolean}} [opts]  whether the shell starts with pipefail on
+ */
+function eslintRuns(script, scripts, opts = {}, seen = new Set()) {
   const runs = [];
-  for (const segment of cmd.split(/&&|\|\||;|\|/)) {
-    const ws = words(segment.trim());
-    const bin = ws.findIndex(isEslintBin);
-    if (bin !== -1) {
-      runs.push(patternsOf(ws.slice(bin + 1)));
-      continue;
-    }
-    const pm = ws.findIndex((w) => /^(npm|pnpm|yarn)$/.test(w));
-    if (pm === -1) continue;
-    const rest = ws.slice(pm + 1);
-    // Another package's script lints that package, not this root's.
-    if (rest.some((w) => OTHER_PACKAGE.test(w))) continue;
-    const verbAt = rest.findIndex((w) => !w.startsWith('-'));
-    if (verbAt === -1) continue;
-    let nameAt = verbAt;
-    if (['run', 'run-script'].includes(rest[verbAt])) nameAt = verbAt + 1;
-    const name = rest[nameAt];
-    if (!name || !Object.prototype.hasOwnProperty.call(scripts, name) || seen.has(name)) continue;
-    // Arguments the package manager forwards to the script: npm only those
-    // after `--`, pnpm and yarn every one after the name.
-    const forwarded = rest.slice(nameAt + 1);
-    const dashes = forwarded.indexOf('--');
-    const extra =
-      ws[pm] === 'npm'
-        ? dashes === -1
-          ? []
-          : forwarded.slice(dashes + 1)
-        : forwarded.filter((w) => w !== '--');
-    const added = extra.some((w) => !w.startsWith('-')) ? patternsOf(extra) : [];
-    for (const inner of eslintRuns(scripts[name], scripts, new Set([...seen, name]))) {
-      runs.push([...inner, ...added]);
+  let pipefail = Boolean(opts.pipefail);
+  let errexitOff = false;
+  let moved = false;
+  for (const line of script.replace(/\\\r?\n/g, ' ').split(/\r?\n/)) {
+    const segments = segmentsOf(line);
+    for (let i = 0; i < segments.length; i++) {
+      const { text, op } = segments[i];
+      const ws = words(text);
+      if (ws[0] === 'set') {
+        const flags = ws.slice(1).join(' ');
+        if (/(^|\s)-[a-z]*o\s+pipefail\b/.test(flags)) pipefail = true;
+        if (/(^|\s)\+[a-z]*o\s+pipefail\b/.test(flags)) pipefail = false;
+        if (/(^|\s)\+[a-z]*e/.test(flags)) errexitOff = true;
+        if (/(^|\s)-[a-z]*e/.test(flags)) errexitOff = false;
+        continue;
+      }
+      if (changesDirectory(ws)) {
+        moved = true;
+        continue;
+      }
+      // Its failure is swallowed when a `||` follows it in the same list, or
+      // it is piped onward with no pipefail, or negated, or errexit is off.
+      let swallowed = errexitOff || ws[0] === '!' || (op === '|' && !pipefail);
+      for (let j = i; j < segments.length && segments[j].op !== ';'; j++) {
+        if (segments[j].op === '||') swallowed = true;
+      }
+      const found = [];
+      const bin = ws.findIndex(isEslintBin);
+      if (bin !== -1) {
+        found.push(patternsOf(ws.slice(bin + 1)));
+      } else {
+        const pm = ws.findIndex((w) => /^(npm|pnpm|yarn)$/.test(w));
+        if (pm === -1) continue;
+        const rest = ws.slice(pm + 1);
+        // Another package's script lints that package, not this root's.
+        if (rest.some((w) => OTHER_PACKAGE.test(w))) continue;
+        const verbAt = rest.findIndex((w) => !w.startsWith('-'));
+        if (verbAt === -1) continue;
+        const nameAt = ['run', 'run-script'].includes(rest[verbAt]) ? verbAt + 1 : verbAt;
+        const name = rest[nameAt];
+        if (!name || !Object.prototype.hasOwnProperty.call(scripts, name) || seen.has(name)) {
+          continue;
+        }
+        // Arguments the package manager forwards to the script: npm only
+        // those after `--`, pnpm and yarn every one after the name.
+        const forwarded = rest.slice(nameAt + 1);
+        const dashes = forwarded.indexOf('--');
+        const extra =
+          ws[pm] === 'npm'
+            ? dashes === -1
+              ? []
+              : forwarded.slice(dashes + 1)
+            : forwarded.filter((w) => w !== '--');
+        const added = patternsOf(extra);
+        // npm and pnpm run a script under `sh -c`: no pipefail.
+        for (const inner of eslintRuns(scripts[name], scripts, {}, new Set([...seen, name]))) {
+          found.push([...inner, ...added]);
+        }
+      }
+      if (!swallowed && !moved) runs.push(...found);
     }
   }
   return runs;
+}
+
+/** Whether a step's or job's `if:` is trivially true (absent, or one of GitHub's always-true forms). */
+function triviallyTrue(cond) {
+  if (cond === undefined || cond === true) return true;
+  if (typeof cond !== 'string') return false;
+  const c = cond.replace(/^\s*\$\{\{\s*([\s\S]*?)\s*\}\}\s*$/, '$1').trim();
+  return ['true', 'success()', 'always()', '!cancelled()'].includes(c);
+}
+/** Whether `continue-on-error` can let a failure through (anything but absent or false). */
+function mayContinue(value) {
+  return !(
+    value === undefined ||
+    value === false ||
+    /^\s*(false|\$\{\{\s*false\s*\}\})\s*$/.test(String(value))
+  );
 }
 
 /** Whether the eslint pattern `pattern` (relative to the repo root) reaches `file`. */
@@ -124,7 +203,10 @@ function covers(pattern, file) {
 }
 
 function uncovered(runs, files) {
-  return files.filter((f) => !runs.some((run) => run.some((p) => covers(p, f))));
+  // A run with no patterns lints eslint's default `.`.
+  return files.filter(
+    (f) => !runs.some((run) => (run.length ? run : ['.']).some((p) => covers(p, f)))
+  );
 }
 
 function missingProblem(what, missing) {
@@ -159,7 +241,8 @@ function lintCoverageProblems({ guardedFiles, packageJson, workflow, job }) {
   if (typeof scripts.lint !== 'string') {
     problems.push('the root package.json has no `lint` script, so nothing lints the guarded files');
   } else {
-    const runs = eslintRuns(scripts.lint, scripts, new Set(['lint']));
+    // npm runs a script under `sh -c`: no pipefail.
+    const runs = eslintRuns(scripts.lint, scripts, {}, new Set(['lint']));
     if (runs.length === 0) {
       problems.push(`the root \`lint\` script (${JSON.stringify(scripts.lint)}) runs no eslint`);
     } else {
@@ -186,18 +269,26 @@ function lintCoverageProblems({ guardedFiles, packageJson, workflow, job }) {
       `${workflow.rel} has no job \`${job}\` with steps, so CI's lint run cannot be read (fail closed)`,
     ];
   }
-  const jobDir = jobDef.defaults && jobDef.defaults.run && jobDef.defaults.run['working-directory'];
+  // working-directory and shell: step, then job, then workflow defaults.
+  const runDefault = (key) =>
+    (jobDef.defaults && jobDef.defaults.run && jobDef.defaults.run[key]) ??
+    (doc.defaults && doc.defaults.run && doc.defaults.run[key]);
   const runs = [];
-  for (const step of jobDef.steps) {
+  // A job that may be skipped, or whose failure is let through, credits nothing.
+  const jobCounts = triviallyTrue(jobDef.if) && !mayContinue(jobDef['continue-on-error']);
+  for (const step of jobCounts ? jobDef.steps : []) {
     if (!step || typeof step.run !== 'string') continue;
-    const dir = step['working-directory'] ?? jobDir;
+    if (!triviallyTrue(step.if) || mayContinue(step['continue-on-error'])) continue;
+    const dir = step['working-directory'] ?? runDefault('working-directory');
     if (dir !== undefined && !['.', './', ''].includes(String(dir))) continue;
-    const text = step.run.replace(/\\\r?\n/g, ' ');
-    for (const line of text.split(/\r?\n/)) runs.push(...eslintRuns(line, scripts));
+    // GitHub runs a Linux step under `bash -e` by default, and under
+    // `bash -eo pipefail` only when `shell: bash` is named.
+    const shell = step.shell ?? runDefault('shell');
+    runs.push(...eslintRuns(step.run, scripts, { pipefail: shell === 'bash' }));
   }
   if (runs.length === 0) {
     problems.push(
-      `${workflow.rel} job \`${job}\` runs no eslint at the repo root, so CI lints no guarded file`
+      `${workflow.rel} job \`${job}\` runs no eslint at the repo root whose failure fails the job, so CI lints no guarded file`
     );
   } else {
     const missing = uncovered(runs, guardedFiles);
@@ -206,4 +297,11 @@ function lintCoverageProblems({ guardedFiles, packageJson, workflow, job }) {
   return problems;
 }
 
-module.exports = { lintCoverageProblems, eslintRuns, patternsOf, covers };
+module.exports = {
+  lintCoverageProblems,
+  eslintRuns,
+  patternsOf,
+  covers,
+  triviallyTrue,
+  mayContinue,
+};
