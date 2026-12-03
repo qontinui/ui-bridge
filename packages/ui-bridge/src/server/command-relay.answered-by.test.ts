@@ -305,3 +305,188 @@ describe('every cache fill records the tab that filled it', () => {
     expect(summary._meta).toMatchObject({ answeredBy: 'tab-b' });
   });
 });
+
+/**
+ * A tab scripted per action: `answer` resolves with its own snapshot,
+ * `refuse` accepts nothing, `hold` parks the command until `release()`.
+ * Opened at `atMs` after T0, registered to `u1` and heartbeated.
+ */
+function scriptedTab(relay: CommandRelay, tabId: string, atMs: number) {
+  const tab = {
+    snapshot: 'answer' as 'answer' | 'refuse',
+    other: 'answer' as 'answer' | 'refuse' | 'hold',
+    held: [] as string[],
+    release(): void {
+      for (const id of tab.held.splice(0)) void relay.resolveCommand(id, { idle: true }, tabId);
+    },
+    close: () => {},
+  };
+  vi.setSystemTime(T0 + atMs);
+  tab.close = relay.subscribeToCommands((command) => {
+    const behavior = command.action === 'getControlSnapshot' ? tab.snapshot : tab.other;
+    if (behavior === 'refuse') return false;
+    if (behavior === 'hold') {
+      tab.held.push(command.commandId);
+      return undefined;
+    }
+    const result = command.action === 'getControlSnapshot' ? snapshotFrom(tabId) : { idle: true };
+    void relay.resolveCommand(command.commandId, result, tabId);
+    return undefined;
+  }, tabId);
+  relay.recordRegistration(tabId, { userId: 'u1', sessionId: `session-${tabId}` });
+  relay.receiveHeartbeat(tabId);
+  return tab;
+}
+
+describe('a cached answer keeps the tab that filled it', () => {
+  it('a recency any read after the primary moved still names the tab that filled the cache', async () => {
+    const relay = freshRelay();
+    const a = scriptedTab(relay, 'tab-a', 0);
+    vi.setSystemTime(T0 + 1);
+    const handlers = createRelayHandlers(relay);
+    await settled(handlers.getControlSnapshot({ recency: 'current' }));
+    // tab-a goes away and tab-b becomes the primary.
+    a.close();
+    scriptedTab(relay, 'tab-b', 2);
+    vi.setSystemTime(T0 + 3);
+
+    const cached = await settled(handlers.getControlSnapshot({ recency: 'any' }));
+
+    expect((cached.data as { elements: Array<{ id: string }> }).elements[0]!.id).toBe('tab-a.save');
+    expect(cached._meta).toMatchObject({ answeredBy: 'tab-a' });
+  });
+
+  it('a cache-fallback answer for want of a live one names the tab that filled the cache', async () => {
+    const relay = freshRelay();
+    const a = scriptedTab(relay, 'tab-a', 0);
+    vi.setSystemTime(T0 + 1);
+    const handlers = createRelayHandlers(relay);
+    await settled(handlers.getControlSnapshot({ recency: 'current' }));
+    a.snapshot = 'refuse';
+
+    const answer = await settled(handlers.getControlSnapshot({ recency: 'current' }));
+
+    expect(answer.success).toBe(true);
+    expect(answer._meta).toMatchObject({ stale: true, fallback: true, answeredBy: 'tab-a' });
+  });
+
+  it('a cache-fallback answer keeps its tab and staleness when the cache is refilled during the screenshot fetch', async () => {
+    const relay = freshRelay();
+    const a = scriptedTab(relay, 'tab-a', 0);
+    vi.setSystemTime(T0 + 1);
+    // The first screenshot fetch is held until released; any later one fails at once.
+    let releaseFetch: (r: { ok: boolean }) => void = () => {};
+    let fetches = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        fetches++ === 0
+          ? new Promise<{ ok: boolean }>((resolve) => (releaseFetch = resolve))
+          : Promise.resolve({ ok: false })
+      )
+    );
+    try {
+      const handlers = createRelayHandlers(relay, {
+        screenshotFallbackUrl: 'http://127.0.0.1:1/synthetic-shot.png',
+      });
+      await settled(handlers.getControlSnapshot({ recency: 'current' }));
+      // Both tabs refuse: the next read falls back to tab-a's cached copy and
+      // awaits the screenshot.
+      const b = scriptedTab(relay, 'tab-b', 2);
+      vi.setSystemTime(T0 + 3);
+      a.snapshot = 'refuse';
+      b.snapshot = 'refuse';
+      const fallingBack = handlers.getControlSnapshot({ recency: 'current' });
+      fallingBack.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(fetches).toBe(1);
+      // Meanwhile tab-b heartbeats again, answers a second read, and refills
+      // the shared cache.
+      b.snapshot = 'answer';
+      vi.setSystemTime(T0 + 20_010);
+      relay.receiveHeartbeat('tab-b');
+      const refill = await settled(handlers.getControlSnapshot({ recency: 'current' }));
+      expect(refill._meta).toMatchObject({ answeredBy: 'tab-b', stale: false });
+
+      releaseFetch({ ok: false });
+      const answer = await settled(fallingBack);
+
+      expect((answer.data as { elements: Array<{ id: string }> }).elements[0]!.id).toBe(
+        'tab-a.save'
+      );
+      expect(answer._meta).toMatchObject({ answeredBy: 'tab-a', stale: true, fallback: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a no-listener cache answer keeps its tab and staleness when a tab connects and refills the cache during the screenshot fetch', async () => {
+    const relay = freshRelay();
+    const a = scriptedTab(relay, 'tab-a', 0);
+    vi.setSystemTime(T0 + 1);
+    let releaseFetch: (r: { ok: boolean }) => void = () => {};
+    let fetches = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        fetches++ === 0
+          ? new Promise<{ ok: boolean }>((resolve) => (releaseFetch = resolve))
+          : Promise.resolve({ ok: false })
+      )
+    );
+    try {
+      const handlers = createRelayHandlers(relay, {
+        screenshotFallbackUrl: 'http://127.0.0.1:1/synthetic-shot.png',
+      });
+      await settled(handlers.getControlSnapshot({ recency: 'current' }));
+      // tab-a goes away: nothing is listening, so the read answers from the
+      // cache and awaits the screenshot.
+      a.close();
+      vi.setSystemTime(T0 + 60_000);
+      const fallingBack = handlers.getControlSnapshot({ recency: 'current' });
+      fallingBack.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(fetches).toBe(1);
+      // Meanwhile tab-b connects and a second read refills the shared cache.
+      scriptedTab(relay, 'tab-b', 60_010);
+      const refill = await settled(handlers.getControlSnapshot({ recency: 'current' }));
+      expect(refill._meta).toMatchObject({ answeredBy: 'tab-b', stale: false });
+
+      releaseFetch({ ok: false });
+      const answer = await settled(fallingBack);
+
+      expect((answer.data as { elements: Array<{ id: string }> }).elements[0]!.id).toBe(
+        'tab-a.save'
+      );
+      expect(answer._meta).toMatchObject({ answeredBy: 'tab-a', stale: true, fallback: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a state summary keeps its tab when the cache is refilled while idle status is awaited', async () => {
+    const relay = freshRelay();
+    scriptedTab(relay, 'tab-b', 0);
+    const a = scriptedTab(relay, 'tab-a', 2);
+    vi.setSystemTime(T0 + 3);
+    a.other = 'hold';
+    const handlers = createRelayHandlers(relay);
+
+    // The summary fills the empty cache from tab-a, then waits on tab-a's idle status.
+    const summarising = handlers.getStateSummary();
+    summarising.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(a.held).toHaveLength(1);
+    // Meanwhile tab-a refuses a snapshot, the read fails over to tab-b, and the
+    // shared cache is refilled with tab-b's snapshot.
+    a.snapshot = 'refuse';
+    const refill = await settled(handlers.getControlSnapshot({ recency: 'current' }));
+    expect(refill._meta).toMatchObject({ answeredBy: 'tab-b' });
+
+    a.release();
+    const summary = await settled(summarising);
+
+    expect(summary.success).toBe(true);
+    expect(summary._meta).toMatchObject({ answeredBy: 'tab-a' });
+  });
+});

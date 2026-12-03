@@ -548,12 +548,14 @@ came from:
 }
 ```
 
-| Field          | Meaning                                                                                                                                                              |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `stale`        | `true` when the relay could not refresh the snapshot and answered from its cache, or the cache has aged past its staleness threshold.                                |
-| `staleSinceMs` | How long the cache has been known stale, when it is.                                                                                                                 |
-| `cacheAgeMs`   | The age of the snapshot answered (`0` for a live read).                                                                                                              |
-| `answeredBy`   | The tab whose answer `data` is: the pinned tab, the primary, or the tab a failover re-sent the read to; for an answer from the cache, the tab that filled the cache. |
+| Field          | Meaning                                                                                                                                                                                            |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stale`        | `true` when the relay could not refresh the snapshot and answered from its cache, or the cache has aged past its staleness threshold.                                                              |
+| `staleSinceMs` | How long the cache has been known stale, when it is.                                                                                                                                               |
+| `cacheAgeMs`   | The age of the snapshot answered (`0` for a live read).                                                                                                                                            |
+| `fallback`     | `true` when no tab gave a live answer (none connected, none answered, or the answer was malformed) and the relay answered from its cache instead.                                                  |
+| `reason`       | With `fallback`: why there was no live answer, and that the cached snapshot answered.                                                                                                              |
+| `answeredBy`   | The tab whose answer `data` is: the pinned tab, the primary, or the tab a failover re-sent the read to. For an answer from the cache, a `fallback` answer included, the tab that filled the cache. |
 
 `answeredBy` is **absent** when the relay cannot name the tab (a broadcast with
 no primary tab, or an older relay). A reader treats that absence as UNKNOWN,
