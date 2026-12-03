@@ -132,8 +132,43 @@ describe('captureDensityFromSnapshot', () => {
       schema: 'ui-bridge/density-capture@1',
       snapshotId: 'snap-synthetic-1',
       targetsHash: null,
+      answeringTab: null,
     });
     expect(obs.provenance.coverage).toEqual({ considered: 1, measured: 1, unmeasured: [] });
+  });
+
+  it('records the tab the relay says answered, read from _meta.answeredBy', () => {
+    const obs = capture(
+      densityTestEnvelope(densityTestSnapshot({ elements: [{ id: 'app.a', text: 'Hello' }] }), {
+        stale: false,
+        cacheAgeMs: 0,
+        answeredBy: 'tab-failover-b',
+      })
+    );
+    expect(obs.status).toBe('measured');
+    expect(obs.provenance.source).toMatchObject({ answeringTab: 'tab-failover-b' });
+  });
+
+  it('an envelope with no _meta.answeredBy records answeringTab null, never a tab', () => {
+    const obs = capture(
+      densityTestEnvelope(densityTestSnapshot({ elements: [{ id: 'app.a', text: 'Hello' }] }), {
+        stale: false,
+        cacheAgeMs: 0,
+      })
+    );
+    expect(obs.status).toBe('measured');
+    expect((obs.provenance.source as Record<string, unknown>).answeringTab).toBeNull();
+  });
+
+  it('a stale envelope still records the tab that answered it', () => {
+    const obs = capture(
+      densityTestEnvelope(densityTestSnapshot({ elements: [{ id: 'app.a' }] }), {
+        stale: true,
+        answeredBy: 'tab-cached-a',
+      })
+    );
+    expect(obs.status).toBe('unknown');
+    expect(obs.provenance.source).toMatchObject({ answeringTab: 'tab-cached-a' });
   });
 
   it('an unscrolled snapshot: document y equals viewport y, foldBasis measured', () => {

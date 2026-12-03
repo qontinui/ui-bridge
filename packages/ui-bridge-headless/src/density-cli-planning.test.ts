@@ -380,6 +380,27 @@ describe('ui-bridge-density fit', () => {
   }, 60_000);
 });
 
+describe('ui-bridge-density planning usage text', () => {
+  it('diff shows --plan once and --applied as the repeatable part', async () => {
+    let out = '';
+    const io: DensityCliIo = {
+      readFile: () => '',
+      readStdin: () => Promise.resolve(''),
+      writeFile: () => {},
+      stdout: (t) => {
+        out += t;
+      },
+      stderr: () => {},
+    };
+    expect(await runDensityCli(['--help'], io)).toBe(0);
+    // `--plan` is a once-only flag; only `--applied` repeats.
+    expect(out).toContain(
+      '                         [--budget <file>] [--plan <file> (--applied <id>)...]\n'
+    );
+    expect(out).not.toContain('[--plan <file> --applied <id>]...');
+  });
+});
+
 describe('ui-bridge-density planning usage errors', () => {
   it.each([
     [['plan'], 'plan: --capture is required'],

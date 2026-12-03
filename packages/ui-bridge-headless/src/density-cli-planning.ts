@@ -6,7 +6,7 @@
  *                          [--ordered-by <quantity>:<ascending|descending>] [--ordered-by-cell <n>]
  *   ui-bridge-density fit  --targets <file> --shell <capture> [--shell <capture>]... [--budget <file>]
  *   ui-bridge-density diff --before <capture> --after <capture> [--targets <file>] [--budget <file>]
- *                          [--plan <plan output> --applied <proposal id>...]
+ *                          [--plan <plan output> (--applied <proposal id>)...]
  *
  * `--budget` is a `ui-bridge/density-budget@1` file: its `floors` are what a
  * compaction (and `fit`) is planned against, and its `volume` the rows a list
@@ -73,7 +73,7 @@ export const DENSITY_PLANNING_USAGE = `  ui-bridge-density plan --capture <file>
                          [--ordered-by <quantity>:<ascending|descending>] [--ordered-by-cell <n>]
   ui-bridge-density fit  --targets <file> --shell <capture> [--shell <capture>]... [--budget <file>]
   ui-bridge-density diff --before <capture> --after <capture> [--targets <file>]
-                         [--budget <file>] [--plan <file> --applied <id>]...
+                         [--budget <file>] [--plan <file> (--applied <id>)...]
 `;
 
 export const DENSITY_PLANNING_HELP = `plan:   proposals, each with its evidence, its edits, per-cell predicted

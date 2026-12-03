@@ -35,13 +35,14 @@ describe('density core boundary', () => {
     expect(names.filter((n) => !/density/i.test(n))).toEqual([]);
   });
 
-  it('the core is the twenty-one files the plan names', () => {
+  it('the core is the twenty-two files the plans name', () => {
     expect(CORE_FILES.sort()).toEqual([
       'affordances.ts',
       'bounds.ts',
       'budget.ts',
       'capture-from-snapshot.ts',
       'classify.ts',
+      'cli-verbs.ts',
       'diff.ts',
       'edits.ts',
       'fit.ts',
