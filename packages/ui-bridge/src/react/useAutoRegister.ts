@@ -726,6 +726,24 @@ function isFirstFreeNumberedId(
   return true;
 }
 
+/**
+ * Whether this hook owns `id`'s row for `element`: the row still points at
+ * `element` AND the scanner registered it (`origin: 'auto'`). `registerElement`'s
+ * existing-stamp branch records a `useUIElement` row (`origin: 'hook'`) in this
+ * hook's map without owning it: that row is its component's to remove
+ * (`useUIElement` unregisters it on a node swap and on unmount, and ignores
+ * `ref(null)`), so every path that releases a row asks this first. A path that
+ * finds the row is not its own only forgets the mapping.
+ */
+function ownsRow(
+  registry: { getElement(id: string): { element?: HTMLElement; origin?: string } | undefined },
+  id: string,
+  element: HTMLElement
+): boolean {
+  const holder = registry.getElement(id);
+  return holder?.element === element && holder.origin === 'auto';
+}
+
 /** Numbers each mounted hook's `contentDropped` source key. */
 let autoRegisterInstanceCount = 0;
 
@@ -911,9 +929,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   const releaseOwnRow = useCallback(
     (id: string, element: HTMLElement, interactive: boolean): void => {
       const registry = bridge?.registry;
-      if (!registry) return;
-      const holder = registry.getElement(id);
-      if (holder?.element !== element || holder.origin !== 'auto') return;
+      if (!registry || !ownsRow(registry, id, element)) return;
       const untrack = bboxUntrackersRef.current.get(id);
       untrack?.();
       bboxUntrackersRef.current.delete(id);
@@ -1384,23 +1400,26 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     ]
   );
   /**
-   * Unregister a single element from the bridge registry.
+   * Forget a removed element and unregister its row, if this hook owns it
+   * ({@link ownsRow}). A `useUIElement` row is only forgotten: a node moved
+   * within one task (a portal move, a reparent) reaches the removal handler
+   * while connected again, and its component, which ignores `ref(null)`, would
+   * never re-register it. Unlike `releaseOwnRow` the remount cache is kept: the
+   * node has left the page, which is what `preserveIdAcrossRemount` records.
    */
   const unregisterElement = useCallback(
     (element: HTMLElement): void => {
       const id = registeredElementsRef.current.get(element);
       if (!id || !bridge?.registry) return;
+      registeredElementsRef.current.delete(element);
+      // Ownership guard: derived ids are not instance-unique, so another node
+      // may have taken this id since we registered, and a hook row is not ours.
+      if (!ownsRow(bridge.registry, id, element)) return;
 
       const untrack = bboxUntrackersRef.current.get(id);
       untrack?.();
       bboxUntrackersRef.current.delete(id);
-
-      // Ownership guard: derived ids are not instance-unique, so another node
-      // may have taken this id since we registered. Only remove the entry if it
-      // still points at OUR node — see `unregisterElement` in core/registry.ts.
       bridge.registry.unregisterElement(id, undefined, element);
-      registeredElementsRef.current.delete(element);
-
       onUnregister?.(id);
     },
     [bridge, onUnregister]
@@ -1479,16 +1498,16 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     (element: HTMLElement): void => {
       const id = registeredContentElementsRef.current.get(element);
       if (!id || !bridge?.registry) return;
-
-      // A semantic content row tracks its bbox under its id. Stop it only while
-      // the id is still this node's, so another owner's tracker survives.
-      if (bridge.registry.getElement(id)?.element === element) {
-        const untrack = bboxUntrackersRef.current.get(id);
-        untrack?.();
-        bboxUntrackersRef.current.delete(id);
-      }
-      bridge.registry.unregisterElement(id, undefined, element);
       registeredContentElementsRef.current.delete(element);
+      // Only a row this hook owns ({@link ownsRow}); another owner keeps its
+      // row and its bbox tracker.
+      if (!ownsRow(bridge.registry, id, element)) return;
+
+      // A semantic content row tracks its bbox under its id.
+      const untrack = bboxUntrackersRef.current.get(id);
+      untrack?.();
+      bboxUntrackersRef.current.delete(id);
+      bridge.registry.unregisterElement(id, undefined, element);
     },
     [bridge]
   );
@@ -1628,9 +1647,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     (element: HTMLElement): void => {
       const id = registeredMediaElementsRef.current.get(element);
       if (!id || !bridge?.registry) return;
-
-      bridge.registry.unregisterElement(id, undefined, element);
       registeredMediaElementsRef.current.delete(element);
+      if (ownsRow(bridge.registry, id, element)) {
+        bridge.registry.unregisterElement(id, undefined, element);
+      }
     },
     [bridge]
   );
@@ -2027,7 +2047,8 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         ref.current.forEach((id, element) => {
           if (element.isConnected) {
             keep.set(element, id);
-          } else if (bridge?.registry) {
+          } else if (bridge?.registry && ownsRow(bridge.registry, id, element)) {
+            // A row this hook does not own ({@link ownsRow}) is only forgotten.
             const untrack = bboxUntrackersRef.current.get(id);
             untrack?.();
             bboxUntrackersRef.current.delete(id);
@@ -2529,7 +2550,8 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         ref.current.forEach((id, element) => {
           if (element.isConnected) {
             stillAlive.set(element, id);
-          } else {
+          } else if (ownsRow(bridge.registry, id, element)) {
+            // A row this hook does not own ({@link ownsRow}) is only forgotten.
             const untrack = bboxUntrackers.get(id);
             untrack?.();
             bboxUntrackers.delete(id);

@@ -460,12 +460,14 @@ export function registerMediaInRegistry(
   const refresh = isStandardMedia
     ? captureMediaMetadata
     : (el: HTMLElement) => captureBackgroundImageMetadata(el) ?? metadata;
-  registry.registerMediaElement(id, element, {
+  // The row's own id, which `preserveIdAcrossRemount` can make differ from the
+  // id asked for (see `registerContentInRegistry`).
+  const registered = registry.registerMediaElement(id, element, {
     mediaType: facts?.mediaType ?? (isStandardMedia ? inferMediaType(element) : 'background-image'),
     mediaMetadata: metadata,
     // Scraped (alt text, or the file name): every projection scrubs it.
     label: facts?.altText || (facts?.src ? sourceFileName(facts.src) : undefined) || undefined,
     refreshMetadata: refresh,
   });
-  return id;
+  return registered.id;
 }
