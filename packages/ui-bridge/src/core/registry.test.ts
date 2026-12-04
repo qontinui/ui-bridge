@@ -259,7 +259,16 @@ describe('UIBridgeRegistry', () => {
       // never caught up (qontinui-runner#186).
       registry.updateElementBbox('btn-1', { x: 410, y: 0, width: 260, height: 37 }, true);
       Object.defineProperty(btn, 'getBoundingClientRect', {
-        value: () => ({ x: 410, y: 0, width: 214, height: 37, top: 0, left: 410, right: 624, bottom: 37 }),
+        value: () => ({
+          x: 410,
+          y: 0,
+          width: 214,
+          height: 37,
+          top: 0,
+          left: 410,
+          right: 624,
+          bottom: 37,
+        }),
         configurable: true,
       });
 
@@ -294,7 +303,16 @@ describe('UIBridgeRegistry', () => {
       registry.registerElement('btn-1', btn, { type: 'button', label: 'Go' });
       // No updateElementBbox call — cache is empty (bbox/visible undefined).
       Object.defineProperty(btn, 'getBoundingClientRect', {
-        value: () => ({ x: 10, y: 20, width: 120, height: 32, top: 20, left: 10, right: 130, bottom: 52 }),
+        value: () => ({
+          x: 10,
+          y: 20,
+          width: 120,
+          height: 32,
+          top: 20,
+          left: 10,
+          right: 130,
+          bottom: 52,
+        }),
         configurable: true,
       });
 
@@ -518,6 +536,96 @@ describe('UIBridgeRegistry', () => {
       registry.registerElement('btn-1', element);
 
       expect(listener).not.toHaveBeenCalled();
+    });
+  });
+
+  // Plan 2026-12-04-ui-bridge-route-change-reset-drops-useuielement-registrations,
+  // D6: a subscription is its subscriber's to remove, so `clear()` keeps it.
+  describe('clear() keeps subscriptions (R8)', () => {
+    it('R8 a listener added before clear() receives the next element:registered', () => {
+      const listener = vi.fn();
+      registry.on('element:registered', listener);
+
+      registry.clear();
+      const element = document.createElement('button');
+      container.appendChild(element);
+      registry.registerElement('after-clear', element);
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'element:registered',
+          data: expect.objectContaining({ id: 'after-clear' }),
+        })
+      );
+    });
+
+    it('R8 clear() wakes subscribe() callbacks after the microtask and drops the cached snapshot', async () => {
+      const element = document.createElement('button');
+      container.appendChild(element);
+      registry.registerElement('before-clear', element);
+      const callback = vi.fn();
+      registry.subscribe(callback);
+      // Drain the registration's own notification first.
+      await Promise.resolve();
+      expect(registry.getSnapshot().elements).toHaveLength(1);
+      callback.mockClear();
+
+      registry.clear();
+      expect(callback).not.toHaveBeenCalled();
+      await Promise.resolve();
+
+      expect(callback).toHaveBeenCalledTimes(1);
+      expect(registry.getSnapshot().elements).toHaveLength(0);
+    });
+  });
+
+  // Same plan, review fix A3: a route-change reset keeps a scanner row, and
+  // re-tags it with the route it now stands on.
+  describe('retagElementRoute (internal)', () => {
+    afterEach(() => {
+      window.history.replaceState(null, '', '/');
+    });
+
+    it('moves the row and its tally from the old route to the current one', () => {
+      window.history.replaceState(null, '', '/products');
+      const element = document.createElement('button');
+      container.appendChild(element);
+      registry.registerElement('shell.search', element, { origin: 'auto' });
+      const other = document.createElement('button');
+      container.appendChild(other);
+      registry.registerElement('page.buy', other, { origin: 'auto' });
+
+      window.history.replaceState(null, '', '/orders');
+      expect(registry.retagElementRoute('shell.search', element)).toBe(true);
+
+      expect(registry.getElement('shell.search')?.route).toBe('/orders');
+      expect(registry.getCountsByRoute()).toEqual({
+        '/products': { count: 1, ids: ['page.buy'] },
+        '/orders': { count: 1, ids: ['shell.search'] },
+      });
+      registry.unregisterElement('shell.search');
+      expect(registry.getCountsByRoute()).toEqual({
+        '/products': { count: 1, ids: ['page.buy'] },
+      });
+    });
+
+    it('is a no-op for an id registered to another node', () => {
+      window.history.replaceState(null, '', '/products');
+      const element = document.createElement('button');
+      container.appendChild(element);
+      registry.registerElement('shell.search', element, { origin: 'auto' });
+
+      window.history.replaceState(null, '', '/orders');
+      expect(registry.retagElementRoute('shell.search', document.createElement('button'))).toBe(
+        false
+      );
+      expect(registry.retagElementRoute('missing', element)).toBe(false);
+
+      expect(registry.getElement('shell.search')?.route).toBe('/products');
+      expect(registry.getCountsByRoute()).toEqual({
+        '/products': { count: 1, ids: ['shell.search'] },
+      });
     });
   });
 

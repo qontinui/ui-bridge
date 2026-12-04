@@ -49,6 +49,7 @@ import {
   queryContentCandidates,
   shouldRegisterContent,
   registerContentInRegistry,
+  generateContentId,
 } from './content-discovery';
 import type { MediaDiscoveryOptions } from './media-discovery';
 import {
@@ -58,6 +59,8 @@ import {
   findBackgroundImageElements,
   hasBackgroundImage,
   registerMediaInRegistry,
+  generateMediaId,
+  generateBackgroundImageId,
 } from './media-discovery';
 import { IMAGE_SLOT_ATTR } from './media-capture';
 
@@ -695,6 +698,33 @@ function generateDetailsId(element: HTMLElement): string {
   return 'details-unnamed';
 }
 
+/**
+ * Whether `id` is the NUMBERED id a fresh registration deriving `base` would
+ * get now. Content and media share one collision scheme
+ * (`registerContentInRegistry`, `disambiguateMediaId`): the base id when it is
+ * free, else the first free of `<base>-2`, `<base>-3`, … (there is no `-1`). So
+ * `<base>-<n>` is fresh only while the base and every `<base>-2` …
+ * `<base>-<n-1>` are taken; `isTaken` answers that with the kind's own rule.
+ * Neither kind has a waiter path back to a freed lower id, so a row that fails
+ * this is released and the rescan files it afresh.
+ */
+function isFirstFreeNumberedId(
+  id: string,
+  base: string,
+  isTaken: (candidate: string) => boolean
+): boolean {
+  const prefix = `${base}-`;
+  if (!id.startsWith(prefix)) return false;
+  const suffix = id.slice(prefix.length);
+  if (!/^[1-9]\d*$/.test(suffix)) return false;
+  const n = Number(suffix);
+  if (n < 2 || !isTaken(base)) return false;
+  for (let k = 2; k < n; k++) {
+    if (!isTaken(`${prefix}${k}`)) return false;
+  }
+  return true;
+}
+
 /** Numbers each mounted hook's `contentDropped` source key. */
 let autoRegisterInstanceCount = 0;
 
@@ -800,9 +830,12 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   // re-rendered: two "Edit" links sharing one test id in separate rows, or an
   // identical row appended in a later flush, takes the plain id when the first
   // leaves.
-  // A WeakMap, and never reset with
-  // the registry: after `resetAndRescan` the node still carries the numbered
-  // stamp this hook wrote, and this is how a rescan knows to take the base id.
+  // A WeakMap that outlives every forgetting of the node: a numbered node that
+  // is removed and re-inserted is forgotten by the removal handler but still
+  // carries the numbered stamp this hook wrote, and this is how the rescan that
+  // finds it again knows to take the base id. (A route-change reset forgets no
+  // node it still registers: a numbered node stays registered across it and
+  // takes the base id back through its waiter entry and `offerAwaitedIds`.)
   const numberedRef = useRef(
     new WeakMap<HTMLElement, { base: string; numbered: string; holderHash: string }>()
   );
@@ -850,6 +883,41 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   );
 
   /**
+   * Release a row this hook holds for `element` under `id`, because a fresh
+   * scan would no longer register it there (the route-change reset's
+   * re-validation). Only a scanner registration of THIS node
+   * (`origin: 'auto'`) is unregistered: `registerElement`'s existing-stamp
+   * branch records a `useUIElement` row in this hook's map without owning it,
+   * and that row is its component's to remove. For any other holder the
+   * caller only forgets the mapping. Same order as `releaseStaleHolder`: the
+   * bbox tracker first, then the ownership-guarded unregister (which emits
+   * `element:unregistered`), then `onUnregister` for the interactive rows it
+   * reports.
+   *
+   * `skipRemountCache`: a released node is not remounting. Most stay mounted
+   * and are filed again by the rescan under the id they derive NOW (a heading
+   * re-texted in place, a renamed semantic id), and under
+   * `preserveIdAcrossRemount` a recorded fingerprint would hand the stale id
+   * straight back — as `offerAwaitedIds` avoids for an id move. A node that
+   * left the page is not remembered either, exactly as when `clear()` dropped
+   * it.
+   */
+  const releaseOwnRow = useCallback(
+    (id: string, element: HTMLElement, interactive: boolean): void => {
+      const registry = bridge?.registry;
+      if (!registry) return;
+      const holder = registry.getElement(id);
+      if (holder?.element !== element || holder.origin !== 'auto') return;
+      const untrack = bboxUntrackersRef.current.get(id);
+      untrack?.();
+      bboxUntrackersRef.current.delete(id);
+      registry.unregisterElement(id, undefined, element, { skipRemountCache: true });
+      if (interactive) onUnregister?.(id);
+    },
+    [bridge, onUnregister]
+  );
+
+  /**
    * Release `id` when its holder is a scanner registration (`origin: 'auto'`)
    * of another node that has left the DOM. A `useUIElement` registration is
    * its component's to remove — it carries a developer-set label and actions
@@ -878,20 +946,14 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   );
 
   /**
-   * Check if element should be registered
+   * Whether a fresh scan would register `element` as an interactive row now,
+   * leaving aside whether this hook already holds it: connected, visible (or
+   * persistent), not excluded, and matching the interactive selectors. The
+   * route-change reset asks this of the rows it already holds; every other
+   * caller asks {@link shouldRegister}.
    */
-  const shouldRegister = useCallback(
+  const passesRegistrationGate = useCallback(
     (element: HTMLElement): boolean => {
-      // Already registered: the cheapest check first. Every check below only
-      // ever answers `false` except the final selector match, so the order is
-      // free and only changes the cost. It matters on a forced hover's
-      // discovery rescan, which walks every interactive element on the page and
-      // would otherwise pay a style read and a layout read for each registered
-      // one.
-      if (registeredElementsRef.current.has(element)) {
-        return false;
-      }
-
       // A queued element that left the DOM before the debounce flushed is
       // never registered. The visibility gate below used to reject it, but a
       // persistent element skips that gate, so a detached persistent node
@@ -940,6 +1002,169 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       );
     },
     [includeHidden, includeSelectors, excludeSelectors, persistWhileMounted]
+  );
+
+  /**
+   * Check if element should be registered
+   */
+  const shouldRegister = useCallback(
+    (element: HTMLElement): boolean =>
+      // Already registered: the cheapest check first. Every check in the gate
+      // only ever answers `false` except the final selector match, so the
+      // order is free and only changes the cost. It matters on a forced
+      // hover's discovery rescan, which walks every interactive element on the
+      // page and would otherwise pay a style read and a layout read for each
+      // registered one.
+      !registeredElementsRef.current.has(element) && passesRegistrationGate(element),
+    [passesRegistrationGate]
+  );
+
+  /**
+   * The first half of the route-change / auth-complete reset: re-validate the
+   * rows this hook holds, in place of clearing the registry. A row is kept
+   * only while its node is connected, inside `rootElement` (the rescan only
+   * queries under it), still holds the row, and would be registered by a
+   * fresh scan now — the kind's own gate without its "already registered"
+   * term:
+   *
+   * - interactive: {@link passesRegistrationGate}.
+   * - semantic content (`data-ui-bridge-content`): always registrable.
+   * - discovered content: `shouldRegisterContent`.
+   * - media: `shouldRegisterMedia`, and for a background-image row the
+   *   background option and a painted `url()`.
+   *
+   * A content or media row must also still be filed under the id a fresh scan
+   * would give it: a semantic row under the attribute's current value, any
+   * other under its derived id, or under the numbered id
+   * {@link isFirstFreeNumberedId} says that scan would reach. Interactive rows
+   * have no such check: under the default `writeStableAttribute` the stamp IS
+   * the id; with `writeStableAttribute: false` a kept row keeps the id it was
+   * derived under, where a full re-registration would derive it again.
+   *
+   * Every other row is forgotten, and released through `releaseOwnRow` when
+   * this hook owns it. Each row this hook owns and keeps is re-tagged with the
+   * current route, as a re-registration would tag it. Rows other registrars
+   * own (a `useUIElement`, the injected seeder, a second hook), components,
+   * states, transitions, workflows and every subscription are untouched.
+   */
+  const revalidateOwnRows = useCallback(
+    (rootElement: HTMLElement): void => {
+      const registry = bridge?.registry;
+      if (!registry) return;
+
+      /** Drop each row `keep` refuses; returns whether any was dropped. */
+      const sweep = (
+        ref: typeof registeredElementsRef,
+        keep: (element: HTMLElement, id: string) => boolean,
+        interactive: boolean
+      ): boolean => {
+        const kept = new Map<HTMLElement, string>();
+        ref.current.forEach((id, element) => {
+          if (keep(element, id)) {
+            kept.set(element, id);
+          } else {
+            releaseOwnRow(id, element, interactive);
+          }
+        });
+        const dropped = kept.size !== ref.current.size;
+        ref.current = kept;
+        return dropped;
+      };
+      const stillHolds = (element: HTMLElement, id: string): boolean =>
+        element.isConnected &&
+        rootElement.contains(element) &&
+        registry.getElement(id)?.element === element;
+      const isSemantic = (element: HTMLElement) => element.matches(SEMANTIC_CONTENT_SELECTOR);
+
+      // 1. Rows a fresh scan would not register at all.
+      sweep(
+        registeredElementsRef,
+        (element, id) => stillHolds(element, id) && passesRegistrationGate(element),
+        true
+      );
+      sweep(
+        registeredContentElementsRef,
+        (element, id) =>
+          stillHolds(element, id) &&
+          (isSemantic(element) ||
+            (contentEnabled && shouldRegisterContent(element, contentDiscovery))),
+        false
+      );
+      sweep(
+        registeredMediaElementsRef,
+        (element, id) =>
+          stillHolds(element, id) &&
+          mediaEnabled &&
+          shouldRegisterMedia(element, mediaDiscovery, () => false) &&
+          (isMediaCandidate(element) ||
+            (mediaDiscovery?.includeBackgroundImages === true && hasBackgroundImage(element))),
+        false
+      );
+
+      // 2. Rows filed under an id a fresh scan would not give them. Run after
+      // step 1 so the holders that left are already gone, and to a fixed
+      // point: releasing one numbered row can free a lower id another row's
+      // number depended on.
+      const contentIdIsFresh = (element: HTMLElement, id: string): boolean => {
+        if (isSemantic(element)) {
+          return element.getAttribute(UI_BRIDGE_CONTENT_ATTR)?.trim() === id;
+        }
+        const base = generateContentId(element);
+        if (id === base) return true;
+        // An authored `data-content-id` is never numbered.
+        if (element.getAttribute('data-content-id')) return false;
+        // `registerContentInRegistry` takes over a scanner row of a node that
+        // left the DOM, so only another live (or developer-owned) holder counts.
+        return isFirstFreeNumberedId(id, base, (candidate) => {
+          const holder = registry.getElement(candidate);
+          return (
+            holder !== undefined &&
+            holder.element !== element &&
+            !(holder.origin === 'auto' && !holder.element?.isConnected)
+          );
+        });
+      };
+      const mediaIdIsFresh = (element: HTMLElement, id: string): boolean => {
+        const base = isMediaCandidate(element)
+          ? generateMediaId(element)
+          : generateBackgroundImageId(element);
+        if (id === base) return true;
+        // `registerMediaInRegistry` counts any other holder as taken.
+        return isFirstFreeNumberedId(id, base, (candidate) => {
+          const holder = registry.getElement(candidate);
+          return holder !== undefined && holder.element !== element;
+        });
+      };
+      let dropped = true;
+      while (dropped) {
+        const contentDropped = sweep(registeredContentElementsRef, contentIdIsFresh, false);
+        const mediaDropped = sweep(registeredMediaElementsRef, mediaIdIsFresh, false);
+        dropped = contentDropped || mediaDropped;
+      }
+
+      // 3. Every kept row this hook owns is tagged with the route it now
+      // stands on, as the re-registration a full reset did would tag it.
+      for (const ref of [
+        registeredElementsRef,
+        registeredContentElementsRef,
+        registeredMediaElementsRef,
+      ]) {
+        ref.current.forEach((id, element) => {
+          if (registry.getElement(id)?.origin === 'auto') {
+            registry.retagElementRoute(id, element);
+          }
+        });
+      }
+    },
+    [
+      bridge,
+      releaseOwnRow,
+      passesRegistrationGate,
+      contentEnabled,
+      contentDiscovery,
+      mediaEnabled,
+      mediaDiscovery,
+    ]
   );
 
   /**
@@ -1035,8 +1260,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       }
 
       // A stamp this hook wrote as a NUMBERED id (the base id was held when
-      // the node first registered). After a registry reset the base id may be
-      // free again: take it back, as `offerAwaitedIds` would have.
+      // the node first registered), on a node this hook forgot (it was removed
+      // and re-inserted). The base id may be free again by now: take it back,
+      // as `offerAwaitedIds` would have.
       let writeStamp = writeStableAttribute !== false && !existingStamp;
       const numbered = numberedRef.current.get(element);
       if (existingStamp && numbered && numbered.numbered === existingStamp) {
@@ -1773,7 +1999,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       }
 
       // Every scan ends with a content pass either measured here or armed, so a
-      // pending count (mount, or after a registry clear) never waits forever.
+      // pending count (mount, or after a route-change reset) never waits forever.
       // Nothing pending: no pass would run, so measure now. Something pending:
       // re-arm the pass even if this scan queued nothing new, because the scan
       // effect's cleanup clears the content timer on every re-run (inline
@@ -2085,27 +2311,29 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       attributeFilter: ['class', 'style', 'hidden', 'src', 'srcset', IMAGE_SLOT_ATTR],
     });
 
-    // Clear every registration and re-scan the entire DOM tree. `clear()` marks
-    // each content-counting source pending, and the hook's own maps are reset
-    // with it: left holding elements the registry no longer has, they would
-    // stop the re-scan from registering them again.
+    // Re-evaluate what THIS hook registered, then re-scan the whole tree. The
+    // registry is never cleared here: rows other owners put there (a
+    // `useUIElement`, the injected seeder, a second hook instance), components,
+    // states, transitions, workflows and every `registry.on` subscription
+    // survive a route change. `revalidateOwnRows` releases each own row a fresh
+    // scan would no longer register (a node that left, went hidden or became
+    // excluded, or whose derived or numbered id moved), emitting
+    // `element:unregistered`; a row still valid keeps its id, its bbox tracker
+    // and its registration, with no second `onRegister`, and is re-tagged with
+    // the current route. With `writeStableAttribute: false` that includes an
+    // interactive row's id, which a full re-registration would have derived
+    // again.
+    //
+    // The waiter map is kept: a numbered node stays registered across the
+    // reset, so it takes its base id back through `offerAwaitedIds` (in the
+    // scan's prune pass) once the outgoing holder is released. The refused-
+    // content set is rebuilt by the content pass the scan arms, and this hook's
+    // own count reads UNKNOWN until that pass measures; other sources' counts
+    // are not this hook's to invalidate.
     const resetAndRescan = () => {
-      if (bridge?.registry) {
-        bridge.registry.clear();
-      }
-      bboxUntrackersRef.current.forEach((untrack) => {
-        try {
-          untrack();
-        } catch {
-          void 0;
-        }
-      });
-      bboxUntrackersRef.current.clear();
-      registeredElementsRef.current = new Map();
-      registeredContentElementsRef.current = new Map();
-      registeredMediaElementsRef.current = new Map();
+      revalidateOwnRows(rootElement);
       droppedContentElementsRef.current = new Set();
-      awaitingIdRef.current = new Map();
+      bridge.registry.beginContentCount(dropSourceRef.current as string);
       scanAndRegister(rootElement);
     };
 
@@ -2209,7 +2437,15 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       unregisterIfDisconnected(registeredContentElementsRef);
       unregisterIfDisconnected(registeredMediaElementsRef);
     };
-  }, [enabled, bridge, root, scanAndRegister, handleMutations, flushPendingDiscovery]);
+  }, [
+    enabled,
+    bridge,
+    root,
+    scanAndRegister,
+    revalidateOwnRows,
+    handleMutations,
+    flushPendingDiscovery,
+  ]);
 }
 
 export default useAutoRegister;
