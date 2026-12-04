@@ -135,10 +135,8 @@ export function computeRoleSafe(node: Element): string | undefined {
  * link), and a recognised hint is never lost behind an unrecognised live
  * token (`<div role="x-a">` with hint `button` is a button).
  * `serializeRegisteredElement` reports it as the row's `role`, and the
- * engine's `aiSemanticSearch` reads the same value for a same-realm element
- * (an element from another realm, such as an iframe's document, fails that
- * handler's `instanceof Element` check and is read from its hint alone — a
- * filed follow-up).
+ * engine's semantic search (`runSemanticSearch`) reads the same value, for an
+ * element from another realm (such as an iframe's document) as well.
  */
 export function registeredRowRole(
   node: Element | null | undefined,

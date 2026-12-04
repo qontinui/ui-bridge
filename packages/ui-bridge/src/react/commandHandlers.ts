@@ -58,10 +58,12 @@ import { getGlobalStubRegistry, validateStubRequest, type StubRequestSpec } from
 import { NetworkRequestTracker } from '../network/tracker';
 import { isRelayOwnTraffic, __clearRelayTrafficForTest } from '../relay/relay-traffic';
 import { getGlobalBookmarkStore } from '../ai/bookmarks';
+import { runSemanticSearch } from '../ai/semantic-search';
 import type {
   ActionDiffResult,
   ActionWithDiffRequest,
   NLActionResponse,
+  SemanticSearchCriteria,
   SemanticSnapshot,
 } from '../ai/types';
 import { stateSourceFromRegistry, type StateRegistryLike } from '../ai/timeline-recorder';
@@ -3599,16 +3601,12 @@ export async function executeCommand(
       return generatePageSummary(aiEls as Parameters<typeof generatePageSummary>[0]);
     }
 
-    case 'aiSemanticSearch': {
-      const { createSearchEngine } = await import('../ai');
-      const engine = createSearchEngine({ includeHidden: true });
-      engine.updateElements(elements);
-      const resp = engine.search({
-        fuzzy: true,
-        ...(payload as Parameters<typeof engine.search>[0]),
-      });
-      return { results: resp.results, total: resp.results.length, timestamp: Date.now() };
-    }
+    case 'aiSemanticSearch':
+      // The SAME producer the direct transport runs — see `runSemanticSearch`.
+      // It answers `SemanticSearchResponse` and honours `query`; this case once
+      // ran `SearchEngine.search`, which has no `query` and answered
+      // `{ results, total, timestamp }`.
+      return runSemanticSearch(registry, payload as unknown as SemanticSearchCriteria);
 
     // ======================================================================
     // Change Tracking & Buffer

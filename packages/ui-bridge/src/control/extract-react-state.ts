@@ -14,6 +14,7 @@ import {
   scrubReactProps,
   verdictOf,
 } from '../core/redaction';
+import { isDomElement } from '../core/dom-node';
 import { typeName } from './react-fiber';
 import type { ReactStateInfo } from './types';
 
@@ -226,16 +227,6 @@ function componentFiberOf(hostFiber: Fiber | undefined): Fiber | null {
     current = current.return as Fiber | undefined;
   }
   return null;
-}
-
-/** Is `node` an element (realm-safe: no `instanceof`)? */
-function isDomElement(node: unknown): node is HTMLElement {
-  return (
-    node !== null &&
-    typeof node === 'object' &&
-    (node as { nodeType?: unknown }).nodeType === 1 &&
-    typeof (node as { querySelectorAll?: unknown }).querySelectorAll === 'function'
-  );
 }
 
 /** Does `root`, or anything in its DOM subtree, carry a VALUE redaction? */

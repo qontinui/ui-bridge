@@ -64,6 +64,11 @@ export {
 export { registeredRowRole } from './a11y';
 export { semanticRole } from './element-kind';
 
+// Realm-safe element check: an iframe's (or any other realm's) element fails
+// `instanceof Element` of this realm while being a live element. The engine's
+// semantic search and the React-state redaction walk read it.
+export { isDomElement } from './dom-node';
+
 // Chainable query DSL
 export { UIQuery } from './query-builder';
 export type { QueryResult } from './query-builder';

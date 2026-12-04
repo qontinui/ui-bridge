@@ -77,8 +77,6 @@ import {
   selectorTypeMatches,
   type MatchableElement,
 } from './selector-match';
-import { answersToNamedType, semanticRole } from '../core/element-kind';
-import { requestedRole, roleAttrForMatching } from '../core/aria-role';
 import { buildComponentNotFoundError } from './component-not-found';
 import { describeInnerFailure } from './inner-failure';
 import { noCapture } from '../core/instrument-unavailable';
@@ -131,7 +129,6 @@ import {
   computeRoleSafe,
   computeVisibleText,
   isInteractionBlocked,
-  registeredRowRole,
   readAriaLabelAttr,
   readInteractionBlockers,
   readTitleAttr,
@@ -168,7 +165,6 @@ import type {
   SemanticDiff,
   SemanticSearchCriteria,
   SemanticSearchResponse,
-  SemanticSearchResult,
   AIDiscoveredElement,
   Intent,
   IntentSearchResponse,
@@ -201,6 +197,7 @@ import {
   normalizeAssertionBatch,
 } from '../ai/nl-assertion-parser';
 import { find } from '../ai/find';
+import { runSemanticSearch } from '../ai/semantic-search';
 import { stateSourceFromRegistry, type StateRegistryLike } from '../ai/timeline-recorder';
 import { captureFormSnapshot, diffFormSnapshots } from '../ai/form-diff';
 import { discoverForms } from '../ai/form-discovery';
@@ -673,7 +670,7 @@ export interface BrowserEventCaptureLike extends ConsoleCapturelike {
 
 /**
  * Structural read-view over a registry/DOM element used by the design-review
- * and semantic-search glue. All optional; covers the union of fields those
+ * glue. All optional; covers the union of fields those
  * handlers read off a `RegisteredElement` (which exposes `.element` /
  * `.getState()`) or a snapshot/DOM-fallback element. Glue-only; not a wire type.
  */
@@ -4331,165 +4328,12 @@ export function createHandlers(
     aiSemanticSearch: async (
       criteria: SemanticSearchCriteria
     ): Promise<APIResponse<SemanticSearchResponse>> => {
-      const startTime = performance.now();
       try {
         // Refresh elements for search
         refreshElements();
-
-        // Get all elements
-        const allElements = registry.getAllElements() as unknown as RegistryElementView[];
-
-        // Convert to AI discovered elements for semantic search
-        const aiElements: Array<{ element: AIDiscoveredElement; text: string }> = allElements.map(
-          (el) => {
-            // Build searchable text from element properties
-            const textParts: string[] = [];
-
-            // Prioritize description and accessible name for semantic matching
-            const state = 'getState' in el && el.getState ? el.getState() : el.state;
-            const textContent = state?.textContent || '';
-            // §4.6 CONTENT axis: `getAllElements()` hands back the registry's
-            // RAW row — the registry scrubs `label` only when it serializes —
-            // so a `data-bridge-redact` element's label (and any other
-            // descriptive field a row carries) is scrubbed here, before it can
-            // reach `element.label` / `description` / `embeddedText` or score a
-            // match. `getState()` is already scrubbed at its source.
-            // `Element`, not `HTMLElement`: a registered `<svg>` is an
-            // SVGElement, and a null element finds no boundary (as in
-            // `materializeElements`).
-            const domEl = el.element instanceof Element ? (el.element as HTMLElement) : null;
-            const label = scrubContent(el.label, domEl) || '';
-            const accessibleName = scrubContent(el.accessibleName, domEl) || '';
-            const placeholder = scrubContent(el.placeholder, domEl) || '';
-            const title = scrubContent(el.title, domEl) || '';
-
-            if (label) textParts.push(label);
-            if (accessibleName && accessibleName !== label) textParts.push(accessibleName);
-            if (textContent && textContent !== label && textContent !== accessibleName) {
-              textParts.push(textContent);
-            }
-            if (placeholder) textParts.push(`placeholder: ${placeholder}`);
-            if (title) textParts.push(title);
-
-            const combinedText = textParts.join(' ').trim() || el.id;
-
-            // The ONE semantic-search role: `semanticRole` of the row role
-            // `serializeRegisteredElement` reports (`registeredRowRole`), filtered
-            // on and reported, so a reported role passed back as a query finds
-            // its element again. Scope: `semanticRole`'s docstring.
-            const role = semanticRole(registeredRowRole(domEl, el.role), el.type);
-
-            return {
-              element: {
-                id: el.id,
-                type: el.type,
-                // The scrubbed reads above — never the raw row (§4.6).
-                label: label || undefined,
-                tagName: el.tagName || el.type,
-                role,
-                accessibleName: accessibleName || undefined,
-                actions: el.actions || [],
-                state: state || {},
-                registered: true,
-                description: label || el.id,
-                aliases: [],
-                suggestedActions: [],
-              } as unknown as AIDiscoveredElement,
-              text: combinedText,
-            };
-          }
-        );
-
-        // Apply type/role filters if specified
-        let filteredElements = aiElements;
-        if (criteria.type) {
-          // A named type answers for its family (`core/element-kind`).
-          filteredElements = filteredElements.filter(({ element }) =>
-            answersToNamedType(element.type, criteria.type!)
-          );
-        }
-        // The one role-query rule (`core/aria-role`): a blank role names no
-        // role, and both sides are read by first recognised token, ASCII-folded.
-        const wantedRole = requestedRole(criteria.role);
-        if (wantedRole !== null) {
-          filteredElements = filteredElements.filter(
-            ({ element }) => roleAttrForMatching(element.role) === wantedRole
-          );
-        }
-
-        // NOTE: Semantic search with embeddings requires server-side embedding support.
-        // This handler provides the API structure. Actual embedding computation
-        // should be delegated to the qontinui library or a separate embedding service.
-        //
-        // For now, we fall back to fuzzy text matching as a placeholder.
-        // In production, this would call the qontinui embeddings module.
-
-        const query = criteria.query.toLowerCase();
-        const threshold = criteria.threshold ?? 0.5;
-        const limit = criteria.limit ?? 10;
-
-        // Simple text similarity as fallback (to be replaced with embedding similarity)
-        const scoredResults: SemanticSearchResult[] = filteredElements.map(({ element, text }) => {
-          // Calculate basic text similarity
-          const textLower = text.toLowerCase();
-          let similarity = 0;
-
-          // Exact match
-          if (textLower.includes(query)) {
-            similarity = 0.9;
-          } else {
-            // Word overlap similarity
-            const queryWords = new Set(query.split(/\s+/).filter((w: string) => w.length > 2));
-            const textWords = new Set(textLower.split(/\s+/).filter((w: string) => w.length > 2));
-
-            if (queryWords.size > 0 && textWords.size > 0) {
-              let matchCount = 0;
-              for (const word of queryWords) {
-                for (const textWord of textWords) {
-                  if (textWord.includes(word) || word.includes(textWord)) {
-                    matchCount++;
-                    break;
-                  }
-                }
-              }
-              similarity = (matchCount / queryWords.size) * 0.7;
-            }
-          }
-
-          return {
-            element,
-            similarity,
-            rank: 0, // Will be set after sorting
-            embeddedText: text,
-          };
-        });
-
-        // Filter by threshold and sort by similarity
-        const filteredResults = scoredResults
-          .filter((r) => r.similarity >= threshold)
-          .sort((a, b) => b.similarity - a.similarity)
-          .slice(0, limit);
-
-        // Set ranks
-        filteredResults.forEach((result, index) => {
-          result.rank = index + 1;
-        });
-
-        const response: SemanticSearchResponse = {
-          results: filteredResults,
-          bestMatch: filteredResults.length > 0 ? filteredResults[0] : null,
-          scannedCount: filteredElements.length,
-          durationMs: performance.now() - startTime,
-          query: criteria.query,
-          providerInfo: {
-            provider: 'text-fallback',
-            model: 'simple-similarity',
-            dimension: 0,
-          },
-          timestamp: Date.now(),
-        };
-
-        return success(response);
+        // The ONE semantic-search producer, shared with the relay's
+        // `aiSemanticSearch` command — see `runSemanticSearch`.
+        return success(runSemanticSearch(registry, criteria));
       } catch (err) {
         return error((err as Error).message, 'AI_SEMANTIC_SEARCH_ERROR');
       }
