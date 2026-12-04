@@ -566,6 +566,30 @@ describe('useAutoRegister (default includeHidden): offscreen-hidden holders and 
     expect(onUnregister).not.toHaveBeenCalledWith('x.link');
   });
 
+  it('a numbered duplicate re-inserted while the base holder is hidden does not strip it', async () => {
+    const held = link('Products');
+    const route = page(held);
+    document.body.appendChild(route);
+    render(<Harness includeHidden={false} />);
+    await flush();
+    const nav = document.createElement('nav');
+    const dup = link('Other products');
+    nav.appendChild(dup);
+    document.body.appendChild(nav);
+    await flush();
+    expect(holderOf(registry, 'x.link-1')).toBe(dup);
+
+    hide(route);
+    await flush();
+    dup.remove();
+    await flush();
+    nav.appendChild(dup);
+    await flush();
+
+    expect(holderOf(registry, 'x.link')).toBe(held);
+    expect(holderOf(registry, 'x.link-1')).toBe(dup);
+  });
+
   it('interactive reveal: the link follows the visible route both ways', async () => {
     const outgoing = link('Products');
     const oldPage = page(outgoing);

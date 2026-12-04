@@ -1672,7 +1672,14 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    */
   const waiterWouldTake = useCallback(
     (element: HTMLElement, kind: 'content' | 'interactive', id: string): boolean => {
-      if (kind === 'content') return true;
+      if (kind === 'content') {
+        // `registerSemanticContentElement` registers only a node not yet
+        // registered whose attribute still names this id.
+        return (
+          !registeredContentElementsRef.current.has(element) &&
+          element.getAttribute(UI_BRIDGE_CONTENT_ATTR)?.trim() === id
+        );
+      }
       const numbered = registeredElementsRef.current.get(element);
       const record = numberedRef.current.get(element);
       if (numbered !== undefined && record?.numbered === numbered && record.base === id) {
@@ -1713,8 +1720,8 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // A holder that left the DOM is replaced for any waiter. One React hid
       // offscreen is replaced only for a rendered waiter that WILL take the id
       // (a numbered duplicate of another node, or a stamped node the scan would
-      // refuse, would leave the id held by nobody). The ancestor walks run only
-      // here, on an id whose holder is gone or hidden.
+      // refuse, would leave the id held by nobody). The waiters' ancestor walks
+      // run only when the holder itself reads hidden, or the id is free.
       let taker: HTMLElement | undefined;
       const holder = registry.getElement(id);
       if (holder) {
