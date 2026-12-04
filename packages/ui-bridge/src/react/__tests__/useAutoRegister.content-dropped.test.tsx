@@ -148,7 +148,8 @@ describe('useAutoRegister: content rows a cap refused', () => {
     window.dispatchEvent(new Event('ui-bridge-auth-complete'));
     expect(dropped()).toBeUndefined();
     await settle();
-    // The hook's own maps were reset with the registry, so the rows come back.
+    // The reset kept the hook's three rows and re-queued the two it refused, so
+    // the content pass it armed measures them again.
     expect(contentRows()).toHaveLength(3);
     expect(dropped()).toBe(2);
   });
