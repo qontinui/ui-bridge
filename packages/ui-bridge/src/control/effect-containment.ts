@@ -418,6 +418,19 @@ export function mayChangeEntryProblem(entry: MayChangeEntry): string | undefined
   return undefined;
 }
 
+/** JSON with object keys sorted at every depth (nested `attributes` included). */
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'undefined';
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  const obj = value as Record<string, unknown>;
+  const body = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`)
+    .join(',');
+  return `{${body}}`;
+}
+
 /**
  * Stable structural key for a `mayChange` entry: its criteria (key order
  * ignored), its kinds and its properties (each sorted; an omitted list and an
@@ -426,7 +439,7 @@ export function mayChangeEntryProblem(entry: MayChangeEntry): string | undefined
  * never disagree about which entries are the same.
  */
 export function mayChangeKey(entry: MayChangeEntry): string {
-  const criteria = JSON.stringify(entry.criteria, Object.keys(entry.criteria).sort());
+  const criteria = stableStringify(entry.criteria);
   const list = (v: readonly string[] | undefined): string =>
     v === undefined ? '*' : JSON.stringify([...v].sort());
   return `${criteria}|${list(entry.kinds)}|${list(entry.properties)}`;
@@ -518,7 +531,9 @@ function absorbedMayChanges(
   for (const mod of observed.modified) {
     if (modificationPredicted(predicted, mod) || occlusions.has(mod)) continue;
     const projected = projectModification(mod, omegaPre, omegaPost);
-    if (projected === undefined) continue;
+    // An error surfacing on an already-mounted error element (an alert region's
+    // text, a hidden banner shown) is an error, never a permitted change.
+    if (projected === undefined || isErrorLike(projected)) continue;
     const entry = mayChangeEntryFor(entries, projected, 'modify', mod.property);
     if (entry < 0) continue;
     out.changes.add(mod);
@@ -548,20 +563,30 @@ interface ScopePartition {
  * iff (i) its id matches no scope id/glob AND (ii) O ⊆ P would otherwise
  * refuse it — none of that loop's own disjuncts holds. So scope only ever
  * removes UNPREDICTED changes; it never hides one P ⊆ O or absorption needs.
- * `navigatedTo` and `errorsAppeared` are page-level and never filtered.
+ * `navigatedTo` and `errorsAppeared` are page-level and never filtered, and an
+ * error-like change (an appeared error element, or a modification of one) is
+ * never dropped either: errors are page-wide facts.
  */
 function partitionByScope(
   predicted: PredictedDelta,
   observed: ObservedDelta,
   scope: ObservabilityScope,
   occlusions: ReadonlyMap<ElementModification, OcclusionAbsorption>,
-  mayChange: MayChangeAbsorbed
+  mayChange: MayChangeAbsorbed,
+  omegaPre: SemanticSnapshot,
+  omegaPost: SemanticSnapshot
 ): ScopePartition | undefined {
   const elementIds = scope.elementIds;
   if (elementIds === undefined || elementIds.length === 0) return undefined;
   const outOfScope: ScopePartition['outOfScope'] = { appeared: [], disappeared: [], modified: [] };
   const appeared = observed.appeared.filter((c) => {
-    if (idInScope(c.elementId, elementIds) || appearCovered(predicted, c, mayChange)) return true;
+    if (
+      isErrorLike(c) ||
+      idInScope(c.elementId, elementIds) ||
+      appearCovered(predicted, c, mayChange)
+    ) {
+      return true;
+    }
     outOfScope.appeared.push(c);
     return false;
   });
@@ -573,7 +598,9 @@ function partitionByScope(
     return false;
   });
   const modified = observed.modified.filter((m) => {
+    const projected = projectModification(m, omegaPre, omegaPost);
     if (
+      (projected !== undefined && isErrorLike(projected)) ||
       idInScope(m.elementId, elementIds) ||
       modificationCovered(predicted, m, occlusions, mayChange)
     ) {
@@ -764,7 +791,7 @@ export function computeVerification(
   const partition =
     options.narrowToScope === false
       ? undefined
-      : partitionByScope(predicted, observed, scope, absorbed, mayChange);
+      : partitionByScope(predicted, observed, scope, absorbed, mayChange, omegaPre, omegaPost);
   const predictedSubsetObserved = predictedSubsetOfObserved(predicted, observed);
   const observedSubsetPredicted = observedSubsetOfPredicted(
     predicted,
@@ -886,16 +913,19 @@ function preReflects(change: ConcurrentChange, pre: SemanticSnapshot): boolean {
  *      observer recorded from the element's not-visible side reads `occluded`
  *      by an occluder `predicted.coveredBy` names. Recorded per tick, so an
  *      element covered then uncovered inside one window is exact both times;
- *   7. a change is owned when a well-formed `predicted.mayChange` entry
+ *   7. an error-like change (type `alert`, or a semantic type containing
+ *      `error`) that no rule above owns is foreign: errors are never
+ *      permitted by `mayChange` and never skipped by scope;
+ *   8. a change is owned when a well-formed `predicted.mayChange` entry
  *      permits it: `appeared` → `appear`, `disappeared` → `disappear`,
  *      `modified` → `modify` with the recorded property, `content` → `modify`
  *      with property `textContent`. A recorded `modified` / `content` change
  *      carries no `type`, so an entry constraining `role` never owns one
  *      (fails toward `mixed`);
- *   8. a change whose element id falls outside a scope that names
+ *   9. a change whose element id falls outside a scope that names
  *      `elementIds` is skipped, not foreign (plan D5) — O ⊆ P does not read
  *      it either. A whole-page scope (the default) skips nothing;
- *   9. anything else is foreign.
+ *  10. anything else is foreign.
  *
  * Deliberately NOT owned: ids in the post-vs-pre net delta. A transient
  * spinner is in neither snapshot, and a persistent concurrent change already
@@ -937,6 +967,9 @@ export function attributeConcurrentChanges(
       semanticType: change.semanticType,
     };
     if (criteria.some((c) => criteriaMatchesChange(c, asChange))) continue;
+    // Errors are never permitted and never scoped away: an error-like change
+    // (a transient error toast inside the window) stays foreign.
+    if (isErrorLike(asChange)) return true;
     const kind = concurrentMayChangeKind(change);
     if (
       kind !== undefined &&

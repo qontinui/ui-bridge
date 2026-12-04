@@ -314,3 +314,101 @@ describe('mayChange never asserts, and never absorbs navigation or errors', () =
     expect('mayChangeAbsorbed' in verify({}, observed(), snap, snap)).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Pre-PR review follow-ups: errors stay errors; keys and lint stay honest
+// ---------------------------------------------------------------------------
+
+describe('errors are never permitted or scoped away (review A1/A2)', () => {
+  const NOTHING_OWNED = { elementIds: [], incidental: [] };
+
+  it('a transient error toast recorded during a navigate stays foreign', () => {
+    expect(
+      attributeConcurrentChanges(
+        {
+          saw: true,
+          changes: [{ kind: 'appeared', elementId: 'toast.err', type: 'alert' }],
+          overflow: false,
+        },
+        { navigationTo: '/orders', mayChange: [{ criteria: {} }] },
+        NOTHING_OWNED,
+        makeSnapshot([])
+      )
+    ).toBe(true);
+  });
+
+  it('a recorded error toast outside a scope stays foreign', () => {
+    expect(
+      attributeConcurrentChanges(
+        {
+          saw: true,
+          changes: [
+            { kind: 'appeared', elementId: 'toast.err', type: 'div', semanticType: 'error' },
+          ],
+          overflow: false,
+        },
+        {},
+        NOTHING_OWNED,
+        makeSnapshot([]),
+        { elementIds: ['form.*'] }
+      )
+    ).toBe(true);
+  });
+
+  it('a modification of an already-mounted alert region is never absorbed', () => {
+    const snap = makeSnapshot([{ id: 'live.alert', type: 'alert' }]);
+    const v = verify(
+      { navigationTo: '/orders', mayChange: [{ criteria: {} }] },
+      observed({ navigatedTo: '/orders', modified: [modification('live.alert', 'textContent')] }),
+      snap,
+      snap
+    );
+    expect(v.outcome).toBe('Surprise');
+    expect(v.mayChangeAbsorbed).toEqual([]);
+  });
+
+  it('a modification of an alert region outside the scope is not dropped', () => {
+    const snap = makeSnapshot([{ id: 'live.alert', type: 'alert' }, 'form.email']);
+    const v = verify(
+      { elementsModify: [{ criteria: { id: 'form.email' }, expect: { value: 'x' } }] },
+      observed({
+        modified: [modification('form.email', 'value'), modification('live.alert', 'textContent')],
+      }),
+      snap,
+      snap,
+      { elementIds: ['form.*'] }
+    );
+    expect(v.outcome).toBe('Surprise');
+    expect(v.outOfScope?.modified).toEqual([]);
+  });
+});
+
+describe('mayChange keys and the lint (review A3/A4)', () => {
+  it('entries differing only in nested attributes are not deduped as equal', async () => {
+    const { mayChangeKey } = await import('../effect-containment');
+    expect(mayChangeKey({ criteria: { attributes: { a: '1' } } })).not.toBe(
+      mayChangeKey({ criteria: { attributes: { b: '2' } } })
+    );
+    expect(mayChangeKey({ criteria: { id: 'x', role: 'heading' } })).toBe(
+      mayChangeKey({ criteria: { role: 'heading', id: 'x' } })
+    );
+  });
+
+  it('a throwing predictor is reported by the lint, not thrown out of it', () => {
+    const sig: EffectSignature = {
+      predicts: () => {
+        throw new Error('boom');
+      },
+      scope: {},
+      reversibility: 'reversible',
+    };
+    const messages = assertSignatureEffectConsistency(
+      'destructive',
+      sig,
+      { action: 'delete' },
+      makeSnapshot([])
+    );
+    expect(messages.some((m) => m.includes('predicts threw (boom)'))).toBe(true);
+    expect(messages).toContain("destructive transition must declare reversibility: 'one-way'");
+  });
+});
