@@ -96,6 +96,26 @@ function destructiveReversibilityMessages(sig: EffectSignature, subject: string)
 }
 
 /**
+ * Run `sig.predicts` for the lint. A throwing predictor is itself an authoring
+ * bug: it is reported as a message and the prediction-based rules are skipped,
+ * so the lint still returns rather than throwing.
+ */
+function predictOrReport(
+  sig: EffectSignature,
+  params: ActionParams,
+  pre: SemanticSnapshot,
+  messages: string[]
+): PredictedDelta {
+  try {
+    return sig.predicts(params, pre);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    messages.push(`signature predicts threw (${detail}); prediction rules not checked`);
+    return {};
+  }
+}
+
+/**
  * Check that a transition's declared `effect` is consistent with its effect
  * signature. Returns an array of authoring-bug messages (empty = consistent).
  *
@@ -116,7 +136,7 @@ export function assertSignatureEffectConsistency(
   pre: SemanticSnapshot,
 ): string[] {
   const messages: string[] = [];
-  const predicted = sig.predicts(params, pre);
+  const predicted = predictOrReport(sig, params, pre, messages);
 
   if (effect === 'read' && predictsMutation(predicted)) {
     messages.push('read-effect transition predicts a mutation');
@@ -159,7 +179,7 @@ export function assertComponentActionEffectConsistency(
 ): string[] {
   const subject = `component action "${componentId}.${actionId}"`;
   const messages: string[] = [];
-  const predicted = sig.predicts(params, pre);
+  const predicted = predictOrReport(sig, params, pre, messages);
 
   if (effect === 'read' && predictsMutation(predicted)) {
     messages.push(`read-effect ${subject} predicts a mutation`);
