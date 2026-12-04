@@ -51,9 +51,10 @@ interface Tracked {
   /** True when the consumer opted into lazy viewport-gated tracking. */
   lazy: boolean;
   /** True when the element is currently intersecting the viewport. Always
-   *  true for eager trackers; set by the shared IntersectionObserver for
-   *  lazy trackers, or, for a lazy tracker joining a node another lazy
-   *  tracker already sees in the viewport, taken from that peer. */
+   *  true for eager trackers. For lazy trackers: set by the shared
+   *  IntersectionObserver; taken from a peer when the tracker joins a node
+   *  another lazy tracker already sees in the viewport; and true from the
+   *  start when no IntersectionObserver exists (the eager fallback). */
   inViewport: boolean;
 }
 
@@ -94,8 +95,8 @@ class BboxTrackerGroup {
       element,
       resizeObserver: null,
       lazy,
-      // Eager trackers behave as if always in viewport. Lazy trackers flip
-      // to true once the IntersectionObserver reports them as intersecting.
+      // Eager trackers behave as if always in viewport. A lazy tracker
+      // starts out of it; `inViewport`'s doc lists what sets it true.
       inViewport: !lazy,
     };
     this.tracked.set(id, entry);
