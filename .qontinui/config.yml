@@ -6,7 +6,6 @@ merge:
   escalate_paths:
   - package.json
   - package-lock.json
-  - pnpm-lock.yaml
   auto_merge_categories:
   - docs
   - test
