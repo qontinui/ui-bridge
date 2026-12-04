@@ -292,8 +292,9 @@ export interface RelayBusReadiness {
    *  - its SUBSCRIBE is rejected (an ACL `NOPERM`, a connection that dropped
    *    with the command queued), or
    *  - the subscriber reaches `ready` — on its first connect and after every
-   *    reconnect — at which point the bus re-issues SUBSCRIBE for EVERY channel
-   *    with a handler (the bus re-subscribes, not ioredis: the subscriber runs
+   *    reconnect — at which point the bus counts EVERY channel with a handler
+   *    and re-issues SUBSCRIBE for each one it is not already waiting on a
+   *    SUBSCRIBE for (the bus re-subscribes, not ioredis: the subscriber runs
    *    with `autoResubscribe: false`, see {@link RedisRelayBusOptions.redisOptions}),
    *
    * until a SUBSCRIBE for it resolves. The first SUBSCRIBE of a channel
@@ -653,7 +654,8 @@ export class RedisRelayBus implements RelayBus {
     this.sub.on('close', () => this.pendingSubscribe.clear());
     // The bus, not ioredis, re-subscribes (the subscriber runs with
     // autoResubscribe: false): a (re)connected subscriber holds no channel, so
-    // re-issue every one and count it until the server confirms it.
+    // count every one until the server confirms it, and re-issue SUBSCRIBE for
+    // each the bus is not already waiting on one for (subscribeChannel skips it).
     this.sub.on('ready', () => {
       for (const channel of this.handlers.keys()) {
         this.unconfirmed.add(channel);
@@ -809,9 +811,11 @@ export class RedisRelayBus implements RelayBus {
   /**
    * SUBSCRIBE `channel` unless the bus is already waiting on one for it, tracking the
    * outcome in {@link unconfirmed}: confirmed, it leaves the set; rejected, it
-   * joins the set to be retried. An attempt the channel's UNSUBSCRIBE superseded
-   * (see {@link pendingSubscribe}) is ignored — that UNSUBSCRIBE travels on the
-   * same connection, after it.
+   * joins the set to be retried. The settlement of a superseded attempt (see
+   * {@link pendingSubscribe}) is ignored. Two things supersede one: the
+   * channel's UNSUBSCRIBE, which travels on the same connection, after it; and
+   * the subscriber's `close`, after which the connection that carried it is
+   * gone — ioredis may resend it on the next one, and its reply is ignored.
    */
   private subscribeChannel(channel: string): void {
     if (this.pendingSubscribe.has(channel)) return;
@@ -955,17 +959,19 @@ export class RedisRelayBus implements RelayBus {
 
   /**
    * Release both connections: each is quit, or disconnected when it never
-   * connected (see {@link closeClient}), and every handler, unconfirmed channel
-   * and outstanding SUBSCRIBE is forgotten.
+   * connected (see {@link closeClient}). Every handler, unconfirmed channel and
+   * outstanding SUBSCRIBE is forgotten FIRST, so a `ready` that fires while the
+   * QUIT waits (behind a reconnecting client's offline queue) re-issues no
+   * SUBSCRIBE — one the closing connection would reject into `lastError`.
    */
   async close(): Promise<void> {
+    this.handlers.clear();
+    this.unconfirmed.clear();
+    this.pendingSubscribe.clear();
     await Promise.allSettled([
       closeClient(this.pub, { graceful: true }),
       closeClient(this.sub, { graceful: true }),
     ]);
-    this.handlers.clear();
-    this.unconfirmed.clear();
-    this.pendingSubscribe.clear();
   }
 }
 

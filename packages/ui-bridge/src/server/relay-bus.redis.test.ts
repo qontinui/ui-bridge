@@ -67,16 +67,24 @@ interface FakeBehaviour {
   withDisconnect?: boolean;
 }
 
+/** One command the fake carries: its name, its effect on the server, and its reply. */
+interface FakeCommand {
+  name: string;
+  apply: () => void;
+  reply: () => void;
+}
+
 /**
  * A structural Redis client: a settable `status`, `on` handlers that `emit`
  * fires, every write recorded, and a `duplicate()` that inherits the options it
  * was constructed with, overridden by its argument, as ioredis's does.
  *
- * Like a server, it applies SUBSCRIBE and UNSUBSCRIBE in command order (at call
- * time, since one connection carries both), delivers a `message` only on a
- * channel it holds a subscription for (see `confirmed`), and answers each
- * command a microtask later — so a {@link reconnect} can drop, or resend, the
- * commands still in flight.
+ * Like a server, it applies SUBSCRIBE and UNSUBSCRIBE in wire order (when sent,
+ * since one connection carries both), delivers a `message` only on a channel
+ * it holds a subscription for (see `confirmed`), and answers each command a
+ * microtask later — so a {@link reconnect} can drop, or resend, the commands
+ * still in flight. During a reconnect a command waits in an offline queue, as
+ * in ioredis, and goes on the wire after the resent ones.
  */
 class FakeClient {
   status: Status = 'wait';
@@ -90,7 +98,9 @@ class FakeClient {
    * The commands whose reply is not yet delivered: each one's name, its effect on
    * the server (re-applied when a reconnect resends it), and its reply.
    */
-  private readonly inFlight = new Set<{ name: string; apply: () => void; reply: () => void }>();
+  private readonly inFlight = new Set<FakeCommand>();
+  /** Commands sent while a {@link reconnect} has the connection down, in order; `null` while up. */
+  private offline: FakeCommand[] | null = null;
   disconnect?: () => void;
   private readonly listeners = new Map<string, Listener[]>();
 
@@ -120,24 +130,33 @@ class FakeClient {
     return listeners.length;
   }
 
-  /** Record `name` and answer it a microtask later: `OK`, or rejected with `rejection`. */
+  /**
+   * Send `name`, answered a microtask after it reaches the wire: `OK`, or
+   * rejected with `rejection`. While the connection is down it waits offline.
+   */
   private send(
     name: string,
     rejection: unknown,
     apply: () => void = () => undefined
   ): Promise<unknown> {
-    this.writes.push(name);
-    apply();
     return new Promise((resolve, reject) => {
-      const command = {
+      const command: FakeCommand = {
         name,
         apply,
         reply: () => (rejection === undefined ? resolve('OK') : reject(rejection)),
       };
-      this.inFlight.add(command);
-      queueMicrotask(() => {
-        if (this.inFlight.delete(command)) command.reply();
-      });
+      if (this.offline) this.offline.push(command);
+      else this.transmit(command);
+    });
+  }
+
+  /** Put `command` on the wire: recorded, applied on the server, and answered a microtask later. */
+  private transmit(command: FakeCommand): void {
+    this.writes.push(command.name);
+    command.apply();
+    this.inFlight.add(command);
+    queueMicrotask(() => {
+      if (this.inFlight.delete(command)) command.reply();
     });
   }
 
@@ -147,11 +166,13 @@ class FakeClient {
 
   /**
    * The connection drops and comes back: `close`, and the server forgets every
-   * subscription. `beforeReady` then runs while the client is disconnected.
-   * The commands that were in flight when it dropped are either lost unsettled (`dropInFlight`, as
-   * ioredis does with `autoResendUnfulfilledCommands: false`), resent on the new
-   * connection (`resendInFlight`, ioredis's default: recorded again in `writes`
-   * and applied again, keeping their original replies), or neither. Then `ready`.
+   * subscription. `beforeReady` then runs while the client is disconnected; what
+   * it sends waits in the offline queue. On the new connection, as ioredis's
+   * readyHandler orders it, the commands that were in flight when it dropped go
+   * first — lost unsettled (`dropInFlight`, ioredis with
+   * `autoResendUnfulfilledCommands: false`), resent (`resendInFlight`, ioredis's
+   * default: recorded again in `writes` and applied again, keeping their
+   * original replies), or neither — then the offline queue. Then `ready`.
    */
   reconnect({
     dropInFlight = false,
@@ -161,11 +182,10 @@ class FakeClient {
     if (dropInFlight && resendInFlight)
       throw new Error('dropInFlight and resendInFlight exclude each other');
     this.status = 'reconnecting';
+    this.offline = [];
+    const onTheWire = [...this.inFlight];
     this.emit('close');
     this.confirmed.clear();
-    // Only what was on the wire when it dropped; a command sent while disconnected
-    // waits in ioredis's offline queue and goes out once.
-    const onTheWire = [...this.inFlight];
     beforeReady?.();
     for (const command of onTheWire) {
       if (dropInFlight) this.inFlight.delete(command);
@@ -174,6 +194,9 @@ class FakeClient {
         command.apply();
       }
     }
+    const queued = this.offline;
+    this.offline = null;
+    for (const command of queued) this.transmit(command);
     this.status = 'ready';
     this.emit('ready');
   }
@@ -1046,6 +1069,32 @@ describe('RedisRelayBus — a rejected SUBSCRIBE is retried and counted until co
     expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
     sub.emit('message', 'uibridge:resp:cmd-1', JSON.stringify({ commandId: 'cmd-1', ok: true }));
     expect(received).toEqual([{ commandId: 'cmd-1', ok: true }]);
+  });
+
+  it('a `ready` that fires while close() is quitting re-issues no SUBSCRIBE and leaves lastError alone', async () => {
+    const { createRedisRelayBus } = await loadRelayBus();
+    const fake = fakeRedis({
+      subscribeRejections: [undefined, new Error('Connection is closed.')],
+    });
+    const bus = await createRedisRelayBus('redis://h:1', { Redis: fake.Redis });
+    if (!bus) throw new Error('expected a bus');
+    const [pub, sub] = fake.clients;
+    pub.status = 'ready';
+    sub.status = 'ready';
+    bus.subscribeResponse('cmd-1', () => undefined);
+    await settle();
+    expect(bus.readiness()).toMatchObject({ unconfirmedChannels: 0, lastError: null });
+
+    // The QUIT waits behind a reconnecting client's offline queue, so `ready` fires mid-close.
+    sub.quit = () => {
+      sub.emit('ready');
+      return Promise.resolve('OK');
+    };
+    await bus.close();
+    await settle();
+
+    expect(sub.writes).toEqual(['subscribe']);
+    expect(bus.readiness()).toMatchObject({ unconfirmedChannels: 0, lastError: null });
   });
 
   it('close() forgets the unconfirmed channels', async () => {
