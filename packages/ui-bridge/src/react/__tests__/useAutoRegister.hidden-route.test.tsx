@@ -26,6 +26,7 @@ import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import { useUIElement } from '../useUIElement';
 import { generateContentId, registerContentInRegistry } from '../content-discovery';
+import { isOffscreenHidden } from '../offscreen-hidden';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
 
 let mockBridge: UIBridgeContextValue | null = null;
@@ -36,11 +37,17 @@ vi.mock('../UIBridgeProvider', () => ({
 const onRegister = vi.fn();
 const onUnregister = vi.fn();
 
-function Harness({ content = false }: { content?: boolean }) {
+function Harness({
+  content = false,
+  includeHidden = true,
+}: {
+  content?: boolean;
+  includeHidden?: boolean;
+}) {
   useAutoRegister({
     enabled: true,
     debounceMs: 0,
-    includeHidden: true,
+    includeHidden,
     contentDiscovery: { enabled: content, contentDebounceMs: 0 },
     mediaDiscovery: { enabled: false },
     onRegister,
@@ -496,6 +503,89 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     document.body.appendChild(otherPage);
     await flush();
     expect(holderOf(registry, HEADER_ID)).toBe(held);
+  });
+});
+
+/**
+ * The default config: `includeHidden` off, and a node inside an offscreen-hidden
+ * subtree lays out as a 0x0 box, as it does in a browser — so the scan refuses a
+ * hidden non-persistent interactive node.
+ */
+describe('useAutoRegister (default includeHidden): offscreen-hidden holders and interactive rows', () => {
+  let registry: UIBridgeRegistry;
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    onRegister.mockReset();
+    onUnregister.mockReset();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return isOffscreenHidden(this) ? new DOMRect(0, 0, 0, 0) : new DOMRect(0, 0, 100, 20);
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    mockBridge = null;
+    document.body.innerHTML = '';
+  });
+
+  const link = (text: string, testId = 'x.link') => {
+    const a = document.createElement('a');
+    a.setAttribute('href', '/x');
+    a.setAttribute('data-ui-bridge-test-id', testId);
+    a.textContent = text;
+    return a;
+  };
+
+  it('a rendered waiter that would not take the id does not strip a hidden holder of its row', async () => {
+    const held = link('Products');
+    const route = page(held);
+    document.body.appendChild(route);
+    render(<Harness includeHidden={false} />);
+    await flush();
+    expect(holderOf(registry, 'x.link')).toBe(held);
+
+    // A shell link with the same test id and another label: a real duplicate,
+    // numbered, which never takes the base id.
+    const nav = document.createElement('nav');
+    const dup = link('Other products');
+    nav.appendChild(dup);
+    document.body.appendChild(nav);
+    await flush();
+    expect(holderOf(registry, 'x.link-1')).toBe(dup);
+    onUnregister.mockClear();
+
+    hide(route);
+    await flush();
+    expect(holderOf(registry, 'x.link')).toBe(held);
+    expect(holderOf(registry, 'x.link-1')).toBe(dup);
+    expect(onUnregister).not.toHaveBeenCalledWith('x.link');
+  });
+
+  it('interactive reveal: the link follows the visible route both ways', async () => {
+    const outgoing = link('Products');
+    const oldPage = page(outgoing);
+    document.body.appendChild(oldPage);
+    render(<Harness includeHidden={false} />);
+    await flush();
+    expect(holderOf(registry, 'x.link')).toBe(outgoing);
+
+    hide(oldPage);
+    const incoming = link('Products');
+    const newPage = page(incoming);
+    document.body.appendChild(newPage);
+    await flush();
+    expect(holderOf(registry, 'x.link')).toBe(incoming);
+    expect(registry.getElement('x.link-1')).toBeUndefined();
+
+    hide(newPage);
+    reveal(oldPage);
+    await flush();
+    expect(holderOf(registry, 'x.link')).toBe(outgoing);
   });
 });
 

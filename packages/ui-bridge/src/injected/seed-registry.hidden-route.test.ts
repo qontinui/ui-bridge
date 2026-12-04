@@ -11,6 +11,7 @@
 import { it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { observeAndSeed } from './seed-registry';
+import { registerContentInRegistry } from '../react/content-discovery';
 
 let stop: (() => void) | undefined;
 
@@ -56,5 +57,36 @@ it('T7c the live heading takes the base id from a hidden seeded one, and keeps i
 
   old.main.remove();
   await settle();
+  expect(registry.getElement(id)?.element).toBe(live.h);
+});
+
+it("T7c guard: evicting a hidden seeded heading another registrar displaced leaves that registrar's row", async () => {
+  const old = route('Recommendations queue');
+  document.body.appendChild(old.main);
+  const registry = new UIBridgeRegistry();
+  stop = observeAndSeed(registry, document.body, { debounceMs: 0 });
+  const id = registry.getAllElements().find((e) => e.element === old.h)?.id as string;
+  expect(id).toBeDefined();
+
+  // Another registrar (the React scanner, say) displaces the seeded row; the
+  // seeder's own map still holds the hidden heading.
+  old.main.style.setProperty('display', 'none', 'important');
+  const live = route('Recommendations queue');
+  document.body.appendChild(live.main);
+  expect(registerContentInRegistry(registry, live.h)).toBe(id);
+  // Record any removal of the live heading's row: a later re-seed would put it
+  // back, so the end state alone cannot tell.
+  const original = registry.unregisterElement.bind(registry);
+  let liveRowDeleted = false;
+  vi.spyOn(registry, 'unregisterElement').mockImplementation((...args) => {
+    const before = registry.getElement(id)?.element;
+    const result = original(...args);
+    if (before === live.h && registry.getElement(id)?.element !== live.h) liveRowDeleted = true;
+    return result;
+  });
+  old.main.remove();
+  await settle();
+
+  expect(liveRowDeleted).toBe(false);
   expect(registry.getElement(id)?.element).toBe(live.h);
 });
