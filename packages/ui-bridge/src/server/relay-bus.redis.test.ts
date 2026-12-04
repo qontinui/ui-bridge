@@ -172,7 +172,8 @@ class FakeClient {
    * first — lost unsettled (`dropInFlight`, ioredis with
    * `autoResendUnfulfilledCommands: false`), resent (`resendInFlight`, ioredis's
    * default: recorded again in `writes` and applied again, keeping their
-   * original replies), or neither — then the offline queue. Then `ready`.
+   * original replies) — then the offline queue. Then `ready`. With commands in
+   * flight, exactly one of the two flags is required: ioredis has no third mode.
    */
   reconnect({
     dropInFlight = false,
@@ -181,6 +182,8 @@ class FakeClient {
   }: { dropInFlight?: boolean; resendInFlight?: boolean; beforeReady?: () => void } = {}): void {
     if (dropInFlight && resendInFlight)
       throw new Error('dropInFlight and resendInFlight exclude each other');
+    if (!dropInFlight && !resendInFlight && this.inFlight.size > 0)
+      throw new Error('commands are in flight: pass dropInFlight or resendInFlight');
     this.status = 'reconnecting';
     this.offline = [];
     const onTheWire = [...this.inFlight];
@@ -1029,6 +1032,19 @@ describe('RedisRelayBus — a rejected SUBSCRIBE is retried and counted until co
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it('while the subscriber is reconnecting every channel is counted unconfirmed, until its re-SUBSCRIBE resolves', async () => {
+    const { bus, sub } = await busWithRejectingSubscriber([]);
+    bus.subscribeResponse('cmd-1', () => undefined);
+    await settle();
+    expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
+
+    let whileDown: unknown;
+    sub.reconnect({ beforeReady: () => (whileDown = bus.readiness().unconfirmedChannels) });
+    expect(whileDown).toBe(1);
+    await settle();
+    expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
   });
 
   it('a channel whose SUBSCRIBE is in flight across a default reconnect (ioredis resends it) recovers', async () => {

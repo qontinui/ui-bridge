@@ -277,8 +277,10 @@ export interface RelayBusReadiness {
    * reconnecting.
    *
    * A bus built with `redisOptions: { lazyConnect: true }` reads `not-ready`
-   * until its first command: ioredis leaves such a client in status `wait`,
-   * with no socket, until something is sent on it.
+   * until each connection has sent its first command: ioredis leaves such a
+   * client in status `wait`, with no socket, until something is sent on it — a
+   * SUBSCRIBE dials only the subscriber, and the publisher waits for its first
+   * publish or other write.
    */
   state: 'ready' | 'not-ready' | 'closed';
   /** The publisher connection's status. */
@@ -287,10 +289,13 @@ export interface RelayBusReadiness {
   sub: string;
   /**
    * How many channels with a live handler are not known to be subscribed on the
-   * subscriber's current connection. A channel is counted from the moment
+   * subscriber's current connection, including while it has none (between its
+   * `close` and its next `ready`). A channel is counted from the moment
    *
    *  - its SUBSCRIBE is rejected (an ACL `NOPERM`, a connection that dropped
-   *    with the command queued), or
+   *    with the command queued),
+   *  - the subscriber's connection closes: the server dropped every
+   *    subscription with it, so the bus counts EVERY channel with a handler, or
    *  - the subscriber reaches `ready` — on its first connect and after every
    *    reconnect — at which point the bus counts EVERY channel with a handler
    *    and re-issues SUBSCRIBE for each one it is not already waiting on a
@@ -612,8 +617,10 @@ export class RedisRelayBus implements RelayBus {
   /**
    * Channels in {@link handlers} the server may not deliver (see
    * {@link RelayBusReadiness.unconfirmedChannels}): their SUBSCRIBE was rejected,
-   * or was re-issued on the subscriber's `ready` and has not resolved yet. Each
-   * leaves the set when a SUBSCRIBE for it resolves.
+   * or they were counted on the subscriber's `close` or `ready` and no SUBSCRIBE
+   * for them has resolved since — including one skipped on `ready` because a
+   * SUBSCRIBE for it was already pending. Each leaves the set when a SUBSCRIBE
+   * for it resolves.
    */
   private readonly unconfirmed = new Set<string>();
   /**
@@ -649,9 +656,14 @@ export class RedisRelayBus implements RelayBus {
     // embedder's handler would see the raw error. Both clients report sanitised.
     this.pub.on('error', (err) => this.noteError('pub connection error', 'pub', err));
     this.sub.on('error', (err) => this.noteError('sub connection error', 'sub', err));
-    // A dropped connection may lose the replies in flight: forget every outstanding
-    // SUBSCRIBE so the next `ready` re-issues it instead of waiting forever.
-    this.sub.on('close', () => this.pendingSubscribe.clear());
+    // A closed connection holds no subscription: count every channel until the
+    // next `ready` re-subscribes it. It may also lose the replies in flight:
+    // forget every outstanding SUBSCRIBE so that `ready` re-issues it instead of
+    // waiting forever.
+    this.sub.on('close', () => {
+      for (const channel of this.handlers.keys()) this.unconfirmed.add(channel);
+      this.pendingSubscribe.clear();
+    });
     // The bus, not ioredis, re-subscribes (the subscriber runs with
     // autoResubscribe: false): a (re)connected subscriber holds no channel, so
     // count every one until the server confirms it, and re-issue SUBSCRIBE for
