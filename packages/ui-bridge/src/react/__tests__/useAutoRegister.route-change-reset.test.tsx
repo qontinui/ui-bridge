@@ -118,8 +118,12 @@ function DevButton() {
   );
 }
 
-/** Past both debounces (0 ms) and the observer's microtask. */
-const flush = () => new Promise((r) => setTimeout(r, 20));
+/**
+ * Past both debounces (0 ms) and the observer's microtask, with headroom for a
+ * loaded runner. A check that a registration DID happen waits for it with
+ * `vi.waitFor` instead, so the wait is never the thing being tested.
+ */
+const flush = () => new Promise((r) => setTimeout(r, 150));
 
 const routeChange = () => window.dispatchEvent(new Event('ui-bridge-route-change'));
 
@@ -228,9 +232,8 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     spy.mockClear();
 
     document.body.appendChild(button('page.appended', 'Appended'));
-    await flush();
 
-    expect(registry.getElement('page.appended')).toBeDefined();
+    await vi.waitFor(() => expect(registry.getElement('page.appended')).toBeDefined());
     expect(ids(spy)).toContain('page.appended');
   });
 
@@ -521,8 +524,9 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     numbered.textContent = 'Featured';
     document.body.append(leavingWrap, numbered);
     render(<AutoHarness contentEnabled />);
-    await flush();
-    expect(registry.getElement('heading-2-featured-2')?.element).toBe(numbered);
+    await vi.waitFor(() =>
+      expect(registry.getElement('heading-2-featured-2')?.element).toBe(numbered)
+    );
 
     // The base holder leaves and a new node takes the base, so the hook now
     // holds the numbered row BEFORE the base row.
@@ -531,17 +535,19 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     const newHolder = document.createElement('h2');
     newHolder.textContent = 'Featured';
     document.body.prepend(newHolder);
-    await flush();
-    expect(registry.getElement('heading-2-featured')?.element).toBe(newHolder);
+    await vi.waitFor(() =>
+      expect(registry.getElement('heading-2-featured')?.element).toBe(newHolder)
+    );
 
     // The base row's id moves; only then is the numbered row's number stale.
     newHolder.textContent = 'Other';
     routeChange();
-    await flush();
 
-    expect(registry.getElement('heading-2-featured')?.element).toBe(numbered);
-    expect(registry.getElement('heading-2-featured-2')).toBeUndefined();
-    expect(registry.getElement('heading-2-other')?.element).toBe(newHolder);
+    await vi.waitFor(() => {
+      expect(registry.getElement('heading-2-featured')?.element).toBe(numbered);
+      expect(registry.getElement('heading-2-featured-2')).toBeUndefined();
+      expect(registry.getElement('heading-2-other')?.element).toBe(newHolder);
+    });
   });
 
   it("A2 a base held by another registrar's row of a node that left does not keep a heading numbered", async () => {
