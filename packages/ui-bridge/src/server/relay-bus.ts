@@ -162,6 +162,8 @@ export interface RedisLike {
   on(event: 'message', cb: (channel: string, message: string) => void): unknown;
   /** Connection errors. Listening also stops ioredis printing "Unhandled error event". */
   on(event: 'error', cb: (err: unknown) => void): unknown;
+  /** The connection is (again) ready for commands: after its first connect and after every reconnect. */
+  on(event: 'ready', cb: () => void): unknown;
   /** ZADD key score member. */
   zadd(key: string, score: number, member: string): Promise<unknown>;
   /** ZREM key member. */
@@ -259,9 +261,15 @@ export interface RedisRelayBusOptions {
 /** {@link RedisRelayBus.readiness}: both connections' state, read without sending a Redis command. */
 export interface RelayBusReadiness {
   /**
-   * `ready` only when BOTH connections are `ready`; `closed` when EITHER has
-   * ended for good (`end`: ioredis will not reconnect it); `not-ready` otherwise,
-   * including while either is still connecting or reconnecting.
+   * `ready` only when BOTH connections are `ready` and no channel is
+   * unconfirmed ({@link unconfirmedChannels} is 0); `closed` when EITHER
+   * connection has ended for good (`end`: ioredis will not reconnect it);
+   * `not-ready` otherwise, including while either is still connecting or
+   * reconnecting.
+   *
+   * A bus built with `redisOptions: { lazyConnect: true }` reads `not-ready`
+   * until its first command: ioredis leaves such a client in status `wait`,
+   * with no socket, until something is sent on it.
    */
   state: 'ready' | 'not-ready' | 'closed';
   /** The publisher connection's status. */
@@ -269,11 +277,22 @@ export interface RelayBusReadiness {
   /** The subscriber connection's status. */
   sub: string;
   /**
+   * How many channels with a live handler the server has not confirmed a
+   * SUBSCRIBE for, because their last SUBSCRIBE was rejected (an ACL `NOPERM`,
+   * a connection that dropped with the command queued). Messages published on
+   * such a channel do not reach this instance. The bus retries each one on the
+   * subscriber's next `ready` and on the channel's next handler registration;
+   * `state` reads `not-ready` while this is above 0.
+   */
+  unconfirmedChannels: number;
+  /**
    * The most recent connection error, failed write or failed read on either
    * connection, or `null` before the first. A closed shape that never carries
    * text the client derived from the URL: a Redis server reply as its text, a
-   * Node system error as `<code> <syscall>` only, anything else as its `name`;
-   * credentials redacted ({@link redactRedisUserinfo}), at most 160 characters.
+   * Node system error as `<code> <syscall>` only, one of the fixed ioredis
+   * messages in {@link KNOWN_SAFE_IOREDIS_MESSAGES} as itself, anything else as
+   * its `name`; credentials redacted ({@link redactRedisUserinfo}), at most 160
+   * characters.
    */
   lastError: string | null;
 }
@@ -293,6 +312,16 @@ const MAX_ERROR_MESSAGE_CHARS = 300;
 const LAST_ERROR_MAX_CHARS = 160;
 /** How ioredis words a refused ready check: `Ready check failed: <the server's reply>`. */
 const READY_CHECK_FAILED = 'Ready check failed: ';
+/**
+ * ioredis messages that are fixed strings, carrying nothing derived from the URL
+ * or the host, kept as text in {@link RelayBusReadiness.lastError} because their
+ * `name` alone (`Error`) says nothing. Matched by exact equality: a message that
+ * merely starts with one of them is not on the list.
+ */
+const KNOWN_SAFE_IOREDIS_MESSAGES: ReadonlySet<string> = new Set([
+  'Connection is closed.',
+  "Stream isn't writeable and enableOfflineQueue options is false",
+]);
 
 /** Collect a credential for redaction. Shorter than 3 characters it would shred ordinary text. */
 function addSecret(secrets: string[], x: string | undefined): void {
@@ -450,7 +479,7 @@ export function summarizeRedisError(
   };
 }
 
-/** The unbounded, unredacted form of {@link renderRelayBusError}: which of the three shapes `error` takes. */
+/** The unbounded, unredacted form of {@link renderRelayBusError}: which of its shapes `error` takes. */
 function describeRelayBusError(error: unknown): string {
   if (typeof error !== 'object' || error === null) return 'non-Error value';
   const { name, message, code, syscall } = error as Record<string, unknown>;
@@ -462,12 +491,13 @@ function describeRelayBusError(error: unknown): string {
   ) {
     return message;
   }
+  if (typeof message === 'string' && KNOWN_SAFE_IOREDIS_MESSAGES.has(message)) return message;
   return typeof name === 'string' && name !== '' ? name : 'non-Error value';
 }
 
 /**
  * Render an error for {@link RelayBusReadiness.lastError}, which a consumer may
- * serve on a shared health endpoint. Only three shapes leave this function:
+ * serve on a shared health endpoint. Only four shapes leave this function:
  *
  *  - a Redis server reply — a `ReplyError` (as redis-errors names its class), or
  *    ioredis's `Ready check failed: <reply>` — as its text. That text is the
@@ -476,6 +506,8 @@ function describeRelayBusError(error: unknown): string {
  *  - a Node system error as `<code> <syscall>` only (`ENOTFOUND getaddrinfo`),
  *    never its message, hostname, address or port: Node spells those from the
  *    host the client dialled, which ioredis took from the configured URL;
+ *  - one of the fixed ioredis messages in {@link KNOWN_SAFE_IOREDIS_MESSAGES}
+ *    (`Connection is closed.`), as itself, matched exactly;
  *  - anything else as its `name`.
  *
  * Each then goes through {@link redactRedisUserinfo} with the configured
@@ -506,20 +538,25 @@ function warnAtMostOncePerMinute(line: string): void {
   );
 }
 
+/**
+ * Close one client: `disconnect()` it — at once, sending nothing — when it has
+ * one and either the close is not `graceful` or the client never connected
+ * (status `wait`, as `lazyConnect` leaves it: ioredis's `quit()` would dial it
+ * first only to tear it down again); else `quit()` it, which lets queued
+ * commands finish. A synchronous throw arrives as a rejection.
+ */
+async function closeClient(client: RedisLike, { graceful }: { graceful: boolean }): Promise<void> {
+  if (typeof client.disconnect === 'function' && (!graceful || client.status === 'wait')) {
+    client.disconnect();
+    return;
+  }
+  await client.quit();
+}
+
 /** Close a client a failed construction left behind, so it does not retry in the background. */
 function closeHalfBuilt(client: RedisLike | undefined): void {
   if (!client) return;
-  try {
-    if (typeof client.disconnect === 'function') {
-      client.disconnect();
-    } else {
-      void Promise.resolve()
-        .then(() => client.quit())
-        .catch(() => undefined);
-    }
-  } catch {
-    /* nothing more to do */
-  }
+  void closeClient(client, { graceful: false }).catch(() => undefined);
 }
 
 /**
@@ -546,6 +583,13 @@ export class RedisRelayBus implements RelayBus {
   private readonly sub: RedisLike;
   /** channel -> set of handlers (untyped envelope; narrowed per channel kind). */
   private readonly handlers = new Map<string, Set<(env: never) => void>>();
+  /**
+   * Channels in {@link handlers} whose last SUBSCRIBE was rejected, so the server
+   * may not deliver them (see {@link RelayBusReadiness.unconfirmedChannels}).
+   * ioredis re-subscribes on reconnect only the channels the server confirmed,
+   * so these are retried by the bus itself.
+   */
+  private readonly unconfirmed = new Set<string>();
   /** This instance's member in a tab's holder set (see {@link TAB_HOLDERS_PREFIX}). */
   private readonly holderId = crypto.randomUUID();
   /** See {@link RelayBusReadiness.lastError}. */
@@ -568,6 +612,11 @@ export class RedisRelayBus implements RelayBus {
     // embedder's handler would see the raw error. Both clients report sanitised.
     this.pub.on('error', (err) => this.noteError('pub connection error', 'pub', err));
     this.sub.on('error', (err) => this.noteError('sub connection error', 'sub', err));
+    this.sub.on('ready', () => {
+      for (const channel of this.unconfirmed) {
+        if (this.handlers.has(channel)) this.subscribeChannel(channel);
+      }
+    });
     this.sub.on('message', (channel, message) => {
       const set = this.handlers.get(channel);
       if (!set || set.size === 0) return;
@@ -640,13 +689,14 @@ export class RedisRelayBus implements RelayBus {
   readiness(): RelayBusReadiness {
     const pub = this.pub.status;
     const sub = this.sub.status;
+    const unconfirmedChannels = this.unconfirmed.size;
     const state: RelayBusReadiness['state'] =
       pub === 'end' || sub === 'end'
         ? 'closed'
-        : pub === 'ready' && sub === 'ready'
+        : pub === 'ready' && sub === 'ready' && unconfirmedChannels === 0
           ? 'ready'
           : 'not-ready';
-    return { state, pub, sub, lastError: this.lastError };
+    return { state, pub, sub, unconfirmedChannels, lastError: this.lastError };
   }
 
   /** Record `error` as {@link RelayBusReadiness.lastError}; return its rendering. */
@@ -678,16 +728,46 @@ export class RedisRelayBus implements RelayBus {
    * without awaiting goes through here: an unhandled one would surface as an
    * `unhandledRejection` the moment the database refuses commands. It takes a
    * thunk, called at once, so that a client which throws synchronously is
-   * handled the same way as one that rejects.
+   * handled the same way as one that rejects. `onSettled`, when given, learns
+   * whether the write succeeded, after a failure has been noted.
    */
-  private fireAndForget(op: string, role: 'pub' | 'sub', write: () => unknown): void {
+  private fireAndForget(
+    op: string,
+    role: 'pub' | 'sub',
+    write: () => unknown,
+    onSettled?: (ok: boolean) => void
+  ): void {
     let pending: Promise<unknown>;
     try {
       pending = Promise.resolve(write());
     } catch (error) {
       pending = Promise.reject(error);
     }
-    void pending.catch((error: unknown) => this.noteError(`${op} failed`, role, error));
+    void pending.then(
+      () => onSettled?.(true),
+      (error: unknown) => {
+        this.noteError(`${op} failed`, role, error);
+        onSettled?.(false);
+      }
+    );
+  }
+
+  /**
+   * SUBSCRIBE `channel`, tracking the outcome in {@link unconfirmed}: confirmed,
+   * it leaves the set; rejected while the channel still has handlers, it joins
+   * the set to be retried. A rejection after the last handler left is ignored —
+   * the UNSUBSCRIBE that followed travels on the same connection, after it.
+   */
+  private subscribeChannel(channel: string): void {
+    this.fireAndForget(
+      'subscribe',
+      'sub',
+      () => this.sub.subscribe(channel),
+      (ok) => {
+        if (ok) this.unconfirmed.delete(channel);
+        else if (this.handlers.has(channel)) this.unconfirmed.add(channel);
+      }
+    );
   }
 
   private addHandler(channel: string, handler: (env: never) => void): () => void {
@@ -695,7 +775,11 @@ export class RedisRelayBus implements RelayBus {
     if (!set) {
       set = new Set();
       this.handlers.set(channel, set);
-      this.fireAndForget('subscribe', 'sub', () => this.sub.subscribe(channel));
+      this.subscribeChannel(channel);
+    } else if (this.unconfirmed.has(channel)) {
+      // Retry here as well as on `ready`: a server-side refusal (an ACL `NOPERM`)
+      // leaves the connection `ready`, so no `ready` event would ever come.
+      this.subscribeChannel(channel);
     }
     set.add(handler);
     return () => {
@@ -704,6 +788,7 @@ export class RedisRelayBus implements RelayBus {
       s.delete(handler);
       if (s.size === 0) {
         this.handlers.delete(channel);
+        this.unconfirmed.delete(channel);
         this.fireAndForget('unsubscribe', 'sub', () => this.sub.unsubscribe(channel));
       }
     };
@@ -807,9 +892,18 @@ export class RedisRelayBus implements RelayBus {
     }
   }
 
+  /**
+   * Release both connections: each is quit, or disconnected when it never
+   * connected (see {@link closeClient}), and every handler and unconfirmed
+   * channel is forgotten.
+   */
   async close(): Promise<void> {
-    await Promise.allSettled([this.pub.quit(), this.sub.quit()]);
+    await Promise.allSettled([
+      closeClient(this.pub, { graceful: true }),
+      closeClient(this.sub, { graceful: true }),
+    ]);
     this.handlers.clear();
+    this.unconfirmed.clear();
   }
 }
 

@@ -4,6 +4,9 @@ repos:
     hooks:
       - id: check-yaml
       - id: check-json
+        # tsconfig files are JSONC (comments allowed), which tsc parses and a
+        # strict JSON decoder refuses; tsc itself validates them in `npm run typecheck`.
+        exclude: '(^|/)tsconfig[^/]*\.json$'
       - id: check-toml
       - id: check-added-large-files
         args: ['--maxkb=1000']

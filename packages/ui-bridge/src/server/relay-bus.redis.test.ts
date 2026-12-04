@@ -58,6 +58,13 @@ interface FakeBehaviour {
    * zrange, pexpireat, zrem, set, del) returns a promise rejected with it.
    */
   rejectWritesWith?: unknown;
+  /**
+   * Rejections for the subscriber's SUBSCRIBEs, consumed one per call in order;
+   * a SUBSCRIBE with none left behaves as `rejectWritesWith` says.
+   */
+  subscribeRejections?: unknown[];
+  /** Give the client ioredis's optional `disconnect()`, recorded in `closes`. */
+  withDisconnect?: boolean;
 }
 
 /**
@@ -69,6 +76,9 @@ class FakeClient {
   status: Status = 'wait';
   readonly writes: string[] = [];
   readonly duplicateCalls: unknown[][] = [];
+  /** Every `quit()` and `disconnect()`, in order. */
+  readonly closes: Array<'quit' | 'disconnect'> = [];
+  disconnect?: () => void;
   private readonly listeners = new Map<string, Listener[]>();
 
   constructor(
@@ -78,6 +88,7 @@ class FakeClient {
     private readonly registry: FakeClient[]
   ) {
     registry.push(this);
+    if (behaviour.withDisconnect) this.disconnect = () => void this.closes.push('disconnect');
   }
 
   on(event: string, listener: Listener): this {
@@ -102,7 +113,10 @@ class FakeClient {
     return this.write('publish');
   }
   subscribe(..._channels: string[]): Promise<unknown> {
-    return this.write('subscribe');
+    const rejection = this.behaviour.subscribeRejections?.shift();
+    if (rejection === undefined) return this.write('subscribe');
+    this.writes.push('subscribe');
+    return Promise.reject(rejection);
   }
   unsubscribe(..._channels: string[]): Promise<unknown> {
     return this.write('unsubscribe');
@@ -144,6 +158,7 @@ class FakeClient {
     return Promise.resolve(0);
   }
   quit(): Promise<unknown> {
+    this.closes.push('quit');
     return Promise.resolve('OK');
   }
   duplicate(...args: unknown[]): FakeClient {
@@ -305,7 +320,7 @@ describe('RedisRelayBus.readiness — read live from both connections, sending n
     clients[0].status = pub;
     clients[1].status = sub;
 
-    expect(bus?.readiness()).toEqual({ state, pub, sub, lastError: null });
+    expect(bus?.readiness()).toEqual({ state, pub, sub, unconfirmedChannels: 0, lastError: null });
     expect(clients[0].writes).toEqual([]);
     expect(clients[1].writes).toEqual([]);
   });
@@ -539,6 +554,33 @@ describe('RedisRelayBus.readiness().lastError — a closed shape, never URL-deri
       warn.mockRestore();
     }
   });
+
+  it('(7) keeps the two client messages ioredis words without any URL text, by exact match only', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { bus, pub } = await busWithClients();
+      const lastErrorAfter = (error: unknown) => {
+        pub.emit('error', error);
+        return bus.readiness().lastError;
+      };
+
+      expect(lastErrorAfter(new Error('Connection is closed.'))).toBe('Connection is closed.');
+      expect(
+        lastErrorAfter(new Error("Stream isn't writeable and enableOfflineQueue options is false"))
+      ).toBe("Stream isn't writeable and enableOfflineQueue options is false");
+      // A near-miss is not on the list: it renders as its name, never its text.
+      expect(lastErrorAfter(new Error('Connection is closed. redis://u:p@h'))).toBe('Error');
+      expect(lastErrorAfter(new Error('connection is closed.'))).toBe('Error');
+      // A system error that happens to carry the same text is still `<code> <syscall>`.
+      expect(
+        lastErrorAfter(
+          systemError('Connection is closed.', { code: 'ECONNRESET', syscall: 'read' })
+        )
+      ).toBe('ECONNRESET read');
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
 
 describe('RedisRelayBus — the review follow-ups', () => {
@@ -705,3 +747,168 @@ describe('RedisRelayBus — the review follow-ups', () => {
     expect(quits).toEqual(['quit']);
   });
 });
+
+describe('RedisRelayBus — a rejected SUBSCRIBE is retried and counted until confirmed', () => {
+  const NOPERM = 'NOPERM User has no permissions to access the channel';
+
+  /** A bus whose subscriber rejects its first SUBSCRIBE; both connections read `ready`. */
+  async function busWithRejectingSubscriber() {
+    const { createRedisRelayBus } = await loadRelayBus();
+    const fake = fakeRedis({ subscribeRejections: [new ReplyError(NOPERM)] });
+    const bus = await createRedisRelayBus('redis://h:1', { Redis: fake.Redis });
+    if (!bus) throw new Error('expected a bus');
+    const [pub, sub] = fake.clients;
+    pub.status = 'ready';
+    sub.status = 'ready';
+    return { bus, pub, sub };
+  }
+
+  it('a later registration on the same channel issues a new SUBSCRIBE', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { bus, sub } = await busWithRejectingSubscriber();
+      bus.subscribeResponse('cmd-1', () => undefined);
+      await settle();
+      expect(sub.writes).toEqual(['subscribe']);
+
+      bus.subscribeResponse('cmd-1', () => undefined);
+      expect(sub.writes).toEqual(['subscribe', 'subscribe']);
+      await settle();
+      expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("the subscriber's next `ready` re-subscribes the channel, and the handlers registered before the rejection receive its messages", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { bus, sub } = await busWithRejectingSubscriber();
+      const received: unknown[] = [];
+      bus.subscribeResponse('cmd-1', (env) => received.push(env));
+      await settle();
+
+      sub.emit('ready');
+      expect(sub.writes).toEqual(['subscribe', 'subscribe']);
+      await settle();
+      sub.emit('message', 'uibridge:resp:cmd-1', JSON.stringify({ commandId: 'cmd-1', ok: true }));
+      expect(received).toEqual([{ commandId: 'cmd-1', ok: true }]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('readiness() reads not-ready with unconfirmedChannels 1 until the retry resolves', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { bus, sub } = await busWithRejectingSubscriber();
+      bus.subscribeCommands('tab-1', () => undefined);
+      await settle();
+      expect(bus.readiness()).toEqual({
+        state: 'not-ready',
+        pub: 'ready',
+        sub: 'ready',
+        unconfirmedChannels: 1,
+        lastError: NOPERM,
+      });
+
+      sub.emit('ready');
+      // The retry is in flight, not confirmed.
+      expect(bus.readiness()).toMatchObject({ state: 'not-ready', unconfirmedChannels: 1 });
+      await settle();
+      expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('a channel unsubscribed before `ready` is not re-subscribed, and is no longer counted', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { bus, sub } = await busWithRejectingSubscriber();
+      const off = bus.subscribeResponse('cmd-1', () => undefined);
+      await settle();
+      expect(bus.readiness().unconfirmedChannels).toBe(1);
+
+      off();
+      expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
+      sub.emit('ready');
+      await settle();
+      expect(sub.writes).toEqual(['subscribe', 'unsubscribe']);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('a rejection that arrives after the channel lost its last handler is not counted', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { bus, sub } = await busWithRejectingSubscriber();
+      bus.subscribeResponse('cmd-1', () => undefined)();
+      await settle();
+
+      expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
+      sub.emit('ready');
+      await settle();
+      expect(sub.writes).toEqual(['subscribe', 'unsubscribe']);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('close() forgets the unconfirmed channels', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { bus } = await busWithRejectingSubscriber();
+      bus.subscribeResponse('cmd-1', () => undefined);
+      await settle();
+      expect(bus.readiness().unconfirmedChannels).toBe(1);
+
+      await bus.close();
+      expect(bus.readiness().unconfirmedChannels).toBe(0);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('RedisRelayBus.close — a never-connected client is disconnected, not quit', () => {
+  it('disconnects a client in status `wait` (lazyConnect: quit would dial it first) and quits a connected one', async () => {
+    const { createRedisRelayBus } = await loadRelayBus();
+    const fake = fakeRedis({ withDisconnect: true });
+    const bus = await createRedisRelayBus('redis://h:1', {
+      Redis: fake.Redis,
+      redisOptions: { lazyConnect: true },
+    });
+    if (!bus) throw new Error('expected a bus');
+    const [pub, sub] = fake.clients;
+    pub.status = 'wait';
+    sub.status = 'ready';
+
+    await bus.close();
+
+    expect(pub.closes).toEqual(['disconnect']);
+    expect(sub.closes).toEqual(['quit']);
+  });
+
+  it('quits a client in status `wait` that has no disconnect()', async () => {
+    const { createRedisRelayBus } = await loadRelayBus();
+    const fake = fakeRedis();
+    const bus = await createRedisRelayBus('redis://h:1', { Redis: fake.Redis });
+    if (!bus) throw new Error('expected a bus');
+
+    await bus.close();
+
+    expect(fake.clients.map((c) => c.closes)).toEqual([['quit'], ['quit']]);
+  });
+});
+
+/**
+ * Type-level, enforced by `npm run typecheck` (tsconfig.type-tests.json): the real
+ * ioredis class must satisfy the constructor a consumer injects. A type query, so
+ * the mocked `ioredis` above is never evaluated by it.
+ */
+type IoredisSatisfiesConstructor = typeof import('ioredis').default extends RedisConstructorLike
+  ? true
+  : never;
+const _ioredisSatisfiesConstructor: IoredisSatisfiesConstructor = true;
