@@ -200,30 +200,58 @@ describe('trackElementBbox: an untracker stops only the tracker it was returned 
 
 /**
  * A stand-in for the browser's IntersectionObserver: it records the nodes it
- * observes and the ones it stops observing, and `fire` delivers an entry for
- * a node the way the browser does when the node crosses the viewport edge —
- * only while the node is observed.
+ * observes and the ones it stops observing, and delivers entries the way the
+ * browser does — only while the node is observed.
+ *
+ * Observing a node queues an initial entry for it, as the browser does for
+ * every newly observed target; `flush` delivers the queue, reading whether
+ * each node is in the viewport from `inViewport` at delivery time, the way
+ * the browser computes it at its next rendering update rather than at
+ * `observe`. Observing a node already observed is a no-op that queues
+ * nothing. `fire` delivers an entry at once, for a node crossing the
+ * viewport edge.
  */
 class FakeIntersectionObserver {
   static instances: FakeIntersectionObserver[] = [];
+  /** The nodes the viewport currently contains. */
+  static inViewport = new Set<Element>();
   readonly targets = new Set<Element>();
   readonly unobserved: Element[] = [];
+  private readonly pending = new Set<Element>();
 
   constructor(private readonly callback: IntersectionObserverCallback) {
     FakeIntersectionObserver.instances.push(this);
   }
 
   observe(target: Element): void {
+    if (this.targets.has(target)) return;
     this.targets.add(target);
+    this.pending.add(target);
   }
 
   unobserve(target: Element): void {
     this.unobserved.push(target);
     this.targets.delete(target);
+    this.pending.delete(target);
   }
 
   disconnect(): void {
     this.targets.clear();
+    this.pending.clear();
+  }
+
+  /** Deliver the queued initial entries; returns how many were delivered. */
+  flush(): number {
+    const entries = [...this.pending].map(
+      (target) =>
+        ({
+          target,
+          isIntersecting: FakeIntersectionObserver.inViewport.has(target),
+        }) as IntersectionObserverEntry
+    );
+    this.pending.clear();
+    if (entries.length > 0) this.callback(entries, this as unknown as IntersectionObserver);
+    return entries.length;
   }
 
   fire(target: Element, isIntersecting: boolean): void {
@@ -250,13 +278,24 @@ describe('trackElementBbox: lazy trackers driven by the IntersectionObserver', (
   /** `node` moves to `rect` and crosses into the viewport. */
   const enter = (rect: DOMRect) => {
     rects.set(node, rect);
+    FakeIntersectionObserver.inViewport.add(node);
     io().fire(node, true);
   };
 
-  const leave = () => io().fire(node, false);
+  const leave = () => {
+    FakeIntersectionObserver.inViewport.delete(node);
+    io().fire(node, false);
+  };
+
+  /** `node` sits in the viewport at `rect`, with no crossing to report. */
+  const placeInViewport = (rect: DOMRect) => {
+    rects.set(node, rect);
+    FakeIntersectionObserver.inViewport.add(node);
+  };
 
   beforeEach(() => {
     FakeIntersectionObserver.instances = [];
+    FakeIntersectionObserver.inViewport.clear();
     vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: HTMLElement
@@ -281,6 +320,9 @@ describe('trackElementBbox: lazy trackers driven by the IntersectionObserver', (
   it('does not write onto the row another node took when its node enters the viewport', () => {
     registry.registerElement('x', node, { origin: 'auto' });
     untrackers.push(trackElementBbox(registry, 'x', node, { lazy: true }));
+    // The node starts off-screen: its initial entry reports it outside.
+    expect(io().flush()).toBe(1);
+    expect(registry.getElement('x')?.bbox).toBeUndefined();
 
     // Entering the viewport measures the node while it holds its row.
     enter(new DOMRect(10, 20, 50, 30));
@@ -305,6 +347,8 @@ describe('trackElementBbox: lazy trackers driven by the IntersectionObserver', (
     const untrackA = trackElementBbox(registry, 'a', node, { lazy: true });
     const untrackB = trackElementBbox(registry, 'b', node, { lazy: true });
     untrackers.push(untrackA, untrackB);
+    // One initial entry for the node, however many trackers it carries.
+    expect(io().flush()).toBe(1);
 
     enter(new DOMRect(10, 20, 50, 30));
     expect(registry.getElement('a')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
@@ -327,10 +371,73 @@ describe('trackElementBbox: lazy trackers driven by the IntersectionObserver', (
     registry.registerElement('a', node, { origin: 'auto' });
     registry.registerElement('b', node, { origin: 'auto' });
     untrackers.push(trackElementBbox(registry, 'a', node, { lazy: true }));
+    expect(io().flush()).toBe(1);
     enter(new DOMRect(10, 20, 50, 30));
 
     // The browser delivers no entry for a node it already observes.
     untrackers.push(trackElementBbox(registry, 'b', node, { lazy: true }));
+    expect(registry.getElement('b')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
+    expect(io().flush()).toBe(0);
+  });
+
+  it('a tracker joining between observe and the initial entry measures when that entry arrives', () => {
+    registry.registerElement('a', node, { origin: 'auto' });
+    registry.registerElement('b', node, { origin: 'auto' });
+    placeInViewport(new DOMRect(10, 20, 50, 30));
+
+    // `a` starts observing; its initial entry is queued, not yet delivered.
+    untrackers.push(trackElementBbox(registry, 'a', node, { lazy: true }));
+    expect(registry.getElement('a')?.bbox).toBeUndefined();
+
+    // `b` joins before that entry arrives: no peer has seen the viewport yet,
+    // and observing the node again queues no second entry.
+    untrackers.push(trackElementBbox(registry, 'b', node, { lazy: true }));
+    expect(registry.getElement('b')?.bbox).toBeUndefined();
+
+    // The one initial entry reaches both trackers.
+    expect(io().flush()).toBe(1);
+    expect(registry.getElement('a')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
+    expect(registry.getElement('b')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
+  });
+
+  it('a node re-observed after its last tracker stopped gets a fresh initial entry', () => {
+    // A tracker on another node keeps the shared observer alive throughout.
+    registry.registerElement('h', holder, { origin: 'auto' });
+    untrackers.push(trackElementBbox(registry, 'h', holder, { lazy: true }));
+    registry.registerElement('a', node, { origin: 'auto' });
+    registry.registerElement('b', node, { origin: 'auto' });
+
+    placeInViewport(new DOMRect(10, 20, 50, 30));
+    const untrackA = trackElementBbox(registry, 'a', node, { lazy: true });
+    untrackers.push(untrackA);
+    expect(io().flush()).toBe(2);
+    expect(registry.getElement('a')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
+
+    // The last tracker on the node stops, and the node is no longer observed.
+    untrackA();
+    expect(io().unobserved).toContain(node);
+
+    // A new tracker observes the node afresh and measures from its own
+    // initial entry, on the same shared observer.
+    rects.set(node, new DOMRect(70, 80, 50, 30));
+    untrackers.push(trackElementBbox(registry, 'b', node, { lazy: true }));
+    expect(registry.getElement('b')?.bbox).toBeUndefined();
+    expect(io().flush()).toBe(1);
+    expect(FakeIntersectionObserver.instances).toHaveLength(1);
+    expect(registry.getElement('b')?.bbox).toEqual({ x: 70, y: 80, width: 50, height: 30 });
+  });
+
+  it('stopping an eager tracker on a node leaves a lazy tracker on it observed and measuring', () => {
+    registry.registerElement('a', node, { origin: 'auto' });
+    registry.registerElement('b', node, { origin: 'auto' });
+    const untrackA = trackElementBbox(registry, 'a', node);
+    untrackers.push(untrackA, trackElementBbox(registry, 'b', node, { lazy: true }));
+    expect(io().flush()).toBe(1);
+
+    // Stopping the eager tracker leaves the node observed for the lazy one.
+    untrackA();
+    expect(io().unobserved).not.toContain(node);
+    enter(new DOMRect(10, 20, 50, 30));
     expect(registry.getElement('b')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
   });
 });
