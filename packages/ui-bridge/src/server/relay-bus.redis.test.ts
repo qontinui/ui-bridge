@@ -70,7 +70,8 @@ interface FakeBehaviour {
 /**
  * A structural Redis client: a settable `status`, `on` handlers that `emit`
  * fires, every write recorded, and a `duplicate()` that inherits the options it
- * was constructed with, as ioredis's does.
+ * was constructed with, as ioredis's does. Like a server, it delivers a
+ * `message` only on a channel whose SUBSCRIBE it confirmed (see `confirmed`).
  */
 class FakeClient {
   status: Status = 'wait';
@@ -78,6 +79,8 @@ class FakeClient {
   readonly duplicateCalls: unknown[][] = [];
   /** Every `quit()` and `disconnect()`, in order. */
   readonly closes: Array<'quit' | 'disconnect'> = [];
+  /** Channels whose SUBSCRIBE resolved and that were not unsubscribed since. */
+  readonly confirmed = new Set<string>();
   disconnect?: () => void;
   private readonly listeners = new Map<string, Listener[]>();
 
@@ -96,8 +99,12 @@ class FakeClient {
     return this;
   }
 
-  /** Fire `event` at its listeners; returns how many there were. */
+  /**
+   * Fire `event` at its listeners; returns how many there were. A `message` on
+   * a channel the server never confirmed is dropped, as Redis would never send it.
+   */
   emit(event: string, ...args: unknown[]): number {
+    if (event === 'message' && !this.confirmed.has(String(args[0]))) return 0;
     const listeners = this.listeners.get(event) ?? [];
     for (const listener of listeners) (listener as (...received: unknown[]) => void)(...args);
     return listeners.length;
@@ -112,13 +119,19 @@ class FakeClient {
   publish(_channel: string, _message: string): Promise<unknown> {
     return this.write('publish');
   }
-  subscribe(..._channels: string[]): Promise<unknown> {
+  subscribe(...channels: string[]): Promise<unknown> {
     const rejection = this.behaviour.subscribeRejections?.shift();
-    if (rejection === undefined) return this.write('subscribe');
-    this.writes.push('subscribe');
-    return Promise.reject(rejection);
+    if (rejection !== undefined) {
+      this.writes.push('subscribe');
+      return Promise.reject(rejection);
+    }
+    return this.write('subscribe').then((reply) => {
+      for (const channel of channels) this.confirmed.add(channel);
+      return reply;
+    });
   }
-  unsubscribe(..._channels: string[]): Promise<unknown> {
+  unsubscribe(...channels: string[]): Promise<unknown> {
+    for (const channel of channels) this.confirmed.delete(channel);
     return this.write('unsubscribe');
   }
   zadd(_key: string, _score: number, _member: string): Promise<unknown> {
@@ -751,10 +764,16 @@ describe('RedisRelayBus — the review follow-ups', () => {
 describe('RedisRelayBus — a rejected SUBSCRIBE is retried and counted until confirmed', () => {
   const NOPERM = 'NOPERM User has no permissions to access the channel';
 
-  /** A bus whose subscriber rejects its first SUBSCRIBE; both connections read `ready`. */
-  async function busWithRejectingSubscriber() {
+  /**
+   * A bus whose subscriber answers its SUBSCRIBEs in order from `outcomes`
+   * (`ok`, or rejected with a `NOPERM` reply), then accepts every later one;
+   * both connections read `ready`.
+   */
+  async function busWithRejectingSubscriber(outcomes: Array<'ok' | 'reject'> = ['reject']) {
     const { createRedisRelayBus } = await loadRelayBus();
-    const fake = fakeRedis({ subscribeRejections: [new ReplyError(NOPERM)] });
+    const fake = fakeRedis({
+      subscribeRejections: outcomes.map((o) => (o === 'ok' ? undefined : new ReplyError(NOPERM))),
+    });
     const bus = await createRedisRelayBus('redis://h:1', { Redis: fake.Redis });
     if (!bus) throw new Error('expected a bus');
     const [pub, sub] = fake.clients;
@@ -798,7 +817,7 @@ describe('RedisRelayBus — a rejected SUBSCRIBE is retried and counted until co
     }
   });
 
-  it('readiness() reads not-ready with unconfirmedChannels 1 until the retry resolves', async () => {
+  it('readiness() reads not-ready, counting the unconfirmed channels, until the retry resolves', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const { bus, sub } = await busWithRejectingSubscriber();
@@ -813,8 +832,8 @@ describe('RedisRelayBus — a rejected SUBSCRIBE is retried and counted until co
       });
 
       sub.emit('ready');
-      // The retry is in flight, not confirmed.
-      expect(bus.readiness()).toMatchObject({ state: 'not-ready', unconfirmedChannels: 1 });
+      // Both channels are re-issued on `ready`, and neither is confirmed until its SUBSCRIBE resolves.
+      expect(bus.readiness()).toMatchObject({ state: 'not-ready', unconfirmedChannels: 2 });
       await settle();
       expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
     } finally {
@@ -856,6 +875,71 @@ describe('RedisRelayBus — a rejected SUBSCRIBE is retried and counted until co
     }
   });
 
+  it('a confirmed channel whose re-SUBSCRIBE after a reconnect is rejected is counted, and a later retry clears it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { bus, sub } = await busWithRejectingSubscriber(['ok', 'reject']);
+      const received: unknown[] = [];
+      bus.subscribeResponse('cmd-1', (env) => received.push(env));
+      await settle();
+      expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
+
+      // The subscriber reconnects: the server has forgotten the channel, and the re-SUBSCRIBE is refused.
+      sub.confirmed.clear();
+      sub.emit('ready');
+      await settle();
+      expect(sub.writes).toEqual(['subscribe', 'subscribe']);
+      expect(bus.readiness()).toMatchObject({ state: 'not-ready', unconfirmedChannels: 1 });
+
+      bus.subscribeResponse('cmd-1', () => undefined);
+      await settle();
+      expect(sub.writes).toEqual(['subscribe', 'subscribe', 'subscribe']);
+      expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
+      sub.emit('message', 'uibridge:resp:cmd-1', JSON.stringify({ commandId: 'cmd-1', ok: true }));
+      expect(received).toEqual([{ commandId: 'cmd-1', ok: true }]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('sends at most one SUBSCRIBE per channel at a time, and retries once the outstanding one is rejected', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { bus, sub } = await busWithRejectingSubscriber(['reject', 'ok', 'reject']);
+      bus.subscribeCommands('tab-1', () => undefined);
+      await settle();
+      // The tab channel was refused, the broadcast channel confirmed.
+      expect(sub.writes).toEqual(['subscribe', 'subscribe']);
+
+      // A registration storm on both channels and repeated `ready` events, all before any reply.
+      for (let i = 0; i < 5; i++) bus.subscribeCommands('tab-1', () => undefined);
+      sub.emit('ready');
+      sub.emit('ready');
+      expect(sub.writes).toEqual(['subscribe', 'subscribe', 'subscribe', 'subscribe']);
+      await settle();
+      // The outstanding tab SUBSCRIBE was rejected again: still counted.
+      expect(bus.readiness()).toMatchObject({ state: 'not-ready', unconfirmedChannels: 1 });
+
+      sub.emit('ready');
+      await settle();
+      expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('a channel re-registered after its UNSUBSCRIBE sends a fresh SUBSCRIBE even while the first is outstanding', async () => {
+    const { bus, sub } = await busWithRejectingSubscriber([]);
+    const received: unknown[] = [];
+    bus.subscribeResponse('cmd-1', () => undefined)();
+    bus.subscribeResponse('cmd-1', (env) => received.push(env));
+    expect(sub.writes).toEqual(['subscribe', 'unsubscribe', 'subscribe']);
+    await settle();
+    expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
+    sub.emit('message', 'uibridge:resp:cmd-1', JSON.stringify({ commandId: 'cmd-1', ok: true }));
+    expect(received).toEqual([{ commandId: 'cmd-1', ok: true }]);
+  });
+
   it('close() forgets the unconfirmed channels', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
@@ -873,6 +957,23 @@ describe('RedisRelayBus — a rejected SUBSCRIBE is retried and counted until co
 });
 
 describe('RedisRelayBus.close — a never-connected client is disconnected, not quit', () => {
+  it('a duplicate() that throws disconnects a publisher that has disconnect(), and never quits it', async () => {
+    const { createRedisRelayBus } = await loadRelayBus();
+    const fake = fakeRedis({ withDisconnect: true });
+    class Redis extends fake.Redis {
+      duplicate(): FakeClient {
+        throw new Error('no second connection');
+      }
+    }
+
+    await expect(createRedisRelayBus('redis://h:1', { Redis })).rejects.toThrow(
+      /^Redis relay bus init failed$/
+    );
+    await settle();
+    expect(fake.clients).toHaveLength(1);
+    expect(fake.clients[0].closes).toEqual(['disconnect']);
+  });
+
   it('disconnects a client in status `wait` (lazyConnect: quit would dial it first) and quits a connected one', async () => {
     const { createRedisRelayBus } = await loadRelayBus();
     const fake = fakeRedis({ withDisconnect: true });

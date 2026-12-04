@@ -277,12 +277,21 @@ export interface RelayBusReadiness {
   /** The subscriber connection's status. */
   sub: string;
   /**
-   * How many channels with a live handler the server has not confirmed a
-   * SUBSCRIBE for, because their last SUBSCRIBE was rejected (an ACL `NOPERM`,
-   * a connection that dropped with the command queued). Messages published on
-   * such a channel do not reach this instance. The bus retries each one on the
-   * subscriber's next `ready` and on the channel's next handler registration;
-   * `state` reads `not-ready` while this is above 0.
+   * How many channels with a live handler are not known to be subscribed on the
+   * subscriber's current connection. A channel is counted from the moment
+   *
+   *  - its SUBSCRIBE is rejected (an ACL `NOPERM`, a connection that dropped
+   *    with the command queued), or
+   *  - the subscriber reaches `ready` — on its first connect and after every
+   *    reconnect — at which point the bus re-issues SUBSCRIBE for EVERY channel
+   *    with a handler (ioredis's own re-subscribe can be rejected unobserved),
+   *
+   * until a SUBSCRIBE for it resolves. A channel's first SUBSCRIBE is not
+   * counted while it is in flight. Messages published on a counted channel may
+   * not reach this instance. The bus retries a rejected one on the subscriber's
+   * next `ready` and on the channel's next handler registration, with at most
+   * one SUBSCRIBE per channel outstanding; `state` reads `not-ready` while this
+   * is above 0.
    */
   unconfirmedChannels: number;
   /**
@@ -590,6 +599,13 @@ export class RedisRelayBus implements RelayBus {
    * so these are retried by the bus itself.
    */
   private readonly unconfirmed = new Set<string>();
+  /**
+   * The outstanding SUBSCRIBE per channel, as an identity token, so a channel
+   * never has two in flight. An UNSUBSCRIBE drops the channel's entry, so a
+   * later registration sends a SUBSCRIBE ordered after it, and the dropped
+   * attempt's settlement is ignored.
+   */
+  private readonly pendingSubscribe = new Map<string, object>();
   /** This instance's member in a tab's holder set (see {@link TAB_HOLDERS_PREFIX}). */
   private readonly holderId = crypto.randomUUID();
   /** See {@link RelayBusReadiness.lastError}. */
@@ -612,9 +628,13 @@ export class RedisRelayBus implements RelayBus {
     // embedder's handler would see the raw error. Both clients report sanitised.
     this.pub.on('error', (err) => this.noteError('pub connection error', 'pub', err));
     this.sub.on('error', (err) => this.noteError('sub connection error', 'sub', err));
+    // A (re)connected subscriber holds only what ioredis re-subscribed, and a
+    // rejection of that re-subscribe reaches nobody: re-issue every channel and
+    // count it until the server confirms it. SUBSCRIBE is idempotent.
     this.sub.on('ready', () => {
-      for (const channel of this.unconfirmed) {
-        if (this.handlers.has(channel)) this.subscribeChannel(channel);
+      for (const channel of this.handlers.keys()) {
+        this.unconfirmed.add(channel);
+        this.subscribeChannel(channel);
       }
     });
     this.sub.on('message', (channel, message) => {
@@ -729,7 +749,8 @@ export class RedisRelayBus implements RelayBus {
    * `unhandledRejection` the moment the database refuses commands. It takes a
    * thunk, called at once, so that a client which throws synchronously is
    * handled the same way as one that rejects. `onSettled`, when given, learns
-   * whether the write succeeded, after a failure has been noted.
+   * whether the write succeeded, after a failure has been noted; a throw from it
+   * is swallowed rather than becoming an unhandled rejection.
    */
   private fireAndForget(
     op: string,
@@ -743,29 +764,42 @@ export class RedisRelayBus implements RelayBus {
     } catch (error) {
       pending = Promise.reject(error);
     }
+    const settled = (ok: boolean): void => {
+      try {
+        onSettled?.(ok);
+      } catch {
+        /* bookkeeping must not surface as an unhandled rejection */
+      }
+    };
     void pending.then(
-      () => onSettled?.(true),
+      () => settled(true),
       (error: unknown) => {
         this.noteError(`${op} failed`, role, error);
-        onSettled?.(false);
+        settled(false);
       }
     );
   }
 
   /**
-   * SUBSCRIBE `channel`, tracking the outcome in {@link unconfirmed}: confirmed,
-   * it leaves the set; rejected while the channel still has handlers, it joins
-   * the set to be retried. A rejection after the last handler left is ignored —
-   * the UNSUBSCRIBE that followed travels on the same connection, after it.
+   * SUBSCRIBE `channel` unless one is already outstanding for it, tracking the
+   * outcome in {@link unconfirmed}: confirmed, it leaves the set; rejected, it
+   * joins the set to be retried. An attempt the channel's UNSUBSCRIBE superseded
+   * (see {@link pendingSubscribe}) is ignored — that UNSUBSCRIBE travels on the
+   * same connection, after it.
    */
   private subscribeChannel(channel: string): void {
+    if (this.pendingSubscribe.has(channel)) return;
+    const attempt = {};
+    this.pendingSubscribe.set(channel, attempt);
     this.fireAndForget(
       'subscribe',
       'sub',
       () => this.sub.subscribe(channel),
       (ok) => {
+        if (this.pendingSubscribe.get(channel) !== attempt) return;
+        this.pendingSubscribe.delete(channel);
         if (ok) this.unconfirmed.delete(channel);
-        else if (this.handlers.has(channel)) this.unconfirmed.add(channel);
+        else this.unconfirmed.add(channel);
       }
     );
   }
@@ -789,6 +823,7 @@ export class RedisRelayBus implements RelayBus {
       if (s.size === 0) {
         this.handlers.delete(channel);
         this.unconfirmed.delete(channel);
+        this.pendingSubscribe.delete(channel);
         this.fireAndForget('unsubscribe', 'sub', () => this.sub.unsubscribe(channel));
       }
     };
@@ -894,8 +929,8 @@ export class RedisRelayBus implements RelayBus {
 
   /**
    * Release both connections: each is quit, or disconnected when it never
-   * connected (see {@link closeClient}), and every handler and unconfirmed
-   * channel is forgotten.
+   * connected (see {@link closeClient}), and every handler, unconfirmed channel
+   * and outstanding SUBSCRIBE is forgotten.
    */
   async close(): Promise<void> {
     await Promise.allSettled([
@@ -904,6 +939,7 @@ export class RedisRelayBus implements RelayBus {
     ]);
     this.handlers.clear();
     this.unconfirmed.clear();
+    this.pendingSubscribe.clear();
   }
 }
 
