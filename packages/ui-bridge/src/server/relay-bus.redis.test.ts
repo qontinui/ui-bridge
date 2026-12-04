@@ -1182,8 +1182,9 @@ describe('RedisRelayBus.close — a never-connected client is disconnected, not 
  * Type-level, enforced by `npm run typecheck` (tsconfig.type-tests.json): the real
  * ioredis class must satisfy the constructor a consumer injects. A type query, so
  * the mocked `ioredis` above is never evaluated by it. `RedisLike` declares its
- * members with method syntax, whose parameters are checked bivariantly, so this
- * pins each member's presence and return shape, not every parameter type.
+ * methods with method syntax, whose parameters are compared bivariantly rather
+ * than contravariantly, so this pins each required member's presence and return
+ * shape (not the optional `disconnect`), and not every parameter type.
  */
 type IoredisSatisfiesConstructor = typeof import('ioredis').default extends RedisConstructorLike
   ? true
