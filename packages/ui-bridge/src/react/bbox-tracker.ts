@@ -76,13 +76,14 @@ class BboxTrackerGroup {
   /**
    * Start tracking `element` under `id`. If the id is already tracked, the
    * previous tracker is torn down first (covers mid-mount node swaps).
+   * Returns the new tracker's entry, which {@link untrackEntry} stops.
    *
    * @param lazy When true, defer ResizeObserver creation until the element
    *             enters the viewport; tear it down when it leaves. Use for
    *             scanner-registered elements where total count may exceed
    *             what eager tracking can afford.
    */
-  track(id: string, element: HTMLElement, lazy = false): void {
+  track(id: string, element: HTMLElement, lazy = false): Tracked {
     this.untrack(id);
 
     const entry: Tracked = {
@@ -124,13 +125,33 @@ class BboxTrackerGroup {
       this.attachResizeObserver(entry);
       this.measure(id);
     }
+    return entry;
   }
 
-  /** Stop tracking `id`. Safe to call with an unknown id. */
+  /**
+   * Stop tracking `id`, whichever tracker holds it now. Safe to call with an
+   * unknown id. Only `track` calls this: a caller holding the untracker of a
+   * tracker it started stops that tracker alone, through {@link untrackEntry}.
+   */
   untrack(id: string): void {
     const entry = this.tracked.get(id);
     if (!entry) return;
+    this.teardown(entry);
+  }
 
+  /**
+   * Stop `entry`, and only while it is still the tracker under its id. Once
+   * another `track` has replaced it — another registrar tracking the id, on
+   * this node or another — the call is a no-op, so an untracker is safe to
+   * call at any time.
+   */
+  untrackEntry(entry: Tracked): void {
+    if (this.tracked.get(entry.id) !== entry) return;
+    this.teardown(entry);
+  }
+
+  private teardown(entry: Tracked): void {
+    const id = entry.id;
     entry.resizeObserver?.disconnect();
     this.intersectionObserver?.unobserve(entry.element);
     this.byElement.delete(entry.element);
@@ -172,10 +193,20 @@ class BboxTrackerGroup {
   /**
    * Measure a single element and push the result into the registry. Writes
    * `undefined` if the element is detached from the document.
+   *
+   * Writes only while the row under `id` is this tracker's node. Ids move: a
+   * registrar that starts no tracker (a content or media row given the id by
+   * `preserveIdAcrossRemount`, an injected-seeder row) can take the id while
+   * this node is still tracked, and the row is then another node's — this
+   * node's rect, or the `undefined` of its removal, must not land on it. The
+   * entry is kept rather than stopped: the id can come back to this same node
+   * (a hidden route handed it back), and the next measure then writes again.
+   * The lookup is the one `updateElementBbox` writes through.
    */
   private measure(id: string): void {
     const entry = this.tracked.get(id);
     if (!entry) return;
+    if (this.registry.getElement(id)?.element !== entry.element) return;
 
     if (!entry.element.isConnected) {
       this.registry.updateElementBbox(id, undefined, undefined);
@@ -329,7 +360,10 @@ export interface TrackElementBboxOptions {
 
 /**
  * Start tracking `element` under `id` in the given registry. Returns an
- * untrack function.
+ * untrack function that stops THIS tracker only: once another call has
+ * replaced it under `id` (another registrar tracking the same id, on this
+ * node or another), the untracker is a no-op, so a caller may call it at any
+ * time without stopping a tracker it did not start.
  */
 export function trackElementBbox(
   registry: UIBridgeRegistry,
@@ -338,8 +372,8 @@ export function trackElementBbox(
   options: TrackElementBboxOptions = {}
 ): () => void {
   const group = getGroup(registry);
-  group.track(id, element, options.lazy ?? false);
-  return () => group.untrack(id);
+  const entry = group.track(id, element, options.lazy ?? false);
+  return () => group.untrackEntry(entry);
 }
 
 /**
