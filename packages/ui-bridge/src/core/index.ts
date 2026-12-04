@@ -63,6 +63,9 @@ export {
 // `aiSemanticSearch` and the one in `@qontinui/ui-bridge-server` — read it.
 export { registeredRowRole } from './a11y';
 export { semanticRole } from './element-kind';
+// Whether a row's kind answers to a type a caller NAMED (`input` finds a
+// `textbox` too; `select`, a `combobox`): the type filter every search reads.
+export { answersToNamedType } from './element-kind';
 
 // Realm-safe element check: an iframe's (or any other realm's) element fails
 // `instanceof Element` of this realm while being a live element. The engine's

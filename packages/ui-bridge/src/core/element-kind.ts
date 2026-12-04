@@ -388,9 +388,8 @@ export function impliedAriaRole(type: string): string | undefined {
  * `convertElement` builds EVERY `SemanticSnapshot`, this is also the `role`
  * of every semantic snapshot element: the `/ai/snapshot`, diff and summary
  * routes, the change tracker, the background observer and the `ai/`
- * analyzers all see it.
- * Not covered: registry `find` (`core/registry.ts`, the explicit attribute
- * then the kind).
+ * analyzers all see it. `UIBridgeRegistry.searchElements` (`core/registry.ts`)
+ * matches a requested role on it and reports it as the hit's `role`.
  *
  * The order is intended: a registered kind answers by its kind, and an
  * unrecognised token (`x-h`) is not an ARIA role, so it is only the last

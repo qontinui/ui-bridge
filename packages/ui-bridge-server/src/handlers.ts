@@ -26,6 +26,7 @@ import type {
   ElementLogEntry,
 } from '@qontinui/ui-bridge/core';
 import {
+  answersToNamedType,
   requestedRole,
   roleAttrForMatching,
   serializeRegisteredElement,
@@ -1109,11 +1110,14 @@ export function createHandlers(
             return { element, text: combinedText };
           });
 
-        // Apply type/role filters if specified
+        // Apply type/role filters if specified. A named type answers for its
+        // whole kind family (`answersToNamedType`, `@qontinui/ui-bridge/core`),
+        // as the engine's own searches read it.
         let filteredElements = aiElements;
-        if (criteria.type) {
-          filteredElements = filteredElements.filter(
-            ({ element }) => element.type.toLowerCase() === criteria.type!.toLowerCase()
+        const namedType = criteria.type;
+        if (namedType) {
+          filteredElements = filteredElements.filter(({ element }) =>
+            answersToNamedType(element.type, namedType)
           );
         }
         // The one role-query rule (`@qontinui/ui-bridge/core`'s `aria-role`):

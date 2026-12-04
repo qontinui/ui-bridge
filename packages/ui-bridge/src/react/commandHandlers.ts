@@ -131,6 +131,7 @@ import type { AnyCapturedEvent } from '../debug/browser-capture-types';
 import { buildComponentNotFoundError } from '../server/component-not-found';
 import { componentActionRequestFromWire } from '../server/component-action-invocation';
 import { selectorTypeMatches } from '../server/selector-match';
+import { materializeSelectorMatch } from '../server/materialize-elements';
 import { diagnoseSnapshotPageHealth } from '../server/page-health';
 import {
   readValuePrimitive,
@@ -3837,23 +3838,18 @@ export async function executeCommand(
           try {
             const domEl = document.querySelector(predicate.selector) as HTMLElement | null;
             if (domEl) {
-              // Internal synthetic shape for requirementMet's interface only —
-              // never emitted. Route the raw reads through the a11y choke point.
-              const syntheticEl: Record<string, unknown> = {
-                id: domEl.id || `dom-${predicate.selector}`,
-                label: readAriaLabelAttr(domEl) ?? computeVisibleText(domEl) ?? undefined,
-                type: domEl.tagName?.toLowerCase?.(),
-                ariaLabel: readAriaLabelAttr(domEl) ?? undefined,
-              };
-              // Build a minimal RegisteredElement-shaped object purely for
-              // requirementMet's interface. Visibility/layout checks fall
+              // A minimal RegisteredElement-shaped object purely for
+              // requirementMet's interface: visibility/layout checks fall
               // through to the live DOM since `visible`/`bbox` are absent.
               const reqMet = requirementMet(
                 { visible: undefined, bbox: undefined } as unknown as RegisteredElement,
                 domEl
               );
               if (!reqMet) return null;
-              return { element: syntheticEl, domEl };
+              // The row this wait REPORTS: built by the canonical materializer
+              // (the engine's server path builds the same row), so it carries
+              // `role` and the §4.6 scrub like every other row.
+              return { element: materializeSelectorMatch(domEl, predicate.selector), domEl };
             }
           } catch {
             // Invalid selector — treat as no match.

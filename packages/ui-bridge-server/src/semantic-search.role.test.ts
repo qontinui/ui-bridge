@@ -74,3 +74,27 @@ describe('server aiSemanticSearch role filter uses the one role rule', () => {
     expect(await searchIds(ROWS, 'LINK')).toEqual(['docs']);
   });
 });
+
+describe('server aiSemanticSearch type filter answers by kind family', () => {
+  async function searchByType(elements: DiscoveredElement[], type: string): Promise<string[]> {
+    const handlers = createHandlers(registry(elements), executor);
+    const res = (await handlers.aiSemanticSearch!({ query: 'item', threshold: 0, type })) as {
+      success: boolean;
+      data?: { results: Array<{ element: { id: string } }> };
+    };
+    expect(res.success).toBe(true);
+    return res.data!.results.map((r) => r.element.id).sort();
+  }
+
+  const FIELDS = [
+    row('email', 'textbox', 'textbox', 'Email item'),
+    row('country', 'combobox', 'combobox', 'Country item'),
+    row('save', 'button', 'button', 'Save item'),
+  ];
+
+  it('a named type finds every kind in its family', async () => {
+    expect(await searchByType(FIELDS, 'input')).toEqual(['email']);
+    expect(await searchByType(FIELDS, 'Select')).toEqual(['country']);
+    expect(await searchByType(FIELDS, 'button')).toEqual(['save']);
+  });
+});

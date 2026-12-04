@@ -104,6 +104,21 @@ describe('UIBridgeRegistry.searchElements scores role by the one rule', () => {
   });
 });
 
+describe('UIBridgeRegistry.searchElements reads the registered row role', () => {
+  it('an <a href> registered as a button matches and reports link, not button', () => {
+    const a = document.createElement('a');
+    a.setAttribute('href', '/next');
+    a.textContent = 'Next';
+    document.body.appendChild(a);
+    registry.registerElement('next', a, { type: 'button' });
+
+    const links = registry.searchElements({ role: 'link', fuzzy: true });
+    expect(links.map((r) => r.element.id)).toEqual(['next']);
+    expect(links[0].element.role).toBe('link');
+    expect(registry.searchElements({ role: 'button', fuzzy: true })).toEqual([]);
+  });
+});
+
 describe('SearchEngine.search over registered elements', () => {
   let engine: SearchEngine;
 

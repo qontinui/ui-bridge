@@ -72,6 +72,7 @@ import {
   scanDOMForInteractiveElements,
   scanDOMForInteractiveElementsWithRefs,
 } from './dom-fallback';
+import { materializeElements, materializeSelectorMatch } from './materialize-elements';
 import {
   matchesElementSelector,
   selectorTypeMatches,
@@ -123,32 +124,12 @@ import {
   wantsCaptureProps,
   type ComponentCaptureResult,
 } from '../control/component-capture';
-import {
-  computeAriaLabel,
-  computeAccessibleNameSafe,
-  computeVisibleText,
-  isInteractionBlocked,
-  readAriaLabelAttr,
-  readInteractionBlockers,
-  readTitleAttr,
-  registeredRowRole,
-} from '../core/a11y';
-import { isDomElement } from '../core/dom-node';
+import { computeVisibleText, isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
 import { queryByNonRoleOrRole } from '../core/interactive';
 import { readElementVisibility } from '../core/element-state';
 import { getClickVisibilityReason } from '../control/action-executor';
-import { measureFreshBbox } from '../core/registry';
-import {
-  isContentRedacted,
-  scrubContent,
-  scrubContentByVerdict,
-  scrubMediaMetadata,
-  verdictOf,
-  verdictFromState,
-  readScrubbedText,
-} from '../core/redaction';
+import { isContentRedacted, scrubContent, readScrubbedText } from '../core/redaction';
 import type { ElementState } from '../core/types';
-import { isMediaObservation } from '../core/media-observation';
 import type { RenderLogEntry } from '../render-log';
 import type { ActionFailureDetails, FillResult } from '../core';
 import type { UiBridgeErrorCode } from '../diagnostics';
@@ -320,8 +301,6 @@ import {
   type ElementSnapshot,
 } from '../ai/wait-for-element';
 import type { RegisteredElement } from '../core/types';
-import { serializeElementCustomActions } from '../core/element-actions';
-import type { CustomAction } from '../core/types';
 import type { VisionAssertResponse, VisionCaptureRequest, VisionRawRequest } from '../vision/wire';
 import { evaluateVisionAssertions } from '../vision/dom-assertions';
 import { VisionAssertRequestError } from '../vision/assertion-request';
@@ -354,137 +333,9 @@ interface HeadlessLauncherModule {
   }>;
 }
 
-/**
- * Map raw registry elements to snapshot-format elements with computed state
- * (rect, visibility, text content, computed styles). Raw RegisteredElement
- * objects from registry.getAllElements() have a getState() method that must
- * be called to populate these fields — without this mapping, rects are null.
- */
-export function materializeElements(
-  rawElements: unknown[],
-  /**
-   * A state already read for a row (the find filter's `getState()` read, see
-   * `reportedState`), so the row is not read twice. `undefined` = read it here.
-   */
-  stateOf?: (raw: unknown) => unknown
-): ControlSnapshot['elements'] {
-  // One timestamp per materialization pass: synthesized `registeredAt`
-  // values must be identical across the batch (and not churn per element)
-  // so snapshot diffing doesn't see spurious per-element deltas.
-  const materializedAt = Date.now();
-  return rawElements.map((raw) => {
-    const el = raw as {
-      id: string;
-      type?: string;
-      label?: string;
-      actions?: unknown[];
-      // Narrowed from `Record<string, unknown>` on 2026-09-11: the projection
-      // now reads each entry's `label`/`description`/`effect` rather than only
-      // its key, so the cast has to admit those fields. `Partial<CustomAction>`
-      // rather than `CustomAction` because a DOM-fallback scan entry carries no
-      // handler.
-      customActions?: Record<string, Partial<CustomAction> | undefined>;
-      category?: string;
-      contentMetadata?: unknown;
-      mediaMetadata?: unknown;
-      element: HTMLElement;
-      /** The registration hint (`RegisteredElement.role`); absent on a DOM-fallback entry. */
-      role?: string;
-      getState?: () => unknown;
-      // Registry entries expose `getState()`; DOM-fallback scan entries carry
-      // an already-built `state` object instead (`DOMFallbackElement`). Both
-      // are accepted below — reading only `getState()` silently dropped the
-      // whole `state` block on the DOM-fallback path, which is what made the
-      // `?withDisabledOnly` predicate unmatchable there.
-      state?: unknown;
-      getIdentifier?: () => unknown;
-      bbox?: { x: number; y: number; width: number; height: number };
-      visible?: boolean;
-      registeredAt?: number;
-      mounted?: boolean;
-    };
-    // Capture title from the live DOM element for explicit attribute-level
-    // filtering (Tier 1.2). `ariaLabel`, `accessibleName`, `text`, and
-    // `role` come from the canonical a11y helpers so this fallback path
-    // emits the same Stream-A A.5 wire fields as the primary serializer.
-    // §4.6: this materializer re-derives the a11y fields STRAIGHT from the raw
-    // DOM (it does NOT read the already-scrubbed `state`), so it must scrub them
-    // too — this is the ref-BEARING half of the fix; the ref-LESS DOM-fallback
-    // half is scrubbed upstream in `scanDOMForInteractiveElementsWithRefs` (F5).
-    // Only a live element is passed to the choke point — a malformed entry
-    // (`{}`, `null`) yields `undefined` without a verdict probe (which would
-    // throw on a non-node). CONTENT axis; `role` is structural (not scrubbed).
-    // `isDomElement`, not `instanceof`: an element from another realm (an
-    // iframe's document) fails the current realm's `instanceof` although it is
-    // live, and an `<svg>` row is no `HTMLElement` — both used to lose their
-    // live role, name and text here.
-    const liveNode = isDomElement(el.element) ? el.element : undefined;
-    const rowVerdict = liveNode
-      ? verdictOf(liveNode as HTMLElement)
-      : verdictFromState((el.state ?? {}) as Pick<ElementState, 'redaction'>);
-    const titleAttr = scrubContent(
-      (liveNode ? readTitleAttr(liveNode) : null) ?? undefined,
-      liveNode
-    );
-    // The registered row role (`registeredRowRole`, `core/a11y`): W3C role
-    // first, then the registration hint, then the kind — the same value
-    // `serializeRegisteredElement` reports for this element.
-    const ariaRole = registeredRowRole(liveNode, el.role);
-    const ariaLabel = scrubContent(liveNode ? computeAriaLabel(liveNode) : undefined, liveNode);
-    // `computeAccessibleNameSafe` is boundary-safe (§4.6): a name read from a
-    // subtree, label or labelledby target holding a redaction boundary carries
-    // the sentinel in its place; `scrubContent` then applies the row's own verdict.
-    const accessibleName = scrubContent(
-      liveNode ? computeAccessibleNameSafe(liveNode) : undefined,
-      liveNode
-    );
-    const visibleText = scrubContent(liveNode ? computeVisibleText(liveNode) : undefined, liveNode);
-    // Snapshot-time bbox refresh, same contract as the primary serializer
-    // (`serializeRegisteredElement`) — cached tracker bboxes go stale on
-    // translation-only moves (qontinui-runner#186). Cache is the fallback.
-    const freshBbox = measureFreshBbox(el.element);
-    // `getState()` first: on a registry media element it re-captures the
-    // observation, so the top-level `mediaMetadata` read below is as fresh.
-    const state = (stateOf?.(raw) as typeof el.state | undefined) ?? el.getState?.() ?? el.state;
-    return {
-      id: el.id,
-      type: el.type,
-      tagName: el.element?.tagName?.toLowerCase?.(),
-      // §4.6: an auto-registered label is scraped (a media label IS its alt
-      // text or file name) — scrub it like every other projection does.
-      label: scrubContentByVerdict(el.label, rowVerdict),
-      role: ariaRole,
-      ariaLabel,
-      accessibleName,
-      text: visibleText,
-      title: titleAttr || undefined,
-      identifier: el.getIdentifier?.(),
-      state,
-      // Canonical lifecycle fields (UIBridgeElement requires both). Registry
-      // entries carry real values; DOM-fallback scans synthesize them —
-      // materialization time for `registeredAt`, and `mounted: true` since a
-      // DOM-scanned element is by definition attached.
-      registeredAt: el.registeredAt ?? materializedAt,
-      mounted: el.mounted ?? true,
-      actions: el.actions,
-      customActions: serializeElementCustomActions(el.customActions),
-      category: el.category,
-      contentMetadata: el.contentMetadata,
-      // §4.6: a redacted media element's src/srcset/altText/poster ARE the
-      // rendered secret — scrub via the choke point (structural fields survive).
-      // Only an observation envelope can be scrubbed field by field; anything
-      // else is not shipped.
-      mediaMetadata: isMediaObservation(el.mediaMetadata)
-        ? scrubMediaMetadata(el.mediaMetadata, rowVerdict)
-        : undefined,
-      // Bbox/visibility: fresh DOM measurement when available (see above),
-      // else the tracker-maintained cache for SDK-registered elements;
-      // absent entirely for detached DOM-fallback scans.
-      bbox: freshBbox?.bbox ?? el.bbox,
-      visible: freshBbox?.visible ?? el.visible,
-    };
-  }) as ControlSnapshot['elements'];
-}
+// The canonical row materializer lives in its own module so the relay
+// (`react/commandHandlers.ts`) builds rows through it without loading this file.
+export { materializeElements, materializeSelectorMatch } from './materialize-elements';
 
 /**
  * Registry interface - minimal contract for handler usage
@@ -7320,15 +7171,11 @@ export function createHandlers(
           try {
             const domEl = document.querySelector(predicate.selector) as HTMLElement | null;
             if (domEl) {
-              // Internal synthetic shape for requirementMet only — never emitted.
-              const syntheticEl: Record<string, unknown> = {
-                id: domEl.id || `dom-${predicate.selector}`,
-                label: readAriaLabelAttr(domEl) ?? computeVisibleText(domEl) ?? undefined,
-                type: domEl.tagName?.toLowerCase?.(),
-                ariaLabel: readAriaLabelAttr(domEl) ?? undefined,
-              };
-              if (!requirementMet(syntheticEl, domEl)) return null;
-              return { element: syntheticEl, domEl };
+              // The row this wait REPORTS: built by the canonical materializer,
+              // so it carries `role` and the §4.6 scrub like every other row.
+              const selectorRow = materializeSelectorMatch(domEl, predicate.selector);
+              if (!requirementMet(selectorRow, domEl)) return null;
+              return { element: selectorRow, domEl };
             }
           } catch {
             // Invalid selector — treat as no match.
