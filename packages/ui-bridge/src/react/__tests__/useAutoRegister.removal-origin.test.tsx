@@ -184,7 +184,7 @@ describe('useAutoRegister removal paths keep a useUIElement row', () => {
     await settle();
     expect(registry!.getElement('plain.taken')?.origin).toBe('auto');
 
-    // Another registration takes the id: on another node, then on this one.
+    // Another registration takes the id, on another node.
     const other = document.createElement('div');
     registry!.unregisterElement('plain.taken', undefined, first);
     registry!.registerElement('plain.taken', other, { type: 'custom', origin: 'hook' });
@@ -192,6 +192,27 @@ describe('useAutoRegister removal paths keep a useUIElement row', () => {
     await settle();
     expect(registry!.getElement('plain.taken')?.element).toBe(other);
     expect(onUnregister).not.toHaveBeenCalledWith('plain.taken');
+  });
+
+  it('an id a useUIElement took on the same node is not reported to onUnregister', async () => {
+    const view = render(<App />);
+    await settle();
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.setAttribute('data-ui-bridge-test-id', 'plain.same');
+    node.textContent = 'Same';
+    view.getByTestId('b').appendChild(node);
+    await settle();
+    expect(registry!.getElement('plain.same')?.origin).toBe('auto');
+
+    // A developer registration takes the row on this same node, then the node
+    // moves within one task: the row is live and stays the component's.
+    registry!.registerElement('plain.same', node, { type: 'button', origin: 'hook' });
+    expect(registry!.getElement('plain.same')?.origin).toBe('hook');
+    view.getByTestId('a').appendChild(node);
+    await settle();
+    expect(registry!.getElement('plain.same')?.element).toBe(node);
+    expect(onUnregister).not.toHaveBeenCalledWith('plain.same');
   });
 
   it('control: an auto row on a removed node is still unregistered, keeping the remount cache', async () => {
