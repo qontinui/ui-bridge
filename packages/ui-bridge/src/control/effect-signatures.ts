@@ -170,14 +170,21 @@ function clickSignature(element: SignatureLookupElement | undefined): EffectSign
   };
 }
 
-/** navigate(url) → predicts navigation to the target url. Whole-page scope. */
+/**
+ * navigate(url) → predicts navigation to the target url and permits any
+ * element to change (`mayChange: [{ criteria: {} }]`, plan D8): the signature
+ * knows the target route and nothing about the target page, so a page swap is
+ * not a surprise. Route matched and no error → `Confirmed` (every content
+ * change listed in `mayChangeAbsorbed`); wrong route → `Failure`; an error →
+ * `Surprise` (errors are never absorbed). Whole-page scope.
+ */
 function navigateSignature(
   params: Record<string, unknown> | undefined,
 ): EffectSignature | undefined {
   const url = readString(params, 'url') ?? readString(params, 'route') ?? readString(params, 'to');
   if (url === undefined) return undefined;
   return {
-    predicts: (): PredictedDelta => ({ navigationTo: url }),
+    predicts: (): PredictedDelta => ({ navigationTo: url, mayChange: [{ criteria: {} }] }),
     scope: {},
     reversibility: 'reversible',
     provenance: 'declared',
@@ -405,8 +412,11 @@ function signatureFromInferredEntry(
     entry.facts.reduce((sum, f) => sum + f.confidence, 0) / entry.facts.length;
 
   // Scope: id-scope only when EVERY kept criterion carries an id (rare for
-  // inferred facts, which are role/text-based). Otherwise whole-page so the
-  // role/text consequences remain in the captured observation window.
+  // inferred facts, which are role/text-based). An id scope narrows O ⊆ P to
+  // those ids (plan D5): an unpredicted change elsewhere lands in
+  // `outOfScope` instead of reading `Surprise`. A role/text fact names no id
+  // to scope to, so such a signature stays whole-page and keeps reading every
+  // unpredicted change.
   const allHaveIds =
     entry.facts.length > 0 && entry.facts.every((f) => f.criteria.id !== undefined);
   const scope = allHaveIds

@@ -361,6 +361,11 @@ describe('Phase 5 — component-action effect verification', () => {
    * Each observation records `observed` (default: an unrelated toast, which
    * the action does not own). `elementIds` and `incidental` declare what the
    * component action owns.
+   *
+   * The signature observes the WHOLE page (`scope: {}`) unless `idScoped`:
+   * since plan 2026-12-04-ui-bridge-effect-prediction-may-change-and-scoped-semantic-snapshot
+   * D5 an id scope makes an out-of-scope change like `toast-1` not foreign,
+   * and these tests are about the window's timing and ownership, not scope.
    */
   async function runLongComponentAction(opts: {
     actionMs: number;
@@ -370,6 +375,7 @@ describe('Phase 5 — component-action effect verification', () => {
     observed?: ConcurrentChange[];
     elementIds?: string[];
     incidental?: EffectSignature['incidental'];
+    idScoped?: boolean;
   }) {
     const observed = opts.observed ?? [{ kind: 'appeared', elementId: 'toast-1', type: 'div' }];
     let clock = 100_000;
@@ -387,7 +393,10 @@ describe('Phase 5 — component-action effect verification', () => {
       actions: [
         {
           id: 'open',
-          signature: appearSignature('panel-long', { incidental: opts.incidental }),
+          signature: appearSignature('panel-long', {
+            incidental: opts.incidental,
+            ...(opts.idScoped === true ? {} : { scope: {} }),
+          }),
           handler: () => {
             if (opts.observeAtMs !== undefined) {
               getGlobalActionWindowRegistry().recordConcurrentObservation(
@@ -474,6 +483,19 @@ describe('Phase 5 — component-action effect verification', () => {
     expect(res.success).toBe(true);
     expect(res.effectVerification?.cause).toBe('mixed');
     expect(res.effectVerification?.outcome).toBe('Surprise');
+  });
+
+  it("V8: an id-scoped signature does not count an out-of-scope toast mid-window as foreign ('causal' / Confirmed)", async () => {
+    const res = await runLongComponentAction({
+      actionMs: 20_000,
+      observeLate: false,
+      observeAtMs: 10_000,
+      idScoped: true,
+    });
+
+    expect(res.success).toBe(true);
+    expect(res.effectVerification?.cause).toBe('causal');
+    expect(res.effectVerification?.outcome).toBe('Confirmed');
   });
 
   it("a window that expired un-anchored does not yield a clean 'causal'", async () => {

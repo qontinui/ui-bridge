@@ -231,3 +231,43 @@ describe('composeSignatures', () => {
     expect(composed.stepsWithSignatures).toBe(0);
   });
 });
+
+describe('composeSignatures — mayChange (plan 2026-12-04 D10)', () => {
+  it('C1: mayChange entries merge with structural dedupe', () => {
+    const registry = fixedRegistry({
+      a: sig({
+        mayChange: [
+          { criteria: { id: 'page.*' } },
+          { criteria: { id: 'x', role: 'heading' }, kinds: ['modify', 'appear'] },
+        ],
+      }),
+      b: sig({
+        mayChange: [
+          { criteria: { id: 'page.*' } },
+          // Same entry, keys and kinds in another order: a duplicate.
+          { criteria: { role: 'heading', id: 'x' }, kinds: ['appear', 'modify'] },
+          { criteria: { id: 'x' }, properties: ['textContent'] },
+        ],
+      }),
+    });
+    const composed = composeSignatures(
+      [{ action: 'a' }, { action: 'b' }],
+      makeSnapshot(),
+      registry
+    );
+    expect(composed.predicted.mayChange).toEqual([
+      { criteria: { id: 'page.*' } },
+      { criteria: { id: 'x', role: 'heading' }, kinds: ['modify', 'appear'] },
+      { criteria: { id: 'x' }, properties: ['textContent'] },
+    ]);
+  });
+
+  it("C2: the default registry's navigate step reaches the composed prediction", () => {
+    const composed = composeSignatures(
+      [{ action: 'navigate', params: { url: '/orders' } }],
+      makeSnapshot()
+    );
+    expect(composed.predicted.navigationTo).toBe('/orders');
+    expect(composed.predicted.mayChange).toEqual([{ criteria: {} }]);
+  });
+});

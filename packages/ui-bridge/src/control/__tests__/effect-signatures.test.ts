@@ -48,6 +48,12 @@ describe('createDefaultSignatureRegistry', () => {
     expect(sig?.scope.elementIds).toBeUndefined(); // whole-page
   });
 
+  it('navigate permits any element to change (plan 2026-12-04 D8)', () => {
+    const sig = registry.resolve('navigate', undefined, { url: '/dashboard' });
+    const predicted = sig!.predicts({ action: 'navigate', params: { url: '/dashboard' } }, pre);
+    expect(predicted.mayChange).toEqual([{ criteria: {} }]);
+  });
+
   it('navigate without a url/route/to param resolves undefined', () => {
     expect(registry.resolve('navigate', undefined, {})).toBeUndefined();
   });

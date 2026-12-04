@@ -29,7 +29,6 @@ import type {
   EffectCause,
   EffectSignature,
   EffectVerification,
-  ObservabilityScope,
   ObservedDelta,
   PredictedDelta,
 } from './effect-types';
@@ -41,8 +40,13 @@ let synthSeq = 0;
  * Dependencies the verifier needs from the host (supplied by the executor).
  */
 export interface EffectVerifierDeps {
-  /** Capture a semantic snapshot scoped to the given observability scope. */
-  captureSnapshot: (scope: ObservabilityScope) => Promise<SemanticSnapshot>;
+  /**
+   * Capture a WHOLE-PAGE semantic snapshot. Capture is never scoped: the
+   * prediction reads page-wide pre-state, errors are page-wide facts, and an
+   * id-less predicted criterion can match outside the scope. A signature's
+   * `scope` is applied by `computeVerification`, not at capture (plan D5).
+   */
+  captureSnapshot: () => Promise<SemanticSnapshot>;
   /** Resolve after `settleMs` milliseconds. */
   settle: (settleMs: number) => Promise<void>;
   /**
@@ -127,8 +131,8 @@ export class EffectVerifier {
     // same settle (start of settle + settleMs), never to when the window opened.
     const settleMs = settleMsForAction(params.action, signature.settleMs);
 
-    // 1. Scoped pre-snapshot.
-    const pre = await this.deps.captureSnapshot(signature.scope);
+    // 1. Pre-snapshot (whole page; the scope narrows O ⊆ P in step 9).
+    const pre = await this.deps.captureSnapshot();
 
     // 2. Prediction.
     const predicted = signature.predicts(params, pre);
@@ -176,8 +180,8 @@ export class EffectVerifier {
       const anchored = registry.anchorSettle(windowHandle, this.now(), settleMs);
       await this.deps.settle(settleMs);
 
-      // 6. Post-snapshot.
-      const post = await this.deps.captureSnapshot(signature.scope);
+      // 6. Post-snapshot (whole page).
+      const post = await this.deps.captureSnapshot();
 
       // 7. Attribution: if a background change recorded in this window
       //    touched an element the action does not own, the cause is 'mixed'
@@ -186,8 +190,10 @@ export class EffectVerifier {
       //    elements, declared `incidental` criteria — is not foreign. If the
       //    window expired before the settle with no foreign change seen,
       //    attribution is 'unknown' — later observations were dropped, so a
-      //    clean 'causal' would be a guess. Otherwise it is 'causal'. Read the
-      //    observations BEFORE ending the window.
+      //    clean 'causal' would be a guess. Otherwise it is 'causal'. A
+      //    recorded change outside `signature.scope` that matches no
+      //    prediction is skipped, as O ⊆ P skips it. Read the observations
+      //    BEFORE ending the window.
       const ownedIds = [params.elementId, ...(options?.ownedElementIds?.() ?? [])].filter(
         (id): id is string => typeof id === 'string' && id.length > 0,
       );
@@ -196,6 +202,7 @@ export class EffectVerifier {
         predicted,
         { elementIds: ownedIds, incidental: signature.incidental ?? [] },
         pre,
+        signature.scope,
       );
       const cause: EffectCause = foreign ? 'mixed' : anchored ? 'causal' : 'unknown';
 
@@ -212,8 +219,10 @@ export class EffectVerifier {
         errorsAppeared: diff.changes.appeared.filter(isErrorChange).length,
       };
 
-      // 9. Classify. A `'mixed'` or `'unknown'` cause downgrades a clean
-      //    Confirmed → Surprise inside computeVerification.
+      // 9. Classify. O ⊆ P reads only the changes inside `signature.scope`
+      //    (or covered by a prediction); the rest land in `outOfScope`. A
+      //    `'mixed'` or `'unknown'` cause downgrades a clean Confirmed →
+      //    Surprise inside computeVerification.
       const durationMs = this.now() - startTime;
       const verification = computeVerification(
         predicted,

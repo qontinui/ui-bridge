@@ -116,6 +116,52 @@ export interface PredictedDelta {
    * absorbed change is reported in {@link EffectVerification.occlusionAbsorbed}.
    */
   coveredBy?: IRElementCriteria[];
+  /**
+   * Regions this action MAY change. A permission, never an assertion:
+   *   - O ⊆ P: an observed appear / disappear / modification that matches an
+   *     entry (criteria AND kind AND, for modify, property) counts as predicted;
+   *   - P ⊆ O: contributes nothing — a region that does not change is fine;
+   *   - active negation and coverage: not read;
+   *   - it never absorbs a navigation (`navigationTo` governs that) and never
+   *     an error (`errorsAppear` governs that; an appeared error element still
+   *     counts toward `observed.errorsAppeared`).
+   * A change an explicit assertion already covers is "predicted", not
+   * absorbed. Every absorbed change is listed in
+   * {@link EffectVerification.mayChangeAbsorbed}. An entry with empty
+   * `criteria` (`{}`) permits any element; an entry with `kinds: []` or
+   * `properties: []` permits nothing (the authoring lint reports it).
+   */
+  mayChange?: MayChangeEntry[];
+}
+
+/** A tracked property a `mayChange` entry can name (the diff's default tracked set). */
+export type MayChangeProperty =
+  | 'visible'
+  | 'enabled'
+  | 'focused'
+  | 'checked'
+  | 'value'
+  | 'textContent';
+
+/** The kind of observed change a `mayChange` entry permits. */
+export type MayChangeKind = 'appear' | 'disappear' | 'modify';
+
+/**
+ * One region a prediction permits to change without asserting that it does.
+ */
+export interface MayChangeEntry {
+  /**
+   * Which elements. Matched with the same rules as `elementsAppear` (id
+   * exact/glob, role, text, textContains, ariaLabel). `{}` matches any element.
+   */
+  criteria: IRElementCriteria;
+  /** Which kinds of change are permitted. Omitted = all three. An empty array permits nothing. */
+  kinds?: MayChangeKind[];
+  /**
+   * For `modify` only: which properties may change. Omitted = any tracked
+   * property. An empty array permits nothing.
+   */
+  properties?: MayChangeProperty[];
 }
 
 // ---------------------------------------------------------------------------
@@ -257,7 +303,11 @@ export interface EffectVerification {
   outcome: EffectOutcome;
   /** The prediction that was evaluated. */
   predicted: PredictedDelta;
-  /** The observation that was evaluated. */
+  /**
+   * The observation that was evaluated — the FULL observation, including the
+   * changes O ⊆ P did not read because they fall outside the signature's
+   * scope (those are listed again in {@link EffectVerification.outOfScope}).
+   */
   observed: ObservedDelta;
   /** The two independent containment results plus coverage. */
   containment: {
@@ -278,6 +328,25 @@ export interface EffectVerification {
    * otherwise. Absorbed changes are a reported class, never silently dropped.
    */
   occlusionAbsorbed?: OcclusionAbsorption[];
+  /**
+   * Every observed change {@link PredictedDelta.mayChange} absorbed, in
+   * observation order (appeared, then disappeared, then modified). Present
+   * (possibly empty) whenever the prediction carried `mayChange`; absent
+   * otherwise.
+   */
+  mayChangeAbsorbed?: MayChangeAbsorption[];
+  /**
+   * The observed element changes O ⊆ P did NOT read because they fall outside
+   * the signature's `scope.elementIds` and match no prediction. Present
+   * (possibly empty) whenever the scope names `elementIds` and the verdict was
+   * narrowed to it; absent for a whole-page scope. `observed` stays the FULL
+   * observation.
+   */
+  outOfScope?: {
+    appeared: ElementChange[];
+    disappeared: ElementChange[];
+    modified: ElementModification[];
+  };
   /** Attribution of the observed delta to this action. */
   cause: EffectCause;
   /** Wall-clock duration of the verify cycle, ms. */
@@ -292,4 +361,16 @@ export interface OcclusionAbsorption {
   by: string;
   /** `covered`: `true → false`; `uncovered`: `false → true`. */
   direction: 'covered' | 'uncovered';
+}
+
+/** One observed change that {@link PredictedDelta.mayChange} absorbed. */
+export interface MayChangeAbsorption {
+  /** The element that changed. */
+  elementId: string;
+  /** The kind of change absorbed. */
+  kind: MayChangeKind;
+  /** The modified property. Present when `kind === 'modify'`. */
+  property?: string;
+  /** Index into `predicted.mayChange` of the first entry that matched. */
+  entry: number;
 }

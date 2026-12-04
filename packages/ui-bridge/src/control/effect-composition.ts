@@ -28,7 +28,9 @@ import type {
   PredictedDelta,
   ObservabilityScope,
   ActionParams,
+  MayChangeEntry,
 } from './effect-types';
+import { mayChangeKey } from './effect-containment';
 
 // ---------------------------------------------------------------------------
 // Step input shape
@@ -111,6 +113,24 @@ function mergeModify(
   return out;
 }
 
+/** Concat `mayChange` entries, dropping structural duplicates (criteria + sorted kinds + sorted properties). */
+function mergeMayChange(
+  acc: MayChangeEntry[] | undefined,
+  next: MayChangeEntry[] | undefined
+): MayChangeEntry[] | undefined {
+  if (!next || next.length === 0) return acc;
+  const out = acc ? [...acc] : [];
+  const seen = new Set(out.map(mayChangeKey));
+  for (const m of next) {
+    const k = mayChangeKey(m);
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(m);
+    }
+  }
+  return out;
+}
+
 /** Concat string lists, dropping duplicates. */
 function mergeStrings(
   acc: string[] | undefined,
@@ -176,6 +196,11 @@ function mergeErrors(
  *     `severityAtMost` ceiling beats a higher one).
  *   - `coveredBy` — concatenated + deduped like `elementsAppear`: a workflow
  *     whose steps open overlays absorbs the occlusion of any of them.
+ *   - `mayChange` — concatenated + deduped by (criteria, sorted kinds, sorted
+ *     properties). A built-in `navigate` step contributes
+ *     `[{ criteria: {} }]`, so a workflow containing one absorbs every element
+ *     change and its check reduces to P ⊆ O plus navigation plus errors: its
+ *     single pre/post pair spans a page swap.
  *
  * The composed scope is the BROADEST across step scopes: the union of every
  * step's `elementIds`, EXCEPT that if any contributing step is whole-page
@@ -246,6 +271,7 @@ export function composeSignatures(
     }
     predicted.errorsAppear = mergeErrors(predicted.errorsAppear, stepPredicted.errorsAppear);
     predicted.coveredBy = mergeCriteria(predicted.coveredBy, stepPredicted.coveredBy);
+    predicted.mayChange = mergeMayChange(predicted.mayChange, stepPredicted.mayChange);
 
     // Merge the scope (broadest).
     const stepScope = signature.scope;

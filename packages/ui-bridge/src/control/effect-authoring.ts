@@ -24,8 +24,14 @@ import type {
   PredictedDelta,
   ReversibilityKind,
 } from './effect-types';
+import { mayChangeEntryProblem, mayChangeKey } from './effect-containment';
 
-/** Does the predicted delta predict any kind of mutation? */
+/**
+ * Does the predicted delta predict any kind of mutation? `mayChange` is not
+ * counted: a permission is not a predicted mutation, just as `elementsAppear`
+ * / `elementsDisappear` (UI change, not data mutation) are not, so a `read`
+ * action may declare that its region may change.
+ */
 function predictsMutation(predicted: PredictedDelta): boolean {
   return (
     (predicted.elementsModify?.length ?? 0) > 0 ||
@@ -33,6 +39,25 @@ function predictsMutation(predicted: PredictedDelta): boolean {
     (predicted.stateActivates?.length ?? 0) > 0 ||
     (predicted.stateDeactivates?.length ?? 0) > 0
   );
+}
+
+/**
+ * Rule 3, shared by both lints and run for EVERY effect: a malformed
+ * `mayChange` entry. `kinds: []` or `properties: []` permits nothing (almost
+ * certainly an authoring mistake), and `properties` beside `kinds` that
+ * exclude `'modify'` is contradictory. At verify time such an entry absorbs
+ * nothing — never everything. `criteria: {}` is allowed: it is the explicit
+ * spelling of "any element may change".
+ */
+export function mayChangeProblems(predicted: PredictedDelta, subject: string): string[] {
+  const messages: string[] = [];
+  (predicted.mayChange ?? []).forEach((entry, index) => {
+    const problem = mayChangeEntryProblem(entry);
+    if (problem !== undefined) {
+      messages.push(`${subject} mayChange[${index}]: ${problem}`);
+    }
+  });
+  return messages;
 }
 
 /**
@@ -82,6 +107,7 @@ function destructiveReversibilityMessages(sig: EffectSignature, subject: string)
  *     → "destructive transition must declare reversibility: 'one-way'" — see
  *     {@link destructiveReversibilityMessages} for why an inferred signature
  *     gets a different message instead.
+ *   - any effect: a malformed `mayChange` entry → see {@link mayChangeProblems}.
  */
 export function assertSignatureEffectConsistency(
   effect: IREffect | undefined,
@@ -90,13 +116,12 @@ export function assertSignatureEffectConsistency(
   pre: SemanticSnapshot,
 ): string[] {
   const messages: string[] = [];
+  const predicted = sig.predicts(params, pre);
 
-  if (effect === 'read') {
-    const predicted = sig.predicts(params, pre);
-    if (predictsMutation(predicted)) {
-      messages.push('read-effect transition predicts a mutation');
-    }
+  if (effect === 'read' && predictsMutation(predicted)) {
+    messages.push('read-effect transition predicts a mutation');
   }
+  messages.push(...mayChangeProblems(predicted, 'transition'));
 
   if (effect === 'destructive') {
     messages.push(...destructiveReversibilityMessages(sig, 'destructive transition'));
@@ -119,6 +144,7 @@ export function assertSignatureEffectConsistency(
  *   - `effect: 'destructive'` with an INFERRED signature → a distinct message
  *     saying inference cannot establish irreversibility. It never contradicts
  *     the declaration.
+ *   - any effect: a malformed `mayChange` entry → see {@link mayChangeProblems}.
  *
  * `componentId` / `actionId` are used only to name the subject in the message,
  * so a consumer reading a list of messages knows which action each is about.
@@ -133,13 +159,12 @@ export function assertComponentActionEffectConsistency(
 ): string[] {
   const subject = `component action "${componentId}.${actionId}"`;
   const messages: string[] = [];
+  const predicted = sig.predicts(params, pre);
 
-  if (effect === 'read') {
-    const predicted = sig.predicts(params, pre);
-    if (predictsMutation(predicted)) {
-      messages.push(`read-effect ${subject} predicts a mutation`);
-    }
+  if (effect === 'read' && predictsMutation(predicted)) {
+    messages.push(`read-effect ${subject} predicts a mutation`);
   }
+  messages.push(...mayChangeProblems(predicted, subject));
 
   if (effect === 'destructive') {
     messages.push(...destructiveReversibilityMessages(sig, subject));
@@ -253,6 +278,14 @@ export function describeSignatureDisagreement(
     messages.push(
       `stateDeactivates differs — declared ${JSON.stringify(renderSet(d.stateDeactivates))}, ` +
         `inferred ${JSON.stringify(renderSet(i.stateDeactivates))}`,
+    );
+  }
+  const dMay = (d.mayChange ?? []).map(mayChangeKey);
+  const iMay = (i.mayChange ?? []).map(mayChangeKey);
+  if (!sameSet(dMay, iMay)) {
+    messages.push(
+      `mayChange differs — declared ${JSON.stringify(renderSet(dMay))}, ` +
+        `inferred ${JSON.stringify(renderSet(iMay))}`
     );
   }
   const dNav = renderNavigation(d.navigationTo);
