@@ -938,9 +938,15 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * developer-set label and actions that a scan cannot rebuild — so it is never
    * released here. (React runs its layout-effect cleanup when Activity hides
    * it, which unregisters it anyway.)
+   *
+   * `allowHidden: false` keeps the hidden arm shut: a caller that has not yet
+   * established `element` will take the id must not strip a hidden holder's
+   * row for nothing. The cleanup is this hook's own: a holder another
+   * `useAutoRegister` registered keeps that hook's mapping and bbox untracker
+   * (the same limit as for a disconnected holder).
    */
   const releaseIfDisplaced = useCallback(
-    (id: string, element: HTMLElement): void => {
+    (id: string, element: HTMLElement, allowHidden = true): void => {
       const holder = bridge?.registry?.getElement(id);
       if (!holder || holder.element === element || holder.origin !== 'auto') return;
       const holderEl = holder.element;
@@ -949,7 +955,12 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         return;
       }
       // The ancestor walks run only on a contested id, after the cheap terms.
-      if (!element.isConnected || !isOffscreenHidden(holderEl) || isOffscreenHidden(element)) {
+      if (
+        !allowHidden ||
+        !element.isConnected ||
+        !isOffscreenHidden(holderEl) ||
+        isOffscreenHidden(element)
+      ) {
         return;
       }
       const kind =
@@ -1288,11 +1299,14 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       let writeStamp = writeStableAttribute !== false && !existingStamp;
       const numbered = numberedRef.current.get(element);
       if (existingStamp && numbered && numbered.numbered === existingStamp) {
-        releaseIfDisplaced(numbered.base, element);
+        // Only the departed holder re-rendered takes the base id back, so only
+        // it may displace a hidden holder for it.
+        const sameNode = sameNodeAs(element, numbered.holderHash);
+        releaseIfDisplaced(numbered.base, element, sameNode);
         const baseHolder = bridge.registry.getElement(numbered.base);
         if (!baseHolder) {
           numberedRef.current.delete(element);
-          if (sameNodeAs(element, numbered.holderHash)) {
+          if (sameNode) {
             id = numbered.base;
             writeStamp = writeStableAttribute !== false;
           }
@@ -1652,6 +1666,27 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   }, [bridge]);
 
   /**
+   * Whether `element`, waiting for `id`, takes it once it is free — the same
+   * tests the hand-over loop in {@link offerAwaitedIds} applies, without its
+   * side effects.
+   */
+  const waiterWouldTake = useCallback(
+    (element: HTMLElement, kind: 'content' | 'interactive', id: string): boolean => {
+      if (kind === 'content') return true;
+      const numbered = registeredElementsRef.current.get(element);
+      const record = numberedRef.current.get(element);
+      if (numbered !== undefined && record?.numbered === numbered && record.base === id) {
+        return sameNodeAs(element, record.holderHash);
+      }
+      if (numbered === undefined && element.getAttribute('data-ui-bridge-id') === id) {
+        return shouldRegister(element);
+      }
+      return false;
+    },
+    [sameNodeAs, shouldRegister]
+  );
+
+  /**
    * Hand each awaited id whose holder has left, or was hidden offscreen, to
    * the first eligible waiter still in the DOM (ui-bridge#372), rendered
    * waiters before offscreen-hidden ones. Runs after this hook unregisters
@@ -1675,24 +1710,43 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         awaitingIdRef.current.delete(id);
         continue;
       }
-      // Rendered waiters first: one of them displaces an offscreen-hidden
-      // holder; a hidden waiter can still replace a holder that left the DOM.
-      const ordered = Array.from(waiters.keys());
-      const rendered = ordered.filter((element) => !isOffscreenHidden(element));
-      releaseIfDisplaced(id, rendered[0] ?? ordered[0]);
-      if (registry.getElement(id) !== undefined) {
-        // The id is still held: by a rendered node, by a hidden node no rendered
-        // waiter contests, or by a `useUIElement` registration its component
-        // has not removed yet (offered again on the next pass).
-        continue;
+      // A holder that left the DOM is replaced for any waiter. One React hid
+      // offscreen is replaced only for a rendered waiter that WILL take the id
+      // (a numbered duplicate of another node, or a stamped node the scan would
+      // refuse, would leave the id held by nobody). The ancestor walks run only
+      // here, on an id whose holder is gone or hidden.
+      let taker: HTMLElement | undefined;
+      const holder = registry.getElement(id);
+      if (holder) {
+        const holderEl = holder.element;
+        if (!holderEl?.isConnected) {
+          releaseIfDisplaced(id, waiters.keys().next().value as HTMLElement);
+        } else if (holder.origin === 'auto' && isOffscreenHidden(holderEl)) {
+          for (const [element, kind] of waiters) {
+            if (!isOffscreenHidden(element) && waiterWouldTake(element, kind, id)) {
+              taker = element;
+              break;
+            }
+          }
+          if (taker) releaseIfDisplaced(id, taker);
+        }
+        if (registry.getElement(id) !== undefined) {
+          // The id is still held: by a rendered node, by a hidden node no
+          // rendered waiter would take it from, or by a `useUIElement`
+          // registration its component has not removed yet (offered again on
+          // the next pass).
+          continue;
+        }
       }
-      // The id is free. Its first eligible waiter takes it, rendered waiters
-      // first (a displaced holder joined the waiters just now, hidden); the
-      // rest keep waiting.
-      const renderedSet = new Set(rendered);
-      const candidates = Array.from(waiters).sort(
-        ([a], [b]) => Number(!renderedSet.has(a)) - Number(!renderedSet.has(b))
-      );
+      // The id is free. The waiter it was freed for takes it; otherwise the
+      // first eligible waiter, rendered before hidden (a displaced holder joined
+      // the waiters just now, hidden). The rest keep waiting.
+      const rank = (element: HTMLElement) =>
+        element === taker ? 0 : isOffscreenHidden(element) ? 2 : 1;
+      const candidates = Array.from(waiters)
+        .map((entry) => ({ entry, r: rank(entry[0]) }))
+        .sort((a, b) => a.r - b.r)
+        .map(({ entry }) => entry);
       for (const [element, kind] of candidates) {
         waiters.delete(element);
         if (kind === 'content') {
@@ -1744,6 +1798,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   }, [
     bridge,
     releaseIfDisplaced,
+    waiterWouldTake,
     sameNodeAs,
     shouldRegister,
     registerSemanticContentElement,
