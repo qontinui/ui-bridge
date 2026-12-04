@@ -14,11 +14,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from './action-executor';
-import {
-  UI_BRIDGE_ERROR_CODES,
-  DIAGNOSTICS,
-  getRecoverySuggestions,
-} from '../diagnostics';
+import { UI_BRIDGE_ERROR_CODES, DIAGNOSTICS, getRecoverySuggestions } from '../diagnostics';
 
 const VALID_CODES = new Set<string>(UI_BRIDGE_ERROR_CODES);
 
@@ -64,9 +60,7 @@ describe('Phase 3 — sync executeAction failure paths populate failureDetails',
     // The catalog template for UB-ELEM-NOT-FOUND contains `${elementId}`
     // placeholders; the rendered suggestions must contain the literal id and
     // NOT the raw placeholder.
-    const joined = res
-      .failureDetails!.suggestedActions.map((s) => s.suggestion)
-      .join(' | ');
+    const joined = res.failureDetails!.suggestedActions.map((s) => s.suggestion).join(' | ');
     expect(joined).toContain('ghost-element');
     expect(joined).not.toContain('${elementId}');
   });
@@ -141,14 +135,13 @@ describe('Phase 3 — sync executeAction failure paths populate failureDetails',
     // The plan expects the top suggestion to be the scroll/reveal one. Assert
     // the actual canonical command from codes.json for UB-ELEM-NOT-VISIBLE
     // rather than hard-coding a guessed string. (priority 1 entry).
-    const catalogTop = [...DIAGNOSTICS['UB-ELEM-NOT-VISIBLE'].recoveryTemplate]
-      .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99))[0];
+    const catalogTop = [...DIAGNOSTICS['UB-ELEM-NOT-VISIBLE'].recoveryTemplate].sort(
+      (a, b) => (a.priority ?? 99) - (b.priority ?? 99)
+    )[0];
     expect(catalogTop.command).toBe('scroll to element'); // canonical command
 
     const sug = res.failureDetails!.suggestedActions;
-    const topByConfidence = [...sug].sort(
-      (a, b) => (b.confidence ?? 0) - (a.confidence ?? 0)
-    )[0];
+    const topByConfidence = [...sug].sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0))[0];
     expect(topByConfidence.command).toBe('scroll to element');
     // Rendered: contains the element id, not the raw placeholder.
     expect(topByConfidence.suggestion).toContain('hidden-1');
@@ -172,9 +165,7 @@ describe('Phase 3 — sync executeAction failure paths populate failureDetails',
     expect(typeof res.failureDetails?.waitTimedOutAfterMs).toBe('number');
     expect(res.failureDetails?.timeoutType).toBe('computation');
 
-    const joined = res
-      .failureDetails!.suggestedActions.map((s) => s.suggestion)
-      .join(' | ');
+    const joined = res.failureDetails!.suggestedActions.map((s) => s.suggestion).join(' | ');
     // ${waitDurationMs} / ${waitCondition} substituted (no raw placeholders).
     expect(joined).not.toContain('${waitDurationMs}');
     expect(joined).not.toContain('${waitCondition}');

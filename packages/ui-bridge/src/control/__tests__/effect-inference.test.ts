@@ -14,10 +14,7 @@ import { createInferredSignatureRegistry } from '../effect-signatures';
 import { computeVerification } from '../effect-containment';
 import type { CooccurrenceExportData } from '../../recording/types';
 import type { ElementFingerprintData } from '../../core/element-fingerprint';
-import type {
-  SemanticSnapshot,
-  ElementChange,
-} from '../../ai/types';
+import type { SemanticSnapshot, ElementChange } from '../../ai/types';
 import type { ObservedDelta } from '../effect-types';
 
 // ---------------------------------------------------------------------------
@@ -38,7 +35,12 @@ function fp(partial: Partial<ElementFingerprintData> & { hash: string }): Elemen
   };
 }
 
-const FP_BTN = fp({ hash: 'fp-btn', role: 'button', accessibleName: 'Open menu', tagName: 'button' });
+const FP_BTN = fp({
+  hash: 'fp-btn',
+  role: 'button',
+  accessibleName: 'Open menu',
+  tagName: 'button',
+});
 const FP_MENU = fp({
   hash: 'fp-menu',
   role: 'menu',
@@ -52,7 +54,12 @@ const FP_MENU = fp({
  * Plus 2 clicks on a second target `fp-other` (below the default support floor).
  */
 function makeExport(): CooccurrenceExportData {
-  const FP_OTHER = fp({ hash: 'fp-other', role: 'button', accessibleName: 'Other', tagName: 'button' });
+  const FP_OTHER = fp({
+    hash: 'fp-other',
+    role: 'button',
+    accessibleName: 'Other',
+    tagName: 'button',
+  });
   return {
     sessionId: 'sess-1',
     exportedAt: 0,
@@ -84,7 +91,7 @@ function mkT(
   actionType: string,
   targetFingerprint: string | null,
   appeared: string[],
-  disappeared: string[],
+  disappeared: string[]
 ) {
   return {
     actionId,
@@ -233,7 +240,10 @@ describe('createInferredSignatureRegistry', () => {
     expect(sig?.provenance).toBe('inferred');
     expect(sig?.confidence).toBeCloseTo(0.75, 5);
 
-    const predicted = sig!.predicts({ action: 'click', elementId: 'menu-button' }, makeEmptySnapshot());
+    const predicted = sig!.predicts(
+      { action: 'click', elementId: 'menu-button' },
+      makeEmptySnapshot()
+    );
     expect(predicted.elementsAppear).toHaveLength(1);
     expect(predicted.elementsAppear?.[0]).toEqual({ role: 'menu', textContains: 'Account menu' });
     // Whole-page scope (criteria carry no id).
@@ -270,13 +280,16 @@ describe('inferred prediction is checkable by computeVerification', () => {
     const table = inferSignatures(
       cooccurrenceToEffectRecords(makeExport()),
       makeExport().fingerprintDetails,
-      { minSupport: 3, minConfidence: 0.5 },
+      { minSupport: 3, minConfidence: 0.5 }
     );
     const registry = createInferredSignatureRegistry(table, undefined, {
       fingerprintOf: (id) => (id === 'menu-button' ? 'fp-btn' : undefined),
     });
     const sig = registry.resolve('click', { id: 'menu-button' })!;
-    const predicted = sig.predicts({ action: 'click', elementId: 'menu-button' }, makeEmptySnapshot());
+    const predicted = sig.predicts(
+      { action: 'click', elementId: 'menu-button' },
+      makeEmptySnapshot()
+    );
 
     // A live element matching the inferred criteria (role 'menu', description
     // containing 'Account menu') appeared.
@@ -300,7 +313,7 @@ describe('inferred prediction is checkable by computeVerification', () => {
       makeEmptySnapshot(),
       sig.scope,
       'causal',
-      5,
+      5
     );
     expect(result.outcome).toBe('Confirmed');
     expect(result.containment.predictedSubsetObserved).toBe(true);

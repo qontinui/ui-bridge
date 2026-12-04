@@ -38,7 +38,11 @@ describe('element read-back consistency after setValue', () => {
     let bound = '';
     registry.registerElement('field', inputRef(), {
       type: 'input',
-      props: { onChangeText: (t: string) => { bound = t; } },
+      props: {
+        onChangeText: (t: string) => {
+          bound = t;
+        },
+      },
     });
 
     await executor.executeAction('field', { action: 'setValue', params: { text: 'hello' } });

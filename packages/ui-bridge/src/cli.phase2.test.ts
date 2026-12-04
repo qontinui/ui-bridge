@@ -52,15 +52,9 @@ describe('Phase 2 — explain CLI', () => {
     const parsed = JSON.parse(out);
     expect(parsed.code).toBe('UB-ELEM-NOT-FOUND');
     expect(parsed.category).toBe('element');
-    expect(parsed.description).toBe(
-      DIAGNOSTICS['UB-ELEM-NOT-FOUND'].description
-    );
-    expect(parsed.commonCauses).toEqual(
-      DIAGNOSTICS['UB-ELEM-NOT-FOUND'].commonCauses
-    );
-    expect(parsed.recoveryTemplate).toEqual(
-      DIAGNOSTICS['UB-ELEM-NOT-FOUND'].recoveryTemplate
-    );
+    expect(parsed.description).toBe(DIAGNOSTICS['UB-ELEM-NOT-FOUND'].description);
+    expect(parsed.commonCauses).toEqual(DIAGNOSTICS['UB-ELEM-NOT-FOUND'].commonCauses);
+    expect(parsed.recoveryTemplate).toEqual(DIAGNOSTICS['UB-ELEM-NOT-FOUND'].recoveryTemplate);
   });
 
   it('every catalog code is explainable', () => {

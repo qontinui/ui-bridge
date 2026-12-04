@@ -15,11 +15,7 @@
 import type { IRElementCriteria } from '../react/ir-types';
 import type { ElementState } from '../core/types';
 import type { ErrorSeverity } from '../debug/error-severity';
-import type {
-  SemanticSnapshot,
-  ElementChange,
-  ElementModification,
-} from '../ai/types';
+import type { SemanticSnapshot, ElementChange, ElementModification } from '../ai/types';
 
 // ---------------------------------------------------------------------------
 // Outcome / classification enums
@@ -37,12 +33,7 @@ import type {
  * - `Contradiction` — a predicted change was met by its opposite (active negation).
  * - `Partial`       — part of the predicted scope was unobservable (coverage < 1).
  */
-export type EffectOutcome =
-  | 'Confirmed'
-  | 'Surprise'
-  | 'Failure'
-  | 'Contradiction'
-  | 'Partial';
+export type EffectOutcome = 'Confirmed' | 'Surprise' | 'Failure' | 'Contradiction' | 'Partial';
 
 /**
  * Reversibility classification of an action's effect (drives counterfactual

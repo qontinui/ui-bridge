@@ -64,8 +64,14 @@ describe('discoverForms keeps label and error text outside redaction boundaries'
 
 describe('captureFormSnapshot (form-diff) reads labels through the same door', () => {
   it.each([
-    ['label[for]', `<form><label for="f">Account <span data-bridge-redact="true">${SECRET}</span></label><input id="f"></form>`],
-    ['wrapping label', `<form><label>Account <span data-bridge-redact="true">${SECRET}</span><input id="f"></label></form>`],
+    [
+      'label[for]',
+      `<form><label for="f">Account <span data-bridge-redact="true">${SECRET}</span></label><input id="f"></form>`,
+    ],
+    [
+      'wrapping label',
+      `<form><label>Account <span data-bridge-redact="true">${SECRET}</span><input id="f"></label></form>`,
+    ],
   ])('a %s holding a boundary: the snapshot carries the sentinel', (_c, html) => {
     document.body.innerHTML = html;
     const snap = JSON.stringify(captureFormSnapshot());

@@ -56,7 +56,7 @@ export interface ComponentSignatureArms {
  */
 export type DeclaredComponentSignatureSource = (
   componentId: string,
-  actionId: string,
+  actionId: string
 ) => EffectSignature | undefined;
 
 /**
@@ -67,7 +67,7 @@ export interface SignatureLookup {
   resolve(
     action: string,
     element: SignatureLookupElement | undefined,
-    params?: Record<string, unknown>,
+    params?: Record<string, unknown>
   ): EffectSignature | undefined;
 
   /**
@@ -88,7 +88,7 @@ export interface SignatureLookup {
   resolveComponentSignature(
     componentId: string,
     actionId: string,
-    params?: Record<string, unknown>,
+    params?: Record<string, unknown>
   ): EffectSignature | undefined;
 
   /**
@@ -100,7 +100,7 @@ export interface SignatureLookup {
   resolveComponentSignatureArms?(
     componentId: string,
     actionId: string,
-    params?: Record<string, unknown>,
+    params?: Record<string, unknown>
   ): ComponentSignatureArms;
 }
 
@@ -129,7 +129,7 @@ export function componentSignatureId(componentId: string, actionId: string): Eff
 export function normalizeDeclaredComponentSignature(
   signature: EffectSignature | undefined,
   componentId: string,
-  actionId: string,
+  actionId: string
 ): EffectSignature | undefined {
   if (!signature) return undefined;
   if (signature.id !== undefined && signature.provenance !== undefined) return signature;
@@ -179,7 +179,7 @@ function clickSignature(element: SignatureLookupElement | undefined): EffectSign
  * `Surprise` (errors are never absorbed). Whole-page scope.
  */
 function navigateSignature(
-  params: Record<string, unknown> | undefined,
+  params: Record<string, unknown> | undefined
 ): EffectSignature | undefined {
   const url = readString(params, 'url') ?? readString(params, 'route') ?? readString(params, 'to');
   if (url === undefined) return undefined;
@@ -210,13 +210,15 @@ function waitSignature(params: Record<string, unknown> | undefined): EffectSigna
  */
 function typeSignature(
   element: SignatureLookupElement | undefined,
-  pre: { focusedElement?: string } | undefined,
+  pre: { focusedElement?: string } | undefined
 ): EffectSignature | undefined {
   const targetId = element?.id ?? pre?.focusedElement;
   if (targetId === undefined) return undefined;
   return {
     predicts: (): PredictedDelta => ({
-      elementsModify: [{ criteria: { id: targetId }, expect: { value: trustDeveloperContent('') } }],
+      elementsModify: [
+        { criteria: { id: targetId }, expect: { value: trustDeveloperContent('') } },
+      ],
     }),
     scope: { elementIds: [targetId] },
     reversibility: 'reversible',
@@ -230,7 +232,9 @@ function selectSignature(element: SignatureLookupElement | undefined): EffectSig
   if (targetId === undefined) return undefined;
   return {
     predicts: (): PredictedDelta => ({
-      elementsModify: [{ criteria: { id: targetId }, expect: { value: trustDeveloperContent('') } }],
+      elementsModify: [
+        { criteria: { id: targetId }, expect: { value: trustDeveloperContent('') } },
+      ],
     }),
     scope: { elementIds: [targetId] },
     reversibility: 'reversible',
@@ -293,21 +297,15 @@ export interface DefaultSignatureRegistryOptions {
 class DefaultSignatureRegistry implements SignatureLookup {
   constructor(private readonly options?: DefaultSignatureRegistryOptions) {}
 
-  resolveComponentSignature(
-    componentId: string,
-    actionId: string,
-  ): EffectSignature | undefined {
+  resolveComponentSignature(componentId: string, actionId: string): EffectSignature | undefined {
     return normalizeDeclaredComponentSignature(
       this.options?.declaredComponentSignature?.(componentId, actionId),
       componentId,
-      actionId,
+      actionId
     );
   }
 
-  resolveComponentSignatureArms(
-    componentId: string,
-    actionId: string,
-  ): ComponentSignatureArms {
+  resolveComponentSignatureArms(componentId: string, actionId: string): ComponentSignatureArms {
     // No inference table at this layer, so there is exactly one arm and
     // nothing to disagree with.
     const declared = this.resolveComponentSignature(componentId, actionId);
@@ -317,7 +315,7 @@ class DefaultSignatureRegistry implements SignatureLookup {
   resolve(
     action: string,
     element: SignatureLookupElement | undefined,
-    params?: Record<string, unknown>,
+    params?: Record<string, unknown>
   ): EffectSignature | undefined {
     switch (action) {
       case 'click':
@@ -355,7 +353,7 @@ class DefaultSignatureRegistry implements SignatureLookup {
  * registry.
  */
 export function createDefaultSignatureRegistry(
-  options?: DefaultSignatureRegistryOptions,
+  options?: DefaultSignatureRegistryOptions
 ): SignatureLookup {
   return new DefaultSignatureRegistry(options);
 }
@@ -366,7 +364,7 @@ export function createDefaultSignatureRegistry(
  */
 export function resolveSignature(
   params: ActionParams,
-  element: SignatureLookupElement | undefined,
+  element: SignatureLookupElement | undefined
 ): EffectSignature | undefined {
   return createDefaultSignatureRegistry().resolve(params.action, element, params.params);
 }
@@ -395,7 +393,7 @@ export interface InferredRegistryOptions {
  */
 function signatureFromInferredEntry(
   entry: InferredSignatureEntry,
-  id: EffectSignatureId,
+  id: EffectSignatureId
 ): EffectSignature | undefined {
   if (entry.facts.length === 0) return undefined;
 
@@ -408,8 +406,7 @@ function signatureFromInferredEntry(
   if (elementsAppear.length > 0) delta.elementsAppear = elementsAppear;
   if (elementsDisappear.length > 0) delta.elementsDisappear = elementsDisappear;
 
-  const meanConfidence =
-    entry.facts.reduce((sum, f) => sum + f.confidence, 0) / entry.facts.length;
+  const meanConfidence = entry.facts.reduce((sum, f) => sum + f.confidence, 0) / entry.facts.length;
 
   // Scope: id-scope only when EVERY kept criterion carries an id (rare for
   // inferred facts, which are role/text-based). An id scope narrows O ⊆ P to
@@ -419,9 +416,7 @@ function signatureFromInferredEntry(
   // unpredicted change.
   const allHaveIds =
     entry.facts.length > 0 && entry.facts.every((f) => f.criteria.id !== undefined);
-  const scope = allHaveIds
-    ? { elementIds: entry.facts.map((f) => f.criteria.id as string) }
-    : {};
+  const scope = allHaveIds ? { elementIds: entry.facts.map((f) => f.criteria.id as string) } : {};
 
   return {
     // Phase 5: an inferred signature is named by the very key the table found
@@ -447,13 +442,13 @@ class InferredSignatureRegistry implements SignatureLookup {
   constructor(
     private readonly table: InferredSignatureTable,
     private readonly base: SignatureLookup,
-    private readonly options: InferredRegistryOptions | undefined,
+    private readonly options: InferredRegistryOptions | undefined
   ) {}
 
   resolve(
     action: string,
     element: SignatureLookupElement | undefined,
-    params?: Record<string, unknown>,
+    params?: Record<string, unknown>
   ): EffectSignature | undefined {
     // 1. Declared-first: a hand-authored signature always wins.
     const declared = this.base.resolve(action, element, params);
@@ -481,7 +476,7 @@ class InferredSignatureRegistry implements SignatureLookup {
       const only = actionEntries[0];
       return signatureFromInferredEntry(
         only,
-        this.table.keyFor(only.action, only.targetFingerprint),
+        this.table.keyFor(only.action, only.targetFingerprint)
       );
     }
 
@@ -503,7 +498,7 @@ class InferredSignatureRegistry implements SignatureLookup {
   resolveComponentSignature(
     componentId: string,
     actionId: string,
-    params?: Record<string, unknown>,
+    params?: Record<string, unknown>
   ): EffectSignature | undefined {
     return this.resolveComponentSignatureArms(componentId, actionId, params).signature;
   }
@@ -511,7 +506,7 @@ class InferredSignatureRegistry implements SignatureLookup {
   resolveComponentSignatureArms(
     componentId: string,
     actionId: string,
-    params?: Record<string, unknown>,
+    params?: Record<string, unknown>
   ): ComponentSignatureArms {
     const declared = this.base.resolveComponentSignature(componentId, actionId, params);
     const inferred = this.inferredComponentSignature(componentId, actionId);
@@ -520,7 +515,7 @@ class InferredSignatureRegistry implements SignatureLookup {
 
   private inferredComponentSignature(
     componentId: string,
-    actionId: string,
+    actionId: string
   ): EffectSignature | undefined {
     const qualified = componentSignatureId(componentId, actionId);
 
@@ -545,7 +540,7 @@ class InferredSignatureRegistry implements SignatureLookup {
       const only = qualifiedEntries[0];
       return signatureFromInferredEntry(
         only,
-        this.table.keyFor(only.action, only.targetFingerprint),
+        this.table.keyFor(only.action, only.targetFingerprint)
       );
     }
 
@@ -567,7 +562,7 @@ class InferredSignatureRegistry implements SignatureLookup {
 export function createInferredSignatureRegistry(
   table: InferredSignatureTable,
   base?: SignatureLookup,
-  options?: InferredRegistryOptions,
+  options?: InferredRegistryOptions
 ): SignatureLookup {
   return new InferredSignatureRegistry(table, base ?? createDefaultSignatureRegistry(), options);
 }

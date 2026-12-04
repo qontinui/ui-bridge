@@ -27,8 +27,7 @@
 
 /** True when an error looks like an address-already-in-use bind failure. */
 export function isAddrInUseError(err: unknown): boolean {
-  const message =
-    err instanceof Error ? err.message : typeof err === 'string' ? err : String(err);
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err);
   // Some RN TCP libraries surface a `.code` instead of (or alongside) the
   // message — check both.
   const code = (err as { code?: unknown })?.code;

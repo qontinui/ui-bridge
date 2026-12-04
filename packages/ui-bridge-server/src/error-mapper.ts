@@ -12,10 +12,7 @@
  * plan-named entry point and adds the thrown-`Error` convenience overload.
  */
 
-import {
-  mapInternalErrorCode,
-  type UiBridgeErrorCode,
-} from '@qontinui/ui-bridge/diagnostics';
+import { mapInternalErrorCode, type UiBridgeErrorCode } from '@qontinui/ui-bridge/diagnostics';
 
 export { mapInternalErrorCode };
 export type { UiBridgeErrorCode };
@@ -24,10 +21,7 @@ export type { UiBridgeErrorCode };
  * Map an internal/legacy code string (+ optional prose message) to a
  * canonical `UiBridgeErrorCode`. Re-export of the single-source mapper.
  */
-export function toCanonicalErrorCode(
-  internalCode?: string,
-  message?: string
-): UiBridgeErrorCode {
+export function toCanonicalErrorCode(internalCode?: string, message?: string): UiBridgeErrorCode {
   return mapInternalErrorCode(internalCode, message);
 }
 
@@ -35,11 +29,7 @@ export function toCanonicalErrorCode(
  * Map a thrown value to a canonical `UiBridgeErrorCode`, using its message
  * (and an optional internal code hint) as the heuristic input.
  */
-export function mapThrownError(
-  err: unknown,
-  internalCodeHint?: string
-): UiBridgeErrorCode {
-  const message =
-    err instanceof Error ? err.message : typeof err === 'string' ? err : String(err);
+export function mapThrownError(err: unknown, internalCodeHint?: string): UiBridgeErrorCode {
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err);
   return mapInternalErrorCode(internalCodeHint, message);
 }

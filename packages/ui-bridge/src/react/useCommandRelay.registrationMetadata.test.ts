@@ -32,45 +32,40 @@ describe('resolveRegistrationMetadata', () => {
 
   it('returns the normalized envelope when both fields resolve', () => {
     expect(
-      resolveRegistrationMetadata((() => ({ userId: 'u1', sessionId: 'sess-abc' })) as Hook),
+      resolveRegistrationMetadata((() => ({ userId: 'u1', sessionId: 'sess-abc' })) as Hook)
     ).toEqual({ userId: 'u1', sessionId: 'sess-abc' });
   });
 
   it('trims whitespace from both fields', () => {
     expect(
-      resolveRegistrationMetadata(
-        (() => ({ userId: '  alice  ', sessionId: '  s1\n' })) as Hook,
-      ),
+      resolveRegistrationMetadata((() => ({ userId: '  alice  ', sessionId: '  s1\n' })) as Hook)
     ).toEqual({ userId: 'alice', sessionId: 's1' });
   });
 
   it('returns null when userId is missing / empty / non-string', () => {
+    expect(resolveRegistrationMetadata((() => ({ sessionId: 's1' }) as never) as Hook)).toBe(null);
+    expect(resolveRegistrationMetadata((() => ({ userId: '', sessionId: 's1' })) as Hook)).toBe(
+      null
+    );
+    expect(resolveRegistrationMetadata((() => ({ userId: '   ', sessionId: 's1' })) as Hook)).toBe(
+      null
+    );
+
     expect(
-      resolveRegistrationMetadata((() => ({ sessionId: 's1' }) as never) as Hook),
-    ).toBe(null);
-    expect(
-      resolveRegistrationMetadata((() => ({ userId: '', sessionId: 's1' })) as Hook),
-    ).toBe(null);
-    expect(
-      resolveRegistrationMetadata((() => ({ userId: '   ', sessionId: 's1' })) as Hook),
-    ).toBe(null);
-     
-    expect(
-      resolveRegistrationMetadata((() => ({ userId: 42 as unknown as string, sessionId: 's1' })) as Hook),
+      resolveRegistrationMetadata((() => ({
+        userId: 42 as unknown as string,
+        sessionId: 's1',
+      })) as Hook)
     ).toBe(null);
   });
 
   it('returns null when sessionId is missing / empty / non-string', () => {
+    expect(resolveRegistrationMetadata((() => ({ userId: 'u1' }) as never) as Hook)).toBe(null);
+    expect(resolveRegistrationMetadata((() => ({ userId: 'u1', sessionId: '' })) as Hook)).toBe(
+      null
+    );
     expect(
-      resolveRegistrationMetadata((() => ({ userId: 'u1' }) as never) as Hook),
-    ).toBe(null);
-    expect(
-      resolveRegistrationMetadata((() => ({ userId: 'u1', sessionId: '' })) as Hook),
-    ).toBe(null);
-    expect(
-      resolveRegistrationMetadata(
-        (() => ({ userId: 'u1', sessionId: '\t  \n' })) as Hook,
-      ),
+      resolveRegistrationMetadata((() => ({ userId: 'u1', sessionId: '\t  \n' })) as Hook)
     ).toBe(null);
   });
 
@@ -83,11 +78,9 @@ describe('resolveRegistrationMetadata', () => {
 
   it('returns null when the hook throws (defensive)', () => {
     expect(
-      resolveRegistrationMetadata(
-        (() => {
-          throw new Error('storage unavailable');
-        }) as Hook,
-      ),
+      resolveRegistrationMetadata((() => {
+        throw new Error('storage unavailable');
+      }) as Hook)
     ).toBe(null);
   });
 });

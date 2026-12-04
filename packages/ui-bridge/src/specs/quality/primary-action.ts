@@ -131,7 +131,13 @@ export function primaryActionBelowFold(
     if (!entirelyBelowFirstScreen(b.rect, viewport)) continue;
     const g = b.structure?.group ? groups.get(b.structure.group.key) : undefined;
     if (g && g.members.some((m) => !entirelyBelowFirstScreen(m.rect, viewport))) continue;
-    hit('prominent-button', g?.key ?? null, [b.elementId], documentTop(b.rect, viewport), `The prominent button ${label(b)}`);
+    hit(
+      'prominent-button',
+      g?.key ?? null,
+      [b.elementId],
+      documentTop(b.rect, viewport),
+      `The prominent button ${label(b)}`
+    );
   }
 
   return {

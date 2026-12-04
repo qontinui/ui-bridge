@@ -96,19 +96,13 @@ describe('Phase 1 — APIResponse.code error-mapper', () => {
   });
 
   it('falls back to message heuristic when no code given', () => {
-    expect(toCanonicalErrorCode(undefined, 'Element not found: btn-1')).toBe(
-      'UB-ELEM-NOT-FOUND'
-    );
-    expect(toCanonicalErrorCode(undefined, 'request timed out')).toBe(
-      'UB-ACTION-TIMEOUT'
-    );
+    expect(toCanonicalErrorCode(undefined, 'Element not found: btn-1')).toBe('UB-ELEM-NOT-FOUND');
+    expect(toCanonicalErrorCode(undefined, 'request timed out')).toBe('UB-ACTION-TIMEOUT');
     expect(toCanonicalErrorCode(undefined, 'totally opaque')).toBe('UB-UNKNOWN-ERROR');
   });
 
   it('mapThrownError uses the Error message', () => {
-    expect(mapThrownError(new Error('element not found anywhere'))).toBe(
-      'UB-ELEM-NOT-FOUND'
-    );
+    expect(mapThrownError(new Error('element not found anywhere'))).toBe('UB-ELEM-NOT-FOUND');
     expect(mapThrownError('disconnected from network')).toBe('UB-NET-ERROR');
   });
 

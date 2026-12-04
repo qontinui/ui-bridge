@@ -24,7 +24,7 @@ import type { PredictedDelta } from '../control/effect-types';
 
 describe('UI_BRIDGE_ROUTES · the predict route', () => {
   const route = UI_BRIDGE_ROUTES.find(
-    (r) => r.path === '/control/component/:id/action/:actionId/predict',
+    (r) => r.path === '/control/component/:id/action/:actionId/predict'
   );
 
   it('is registered as POST → predictComponentAction', () => {
@@ -56,7 +56,7 @@ describe('UI_BRIDGE_ROUTES · the predict route', () => {
     // call into the INVOKING handler — the worst possible failure for this
     // endpoint.
     const invoke = UI_BRIDGE_ROUTES.find(
-      (r) => r.path === '/control/component/:id/action/:actionId',
+      (r) => r.path === '/control/component/:id/action/:actionId'
     );
     expect(invoke).toBeDefined();
     const toRegex = (p: string): RegExp =>

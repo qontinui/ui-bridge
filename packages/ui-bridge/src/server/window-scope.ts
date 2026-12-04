@@ -124,21 +124,15 @@ export function windowScope(
 ): WindowScopedBridge {
   return {
     windowLabel,
-    evaluate: (request, context) =>
-      handlers.pageEvaluate({ ...request, windowLabel }, context),
-    getElements: (options, context) =>
-      handlers.getElements({ ...options, windowLabel }, context),
+    evaluate: (request, context) => handlers.pageEvaluate({ ...request, windowLabel }, context),
+    getElements: (options, context) => handlers.getElements({ ...options, windowLabel }, context),
     executeAction: (id, request, context) =>
       handlers.executeElementAction(id, { ...request, windowLabel }, context),
-    readValue: (request, context) =>
-      handlers.readValue({ ...request, windowLabel }, context),
-    typeInto: (request, context) =>
-      handlers.typeInto({ ...request, windowLabel }, context),
-    clickByText: (request, context) =>
-      handlers.clickByText({ ...request, windowLabel }, context),
+    readValue: (request, context) => handlers.readValue({ ...request, windowLabel }, context),
+    typeInto: (request, context) => handlers.typeInto({ ...request, windowLabel }, context),
+    clickByText: (request, context) => handlers.clickByText({ ...request, windowLabel }, context),
     clickBySelector: (request, context) =>
       handlers.clickBySelector({ ...request, windowLabel }, context),
-    findByText: (request, context) =>
-      handlers.findByText({ ...request, windowLabel }, context),
+    findByText: (request, context) => handlers.findByText({ ...request, windowLabel }, context),
   };
 }

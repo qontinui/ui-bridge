@@ -276,7 +276,10 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
       expect(step.error).toBe(error);
       expect(run.error).toBe(error);
       expect(step.failureDetails?.errorCode).toBe(code);
-      expect(step.failureDetails?.context).toMatchObject({ stepId: 'r1', stepType: 'element-action' });
+      expect(step.failureDetails?.context).toMatchObject({
+        stepId: 'r1',
+        stepType: 'element-action',
+      });
       if (response.failureDetails) {
         expect(step.failureDetails?.context).toMatchObject({ disabledReason: 'native' });
       }
@@ -302,7 +305,10 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
     expect(step.success).toBe(false);
     expect(step.error).toBe('Component c not found');
     expect(step.failureDetails?.errorCode).toBe('UB-ELEM-NOT-FOUND');
-    expect(step.failureDetails?.context).toMatchObject({ stepId: 'c1', stepType: 'component-action' });
+    expect(step.failureDetails?.context).toMatchObject({
+      stepId: 'c1',
+      stepType: 'component-action',
+    });
   });
 
   it('a missing-target wait step classifies via failureDetails', async () => {

@@ -565,9 +565,9 @@ describe('release-1 follow-ups: definition lists pair by document order', () => 
     // in reading order, every definition would join the previous row's term.
     const els = dl(4, (k, tag) => [tag === 'dt' ? 300 : 0, 100 + 40 * (k - 1), 200, 20]);
     const reps = densityRepeats(capture(els), null);
-    expect(reps.map((r) => [r.id, r.tag, r.rows, r.members.length, r.rowPitchPx, r.firstRow])).toEqual([
-      ['repeat:app.dl.term-1', 'dt', 4, 8, 40, { topPx: 100, bottomPx: 120 }],
-    ]);
+    expect(
+      reps.map((r) => [r.id, r.tag, r.rows, r.members.length, r.rowPitchPx, r.firstRow])
+    ).toEqual([['repeat:app.dl.term-1', 'dt', 4, 8, 40, { topPx: 100, bottomPx: 120 }]]);
   });
 
   it('a definition list flowing into two columns keeps each term with its own definitions', () => {
@@ -598,7 +598,9 @@ describe('release-1 follow-ups: definition lists pair by document order', () => 
     // Capture order is no document order here: read as one, every definition
     // would join the last term, and the list would be three lone terms and one
     // row holding all four definitions.
-    const els = twoScans(dl(4, (k, tag) => [0, 100 + 40 * (k - 1) + (tag === 'dd' ? 20 : 0), 400, 20]));
+    const els = twoScans(
+      dl(4, (k, tag) => [0, 100 + 40 * (k - 1) + (tag === 'dd' ? 20 : 0), 400, 20])
+    );
     expect(els.map((e) => e.tag).join(' ')).toBe('dt dt dt dt dd dd dd dd');
     const reps = densityRepeats(capture(els), null);
     expect(reps.map((r) => [r.id, r.rows, r.members.length, r.firstRow, r.lastRow])).toEqual([
@@ -696,7 +698,9 @@ describe('release-1 follow-ups: a mixed paginator in an unregistered landmark', 
     // own-id chain names no block element either, so the section is declared
     // a block to put the button in the list's scope.
     const els = page(2).map((e) =>
-      e.id === 'app.s.nav1.button-1' ? { ...e, xpath: '//*[@id="rows-prev"]', htmlId: 'rows-prev' } : e
+      e.id === 'app.s.nav1.button-1'
+        ? { ...e, xpath: '//*[@id="rows-prev"]', htmlId: 'rows-prev' }
+        : e
     );
     const parsed = parseDensityTargets({
       schema: 'ui-bridge/density-targets@1',
@@ -736,7 +740,11 @@ describe('release-1 follow-ups: a mixed paginator in an unregistered landmark', 
   it("a control's landmarkKey names its unregistered landmark element", () => {
     const c = capture(page(1));
     const keyOf = (id: string) => c.items.find((i) => i.id === id)!.landmarkKey;
-    expect([keyOf('app.s.nav1.button-1'), keyOf('app.s.nav1.page-2'), keyOf('app.s.row-1')]).toEqual([
+    expect([
+      keyOf('app.s.nav1.button-1'),
+      keyOf('app.s.nav1.page-2'),
+      keyOf('app.s.row-1'),
+    ]).toEqual([
       '/html/body/main/section/div[1]',
       '/html/body/main/section/div[1]',
       '/html/body/main',
@@ -798,14 +806,18 @@ describe('release-1 follow-ups: a section-header row in tbody', () => {
     const c = capture(table(['data', 'data', { th: 600 }, 'data', 'data']));
     expect(c.items.find((i) => i.id === 'app.t.r4s')!.cousinKey).toBeNull();
     const reps = densityRepeats(c, null);
-    expect(reps.map((r) => [r.id, r.rows, r.members.length])).toEqual([['repeat:app.t.r2c1', 4, 8]]);
+    expect(reps.map((r) => [r.id, r.rows, r.members.length])).toEqual([
+      ['repeat:app.t.r2c1', 4, 8],
+    ]);
   });
 
   it('a single th as wide as one column after a data row stays a data row', () => {
     const c = capture(table(['data', 'data', { th: 300 }, 'data', 'data']));
     expect(c.items.find((i) => i.id === 'app.t.r4s')!.cousinKey).not.toBeNull();
     const reps = densityRepeats(c, null);
-    expect(reps.map((r) => [r.id, r.rows, r.members.length])).toEqual([['repeat:app.t.r2c1', 5, 9]]);
+    expect(reps.map((r) => [r.id, r.rows, r.members.length])).toEqual([
+      ['repeat:app.t.r2c1', 5, 9],
+    ]);
   });
 
   it('a th as wide as a row whose two registered items share one column stays a data row', () => {

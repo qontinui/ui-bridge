@@ -48,9 +48,7 @@ function entry(action: string, timestamp: number): EffectRecordEntry {
 
 describe('UI_BRIDGE_ROUTES /effects/recent registration', () => {
   it('declares GET /effects/recent bound to getRecentEffects', () => {
-    const route = UI_BRIDGE_ROUTES.find(
-      (r) => r.method === 'GET' && r.path === '/effects/recent'
-    );
+    const route = UI_BRIDGE_ROUTES.find((r) => r.method === 'GET' && r.path === '/effects/recent');
     expect(route).toBeDefined();
     expect(route?.handler).toBe('getRecentEffects');
     expect(route?.bodyRequired).toBeFalsy();

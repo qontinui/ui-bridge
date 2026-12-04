@@ -1332,7 +1332,16 @@ describe('collectStructure fullValueRecovery', () => {
       <abbr title=""><span id="fvr-abbr-empty">Bau…</span></abbr>`;
     document.body.appendChild(page);
     try {
-      const ids = ['fvr-title', 'fvr-empty', 'fvr-aria', 'fvr-abbr', 'fvr-child-of-title', 'fvr-blank', 'fvr-abbr-untitled', 'fvr-abbr-empty'];
+      const ids = [
+        'fvr-title',
+        'fvr-empty',
+        'fvr-aria',
+        'fvr-abbr',
+        'fvr-child-of-title',
+        'fvr-blank',
+        'fvr-abbr-untitled',
+        'fvr-abbr-empty',
+      ];
       for (const id of ids) box(byId(id), 0, 0, 100, 20);
       const { structure } = collectStructure(ids.map((id) => ({ id, element: byId(id) })));
       expect(structure.get('fvr-title')?.fullValueRecovery).toEqual({ title: true, abbr: false });
@@ -1343,7 +1352,10 @@ describe('collectStructure fullValueRecovery', () => {
       for (const id of ['fvr-blank', 'fvr-abbr-untitled', 'fvr-abbr-empty'])
         expect(structure.get(id)?.fullValueRecovery).toEqual({ title: false, abbr: false });
       // A title on an ancestor is not the clipping element's own: still unrecoverable.
-      expect(structure.get('fvr-child-of-title')?.fullValueRecovery).toEqual({ title: false, abbr: false });
+      expect(structure.get('fvr-child-of-title')?.fullValueRecovery).toEqual({
+        title: false,
+        abbr: false,
+      });
     } finally {
       page.remove();
     }

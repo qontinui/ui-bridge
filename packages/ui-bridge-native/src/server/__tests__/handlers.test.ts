@@ -380,9 +380,13 @@ describe('measure-on-snapshot refresh (read-time geometry)', () => {
     const registry = new NativeUIBridgeRegistry();
     // The ref reports the element's CURRENT position (scrolled to pageY 360)
     // while the registry still stores the mount-time layout (pageY 100).
-    registry.registerElement('cell', makeMeasuringRef((cb) => cb(0, 360, 100, 50)), {
-      type: 'view',
-    });
+    registry.registerElement(
+      'cell',
+      makeMeasuringRef((cb) => cb(0, 360, 100, 50)),
+      {
+        type: 'view',
+      }
+    );
     registry.updateElementState('cell', { visible: true, layout: staleLayout });
 
     const handlers = createServerHandlers(registry, makeStubExecutor());
@@ -396,9 +400,13 @@ describe('measure-on-snapshot refresh (read-time geometry)', () => {
 
   it('getElements serves the re-measured layout, not the stale stored layout', async () => {
     const registry = new NativeUIBridgeRegistry();
-    registry.registerElement('cell', makeMeasuringRef((cb) => cb(40, 720, 200, 44)), {
-      type: 'view',
-    });
+    registry.registerElement(
+      'cell',
+      makeMeasuringRef((cb) => cb(40, 720, 200, 44)),
+      {
+        type: 'view',
+      }
+    );
     registry.updateElementState('cell', { visible: true, layout: staleLayout });
 
     const handlers = createServerHandlers(registry, makeStubExecutor());
@@ -414,9 +422,13 @@ describe('measure-on-snapshot refresh (read-time geometry)', () => {
 
   it('tapAt hit-tests against the re-measured rect (post-scroll position)', async () => {
     const registry = new NativeUIBridgeRegistry();
-    registry.registerElement('retry-btn', makeMeasuringRef((cb) => cb(0, 360, 100, 50)), {
-      type: 'button',
-    });
+    registry.registerElement(
+      'retry-btn',
+      makeMeasuringRef((cb) => cb(0, 360, 100, 50)),
+      {
+        type: 'button',
+      }
+    );
     registry.updateElementState('retry-btn', { visible: true, layout: staleLayout });
 
     const executed: Array<{ elementId: string; action: string }> = [];

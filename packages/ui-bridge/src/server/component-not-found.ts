@@ -37,9 +37,7 @@ export function buildComponentNotFoundError(
       if (route === currentRoute) continue;
       if (entry?.ids?.includes(id)) {
         const cur =
-          typeof currentRoute === 'string' && currentRoute.length > 0
-            ? currentRoute
-            : '(unknown)';
+          typeof currentRoute === 'string' && currentRoute.length > 0 ? currentRoute : '(unknown)';
         otherRouteHint = ` (registered on route '${route}', current route is '${cur}')`;
         break;
       }

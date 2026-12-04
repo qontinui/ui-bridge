@@ -15,9 +15,7 @@ describe('UI_BRIDGE_ROUTES idle-status aliasing', () => {
     const control = UI_BRIDGE_ROUTES.find(
       (r) => r.method === 'GET' && r.path === '/control/idle-status'
     );
-    const ai = UI_BRIDGE_ROUTES.find(
-      (r) => r.method === 'GET' && r.path === '/ai/idle-status'
-    );
+    const ai = UI_BRIDGE_ROUTES.find((r) => r.method === 'GET' && r.path === '/ai/idle-status');
     expect(control).toBeDefined();
     expect(ai).toBeDefined();
   });
@@ -26,9 +24,7 @@ describe('UI_BRIDGE_ROUTES idle-status aliasing', () => {
     const control = UI_BRIDGE_ROUTES.find(
       (r) => r.method === 'GET' && r.path === '/control/idle-status'
     );
-    const ai = UI_BRIDGE_ROUTES.find(
-      (r) => r.method === 'GET' && r.path === '/ai/idle-status'
-    );
+    const ai = UI_BRIDGE_ROUTES.find((r) => r.method === 'GET' && r.path === '/ai/idle-status');
     expect(control?.handler).toBe('getIdleStatus');
     expect(ai?.handler).toBe('getIdleStatus');
     expect(control?.handler).toBe(ai?.handler);

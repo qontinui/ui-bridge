@@ -126,7 +126,12 @@ function textKind(el: ElementDesignData): 'heading' | 'prose' | 'label' | null {
   if (HEADING_TAGS.has(tag) || role === 'heading' || type === 'heading') return 'heading';
   if (tag === 'th' || role === 'columnheader' || type === 'table-header') return 'label';
   if (LABEL_TAGS.has(tag) || type === 'label') return 'label';
-  if (PROSE_TAGS.has(tag) || type === 'paragraph' || type === 'description-text' || type === 'caption')
+  if (
+    PROSE_TAGS.has(tag) ||
+    type === 'paragraph' ||
+    type === 'description-text' ||
+    type === 'caption'
+  )
     return 'prose';
   return null;
 }
@@ -169,7 +174,14 @@ export function redundantText(
         };
         return;
       }
-      const unit: TextUnit = { kind: 'labels', elementIds: [id], stems: [...stems], chars: text.length, top, rect };
+      const unit: TextUnit = {
+        kind: 'labels',
+        elementIds: [id],
+        stems: [...stems],
+        chars: text.length,
+        top,
+        rect,
+      };
       labelSets.set(setKey, unit);
       units.push(unit);
       return;
@@ -182,7 +194,13 @@ export function redundantText(
     if (!text || text === REDACTED_VALUE || !isRendered(el)) continue;
     const kind = textKind(el);
     if (!kind) continue;
-    add(kind, el.elementId, text, el.rect, el.structure?.group?.key ?? el.structure?.parentId ?? el.elementId);
+    add(
+      kind,
+      el.elementId,
+      text,
+      el.rect,
+      el.structure?.group?.key ?? el.structure?.parentId ?? el.elementId
+    );
   }
   for (const b of textBlocks) {
     if (!b.text || b.text === REDACTED_VALUE) continue;
@@ -219,7 +237,11 @@ export function redundantText(
     const kinds = members.map((m) => units[m].kind);
     return {
       elementIds: members.flatMap((m) => units[m].elementIds).slice(0, ID_CAP),
-      units: members.map((m) => ({ kind: units[m].kind, elementIds: units[m].elementIds, rect: units[m].rect })),
+      units: members.map((m) => ({
+        kind: units[m].kind,
+        elementIds: units[m].elementIds,
+        rect: units[m].rect,
+      })),
       sharedTerms: Array.from(terms),
       redundantChars,
       reason: `${members.length} text blocks (${kinds.join(', ')}) state the same terms again: ${Array.from(terms).join(', ')}.`,
@@ -228,6 +250,7 @@ export function redundantText(
 
   const total = units.reduce((s, u) => s + u.chars, 0);
   const redundant = hits.reduce((s, h) => s + h.redundantChars, 0);
-  const score = total > 0 ? 100 * (1 - Math.min(1, (redundant / total) * REDUNDANCY_PENALTY_SCALE)) : 100;
+  const score =
+    total > 0 ? 100 * (1 - Math.min(1, (redundant / total) * REDUNDANCY_PENALTY_SCALE)) : 100;
   return { score, hits, unitsCompared: units.length, textChars: total };
 }

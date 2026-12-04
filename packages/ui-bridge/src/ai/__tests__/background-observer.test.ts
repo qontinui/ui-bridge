@@ -96,7 +96,11 @@ describe('BackgroundObserver — concurrent observations', () => {
       { minCaptureIntervalMs: 1_000_000_000, maxCaptureIntervalMs: 1_000_000_000 }
     );
     // start() runs the bootstrap tick; wait for its capture.
-    next = snapshot([{ id: 'save-btn' }, { id: 'old-banner' }, { id: 'total', text: 'Total 1', category: 'content' }]);
+    next = snapshot([
+      { id: 'save-btn' },
+      { id: 'old-banner' },
+      { id: 'total', text: 'Total 1', category: 'content' },
+    ]);
     observer.start();
     await vi.waitFor(() => expect(captures).toHaveLength(1));
   });

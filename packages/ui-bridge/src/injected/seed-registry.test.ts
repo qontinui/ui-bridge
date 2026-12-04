@@ -139,7 +139,11 @@ describe('executeCommand over a DOM-seeded registry (Tier 1)', () => {
     const bridge = bridgeAccessOver(registry);
     const id = registry.getAllElements().find((e) => e.element === input)!.id;
 
-    await executeCommand('executeElementAction', { id, request: { action: 'type', text: 'Ada' } }, bridge);
+    await executeCommand(
+      'executeElementAction',
+      { id, request: { action: 'type', text: 'Ada' } },
+      bridge
+    );
 
     expect(input.value).toBe('Ada');
     expect(observed).toBe('Ada'); // onChange fired with the new value
@@ -151,8 +155,13 @@ describe('seedRegistryFromDom — media (the injected runtime sees images)', () 
     document.body.innerHTML = '';
   });
 
-  it('registers media through the React scanner\'s own registration', async () => {
-    const hero = makeImage({ alt: 'Hero', src: '/hero.png', natural: [400, 200], rendered: [200, 100] });
+  it("registers media through the React scanner's own registration", async () => {
+    const hero = makeImage({
+      alt: 'Hero',
+      src: '/hero.png',
+      natural: [400, 200],
+      rendered: [200, 100],
+    });
     makeImage({ alt: 'Hero', src: '/hero-b.png', natural: [10, 10] });
     const registry = new UIBridgeRegistry();
     setGlobalRegistry(registry);
@@ -161,7 +170,12 @@ describe('seedRegistryFromDom — media (the injected runtime sees images)', () 
 
     expect(result.registered).toBe(2);
     // The same ids, collision rule included, as useAutoRegister assigns.
-    expect(registry.getAllMediaElements().map((e) => e.id).sort()).toEqual(['img-hero', 'img-hero-2']);
+    expect(
+      registry
+        .getAllMediaElements()
+        .map((e) => e.id)
+        .sort()
+    ).toEqual(['img-hero', 'img-hero-2']);
     expect(registry.getElement('img-hero')?.element).toBe(hero);
 
     // And the relay dispatcher answers a media find from them, with the envelope.
@@ -198,7 +212,8 @@ describe('seedRegistryFromDom — media (the injected runtime sees images)', () 
     expect(media).toHaveLength(1);
     expect(media[0].element.tagName).toBe('IMG');
     expect(media[0].type).toBe('picture');
-    const facts = media[0].mediaMetadata?.status === 'measured' ? media[0].mediaMetadata.value : undefined;
+    const facts =
+      media[0].mediaMetadata?.status === 'measured' ? media[0].mediaMetadata.value : undefined;
     expect(facts?.mediaType).toBe('picture');
     expect(facts?.sources).toEqual([{ srcset: '/hero.avif', type: 'image/avif' }]);
   });

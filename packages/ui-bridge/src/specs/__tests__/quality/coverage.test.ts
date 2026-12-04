@@ -20,20 +20,54 @@ import { DESKTOP, el, type Structure } from './fixtures';
 function nestedPage(withStructure: boolean): ElementDesignData[] {
   const s = (structure: Partial<Structure>) => (withStructure ? structure : undefined);
   const rows = [0, 1, 2, 3].map((i) =>
-    el(`table.row-${i}`, 'generic', { x: 40, y: 300 + i * 50, width: 1200, height: 50 }, s({ tagName: 'tr', parentId: 'list.table' }))
+    el(
+      `table.row-${i}`,
+      'generic',
+      { x: 40, y: 300 + i * 50, width: 1200, height: 50 },
+      s({ tagName: 'tr', parentId: 'list.table' })
+    )
   );
   const hidden = Array.from({ length: 40 }, (_, i) =>
-    el(`card-${i}`, 'generic', { x: 40, y: 300 + i * 10, width: 300, height: 40 },
+    el(
+      `card-${i}`,
+      'generic',
+      { x: 40, y: 300 + i * 10, width: 300, height: 40 },
       s({ tagName: 'div', parentId: 'view.root', visible: false, hiddenReason: 'hidden' }),
-      { visibility: 'hidden' })
+      { visibility: 'hidden' }
+    )
   );
   return [
     el('view.root', 'generic', { x: 0, y: 0, width: 1280, height: 752 }, s({ tagName: 'main' })),
-    el('list.section', 'generic', { x: 20, y: 280, width: 1240, height: 460 }, s({ tagName: 'section', parentId: 'view.root' })),
-    el('generic-4', 'generic', { x: 40, y: 300, width: 1200, height: 420 }, s({ tagName: 'div', parentId: 'list.section' })),
-    el('list.table', 'generic', { x: 40, y: 300, width: 1200, height: 420 }, s({ tagName: 'table', parentId: 'generic-4' })),
-    el('view.heading', 'heading', { x: 0, y: 20, width: 400, height: 40 }, s({ tagName: 'h1', parentId: 'view.root' })),
-    el('view.text', 'paragraph', { x: 0, y: 80, width: 800, height: 40 }, s({ tagName: 'p', parentId: 'view.root' })),
+    el(
+      'list.section',
+      'generic',
+      { x: 20, y: 280, width: 1240, height: 460 },
+      s({ tagName: 'section', parentId: 'view.root' })
+    ),
+    el(
+      'generic-4',
+      'generic',
+      { x: 40, y: 300, width: 1200, height: 420 },
+      s({ tagName: 'div', parentId: 'list.section' })
+    ),
+    el(
+      'list.table',
+      'generic',
+      { x: 40, y: 300, width: 1200, height: 420 },
+      s({ tagName: 'table', parentId: 'generic-4' })
+    ),
+    el(
+      'view.heading',
+      'heading',
+      { x: 0, y: 20, width: 400, height: 40 },
+      s({ tagName: 'h1', parentId: 'view.root' })
+    ),
+    el(
+      'view.text',
+      'paragraph',
+      { x: 0, y: 80, width: 800, height: 40 },
+      s({ tagName: 'p', parentId: 'view.root' })
+    ),
     ...rows,
     ...hidden,
   ];
@@ -84,7 +118,9 @@ describe('elementDensity counts covered pixels once', () => {
   });
 
   it('never reports a coverage above 1', () => {
-    const stacked = [0, 1, 2, 3].map((i) => el(`layer-${i}`, 'generic', { x: 0, y: 0, width: 1280, height: 800 }));
+    const stacked = [0, 1, 2, 3].map((i) =>
+      el(`layer-${i}`, 'generic', { x: 0, y: 0, width: 1280, height: 800 })
+    );
     expect(elementDensity(stacked, DESKTOP).rawData?.coverage).toBe(1);
   });
 
@@ -103,8 +139,18 @@ describe('elementDensity counts covered pixels once', () => {
     // card > (hidden) wrapper > visible leaf: the card must not count as a leaf.
     const page = [
       el('card', 'generic', { x: 0, y: 0, width: 1280, height: 800 }, { tagName: 'div' }),
-      el('wrapper', 'generic', { x: 0, y: 0, width: 640, height: 400 }, { tagName: 'div', parentId: 'card', visible: false, hiddenReason: 'hidden' }),
-      el('leaf', 'paragraph', { x: 0, y: 0, width: 640, height: 400 }, { tagName: 'p', parentId: 'wrapper' }),
+      el(
+        'wrapper',
+        'generic',
+        { x: 0, y: 0, width: 640, height: 400 },
+        { tagName: 'div', parentId: 'card', visible: false, hiddenReason: 'hidden' }
+      ),
+      el(
+        'leaf',
+        'paragraph',
+        { x: 0, y: 0, width: 640, height: 400 },
+        { tagName: 'p', parentId: 'wrapper' }
+      ),
     ];
     expect(elementDensity(page, DESKTOP).rawData?.coverage).toBe(0.25);
   });
@@ -119,7 +165,10 @@ describe('elementDensity counts covered pixels once', () => {
 
   it('handles zero, one and many leaves', () => {
     expect(elementDensity([], DESKTOP).rawData?.coverage).toBe(0);
-    expect(elementDensity([el('one', 'paragraph', { x: 0, y: 0, width: 640, height: 800 })], DESKTOP).rawData?.coverage).toBe(0.5);
+    expect(
+      elementDensity([el('one', 'paragraph', { x: 0, y: 0, width: 640, height: 800 })], DESKTOP)
+        .rawData?.coverage
+    ).toBe(0.5);
   });
 });
 

@@ -231,7 +231,7 @@ function describeScope(scope: ObservabilityScope): string {
 function unclassifiedCaveat(
   componentId: string,
   actionId: string,
-  effect: IREffect | undefined,
+  effect: IREffect | undefined
 ): string {
   const annotation =
     effect === undefined
@@ -308,7 +308,7 @@ export interface ComponentActionPredictionInputs {
  * two captures.
  */
 export function buildComponentActionPrediction(
-  inputs: ComponentActionPredictionInputs,
+  inputs: ComponentActionPredictionInputs
 ): ComponentActionPrediction {
   const { componentId, actionId, effect, arms, params, requestId } = inputs;
   const now = inputs.now ?? (() => Date.now());
@@ -343,7 +343,7 @@ export function buildComponentActionPrediction(
     // bug in the caller, and disguising it as a coverage gap would hide it.
     throw new Error(
       `buildComponentActionPrediction: a signature resolved for "${componentId}.${actionId}" ` +
-        'but no pre-snapshot was supplied — the caller must capture one before predicting.',
+        'but no pre-snapshot was supplied — the caller must capture one before predicting.'
     );
   }
 
@@ -370,7 +370,7 @@ export function buildComponentActionPrediction(
       const otherPredicted = otherArm.predicts(actionParams, pre);
       disagreement = describeSignatureDisagreement(
         { signature, predicted },
-        { signature: otherArm, predicted: otherPredicted },
+        { signature: otherArm, predicted: otherPredicted }
       );
     } catch {
       disagreement = undefined;
@@ -388,7 +388,7 @@ export function buildComponentActionPrediction(
       actionParams,
       pre,
       componentId,
-      actionId,
+      actionId
     );
   } catch {
     consistency = [];
@@ -429,7 +429,7 @@ export function unresolvedComponentActionPrediction(
   actionId: string,
   reason: string,
   requestId?: string,
-  now: () => number = () => Date.now(),
+  now: () => number = () => Date.now()
 ): ComponentActionPrediction {
   return {
     componentId,

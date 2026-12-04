@@ -69,9 +69,7 @@ import {
  * before extraction (`INVALID_PARAMS`, `ELEMENT_NOT_FOUND`), preserved so the
  * server path's diagnostics are unchanged.
  */
-export type PrimitiveResult<T> =
-  | { ok: true; data: T }
-  | { ok: false; error: string; code: string };
+export type PrimitiveResult<T> = { ok: true; data: T } | { ok: false; error: string; code: string };
 
 /** One hit from `findByText`. */
 export interface FindByTextHit {
@@ -179,7 +177,11 @@ export function readValuePrimitive(
   options?: { all?: unknown }
 ): PrimitiveResult<ReadValueResult> {
   if (!selector?.trim()) {
-    return { ok: false, error: 'selector is required and must not be empty', code: 'INVALID_PARAMS' };
+    return {
+      ok: false,
+      error: 'selector is required and must not be empty',
+      code: 'INVALID_PARAMS',
+    };
   }
 
   const all = options?.all;
@@ -220,7 +222,11 @@ export function readValuePrimitive(
 
   const el = findElementBySelector(selector, index);
   if (!el) {
-    return { ok: false, error: `No element found for selector "${selector}"`, code: 'ELEMENT_NOT_FOUND' };
+    return {
+      ok: false,
+      error: `No element found for selector "${selector}"`,
+      code: 'ELEMENT_NOT_FOUND',
+    };
   }
   return { ok: true, data: { ...readGatedValue(el), totalMatches } };
 }
@@ -369,11 +375,19 @@ export function clickBySelectorPrimitive(
   doClick: (el: HTMLElement) => void
 ): PrimitiveResult<{ clicked: true; element: ClickEcho }> {
   if (!selector?.trim()) {
-    return { ok: false, error: 'selector is required and must not be empty', code: 'INVALID_PARAMS' };
+    return {
+      ok: false,
+      error: 'selector is required and must not be empty',
+      code: 'INVALID_PARAMS',
+    };
   }
   const el = findElementBySelector(selector, index);
   if (!el) {
-    return { ok: false, error: `No element found for selector "${selector}"`, code: 'ELEMENT_NOT_FOUND' };
+    return {
+      ok: false,
+      error: `No element found for selector "${selector}"`,
+      code: 'ELEMENT_NOT_FOUND',
+    };
   }
   doClick(el);
   return { ok: true, data: { clicked: true, element: buildClickEcho(el) } };

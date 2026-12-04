@@ -376,7 +376,8 @@ describe('Phase 2 — object-schema form', () => {
           keyword: 'enum',
           expected: '"open", "closed"',
           received: '"archived"',
-          message: 'Parameter "filter.status" must be one of ["open", "closed"], received "archived".',
+          message:
+            'Parameter "filter.status" must be one of ["open", "closed"], received "archived".',
         },
       ],
     });

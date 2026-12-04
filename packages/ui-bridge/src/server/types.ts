@@ -88,10 +88,7 @@ import type {
   FindResult,
   FindContext,
 } from '../ai';
-import type {
-  InteractionStateName,
-  StateStyles,
-} from '../core/types';
+import type { InteractionStateName, StateStyles } from '../core/types';
 import type { StyleGuideConfig } from '../specs/style-types';
 import type {
   DesignAuditRequest,
@@ -103,10 +100,7 @@ import type {
   ResponsiveSnapshotsResponse,
   ViewportConstraintsResponse,
 } from '../specs/design-request';
-import type {
-  StyleInferenceResponse,
-  TokenDriftResponse,
-} from '../specs/style-inference-request';
+import type { StyleInferenceResponse, TokenDriftResponse } from '../specs/style-inference-request';
 import type {
   QualityEvaluationReport,
   SnapshotDiffReport,
@@ -629,10 +623,7 @@ export interface UIBridgeServerHandlers {
     context?: HandlerContext,
     query?: ElementStateQuery
   ) => Promise<APIResponse<unknown>>;
-  getElementReactState: (
-    id: string,
-    context?: HandlerContext
-  ) => Promise<APIResponse<unknown>>;
+  getElementReactState: (id: string, context?: HandlerContext) => Promise<APIResponse<unknown>>;
   /**
    * `GET /control/element/:id/capture` — the element's structural
    * {@link ComponentCapture}. Refusal: `success:false`,
@@ -776,30 +767,30 @@ export interface UIBridgeServerHandlers {
   ) => Promise<APIResponse<FindResponse>>;
   getControlSnapshot: (
     request?: {
-    targetTabId?: string;
-    url?: string;
-    skipSettle?: boolean | string;
-    settleTimeout?: number | string;
-    recency?: string;
-    /**
-     * Item 1 filter: when `true`, drop elements with `kind: "content"`
-     * (semantic `data-ui-bridge-content` entries) from the response.
-     * Default `false` — include everything.
-     */
-    interactiveOnly?: boolean | string;
-    /** snake_case alias for `interactiveOnly`. */
-    interactive_only?: boolean | string;
-    /**
-     * Manual-test remediation 2026-05-10 (Item 2) filter: when `true`,
-     * keep only elements that report disabled by any of these signals in
-     * the snapshot's `state`: `disabled === true`, `ariaDisabled === true`
-     * (or the pre-R8 `"true"` string), or `enabled === false`. Default `false` —
-     * include everything. All other snapshot metadata (route, activeTab,
-     * registration, viewport, errorSummary) is preserved unchanged.
-     */
-    withDisabledOnly?: boolean | string;
-    /** snake_case alias for `withDisabledOnly`. */
-    with_disabled_only?: boolean | string;
+      targetTabId?: string;
+      url?: string;
+      skipSettle?: boolean | string;
+      settleTimeout?: number | string;
+      recency?: string;
+      /**
+       * Item 1 filter: when `true`, drop elements with `kind: "content"`
+       * (semantic `data-ui-bridge-content` entries) from the response.
+       * Default `false` — include everything.
+       */
+      interactiveOnly?: boolean | string;
+      /** snake_case alias for `interactiveOnly`. */
+      interactive_only?: boolean | string;
+      /**
+       * Manual-test remediation 2026-05-10 (Item 2) filter: when `true`,
+       * keep only elements that report disabled by any of these signals in
+       * the snapshot's `state`: `disabled === true`, `ariaDisabled === true`
+       * (or the pre-R8 `"true"` string), or `enabled === false`. Default `false` —
+       * include everything. All other snapshot metadata (route, activeTab,
+       * registration, viewport, errorSummary) is preserved unchanged.
+       */
+      withDisabledOnly?: boolean | string;
+      /** snake_case alias for `withDisabledOnly`. */
+      with_disabled_only?: boolean | string;
     },
     context?: HandlerContext
   ) => Promise<APIResponse<ControlSnapshot>>;
@@ -1006,9 +997,7 @@ export interface UIBridgeServerHandlers {
   // Change buffer endpoints
   enableChangeBuffer: (context?: HandlerContext) => Promise<APIResponse<{ enabled: boolean }>>;
   disableChangeBuffer: (context?: HandlerContext) => Promise<APIResponse<{ enabled: boolean }>>;
-  drainChangeBuffer: (
-    context?: HandlerContext
-  ) => Promise<APIResponse<ChangeBufferDrainResult>>;
+  drainChangeBuffer: (context?: HandlerContext) => Promise<APIResponse<ChangeBufferDrainResult>>;
   getChangeBufferSize: (
     context?: HandlerContext
   ) => Promise<APIResponse<{ size: number; enabled: boolean }>>;
@@ -1156,10 +1145,7 @@ export interface UIBridgeServerHandlers {
   getAnnotations: (
     context?: HandlerContext
   ) => Promise<APIResponse<Record<string, ElementAnnotation>>>;
-  getAnnotation: (
-    id: string,
-    context?: HandlerContext
-  ) => Promise<APIResponse<ElementAnnotation>>;
+  getAnnotation: (id: string, context?: HandlerContext) => Promise<APIResponse<ElementAnnotation>>;
   setAnnotation: (
     id: string,
     annotation: ElementAnnotation,
@@ -1171,15 +1157,11 @@ export interface UIBridgeServerHandlers {
     context?: HandlerContext
   ) => Promise<APIResponse<{ count: number }>>;
   exportAnnotations: (context?: HandlerContext) => Promise<APIResponse<AnnotationConfig>>;
-  getAnnotationCoverage: (
-    context?: HandlerContext
-  ) => Promise<APIResponse<AnnotationCoverage>>;
+  getAnnotationCoverage: (context?: HandlerContext) => Promise<APIResponse<AnnotationCoverage>>;
 
   // Performance diagnostics endpoints
   getPerformanceEntries: (context?: HandlerContext) => Promise<APIResponse<unknown>>;
-  clearPerformanceEntries: (
-    context?: HandlerContext
-  ) => Promise<APIResponse<{ cleared: boolean }>>;
+  clearPerformanceEntries: (context?: HandlerContext) => Promise<APIResponse<{ cleared: boolean }>>;
   getBrowserEvents: (
     params?: {
       type?: string;
@@ -1221,9 +1203,7 @@ export interface UIBridgeServerHandlers {
     request: { label?: string },
     context?: HandlerContext
   ) => Promise<APIResponse<{ sessionId: string }>>;
-  endErrorSession: (
-    context?: HandlerContext
-  ) => Promise<APIResponse<ErrorSessionSummary | null>>;
+  endErrorSession: (context?: HandlerContext) => Promise<APIResponse<ErrorSessionSummary | null>>;
   getErrorSessions: (context?: HandlerContext) => Promise<APIResponse<ErrorSessionSummary[]>>;
   captureErrorBaseline: (
     request: { label: string },
@@ -1243,9 +1223,7 @@ export interface UIBridgeServerHandlers {
   ) => Promise<APIResponse<{ snapshots: ErrorSnapshot[]; count: number }>>;
 
   // Composite error report (health + recent errors + session in one call)
-  getErrorReport: (
-    context?: HandlerContext
-  ) => Promise<
+  getErrorReport: (context?: HandlerContext) => Promise<
     APIResponse<{
       health: HealthReport;
       recentErrors: AnyCapturedEvent[];
@@ -2784,8 +2762,7 @@ export const INTERACTION_RELAY_COMMAND_ACTIONS = [
 /**
  * Union of the canonical interaction relay command action strings.
  */
-export type InteractionRelayCommandAction =
-  (typeof INTERACTION_RELAY_COMMAND_ACTIONS)[number];
+export type InteractionRelayCommandAction = (typeof INTERACTION_RELAY_COMMAND_ACTIONS)[number];
 
 /**
  * WebSocket message types

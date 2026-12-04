@@ -43,7 +43,7 @@ function makeRequest(path: string, body: unknown): NextRequestLike {
 describe('POST /control/visibility · request body reaches the handler', () => {
   it('declares bodyRequired in the route table (the adapters read this, not the signature)', () => {
     const route = UI_BRIDGE_ROUTES.find(
-      (r) => r.path === '/control/visibility' && r.method === 'POST',
+      (r) => r.path === '/control/visibility' && r.method === 'POST'
     );
     expect(route).toBeDefined();
     expect(route!.bodyRequired).toBe(true);
@@ -63,7 +63,7 @@ describe('POST /control/visibility · request body reaches the handler', () => {
         includeExpected: true,
         recency: 'current',
       }),
-      { params: { path: ['control', 'visibility'] } as never },
+      { params: { path: ['control', 'visibility'] } as never }
     );
 
     expect(visibility).toHaveBeenCalledTimes(1);

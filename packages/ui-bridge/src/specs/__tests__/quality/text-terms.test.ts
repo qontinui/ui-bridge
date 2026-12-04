@@ -25,7 +25,10 @@ describe('text terms', () => {
 
   it('drops tokens under five characters and values', () => {
     expect(termStems('Ihre und die mit the and your')).toEqual([]);
-    expect(termStems('Bestellung 16.10.2026 12345 INV-2026-0042 Rechnungen')).toEqual(['bestell', 'rechn']);
+    expect(termStems('Bestellung 16.10.2026 12345 INV-2026-0042 Rechnungen')).toEqual([
+      'bestell',
+      'rechn',
+    ]);
   });
 
   it('lists the shared stems of two texts', () => {

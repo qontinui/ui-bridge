@@ -3,10 +3,7 @@ import { NativeUIBridgeRegistry } from '../../core/registry';
 import { DefaultNativeActionExecutor } from '../../control/action-executor';
 import { NativeUIBridgeServer } from '../http-server';
 import { ModalDetector } from '../../modal/modal-detector';
-import type {
-  DismissModalResponse,
-  PushModalResponse,
-} from '../types';
+import type { DismissModalResponse, PushModalResponse } from '../types';
 
 /**
  * Routing + state coverage for `POST /ui-bridge/control/modal/push` and
@@ -77,9 +74,7 @@ describe('POST /ui-bridge/control/modal/push + dismiss/:id — round trip', () =
       body: {},
     });
     expect(dismissResponse.status).toBe(200);
-    const dismissParsed = JSON.parse(
-      dismissResponse.body
-    ) as ParsedResponse<DismissModalResponse>;
+    const dismissParsed = JSON.parse(dismissResponse.body) as ParsedResponse<DismissModalResponse>;
     expect(dismissParsed.success).toBe(true);
     expect(dismissParsed.data?.dismissed).toBe('m-1');
 

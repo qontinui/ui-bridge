@@ -80,9 +80,7 @@ describe('Phase 6 — predict a component action without invoking it', () => {
    */
   function explodingHandler(): () => never {
     return () => {
-      throw new Error(
-        'PREDICT INVOKED THE HANDLER — a predict call must never execute the action',
-      );
+      throw new Error('PREDICT INVOKED THE HANDLER — a predict call must never execute the action');
     };
   }
 
@@ -146,9 +144,7 @@ describe('Phase 6 — predict a component action without invoking it', () => {
     const executor = new DefaultActionExecutor(registry);
     registry.registerComponent('drawer', {
       name: 'Drawer',
-      actions: [
-        { id: 'open', signature: appearSignature('panel'), handler: explodingHandler() },
-      ],
+      actions: [{ id: 'open', signature: appearSignature('panel'), handler: explodingHandler() }],
     });
 
     const first = await executor.predictComponentAction('drawer', 'open');
@@ -282,9 +278,7 @@ describe('Phase 6 — predict a component action without invoking it', () => {
     const executor = new DefaultActionExecutor(registry);
     registry.registerComponent('drawer', {
       name: 'Drawer',
-      actions: [
-        { id: 'open', signature: appearSignature('panel'), handler: explodingHandler() },
-      ],
+      actions: [{ id: 'open', signature: appearSignature('panel'), handler: explodingHandler() }],
     });
 
     const res = await executor.predictComponentAction('drawer', 'open');
@@ -390,7 +384,7 @@ describe('Phase 6 — predict a component action without invoking it', () => {
         table,
         createDefaultSignatureRegistry({
           declaredComponentSignature: () => appearSignature('panel-declared'),
-        }),
+        })
       ),
     });
     registry.registerComponent('drawer', {
@@ -412,9 +406,7 @@ describe('Phase 6 — predict a component action without invoking it', () => {
     expect(res.disagreement).toBeDefined();
     expect(res.disagreement?.declared.provenance).toBe('declared');
     expect(res.disagreement?.inferred.provenance).toBe('inferred');
-    expect(res.disagreement?.messages.some((m) => m.includes('elementsAppear differs'))).toBe(
-      true,
-    );
+    expect(res.disagreement?.messages.some((m) => m.includes('elementsAppear differs'))).toBe(true);
   });
 
   it('an INFERRED-only arm reports its provenance, id and measured confidence', async () => {
@@ -516,7 +508,7 @@ describe('Phase 6 — predict a component action without invoking it', () => {
 function inferredTableFor(
   action: string,
   componentId: string,
-  appearText: string,
+  appearText: string
 ): InferredSignatureTable {
   const keyFor = (a: string, t: string | null): string => `${a} ${t ?? 'null'}`;
   const e: InferredSignatureEntry = {

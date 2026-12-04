@@ -8,11 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import { attributeConcurrentChanges, computeVerification } from '../effect-containment';
 import type { ConcurrentChange, ConcurrentObservations } from '../action-window-registry';
-import type {
-  PredictedDelta,
-  ObservedDelta,
-  ObservabilityScope,
-} from '../effect-types';
+import type { PredictedDelta, ObservedDelta, ObservabilityScope } from '../effect-types';
 import type { SemanticSnapshot, ElementChange, ElementModification } from '../../ai/types';
 
 // ---------------------------------------------------------------------------
@@ -303,7 +299,15 @@ describe('computeVerification — glob id matching (reveals)', () => {
     const observed = emptyObserved({ appeared: [appeared('session-card-7')] });
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, pre, { elementIds: ['session-card-*'] }, 'causal', 5);
+    const v = computeVerification(
+      predicted,
+      observed,
+      pre,
+      pre,
+      { elementIds: ['session-card-*'] },
+      'causal',
+      5
+    );
     expect(v.outcome).toBe('Confirmed');
     expect(v.containment.coverage).toBe(1);
   });
@@ -405,7 +409,15 @@ describe('computeVerification — elementsModify', () => {
     const observed = emptyObserved({ modified: [modification('input-1', 'value')] });
     const pre = makeSnapshot(['input-1']);
 
-    const v = computeVerification(predicted, observed, pre, pre, { elementIds: ['input-1'] }, 'causal', 5);
+    const v = computeVerification(
+      predicted,
+      observed,
+      pre,
+      pre,
+      { elementIds: ['input-1'] },
+      'causal',
+      5
+    );
     expect(v.outcome).toBe('Confirmed');
   });
 
@@ -416,7 +428,15 @@ describe('computeVerification — elementsModify', () => {
     const observed = emptyObserved({ modified: [modification('input-1', 'focused')] });
     const pre = makeSnapshot(['input-1']);
 
-    const v = computeVerification(predicted, observed, pre, pre, { elementIds: ['input-1'] }, 'causal', 5);
+    const v = computeVerification(
+      predicted,
+      observed,
+      pre,
+      pre,
+      { elementIds: ['input-1'] },
+      'causal',
+      5
+    );
     // predicted value-mod not satisfied (property mismatch) AND observed
     // focused-mod not predicted → P⊄O, no active negation → Failure.
     expect(v.outcome).toBe('Failure');
@@ -431,9 +451,14 @@ describe('attributeConcurrentChanges — is a recorded concurrent change foreign
   const PRE = makeSnapshot(['menu-btn', 'existing-banner']);
 
   it('nothing recorded is not foreign', () => {
-    expect(attributeConcurrentChanges({ saw: false, changes: [], overflow: false }, {}, NOTHING_OWNED, PRE)).toBe(
-      false
-    );
+    expect(
+      attributeConcurrentChanges(
+        { saw: false, changes: [], overflow: false },
+        {},
+        NOTHING_OWNED,
+        PRE
+      )
+    ).toBe(false);
   });
 
   it('an owned id (exact or glob) is not foreign', () => {
@@ -546,19 +571,26 @@ describe('attributeConcurrentChanges — is a recorded concurrent change foreign
   it('an overflowed change list is foreign, even when every kept change is owned', () => {
     const owned = { elementIds: ['drawer'], incidental: [] };
     expect(
-      attributeConcurrentChanges(obs([{ kind: 'modified', elementId: 'drawer' }], true), {}, owned, PRE)
+      attributeConcurrentChanges(
+        obs([{ kind: 'modified', elementId: 'drawer' }], true),
+        {},
+        owned,
+        PRE
+      )
     ).toBe(true);
   });
 
   it('a non-page change naming no element is foreign', () => {
-    expect(attributeConcurrentChanges(obs([{ kind: 'content' }]), {}, NOTHING_OWNED, PRE)).toBe(true);
+    expect(attributeConcurrentChanges(obs([{ kind: 'content' }]), {}, NOTHING_OWNED, PRE)).toBe(
+      true
+    );
   });
 
   it('a page change is owned only when the prediction carries navigationTo', () => {
     const page: ConcurrentChange[] = [{ kind: 'page' }];
     expect(attributeConcurrentChanges(obs(page), {}, NOTHING_OWNED, PRE)).toBe(true);
-    expect(attributeConcurrentChanges(obs(page), { navigationTo: '/next' }, NOTHING_OWNED, PRE)).toBe(
-      false
-    );
+    expect(
+      attributeConcurrentChanges(obs(page), { navigationTo: '/next' }, NOTHING_OWNED, PRE)
+    ).toBe(false);
   });
 });

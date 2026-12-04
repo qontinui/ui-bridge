@@ -211,11 +211,11 @@ describe('commandHandlers.sendKeysToPage — D7 on the relay path', () => {
   it('dispatches at document level through the relay dispatcher', async () => {
     const seen = collectKeydown(document);
 
-    const resp = (await executeCommand(
-      'sendKeysToPage',
-      { keys: 'Escape' },
-      emptyBridge
-    )) as { dispatched: number; target: string; keys: string[] };
+    const resp = (await executeCommand('sendKeysToPage', { keys: 'Escape' }, emptyBridge)) as {
+      dispatched: number;
+      target: string;
+      keys: string[];
+    };
 
     expect(resp.dispatched).toBe(1);
     expect(resp.target).toBe('document');

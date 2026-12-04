@@ -144,10 +144,22 @@ describe('useAutoRegister §4.6 F7 — no scrape inside a boundary', () => {
   // label, accessible name and visible text used to be read from a subtree, a
   // <label> or an aria-labelledby target that holds one, verbatim.
   it.each([
-    ['a button wrapping a boundary', `<button type="button">Reveal <span data-bridge-redact="true">${SECRET}</span></button>`],
-    ['an input named by <label for> holding a boundary', `<label for="card">Card <span data-bridge-redact="true">${SECRET}</span></label><input id="card">`],
-    ['an input inside a wrapping <label> holding a boundary', `<label>PIN <b data-bridge-redact="true">${SECRET}</b><input></label>`],
-    ['an input named by aria-labelledby pointing into a boundary', `<p id="lbl">Code <b data-bridge-redact="true">${SECRET}</b></p><input aria-labelledby="lbl">`],
+    [
+      'a button wrapping a boundary',
+      `<button type="button">Reveal <span data-bridge-redact="true">${SECRET}</span></button>`,
+    ],
+    [
+      'an input named by <label for> holding a boundary',
+      `<label for="card">Card <span data-bridge-redact="true">${SECRET}</span></label><input id="card">`,
+    ],
+    [
+      'an input inside a wrapping <label> holding a boundary',
+      `<label>PIN <b data-bridge-redact="true">${SECRET}</b><input></label>`,
+    ],
+    [
+      'an input named by aria-labelledby pointing into a boundary',
+      `<p id="lbl">Code <b data-bridge-redact="true">${SECRET}</b></p><input aria-labelledby="lbl">`,
+    ],
   ])('%s: no snapshot field carries the boundary text', async (_case, html) => {
     const fixture = document.createElement('div');
     fixture.innerHTML = html;
@@ -166,8 +178,14 @@ describe('useAutoRegister §4.6 F7 — no scrape inside a boundary', () => {
   // Content discovery, semantic cards and <details> ids: a content row that
   // WRAPS a boundary used to scrape its text into label, content and the id.
   it.each([
-    ['a semantic card wrapping a boundary', `<div data-ui-bridge-content="card">Token <span data-bridge-redact="true">${SECRET}</span></div>`],
-    ['a <details> whose summary holds a boundary', `<details><summary>Key <span data-bridge-redact="true">${SECRET}</span></summary>x</details>`],
+    [
+      'a semantic card wrapping a boundary',
+      `<div data-ui-bridge-content="card">Token <span data-bridge-redact="true">${SECRET}</span></div>`,
+    ],
+    [
+      'a <details> whose summary holds a boundary',
+      `<details><summary>Key <span data-bridge-redact="true">${SECRET}</span></summary>x</details>`,
+    ],
   ])('%s: no snapshot field or id carries the boundary text', async (_case, html) => {
     const fixture = document.createElement('div');
     fixture.innerHTML = html;
@@ -189,21 +207,24 @@ describe('useAutoRegister §4.6 F7 — no scrape inside a boundary', () => {
   it.each([
     ['a heading', `<h2 id="t">Key <span data-bridge-redact="true">${SECRET}</span></h2>`],
     ['a paragraph', `<p id="t">Your code is <b data-bridge-redact="true">${SECRET}</b> today</p>`],
-  ])('content discovery of %s holding a boundary: no label, content or id carries it', (_c, html) => {
-    const fixture = document.createElement('div');
-    fixture.innerHTML = html;
-    document.body.appendChild(fixture);
+  ])(
+    'content discovery of %s holding a boundary: no label, content or id carries it',
+    (_c, html) => {
+      const fixture = document.createElement('div');
+      fixture.innerHTML = html;
+      document.body.appendChild(fixture);
 
-    const id = registerContentInRegistry(registry, fixture.querySelector<HTMLElement>('#t')!);
-    expect(id).not.toBeNull();
-    const lowered = SECRET.toLowerCase();
-    expect(id!.toLowerCase()).not.toContain(lowered);
-    const reg = registry.getElement(id!)!;
-    expect(reg.label ?? '').not.toContain(SECRET);
-    expect(reg.content ?? '').not.toContain(SECRET);
-    expect(reg.content ?? '').toContain('[REDACTED]');
-    expect(JSON.stringify(registry.createSnapshot()).toLowerCase()).not.toContain(lowered);
-  });
+      const id = registerContentInRegistry(registry, fixture.querySelector<HTMLElement>('#t')!);
+      expect(id).not.toBeNull();
+      const lowered = SECRET.toLowerCase();
+      expect(id!.toLowerCase()).not.toContain(lowered);
+      const reg = registry.getElement(id!)!;
+      expect(reg.label ?? '').not.toContain(SECRET);
+      expect(reg.content ?? '').not.toContain(SECRET);
+      expect(reg.content ?? '').toContain('[REDACTED]');
+      expect(JSON.stringify(registry.createSnapshot()).toLowerCase()).not.toContain(lowered);
+    }
+  );
 
   it('a live region holding a boundary does not leak its prefix in contentMetadata', () => {
     const fixture = document.createElement('div');

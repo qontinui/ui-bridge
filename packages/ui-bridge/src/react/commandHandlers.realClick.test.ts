@@ -64,7 +64,7 @@ describe('relay click → real pointer sequence', () => {
     const result = (await executeCommand(
       'executeElementAction',
       { id: 'el-tab-1', request: { action: 'click' } },
-      emptyBridge,
+      emptyBridge
     )) as { success?: boolean };
 
     expect(result.success).toBe(true);
@@ -91,7 +91,7 @@ describe('relay click → real pointer sequence', () => {
     await executeCommand(
       'executeElementAction',
       { id: 'el-once', request: { action: 'click' } },
-      emptyBridge,
+      emptyBridge
     );
 
     expect(clicks).toBe(1);
@@ -108,7 +108,7 @@ describe('relay click → real pointer sequence', () => {
     await executeCommand(
       'executeElementAction',
       { id: 'el-radix', request: { action: 'click' } },
-      emptyBridge,
+      emptyBridge
     );
 
     expect(pointerDownFired).toBe(true);
@@ -123,7 +123,7 @@ describe('relay click → real pointer sequence', () => {
     const result = (await executeCommand(
       'clickByText',
       { text: 'A non-default tab' },
-      emptyBridge,
+      emptyBridge
     )) as { clicked?: boolean };
 
     expect(result.clicked).toBe(true);
@@ -142,7 +142,7 @@ describe('relay click → real pointer sequence', () => {
     const result = (await executeCommand(
       'clickBySelector',
       { selector: '#sel-target' },
-      emptyBridge,
+      emptyBridge
     )) as { clicked?: boolean };
 
     expect(result.clicked).toBe(true);

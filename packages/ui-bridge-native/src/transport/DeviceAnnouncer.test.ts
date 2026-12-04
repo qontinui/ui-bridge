@@ -224,13 +224,7 @@ describe('DeviceAnnouncer — mDNS advertisement through a Promise-returning Zer
     const a = announcer();
     await a.startMdnsAdvertise(ResolvingZeroconf);
 
-    expect(calls[0]?.slice(0, 5)).toEqual([
-      'uibridge',
-      'tcp',
-      'local.',
-      'UIBridge-abcdef01',
-      8087,
-    ]);
+    expect(calls[0]?.slice(0, 5)).toEqual(['uibridge', 'tcp', 'local.', 'UIBridge-abcdef01', 8087]);
     expect(a.getState().mdnsActive).toBe(true);
   });
 

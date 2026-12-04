@@ -133,7 +133,7 @@ export function assertSignatureEffectConsistency(
   effect: IREffect | undefined,
   sig: EffectSignature,
   params: ActionParams,
-  pre: SemanticSnapshot,
+  pre: SemanticSnapshot
 ): string[] {
   const messages: string[] = [];
   const predicted = predictOrReport(sig, params, pre, messages);
@@ -175,7 +175,7 @@ export function assertComponentActionEffectConsistency(
   params: ActionParams,
   pre: SemanticSnapshot,
   componentId: string,
-  actionId: string,
+  actionId: string
 ): string[] {
   const subject = `component action "${componentId}.${actionId}"`;
   const messages: string[] = [];
@@ -264,7 +264,7 @@ function renderNavigation(nav: string | RegExp | undefined): string | undefined 
  */
 export function describeSignatureDisagreement(
   declared: { signature: EffectSignature; predicted: PredictedDelta },
-  inferred: { signature: EffectSignature; predicted: PredictedDelta },
+  inferred: { signature: EffectSignature; predicted: PredictedDelta }
 ): SignatureDisagreement | undefined {
   const messages: string[] = [];
   const d = declared.predicted;
@@ -273,31 +273,31 @@ export function describeSignatureDisagreement(
   if (!sameSet(d.elementsAppear, i.elementsAppear)) {
     messages.push(
       `elementsAppear differs — declared ${JSON.stringify(renderSet(d.elementsAppear))}, ` +
-        `inferred ${JSON.stringify(renderSet(i.elementsAppear))}`,
+        `inferred ${JSON.stringify(renderSet(i.elementsAppear))}`
     );
   }
   if (!sameSet(d.elementsDisappear, i.elementsDisappear)) {
     messages.push(
       `elementsDisappear differs — declared ${JSON.stringify(renderSet(d.elementsDisappear))}, ` +
-        `inferred ${JSON.stringify(renderSet(i.elementsDisappear))}`,
+        `inferred ${JSON.stringify(renderSet(i.elementsDisappear))}`
     );
   }
   if (!sameSet(d.elementsModify, i.elementsModify)) {
     messages.push(
       `elementsModify differs — declared ${JSON.stringify(renderSet(d.elementsModify))}, ` +
-        `inferred ${JSON.stringify(renderSet(i.elementsModify))}`,
+        `inferred ${JSON.stringify(renderSet(i.elementsModify))}`
     );
   }
   if (!sameSet(d.stateActivates, i.stateActivates)) {
     messages.push(
       `stateActivates differs — declared ${JSON.stringify(renderSet(d.stateActivates))}, ` +
-        `inferred ${JSON.stringify(renderSet(i.stateActivates))}`,
+        `inferred ${JSON.stringify(renderSet(i.stateActivates))}`
     );
   }
   if (!sameSet(d.stateDeactivates, i.stateDeactivates)) {
     messages.push(
       `stateDeactivates differs — declared ${JSON.stringify(renderSet(d.stateDeactivates))}, ` +
-        `inferred ${JSON.stringify(renderSet(i.stateDeactivates))}`,
+        `inferred ${JSON.stringify(renderSet(i.stateDeactivates))}`
     );
   }
   const dMay = (d.mayChange ?? []).map(mayChangeKey);
@@ -313,7 +313,7 @@ export function describeSignatureDisagreement(
   if (dNav !== iNav) {
     messages.push(
       `navigationTo differs — declared ${dNav === undefined ? 'none' : `"${dNav}"`}, ` +
-        `inferred ${iNav === undefined ? 'none' : `"${iNav}"`}`,
+        `inferred ${iNav === undefined ? 'none' : `"${iNav}"`}`
     );
   }
   if (declared.signature.reversibility !== inferred.signature.reversibility) {
@@ -321,7 +321,7 @@ export function describeSignatureDisagreement(
       `reversibility differs — declared '${declared.signature.reversibility}', ` +
         `inferred '${inferred.signature.reversibility}' (inference always says ` +
         `'reversible'; it cannot observe irreversibility, so this line is a note, ` +
-        `not a refutation of the declaration)`,
+        `not a refutation of the declaration)`
     );
   }
 

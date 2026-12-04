@@ -24,11 +24,7 @@ import {
   assertSignatureEffectConsistency,
   describeSignatureDisagreement,
 } from '../effect-authoring';
-import type {
-  ActionParams,
-  EffectSignature,
-  PredictedDelta,
-} from '../effect-types';
+import type { ActionParams, EffectSignature, PredictedDelta } from '../effect-types';
 import type { InferredSignatureEntry, InferredSignatureTable } from '../effect-inference';
 import type { SemanticSnapshot } from '../../ai/types';
 
@@ -164,10 +160,7 @@ describe('Phase 5 — InferredSignatureRegistry component arm', () => {
   }
 
   it('declared beats inferred', () => {
-    const sig = inferredRegistry(declaredSig()).resolveComponentSignature(
-      'invoice-row',
-      'delete'
-    );
+    const sig = inferredRegistry(declaredSig()).resolveComponentSignature('invoice-row', 'delete');
     expect(sig?.provenance).toBe('declared');
     expect(sig?.id).toBe('invoice-row.delete');
   });
@@ -206,9 +199,9 @@ describe('Phase 5 — InferredSignatureRegistry component arm', () => {
   });
 
   it('an inferred signature always claims reversible — the absence of evidence', () => {
-    expect(inferredRegistry().resolveComponentSignature('invoice-row', 'delete')?.reversibility).toBe(
-      'reversible'
-    );
+    expect(
+      inferredRegistry().resolveComponentSignature('invoice-row', 'delete')?.reversibility
+    ).toBe('reversible');
   });
 });
 
@@ -244,7 +237,9 @@ describe('Phase 5 — assertComponentActionEffectConsistency', () => {
       'invoice-row',
       'delete'
     );
-    expect(messages).toEqual(['read-effect component action "invoice-row.delete" predicts a mutation']);
+    expect(messages).toEqual([
+      'read-effect component action "invoice-row.delete" predicts a mutation',
+    ]);
   });
 
   it('flags a destructive action whose DECLARED signature is not one-way', () => {
@@ -354,9 +349,7 @@ describe('Phase 5 — describeSignatureDisagreement', () => {
       { signature: declared, predicted: { navigationTo: '/invoices' } },
       { signature: inferred, predicted: {} }
     );
-    expect(d?.messages).toEqual([
-      'navigationTo differs — declared "/invoices", inferred none',
-    ]);
+    expect(d?.messages).toEqual(['navigationTo differs — declared "/invoices", inferred none']);
   });
 
   it('reports a reversibility difference as a note, not a refutation', () => {

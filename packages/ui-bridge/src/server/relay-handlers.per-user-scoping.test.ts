@@ -122,11 +122,7 @@ describe('relay-handlers · per-user scoping (§4.2)', () => {
     // envelope shape isn't masking a regression in the relay layer.
     registerOwnedTab(relay, 'tab-b', 'bob');
     await expect(
-      relay.queueCommand(
-        'click',
-        {},
-        { targetTabId: 'tab-b', ownerCheck: { userId: 'eve' } },
-      ),
+      relay.queueCommand('click', {}, { targetTabId: 'tab-b', ownerCheck: { userId: 'eve' } })
     ).rejects.toBeInstanceOf(OwnerMismatchError);
   });
 });

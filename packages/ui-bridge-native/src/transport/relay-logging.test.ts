@@ -13,7 +13,9 @@ const AUTH_TOKEN = 'super-secret-device-token';
 
 describe('redactRelayUrl', () => {
   it('masks the token query parameter', () => {
-    expect(redactRelayUrl(`${RELAY_URL}?token=${AUTH_TOKEN}`)).toBe(`${RELAY_URL}?token=<redacted>`);
+    expect(redactRelayUrl(`${RELAY_URL}?token=${AUTH_TOKEN}`)).toBe(
+      `${RELAY_URL}?token=<redacted>`
+    );
   });
 
   it('masks the token when it is not the first parameter, keeping the rest', () => {
@@ -45,7 +47,9 @@ describe('redactRelayUrl', () => {
   });
 
   it('is case-insensitive on the parameter name', () => {
-    expect(redactRelayUrl(`${RELAY_URL}?Token=${AUTH_TOKEN}`)).toBe(`${RELAY_URL}?Token=<redacted>`);
+    expect(redactRelayUrl(`${RELAY_URL}?Token=${AUTH_TOKEN}`)).toBe(
+      `${RELAY_URL}?Token=<redacted>`
+    );
   });
 });
 

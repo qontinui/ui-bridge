@@ -267,7 +267,11 @@ describe('ActionWindowRegistry', () => {
       changes: [spinner, TOAST, { kind: 'page' }],
       overflow: false,
     });
-    expect(reg.concurrentObservations(outside)).toEqual({ saw: false, changes: [], overflow: false });
+    expect(reg.concurrentObservations(outside)).toEqual({
+      saw: false,
+      changes: [],
+      overflow: false,
+    });
     reg.end(inside);
     expect(reg.concurrentObservations(inside).changes).toEqual([spinner, TOAST, { kind: 'page' }]);
   });
@@ -297,7 +301,11 @@ describe('ActionWindowRegistry', () => {
 
   it('an unknown handle reads as nothing seen', () => {
     const foreign = new ActionWindowRegistry().beginAction('x', 'click', 0);
-    expect(reg.concurrentObservations(foreign)).toEqual({ saw: false, changes: [], overflow: false });
+    expect(reg.concurrentObservations(foreign)).toEqual({
+      saw: false,
+      changes: [],
+      overflow: false,
+    });
   });
 });
 

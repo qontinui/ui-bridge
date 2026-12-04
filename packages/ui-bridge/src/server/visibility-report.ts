@@ -57,11 +57,7 @@
  * actionable, "the string `Zone 8: qontinui-web` is covered" is.
  */
 
-import type {
-  VisibilityClippedEntry,
-  VisibilityOcclusionEntry,
-  VisibilityReport,
-} from './types';
+import type { VisibilityClippedEntry, VisibilityOcclusionEntry, VisibilityReport } from './types';
 import type { SnapshotModalContext } from '../modal/types';
 
 /** Default `minRatio` — filters hairline overlaps. */
@@ -146,9 +142,7 @@ function isTrackedOverlay(occludedBy: string, modalIds: Set<string>): boolean {
  * filtered and `expectedOverlayDetection` reports `unavailable` — the caller
  * is told the knob had no input rather than being handed a clean-looking list.
  */
-export function buildVisibilityReport(
-  input: BuildVisibilityReportInput
-): VisibilityReport {
+export function buildVisibilityReport(input: BuildVisibilityReportInput): VisibilityReport {
   const minRatio = input.minRatio ?? DEFAULT_VISIBILITY_MIN_RATIO;
   const includeExpected = input.includeExpected ?? false;
 
@@ -207,9 +201,7 @@ export function buildVisibilityReport(
 
   // Worst first, and text-hiding occlusions outrank blank ones: a covered
   // label destroys information the reader cannot recover.
-  occlusions.sort(
-    (a, b) => Number(b.hidesText) - Number(a.hidesText) || b.ratio - a.ratio
-  );
+  occlusions.sort((a, b) => Number(b.hidesText) - Number(a.hidesText) || b.ratio - a.ratio);
 
   // Worst first. Stable, so equal ratios keep the input (registry) order.
   clipped.sort((a, b) => b.ratio - a.ratio);

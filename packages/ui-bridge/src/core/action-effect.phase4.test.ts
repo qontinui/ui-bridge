@@ -104,7 +104,9 @@ describe('Phase 4 — resolveActionEffect precedence', () => {
   });
 
   it('uses the declaration for a free-form id the map cannot cover', () => {
-    expect(resolveActionEffect({ id: 'archiveInvoice', effect: 'destructive' })).toBe('destructive');
+    expect(resolveActionEffect({ id: 'archiveInvoice', effect: 'destructive' })).toBe(
+      'destructive'
+    );
   });
 
   it('returns undefined when neither source has an answer', () => {

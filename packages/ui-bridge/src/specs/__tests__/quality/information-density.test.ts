@@ -109,14 +109,32 @@ describe('informationDensity: the combined score', () => {
 
 /** The order list with its table replaced by a list of six cards (a list primary). */
 function listPrimaryPage(): ElementDesignData[] {
-  const group = { key: 'list.results', kind: 'list' as const, rect: { x: 40, y: 580, width: 1200, height: 540 }, itemCount: 6 };
+  const group = {
+    key: 'list.results',
+    kind: 'list' as const,
+    rect: { x: 40, y: 580, width: 1200, height: 540 },
+    itemCount: 6,
+  };
   return [
     ...orderListPage().filter((e) => e.structure?.group?.key !== 'list.table'),
-    el('list.results', 'generic', group.rect, { tagName: 'ul', role: 'list', parentId: 'view.root', group }),
+    el('list.results', 'generic', group.rect, {
+      tagName: 'ul',
+      role: 'list',
+      parentId: 'view.root',
+      group,
+    }),
     ...[0, 1, 2, 3, 4, 5].map((i) =>
-      el(`list.card-${i}`, 'generic', { x: 40, y: 590 + i * 90, width: 1200, height: 80 }, {
-        tagName: 'article', parentId: 'list.results', group, text: `Karte ${i}`,
-      })
+      el(
+        `list.card-${i}`,
+        'generic',
+        { x: 40, y: 590 + i * 90, width: 1200, height: 80 },
+        {
+          tagName: 'article',
+          parentId: 'list.results',
+          group,
+          text: `Karte ${i}`,
+        }
+      )
     ),
   ];
 }
@@ -151,17 +169,25 @@ describe('informationDensity: position-monotone as a whole', () => {
   }
 
   it('a list primary below the fold is charged by the primary-below-fold hit', () => {
-    const hits = category(informationDensity(shiftAll(listPrimaryPage(), 400), DESKTOP).rawData, 'disproportionateSpace').hits;
+    const hits = category(
+      informationDensity(shiftAll(listPrimaryPage(), 400), DESKTOP).rawData,
+      'disproportionateSpace'
+    ).hits;
     expect(hits.some((h) => h.kind === 'primary-below-fold')).toBe(true);
   });
 });
 
 describe('informationDensity: what the collector window leaves unknown', () => {
-  const page = [el('h', 'heading', { x: 0, y: 0, width: 400, height: 40 }, { tagName: 'h1', text: 'Aufträge' })];
+  const page = [
+    el('h', 'heading', { x: 0, y: 0, width: 400, height: 40 }, { tagName: 'h1', text: 'Aufträge' }),
+  ];
   const unmeasured = (data: Parameters<typeof informationDensity>[2]) =>
-    (informationDensity(page, DESKTOP, data).rawData?.unmeasured as Array<{ input: string; reason: string }>).filter(
-      (u) => u.input === 'textBeyondCollectorWindow'
-    );
+    (
+      informationDensity(page, DESKTOP, data).rawData?.unmeasured as Array<{
+        input: string;
+        reason: string;
+      }>
+    ).filter((u) => u.input === 'textBeyondCollectorWindow');
 
   it('names copy beyond the collector window as UNKNOWN when the collector cut blocks', () => {
     const entries = unmeasured({ textBlocks: [], textBlocksTruncated: true });

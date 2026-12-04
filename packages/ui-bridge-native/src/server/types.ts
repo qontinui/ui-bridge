@@ -523,7 +523,8 @@ export const UI_BRIDGE_NATIVE_ROUTES: Record<string, RouteDefinition> = {
   AI_WAIT_FOR_ELEMENT: {
     method: 'POST',
     path: '/ui-bridge/ai/wait-for-element',
-    description: 'Wait for element predicate via HTTP (runner-only; mobile returns NOT_SUPPORTED — use WS waitForElement instead)',
+    description:
+      'Wait for element predicate via HTTP (runner-only; mobile returns NOT_SUPPORTED — use WS waitForElement instead)',
   },
 
   // Test hooks — drive ModalDetector state and the screen lock from outside
@@ -886,9 +887,7 @@ export interface NativeServerHandlers {
   clickBySelector: HandlerFunction<never>;
   typeInto: HandlerFunction<{ typed: boolean; element?: unknown }>;
   readValue: HandlerFunction<never>;
-  findByText: HandlerFunction<
-    Array<{ index: number; id: string; type: string; label?: string }>
-  >;
+  findByText: HandlerFunction<Array<{ index: number; id: string; type: string; label?: string }>>;
 
   // AI helpers — NOT_SUPPORTED stubs (runner-only endpoints; see route table).
   // These return `error(..., 'NOT_SUPPORTED')` and exist so the mobile bridge

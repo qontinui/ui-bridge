@@ -67,11 +67,7 @@ describe('buildComponentNotFoundError (Phase 1.1)', () => {
   });
 
   it("uses '(unknown)' as currentRoute when none provided but id is on another route", () => {
-    const msg = buildComponentNotFoundError(
-      'foo',
-      [],
-      { '/x': { count: 1, ids: ['foo'] } }
-    );
+    const msg = buildComponentNotFoundError('foo', [], { '/x': { count: 1, ids: ['foo'] } });
     expect(msg).toContain("registered on route '/x', current route is '(unknown)'");
   });
 

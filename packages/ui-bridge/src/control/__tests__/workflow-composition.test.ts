@@ -15,9 +15,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { UIBridgeRegistry } from '../../core/registry';
 import { DefaultActionExecutor } from '../action-executor';
 import { DefaultWorkflowEngine } from '../workflow-engine';
-import {
-  resetGlobalActionWindowRegistry,
-} from '../action-window-registry';
+import { resetGlobalActionWindowRegistry } from '../action-window-registry';
 import { resetGlobalEffectStore } from '../effect-store';
 import type { Workflow } from '../../core/types';
 
@@ -47,11 +45,7 @@ describe('DefaultWorkflowEngine — D3 workflow composition', () => {
   }
 
   /** Register a button whose click reveals `revealId` (and optional extras). */
-  function registerRevealButton(
-    btnId: string,
-    revealId: string,
-    extraIds: string[] = [],
-  ): void {
+  function registerRevealButton(btnId: string, revealId: string, extraIds: string[] = []): void {
     const btn = makeButton(btnId);
     registry.registerElement(btnId, btn, {
       type: 'button',
@@ -77,7 +71,7 @@ describe('DefaultWorkflowEngine — D3 workflow composition', () => {
     ],
   };
 
-  it('Confirmed: every step\'s predicted reveal appears by the end', async () => {
+  it("Confirmed: every step's predicted reveal appears by the end", async () => {
     registerRevealButton('btn-a', 'panel-a');
     registerRevealButton('btn-b', 'panel-b');
     registry.registerWorkflow(twoStepWorkflow);

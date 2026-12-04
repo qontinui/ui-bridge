@@ -27,11 +27,7 @@ function makeRef(): React.RefObject<NativeElementRef> {
   return { current: {} as NativeElementRef };
 }
 
-function setLayout(
-  registry: NativeUIBridgeRegistry,
-  id: string,
-  layout: NativeLayout
-): void {
+function setLayout(registry: NativeUIBridgeRegistry, id: string, layout: NativeLayout): void {
   registry.updateElementState(id, {
     mounted: true,
     visible: true,

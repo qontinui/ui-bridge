@@ -25,7 +25,19 @@ export const MIN_COMPOUND_STEM = 5;
 /** Tunable: a suffix is removed only when at least this much stem remains. */
 export const MIN_STEM_LENGTH = 4;
 /** Inflection endings (English and German), removed once, longest first. */
-export const SUFFIXES = ['ungen', 'ingen', 'ung', 'ing', 'en', 'er', 'es', 'ed', 'e', 'n', 's'] as const;
+export const SUFFIXES = [
+  'ungen',
+  'ingen',
+  'ung',
+  'ing',
+  'en',
+  'er',
+  'es',
+  'ed',
+  'e',
+  'n',
+  's',
+] as const;
 
 export function stem(token: string): string {
   for (const suffix of SUFFIXES) {
@@ -58,7 +70,10 @@ export function sharedStems(a: readonly string[], b: readonly string[]): string[
 }
 
 /** The edge of a stem a match must agree on: its first or last `MIN_COMPOUND_STEM` characters. */
-const edgeKeys = (s: string): [string, string] => ['p' + s.slice(0, MIN_COMPOUND_STEM), 's' + s.slice(-MIN_COMPOUND_STEM)];
+const edgeKeys = (s: string): [string, string] => [
+  'p' + s.slice(0, MIN_COMPOUND_STEM),
+  's' + s.slice(-MIN_COMPOUND_STEM),
+];
 
 /**
  * For each list of stems `i`, the ascending `j > i` whose list could share at

@@ -164,7 +164,7 @@ describe('UIBridgeRegistry — windowed store', () => {
   });
 
   describe('per-window unregister', () => {
-    it('removes only the targeted window\'s entry', () => {
+    it("removes only the targeted window's entry", () => {
       registry.registerElement('save-btn', makeButton(), { route: '/' });
       registry.registerElement('save-btn', makeButton(), { route: '/', windowLabel: 'term-1' });
 

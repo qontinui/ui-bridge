@@ -218,7 +218,11 @@ describe('Phase 5 — component-action effect verification', () => {
       // `click` IS one of the standard verbs the verb map knows. The record
       // must still say `undefined`: "nobody classified this" is load-bearing.
       actions: [
-        { id: 'click', signature: appearSignature('panel-unannotated'), handler: reveal('panel-unannotated') },
+        {
+          id: 'click',
+          signature: appearSignature('panel-unannotated'),
+          handler: reveal('panel-unannotated'),
+        },
       ],
     });
 

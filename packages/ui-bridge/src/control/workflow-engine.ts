@@ -18,10 +18,7 @@ import type {
 } from './types';
 import type { UiBridgeErrorCode } from '../diagnostics';
 import { buildActionFailureDetails } from '../diagnostics';
-import {
-  SemanticSnapshotManager,
-  createSnapshotManager,
-} from '../ai/semantic-snapshot';
+import { SemanticSnapshotManager, createSnapshotManager } from '../ai/semantic-snapshot';
 import { computeDiff } from '../ai/semantic-diff';
 import type { SemanticSnapshot, ElementChange } from '../ai/types';
 import { computeVerification } from './effect-containment';
@@ -55,10 +52,7 @@ function isErrorChange(change: ElementChange): boolean {
  * Derive the navigated-to route from the pre/post page context (mirrors the
  * verifier's `deriveNavigatedTo`). Returns the post route only when it differs.
  */
-function deriveNavigatedTo(
-  pre: SemanticSnapshot,
-  post: SemanticSnapshot,
-): string | undefined {
+function deriveNavigatedTo(pre: SemanticSnapshot, post: SemanticSnapshot): string | undefined {
   const preRoute = pre.page.pathname ?? pre.page.url;
   const postRoute = post.page.pathname ?? post.page.url;
   if (postRoute !== undefined && postRoute !== preRoute) return postRoute;
@@ -70,10 +64,7 @@ function deriveNavigatedTo(
  * construction the per-action verifier uses (`effect-verifier.ts`):
  * appeared/disappeared/modified/navigatedTo/errorsAppeared from `computeDiff`.
  */
-function observedFromSnapshots(
-  pre: SemanticSnapshot,
-  post: SemanticSnapshot,
-): ObservedDelta {
+function observedFromSnapshots(pre: SemanticSnapshot, post: SemanticSnapshot): ObservedDelta {
   // Uncapped, as the verifier's: the 20-change default is a display limit.
   const diff = computeDiff(pre, post, { maxModifications: Infinity });
   return {
@@ -354,7 +345,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
             workflow.steps.slice(startIndex, i + 1),
             params,
             preSnapshot,
-            compositionStartedAt,
+            compositionStartedAt
           );
         }
         return;
@@ -371,7 +362,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
         workflow.steps.slice(startIndex, stopIndex),
         params,
         preSnapshot,
-        compositionStartedAt,
+        compositionStartedAt
       );
     }
   }
@@ -387,7 +378,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
     executedSteps: WorkflowStep[],
     params: Record<string, unknown>,
     preSnapshot: SemanticSnapshot,
-    startedAt: number,
+    startedAt: number
   ): Promise<void> {
     const compositionSteps = this.toCompositionSteps(executedSteps, params);
     const composed = composeSignatures(compositionSteps, preSnapshot, this.signatureRegistry);
@@ -411,7 +402,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
       composed.scope,
       'causal',
       durationMs,
-      { narrowToScope: false },
+      { narrowToScope: false }
     );
   }
 
@@ -428,7 +419,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
    */
   private toCompositionSteps(
     steps: WorkflowStep[],
-    workflowParams: Record<string, unknown>,
+    workflowParams: Record<string, unknown>
   ): CompositionStep[] {
     const out: CompositionStep[] = [];
     for (const step of steps) {
@@ -438,9 +429,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
       const registered = step.target ? this.registry.getElement(step.target) : undefined;
       out.push({
         action: step.action,
-        element: step.target
-          ? { id: step.target, reveals: registered?.reveals }
-          : undefined,
+        element: step.target ? { id: step.target, reveals: registered?.reveals } : undefined,
         params: resolvedParams,
       });
     }

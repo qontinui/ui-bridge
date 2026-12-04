@@ -178,7 +178,8 @@ function activeAlongRoots(el: Element): (Element | null)[] {
       seen.push(deepestActiveElement(root as Document));
       return seen;
     }
-    const host = root.nodeType === 11 /* DOCUMENT_FRAGMENT_NODE */ ? (root as ShadowRoot).host : null;
+    const host =
+      root.nodeType === 11 /* DOCUMENT_FRAGMENT_NODE */ ? (root as ShadowRoot).host : null;
     if (!host) return seen;
     seen.push(deepestActiveElement(root as ShadowRoot));
     root = host.getRootNode();

@@ -8,11 +8,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import {
-  createHandlers,
-  closeAllSpawnedHeadlessTabs,
-  type RegistryLike,
-} from './handlers';
+import { createHandlers, closeAllSpawnedHeadlessTabs, type RegistryLike } from './handlers';
 import { resetGlobalRegistry, getGlobalRegistry } from '../core/registry';
 
 // Hoisted mock state: tests can mutate `mockState` before invoking the
@@ -257,11 +253,9 @@ describe('spawnHeadless (Phase 4.1) — import failure', () => {
     });
     try {
       const isolated = await import('./handlers');
-      const handlers = isolated.createHandlers(
-        makeRegistryLike(),
-        makeActionExecutor() as never,
-        { enableHeadlessSpawn: true }
-      );
+      const handlers = isolated.createHandlers(makeRegistryLike(), makeActionExecutor() as never, {
+        enableHeadlessSpawn: true,
+      });
       const resp = await handlers.spawnHeadless({ url: 'http://localhost:3000/' });
       expect(resp.success).toBe(false);
       expect(resp.httpStatus).toBe(503);

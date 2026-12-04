@@ -19,10 +19,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { StandaloneServer } from './standalone';
 import { createHandlers } from './handlers';
 import type { RegistryLike, ActionExecutorLike } from './handlers';
-import {
-  DIAGNOSTICS,
-  UI_BRIDGE_ERROR_CODES,
-} from '@qontinui/ui-bridge/diagnostics';
+import { DIAGNOSTICS, UI_BRIDGE_ERROR_CODES } from '@qontinui/ui-bridge/diagnostics';
 
 // Minimal stubs — the catalog handlers do not touch the registry/executor.
 const registry: RegistryLike = {
@@ -73,19 +70,11 @@ describe('Phase 2 — GET /diagnostics/catalog', () => {
       expect(returned.has(code), `${code} missing from catalog`).toBe(true);
     }
 
-    const sample = body.data.codes.find(
-      (c: { code: string }) => c.code === 'UB-ELEM-NOT-FOUND'
-    );
+    const sample = body.data.codes.find((c: { code: string }) => c.code === 'UB-ELEM-NOT-FOUND');
     expect(sample.category).toBe(DIAGNOSTICS['UB-ELEM-NOT-FOUND'].category);
-    expect(sample.description).toBe(
-      DIAGNOSTICS['UB-ELEM-NOT-FOUND'].description
-    );
-    expect(sample.commonCauses).toEqual(
-      DIAGNOSTICS['UB-ELEM-NOT-FOUND'].commonCauses
-    );
-    expect(sample.recoveryTemplate).toEqual(
-      DIAGNOSTICS['UB-ELEM-NOT-FOUND'].recoveryTemplate
-    );
+    expect(sample.description).toBe(DIAGNOSTICS['UB-ELEM-NOT-FOUND'].description);
+    expect(sample.commonCauses).toEqual(DIAGNOSTICS['UB-ELEM-NOT-FOUND'].commonCauses);
+    expect(sample.recoveryTemplate).toEqual(DIAGNOSTICS['UB-ELEM-NOT-FOUND'].recoveryTemplate);
   });
 });
 
@@ -97,12 +86,8 @@ describe('Phase 2 — GET /diagnostics/:code', () => {
     expect(body.success).toBe(true);
     expect(body.data.code).toBe('UB-ELEM-NOT-FOUND');
     expect(body.data.category).toBe('element');
-    expect(body.data.description).toBe(
-      DIAGNOSTICS['UB-ELEM-NOT-FOUND'].description
-    );
-    expect(body.data.recoveryTemplate).toEqual(
-      DIAGNOSTICS['UB-ELEM-NOT-FOUND'].recoveryTemplate
-    );
+    expect(body.data.description).toBe(DIAGNOSTICS['UB-ELEM-NOT-FOUND'].description);
+    expect(body.data.recoveryTemplate).toEqual(DIAGNOSTICS['UB-ELEM-NOT-FOUND'].recoveryTemplate);
   });
 
   it('every catalog code resolves via the :code route', async () => {

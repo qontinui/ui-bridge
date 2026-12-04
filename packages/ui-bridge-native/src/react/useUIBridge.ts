@@ -37,10 +37,7 @@ import { useUIBridgeNativeOptional } from './UIBridgeNativeProvider';
  * "collapse before you extend", because eight copies drift and two already
  * had.
  */
-export type {
-  ComponentActionRequest,
-  ComponentActionResponse,
-} from '../control/types';
+export type { ComponentActionRequest, ComponentActionResponse } from '../control/types';
 
 /**
  * useUIBridge return type

@@ -38,11 +38,7 @@ function freshRelay(): CommandRelay {
   return new CommandRelay({ globalPrefix: prefix });
 }
 
-function registerOwnedTab(
-  relay: CommandRelay,
-  tabId: string,
-  userId: string
-): () => void {
+function registerOwnedTab(relay: CommandRelay, tabId: string, userId: string): () => void {
   const unsubscribe = relay.subscribeToCommands(() => {}, tabId);
   relay.recordRegistration(tabId, { userId, sessionId: `${userId}-session` });
   return unsubscribe;
@@ -82,9 +78,7 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
       // alice's captureSnapshot to bob's tab.
       registerOwnedTab(relay, 'tab-b-bob', 'bob');
       registerOwnedTab(relay, 'tab-a-alice', 'alice');
-      const spy = vi
-        .spyOn(relay, 'queueCommand')
-        .mockResolvedValue({ snapshot: 'safe' } as never);
+      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ snapshot: 'safe' } as never);
       const handlers = createRelayHandlers(relay);
 
       await handlers.captureSnapshot!({ callerUserId: 'alice' });
@@ -156,7 +150,7 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
       });
     });
 
-    it('cross-user attack: bob cannot clear alice\'s render log via primaryTabId fallback', async () => {
+    it("cross-user attack: bob cannot clear alice's render log via primaryTabId fallback", async () => {
       registerOwnedTab(relay, 'tab-a-alice', 'alice');
       const spy = vi.spyOn(relay, 'queueCommand');
       const handlers = createRelayHandlers(relay);
@@ -210,7 +204,7 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
       });
     });
 
-    it('cross-user attack: alice cannot peek at bob\'s element state', async () => {
+    it("cross-user attack: alice cannot peek at bob's element state", async () => {
       registerOwnedTab(relay, 'tab-b-bob', 'bob');
       const spy = vi.spyOn(relay, 'queueCommand');
       const handlers = createRelayHandlers(relay);
@@ -342,4 +336,3 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
     });
   });
 });
-

@@ -716,8 +716,7 @@ function oneLine(ctx: CellContext): Candidate[] {
         if (p.leaves.length < 2) continue;
         const tallest = maxOf(p.leaves.map((l) => l.rect!.h));
         const band =
-          maxOf(p.leaves.map((l) => l.rect!.y + l.rect!.h)) -
-          minOf(p.leaves.map((l) => l.rect!.y));
+          maxOf(p.leaves.map((l) => l.rect!.y + l.rect!.h)) - minOf(p.leaves.map((l) => l.rect!.y));
         const newPitch = own[i] - (band - tallest);
         if (newPitch < floor - EPS)
           edits.push({ op: 'resize', subject: p.row, deltaPx: floor - newPitch });

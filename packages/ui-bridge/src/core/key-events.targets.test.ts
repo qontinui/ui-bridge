@@ -65,7 +65,12 @@ describe('key dispatch targets — shared vocabulary', () => {
       expect(r.ok).toBe(true);
       return r.ok ? r.node : null;
     });
-    expect(nodes).toEqual([document, document.body, window, document.activeElement ?? document.body]);
+    expect(nodes).toEqual([
+      document,
+      document.body,
+      window,
+      document.activeElement ?? document.body,
+    ]);
   });
 
   it('REJECTS an unknown target by name rather than falling back to the default', () => {

@@ -560,9 +560,7 @@ function growSpanning(
 ): void {
   const leafItems = leavesIn(state, subject);
   const leaves = new Set(leafItems.map((l) => l.id));
-  const leafBottom = maxOf(
-    leafItems.filter((l) => l.rect !== null).map((l) => bottomOf(l.rect!))
-  );
+  const leafBottom = maxOf(leafItems.filter((l) => l.rect !== null).map((l) => bottomOf(l.rect!)));
   for (const id of subject) {
     const item = state.byId.get(id)!;
     const r = item.rect;

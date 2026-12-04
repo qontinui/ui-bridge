@@ -63,7 +63,7 @@ describe('relay value mutation → focus lifecycle', () => {
     return { el, events };
   }
 
-  it("`type` focuses before input and fires onChange (no trailing blur)", async () => {
+  it('`type` focuses before input and fires onChange (no trailing blur)', async () => {
     const { el, events } = registerInput('vm-type');
 
     let onChangeFired = false;
@@ -76,7 +76,7 @@ describe('relay value mutation → focus lifecycle', () => {
     const result = (await executeCommand(
       'executeElementAction',
       { id: 'vm-type', request: { action: 'type', params: { text: 'hello' } } },
-      emptyBridge,
+      emptyBridge
     )) as { success?: boolean };
 
     expect(result.success).toBe(true);
@@ -86,7 +86,7 @@ describe('relay value mutation → focus lifecycle', () => {
     expect(onChangeFired).toBe(true);
   });
 
-  it("`setValue` focuses before input and fires onChange (no trailing blur)", async () => {
+  it('`setValue` focuses before input and fires onChange (no trailing blur)', async () => {
     const { el, events } = registerInput('vm-setvalue', 'old');
 
     let onChangeFired = false;
@@ -99,7 +99,7 @@ describe('relay value mutation → focus lifecycle', () => {
     const result = (await executeCommand(
       'executeElementAction',
       { id: 'vm-setvalue', request: { action: 'setValue', value: 'fresh' } },
-      emptyBridge,
+      emptyBridge
     )) as { success?: boolean };
 
     expect(result.success).toBe(true);
@@ -109,7 +109,7 @@ describe('relay value mutation → focus lifecycle', () => {
     expect(onChangeFired).toBe(true);
   });
 
-  it("`clear` focuses before input and fires onChange (no trailing blur)", async () => {
+  it('`clear` focuses before input and fires onChange (no trailing blur)', async () => {
     const { el, events } = registerInput('vm-clear', 'remove me');
 
     let onChangeFired = false;
@@ -122,7 +122,7 @@ describe('relay value mutation → focus lifecycle', () => {
     const result = (await executeCommand(
       'executeElementAction',
       { id: 'vm-clear', request: { action: 'clear' } },
-      emptyBridge,
+      emptyBridge
     )) as { success?: boolean };
 
     expect(result.success).toBe(true);
@@ -166,7 +166,7 @@ describe('relay value mutation → focus lifecycle', () => {
     const result = (await executeCommand(
       'executeElementAction',
       { id: 'focus-gated', request: { action: 'setValue', value: 'query' } },
-      emptyBridge,
+      emptyBridge
     )) as { success?: boolean };
 
     expect(result.success).toBe(true);

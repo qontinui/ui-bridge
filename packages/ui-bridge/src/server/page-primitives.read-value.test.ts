@@ -22,11 +22,7 @@ import {
 } from './page-primitives';
 import { REDACTED_VALUE, readScrubbedText } from '../core/redaction';
 import { computeElementFingerprint } from '../core/element-fingerprint';
-import {
-  computeAccessibleNameSafe,
-  computeVisibleText,
-  resolveAccessibleName,
-} from '../core/a11y';
+import { computeAccessibleNameSafe, computeVisibleText, resolveAccessibleName } from '../core/a11y';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -173,7 +169,7 @@ describe('text search is no confirmation oracle for redacted text', () => {
     expect(resolveAccessibleName(b).name ?? '').not.toContain('tok-SECRET-123');
   });
 
-  it('an aria-label name is the element\'s own and stays', () => {
+  it("an aria-label name is the element's own and stays", () => {
     document.body.innerHTML =
       '<button id="b" aria-label="Copy token"><span data-bridge-redact="true">tok-SECRET-123</span></button>';
     expect(resolveAccessibleName(document.getElementById('b')!)).toMatchObject({
@@ -242,10 +238,22 @@ describe('more than one label, and fingerprints', () => {
   });
 
   it.each([
-    ['a button holding a boundary', '<button id="t">Reveal <span data-bridge-redact="true">tok-SECRET</span></button>'],
-    ['an input labelled into a boundary', '<p id="l">Code <b data-bridge-redact="true">tok-SECRET</b></p><input id="t" aria-labelledby="l">'],
-    ['an input with a label[for] holding a boundary', '<label for="t">Code <b data-bridge-redact="true">tok-SECRET</b></label><input id="t">'],
-    ['a button INSIDE a boundary', '<div data-bridge-redact="true"><button id="t">tok-SECRET</button></div>'],
+    [
+      'a button holding a boundary',
+      '<button id="t">Reveal <span data-bridge-redact="true">tok-SECRET</span></button>',
+    ],
+    [
+      'an input labelled into a boundary',
+      '<p id="l">Code <b data-bridge-redact="true">tok-SECRET</b></p><input id="t" aria-labelledby="l">',
+    ],
+    [
+      'an input with a label[for] holding a boundary',
+      '<label for="t">Code <b data-bridge-redact="true">tok-SECRET</b></label><input id="t">',
+    ],
+    [
+      'a button INSIDE a boundary',
+      '<div data-bridge-redact="true"><button id="t">tok-SECRET</button></div>',
+    ],
   ])('%s: the fingerprint carries no boundary text', (_c, html) => {
     document.body.innerHTML = html;
     const fp = computeElementFingerprint(document.getElementById('t')!);
@@ -255,11 +263,16 @@ describe('more than one label, and fingerprints', () => {
 
 describe('fingerprints of an element inside a boundary', () => {
   it.each([
-    ['aria-label', '<div data-bridge-redact="true"><button id="t" aria-label="Copy tok-SECRET">c</button></div>'],
+    [
+      'aria-label',
+      '<div data-bridge-redact="true"><button id="t" aria-label="Copy tok-SECRET">c</button></div>',
+    ],
     ['placeholder', '<div data-bridge-redact="true"><input id="t" placeholder="tok-SECRET"></div>'],
   ])('its %s never reaches the fingerprint', (_c, html) => {
     document.body.innerHTML = html;
-    expect(JSON.stringify(computeElementFingerprint(document.getElementById('t')!))).not.toContain('tok-SECRET');
+    expect(JSON.stringify(computeElementFingerprint(document.getElementById('t')!))).not.toContain(
+      'tok-SECRET'
+    );
   });
 });
 
@@ -272,7 +285,10 @@ describe('a boundary-adjacent name is the real W3C name over a boundary-free clo
     expect(name).toBe(`Logo Pay ${REDACTED_VALUE}`);
     expect(name).not.toContain('HIDDEN-TEXT');
     expect(name).not.toContain('SECRET');
-    expect(resolveAccessibleName(b)).toEqual({ name: `Logo Pay ${REDACTED_VALUE}`, source: 'text' });
+    expect(resolveAccessibleName(b)).toEqual({
+      name: `Logo Pay ${REDACTED_VALUE}`,
+      source: 'text',
+    });
   });
 
   it('reads an embedded control value but never a boundary-held one', () => {

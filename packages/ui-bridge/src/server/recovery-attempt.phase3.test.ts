@@ -37,8 +37,7 @@ function makeRegistryLike(): RegistryLike {
     getAllComponents: () => reg.getAllComponents(),
     getComponent: (id) => reg.getComponent(id),
     getComponentState: (id) => reg.getComponentState?.(id) ?? null,
-    createSnapshot: () =>
-      reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
+    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
   };
 }
 
@@ -61,9 +60,7 @@ describe('Phase 3 — attemptRecovery consumes sync RecoverySuggestion[] (no NL 
 
     // Sanity: the catalog top (priority 1 / confidence 0.9) is the
     // scroll/reveal command, and it is retryable.
-    const top = [...suggestedActions].sort(
-      (a, b) => (b.confidence ?? 0) - (a.confidence ?? 0)
-    )[0];
+    const top = [...suggestedActions].sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0))[0];
     expect(top.command).toBe('scroll to element');
     expect(top.retryable).toBe(true);
 
@@ -75,10 +72,7 @@ describe('Phase 3 — attemptRecovery consumes sync RecoverySuggestion[] (no NL 
       retryRecommended: true,
     };
 
-    const handlers = createHandlers(
-      makeRegistryLike(),
-      makeActionExecutor() as never
-    );
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
 
     const res = await handlers.attemptRecovery({
       failure,
@@ -129,10 +123,7 @@ describe('Phase 3 — attemptRecovery consumes sync RecoverySuggestion[] (no NL 
       retryRecommended: true,
     };
 
-    const handlers = createHandlers(
-      makeRegistryLike(),
-      makeActionExecutor() as never
-    );
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
 
     const res = await handlers.attemptRecovery({
       failure,

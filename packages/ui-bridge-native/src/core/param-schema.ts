@@ -838,10 +838,7 @@ function normalizeMapForm(schema: PlainObject): PlainObject | null {
  * @param params the params the caller supplied. `undefined` is treated as an
  *   empty object, so a schema with required properties still reports them.
  */
-export function validateActionParams(
-  schema: unknown,
-  params: unknown
-): ParamValidationResult {
+export function validateActionParams(schema: unknown, params: unknown): ParamValidationResult {
   if (!isPlainObject(schema)) return { valid: true, issues: [] };
 
   const normalized = normalizeMapForm(schema) ?? schema;

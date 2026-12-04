@@ -26,9 +26,7 @@ import type { KeepAwakeProvider } from '../types';
  */
 
 /** Mock calls to `request` originating from the handler (source === 'ui-bridge'). */
-function uiBridgeRequestCalls(
-  request: ReturnType<typeof vi.fn>
-): unknown[][] {
+function uiBridgeRequestCalls(request: ReturnType<typeof vi.fn>): unknown[][] {
   return request.mock.calls.filter((c) => c[0] === 'ui-bridge');
 }
 

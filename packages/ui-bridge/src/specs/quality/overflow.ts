@@ -120,7 +120,10 @@ export interface MainPaneSignals {
 export function isMainPane(s: MainPaneSignals, vw: number, vh: number): boolean {
   if (s.landmark) return true;
   if (s.holdsGrid) return false;
-  return s.clientWidth >= MAIN_PANE_MIN_WIDTH_SHARE * vw && s.clientHeight >= MAIN_PANE_MIN_HEIGHT_SHARE * vh;
+  return (
+    s.clientWidth >= MAIN_PANE_MIN_WIDTH_SHARE * vw &&
+    s.clientHeight >= MAIN_PANE_MIN_HEIGHT_SHARE * vh
+  );
 }
 
 const GRID_ROLES = new Set(['table', 'grid', 'treegrid']);
@@ -208,7 +211,8 @@ export const contentOverflow: MetricFunction = (elements, viewport) => {
       reason: 'no structure: an element inside a horizontal scroller cannot be told apart',
     });
   const pastViewportX = rendered.filter((el) => {
-    if (isPageRoot(el) || el.structure?.insideHorizontalScroller || insideScroller(el)) return false;
+    if (isPageRoot(el) || el.structure?.insideHorizontalScroller || insideScroller(el))
+      return false;
     return (
       el.rect.x < -OVERFLOW_TOLERANCE_PX ||
       el.rect.x + el.rect.width > viewport.width + OVERFLOW_TOLERANCE_PX
@@ -306,7 +310,7 @@ export const contentOverflow: MetricFunction = (elements, viewport) => {
     findings.push({
       severity: 'warning',
       message: `${pastParent.length} element(s) are drawn past a container that clips them, so part of each is hidden.`,
-      recommendation: "Widen the container, let the child wrap, or let the container scroll.",
+      recommendation: 'Widen the container, let the child wrap, or let the container scroll.',
       elementIds: ids(pastParent),
     });
   }

@@ -74,9 +74,7 @@ describe('matchesElementSelector · revealsAny (Phase 3.2)', () => {
   });
 
   it('returns false when no entry in the array matches the query', () => {
-    expect(
-      matchesElementSelector(button, { revealsAny: 'completely-unrelated-id' })
-    ).toBe(false);
+    expect(matchesElementSelector(button, { revealsAny: 'completely-unrelated-id' })).toBe(false);
   });
 
   it('combines with other filters via AND', () => {
@@ -86,9 +84,9 @@ describe('matchesElementSelector · revealsAny (Phase 3.2)', () => {
       reveals: ['session-card-*'],
     };
     // Both filters pass.
-    expect(
-      matchesElementSelector(labeled, { revealsAny: 'session-card-1', text: 'browse' })
-    ).toBe(true);
+    expect(matchesElementSelector(labeled, { revealsAny: 'session-card-1', text: 'browse' })).toBe(
+      true
+    );
     // revealsAny passes but text doesn't — overall fails.
     expect(
       matchesElementSelector(labeled, { revealsAny: 'session-card-1', text: 'unrelated' })

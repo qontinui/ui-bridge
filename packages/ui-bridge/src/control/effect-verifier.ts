@@ -20,10 +20,7 @@ import { computeDiff } from '../ai/semantic-diff';
 import type { SemanticSnapshot, ElementChange } from '../ai/types';
 import { attributeConcurrentChanges, computeVerification } from './effect-containment';
 import { settleMsForAction } from './settle-windows';
-import {
-  getGlobalActionWindowRegistry,
-  unanchoredBoundForTimeout,
-} from './action-window-registry';
+import { getGlobalActionWindowRegistry, unanchoredBoundForTimeout } from './action-window-registry';
 import type {
   ActionParams,
   EffectCause,
@@ -66,10 +63,7 @@ function isErrorChange(change: ElementChange): boolean {
  * Derive the navigated-to route from the pre/post page context. Returns the
  * post route only when it actually differs from the pre route.
  */
-function deriveNavigatedTo(
-  pre: SemanticSnapshot,
-  post: SemanticSnapshot,
-): string | undefined {
+function deriveNavigatedTo(pre: SemanticSnapshot, post: SemanticSnapshot): string | undefined {
   const preRoute = pre.page.pathname ?? pre.page.url;
   const postRoute = post.page.pathname ?? post.page.url;
   if (postRoute !== undefined && postRoute !== preRoute) return postRoute;
@@ -118,7 +112,7 @@ export class EffectVerifier {
       alsoPredict?: EffectSignature;
       timeoutMs?: number;
       ownedElementIds?: () => readonly string[];
-    },
+    }
   ): Promise<{
     result: T;
     verification: EffectVerification;
@@ -160,7 +154,7 @@ export class EffectVerifier {
       requestId,
       params.action,
       this.now(),
-      unanchoredBoundForTimeout(options?.timeoutMs),
+      unanchoredBoundForTimeout(options?.timeoutMs)
     );
 
     try {
@@ -195,14 +189,14 @@ export class EffectVerifier {
       //    prediction is skipped, as O ⊆ P skips it. Read the observations
       //    BEFORE ending the window.
       const ownedIds = [params.elementId, ...(options?.ownedElementIds?.() ?? [])].filter(
-        (id): id is string => typeof id === 'string' && id.length > 0,
+        (id): id is string => typeof id === 'string' && id.length > 0
       );
       const foreign = attributeConcurrentChanges(
         registry.concurrentObservations(windowHandle),
         predicted,
         { elementIds: ownedIds, incidental: signature.incidental ?? [] },
         pre,
-        signature.scope,
+        signature.scope
       );
       const cause: EffectCause = foreign ? 'mixed' : anchored ? 'causal' : 'unknown';
 
@@ -231,7 +225,7 @@ export class EffectVerifier {
         post,
         signature.scope,
         cause,
-        durationMs,
+        durationMs
       );
 
       return { result, verification, alsoPredicted };

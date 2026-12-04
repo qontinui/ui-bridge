@@ -319,7 +319,7 @@ describe('Phase 2 — web executor: param validation', () => {
     expect(calls).toEqual([]);
   });
 
-  it("`off` skips validation entirely — no rejection, no warning", async () => {
+  it('`off` skips validation entirely — no rejection, no warning', async () => {
     setDefaultParamValidationMode('enforce');
     registerSubmit(OBJECT_FORM);
 

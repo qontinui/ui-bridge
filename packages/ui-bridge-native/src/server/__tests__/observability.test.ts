@@ -1,15 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NativeUIBridgeRegistry } from '../../core/registry';
 import { DefaultNativeActionExecutor } from '../../control/action-executor';
-import {
-  ConsoleErrorBuffer,
-  NetworkRequestBuffer,
-  NativeUIBridgeServer,
-} from '../index';
-import type {
-  ConsoleErrorsResponse,
-  NetworkRequestsResponse,
-} from '../types';
+import { ConsoleErrorBuffer, NetworkRequestBuffer, NativeUIBridgeServer } from '../index';
+import type { ConsoleErrorsResponse, NetworkRequestsResponse } from '../types';
 import type { ServerAdapter, RequestHandler } from '../http-server';
 
 /**
@@ -430,8 +423,9 @@ describe('NativeUIBridgeServer — observability endpoints', () => {
     const adapter = makeStubAdapter();
     server.setAdapter(adapter);
 
-    globalThis.fetch = vi.fn(async () => new Response('{}', { status: 200 })) as unknown as
-      typeof fetch;
+    globalThis.fetch = vi.fn(
+      async () => new Response('{}', { status: 200 })
+    ) as unknown as typeof fetch;
 
     await server.start();
 
@@ -448,9 +442,9 @@ describe('NativeUIBridgeServer — observability endpoints', () => {
     const consoleParsed = JSON.parse(consoleRes.body) as ParsedResponse<ConsoleErrorsResponse>;
     expect(consoleParsed.success).toBe(true);
     expect(consoleParsed.data?.installed).toBe(true);
-    expect(
-      consoleParsed.data?.entries.some((e) => e.message.includes('release-build boom'))
-    ).toBe(true);
+    expect(consoleParsed.data?.entries.some((e) => e.message.includes('release-build boom'))).toBe(
+      true
+    );
 
     const networkRes = await server.handleRequest({
       method: 'GET',

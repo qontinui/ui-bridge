@@ -154,11 +154,12 @@ describe('applyValueMutation', () => {
     // stored value differs from the element's new value, so the helper must
     // reset it to the OLD value.
     const trackerSetValue = vi.fn();
-    (input as unknown as { _valueTracker: { getValue(): string; setValue(v: string): void } })._valueTracker =
-      {
-        getValue: () => input.value,
-        setValue: trackerSetValue,
-      };
+    (
+      input as unknown as { _valueTracker: { getValue(): string; setValue(v: string): void } }
+    )._valueTracker = {
+      getValue: () => input.value,
+      setValue: trackerSetValue,
+    };
 
     // Simulate React 17+ storing props on the DOM node under __reactProps$<key>.
     const onChange = vi.fn();

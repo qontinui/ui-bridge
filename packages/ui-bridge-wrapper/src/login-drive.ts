@@ -38,8 +38,7 @@ export const pathOf = (u: string): string => {
  * Matching the whole URL let query params fake success (e.g. `state=…/co-pilot`
  * on a stuck /auth/callback) — see the 2026-06-04 false positive (#81).
  */
-export const isSuccessPath = (u: string, success: string): boolean =>
-  pathOf(u).includes(success);
+export const isSuccessPath = (u: string, success: string): boolean => pathOf(u).includes(success);
 
 /**
  * True when the URL is the app's OWN /login page (not the Cognito hosted UI).
@@ -186,7 +185,10 @@ export async function loginDrive(
       }
     }
     if (!clicked) {
-      await page.getByRole('button', { name: /sign in|log in|continue|submit/i }).first().click();
+      await page
+        .getByRole('button', { name: /sign in|log in|continue|submit/i })
+        .first()
+        .click();
       log('clicked submit [role fallback]');
     }
 
@@ -216,20 +218,17 @@ export async function loginDrive(
   await page.waitForLoadState('networkidle').catch(() => {});
   await page
     .waitForFunction(
-      () => (window as { __uiBridgeInjected?: { ready?: boolean } }).__uiBridgeInjected?.ready === true,
+      () =>
+        (window as { __uiBridgeInjected?: { ready?: boolean } }).__uiBridgeInjected?.ready === true,
       { timeout: 15000 }
     )
     .catch(() => {});
 
   const finalUrl = page.url();
-  const landingPath = await page
-    .evaluate(() => location.pathname)
-    .catch(() => pathOf(finalUrl));
+  const landingPath = await page.evaluate(() => location.pathname).catch(() => pathOf(finalUrl));
 
   const ok =
-    !isAppLoginPath(finalUrl) &&
-    !isCognito(finalUrl) &&
-    !/\/auth\/callback/.test(pathOf(finalUrl));
+    !isAppLoginPath(finalUrl) && !isCognito(finalUrl) && !/\/auth\/callback/.test(pathOf(finalUrl));
 
   // Log the OUTCOME, not an assumption — a bounce back to the app login page
   // reaches this point too and must not read "authed".

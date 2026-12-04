@@ -11,7 +11,12 @@ import { DESKTOP, el } from './quality/fixtures';
 
 const page = () => [
   el('h', 'heading', { x: 0, y: 0, width: 400, height: 50 }, { tagName: 'h1', text: 'Aufträge' }),
-  el('p', 'paragraph', { x: 0, y: 60, width: 400, height: 200 }, { tagName: 'p', text: 'Offene Lieferungen der Woche.' }),
+  el(
+    'p',
+    'paragraph',
+    { x: 0, y: 60, width: 400, height: 200 },
+    { tagName: 'p', text: 'Offene Lieferungen der Woche.' }
+  ),
 ];
 
 describe('evaluateQuality: a disabled metric', () => {
@@ -28,7 +33,9 @@ describe('evaluateQuality: a disabled metric', () => {
     const custom: QualityContext = {
       name: 'custom',
       description: 'contentOverflow off',
-      metrics: { contentOverflow: { enabled: false, weight: 0, thresholds: { good: 80, warning: 50 } } },
+      metrics: {
+        contentOverflow: { enabled: false, weight: 0, thresholds: { good: 80, warning: 50 } },
+      },
     };
     const report = evaluateQuality(page(), DESKTOP, custom);
     const overflow = report.metrics.find((m) => m.metricId === 'contentOverflow')!;

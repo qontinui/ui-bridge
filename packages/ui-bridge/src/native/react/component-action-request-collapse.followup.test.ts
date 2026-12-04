@@ -40,8 +40,12 @@ describe('useUIBridge component-action shapes', () => {
   const source = hookSourceWithoutComments();
 
   it('re-exports the control types instead of re-declaring them', () => {
-    expect(source).toMatch(/export type \{[\s\S]*?ComponentActionRequest[\s\S]*?\} from '\.\.\/control\/types'/);
-    expect(source).toMatch(/export type \{[\s\S]*?ComponentActionResponse[\s\S]*?\} from '\.\.\/control\/types'/);
+    expect(source).toMatch(
+      /export type \{[\s\S]*?ComponentActionRequest[\s\S]*?\} from '\.\.\/control\/types'/
+    );
+    expect(source).toMatch(
+      /export type \{[\s\S]*?ComponentActionResponse[\s\S]*?\} from '\.\.\/control\/types'/
+    );
   });
 
   it('declares no local copy of either interface', () => {
@@ -59,7 +63,8 @@ describe('the control types the hook now re-exports', () => {
     .replace(/\/\/.*$/gm, '');
 
   it('carry the wire-reachable timeout and the correlation id', () => {
-    const request = controlSource.match(/interface ComponentActionRequest \{[\s\S]*?\n\}/)?.[0] ?? '';
+    const request =
+      controlSource.match(/interface ComponentActionRequest \{[\s\S]*?\n\}/)?.[0] ?? '';
     expect(request).toContain('timeoutMs?: number;');
     expect(request).toContain('requestId?: string;');
   });

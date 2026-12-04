@@ -128,7 +128,14 @@ export const elementDensity: MetricFunction = (elements, viewport) => {
       recommendation: 'Consider reducing content density or increasing spacing.',
     });
   }
-  return makeResult('elementDensity', 'Element Density', 'density', score, findings, coverageRaw(c));
+  return makeResult(
+    'elementDensity',
+    'Element Density',
+    'density',
+    score,
+    findings,
+    coverageRaw(c)
+  );
 };
 
 export const whitespaceRatio: MetricFunction = (elements, viewport) => {

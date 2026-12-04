@@ -184,9 +184,7 @@ export function runCli(argv: string[]): number {
 declare const require: NodeRequire | undefined;
 declare const module: NodeModule | undefined;
 const isMain =
-  typeof require !== 'undefined' &&
-  typeof module !== 'undefined' &&
-  require.main === module;
+  typeof require !== 'undefined' && typeof module !== 'undefined' && require.main === module;
 
 if (isMain) {
   process.exit(runCli(process.argv.slice(2)));

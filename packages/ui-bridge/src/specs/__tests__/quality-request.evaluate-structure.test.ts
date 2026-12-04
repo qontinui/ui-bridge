@@ -47,7 +47,11 @@ describe('evaluateRegisteredQuality', () => {
       element: byId(id),
       type: id === 'name' ? 'input' : id === 'go' ? 'button' : 'generic',
     }));
-    const report = evaluateRegisteredQuality(sources, { viewport: { width: 1024, height: 768 } }, null);
+    const report = evaluateRegisteredQuality(
+      sources,
+      { viewport: { width: 1024, height: 768 } },
+      null
+    );
     const metric = (id: string) => report.metrics.find((m) => m.metricId === id)!;
 
     // Summing every box read 1.79 viewports here; the union of the rendered
@@ -60,7 +64,10 @@ describe('evaluateRegisteredQuality', () => {
 
     // The report's three categories, in their published order: redundant text,
     // disproportionate space, primary action below the fold.
-    const categories = metric('informationDensity').rawData?.categories as Record<string, { hits: Array<{ elementIds: string[]; regionIds: string[] }> }>;
+    const categories = metric('informationDensity').rawData?.categories as Record<
+      string,
+      { hits: Array<{ elementIds: string[]; regionIds: string[] }> }
+    >;
     const [text, space, fold] = Object.values(categories);
     expect(Object.keys(categories)).toHaveLength(3);
     expect(text.hits[0].elementIds).toEqual(['sub', 'intro']);

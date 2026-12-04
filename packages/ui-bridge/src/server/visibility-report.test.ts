@@ -80,9 +80,7 @@ describe('buildVisibilityReport — the sweep', () => {
   it('filters hairline overlaps below minRatio, default 0.02', () => {
     const hairline = covered({ occludedPct: 1 });
     expect(buildVisibilityReport({ elements: [hairline] }).occlusions).toEqual([]);
-    expect(
-      buildVisibilityReport({ elements: [hairline], minRatio: 0 }).occlusions
-    ).toHaveLength(1);
+    expect(buildVisibilityReport({ elements: [hairline], minRatio: 0 }).occlusions).toHaveLength(1);
     expect(buildVisibilityReport({ elements: [hairline] }).minRatio).toBe(
       DEFAULT_VISIBILITY_MIN_RATIO
     );
@@ -159,9 +157,11 @@ describe('buildVisibilityReport — clipping is not occlusion', () => {
       'all',
       'third',
     ]);
-    expect(
-      buildVisibilityReport({ elements, minRatio: 0 }).clipped.map((c) => c.element)
-    ).toEqual(['all', 'third', 'hairline']);
+    expect(buildVisibilityReport({ elements, minRatio: 0 }).clipped.map((c) => c.element)).toEqual([
+      'all',
+      'third',
+      'hairline',
+    ]);
   });
 
   it('an element both partly clipped and partly covered appears in each list', () => {
@@ -287,9 +287,21 @@ describe('buildVisibilityReport — the two surfaces agree', () => {
   // shape and call this function, so the reports must be identical.
   it('produces one report from in-page and relay-shaped inputs', () => {
     const live = [
-      { id: 'a', label: 'A', getState: () => ({ occludedBy: 'modal-0', occludedPct: 70, textContent: 'A' }) },
-      { id: 'b', label: 'B', getState: () => ({ occludedBy: 'toolbar', occludedPct: 40, textContent: 'B' }) },
-      { id: 'c', label: 'C', getState: () => ({ clippedPct: 100, clipScrollable: true, textContent: 'C' }) },
+      {
+        id: 'a',
+        label: 'A',
+        getState: () => ({ occludedBy: 'modal-0', occludedPct: 70, textContent: 'A' }),
+      },
+      {
+        id: 'b',
+        label: 'B',
+        getState: () => ({ occludedBy: 'toolbar', occludedPct: 40, textContent: 'B' }),
+      },
+      {
+        id: 'c',
+        label: 'C',
+        getState: () => ({ clippedPct: 100, clipScrollable: true, textContent: 'C' }),
+      },
     ];
     const snapshot = [
       { id: 'a', label: 'A', state: { occludedBy: 'modal-0', occludedPct: 70, textContent: 'A' } },

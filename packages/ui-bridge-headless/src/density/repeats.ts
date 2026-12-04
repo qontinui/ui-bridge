@@ -970,7 +970,8 @@ function geometricTermOf(def: DensityItem, terms: readonly DensityItem[]): strin
   }
   let best = pool[0];
   for (const t of pool) {
-    if (t.rect!.y > best.rect!.y || (t.rect!.y === best.rect!.y && t.rect!.x > best.rect!.x)) best = t;
+    if (t.rect!.y > best.rect!.y || (t.rect!.y === best.rect!.y && t.rect!.x > best.rect!.x))
+      best = t;
   }
   return best.id;
 }

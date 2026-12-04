@@ -432,7 +432,11 @@ describe('NativeUIBridgeRegistry.refreshMeasurements', () => {
     const registry = new NativeUIBridgeRegistry();
     // Element measured at mount (pageY: 100), then "scrolled" to pageY: 360 —
     // the ref now reports the NEW position while the registry holds the old.
-    registry.registerElement('cell', makeMeasuringRef((cb) => cb(0, 360, 100, 50)), {});
+    registry.registerElement(
+      'cell',
+      makeMeasuringRef((cb) => cb(0, 360, 100, 50)),
+      {}
+    );
     registry.updateElementState('cell', { visible: true, layout: staleLayout });
 
     const counts = await registry.refreshMeasurements();
@@ -452,7 +456,11 @@ describe('NativeUIBridgeRegistry.refreshMeasurements', () => {
 
   it('clears to visible:false/layout:null when a previously-measured element reports zero dims', async () => {
     const registry = new NativeUIBridgeRegistry();
-    registry.registerElement('gone', makeMeasuringRef((cb) => cb(0, 0, 0, 0)), {});
+    registry.registerElement(
+      'gone',
+      makeMeasuringRef((cb) => cb(0, 0, 0, 0)),
+      {}
+    );
     registry.updateElementState('gone', { visible: true, layout: staleLayout });
 
     const counts = await registry.refreshMeasurements();
@@ -467,7 +475,11 @@ describe('NativeUIBridgeRegistry.refreshMeasurements', () => {
     const registry = new NativeUIBridgeRegistry();
     // Mount-gap element: registered (seeded visible:true, layout:null) but
     // its first onLayout hasn't fired. Zero dims must NOT demote it.
-    registry.registerElement('fresh', makeMeasuringRef((cb) => cb(0, 0, 0, 0)), {});
+    registry.registerElement(
+      'fresh',
+      makeMeasuringRef((cb) => cb(0, 0, 0, 0)),
+      {}
+    );
 
     const counts = await registry.refreshMeasurements();
 
@@ -506,10 +518,18 @@ describe('NativeUIBridgeRegistry.refreshMeasurements', () => {
   it('resolves at the timeout when a ref never calls back, keeping counts from live refs', async () => {
     const registry = new NativeUIBridgeRegistry();
     // Dead ref: measureInWindow accepts the callback and never invokes it.
-    registry.registerElement('dead', makeMeasuringRef(() => {}), {});
+    registry.registerElement(
+      'dead',
+      makeMeasuringRef(() => {}),
+      {}
+    );
     registry.updateElementState('dead', { visible: true, layout: staleLayout });
     // Live sibling measures fine and must still be counted.
-    registry.registerElement('live', makeMeasuringRef((cb) => cb(10, 20, 30, 40)), {});
+    registry.registerElement(
+      'live',
+      makeMeasuringRef((cb) => cb(10, 20, 30, 40)),
+      {}
+    );
     registry.updateElementState('live', { visible: true, layout: staleLayout });
 
     const counts = await registry.refreshMeasurements({ timeoutMs: 25 });

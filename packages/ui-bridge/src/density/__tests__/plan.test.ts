@@ -398,7 +398,10 @@ describe('density plan', () => {
       const value = /^app\.rows\.value(\d)$/.exec(e.id);
       if (value && widths[Number(value[1])] !== undefined && e.rect) {
         const w = widths[Number(value[1])];
-        return { ...e, rect: [e.rect[0], e.rect[1], w, e.rect[3]] as [number, number, number, number] };
+        return {
+          ...e,
+          rect: [e.rect[0], e.rect[1], w, e.rect[3]] as [number, number, number, number],
+        };
       }
       // Each row's first span is a `label` (so `one-line` may abbreviate it).
       if (e.id.startsWith('app.rows.label')) {

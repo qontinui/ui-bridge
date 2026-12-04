@@ -67,9 +67,9 @@ export async function mutationOccurred(
     if (!response.ok) {
       return { ok: false, error: `HTTP ${response.status}` };
     }
-    const body = (await response.json().catch(() => null)) as
-      | { data?: { mutationId?: number } }
-      | null;
+    const body = (await response.json().catch(() => null)) as {
+      data?: { mutationId?: number };
+    } | null;
     return { ok: true, mutationId: body?.data?.mutationId };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };

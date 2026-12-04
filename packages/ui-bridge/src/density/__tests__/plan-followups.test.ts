@@ -78,7 +78,8 @@ describe('plan follow-ups: one measurement serves the full and the printed repor
     const opts = { producer: DENSITY_TEST_PRODUCER, targets: planTargets(), evaluatedAt: AT };
     const full = measureDensity(capture, { ...opts, cap: Number.MAX_SAFE_INTEGER });
     const at1 = measureDensity(capture, { ...opts, cap: 1 });
-    if (full.status !== 'measured' || at1.status !== 'measured') throw new Error('expected measured');
+    if (full.status !== 'measured' || at1.status !== 'measured')
+      throw new Error('expected measured');
     expect(full.value.blocks.total).toBeGreaterThan(1);
     expect(capDensityMeasureReport(full.value, 1)).toEqual(at1.value);
     expect(at1.value.blocks).toMatchObject({ shown: 1, truncated: true });
@@ -156,7 +157,13 @@ describe('plan follow-ups: removing a control inline in a paragraph', () => {
         rect: [0, 124, 300, 24],
         text: '',
       },
-      { id: 'app.next', tag: 'p', xpath: `${S}/p`, rect: [0, 160, 600, 20], text: 'The next paragraph' },
+      {
+        id: 'app.next',
+        tag: 'p',
+        xpath: `${S}/p`,
+        rect: [0, 160, 600, 20],
+        text: 'The next paragraph',
+      },
     ]);
     const after = applyDensityEdits(before, [{ op: 'remove', subject: ['app.email.input'] }]);
     if (!after.ok) throw new Error(JSON.stringify(after));
@@ -177,7 +184,10 @@ describe('plan follow-ups: the orderedBy refusals', () => {
   const capture = () => planPageCapture({ promoY: 100, ordersY: 710, helpY: 1510 });
   const refusal = (quantity: string, cell = 0): string => {
     try {
-      plan([capture()], { targets: planTargets(), orderedBy: { quantity, direction: 'ascending', cell } });
+      plan([capture()], {
+        targets: planTargets(),
+        orderedBy: { quantity, direction: 'ascending', cell },
+      });
     } catch (e) {
       if (e instanceof DensityPlanError) return e.message;
       throw e;

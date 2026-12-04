@@ -32,8 +32,7 @@ describe('exposeProviderOnWindow · version reflection', () => {
     const stub = {} as unknown as UIBridgeInternals;
     exposeProviderOnWindow(stub);
 
-    const root = (window as unknown as { __UI_BRIDGE__?: { version?: string } })
-      .__UI_BRIDGE__;
+    const root = (window as unknown as { __UI_BRIDGE__?: { version?: string } }).__UI_BRIDGE__;
     expect(root).toBeDefined();
     expect(root?.version).toBe(pkg.version);
     // Also assert the literal current shape so a regression where the field
@@ -52,9 +51,11 @@ describe('exposeProviderOnWindow · version reflection', () => {
     const stub = {} as unknown as UIBridgeInternals;
     exposeProviderOnWindow(stub);
 
-    const root = (window as unknown as {
-      __UI_BRIDGE__?: { version?: string; autoRegisterActive?: boolean };
-    }).__UI_BRIDGE__;
+    const root = (
+      window as unknown as {
+        __UI_BRIDGE__?: { version?: string; autoRegisterActive?: boolean };
+      }
+    ).__UI_BRIDGE__;
     expect(root?.autoRegisterActive).toBe(true);
     expect(root?.version).toBe(pkg.version);
   });

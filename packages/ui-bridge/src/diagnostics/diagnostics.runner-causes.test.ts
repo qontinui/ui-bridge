@@ -76,7 +76,10 @@ describe('UnknownCode -> diagnostic code', () => {
     expect(obsCodes.length).toBeGreaterThanOrEqual(9);
     for (const diag of obsCodes) {
       const owners = UNKNOWN_CODES.filter((code) => UNKNOWN_CODE_DIAGNOSTICS[code] === diag);
-      expect(owners, `${diag} is the diagnostic of ${owners.length} UnknownCode members`).toHaveLength(1);
+      expect(
+        owners,
+        `${diag} is the diagnostic of ${owners.length} UnknownCode members`
+      ).toHaveLength(1);
     }
   });
 

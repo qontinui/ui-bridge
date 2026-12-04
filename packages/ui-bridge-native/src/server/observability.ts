@@ -426,10 +426,7 @@ export class NetworkRequestBuffer {
         this.addEventListener('loadend', onLoadEnd);
         this.addEventListener('error', onError);
 
-        return (origSend as (...args: unknown[]) => unknown).call(
-          this,
-          body
-        ) as void;
+        return (origSend as (...args: unknown[]) => unknown).call(this, body) as void;
       } as typeof XMLHttpRequest.prototype.send;
     }
 

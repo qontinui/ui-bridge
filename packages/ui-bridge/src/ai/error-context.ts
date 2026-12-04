@@ -74,7 +74,12 @@ export function createErrorContext(
   }).length;
 
   // Build enhanced suggestions
-  const suggestions = enhanceSuggestions(baseSuggestions, errorCode, nearestMatch, possibleBlockers);
+  const suggestions = enhanceSuggestions(
+    baseSuggestions,
+    errorCode,
+    nearestMatch,
+    possibleBlockers
+  );
 
   return {
     code: errorCode,
@@ -162,7 +167,9 @@ function enhanceSuggestions(
   }
 
   // Sort by priority (entries without an explicit priority sort last)
-  suggestions.sort((a, b) => (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER));
+  suggestions.sort(
+    (a, b) => (a.priority ?? Number.MAX_SAFE_INTEGER) - (b.priority ?? Number.MAX_SAFE_INTEGER)
+  );
 
   return suggestions;
 }
@@ -170,10 +177,7 @@ function enhanceSuggestions(
 /**
  * Determine why the nearest match was not selected
  */
-function determineWhyNotSelected(
-  errorCode: UiBridgeErrorCode,
-  nearestMatch: SearchResult
-): string {
+function determineWhyNotSelected(errorCode: UiBridgeErrorCode, nearestMatch: SearchResult): string {
   switch (errorCode) {
     case 'UB-LOW-CONFIDENCE':
       return `Confidence (${(nearestMatch.confidence * 100).toFixed(0)}%) below threshold`;

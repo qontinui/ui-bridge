@@ -65,11 +65,26 @@ describe('RecordingSessionManager', () => {
   }
 
   it.each([
-    ['aria-label', '<input id="target" aria-label="Email address">', 'Email address', 'emailAddress'],
-    ['<label for>', '<label for="target">Full name</label><input id="target">', 'Full name', 'fullName'],
+    [
+      'aria-label',
+      '<input id="target" aria-label="Email address">',
+      'Email address',
+      'emailAddress',
+    ],
+    [
+      '<label for>',
+      '<label for="target">Full name</label><input id="target">',
+      'Full name',
+      'fullName',
+    ],
     ['wrapping label', '<label>Nick <input id="target"></label>', 'Nick', 'nick'],
     ['placeholder', '<input id="target" placeholder="Search here">', 'Search here', 'searchHere'],
-    ['aria-labelledby', '<span id="l1">Billing</span> <span id="l2">zip</span><input id="target" aria-labelledby="l1 l2">', 'Billing zip', 'billingZip'],
+    [
+      'aria-labelledby',
+      '<span id="l1">Billing</span> <span id="l2">zip</span><input id="target" aria-labelledby="l1 l2">',
+      'Billing zip',
+      'billingZip',
+    ],
     ['title', '<input id="target" title="Promo code">', 'Promo code', 'promoCode'],
     ['data-testid only', '<input id="target" data-testid="user-field">', 'user-field', 'userfield'],
     ['name only', '<input id="target" name="zip_code">', 'zip_code', 'zipcode'],

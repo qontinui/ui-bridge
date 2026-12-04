@@ -39,7 +39,20 @@ const FIELD_ROLES = new Set([
   'spinbutton',
 ]);
 const NON_FIELD_INPUT_TYPES = new Set(['submit', 'button', 'reset', 'image', 'hidden']);
-const TEXT_ENTRY_INPUT_TYPES = new Set(['', 'text', 'email', 'tel', 'url', 'number', 'password', 'date', 'datetime-local', 'month', 'week', 'time']);
+const TEXT_ENTRY_INPUT_TYPES = new Set([
+  '',
+  'text',
+  'email',
+  'tel',
+  'url',
+  'number',
+  'password',
+  'date',
+  'datetime-local',
+  'month',
+  'week',
+  'time',
+]);
 
 /**
  * An interactive element, by its registered type (the classification
@@ -110,7 +123,9 @@ export function isSubmit(el: ElementDesignData): boolean {
 }
 
 /** Group the rendered elements by the functional group each sits in. */
-export function collectGroups(rendered: readonly ElementDesignData[]): Map<string, FunctionalGroup> {
+export function collectGroups(
+  rendered: readonly ElementDesignData[]
+): Map<string, FunctionalGroup> {
   const groups = new Map<string, FunctionalGroup>();
   for (const el of rendered) {
     const g = el.structure?.group;

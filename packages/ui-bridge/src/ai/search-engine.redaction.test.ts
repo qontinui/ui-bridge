@@ -132,21 +132,24 @@ describe('SearchEngine — AI search projection honors §4.6', () => {
     ['labelText via text', { text: `label ${SECRET}`, fuzzy: true }],
     ['value via text', { text: SECRET, fuzzy: true }],
     ['textContains', { textContains: SECRET, fuzzy: true }],
-  ])('CLOSES THE ORACLE — guessing the exact redacted `%s` yields no high-confidence hit', (_field, criteria) => {
-    registerSecretInput();
-    refresh();
+  ])(
+    'CLOSES THE ORACLE — guessing the exact redacted `%s` yields no high-confidence hit',
+    (_field, criteria) => {
+      registerSecretInput();
+      refresh();
 
-    const res = engine.search(criteria as never);
-    const hit = res.results.find((r) => r.element.id === 'secret-input');
+      const res = engine.search(criteria as never);
+      const hit = res.results.find((r) => r.element.id === 'secret-input');
 
-    expect(hit?.confidence ?? 0).toBeLessThan(0.7);
-    // Assert on the RESULTS, not the whole envelope: `SearchResponse` echoes
-    // `criteria` back, and here the criteria IS the secret the client typed.
-    // Its own input coming back is not a leak — the leak would be the
-    // ELEMENT's content, or a confidence score confirming the guess.
-    expect(JSON.stringify(res.results)).not.toContain(SECRET);
-    expect(JSON.stringify(res.bestMatch)).not.toContain(SECRET);
-  });
+      expect(hit?.confidence ?? 0).toBeLessThan(0.7);
+      // Assert on the RESULTS, not the whole envelope: `SearchResponse` echoes
+      // `criteria` back, and here the criteria IS the secret the client typed.
+      // Its own input coming back is not a leak — the leak would be the
+      // ELEMENT's content, or a confidence score confirming the guess.
+      expect(JSON.stringify(res.results)).not.toContain(SECRET);
+      expect(JSON.stringify(res.bestMatch)).not.toContain(SECRET);
+    }
+  );
 
   it('CLOSES THE ALIAS ORACLE — no alias is derived from redacted DOM content', () => {
     registerSecretInput();

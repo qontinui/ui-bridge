@@ -88,17 +88,13 @@ const STEP = (action: string, element?: SignatureLookupElement): CompositionStep
 // ---------------------------------------------------------------------------
 
 describe('composeSignatures', () => {
-  it('unions two steps\' predicted appears (deduped) and counts contributors', () => {
+  it("unions two steps' predicted appears (deduped) and counts contributors", () => {
     const registry = fixedRegistry({
       a: sig({ elementsAppear: [{ id: 'menu' }] }, ['menu']),
       b: sig({ elementsAppear: [{ id: 'panel' }] }, ['panel']),
     });
 
-    const composed = composeSignatures(
-      [STEP('a'), STEP('b')],
-      makeSnapshot(),
-      registry,
-    );
+    const composed = composeSignatures([STEP('a'), STEP('b')], makeSnapshot(), registry);
 
     expect(composed.stepsWithSignatures).toBe(2);
     expect(composed.predicted.elementsAppear).toEqual([{ id: 'menu' }, { id: 'panel' }]);
@@ -126,28 +122,20 @@ describe('composeSignatures', () => {
       nav2: sig({ navigationTo: '/second' }),
     });
 
-    const composed = composeSignatures(
-      [STEP('nav1'), STEP('nav2')],
-      makeSnapshot(),
-      registry,
-    );
+    const composed = composeSignatures([STEP('nav1'), STEP('nav2')], makeSnapshot(), registry);
 
     expect(composed.predicted.navigationTo).toBe('/second');
     // Both nav signatures are whole-page → composed scope is whole-page.
     expect(composed.scope.elementIds).toBeUndefined();
   });
 
-  it('errorsAppear: \'none\' wins over a severity bound (strictest)', () => {
+  it("errorsAppear: 'none' wins over a severity bound (strictest)", () => {
     const registry = fixedRegistry({
       lax: sig({ errorsAppear: { severityAtMost: 'warning' } }, ['x']),
       strict: sig({ errorsAppear: 'none' }, ['y']),
     });
 
-    const composed = composeSignatures(
-      [STEP('lax'), STEP('strict')],
-      makeSnapshot(),
-      registry,
-    );
+    const composed = composeSignatures([STEP('lax'), STEP('strict')], makeSnapshot(), registry);
 
     expect(composed.predicted.errorsAppear).toBe('none');
   });
@@ -169,11 +157,7 @@ describe('composeSignatures', () => {
       wide: sig({ navigationTo: '/x' }), // whole-page scope
     });
 
-    const composed = composeSignatures(
-      [STEP('scoped'), STEP('wide')],
-      makeSnapshot(),
-      registry,
-    );
+    const composed = composeSignatures([STEP('scoped'), STEP('wide')], makeSnapshot(), registry);
 
     expect(composed.scope.elementIds).toBeUndefined();
   });
@@ -181,10 +165,7 @@ describe('composeSignatures', () => {
   it('unions stateActivates/stateDeactivates and elementsModify', () => {
     const registry = fixedRegistry({
       s: sig({ stateActivates: ['modal'], stateDeactivates: ['list'] }, ['modal']),
-      m: sig(
-        { elementsModify: [{ criteria: { id: 'field' }, expect: { value: '' } }] },
-        ['field'],
-      ),
+      m: sig({ elementsModify: [{ criteria: { id: 'field' }, expect: { value: '' } }] }, ['field']),
     });
 
     const composed = composeSignatures([STEP('s'), STEP('m')], makeSnapshot(), registry);
@@ -202,7 +183,7 @@ describe('composeSignatures', () => {
     const composed = composeSignatures(
       [STEP('scroll'), STEP('evaluate')],
       makeSnapshot(),
-      registry,
+      registry
     );
 
     expect(composed.stepsWithSignatures).toBe(0);
@@ -214,7 +195,7 @@ describe('composeSignatures', () => {
   it('uses the default registry when none is passed (click w/ reveals)', () => {
     const composed = composeSignatures(
       [STEP('click', { id: 'menu-btn', reveals: ['user-menu'] })],
-      makeSnapshot(),
+      makeSnapshot()
     );
 
     expect(composed.stepsWithSignatures).toBe(1);
@@ -223,10 +204,7 @@ describe('composeSignatures', () => {
   });
 
   it('default registry: click WITHOUT reveals resolves no signature', () => {
-    const composed = composeSignatures(
-      [STEP('click', { id: 'plain-btn' })],
-      makeSnapshot(),
-    );
+    const composed = composeSignatures([STEP('click', { id: 'plain-btn' })], makeSnapshot());
 
     expect(composed.stepsWithSignatures).toBe(0);
   });

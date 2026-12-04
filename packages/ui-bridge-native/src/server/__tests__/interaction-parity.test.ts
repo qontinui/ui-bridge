@@ -31,7 +31,11 @@ describe('native interaction parity', () => {
     registry.registerElement('save-btn', makeRef(), {
       type: 'pressable',
       label: 'Save Changes',
-      props: { onPress: () => { pressed = true; } },
+      props: {
+        onPress: () => {
+          pressed = true;
+        },
+      },
     });
 
     const handlers = createServerHandlers(registry, executor);
@@ -61,7 +65,11 @@ describe('native interaction parity', () => {
     registry.registerElement('email-field', makeRef(), {
       type: 'input',
       label: 'Email Address',
-      props: { onChangeText: (t: string) => { typed = t; } },
+      props: {
+        onChangeText: (t: string) => {
+          typed = t;
+        },
+      },
     });
 
     const handlers = createServerHandlers(registry, executor);

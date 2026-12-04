@@ -821,7 +821,7 @@ describe('executeCommand · getControlSnapshot · enrichment', () => {
   });
 });
 
-describe("executeCommand · find/discover · F3 registration readiness (plan 2026-06-12 item 5)", () => {
+describe('executeCommand · find/discover · F3 registration readiness (plan 2026-06-12 item 5)', () => {
   let container: HTMLDivElement;
 
   beforeEach(() => {

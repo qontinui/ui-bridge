@@ -91,7 +91,7 @@ describe('relay hoverClick → reveal-then-click', () => {
     const result = (await executeCommand(
       'executeElementAction',
       { id: 'el-maximize', request: { action: 'hoverClick' } },
-      emptyBridge,
+      emptyBridge
     )) as { success?: boolean; action?: string; error?: string };
 
     expect(result.error).toBeUndefined();
@@ -125,7 +125,7 @@ describe('relay hoverClick → reveal-then-click', () => {
     const result = (await executeCommand(
       'executeElementAction',
       { id: 'el-stuck', request: { action: 'hoverClick' } },
-      emptyBridge,
+      emptyBridge
     )) as { success?: boolean };
 
     expect(result.success).toBe(true);
@@ -149,7 +149,7 @@ describe('relay hoverClick → reveal-then-click', () => {
     const result = (await executeCommand(
       'executeElementAction',
       { id: 'el-plain', request: { action: 'click' } },
-      emptyBridge,
+      emptyBridge
     )) as { success?: boolean; error?: string; failureDetails?: { errorCode?: string } };
 
     expect(result.success).toBe(false);
@@ -170,7 +170,7 @@ describe('relay hoverClick → reveal-then-click', () => {
     const result = (await executeCommand(
       'executeElementAction',
       { id: 'el-plain-auto', request: { action: 'click' } },
-      emptyBridge,
+      emptyBridge
     )) as { success?: boolean; action?: string };
 
     expect(result.success).toBe(true);

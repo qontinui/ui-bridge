@@ -335,7 +335,9 @@ export function useAvailableTransitions(): UITransition[] {
     if (!bridge) return cacheRef.current.value;
     if (cacheRef.current.dirty) {
       const transitions = bridge.registry.getAllTransitions();
-      cacheRef.current.value = transitions.filter((t) => bridge.registry.canExecuteTransition(t.id));
+      cacheRef.current.value = transitions.filter((t) =>
+        bridge.registry.canExecuteTransition(t.id)
+      );
       cacheRef.current.dirty = false;
     }
     return cacheRef.current.value;

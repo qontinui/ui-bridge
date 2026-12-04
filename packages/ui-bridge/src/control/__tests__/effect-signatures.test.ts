@@ -83,7 +83,10 @@ describe('createDefaultSignatureRegistry', () => {
   it('fill predicts a modification per filled field', () => {
     const sig = registry.resolve('fill', undefined, { fields: { name: 'a', email: 'b' } });
     expect(sig).toBeDefined();
-    const predicted = sig!.predicts({ action: 'fill', params: { fields: { name: 'a', email: 'b' } } }, pre);
+    const predicted = sig!.predicts(
+      { action: 'fill', params: { fields: { name: 'a', email: 'b' } } },
+      pre
+    );
     expect(predicted.elementsModify?.map((m) => m.criteria.id)).toEqual(['name', 'email']);
   });
 

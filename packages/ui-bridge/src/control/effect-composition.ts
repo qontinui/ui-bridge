@@ -76,7 +76,7 @@ function criteriaKey(c: IRElementCriteria): string {
 /** Concat `next` onto `acc`, dropping entries already present (by structural key). */
 function mergeCriteria(
   acc: IRElementCriteria[] | undefined,
-  next: IRElementCriteria[] | undefined,
+  next: IRElementCriteria[] | undefined
 ): IRElementCriteria[] | undefined {
   if (!next || next.length === 0) return acc;
   const out = acc ? [...acc] : [];
@@ -98,7 +98,7 @@ function modifyKey(m: { criteria: IRElementCriteria; expect: Partial<ElementStat
 
 function mergeModify(
   acc: { criteria: IRElementCriteria; expect: Partial<ElementState> }[] | undefined,
-  next: { criteria: IRElementCriteria; expect: Partial<ElementState> }[] | undefined,
+  next: { criteria: IRElementCriteria; expect: Partial<ElementState> }[] | undefined
 ): { criteria: IRElementCriteria; expect: Partial<ElementState> }[] | undefined {
   if (!next || next.length === 0) return acc;
   const out = acc ? [...acc] : [];
@@ -132,10 +132,7 @@ function mergeMayChange(
 }
 
 /** Concat string lists, dropping duplicates. */
-function mergeStrings(
-  acc: string[] | undefined,
-  next: string[] | undefined,
-): string[] | undefined {
+function mergeStrings(acc: string[] | undefined, next: string[] | undefined): string[] | undefined {
   if (!next || next.length === 0) return acc;
   const out = acc ? [...acc] : [];
   const seen = new Set(out);
@@ -167,7 +164,7 @@ const SEVERITY_ORDER: Record<ErrorSeverity, number> = {
  */
 function mergeErrors(
   acc: PredictedDelta['errorsAppear'],
-  next: PredictedDelta['errorsAppear'],
+  next: PredictedDelta['errorsAppear']
 ): PredictedDelta['errorsAppear'] {
   if (next === undefined) return acc;
   if (acc === undefined) return next;
@@ -221,7 +218,7 @@ function mergeErrors(
 export function composeSignatures(
   steps: CompositionStep[],
   pre: SemanticSnapshot,
-  registry: SignatureLookup = createDefaultSignatureRegistry(),
+  registry: SignatureLookup = createDefaultSignatureRegistry()
 ): ComposedPrediction {
   const predicted: PredictedDelta = {};
   let stepsWithSignatures = 0;
@@ -247,23 +244,17 @@ export function composeSignatures(
     // Merge the predicted delta.
     predicted.elementsAppear = mergeCriteria(
       predicted.elementsAppear,
-      stepPredicted.elementsAppear,
+      stepPredicted.elementsAppear
     );
     predicted.elementsDisappear = mergeCriteria(
       predicted.elementsDisappear,
-      stepPredicted.elementsDisappear,
+      stepPredicted.elementsDisappear
     );
-    predicted.elementsModify = mergeModify(
-      predicted.elementsModify,
-      stepPredicted.elementsModify,
-    );
-    predicted.stateActivates = mergeStrings(
-      predicted.stateActivates,
-      stepPredicted.stateActivates,
-    );
+    predicted.elementsModify = mergeModify(predicted.elementsModify, stepPredicted.elementsModify);
+    predicted.stateActivates = mergeStrings(predicted.stateActivates, stepPredicted.stateActivates);
     predicted.stateDeactivates = mergeStrings(
       predicted.stateDeactivates,
-      stepPredicted.stateDeactivates,
+      stepPredicted.stateDeactivates
     );
     if (stepPredicted.navigationTo !== undefined) {
       // Last non-undefined wins — the workflow's final destination.

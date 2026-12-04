@@ -565,7 +565,8 @@ describe('focus reads back whether it landed, on both arms', () => {
       input.addEventListener('blur', () => (ownBlur += 1));
       wrapper.addEventListener('blur', () => (bubbledToWrapper += 1));
       getGlobalRegistry().registerElement('blur-once', input, { type: 'input', label: 'b' });
-      const res = arm === 'http' ? await http('blur-once', 'blur') : await relay('blur-once', 'blur');
+      const res =
+        arm === 'http' ? await http('blur-once', 'blur') : await relay('blur-once', 'blur');
       expect(res.success).toBe(true);
       expect(ownBlur).toBe(1);
       expect(bubbledToWrapper).toBe(0);

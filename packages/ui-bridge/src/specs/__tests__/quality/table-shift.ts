@@ -33,7 +33,12 @@ export function shiftAll(page: ElementDesignData[], dy: number): ElementDesignDa
           structure: {
             ...e.structure,
             ...(e.structure.group
-              ? { group: { ...e.structure.group, rect: { ...e.structure.group.rect, y: e.structure.group.rect.y + dy } } }
+              ? {
+                  group: {
+                    ...e.structure.group,
+                    rect: { ...e.structure.group.rect, y: e.structure.group.rect.y + dy },
+                  },
+                }
               : {}),
           },
         }

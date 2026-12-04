@@ -145,8 +145,7 @@ export function fingerprintToCriteria(fp: ElementFingerprintData | undefined): I
 
   const role = fp.role && fp.role.trim().length > 0 ? fp.role.trim() : undefined;
   const rawText = fp.accessibleName ?? fp.landmarkLabel;
-  const textContains =
-    rawText && rawText.trim().length > 0 ? shortText(rawText) : undefined;
+  const textContains = rawText && rawText.trim().length > 0 ? shortText(rawText) : undefined;
 
   if (role !== undefined && textContains !== undefined) {
     return { role, textContains };
@@ -195,7 +194,7 @@ interface GroupAccumulator {
 export function inferSignatures(
   records: EffectRecord[],
   details: CooccurrenceExportData['fingerprintDetails'],
-  opts?: InferenceOptions,
+  opts?: InferenceOptions
 ): InferredSignatureTable {
   const minConfidence = opts?.minConfidence ?? 0.5;
   const minSupport = opts?.minSupport ?? 3;
