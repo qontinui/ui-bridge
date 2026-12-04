@@ -202,7 +202,9 @@ export interface CanonicalFindCriteria {
    * Role equality, case-insensitive: the row's semantic role
    * (`semanticRole(registeredRowRole(el, hint), type)`) or the role the row
    * reports (`registeredRowRole`). A raw type name such as `input` does not
-   * match unless the kind implies that role.
+   * match unless the kind implies that role or the row reports it (a row
+   * registered with an unrecognised role hint `input` reports, and so matches,
+   * `input`).
    */
   role?: string | null;
   /** Label substring match, case-insensitive. */
@@ -903,8 +905,8 @@ function filterCanonical<T extends FindFilterableElement>(
     }
 
     if (r.roleLc !== undefined) {
-      // The one row rule `UIBridgeRegistry.searchElements` and semantic search
-      // match on: `semanticRole` of the registered row role
+      // First arm, the row rule `UIBridgeRegistry.searchElements` and semantic
+      // search match on: `semanticRole` of the registered row role
       // (`registeredRowRole` — W3C first, the registration hint only after the
       // tag's implicit role), against the requested role read by the one
       // role-query rule (`requestedRole`). So `role="x-custom Button"` answers
@@ -913,9 +915,14 @@ function filterCanonical<T extends FindFilterableElement>(
       // overrides a tag's implicit role: an `<a href>` registered with role
       // `button` is a `link`, the role its rows report. A row with no live node
       // (a relay's cached snapshot row) reads its captured `role` the same way.
-      // The role the row REPORTS (`registeredRowRole`, e.g. an unrecognised
-      // `x-h` hint on a type-`button` row) also matches, so a reported role
-      // finds its own element again when passed back as a query.
+      // find ADDS a second arm the other two surfaces do not have, because
+      // find/discover rows report the raw `registeredRowRole` while
+      // `searchElements` and semantic search report the `semanticRole` value:
+      // the role the row REPORTS (e.g. an unrecognised `x-h` hint on a
+      // type-`button` row) also matches, so a reported role finds its own
+      // element again when passed back as a query. This arm can only add
+      // matches for unrecognised roles: a recognised token yields the same
+      // value on both arms.
       const reported = registeredRowRole(liveElement(el), el.role);
       if (
         semanticRole(reported, el.type) !== r.roleLc &&
