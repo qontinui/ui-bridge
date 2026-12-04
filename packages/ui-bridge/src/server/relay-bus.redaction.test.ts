@@ -7,9 +7,12 @@
  * The first block drives the bus with a fake client (the error shapes ioredis
  * produces). The second runs the REAL ioredis against a local socket server that
  * answers the handshake with -WRONGPASS and captures every console / stdio byte.
+ * The bus imports no Redis client of its own, so the test injects ioredis as a
+ * consumer does (a devDependency of this package, for this tripwire only).
  */
 import net from 'node:net';
 import util from 'node:util';
+import Redis from 'ioredis';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   RedisRelayBus,
@@ -114,14 +117,14 @@ describe('RedisRelayBus with a fake client', () => {
     expect(util.inspect(seen, { depth: 10 })).not.toContain(SECRET);
   });
 
-  it('default onError is a rate-limited console.warn with no secret', () => {
+  it('default onError is a rate-limited console.warn (once a minute per process) with no secret', () => {
     vi.useFakeTimers();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { pub } = makeBus();
     pub.emit('error', replyErrorWithCommand());
     pub.emit('error', replyErrorWithCommand());
     expect(warn).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(31_000);
+    vi.advanceTimersByTime(61_000);
     pub.emit('error', replyErrorWithCommand());
     expect(warn).toHaveBeenCalledTimes(2);
     expect(util.inspect(warn.mock.calls, { depth: 10 })).not.toContain(SECRET);
@@ -200,6 +203,7 @@ describe('RedisRelayBus with the real ioredis (tripwire)', () => {
     try {
       const printed = await captureOutput(async () => {
         bus = await createRedisRelayBus(`default:${SECRET}@127.0.0.1:${port}`, {
+          Redis,
           onError: (s) => summaries.push(s),
         });
         bus?.publishCommand({ id: 'c1' } as never);
@@ -227,6 +231,7 @@ describe('RedisRelayBus with the real ioredis (tripwire)', () => {
       const printed = await captureOutput(async () => {
         try {
           bus = await createRedisRelayBus(`default:${pw}@127.0.0.1:6399`, {
+            Redis,
             onError: (s) => summaries.push(s),
           });
           await new Promise((r) => setTimeout(r, 400));
