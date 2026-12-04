@@ -52,7 +52,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src --ext .ts,.tsx",
-    "format": "prettier --write \"src/**/*.{ts,tsx}\"",
+    "format": "prettier --ignore-path ../../.prettierignore --write \"src/**/*.{ts,tsx}\"",
     "prepublishOnly": "node ../../scripts/check-clean-tree.cjs && npm run build"
   },
   "peerDependencies": {

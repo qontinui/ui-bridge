@@ -43,7 +43,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src --ext .ts",
-    "format": "prettier --write \"src/**/*.ts\"",
+    "format": "prettier --ignore-path ../../.prettierignore --write \"src/**/*.ts\"",
     "prepublishOnly": "node ../../scripts/check-clean-tree.cjs && npm run build"
   },
   "dependencies": {
