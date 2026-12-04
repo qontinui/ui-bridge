@@ -154,6 +154,25 @@ describe('useAutoRegister removal paths keep a useUIElement row', () => {
     expectHookRowKept(button);
   });
 
+  it('an auto row another path already removed is still reported to onUnregister once', async () => {
+    const view = render(<App />);
+    await settle();
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.setAttribute('data-ui-bridge-test-id', 'plain.gone');
+    go.textContent = 'Gone';
+    view.getByTestId('b').appendChild(go);
+    await settle();
+    expect(registry!.getElement('plain.gone')?.origin).toBe('auto');
+
+    // Another path removes the row first (another hook's release, a direct
+    // registry call); the node's removal still closes the pair.
+    registry!.unregisterElement('plain.gone', undefined, go);
+    go.remove();
+    await settle();
+    expect(onUnregister.mock.calls.filter(([id]) => id === 'plain.gone')).toHaveLength(1);
+  });
+
   it('control: an auto row on a removed node is still unregistered, keeping the remount cache', async () => {
     resetGlobalRegistry();
     function Plain() {
