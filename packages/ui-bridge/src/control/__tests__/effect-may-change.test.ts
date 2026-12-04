@@ -383,6 +383,59 @@ describe('errors are never permitted or scoped away (review A1/A2)', () => {
   });
 });
 
+describe('clearing an error may be permitted (re-review A1/A2)', () => {
+  const NOTHING_OWNED = { elementIds: [], incidental: [] };
+
+  it('a recorded error toast DISAPPEARING during a navigate is owned, as containment absorbs it', () => {
+    expect(
+      attributeConcurrentChanges(
+        {
+          saw: true,
+          changes: [{ kind: 'disappeared', elementId: 'toast.err', type: 'alert' }],
+          overflow: false,
+        },
+        { navigationTo: '/orders', mayChange: [{ criteria: {} }] },
+        NOTHING_OWNED,
+        makeSnapshot([{ id: 'toast.err', type: 'alert' }])
+      )
+    ).toBe(false);
+  });
+
+  it('hiding or emptying a mounted error banner is absorbed; showing it is not', () => {
+    const snap = makeSnapshot([{ id: 'banner', type: 'alert' }]);
+    const predicted: PredictedDelta = { mayChange: [{ criteria: {} }] };
+    const mod = (property: string, from: string, to: string): ElementModification => ({
+      elementId: 'banner',
+      description: 'banner',
+      property,
+      from,
+      to,
+      significant: true,
+    });
+    expect(
+      verify(predicted, observed({ modified: [mod('visible', 'true', 'false')] }), snap, snap)
+        .outcome
+    ).toBe('Confirmed');
+    expect(
+      verify(predicted, observed({ modified: [mod('textContent', 'Failed', '')] }), snap, snap)
+        .outcome
+    ).toBe('Confirmed');
+    expect(
+      verify(predicted, observed({ modified: [mod('visible', 'false', 'true')] }), snap, snap)
+        .outcome
+    ).toBe('Surprise');
+    expect(
+      verify(predicted, observed({ modified: [mod('textContent', '', 'Failed')] }), snap, snap)
+        .outcome
+    ).toBe('Surprise');
+    // Scope: hiding an out-of-scope banner is dropped; showing it is not.
+    const scoped = (m: ElementModification) =>
+      verify({}, observed({ modified: [m] }), snap, snap, { elementIds: ['form.*'] }).outcome;
+    expect(scoped(mod('visible', 'true', 'false'))).toBe('Confirmed');
+    expect(scoped(mod('visible', 'false', 'true'))).toBe('Surprise');
+  });
+});
+
 describe('mayChange keys and the lint (review A3/A4)', () => {
   it('entries differing only in nested attributes are not deduped as equal', async () => {
     const { mayChangeKey } = await import('../effect-containment');

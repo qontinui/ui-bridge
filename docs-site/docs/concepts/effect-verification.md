@@ -197,9 +197,13 @@ The rules `mayChange` follows:
 - It never absorbs a navigation. `navigationTo` governs that.
 - It never absorbs an error. An appeared error element (an `alert`, or a
   semantic type containing `error`) is governed by `errorsAppear` alone, even
-  under `mayChange: [{ criteria: {} }]`. So is a change to an error element
-  that was already on the page, such as an alert region whose text fills in,
-  and so is an error toast a background tick records inside the window.
+  under `mayChange: [{ criteria: {} }]`. So is an error element that was
+  already on the page being shown or given text, such as an alert region whose
+  text fills in, and so is an error toast a background tick records appearing
+  inside the window. Clearing an error (hiding it, emptying it, removing it)
+  may be permitted. A background tick records a text or property change
+  without the element's type, so an error that fills in a mounted alert region
+  and clears again inside the window is not caught; one that persists is.
 - A change an explicit prediction already covers counts as predicted, not
   absorbed.
 - A `modify` is matched against the modified element's post-snapshot type, so
@@ -243,9 +247,9 @@ is computed:
   no scope id or glob and no prediction covers it. Scope never hides a change
   that something predicts or permits, so an id-less criterion such as
   `{ role: 'status', textContains: 'saved' }` still matches outside the scope.
-- Navigation and errors are page-level and are never narrowed. An error-like
-  change (an `alert`, or a semantic type containing `error`) outside the scope
-  still counts, whether it appeared or changed.
+- Navigation and errors are page-level and are never narrowed. An error
+  element (an `alert`, or a semantic type containing `error`) outside the
+  scope still counts when it appears, is shown or is given text.
 - P ⊆ O, active negation, `coveredBy` and `mayChange` read the full observation.
 - Background observation follows the same rule. A recorded element change
   outside the scope that nothing predicts does not make the cause `mixed`,

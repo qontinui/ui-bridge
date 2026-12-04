@@ -371,6 +371,18 @@ function isErrorLike(change: ElementChange): boolean {
 }
 
 /**
+ * Does a modification of an error-like element SURFACE an error — the element
+ * becomes visible, or its text changes to something non-empty? Clearing an
+ * error (hidden, text emptied) and any other property change do not.
+ */
+function surfacesError(mod: ElementModification, element: ElementChange | undefined): boolean {
+  if (element === undefined || !isErrorLike(element)) return false;
+  if (mod.property === 'visible') return mod.from === 'false' && mod.to === 'true';
+  if (mod.property === 'textContent') return mod.to.trim().length > 0;
+  return false;
+}
+
+/**
  * Is an appeared change covered by an explicit prediction: an `elementsAppear`
  * criterion, a `stateActivates` id, or — for an error-like element — an
  * `errorsAppear` bound that allows errors (non-`'none'`)?
@@ -532,8 +544,9 @@ function absorbedMayChanges(
     if (modificationPredicted(predicted, mod) || occlusions.has(mod)) continue;
     const projected = projectModification(mod, omegaPre, omegaPost);
     // An error surfacing on an already-mounted error element (an alert region's
-    // text, a hidden banner shown) is an error, never a permitted change.
-    if (projected === undefined || isErrorLike(projected)) continue;
+    // text filled in, a hidden banner shown) is an error, never a permitted
+    // change. Clearing one (hidden, emptied) may be permitted.
+    if (projected === undefined || surfacesError(mod, projected)) continue;
     const entry = mayChangeEntryFor(entries, projected, 'modify', mod.property);
     if (entry < 0) continue;
     out.changes.add(mod);
@@ -564,7 +577,7 @@ interface ScopePartition {
  * refuse it — none of that loop's own disjuncts holds. So scope only ever
  * removes UNPREDICTED changes; it never hides one P ⊆ O or absorption needs.
  * `navigatedTo` and `errorsAppeared` are page-level and never filtered, and an
- * error-like change (an appeared error element, or a modification of one) is
+ * error surfacing (an appeared error element, or one shown or given text) is
  * never dropped either: errors are page-wide facts.
  */
 function partitionByScope(
@@ -600,7 +613,7 @@ function partitionByScope(
   const modified = observed.modified.filter((m) => {
     const projected = projectModification(m, omegaPre, omegaPost);
     if (
-      (projected !== undefined && isErrorLike(projected)) ||
+      surfacesError(m, projected) ||
       idInScope(m.elementId, elementIds) ||
       modificationCovered(predicted, m, occlusions, mayChange)
     ) {
@@ -913,9 +926,9 @@ function preReflects(change: ConcurrentChange, pre: SemanticSnapshot): boolean {
  *      observer recorded from the element's not-visible side reads `occluded`
  *      by an occluder `predicted.coveredBy` names. Recorded per tick, so an
  *      element covered then uncovered inside one window is exact both times;
- *   7. an error-like change (type `alert`, or a semantic type containing
- *      `error`) that no rule above owns is foreign: errors are never
- *      permitted by `mayChange` and never skipped by scope;
+ *   7. an error-like APPEARED change (type `alert`, or a semantic type
+ *      containing `error`) that no rule above owns is foreign: errors are
+ *      never permitted by `mayChange` and never skipped by scope;
  *   8. a change is owned when a well-formed `predicted.mayChange` entry
  *      permits it: `appeared` → `appear`, `disappeared` → `disappear`,
  *      `modified` → `modify` with the recorded property, `content` → `modify`
@@ -967,9 +980,13 @@ export function attributeConcurrentChanges(
       semanticType: change.semanticType,
     };
     if (criteria.some((c) => criteriaMatchesChange(c, asChange))) continue;
-    // Errors are never permitted and never scoped away: an error-like change
-    // (a transient error toast inside the window) stays foreign.
-    if (isErrorLike(asChange)) return true;
+    // Errors are never permitted and never scoped away: an error-like element
+    // APPEARING inside the window (a transient error toast) stays foreign. A
+    // disappearing one is an error clearing, which may be permitted. A
+    // recorded `modified` / `content` change carries no type, so an error
+    // surfacing on an already-mounted alert region is not caught here; the
+    // post-snapshot catches it when it persists.
+    if (change.kind === 'appeared' && isErrorLike(asChange)) return true;
     const kind = concurrentMayChangeKind(change);
     if (
       kind !== undefined &&
