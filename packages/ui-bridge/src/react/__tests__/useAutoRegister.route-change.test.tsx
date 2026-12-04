@@ -273,7 +273,57 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     expect(incoming.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products');
   });
 
-  it('T6c direct siblings with the same name and id are duplicates: the second keeps its number', async () => {
+  it("T3d preserveIdAcrossRemount: after a move, the next page's copy of the link gets the plain id, not the old number", async () => {
+    // Browser-like layout: a detached node has a zero rect, so its fingerprint
+    // differs from the mounted one.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return this.isConnected ? new DOMRect(300, 300, 100, 20) : new DOMRect(0, 0, 0, 0);
+    });
+    registry = new UIBridgeRegistry({ preserveIdAcrossRemount: true });
+    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    const firstPage = page(navLink());
+    document.body.appendChild(firstPage);
+    render(<Harness />);
+    await flush();
+    const secondPage = page(navLink());
+    document.body.appendChild(secondPage);
+    await flush();
+    firstPage.remove();
+    await flush();
+    expect(registry.getElement('shell.nav.link-products')?.element).toBe(
+      secondPage.firstElementChild
+    );
+
+    // A second navigation with no overlap: the base id is free.
+    secondPage.remove();
+    await flush();
+    const third = navLink();
+    document.body.appendChild(page(third));
+    await flush();
+    expect(registry.getElement('shell.nav.link-products')?.element).toBe(third);
+    expect(third.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products');
+  });
+
+  it('T3e an exit-animation swap inside one container: the incoming sibling still takes the plain id', async () => {
+    const container = document.createElement('div');
+    const outgoing = navLink();
+    container.appendChild(outgoing);
+    document.body.appendChild(container);
+    render(<Harness />);
+    await flush();
+    // The incoming node renders beside the outgoing one, in a later flush.
+    const incoming = navLink();
+    container.appendChild(incoming);
+    await flush();
+    expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(incoming);
+    outgoing.remove();
+    await flush();
+    expect(registry.getElement('shell.nav.link-products')?.element).toBe(incoming);
+  });
+
+  it('T6c direct siblings rendered together with the same name and id are duplicates: the second keeps its number', async () => {
     const list = document.createElement('div');
     const first = navLink('Edit');
     const second = navLink('Edit');

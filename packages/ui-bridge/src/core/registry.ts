@@ -1617,11 +1617,17 @@ export class UIBridgeRegistry {
    * owner and the removal is a no-op returning `false`. Omitting the argument
    * keeps the historical unconditional behavior for callers that only hold an
    * id.
+   *
+   * `options.skipRemountCache`: do not record the node for
+   * `preserveIdAcrossRemount`. For a caller that removes a registration of a
+   * node that stays mounted under another id (an id MOVE): recording it would
+   * hand the old id to the node's next remount.
    */
   unregisterElement(
     id: string,
     windowLabel?: string,
-    expectedElement?: HTMLElement | null
+    expectedElement?: HTMLElement | null,
+    options?: { skipRemountCache?: boolean }
   ): boolean {
     // Resolve which window's bucket owns this id.
     let ownerLabel: string | undefined;
@@ -1653,7 +1659,11 @@ export class UIBridgeRegistry {
     }
     if (registered && ownerLabel !== undefined && bucket) {
       // Track recently removed for remount ID preservation
-      if (this.options.preserveIdAcrossRemount && registered.element) {
+      if (
+        this.options.preserveIdAcrossRemount &&
+        registered.element &&
+        !options?.skipRemountCache
+      ) {
         const fp = computeElementFingerprint(registered.element).hash;
         this.recentlyRemoved.set(fp, { id, fingerprint: fp, removedAt: Date.now() });
         // Bound the map at 100 entries

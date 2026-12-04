@@ -793,6 +793,13 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   // A WeakMap, and never reset with
   // the registry: after `resetAndRescan` the node still carries the numbered
   // stamp this hook wrote, and this is how a rescan knows to take the base id.
+  // Which debounced flush registered each interactive node. Two siblings
+  // registered in the SAME flush were rendered side by side (a list); a sibling
+  // that arrives in a later flush can be an exit-animation swap inside one
+  // container (keyed children of an `<AnimatePresence>`), and waits like any
+  // other incoming node.
+  const flushGenRef = useRef(0);
+  const registeredInFlushRef = useRef(new WeakMap<HTMLElement, number>());
   const numberedRef = useRef(
     new WeakMap<HTMLElement, { base: string; numbered: string; holderHash: string }>()
   );
@@ -964,6 +971,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         element.setAttribute('data-ui-bridge-id', finalId);
       }
       registeredElementsRef.current.set(element, finalId);
+      registeredInFlushRef.current.set(element, flushGenRef.current);
 
       // Start lazy bbox tracking. The scanner may tag hundreds of elements
       // on a typical page (every row of a long table, every item in a
@@ -1063,13 +1071,12 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           id = `${id}-${suffix}`;
           // The base id is held by another CONNECTED node. If that node leaves
           // and this one is the same node re-rendered, it moves to the base id.
-          // A direct sibling is a duplicate rendered beside it, not a page
-          // swap, and keeps its number.
-          if (
-            existing.element &&
-            existing.element !== element &&
-            existing.element.parentElement !== element.parentElement
-          ) {
+          // A direct sibling registered in this same flush is a duplicate
+          // rendered beside it, not a page swap, and keeps its number.
+          const renderedTogether =
+            existing.element?.parentElement === element.parentElement &&
+            registeredInFlushRef.current.get(existing.element) === flushGenRef.current;
+          if (existing.element && existing.element !== element && !renderedTogether) {
             awaitedBase = {
               base: baseId,
               holderHash: computeElementFingerprint(existing.element).hash,
@@ -1446,7 +1453,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
             writeStableAttribute !== false && stamped
           );
           if (moved !== numbered) {
-            registry.unregisterElement(numbered, undefined, element);
+            // The node stays mounted under the base id: the numbered id must
+            // not be remembered for its next remount.
+            registry.unregisterElement(numbered, undefined, element, { skipRemountCache: true });
             onUnregister?.(numbered);
           }
           break;
@@ -1477,6 +1486,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * Process pending registrations (debounced)
    */
   const processPendingRegistrations = useCallback(() => {
+    flushGenRef.current++;
     pendingRegistrationsRef.current.forEach((element) => {
       if (shouldRegister(element)) {
         registerElement(element);
