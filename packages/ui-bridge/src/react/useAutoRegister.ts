@@ -860,6 +860,12 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   // finds it again knows to take the base id. (A route-change reset forgets no
   // node it still registers: a numbered node stays registered across it and
   // takes the base id back through its waiter entry and `offerAwaitedIds`.)
+  // Elements this hook reported to `onRegister`. The removal handler reports
+  // each of them to `onUnregister` exactly once, even when its row was already
+  // removed or taken by another path, and reports no row it never registered
+  // (a `useUIElement` row it only recorded).
+  const reportedRegisteredRef = useRef(new WeakSet<HTMLElement>());
+
   const numberedRef = useRef(
     new WeakMap<HTMLElement, { base: string; numbered: string; holderHash: string }>()
   );
@@ -894,6 +900,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       bridge.registry.unregisterElement(id, undefined, stale);
       if (registeredElementsRef.current.get(stale) === id) {
         registeredElementsRef.current.delete(stale);
+        reportedRegisteredRef.current.delete(stale);
         onUnregister?.(id);
       }
       if (registeredContentElementsRef.current.get(stale) === id) {
@@ -934,7 +941,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       untrack?.();
       bboxUntrackersRef.current.delete(id);
       registry.unregisterElement(id, undefined, element, { skipRemountCache: true });
-      if (interactive) onUnregister?.(id);
+      if (interactive) {
+        reportedRegisteredRef.current.delete(element);
+        onUnregister?.(id);
+      }
     },
     [bridge, onUnregister]
   );
@@ -1262,6 +1272,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         bridge.registry.setElementLogLevel(finalId, logLevel);
       }
 
+      reportedRegisteredRef.current.add(element);
       onRegister?.(finalId, element);
       return finalId;
     },
@@ -1414,13 +1425,15 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       registeredElementsRef.current.delete(element);
       // Ownership guard: derived ids are not instance-unique, so another node
       // may have taken this id since we registered, and a hook row is not ours.
-      if (!ownsRow(bridge.registry, id, element)) return;
-
-      const untrack = bboxUntrackersRef.current.get(id);
-      untrack?.();
-      bboxUntrackersRef.current.delete(id);
-      bridge.registry.unregisterElement(id, undefined, element);
-      onUnregister?.(id);
+      if (ownsRow(bridge.registry, id, element)) {
+        const untrack = bboxUntrackersRef.current.get(id);
+        untrack?.();
+        bboxUntrackersRef.current.delete(id);
+        bridge.registry.unregisterElement(id, undefined, element);
+      }
+      // `onUnregister` pairs with the `onRegister` this hook reported, whoever
+      // removed the row.
+      if (reportedRegisteredRef.current.delete(element)) onUnregister?.(id);
     },
     [bridge, onUnregister]
   );
