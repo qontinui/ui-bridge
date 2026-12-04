@@ -375,7 +375,7 @@ export function impliedAriaRole(type: string): string | undefined {
  * role) and its REGISTERED kind. Recognised roles first, then the role the
  * registered kind implies (`core/element-kind`'s map — not ARIA's
  * tag-implicit fallback, which the row role already carries through
- * `computeRoleSafe`), then a custom role: the row's role when it names a
+ * `registeredRowRole`), then a custom role: the row's role when it names a
  * recognised role (first recognised token), else the registered kind's
  * implied role, else the row's role as a custom role (trimmed,
  * ASCII-lower-cased), else `undefined`. Lower-cased in every arm.
@@ -389,8 +389,6 @@ export function impliedAriaRole(type: string): string | undefined {
  * of every semantic snapshot element: the `/ai/snapshot`, diff and summary
  * routes, the change tracker, the background observer and the `ai/`
  * analyzers all see it.
- * Not covered: the engine control-snapshot materializer
- * (`server/handlers.ts` `materializeElements`, `computeRoleSafe` alone).
  * Not covered: registry `find` (`core/registry.ts`, the explicit attribute
  * then the kind).
  *
@@ -398,7 +396,7 @@ export function impliedAriaRole(type: string): string | undefined {
  * unrecognised token (`x-h`) is not an ARIA role, so it is only the last
  * resort — `{ type: 'button', role: 'x-h' }` is a button, not `x-h`. A
  * recognised row role beats the registered kind even when it is only the
- * tag's implicit role (carried by `computeRoleSafe`): an `<li>` registered as
+ * tag's implicit role (carried by `registeredRowRole`): an `<li>` registered as
  * type `menuitem` (with or without a `menuitem` `role` option) reads
  * `listitem`: `registeredRowRole` reads the tag's implicit role before the
  * hint. Set an explicit `role` attribute on the element to override it.

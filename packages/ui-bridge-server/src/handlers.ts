@@ -25,7 +25,12 @@ import type {
   ElementHistoryOptions,
   ElementLogEntry,
 } from '@qontinui/ui-bridge/core';
-import { requestedRole, roleAttrForMatching } from '@qontinui/ui-bridge/core';
+import {
+  requestedRole,
+  roleAttrForMatching,
+  serializeRegisteredElement,
+  type RegisteredElement,
+} from '@qontinui/ui-bridge/core';
 import type { UiBridgeErrorCode } from '@qontinui/ui-bridge/diagnostics';
 import {
   getRecoverySuggestions,
@@ -91,6 +96,24 @@ export interface RegistryLike {
 
   // Element event log
   getElementHistory?(elementId: string, options?: ElementHistoryOptions): ElementLogEntry[];
+}
+
+/**
+ * The wire row for one registry element: a live registry entry (a
+ * `RegisteredElement` — it carries its DOM node and `getState()`) is projected
+ * through `serializeRegisteredElement`, so its `role` is the registered row
+ * role (`registeredRowRole`: W3C role first, then the registration hint) and
+ * its content fields are scrubbed, exactly as the engine's rows. Returning the
+ * raw entry shipped its `role` as the bare registration hint. An entry that is
+ * already a plain row (a `RegistryLike` that serves rows, not live elements)
+ * is returned as it is.
+ */
+function toElementRow(entry: unknown): unknown {
+  const live = entry as Partial<RegisteredElement> | null | undefined;
+  if (live && typeof live.getState === 'function' && live.element) {
+    return serializeRegisteredElement(live as RegisteredElement);
+  }
+  return entry;
 }
 
 /**
@@ -494,7 +517,7 @@ export function createHandlers(
 
     getElements: async (): Promise<APIResponse<ControlSnapshot['elements']>> => {
       try {
-        const elements = registry.getAllElements();
+        const elements = registry.getAllElements().map(toElementRow);
         return success(elements as unknown as ControlSnapshot['elements']);
       } catch (err) {
         return error((err as Error).message, 'ELEMENTS_ERROR');
@@ -521,7 +544,7 @@ export function createHandlers(
             timestamp: Date.now(),
           };
         }
-        return success(element as unknown as ControlSnapshot['elements'][0]);
+        return success(toElementRow(element) as unknown as ControlSnapshot['elements'][0]);
       } catch (err) {
         return error((err as Error).message, 'ELEMENT_ERROR');
       }

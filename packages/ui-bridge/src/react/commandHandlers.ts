@@ -160,6 +160,7 @@ import {
   readDisabledSignals,
   readInteractionBlockers,
   readTitleAttr,
+  registeredRowRole,
 } from '../core/a11y';
 import { isRenderedForAction, readElementVisibility } from '../core/element-state';
 import { readLiveValue, readLiveText } from '../control/value-mutation';
@@ -839,8 +840,10 @@ function elementToFindResult(
     // other projection's.
     label: scrubContent(e.label, e.element),
     tagName: e.element.tagName.toLowerCase(),
-    // Echo: the attribute as captured (raw).
-    role: e.element.getAttribute('role') ?? undefined,
+    // The registered row role (`registeredRowRole`, `core/a11y`): W3C role
+    // first, then the registration hint, then the kind — the same value
+    // `/control/elements` and `serializeRegisteredElement` report.
+    role: registeredRowRole(e.element, e.role),
     // §4.6: accessibleName reaches the client — scrub the scraped aria-label
     // (and the label fallback) against the element's boundary.
     accessibleName: scrubContent(readAriaLabelAttr(e.element) ?? e.label, e.element),

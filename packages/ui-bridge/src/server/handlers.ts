@@ -126,13 +126,14 @@ import {
 import {
   computeAriaLabel,
   computeAccessibleNameSafe,
-  computeRoleSafe,
   computeVisibleText,
   isInteractionBlocked,
   readAriaLabelAttr,
   readInteractionBlockers,
   readTitleAttr,
+  registeredRowRole,
 } from '../core/a11y';
+import { isDomElement } from '../core/dom-node';
 import { queryByNonRoleOrRole } from '../core/interactive';
 import { readElementVisibility } from '../core/element-state';
 import { getClickVisibilityReason } from '../control/action-executor';
@@ -387,6 +388,8 @@ export function materializeElements(
       contentMetadata?: unknown;
       mediaMetadata?: unknown;
       element: HTMLElement;
+      /** The registration hint (`RegisteredElement.role`); absent on a DOM-fallback entry. */
+      role?: string;
       getState?: () => unknown;
       // Registry entries expose `getState()`; DOM-fallback scan entries carry
       // an already-built `state` object instead (`DOMFallbackElement`). Both
@@ -408,29 +411,34 @@ export function materializeElements(
     // DOM (it does NOT read the already-scrubbed `state`), so it must scrub them
     // too — this is the ref-BEARING half of the fix; the ref-LESS DOM-fallback
     // half is scrubbed upstream in `scanDOMForInteractiveElementsWithRefs` (F5).
-    // Only a genuine `HTMLElement` is passed to the choke point — a malformed
-    // entry (`{}`, `null`) yields `undefined` without a verdict probe (which
-    // would throw on a non-node). CONTENT axis; `role` stays raw (structural).
-    const liveEl = el.element instanceof HTMLElement ? el.element : undefined;
-    // The §4.6 verdict for the label and media scrubs reads attributes up the
-    // ancestor chain, which an SVG media element answers as well as an HTML
-    // one — so it keys on any live `Element`, not only an `HTMLElement` (an
-    // `<svg>` row used to ship its raw alt text, being no HTMLElement).
-    const liveNode = el.element instanceof Element ? el.element : undefined;
+    // Only a live element is passed to the choke point — a malformed entry
+    // (`{}`, `null`) yields `undefined` without a verdict probe (which would
+    // throw on a non-node). CONTENT axis; `role` is structural (not scrubbed).
+    // `isDomElement`, not `instanceof`: an element from another realm (an
+    // iframe's document) fails the current realm's `instanceof` although it is
+    // live, and an `<svg>` row is no `HTMLElement` — both used to lose their
+    // live role, name and text here.
+    const liveNode = isDomElement(el.element) ? el.element : undefined;
     const rowVerdict = liveNode
       ? verdictOf(liveNode as HTMLElement)
       : verdictFromState((el.state ?? {}) as Pick<ElementState, 'redaction'>);
-    const titleAttr = scrubContent((liveEl ? readTitleAttr(liveEl) : null) ?? undefined, liveEl);
-    const ariaRole = liveEl ? computeRoleSafe(liveEl) : undefined;
-    const ariaLabel = scrubContent(liveEl ? computeAriaLabel(liveEl) : undefined, liveEl);
+    const titleAttr = scrubContent(
+      (liveNode ? readTitleAttr(liveNode) : null) ?? undefined,
+      liveNode
+    );
+    // The registered row role (`registeredRowRole`, `core/a11y`): W3C role
+    // first, then the registration hint, then the kind — the same value
+    // `serializeRegisteredElement` reports for this element.
+    const ariaRole = registeredRowRole(liveNode, el.role);
+    const ariaLabel = scrubContent(liveNode ? computeAriaLabel(liveNode) : undefined, liveNode);
     // `computeAccessibleNameSafe` is boundary-safe (§4.6): a name read from a
     // subtree, label or labelledby target holding a redaction boundary carries
     // the sentinel in its place; `scrubContent` then applies the row's own verdict.
     const accessibleName = scrubContent(
-      liveEl ? computeAccessibleNameSafe(liveEl) : undefined,
-      liveEl
+      liveNode ? computeAccessibleNameSafe(liveNode) : undefined,
+      liveNode
     );
-    const visibleText = scrubContent(liveEl ? computeVisibleText(liveEl) : undefined, liveEl);
+    const visibleText = scrubContent(liveNode ? computeVisibleText(liveNode) : undefined, liveNode);
     // Snapshot-time bbox refresh, same contract as the primary serializer
     // (`serializeRegisteredElement`) — cached tracker bboxes go stale on
     // translation-only moves (qontinui-runner#186). Cache is the fallback.
