@@ -605,7 +605,10 @@ export function registerContentInRegistry(
     return raw ? raw.replace(/\s+/g, ' ') : undefined;
   };
 
-  registry.registerContentElement(id, element, {
+  // The row's own id: under `preserveIdAcrossRemount` the registry files a node
+  // whose fingerprint matches a recently removed row under that row's id, so
+  // the id asked for is not always the id held.
+  const registered = registry.registerContentElement(id, element, {
     contentType,
     contentMetadata: metadata,
     label: deriveContentLabel(element),
@@ -620,5 +623,5 @@ export function registerContentInRegistry(
     // `text: "No work units in this window"`.
     contentSource: () => deriveContent(element),
   });
-  return id;
+  return registered.id;
 }
