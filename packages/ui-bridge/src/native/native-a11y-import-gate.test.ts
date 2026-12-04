@@ -19,7 +19,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, relative, resolve } from 'node:path';
+import { dirname, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
 const SRC = resolve(process.cwd(), 'src');
@@ -92,7 +92,9 @@ function reachable(entry: string): { files: Set<string>; unresolved: string[] } 
   const queue = [resolve(SRC, entry)];
   while (queue.length > 0) {
     const file = queue.pop() as string;
-    const rel = relative(SRC, file);
+    // `src/`-relative with `/` separators on every platform: the assertions below
+    // name files the POSIX way, and `relative` answers with `\` on Windows.
+    const rel = relative(SRC, file).split(sep).join('/');
     if (files.has(rel)) continue;
     files.add(rel);
     for (const spec of valueImports(readFileSync(file, 'utf8'), file)) {
