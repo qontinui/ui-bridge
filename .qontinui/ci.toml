@@ -387,6 +387,14 @@ name = "lint"
 command = ["npm", "run", "lint"]
 
 [[steps]]
+name = "format-check"
+# parity: ci.yml lint-and-test "Format check"
+# ci.yml "Format check" → `format:check` = `prettier --check
+# "packages/*/src/**/*.{ts,tsx}"`. Through the npm script for the reason `lint`
+# above is: the glob is quoted so PRETTIER expands it, not a shell.
+command = ["npm", "run", "format:check"]
+
+[[steps]]
 name = "build"
 # parity: ci.yml lint-and-test "Build"
 # ci.yml "Build". Topological order lives in the root `build` script.

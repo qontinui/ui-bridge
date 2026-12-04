@@ -386,6 +386,12 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Format check
+        # prettier --check over packages/*/src/**/*.{ts,tsx} against the root
+        # .prettierrc. Unenforced, the config drifted to 116 failing files
+        # before this step existed; `npm run format` fixes a red here.
+        run: npm run format:check
+
       - name: Build
         # Topological build order lives in the root build script — see README "Development".
         run: npm run build
