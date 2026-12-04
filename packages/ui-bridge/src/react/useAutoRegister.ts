@@ -779,20 +779,6 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   // carry a `data-ui-bridge-id` stamp naming a connected node's id (registered
   // under it when it frees).
   const awaitingIdRef = useRef(new Map<string, Map<HTMLElement, 'content' | 'interactive'>>());
-  // Nodes this hook registered under a NUMBERED id because a connected holder
-  // had the base id: the base id, the numbered id, and the holder's
-  // fingerprint at that moment. A numbered node takes the base id back only
-  // while its own fingerprint still matches the holder's — the same node
-  // re-rendered on the next page (a shell nav link). A node with another
-  // accessible name, role or structural path (a second list row with its own
-  // label) keeps its number when the first leaves, and so does a direct
-  // sibling of the holder, which never waits at all. The fingerprint carries
-  // no sibling index, so two non-sibling nodes that read the same in every
-  // respect (two "Edit" links sharing one test id, each in its own row) are
-  // indistinguishable: the second takes the plain id when the first leaves.
-  // A WeakMap, and never reset with
-  // the registry: after `resetAndRescan` the node still carries the numbered
-  // stamp this hook wrote, and this is how a rescan knows to take the base id.
   // Which debounced flush registered each interactive node. Two siblings
   // registered in the SAME flush were rendered side by side (a list); a sibling
   // that arrives in a later flush can be an exit-animation swap inside one
@@ -800,6 +786,23 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   // other incoming node.
   const flushGenRef = useRef(0);
   const registeredInFlushRef = useRef(new WeakMap<HTMLElement, number>());
+
+  // Nodes this hook registered under a NUMBERED id because a connected holder
+  // had the base id: the base id, the numbered id, and the holder's
+  // fingerprint at that moment. A numbered node takes the base id back only
+  // while its own fingerprint still matches the holder's — the same node
+  // re-rendered on the next page (a shell nav link). A node with another
+  // accessible name, role or structural path (a second list row with its own
+  // label) keeps its number when the first leaves, and so does a direct
+  // sibling registered in the same flush (`renderedTogether`), which never
+  // waits at all. The fingerprint carries no sibling index, so any other node
+  // that reads the same in every respect is indistinguishable from the holder
+  // re-rendered: two "Edit" links sharing one test id in separate rows, or an
+  // identical row appended in a later flush, takes the plain id when the first
+  // leaves.
+  // A WeakMap, and never reset with
+  // the registry: after `resetAndRescan` the node still carries the numbered
+  // stamp this hook wrote, and this is how a rescan knows to take the base id.
   const numberedRef = useRef(
     new WeakMap<HTMLElement, { base: string; numbered: string; holderHash: string }>()
   );

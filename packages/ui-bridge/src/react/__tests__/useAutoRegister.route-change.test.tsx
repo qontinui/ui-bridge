@@ -369,6 +369,23 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     expect(registry.getElement('shell.nav.link-products')).toBeUndefined();
   });
 
+  it('T6e an identical sibling appended in a later flush is indistinguishable from a swap: it takes the plain id', async () => {
+    const list = document.createElement('div');
+    const first = navLink('Edit');
+    list.appendChild(first);
+    document.body.appendChild(list);
+    render(<Harness />);
+    await flush();
+    const appended = navLink('Edit');
+    list.appendChild(appended);
+    await flush();
+    expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(appended);
+    first.remove();
+    await flush();
+    // Pinned on purpose: same label, same id, later flush reads as T3e's swap.
+    expect(registry.getElement('shell.nav.link-products')?.element).toBe(appended);
+  });
+
   it('T7 a numbered stamp the hook wrote takes its base id back after a route-change reset', async () => {
     const outgoing = navLink();
     const oldPage = page(outgoing);
