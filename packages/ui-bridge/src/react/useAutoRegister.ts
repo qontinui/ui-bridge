@@ -1758,6 +1758,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         waiters.delete(element);
         if (kind === 'content') {
           registerSemanticContentElement(element);
+          // A waiter that no longer names the id registers elsewhere, or not
+          // at all: the next waiter is offered it.
+          if (registeredContentElementsRef.current.get(element) !== id) continue;
           break;
         }
         const numbered = registeredElementsRef.current.get(element);
