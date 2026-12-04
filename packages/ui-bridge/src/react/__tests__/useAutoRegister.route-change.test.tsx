@@ -42,8 +42,13 @@ function Harness({ writeStableAttribute }: { writeStableAttribute?: boolean }) {
   return null;
 }
 
-/** Past both debounces (0 ms) and the observer's microtask. */
-const flush = () => new Promise((r) => setTimeout(r, 20));
+/**
+ * Past both debounces (0 ms) and the observer's microtask. 150 ms rather than
+ * 20: each step relies on the previous step's debounced registration having
+ * landed, and 20 ms lost that race on a loaded runner (T3, T3d and T7 failed
+ * under load at eac92178).
+ */
+const flush = () => new Promise((r) => setTimeout(r, 150));
 
 const header = (text: string) => {
   const el = document.createElement('div');
