@@ -1,9 +1,11 @@
 /**
  * `/control/elements` and `/control/element/:id` (the engine's `createHandlers`
  * `getElements` / `getElement`, both through `materializeElements`) report the
- * registered row role — `registeredRowRole` (`core/a11y`): the W3C role first,
- * then the registration hint, then the kind — the same value
- * `serializeRegisteredElement` reports for the element.
+ * registered row role — `registeredRowRole` (`core/a11y`): an explicit
+ * recognised role, then the tag's implicit W3C role, then the registration
+ * hint, then an unrecognised computed role, then the raw hint — the same value
+ * `serializeRegisteredElement` reports for the element. There is no kind
+ * fallback: a role-less element registered with no hint reports no role.
  *
  * `materializeElements` used to report `computeRoleSafe` of the live element
  * alone, with no hint fallback, and only for an `HTMLElement` of the current

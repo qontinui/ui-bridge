@@ -100,9 +100,11 @@ export function materializeElements(
       (liveNode ? readTitleAttr(liveNode) : null) ?? undefined,
       liveNode
     );
-    // The registered row role (`registeredRowRole`, `core/a11y`): W3C role
-    // first, then the registration hint, then the kind — the same value
-    // `serializeRegisteredElement` reports for this element.
+    // The registered row role (`registeredRowRole`, `core/a11y`): an explicit
+    // recognised role, then the tag's implicit W3C role, then the registration
+    // hint, then an unrecognised computed role, then the raw hint — the same
+    // value `serializeRegisteredElement` reports for this element. There is no
+    // kind fallback: a role-less element registered with no hint reports none.
     const ariaRole = registeredRowRole(liveNode, el.role);
     const ariaLabel = scrubContent(liveNode ? computeAriaLabel(liveNode) : undefined, liveNode);
     // `computeAccessibleNameSafe` is boundary-safe (§4.6): a name read from a

@@ -85,8 +85,9 @@ import {
 } from './element-projection';
 import { isMediaObservation, mediaFactsOf, unmeasuredMediaDimension } from './media-observation';
 import { hasNestedQuantifiers } from './param-schema';
-import { requestedRole, roleAttrForMatching, roleForMatching } from './aria-role';
-import { answersToNamedType, impliedAriaRole } from './element-kind';
+import { requestedRole } from './aria-role';
+import { registeredRowRole } from './a11y';
+import { answersToNamedType, semanticRole } from './element-kind';
 import { readElementVisibility, withVisibilityPass } from './element-state';
 import {
   scrubMediaMetadata,
@@ -897,25 +898,18 @@ function filterCanonical<T extends FindFilterableElement>(
     }
 
     if (r.roleLc !== undefined) {
-      // The one role-query rule (`roleForMatching`) on both the live attribute
-      // and the row's captured role: `role="x-custom Button"` answers `button`,
-      // and a role with no recognised token (an implicit `legend`, an author's
-      // custom role) still matches as written, lower-cased.
-      const live = liveElement(el);
-      const domRole = live === undefined ? undefined : (roleForMatching(live) ?? undefined);
-      const elRole = roleAttrForMatching(el.role) ?? undefined;
-      const typeAsRole = el.type?.toLowerCase();
-      // The role a role-less row's kind implies: a native <input> is a
-      // `textbox`, a native <select> a `combobox`.
-      const impliedRole = el.type === undefined ? undefined : impliedAriaRole(el.type);
-      if (
-        domRole !== r.roleLc &&
-        elRole !== r.roleLc &&
-        typeAsRole !== r.roleLc &&
-        impliedRole !== r.roleLc
-      ) {
-        return false;
-      }
+      // The one row rule `UIBridgeRegistry.searchElements` and semantic search
+      // match on: `semanticRole` of the registered row role
+      // (`registeredRowRole` — W3C first, the registration hint only after the
+      // tag's implicit role), against the requested role read by the one
+      // role-query rule (`requestedRole`). So `role="x-custom Button"` answers
+      // `button`, a role-less row answers by the role its kind implies (a
+      // `<div>` registered type `button` is a button), and a hint never
+      // overrides a tag's implicit role: an `<a href>` registered with role
+      // `button` is a `link`, the role its rows report. A row with no live node
+      // (a relay's cached snapshot row) reads its captured `role` the same way.
+      const rowRole = semanticRole(registeredRowRole(liveElement(el), el.role), el.type);
+      if (rowRole !== r.roleLc) return false;
     }
 
     if (r.labelLc !== undefined) {

@@ -17,7 +17,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createHandlers, type RegistryLike } from '../server/handlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import type { SemanticSearchCriteria } from '../ai/types';
-import { relayIntoListener } from './__tests__/relay-into-listener';
+import { listener, relayDispatchingTo, relayIntoListener } from './__tests__/relay-into-listener';
+import { runSemanticSearch, SemanticSearchRequestError } from '../ai/semantic-search';
 
 function directHandlers() {
   const reg = getGlobalRegistry();
@@ -120,5 +121,62 @@ describe('relay aiSemanticSearch runs the shared producer', () => {
         })
       )
     );
+  });
+});
+
+// A request with no string `query` used to reach `criteria.query.toLowerCase()`
+// and throw a raw `TypeError` ("Cannot read properties of undefined"), which
+// the HTTP handler reported as `AI_SEMANTIC_SEARCH_ERROR` and the relay as an
+// untyped tab failure. It is now refused, typed, on every transport.
+describe('a semantic search with no string query is refused, typed', () => {
+  const MISSING = [{}, { role: 'button' }, { query: 42 }, { query: null }];
+
+  it('the producer throws SemanticSearchRequestError (UB-VALIDATION-ERROR)', () => {
+    for (const criteria of MISSING) {
+      let thrown: unknown;
+      try {
+        runSemanticSearch(getGlobalRegistry(), criteria as unknown as SemanticSearchCriteria);
+      } catch (err) {
+        thrown = err;
+      }
+      expect(thrown).toBeInstanceOf(SemanticSearchRequestError);
+      expect((thrown as SemanticSearchRequestError).code).toBe('UB-VALIDATION-ERROR');
+      expect((thrown as Error).message).toMatch(/string "query"/);
+    }
+  });
+
+  it('the direct HTTP handler answers UB-VALIDATION-ERROR, not AI_SEMANTIC_SEARCH_ERROR', async () => {
+    for (const criteria of MISSING) {
+      const res = (await directHandlers().aiSemanticSearch!(
+        criteria as unknown as SemanticSearchCriteria
+      )) as { success: boolean; error?: string; code?: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe('UB-VALIDATION-ERROR');
+      expect(res.error).toMatch(/string "query"/);
+    }
+  });
+
+  it('the relay refuses it before anything is queued to a tab', async () => {
+    const queued: string[] = [];
+    const relay = relayDispatchingTo(async (action) => {
+      queued.push(action);
+      return { success: true };
+    });
+    for (const criteria of MISSING) {
+      const res = (await relay.aiSemanticSearch(
+        criteria as unknown as SemanticSearchCriteria,
+        {} as never
+      )) as { success: boolean; error?: string; code?: string };
+      expect(res.success).toBe(false);
+      expect(res.code).toBe('UB-VALIDATION-ERROR');
+      expect(res.error).toMatch(/string "query"/);
+    }
+    expect(queued).toEqual([]);
+  });
+
+  it('a dispatcher reached directly answers the typed refusal instead of throwing', async () => {
+    const res = await listener('aiSemanticSearch', { role: 'button' });
+    expect(res).toEqual(expect.objectContaining({ success: false, code: 'UB-VALIDATION-ERROR' }));
+    expect(res.error).toMatch(/string "query"/);
   });
 });

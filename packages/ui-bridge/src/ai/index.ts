@@ -445,7 +445,12 @@ export type {
 
 // Semantic search — the ONE producer every transport runs (the engine's HTTP
 // route, the relay command, and a host such as the qontinui-runner)
-export { runSemanticSearch } from './semantic-search';
+export {
+  runSemanticSearch,
+  SemanticSearchRequestError,
+  isSemanticSearchRequestError,
+  assertSemanticSearchCriteria,
+} from './semantic-search';
 export type { SemanticSearchRegistry } from './semantic-search';
 
 // Wait-for — declarative state polling (POST /ui-bridge/ai/wait-for)

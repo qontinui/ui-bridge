@@ -179,7 +179,7 @@ import {
   normalizeAssertionBatch,
 } from '../ai/nl-assertion-parser';
 import { find } from '../ai/find';
-import { runSemanticSearch } from '../ai/semantic-search';
+import { isSemanticSearchRequestError, runSemanticSearch } from '../ai/semantic-search';
 import { stateSourceFromRegistry, type StateRegistryLike } from '../ai/timeline-recorder';
 import { captureFormSnapshot, diffFormSnapshots } from '../ai/form-diff';
 import { discoverForms } from '../ai/form-discovery';
@@ -4194,6 +4194,8 @@ export function createHandlers(
         // `aiSemanticSearch` command — see `runSemanticSearch`.
         return success(runSemanticSearch(registry, criteria));
       } catch (err) {
+        // A request with no string `query` is refused, typed.
+        if (isSemanticSearchRequestError(err)) return error(err.message, err.code);
         return error((err as Error).message, 'AI_SEMANTIC_SEARCH_ERROR');
       }
     },
@@ -7171,11 +7173,14 @@ export function createHandlers(
           try {
             const domEl = document.querySelector(predicate.selector) as HTMLElement | null;
             if (domEl) {
+              // The requirement first, against the live node alone (no row
+              // `state`, so visibility and layout read the DOM) — as the relay
+              // path does — so a node that does not yet meet it costs no row
+              // build on every poll.
+              if (!requirementMet({}, domEl)) return null;
               // The row this wait REPORTS: built by the canonical materializer,
               // so it carries `role` and the §4.6 scrub like every other row.
-              const selectorRow = materializeSelectorMatch(domEl, predicate.selector);
-              if (!requirementMet(selectorRow, domEl)) return null;
-              return { element: selectorRow, domEl };
+              return { element: materializeSelectorMatch(domEl, predicate.selector), domEl };
             }
           } catch {
             // Invalid selector — treat as no match.

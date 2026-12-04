@@ -1883,15 +1883,22 @@ export class UIBridgeRegistry {
       }
 
       // Role matching. The role a hit reports (below) is this same value, so a
-      // reported role finds its element again.
-      const rowSemanticRole = semanticRole(
-        registeredRowRole(element.element, element.role),
-        element.type
-      );
+      // reported role finds its element again. Computed lazily — only when a
+      // role is asked for, or when a hit is built — and at most once per row.
+      let rowSemanticRoleMemo: string | undefined | null = null;
+      const rowSemanticRole = (): string | undefined => {
+        if (rowSemanticRoleMemo === null) {
+          rowSemanticRoleMemo = semanticRole(
+            registeredRowRole(element.element, element.role),
+            element.type
+          );
+        }
+        return rowSemanticRoleMemo;
+      };
       const wantedRole = requestedRole(criteria.role);
       if (wantedRole !== null) {
         // The one row rule: the registered row role, read by `semanticRole`.
-        if (rowSemanticRole === wantedRole) {
+        if (rowSemanticRole() === wantedRole) {
           scores.role = 1.0;
           if (1.0 > maxScore) {
             maxScore = 1.0;
@@ -1964,7 +1971,7 @@ export class UIBridgeRegistry {
           label: scrubContentByVerdict(element.label, redactionVerdict),
           tagName: element.element.tagName.toLowerCase(),
           // The role the search matched on (`semanticRole` of the registered row role).
-          role: rowSemanticRole,
+          role: rowSemanticRole(),
           accessibleName: emittedAccessibleName,
           actions: element.actions,
           state,

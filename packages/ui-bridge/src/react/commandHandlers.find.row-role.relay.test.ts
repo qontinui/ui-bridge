@@ -1,8 +1,10 @@
 /**
  * The relay `find` / `discover` rows (`elementToFindResult`) report the
- * registered row role — `registeredRowRole` (`core/a11y`): the W3C role first,
- * then the registration hint, then the kind — the same value
- * `/control/elements` and `serializeRegisteredElement` report.
+ * registered row role — `registeredRowRole` (`core/a11y`): an explicit
+ * recognised role, then the tag's implicit W3C role, then the registration
+ * hint, then an unrecognised computed role, then the raw hint — the same value
+ * `/control/elements` and `serializeRegisteredElement` report. There is no kind
+ * fallback: a role-less element registered with no hint reports no role.
  *
  * The rows used to echo the raw `role` attribute, so an unrecognised token
  * (`x-a`) hid the registered role and a tag's implicit role was never reported.

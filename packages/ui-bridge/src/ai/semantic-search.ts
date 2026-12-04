@@ -51,15 +51,55 @@ interface SemanticSearchElementView {
 }
 
 /**
+ * Thrown for a semantic-search request with no string `query` — refused rather
+ * than run, so the caller reads a typed `UB-VALIDATION-ERROR` instead of the raw
+ * `TypeError` `undefined.toLowerCase()` would throw. Every transport answers it
+ * with its `code`: the in-process handler from the error, and the relay before
+ * anything is queued to a tab (a tab's failure crosses the relay as its message
+ * alone, so a code it raised would not survive the trip). Still a `TypeError`.
+ */
+export class SemanticSearchRequestError extends TypeError {
+  readonly code = 'UB-VALIDATION-ERROR' as const;
+
+  constructor(detail: string) {
+    super(detail);
+    this.name = 'SemanticSearchRequestError';
+  }
+}
+
+/** Is `err` a {@link SemanticSearchRequestError}? Checks the name, so it is bundle-safe. */
+export function isSemanticSearchRequestError(err: unknown): err is SemanticSearchRequestError {
+  return err instanceof Error && err.name === 'SemanticSearchRequestError';
+}
+
+/**
+ * Refuse a semantic-search request that names no string `query`, with a
+ * {@link SemanticSearchRequestError}. `runSemanticSearch` calls it first; the
+ * relay calls it before queueing the command.
+ */
+export function assertSemanticSearchCriteria(
+  criteria: unknown
+): asserts criteria is SemanticSearchCriteria {
+  const query = (criteria as { query?: unknown } | null | undefined)?.query;
+  if (typeof query !== 'string') {
+    throw new SemanticSearchRequestError(
+      `semantic search requires a string "query" (got ${query === null ? 'null' : typeof query})`
+    );
+  }
+}
+
+/**
  * Run a semantic search over `registry`'s registered elements.
  *
- * Throws what the registry read throws; the HTTP handler maps that to
- * `AI_SEMANTIC_SEARCH_ERROR`.
+ * A request with no string `query` throws a {@link SemanticSearchRequestError}
+ * (`UB-VALIDATION-ERROR`) before the registry is read. Otherwise throws what the
+ * registry read throws; the HTTP handler maps that to `AI_SEMANTIC_SEARCH_ERROR`.
  */
 export function runSemanticSearch(
   registry: SemanticSearchRegistry,
   criteria: SemanticSearchCriteria
 ): SemanticSearchResponse {
+  assertSemanticSearchCriteria(criteria);
   const startTime = performance.now();
 
   // Get all elements

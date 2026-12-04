@@ -58,7 +58,7 @@ import { getGlobalStubRegistry, validateStubRequest, type StubRequestSpec } from
 import { NetworkRequestTracker } from '../network/tracker';
 import { isRelayOwnTraffic, __clearRelayTrafficForTest } from '../relay/relay-traffic';
 import { getGlobalBookmarkStore } from '../ai/bookmarks';
-import { runSemanticSearch } from '../ai/semantic-search';
+import { isSemanticSearchRequestError, runSemanticSearch } from '../ai/semantic-search';
 import type {
   ActionDiffResult,
   ActionWithDiffRequest,
@@ -841,9 +841,11 @@ function elementToFindResult(
     // other projection's.
     label: scrubContent(e.label, e.element),
     tagName: e.element.tagName.toLowerCase(),
-    // The registered row role (`registeredRowRole`, `core/a11y`): W3C role
-    // first, then the registration hint, then the kind — the same value
-    // `/control/elements` and `serializeRegisteredElement` report.
+    // The registered row role (`registeredRowRole`, `core/a11y`): an explicit
+    // recognised role, then the tag's implicit W3C role, then the registration
+    // hint, then an unrecognised computed role, then the raw hint — the same
+    // value `/control/elements` and `serializeRegisteredElement` report. There
+    // is no kind fallback: a role-less element with no hint reports none.
     role: registeredRowRole(e.element, e.role),
     // §4.6: accessibleName reaches the client — scrub the scraped aria-label
     // (and the label fallback) against the element's boundary.
@@ -3609,8 +3611,15 @@ export async function executeCommand(
       // The SAME producer the direct transport runs — see `runSemanticSearch`.
       // It answers `SemanticSearchResponse` and honours `query`; this case once
       // ran `SearchEngine.search`, which has no `query` and answered
-      // `{ results, total, timestamp }`.
-      return runSemanticSearch(registry, payload as unknown as SemanticSearchCriteria);
+      // `{ results, total, timestamp }`. A request with no string `query` is
+      // refused, typed — the relay refuses it before it is queued, so this
+      // answer is for a caller that reaches the dispatcher directly.
+      try {
+        return runSemanticSearch(registry, payload as unknown as SemanticSearchCriteria);
+      } catch (err) {
+        if (!isSemanticSearchRequestError(err)) throw err;
+        return { success: false, error: err.message, code: err.code };
+      }
 
     // ======================================================================
     // Change Tracking & Buffer

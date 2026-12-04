@@ -3,8 +3,9 @@
  * The server package's `getElements` / `getElement` (`/control/elements`,
  * `/control/element/:id`) answer serialized rows (`serializeRegisteredElement`
  * in `@qontinui/ui-bridge`), so each row's `role` is the registered row role —
- * `registeredRowRole`: the W3C role first, then the registration hint, then
- * the kind — the same value the engine's rows carry.
+ * `registeredRowRole`: an explicit recognised role, then the tag's implicit
+ * W3C role, then the registration hint, then an unrecognised computed role,
+ * then the raw hint (no kind fallback) — the same value the engine's rows carry.
  *
  * They used to return the raw `RegisteredElement` objects, whose `role` is the
  * bare registration hint: an `<a href>` registered with role `button` read
