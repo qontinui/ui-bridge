@@ -860,15 +860,15 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   // finds it again knows to take the base id. (A route-change reset forgets no
   // node it still registers: a numbered node stays registered across it and
   // takes the base id back through its waiter entry and `offerAwaitedIds`.)
-  // Elements this hook reported to `onRegister`. The removal handler reports
-  // each of them to `onUnregister` exactly once, even when its row was already
-  // removed or taken by another path, and reports no row it never registered
-  // (a `useUIElement` row it only recorded).
-  const reportedRegisteredRef = useRef(new WeakSet<HTMLElement>());
-
   const numberedRef = useRef(
     new WeakMap<HTMLElement, { base: string; numbered: string; holderHash: string }>()
   );
+
+  // Elements this hook reported to `onRegister`. The removal handler closes
+  // each pair with `onUnregister`, also when another path already removed the
+  // row, and reports no row it never registered (a `useUIElement` row it only
+  // recorded). The prune and effect-cleanup paths report nothing, as before.
+  const reportedRegisteredRef = useRef(new WeakSet<HTMLElement>());
 
   const awaitId = useCallback(
     (id: string, element: HTMLElement, kind: 'content' | 'interactive'): void => {
@@ -1432,8 +1432,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         bridge.registry.unregisterElement(id, undefined, element);
       }
       // `onUnregister` pairs with the `onRegister` this hook reported, whoever
-      // removed the row.
-      if (reportedRegisteredRef.current.delete(element)) onUnregister?.(id);
+      // removed the row, unless another node now holds the id: it is live.
+      const holder = bridge.registry.getElement(id)?.element;
+      const takenByAnother = holder !== undefined && holder !== element;
+      if (reportedRegisteredRef.current.delete(element) && !takenByAnother) onUnregister?.(id);
     },
     [bridge, onUnregister]
   );
