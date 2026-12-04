@@ -172,6 +172,29 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     expect(holderOf(registry, HEADER_ID)).toBe(incoming);
   });
 
+  it('T2b the waiter the hidden holder was released for takes the id ahead of an earlier waiter that declines it', async () => {
+    const outgoing = header();
+    const oldPage = page(outgoing);
+    document.body.appendChild(oldPage);
+    render(<Harness />);
+    await flush();
+
+    // Two rendered headers wait for the id, in this order. The first then
+    // stops naming it, so it no longer takes it; the second still does.
+    const declines = header();
+    const takes = header();
+    document.body.appendChild(page(declines));
+    document.body.appendChild(page(takes));
+    await flush();
+    expect(holderOf(registry, HEADER_ID)).toBe(outgoing);
+    declines.setAttribute('data-ui-bridge-content', 'shell.header.other');
+    await flush();
+
+    hide(oldPage);
+    await flush();
+    expect(holderOf(registry, HEADER_ID)).toBe(takes);
+  });
+
   it('T3 interactive, unstamped: the live nav link registers under the plain id, with no number', async () => {
     const outgoing = navLink();
     const oldPage = page(outgoing);
