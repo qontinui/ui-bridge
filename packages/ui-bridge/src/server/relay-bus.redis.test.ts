@@ -1016,8 +1016,9 @@ describe('RedisRelayBus — a rejected SUBSCRIBE is retried and counted until co
           for (let i = 0; i < 5; i++) bus.subscribeCommands('tab-1', () => undefined);
         },
       });
-      // One retry of the refused tab channel (from the first registration), then `ready`
-      // re-issues only the broadcast channel: the tab channel's SUBSCRIBE is still outstanding.
+      // The close counted both channels, so the first registration retries both (the tab
+      // channel is refused again, broadcast succeeds); the other four find a SUBSCRIBE
+      // pending, and `ready` re-issues neither.
       expect(sub.writes).toEqual(['subscribe', 'subscribe', 'subscribe', 'subscribe']);
       await settle();
       // That outstanding tab SUBSCRIBE was rejected again: still counted.
@@ -1180,7 +1181,9 @@ describe('RedisRelayBus.close — a never-connected client is disconnected, not 
 /**
  * Type-level, enforced by `npm run typecheck` (tsconfig.type-tests.json): the real
  * ioredis class must satisfy the constructor a consumer injects. A type query, so
- * the mocked `ioredis` above is never evaluated by it.
+ * the mocked `ioredis` above is never evaluated by it. `RedisLike` declares its
+ * members with method syntax, whose parameters are checked bivariantly, so this
+ * pins each member's presence and return shape, not every parameter type.
  */
 type IoredisSatisfiesConstructor = typeof import('ioredis').default extends RedisConstructorLike
   ? true

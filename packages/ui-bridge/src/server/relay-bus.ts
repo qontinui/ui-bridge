@@ -280,7 +280,8 @@ export interface RelayBusReadiness {
    * until each connection has sent its first command: ioredis leaves such a
    * client in status `wait`, with no socket, until something is sent on it — a
    * SUBSCRIBE dials only the subscriber, and the publisher waits for its first
-   * publish or other write.
+   * command of any kind (a publish, a holder write, or a read such as
+   * `isTabKnown`).
    */
   state: 'ready' | 'not-ready' | 'closed';
   /** The publisher connection's status. */
