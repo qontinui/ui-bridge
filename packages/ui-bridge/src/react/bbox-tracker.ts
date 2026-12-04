@@ -63,9 +63,11 @@ interface Tracked {
  */
 class BboxTrackerGroup {
   private tracked = new Map<string, Tracked>();
-  /** Reverse lookup so IntersectionObserver callbacks can find the tracker
-   *  for a given DOM element in O(1). */
-  private byElement = new WeakMap<Element, Tracked>();
+  /** The live lazy trackers on each node, so an IntersectionObserver entry
+   *  reaches every tracker of its target. One node can carry several (an
+   *  interactive row and a semantic content row under two ids), and the
+   *  node stays observed until the last of them stops. */
+  private lazyByElement = new WeakMap<Element, Set<Tracked>>();
   private scrollListener: (() => void) | null = null;
   private resizeListener: (() => void) | null = null;
   private intersectionObserver: IntersectionObserver | null = null;
@@ -96,18 +98,25 @@ class BboxTrackerGroup {
       inViewport: !lazy,
     };
     this.tracked.set(id, entry);
-    this.byElement.set(element, entry);
     this.ensureGlobalListeners();
 
     if (lazy) {
       this.ensureIntersectionObserver();
       if (this.intersectionObserver) {
+        const peers = this.lazyByElement.get(element) ?? new Set<Tracked>();
+        const peerInViewport = [...peers].some((peer) => peer.inViewport);
+        peers.add(entry);
+        this.lazyByElement.set(element, peers);
+        // Observing a node already observed is a no-op that delivers no
+        // entry, so a tracker joining a peer takes the peer's viewport state.
         this.intersectionObserver.observe(element);
-        // Initial measurement is deferred to the first IntersectionObserver
-        // callback (fires on the next microtask for elements that start in
-        // the viewport). We do NOT measure synchronously here — doing so
-        // would force layout on every auto-registered element at mount
-        // time, which is exactly the cost lazy mode exists to avoid.
+        if (peerInViewport) this.enterViewport(entry);
+        // Otherwise the initial measurement is deferred to the first
+        // IntersectionObserver callback (fires on the next microtask for
+        // elements that start in the viewport). We do NOT measure
+        // synchronously here — doing so would force layout on every
+        // auto-registered element at mount time, which is exactly the cost
+        // lazy mode exists to avoid.
       } else {
         // No IntersectionObserver available (SSR, bare JSDOM). Fall back
         // to eager tracking so consumers never end up with trackers that
@@ -151,11 +160,15 @@ class BboxTrackerGroup {
   }
 
   private teardown(entry: Tracked): void {
-    const id = entry.id;
     entry.resizeObserver?.disconnect();
-    this.intersectionObserver?.unobserve(entry.element);
-    this.byElement.delete(entry.element);
-    this.tracked.delete(id);
+    const peers = this.lazyByElement.get(entry.element);
+    if (peers?.delete(entry) && peers.size === 0) {
+      // The last lazy tracker on this node: stop observing it. While another
+      // remains, the node stays observed so that tracker keeps its entries.
+      this.lazyByElement.delete(entry.element);
+      this.intersectionObserver?.unobserve(entry.element);
+    }
+    this.tracked.delete(entry.id);
 
     if (this.tracked.size === 0) {
       this.teardownGlobalListeners();
@@ -169,7 +182,7 @@ class BboxTrackerGroup {
       entry.resizeObserver?.disconnect();
     }
     this.tracked.clear();
-    this.byElement = new WeakMap();
+    this.lazyByElement = new WeakMap();
     this.teardownGlobalListeners();
     this.teardownIntersectionObserver();
   }
@@ -303,28 +316,32 @@ class BboxTrackerGroup {
 
   private handleIntersections(entries: IntersectionObserverEntry[]): void {
     for (const io of entries) {
-      const entry = this.byElement.get(io.target);
-      if (!entry) continue;
-
-      const wasInViewport = entry.inViewport;
-      entry.inViewport = io.isIntersecting;
-
-      if (io.isIntersecting && !wasInViewport) {
-        // Entered viewport: attach ResizeObserver and take an initial
-        // measurement so the registry bbox reflects the current layout
-        // as soon as the element becomes visible.
-        this.attachResizeObserver(entry);
-        this.measure(entry.id);
-      } else if (!io.isIntersecting && wasInViewport) {
-        // Left viewport: tear down the ResizeObserver to cap active
-        // observer count at visible-element count. The last-known bbox
-        // stays in the registry — runner's click resolution checks
-        // `visible` (and viewport intersection implicitly) via the same
-        // snapshot read, so a stale off-screen bbox can't cause a wrong
-        // click; it just fails the visibility gate.
-        this.detachResizeObserver(entry);
+      for (const entry of this.lazyByElement.get(io.target) ?? []) {
+        if (io.isIntersecting && !entry.inViewport) {
+          this.enterViewport(entry);
+        } else if (!io.isIntersecting && entry.inViewport) {
+          // Left viewport: tear down the ResizeObserver to cap active
+          // observer count at visible-element count. The last-known bbox
+          // stays in the registry — runner's click resolution checks
+          // `visible` (and viewport intersection implicitly) via the same
+          // snapshot read, so a stale off-screen bbox can't cause a wrong
+          // click; it just fails the visibility gate.
+          entry.inViewport = false;
+          this.detachResizeObserver(entry);
+        }
       }
     }
+  }
+
+  /**
+   * A lazy tracker's node entered the viewport: attach its ResizeObserver and
+   * take an initial measurement so the registry bbox reflects the current
+   * layout as soon as the element becomes visible.
+   */
+  private enterViewport(entry: Tracked): void {
+    entry.inViewport = true;
+    this.attachResizeObserver(entry);
+    this.measure(entry.id);
   }
 }
 

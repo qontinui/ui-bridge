@@ -197,3 +197,140 @@ describe('trackElementBbox: an untracker stops only the tracker it was returned 
     expect(registry.getElement('x')?.bbox).toEqual({ x: 70, y: 80, width: 50, height: 30 });
   });
 });
+
+/**
+ * A stand-in for the browser's IntersectionObserver: it records the nodes it
+ * observes and the ones it stops observing, and `fire` delivers an entry for
+ * a node the way the browser does when the node crosses the viewport edge —
+ * only while the node is observed.
+ */
+class FakeIntersectionObserver {
+  static instances: FakeIntersectionObserver[] = [];
+  readonly targets = new Set<Element>();
+  readonly unobserved: Element[] = [];
+
+  constructor(private readonly callback: IntersectionObserverCallback) {
+    FakeIntersectionObserver.instances.push(this);
+  }
+
+  observe(target: Element): void {
+    this.targets.add(target);
+  }
+
+  unobserve(target: Element): void {
+    this.unobserved.push(target);
+    this.targets.delete(target);
+  }
+
+  disconnect(): void {
+    this.targets.clear();
+  }
+
+  fire(target: Element, isIntersecting: boolean): void {
+    if (!this.targets.has(target)) return;
+    const entry = { target, isIntersecting } as IntersectionObserverEntry;
+    this.callback([entry], this as unknown as IntersectionObserver);
+  }
+}
+
+describe('trackElementBbox: lazy trackers driven by the IntersectionObserver', () => {
+  let registry: UIBridgeRegistry;
+  let node: HTMLButtonElement;
+  let holder: HTMLDivElement;
+  const rects = new Map<Element, DOMRect>();
+  const untrackers: Array<() => void> = [];
+
+  /** The registry's one shared IntersectionObserver. */
+  const io = () => {
+    const [observer] = FakeIntersectionObserver.instances;
+    if (!observer) throw new Error('no IntersectionObserver was created');
+    return observer;
+  };
+
+  /** `node` moves to `rect` and crosses into the viewport. */
+  const enter = (rect: DOMRect) => {
+    rects.set(node, rect);
+    io().fire(node, true);
+  };
+
+  const leave = () => io().fire(node, false);
+
+  beforeEach(() => {
+    FakeIntersectionObserver.instances = [];
+    vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return rects.get(this) ?? new DOMRect(0, 0, 0, 0);
+    });
+    registry = new UIBridgeRegistry();
+    node = document.createElement('button');
+    holder = document.createElement('div');
+    document.body.append(node, holder);
+  });
+
+  afterEach(() => {
+    for (const untrack of untrackers.splice(0)) untrack();
+    rects.clear();
+    node.remove();
+    holder.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('does not write onto the row another node took when its node enters the viewport', () => {
+    registry.registerElement('x', node, { origin: 'auto' });
+    untrackers.push(trackElementBbox(registry, 'x', node, { lazy: true }));
+
+    // Entering the viewport measures the node while it holds its row.
+    enter(new DOMRect(10, 20, 50, 30));
+    expect(registry.getElement('x')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
+
+    // Another node takes the id; the next entry must not land on its row.
+    registry.registerElement('x', holder, { origin: 'auto' });
+    registry.updateElementBbox('x', SENTINEL, true);
+    leave();
+    enter(new DOMRect(70, 80, 50, 30));
+
+    expect(registry.getElement('x')?.element).toBe(holder);
+    expect(registry.getElement('x')?.bbox).toEqual(SENTINEL);
+    expect(registry.getElement('x')?.visible).toBe(true);
+  });
+
+  it('stopping one of two trackers on a node leaves the other observed and measuring', () => {
+    // Two rows on one node under two ids (an interactive row and a semantic
+    // content row), each with its own lazy tracker.
+    registry.registerElement('a', node, { origin: 'auto' });
+    registry.registerElement('b', node, { origin: 'auto' });
+    const untrackA = trackElementBbox(registry, 'a', node, { lazy: true });
+    const untrackB = trackElementBbox(registry, 'b', node, { lazy: true });
+    untrackers.push(untrackA, untrackB);
+
+    enter(new DOMRect(10, 20, 50, 30));
+    expect(registry.getElement('a')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
+    expect(registry.getElement('b')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
+
+    // Stopping `a` keeps the node observed, so `b` still gets its entries.
+    untrackA();
+    expect(io().unobserved).not.toContain(node);
+    leave();
+    enter(new DOMRect(70, 80, 50, 30));
+    expect(registry.getElement('b')?.bbox).toEqual({ x: 70, y: 80, width: 50, height: 30 });
+    expect(registry.getElement('a')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
+
+    // Stopping the last tracker on the node stops observing it, once.
+    untrackB();
+    expect(io().unobserved.filter((t) => t === node)).toHaveLength(1);
+  });
+
+  it('a tracker joining a node already in the viewport measures without a new entry', () => {
+    registry.registerElement('a', node, { origin: 'auto' });
+    registry.registerElement('b', node, { origin: 'auto' });
+    untrackers.push(trackElementBbox(registry, 'a', node, { lazy: true }));
+    enter(new DOMRect(10, 20, 50, 30));
+
+    // The browser delivers no entry for a node it already observes.
+    untrackers.push(trackElementBbox(registry, 'b', node, { lazy: true }));
+    expect(registry.getElement('b')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
+  });
+});
