@@ -1458,6 +1458,32 @@ export class UIBridgeRegistry {
   }
 
   /**
+   * @internal Re-tag the element registered under `id` with the current page
+   * route, as registering it now would tag it, keeping the per-window route
+   * tally consistent: the id leaves its old route bucket and joins the new one.
+   * Ownership-guarded like {@link unregisterElement}: a no-op returning `false`
+   * when `id` is not registered to `expectedElement`. Emits nothing.
+   *
+   * It always writes the current `window.location.pathname` (or `undefined`
+   * outside a DOM). A row registered with an explicit `route` option, or with
+   * `route: null`, would have that choice overwritten. Its one caller,
+   * `useAutoRegister`'s route-change reset, keeps a still-valid scanner row
+   * registered instead of re-registering it, and passes only rows it
+   * registered itself, never with a `route` option. Not a user-facing API.
+   */
+  retagElementRoute(id: string, expectedElement: HTMLElement): boolean {
+    const registered = this.findElement(id);
+    if (!registered || registered.element !== expectedElement) return false;
+    const route = this.currentRoute();
+    if (registered.route === route) return true;
+    const windowLabel = registered.windowLabel ?? UIBridgeRegistry.DEFAULT_WINDOW_LABEL;
+    this.decrementRouteCount(windowLabel, registered.route, id);
+    registered.route = route;
+    this.incrementRouteCount(windowLabel, route, id);
+    return true;
+  }
+
+  /**
    * Register a content (non-interactive) element
    */
   registerContentElement(
@@ -3234,13 +3260,30 @@ export class UIBridgeRegistry {
   }
 
   /**
-   * Clear all registrations
+   * Clear all registrations: elements, components, workflows, states, state
+   * groups, transitions, active states, the route tally, the
+   * `everHadRegistrations` latch, the last snapshot identity, and every
+   * source's content-dropped count (made pending).
+   *
+   * It KEEPS what belongs to a subscriber rather than to the registered page:
+   * the `on()` event listeners and the `discoveryRescanners`. Each is removed
+   * by the closure its subscriber was handed, and dropping one here would
+   * leave that subscriber silently deaf for the rest of the registry's life.
+   * The `subscribe()` store listeners are kept too, and woken: the cached
+   * snapshot is dropped and they are notified after the microtask, so a
+   * `useSyncExternalStore` consumer sees the teardown.
+   *
+   * Subscribers are NOT told about the dropped rows: no `element:unregistered`
+   * (or other per-row event) is emitted for them. `clear()` is a teardown for
+   * tests and hosts. No production path in this package calls it: its only
+   * non-test caller is {@link resetGlobalRegistry}, which the provider
+   * deliberately never calls; `useAutoRegister`'s route-change reset releases
+   * its own rows one by one instead.
    */
   clear(): void {
     this.elementsByWindow.clear();
     this.components.clear();
     this.workflows.clear();
-    this.eventListeners.clear();
     this.states.clear();
     this.stateGroups.clear();
     this.transitions.clear();
@@ -3260,9 +3303,10 @@ export class UIBridgeRegistry {
     // registry has never been snapshotted again, which is UNKNOWN rather than
     // a stale identity the action path could reject against.
     this.lastSnapshotIdentity = null;
-    // `discoveryRescanners` is NOT cleared: they belong to the discovery that
-    // installed them, which outlives a route change or an auth re-scan (both
-    // call this) and uninstalls them itself on unmount.
+    // `eventListeners` and `discoveryRescanners` are NOT cleared: each belongs
+    // to the subscriber or discovery that installed it, which outlives this
+    // teardown and removes it itself.
+    this.notifyStoreListeners();
   }
 
   /**
