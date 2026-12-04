@@ -1432,10 +1432,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         bridge.registry.unregisterElement(id, undefined, element);
       }
       // `onUnregister` pairs with the `onRegister` this hook reported, whoever
-      // removed the row, unless another node now holds the id: it is live.
-      const holder = bridge.registry.getElement(id)?.element;
-      const takenByAnother = holder !== undefined && holder !== element;
-      if (reportedRegisteredRef.current.delete(element) && !takenByAnother) onUnregister?.(id);
+      // removed the row, unless the id is still registered (another node took
+      // it, or a `useUIElement` took this node's row): that id is live.
+      const idIsLive = bridge.registry.getElement(id) !== undefined;
+      if (reportedRegisteredRef.current.delete(element) && !idIsLive) onUnregister?.(id);
     },
     [bridge, onUnregister]
   );

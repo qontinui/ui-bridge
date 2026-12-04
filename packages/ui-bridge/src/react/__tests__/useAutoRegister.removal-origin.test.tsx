@@ -173,6 +173,27 @@ describe('useAutoRegister removal paths keep a useUIElement row', () => {
     expect(onUnregister.mock.calls.filter(([id]) => id === 'plain.gone')).toHaveLength(1);
   });
 
+  it('an id another registration now holds is not reported to onUnregister', async () => {
+    const view = render(<App />);
+    await settle();
+    const first = document.createElement('button');
+    first.type = 'button';
+    first.setAttribute('data-ui-bridge-test-id', 'plain.taken');
+    first.textContent = 'Taken';
+    view.getByTestId('b').appendChild(first);
+    await settle();
+    expect(registry!.getElement('plain.taken')?.origin).toBe('auto');
+
+    // Another registration takes the id: on another node, then on this one.
+    const other = document.createElement('div');
+    registry!.unregisterElement('plain.taken', undefined, first);
+    registry!.registerElement('plain.taken', other, { type: 'custom', origin: 'hook' });
+    first.remove();
+    await settle();
+    expect(registry!.getElement('plain.taken')?.element).toBe(other);
+    expect(onUnregister).not.toHaveBeenCalledWith('plain.taken');
+  });
+
   it('control: an auto row on a removed node is still unregistered, keeping the remount cache', async () => {
     resetGlobalRegistry();
     function Plain() {
