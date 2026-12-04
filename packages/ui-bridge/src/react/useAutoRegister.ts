@@ -783,9 +783,14 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   // had the base id: the base id, the numbered id, and the holder's
   // fingerprint at that moment. A numbered node takes the base id back only
   // while its own fingerprint still matches the holder's — the same node
-  // re-rendered on the next page (a shell nav link), not a different one that
-  // happened to derive the same id (the second of two list rows, which keeps
-  // its number when the first row is deleted). A WeakMap, and never reset with
+  // re-rendered on the next page (a shell nav link). A node with another
+  // accessible name, role or structural path (a second list row with its own
+  // label) keeps its number when the first leaves, and so does a direct
+  // sibling of the holder, which never waits at all. The fingerprint carries
+  // no sibling index, so two non-sibling nodes that read the same in every
+  // respect (two "Edit" links sharing one test id, each in its own row) are
+  // indistinguishable: the second takes the plain id when the first leaves.
+  // A WeakMap, and never reset with
   // the registry: after `resetAndRescan` the node still carries the numbered
   // stamp this hook wrote, and this is how a rescan knows to take the base id.
   const numberedRef = useRef(
@@ -1058,7 +1063,13 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           id = `${id}-${suffix}`;
           // The base id is held by another CONNECTED node. If that node leaves
           // and this one is the same node re-rendered, it moves to the base id.
-          if (existing.element && existing.element !== element) {
+          // A direct sibling is a duplicate rendered beside it, not a page
+          // swap, and keeps its number.
+          if (
+            existing.element &&
+            existing.element !== element &&
+            existing.element.parentElement !== element.parentElement
+          ) {
             awaitedBase = {
               base: baseId,
               holderHash: computeElementFingerprint(existing.element).hash,
@@ -1421,19 +1432,29 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           if (!sameNodeAs(element, record.holderHash)) continue;
           // Move it off `<id>-<n>`: its tracker stops before the new one
           // starts. The stamp is rewritten only where this hook wrote it: on
-          // the numbered id, with stamping on.
+          // the numbered id, with stamping on. The base registration comes
+          // FIRST: removing `<id>-<n>` first would, under
+          // `preserveIdAcrossRemount`, record this node's fingerprint against
+          // `<id>-<n>`, and the registry would hand that id straight back.
           const stamped = element.getAttribute('data-ui-bridge-id') === numbered;
           const untrack = bboxUntrackersRef.current.get(numbered);
           untrack?.();
           bboxUntrackersRef.current.delete(numbered);
-          registry.unregisterElement(numbered, undefined, element);
-          registeredElementsRef.current.delete(element);
-          onUnregister?.(numbered);
-          commitInteractiveRegistration(element, id, writeStableAttribute !== false && stamped);
+          const moved = commitInteractiveRegistration(
+            element,
+            id,
+            writeStableAttribute !== false && stamped
+          );
+          if (moved !== numbered) {
+            registry.unregisterElement(numbered, undefined, element);
+            onUnregister?.(numbered);
+          }
           break;
         }
         if (numbered === undefined && element.getAttribute('data-ui-bridge-id') === id) {
-          // Stamped with `id` and never registered: register it now.
+          // Stamped with `id` and never registered: register it now, if it is
+          // still one the scan would register (visible, not excluded).
+          if (!shouldRegister(element)) continue;
           commitInteractiveRegistration(element, id, false);
           break;
         }
@@ -1445,6 +1466,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     bridge,
     releaseIfStale,
     sameNodeAs,
+    shouldRegister,
     registerSemanticContentElement,
     commitInteractiveRegistration,
     onUnregister,

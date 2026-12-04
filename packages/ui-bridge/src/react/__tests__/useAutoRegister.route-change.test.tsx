@@ -256,6 +256,69 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     expect(registry.getElement('shell.nav.link-products')).toBeUndefined();
   });
 
+  it('T3c preserveIdAcrossRemount: the numbered nav link still moves to the plain id', async () => {
+    registry = new UIBridgeRegistry({ preserveIdAcrossRemount: true });
+    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    const oldPage = page(navLink());
+    document.body.appendChild(oldPage);
+    render(<Harness />);
+    await flush();
+    const incoming = navLink();
+    document.body.appendChild(page(incoming));
+    await flush();
+    oldPage.remove();
+    await flush();
+    expect(registry.getElement('shell.nav.link-products')?.element).toBe(incoming);
+    expect(registry.getElement('shell.nav.link-products-1')).toBeUndefined();
+    expect(incoming.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products');
+  });
+
+  it('T6c direct siblings with the same name and id are duplicates: the second keeps its number', async () => {
+    const list = document.createElement('div');
+    const first = navLink('Edit');
+    const second = navLink('Edit');
+    list.append(first, second);
+    document.body.appendChild(list);
+    render(<Harness />);
+    await flush();
+    expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(second);
+    first.remove();
+    await flush();
+    expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(second);
+  });
+
+  it('T6d non-siblings that read the same in every respect are indistinguishable: the second takes the plain id', async () => {
+    const rowA = page(navLink('Edit'));
+    const rowB = page(navLink('Edit'));
+    document.body.append(rowA, rowB);
+    render(<Harness />);
+    await flush();
+    const second = rowB.firstElementChild as HTMLElement;
+    expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(second);
+    rowA.remove();
+    await flush();
+    // Pinned on purpose: the fingerprint carries no sibling index.
+    expect(registry.getElement('shell.nav.link-products')?.element).toBe(second);
+  });
+
+  it('a stamped waiter that became excluded is not registered when the id frees', async () => {
+    const holder = navLink();
+    const holderPage = page(holder);
+    document.body.appendChild(holderPage);
+    registry.registerElement('shell.nav.link-products', holder, { origin: 'auto' });
+    const live = navLink();
+    live.setAttribute('data-ui-bridge-id', 'shell.nav.link-products');
+    document.body.appendChild(page(live));
+    render(<Harness />);
+    await flush();
+    live.setAttribute('data-bridge-invisible', 'true');
+    holderPage.remove();
+    registry.unregisterElement('shell.nav.link-products', undefined, holder);
+    document.body.appendChild(document.createElement('span'));
+    await flush();
+    expect(registry.getElement('shell.nav.link-products')).toBeUndefined();
+  });
+
   it('T7 a numbered stamp the hook wrote takes its base id back after a route-change reset', async () => {
     const outgoing = navLink();
     const oldPage = page(outgoing);
