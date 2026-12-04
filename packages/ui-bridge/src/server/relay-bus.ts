@@ -164,6 +164,8 @@ export interface RedisLike {
   on(event: 'error', cb: (err: unknown) => void): unknown;
   /** The connection is (again) ready for commands: after its first connect and after every reconnect. */
   on(event: 'ready', cb: () => void): unknown;
+  /** The connection closed; ioredis may reconnect it. */
+  on(event: 'close', cb: () => void): unknown;
   /** ZADD key score member. */
   zadd(key: string, score: number, member: string): Promise<unknown>;
   /** ZREM key member. */
@@ -187,8 +189,11 @@ export interface RedisLike {
   quit(): Promise<unknown>;
   /** Close the connection at once, sending nothing (ioredis has it; a client without it is quit). */
   disconnect?(): void;
-  /** A second connection with the same options: ioredis's `duplicate()` inherits them. */
-  duplicate(): RedisLike;
+  /**
+   * A second connection with the same options, each key of `override` replacing
+   * the inherited value, as ioredis's `duplicate(override)` does.
+   */
+  duplicate(override?: Record<string, unknown>): RedisLike;
 }
 
 /**
@@ -244,7 +249,11 @@ export interface RedisRelayBusOptions {
   /**
    * Passed to `Redis` as its second argument — e.g. `{ lazyConnect: true }` for
    * a construction that must open no socket. The subscriber connection inherits
-   * it through `duplicate()`.
+   * it through `duplicate()`, with one exception: the subscriber always gets
+   * `autoResubscribe: false`, whatever is passed here. The bus re-subscribes
+   * every channel itself on each `ready` and handles each reply; ioredis's own
+   * re-subscribe would send a second SUBSCRIBE whose rejection it leaves
+   * unhandled, which is fatal to a default Node process.
    */
   redisOptions?: Record<string, unknown>;
   /**
@@ -284,14 +293,18 @@ export interface RelayBusReadiness {
    *    with the command queued), or
    *  - the subscriber reaches `ready` — on its first connect and after every
    *    reconnect — at which point the bus re-issues SUBSCRIBE for EVERY channel
-   *    with a handler (ioredis's own re-subscribe can be rejected unobserved),
+   *    with a handler (the bus re-subscribes, not ioredis: the subscriber runs
+   *    with `autoResubscribe: false`, see {@link RedisRelayBusOptions.redisOptions}),
    *
-   * until a SUBSCRIBE for it resolves. A channel's first SUBSCRIBE is not
-   * counted while it is in flight. Messages published on a counted channel may
-   * not reach this instance. The bus retries a rejected one on the subscriber's
-   * next `ready` and on the channel's next handler registration, with at most
-   * one SUBSCRIBE per channel outstanding; `state` reads `not-ready` while this
-   * is above 0.
+   * until a SUBSCRIBE for it resolves. The first SUBSCRIBE of a channel
+   * registered while the subscriber is ready is not counted while it is in
+   * flight; a channel registered before the first `ready` is counted from that
+   * `ready` on. Messages published on a counted channel may not reach this
+   * instance. The bus retries a rejected SUBSCRIBE, and one whose reply a
+   * dropped connection lost (ioredis with `autoResendUnfulfilledCommands:
+   * false`), on the subscriber's next `ready`, and a rejected one also on the
+   * channel's next handler registration, with at most one SUBSCRIBE per channel
+   * outstanding per connection; `state` reads `not-ready` while this is above 0.
    */
   unconfirmedChannels: number;
   /**
@@ -593,17 +606,19 @@ export class RedisRelayBus implements RelayBus {
   /** channel -> set of handlers (untyped envelope; narrowed per channel kind). */
   private readonly handlers = new Map<string, Set<(env: never) => void>>();
   /**
-   * Channels in {@link handlers} whose last SUBSCRIBE was rejected, so the server
-   * may not deliver them (see {@link RelayBusReadiness.unconfirmedChannels}).
-   * ioredis re-subscribes on reconnect only the channels the server confirmed,
-   * so these are retried by the bus itself.
+   * Channels in {@link handlers} the server may not deliver (see
+   * {@link RelayBusReadiness.unconfirmedChannels}): their SUBSCRIBE was rejected,
+   * or was re-issued on the subscriber's `ready` and has not resolved yet. Each
+   * leaves the set when a SUBSCRIBE for it resolves.
    */
   private readonly unconfirmed = new Set<string>();
   /**
    * The outstanding SUBSCRIBE per channel, as an identity token, so a channel
    * never has two in flight. An UNSUBSCRIBE drops the channel's entry, so a
-   * later registration sends a SUBSCRIBE ordered after it, and the dropped
-   * attempt's settlement is ignored.
+   * later registration sends a SUBSCRIBE ordered after it; the subscriber's
+   * `close` drops every entry, because a reply in flight may never come
+   * (`autoResendUnfulfilledCommands: false`) and the next `ready` must re-issue.
+   * A dropped attempt's settlement is ignored.
    */
   private readonly pendingSubscribe = new Map<string, object>();
   /** This instance's member in a tab's holder set (see {@link TAB_HOLDERS_PREFIX}). */
@@ -628,9 +643,12 @@ export class RedisRelayBus implements RelayBus {
     // embedder's handler would see the raw error. Both clients report sanitised.
     this.pub.on('error', (err) => this.noteError('pub connection error', 'pub', err));
     this.sub.on('error', (err) => this.noteError('sub connection error', 'sub', err));
-    // A (re)connected subscriber holds only what ioredis re-subscribed, and a
-    // rejection of that re-subscribe reaches nobody: re-issue every channel and
-    // count it until the server confirms it. SUBSCRIBE is idempotent.
+    // A dropped connection may lose the replies in flight: forget every outstanding
+    // SUBSCRIBE so the next `ready` re-issues it instead of waiting forever.
+    this.sub.on('close', () => this.pendingSubscribe.clear());
+    // The bus, not ioredis, re-subscribes (the subscriber runs with
+    // autoResubscribe: false): a (re)connected subscriber holds no channel, so
+    // re-issue every one and count it until the server confirms it.
     this.sub.on('ready', () => {
       for (const channel of this.handlers.keys()) {
         this.unconfirmed.add(channel);
@@ -658,7 +676,8 @@ export class RedisRelayBus implements RelayBus {
 
   /**
    * Construct a Redis-backed bus: `new options.Redis(url, options.redisOptions)`
-   * for the publisher and its `duplicate()` for the subscriber. `url` is a
+   * for the publisher and its `duplicate({ autoResubscribe: false })` for the
+   * subscriber (see {@link RedisRelayBusOptions.redisOptions}). `url` is a
    * standard `redis://` / `rediss://` connection string.
    *
    * Async so that every refusal arrives as a rejection: {@link RelayBusInitError}
@@ -686,7 +705,9 @@ export class RedisRelayBus implements RelayBus {
       // A client with no `error` listener makes ioredis print its own raw error line, so the
       // listener goes on before anything else can fail.
       pub.on('error', () => undefined);
-      sub = pub.duplicate();
+      // The bus re-subscribes on every `ready` itself; ioredis's re-subscribe would
+      // leave its rejection unhandled.
+      sub = pub.duplicate({ autoResubscribe: false });
     } catch (err) {
       // Do not leave a half-built client retrying in the background.
       closeHalfBuilt(pub);

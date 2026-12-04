@@ -70,8 +70,13 @@ interface FakeBehaviour {
 /**
  * A structural Redis client: a settable `status`, `on` handlers that `emit`
  * fires, every write recorded, and a `duplicate()` that inherits the options it
- * was constructed with, as ioredis's does. Like a server, it delivers a
- * `message` only on a channel whose SUBSCRIBE it confirmed (see `confirmed`).
+ * was constructed with, overridden by its argument, as ioredis's does.
+ *
+ * Like a server, it applies SUBSCRIBE and UNSUBSCRIBE in command order (at call
+ * time, since one connection carries both), delivers a `message` only on a
+ * channel it holds a subscription for (see `confirmed`), and answers each
+ * command a microtask later — so a {@link reconnect} can drop the replies still
+ * in flight.
  */
 class FakeClient {
   status: Status = 'wait';
@@ -79,8 +84,10 @@ class FakeClient {
   readonly duplicateCalls: unknown[][] = [];
   /** Every `quit()` and `disconnect()`, in order. */
   readonly closes: Array<'quit' | 'disconnect'> = [];
-  /** Channels whose SUBSCRIBE resolved and that were not unsubscribed since. */
+  /** Channels the server holds a subscription for: SUBSCRIBEd, not rejected, not UNSUBSCRIBEd since. */
   readonly confirmed = new Set<string>();
+  /** The replies not yet delivered; a reconnect with `dropInFlight` discards them unsettled. */
+  private readonly inFlight = new Set<() => void>();
   disconnect?: () => void;
   private readonly listeners = new Map<string, Listener[]>();
 
@@ -110,25 +117,44 @@ class FakeClient {
     return listeners.length;
   }
 
-  private write(name: string): Promise<unknown> {
+  /** Record `name` and answer it a microtask later: `OK`, or rejected with `rejection`. */
+  private send(name: string, rejection: unknown): Promise<unknown> {
     this.writes.push(name);
-    if (this.behaviour.rejectWritesWith === undefined) return Promise.resolve('OK');
-    return Promise.reject(this.behaviour.rejectWritesWith);
+    return new Promise((resolve, reject) => {
+      const reply = () => (rejection === undefined ? resolve('OK') : reject(rejection));
+      this.inFlight.add(reply);
+      queueMicrotask(() => {
+        if (this.inFlight.delete(reply)) reply();
+      });
+    });
+  }
+
+  private write(name: string): Promise<unknown> {
+    return this.send(name, this.behaviour.rejectWritesWith);
+  }
+
+  /**
+   * The connection drops and comes back: `close`, the server forgets every
+   * subscription, optionally every reply still in flight is lost unsettled (as
+   * ioredis does with `autoResendUnfulfilledCommands: false`), then `ready`.
+   */
+  reconnect({ dropInFlight = false }: { dropInFlight?: boolean } = {}): void {
+    this.status = 'reconnecting';
+    this.emit('close');
+    this.confirmed.clear();
+    if (dropInFlight) this.inFlight.clear();
+    this.status = 'ready';
+    this.emit('ready');
   }
 
   publish(_channel: string, _message: string): Promise<unknown> {
     return this.write('publish');
   }
   subscribe(...channels: string[]): Promise<unknown> {
-    const rejection = this.behaviour.subscribeRejections?.shift();
-    if (rejection !== undefined) {
-      this.writes.push('subscribe');
-      return Promise.reject(rejection);
-    }
-    return this.write('subscribe').then((reply) => {
-      for (const channel of channels) this.confirmed.add(channel);
-      return reply;
-    });
+    const rejection =
+      this.behaviour.subscribeRejections?.shift() ?? this.behaviour.rejectWritesWith;
+    if (rejection === undefined) for (const channel of channels) this.confirmed.add(channel);
+    return this.send('subscribe', rejection);
   }
   unsubscribe(...channels: string[]): Promise<unknown> {
     for (const channel of channels) this.confirmed.delete(channel);
@@ -176,7 +202,9 @@ class FakeClient {
   }
   duplicate(...args: unknown[]): FakeClient {
     this.duplicateCalls.push(args);
-    return new FakeClient(this.url, this.options, this.behaviour, this.registry);
+    const override = args[0] as Record<string, unknown> | undefined;
+    const options = override === undefined ? this.options : { ...this.options, ...override };
+    return new FakeClient(this.url, options, this.behaviour, this.registry);
   }
 }
 
@@ -233,7 +261,7 @@ describe('createRedisRelayBus — the consumer injects the Redis constructor', (
     expect(bus).toBeInstanceOf(RedisRelayBus);
     expect(constructed).toEqual([['redis://h:1', undefined]]);
     expect(clients).toHaveLength(2);
-    expect(clients[0].duplicateCalls).toEqual([[]]);
+    expect(clients[0].duplicateCalls).toEqual([[{ autoResubscribe: false }]]);
     expect(clients[1].duplicateCalls).toEqual([]);
     expect(ioredisModule.evaluations).toBe(0);
   });
@@ -286,6 +314,17 @@ describe('createRedisRelayBus — the consumer injects the Redis constructor', (
     expect(ioredisModule.evaluations).toBe(0);
   });
 
+  it('the subscriber is duplicated with autoResubscribe: false, over a consumer value: the bus re-subscribes itself', async () => {
+    const { createRedisRelayBus } = await loadRelayBus();
+    const { Redis, clients } = fakeRedis();
+
+    await createRedisRelayBus('redis://h:1', { Redis, redisOptions: { autoResubscribe: true } });
+
+    expect(clients[0].options).toEqual({ autoResubscribe: true });
+    expect(clients[0].duplicateCalls).toEqual([[{ autoResubscribe: false }]]);
+    expect(clients[1].options).toEqual({ autoResubscribe: false });
+  });
+
   it('(5) redisOptions reach the constructor as its second argument; the subscriber inherits them through duplicate()', async () => {
     const { createRedisRelayBus } = await loadRelayBus();
     const { Redis, constructed, clients } = fakeRedis();
@@ -293,8 +332,8 @@ describe('createRedisRelayBus — the consumer injects the Redis constructor', (
     await createRedisRelayBus('redis://h:1', { Redis, redisOptions: { lazyConnect: true } });
 
     expect(constructed).toEqual([['redis://h:1', { lazyConnect: true }]]);
-    expect(clients[0].duplicateCalls).toEqual([[]]);
-    expect(clients[1].options).toEqual({ lazyConnect: true });
+    expect(clients[0].duplicateCalls).toEqual([[{ autoResubscribe: false }]]);
+    expect(clients[1].options).toEqual({ lazyConnect: true, autoResubscribe: false });
   });
 
   it('(8) an empty, whitespace or absent URL is the in-memory default: null, and nothing is constructed', async () => {
@@ -885,8 +924,7 @@ describe('RedisRelayBus — a rejected SUBSCRIBE is retried and counted until co
       expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
 
       // The subscriber reconnects: the server has forgotten the channel, and the re-SUBSCRIBE is refused.
-      sub.confirmed.clear();
-      sub.emit('ready');
+      sub.reconnect();
       await settle();
       expect(sub.writes).toEqual(['subscribe', 'subscribe']);
       expect(bus.readiness()).toMatchObject({ state: 'not-ready', unconfirmedChannels: 1 });
@@ -926,6 +964,20 @@ describe('RedisRelayBus — a rejected SUBSCRIBE is retried and counted until co
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it('a SUBSCRIBE whose reply a reconnect dropped is re-issued on the next ready, and the channel recovers', async () => {
+    const { bus, sub } = await busWithRejectingSubscriber([]);
+    const received: unknown[] = [];
+    bus.subscribeResponse('cmd-1', (env) => received.push(env));
+    // The connection drops with the SUBSCRIBE in flight; its reply never comes.
+    sub.reconnect({ dropInFlight: true });
+    expect(sub.writes).toEqual(['subscribe', 'subscribe']);
+    await settle();
+
+    expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
+    sub.emit('message', 'uibridge:resp:cmd-1', JSON.stringify({ commandId: 'cmd-1', ok: true }));
+    expect(received).toEqual([{ commandId: 'cmd-1', ok: true }]);
   });
 
   it('a channel re-registered after its UNSUBSCRIBE sends a fresh SUBSCRIBE even while the first is outstanding', async () => {
