@@ -48,6 +48,38 @@ const scannerUntrackerOf = (id: string, element: HTMLElement) => {
   return entry.untrack;
 };
 
+/**
+ * Every ResizeObserver a bbox tracker attached: the node it observes and
+ * whether it was disconnected. A tracker disconnects its observer when it
+ * stops, so this sees a stop the untracker spy alone cannot: the spy says the
+ * untracker was called, not that the call stopped anything.
+ */
+const resizeObservers: Array<{ target: Element | null; disconnected: boolean }> = [];
+class FakeResizeObserver {
+  private readonly record = { target: null as Element | null, disconnected: false };
+
+  constructor() {
+    resizeObservers.push(this.record);
+  }
+
+  observe(target: Element): void {
+    this.record.target = target;
+  }
+
+  unobserve(): void {}
+
+  disconnect(): void {
+    this.record.disconnected = true;
+  }
+}
+
+/** Every tracker started on `element` has stopped. */
+const expectTrackerStopped = (element: HTMLElement) => {
+  const observers = resizeObservers.filter((o) => o.target === element);
+  expect(observers.length).toBeGreaterThan(0);
+  expect(observers.every((o) => o.disconnected)).toBe(true);
+};
+
 const EXCLUDE_EXCLUDED: string[] = ['.excluded'];
 
 function AutoHarness() {
@@ -162,8 +194,11 @@ describe('useAutoRegister: a forgotten node leaves no bbox tracker writing anoth
   };
 
   beforeEach(() => {
-    // jsdom has no IntersectionObserver, so the lazy trackers run eagerly.
+    // jsdom has no IntersectionObserver, so the lazy trackers run eagerly,
+    // each with its own ResizeObserver.
     vi.stubGlobal('IntersectionObserver', undefined);
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    resizeObservers.length = 0;
     registry = new UIBridgeRegistry();
     mockBridge = { registry } as unknown as UIBridgeContextValue;
     trackedBboxes.length = 0;
@@ -196,6 +231,7 @@ describe('useAutoRegister: a forgotten node leaves no bbox tracker writing anoth
 
     node.remove();
     await vi.waitFor(() => expect(scannerUntrackerOf('page.e', node)).toHaveBeenCalled());
+    expectTrackerStopped(node);
     await measureFrame();
     expectHolderUntouched('page.e');
   });
@@ -210,6 +246,7 @@ describe('useAutoRegister: a forgotten node leaves no bbox tracker writing anoth
 
     node.remove();
     await vi.waitFor(() => expect(scannerUntrackerOf('card.e', node)).toHaveBeenCalled());
+    expectTrackerStopped(node);
     await measureFrame();
     expectHolderUntouched('card.e');
   });
@@ -224,6 +261,7 @@ describe('useAutoRegister: a forgotten node leaves no bbox tracker writing anoth
     node.remove();
     void registry.requestDiscoveryRescan();
     expect(scannerUntrackerOf('page.e', node)).toHaveBeenCalled();
+    expectTrackerStopped(node);
     await measureFrame();
     expectHolderUntouched('page.e');
   });
@@ -240,6 +278,7 @@ describe('useAutoRegister: a forgotten node leaves no bbox tracker writing anoth
       view.rerender(<App />);
     });
     expect(scannerUntrackerOf('page.e', node)).toHaveBeenCalled();
+    expectTrackerStopped(node);
     await measureFrame();
     expectHolderUntouched('page.e');
   });
@@ -251,6 +290,7 @@ describe('useAutoRegister: a forgotten node leaves no bbox tracker writing anoth
 
     routeChange();
     expect(scannerUntrackerOf('page.e', node)).toHaveBeenCalled();
+    expectTrackerStopped(node);
     // The node is still connected: its rect must not land on the holder's row.
     expect(node.isConnected).toBe(true);
     await measureFrame();
