@@ -14,7 +14,7 @@ import type {
 import type { DiscoveredElement } from '../control/types';
 import type { RecoverySuggestion, UiBridgeErrorCode } from '../diagnostics';
 import type { Scrubbed } from '../core/redaction';
-import type { Observation } from '../observation/observation';
+import type { Observation, UnknownCode } from '../observation/observation';
 import type { DetectedAnimation } from '../idle/detected-animation';
 
 // Canonical recovery suggestion (D6). Re-exported here so existing
@@ -482,11 +482,33 @@ export interface AssertionRequest {
 }
 
 /**
+ * The three-valued verdict of one assertion. `unmeasured` = the check could
+ * not read the value it judges, so it neither passed nor failed.
+ */
+export type AssertionOutcome = 'passed' | 'failed' | 'unmeasured';
+
+/**
  * Assertion result
  */
 export interface AssertionResult {
-  /** Whether the assertion passed */
+  /** Whether the assertion passed. `true` iff `outcome === 'passed'`. */
   passed: boolean;
+  /**
+   * The verdict, three-valued. `unmeasured` means the check could not read the
+   * value it judges: an element with no live DOM node, an engine that computes
+   * no value for the property, a custom property the element does not set, a
+   * name the projection refuses (see `core/element-projection.ts`), or a value
+   * a `data-bridge-redact` boundary withholds (`not_attempted_by_policy`: the
+   * §4.6 sentinel is never compared as the page's value). An
+   * unmeasured check is NOT a failure of the page, and it is not a pass either:
+   * `passed` is `false`, so it never passes a gate (a batch counts it in
+   * `failedCount`, and again in the `unmeasuredCount` subset), `actual` is
+   * absent (never `''`), and `unmeasured` / `failureCode` say why. Absent only
+   * on results from an SDK build that predates it.
+   */
+  outcome?: AssertionOutcome;
+  /** Present iff `outcome === 'unmeasured'`: why the value could not be read. */
+  unmeasured?: { code: UnknownCode; detail: string };
   /** Element target that was checked */
   target: string;
   /** Human-readable description of the target */
@@ -500,8 +522,14 @@ export interface AssertionResult {
   /**
    * Stable machine-readable diagnostic code. Populated on every failure path
    * (`passed: false`) — optional at the type level only because passing
-   * results omit it. One of the `UB-ASSERT-*` codes. Enforced present on
-   * failure by the Phase 1 unit tests.
+   * results omit it. One of the `UB-ASSERT-*` codes for a failed check — one
+   * that compared a value (enforced present on failure by the Phase 1 unit
+   * tests). An `unmeasured` one never carries a `UB-ASSERT-*` code: it carries
+   * the `UB-OBS-*` code of its `unmeasured.code` (no live node to read, no
+   * layout rect, a §4.6 boundary), or `UB-VALIDATION-ERROR` when the assertion
+   * names nothing it could compare — a name the projection refuses, no class
+   * for `hasClass`, no `relatedTarget` for `noOverlap` / `minSpacing`, or a
+   * `type` the executor does not know.
    */
   failureCode?: UiBridgeErrorCode;
   /** Suggestion for fixing the failure */
@@ -542,8 +570,21 @@ export interface BatchAssertionResult {
   results: AssertionResult[];
   /** Number of passed assertions */
   passedCount: number;
-  /** Number of failed assertions */
+  /**
+   * Number of assertions that did not pass: `outcome: 'failed'` and
+   * `outcome: 'unmeasured'` alike. An `'all'` batch passes iff it is 0.
+   */
   failedCount: number;
+  /**
+   * How many of the `failedCount` assertions could not read the value they
+   * judge (`outcome: 'unmeasured'`). A SUBSET of `failedCount`, never added
+   * to it: `failedCount - unmeasuredCount` checks read a value that failed.
+   * Every batch this SDK builds sets it. Optional at the type level so code
+   * that builds a `BatchAssertionResult` of its own (a fixture, a proxy)
+   * keeps compiling; absent, it says only that whoever built the result did
+   * not count — never that nothing was unmeasured.
+   */
+  unmeasuredCount?: number;
   /** Total duration */
   durationMs: number;
   /** Timestamp */
@@ -564,8 +605,21 @@ export interface SemanticSnapshot {
   snapshotId: string;
   /** Page information */
   page: PageContext;
-  /** All elements with AI metadata */
+  /**
+   * Elements with AI metadata. May be a prefix of the page's elements when the
+   * snapshot was capped (`maxElements`) or token-budget pruned — read
+   * {@link elementsTruncated} before treating an absence here as absence on
+   * the page.
+   */
   elements: AIDiscoveredElement[];
+  /** How many elements the page had before any cap or token-budget pruning. */
+  elementsTotal: number;
+  /**
+   * True when {@link elements} holds fewer than {@link elementsTotal} — the
+   * snapshot dropped elements, so it is a display view, not a complete record.
+   * The effect verifier captures uncapped and never reads a truncated snapshot.
+   */
+  elementsTruncated: boolean;
   /** Form states */
   forms: FormState[];
   /** Active modals */
@@ -706,9 +760,18 @@ export interface SemanticDiff {
     appeared: ElementChange[];
     /** Elements that disappeared */
     disappeared: ElementChange[];
-    /** Elements that were modified */
+    /**
+     * Elements that were modified — the first `maxModifications` of them
+     * (snapshot order). Read {@link SemanticDiff.modifiedTruncated} before
+     * treating this as the complete list; a containment check must call
+     * `computeDiff` with `maxModifications: Infinity`.
+     */
     modified: ElementModification[];
   };
+  /** How many modifications the diff found before the `maxModifications` cap. */
+  modifiedTotal: number;
+  /** True when `changes.modified` holds fewer than {@link modifiedTotal} entries. */
+  modifiedTruncated: boolean;
   /** Content-specific changes (text, metrics, statuses) */
   contentChanges?: ContentChanges;
   /** Probable trigger for the changes */
@@ -1785,11 +1848,50 @@ export interface RecoveryAttemptRequest {
  * Result from a recovery attempt
  */
 export interface RecoveryAttemptResult {
-  /** Whether recovery was successful */
-  recovered: boolean;
+  /**
+   * The attempt verdict: `true` when a recovery strategy's action reported
+   * success, `false` when none did (or the attempt was refused). Stated on
+   * every answer, success or failure. Same field name and meaning as the
+   * runner's `/ai/recovery/attempt` data (`attemptSucceeded`). It answers
+   * whether the RECOVERY acted. What a caller may do next:
+   * - `originalActionPerformed: true`: the acting strategy WAS the original
+   *   action and it reported success. Do not perform it again.
+   * - otherwise, retry the original ONLY when `originalActionAttempted` is
+   *   stated `false`. When it is `true` (the original already ran in this
+   *   attempt and reported failure) or unstated (another server, such as the
+   *   runner), do NOT re-execute it.
+   */
+  attemptSucceeded: boolean;
+  /**
+   * Whether the strategy that acted executed the ORIGINAL instruction
+   * (`request.instruction`) itself: the direct-instruction fallback, a
+   * commandless suggestion, or a suggestion whose command equals it. When
+   * `true`, the original action already happened and reported success
+   * (`finalResult`), so the caller must NOT perform it again. When `false`
+   * with `attemptSucceeded: true`, a different command acted (scroll, wait,
+   * dismiss). That alone does NOT license a retry: retry the original only
+   * when `originalActionAttempted` is stated `false`; when it is `true` or
+   * unstated, do not re-execute. Always `false` when `attemptSucceeded` is
+   * `false`. Stated on every answer.
+   */
+  originalActionPerformed: boolean;
+  /**
+   * Whether this attempt executed the ORIGINAL instruction at all, whatever it
+   * reported. An attempt runs it at most once. When `true` and
+   * `originalActionPerformed` is `false` (the original ran and reported
+   * failure, then a different strategy succeeded), the caller must NOT
+   * re-execute the original: a failed action may have partly applied. The
+   * Python clients stop and report the original as not succeeded. Stated on
+   * every answer (`false` on refusals).
+   */
+  originalActionAttempted: boolean;
   /** Names of strategies that were attempted */
   strategiesAttempted: string[];
-  /** Final action result if recovery succeeded */
+  /**
+   * The last executed strategy's result: the acting one when
+   * `attemptSucceeded` is `true`, else the last that ran (on the 400 and 500
+   * arms too). Absent when no strategy ran.
+   */
   finalResult?: NLActionResponse;
   /** Error message if recovery failed */
   error?: string;

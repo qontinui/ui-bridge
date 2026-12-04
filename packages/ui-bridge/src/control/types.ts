@@ -36,6 +36,7 @@ import type { SnapshotSignature } from '../core/snapshot-signature';
 // Phase 2 (plan 2026-08-20-ui-bridge-action-declaration-shape).
 import type { ParamValidationMode } from '../core/param-schema';
 import type { FindUnevaluated } from '../core/find-filter';
+import type { ElementProjection } from '../core/element-projection';
 
 /**
  * Extended action request with additional options
@@ -500,6 +501,14 @@ export interface DiscoveredElement {
    * against the element's own verdict. Absent on non-media rows.
    */
   mediaMetadata?: Scrubbed<MediaObservation>;
+  /**
+   * The request-scoped projection the find asked for (`properties` /
+   * `attributes` on {@link FindRequest}): the computed values and allow-listed
+   * attributes read off this row's live node, plus every name that could not
+   * be read, with its code. Present only when the request asked for one. See
+   * `core/element-projection.ts`.
+   */
+  projection?: ElementProjection;
 }
 
 /**
@@ -525,10 +534,16 @@ export interface FindRequest {
    * **Defaults to TRUE (breaking change in 0.22.0).** Hidden elements are
    * INCLUDED unless the caller explicitly passes `false` — so
    * `find/discover {interactive_only: false}` returns a superset of the
-   * registry elements `/control/snapshot` returns. When `false`, elements
-   * failing the live DOM visibility check (`offsetParent !== null ||
-   * position === 'fixed'`; serialized `state.visible !== false` when no DOM
-   * node is available) are filtered out. See `src/core/find-filter.ts`.
+   * registry elements `/control/snapshot` returns. When `false`, the rows
+   * whose returned `state.visible` (the canonical verdict) is `false` are
+   * filtered out — occluded, off-screen and fully ancestor-clipped rows
+   * included. The verdict is read from where the arm reports `state`: a
+   * registry row's `getState().visible` (post-action overlay included), else
+   * the row's own `state.visible`, else `readElementVisibility` on its live
+   * node (`core/element-state.ts`), else the top-level `visible`; a row with no
+   * signal is kept. A registered row's top-level `visible` is a separate
+   * bounding-box hint and is not what this filter reads for it. See
+   * `src/core/find-filter.ts`.
    */
   includeHidden?: boolean;
   /** snake_case wire alias for {@link includeHidden}. Same TRUE default. */
@@ -599,6 +614,27 @@ export interface FindRequest {
    * loaded) is KEPT, its observation saying so; a vector SVG is not.
    */
   oversizeThreshold?: number;
+  /**
+   * Not a filter: CSS property names whose COMPUTED values each returned row
+   * carries in `projection.properties` (`var()` already resolved). Standard
+   * names (`border-top-color`, `outline-offset`, `hyphens`, or the camel-cased
+   * `borderTopColor`) and custom properties (`--color-accent`). At most 32
+   * names, each a CSS ident; a malformed list is refused
+   * (`UB-VALIDATION-ERROR`). A name the read cannot answer is listed in
+   * `projection.unmeasured` with its code, never reported as `''`. Needs a live
+   * DOM: the relay's cached snapshot refuses it
+   * (`UB-OBS-CAPABILITY-UNAVAILABLE-IN-BUILD`). See
+   * `core/element-projection.ts`.
+   */
+  properties?: string[];
+  /**
+   * Not a filter: attribute names each returned row carries in
+   * `projection.attributes` — `lang`, `dir`, `id`, `role`, `title`, `alt`,
+   * `href` or any `aria-*` name, each answered with its value or `null` when
+   * absent. Any other name is refused (`UB-VALIDATION-ERROR`). Values that can
+   * carry page content are §4.6-scrubbed. See {@link FindRequest.properties}.
+   */
+  attributes?: string[];
 }
 
 /**
@@ -619,6 +655,12 @@ export interface SnapshotRegistrationStats {
   byRoute: Record<string, { count: number; ids: string[] }>;
   /** Per-window breakdown (only present when a non-default window exists). */
   byRoutePerWindow?: Record<string, Record<string, { count: number; ids: string[] }>>;
+  /**
+   * Registrable content elements a cap refused a row. Absent = an SDK that
+   * predates the field (UNKNOWN, never 0). See
+   * `SnapshotRegistrationMetadata.contentDropped`.
+   */
+  contentDropped?: number;
 }
 
 /**
@@ -1262,68 +1304,6 @@ export interface FillFormRequest {
 }
 
 // ============================================================================
-// Batch Action Types
-// ============================================================================
-
-/**
- * A single step in a batch action sequence.
- */
-export interface BatchActionStep {
-  /** Target element ID (registry ID, CTR logical name, or CSS selector) */
-  elementId: string;
-  /** Action to execute */
-  action: ControlActionRequest;
-  /** Optional label for identifying this step in results */
-  label?: string;
-}
-
-/**
- * Request to execute multiple actions in a single HTTP round-trip.
- */
-export interface BatchActionRequest {
-  /** Ordered sequence of actions to execute */
-  steps: BatchActionStep[];
-  /** Stop executing on the first failure (default: true) */
-  stopOnFailure?: boolean;
-  /** Delay in ms between steps (default: 0) */
-  delayBetweenMs?: number;
-}
-
-/**
- * Result of a single step within a batch.
- */
-export interface BatchActionStepResult {
-  /** Index of this step in the batch */
-  index: number;
-  /** Label if provided */
-  label?: string;
-  /** The target element ID */
-  elementId: string;
-  /** The action response */
-  response: ControlActionResponse;
-}
-
-/**
- * Result of a batch action execution.
- */
-export interface BatchActionResponse {
-  /** Whether all steps succeeded */
-  success: boolean;
-  /** Individual step results */
-  results: BatchActionStepResult[];
-  /** Number of steps that succeeded */
-  succeededCount: number;
-  /** Number of steps that failed */
-  failedCount: number;
-  /** Number of steps that were skipped (due to stopOnFailure) */
-  skippedCount: number;
-  /** Total duration across all steps */
-  durationMs: number;
-  /** Timestamp */
-  timestamp: number;
-}
-
-// ============================================================================
 // Server-Side Batch Types (matches Rust POST /ui-bridge/batch endpoint)
 // ============================================================================
 
@@ -1494,9 +1474,6 @@ export interface ActionExecutor {
 
   /** Fill multiple form fields atomically */
   fillForm(request: FillFormRequest): Promise<FillResult>;
-
-  /** Execute multiple actions in a single batch, reducing IPC round-trips */
-  executeBatch(request: BatchActionRequest): Promise<BatchActionResponse>;
 }
 
 /**

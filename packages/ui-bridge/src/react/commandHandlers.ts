@@ -8,6 +8,7 @@
 
 import type {
   RegisteredElement,
+  ElementState,
   ElementAssertionSpec,
   ElementAssertionFailure,
   ElementAssertionResult,
@@ -19,13 +20,24 @@ import {
   serializeRegisteredComponent,
 } from '../core/registry';
 import { serializeElementCustomActions } from '../core/element-actions';
+import { withSiblingIndexPass } from '../core/sibling-index';
 import {
   applyCanonicalFindFilter,
   isFindRefusalError,
+  reportedState,
   type CanonicalFindContext,
   type CanonicalFindCriteria,
 } from '../core/find-filter';
+import {
+  isProjectionRequestError,
+  parseProjectionRequest,
+  projectElement,
+  type ElementProjectionRequest,
+} from '../core/element-projection';
+import { pageSentinelState, resolvePageSentinel } from '../core/page-sentinel';
+import { focusAndReadBack } from '../core/composed-tree';
 import { truncateCodePoints } from '../core/text';
+import { withoutInspectorPanelRecords } from '../core/inspector-panel';
 import {
   buildKeyboardEventInit,
   normalizeKeyDescriptors,
@@ -37,7 +49,11 @@ import {
   supersededSnapshotMessage,
   type SnapshotFreshness,
 } from '../core/snapshot-signature';
-import { parseNLAssertion } from '../ai/nl-assertion-parser';
+import {
+  isAssertionRequestError,
+  normalizeAssertion,
+  normalizeAssertionBatch,
+} from '../ai/nl-assertion-parser';
 import { getGlobalStubRegistry, validateStubRequest, type StubRequestSpec } from '../network/stubs';
 import { NetworkRequestTracker } from '../network/tracker';
 import { isRelayOwnTraffic, __clearRelayTrafficForTest } from '../relay/relay-traffic';
@@ -57,6 +73,7 @@ import {
   readHandlerErrorEnvelope,
   DefaultActionExecutor,
   getClickRefusal,
+  refusedWhenNativelyDisabled,
   requestFormSubmit,
   dispatchRightClick,
   dispatchMiddleClick,
@@ -65,10 +82,12 @@ import {
   forcePseudoState,
   releaseHeldAfterDispatch,
   releaseForcedPseudoState,
+  revealSourceOf,
   type ForcedHoverActionReport,
   type ForcedPseudoReleaseReport,
 } from '../control/forced-hover';
 import { captureStateVariations, INTERACTION_STATES } from '../ai/design-inspector';
+import { invalidStatesMessage } from '../ai/interaction-states';
 import type { InteractionStateName } from '../core/types';
 import { inertAbortSignal } from '../core/abortable';
 import type {
@@ -83,6 +102,8 @@ import {
   checkArm,
   clearArm,
   formOwnerArm,
+  clickTargetArm,
+  focusArm,
   selectArm,
   setValueArm,
   textEntryArm,
@@ -92,7 +113,14 @@ import {
 } from '../control/element-arms';
 import { performDragSequence } from '../control/drag-sequence';
 import { pageScrollContainer, pageViewportContext } from '../control/page-scroll-container';
+import {
+  NO_SCROLL_EFFECT,
+  scrollIntoViewVerified,
+  settleScroll,
+  noScrollIntoViewMessage,
+} from '../control/scroll-visibility';
 import { findElementByIdentifier } from '../core/element-identifier';
+import { EMPTY_WAIT_PREDICATE_MESSAGE, predicateNamesAField } from '../core/wait-predicate';
 import { applyValueMutation } from '../control/value-mutation';
 import { getEventStack } from '../debug/shared-utils';
 import { createStableRef, resolveStableRef } from '../core/stable-ref';
@@ -123,12 +151,15 @@ import {
 } from '../core/redaction';
 import {
   computeVisibleText,
+  explicitAriaRole,
+  explicitRoleSelector,
   isInteractionBlocked,
   readAriaLabelAttr,
   readDisabledSignals,
   readInteractionBlockers,
   readTitleAttr,
 } from '../core/a11y';
+import { isRenderedForAction, readElementVisibility } from '../core/element-state';
 import { readLiveValue, readLiveText } from '../control/value-mutation';
 import {
   pollWaitForElement,
@@ -147,6 +178,7 @@ import {
   restoreMediaOverrides,
 } from '../control/media-override';
 import { setTextVisibility } from '../control/text-visibility';
+import { captureComponent, componentCaptureCommandResult } from '../control/component-capture';
 import { listContexts } from '../specs/quality-contexts';
 import {
   captureQualityBaseline,
@@ -154,13 +186,73 @@ import {
   evaluateRegisteredQuality,
   qualityFailureCode,
 } from '../specs/quality-request';
+import {
+  diffRegisteredDesignTokens,
+  inferRegisteredStyleGuide,
+  styleInferenceFailureCode,
+} from '../specs/style-inference-request';
 import type { SnapshotBaseline } from '../specs/quality-types';
+import {
+  designAuditOf,
+  designFailureCode,
+  designSnapshotOf,
+  elementStylesOf,
+  responsiveSnapshotsOf,
+  viewportConstraintsOf,
+} from '../specs/design-request';
 import type { StyleGuideConfig } from '../specs/style-types';
 import { sdkDispatch } from '../core/sdk-dispatch';
+import { readControlBatchRequest, runControlBatch } from '../control/control-batch';
+import { extractReactState, noReactInternals } from '../control/extract-react-state';
+import { buildSdkDiagnostics } from '../core/sdk-diagnostics';
+import { elementHistoryCommand, recentEffectsCommand } from './history-commands';
+import {
+  checkNavigationUrl,
+  isBareRouteName,
+  navigationPathForm,
+  originChangingPathMessage,
+  parserNormalized,
+  sameOriginPathOf,
+  softNavigationPath,
+  softResolutionBase,
+} from '../core/navigation-url';
+import { withElementActionEvents } from '../core/element-action-events';
+import type { NavigationAdapter } from '../navigation/navigation-adapter';
+import {
+  getRoutesCommand,
+  navigateByAdapterCommand,
+  navigationRefusal,
+  resolveNavigationAdapter,
+} from './navigation-commands';
+import {
+  ELEMENT_ACTION_PAYLOAD_SHAPE,
+  ELEMENT_READ_PAYLOAD_SHAPE,
+  readElementActionPayload,
+  readElementIdPayload,
+  type ElementPayloadRefusal,
+} from './element-command-payload';
+import { evaluateVisionAssertions } from '../vision/dom-assertions';
+import { VisionAssertRequestError } from '../vision/assertion-request';
+import { createInstrumentUnavailable, noCapture } from '../core/instrument-unavailable';
 
 // ============================================================================
 // Types
 // ============================================================================
+
+/**
+ * A dispatcher refusal that names its cause with a `code`, so the relay's
+ * thrown-error arm (`codeOfThrown`) classifies it by type and never by
+ * wording. The message is the one a caller reads; reword it freely.
+ */
+class CommandDispatchError extends Error {
+  constructor(
+    message: string,
+    readonly code: 'UNSUPPORTED_ACTION' | 'ELEMENT_NOT_FOUND' | 'VALIDATION_ERROR'
+  ) {
+    super(message);
+    this.name = 'CommandDispatchError';
+  }
+}
 
 /** Registry interface for state management access */
 export interface RegistryAccess {
@@ -276,6 +368,12 @@ interface UIBridgeGlobal {
   specs?: { getGlobalSpecStore: () => SpecStore };
   /** Optional client-side navigation handler (e.g., Next.js router.push) */
   navigateHandler?: (url: string) => void;
+  /**
+   * The app's navigation adapter, set by `<UIBridgeProvider navigation={…}>`
+   * (or assigned by the app). `getRoutes` / `navigateByAdapter` read it
+   * through `./navigation-commands.ts`.
+   */
+  navigationAdapter?: NavigationAdapter;
   /** Render log access for getRenderLog relay command */
   renderLog?: { getEntries?: () => unknown[] };
   /**
@@ -401,6 +499,28 @@ function getRecoverySuggestions(errorCode: string) {
   }
 }
 
+/**
+ * The relay's NO_SCROLL_EFFECT failure, shaped like the executor's: top-level
+ * `code`, `failureDetails.errorCode`, and `scrollInfo` (when measured) in
+ * `failureDetails.context`.
+ */
+function createNoScrollEffectFailure(
+  id: string,
+  message: string,
+  startTime: number,
+  scrollInfo?: unknown
+) {
+  const failure = createActionFailure(id, NO_SCROLL_EFFECT, message, startTime);
+  return {
+    ...failure,
+    code: NO_SCROLL_EFFECT,
+    failureDetails: {
+      ...failure.failureDetails,
+      context: { action: 'scroll', scrollInfo },
+    },
+  };
+}
+
 function createActionFailure(
   id: string,
   errorCode: string,
@@ -425,6 +545,20 @@ function createActionFailure(
     timestamp: Date.now(),
   };
 }
+
+// `createInstrumentUnavailable` / `noCapture` live in `../core/instrument-unavailable`,
+// shared with the direct HTTP transport (`server/handlers.ts`).
+const noIdleDetector = () =>
+  createInstrumentUnavailable(
+    'IDLE_DETECTOR_UNAVAILABLE',
+    'No idle detector is available in this page, so whether it is idle is UNKNOWN (not idle)'
+  );
+/** A detector is present but lacks the method this action needs. */
+const idleDetectorLacks = (method: 'waitForSignal' | 'waitFor', subject: string) =>
+  createInstrumentUnavailable(
+    'IDLE_DETECTOR_UNAVAILABLE',
+    `The idle detector in this page has no ${method} method, so whether ${subject} is UNKNOWN (not idle)`
+  );
 
 /**
  * The relay's refusal envelope for a click `getClickRefusal` blocked, from the
@@ -483,6 +617,37 @@ function createKindRefusalFailure(
 }
 
 /**
+ * Finish an `INVALID_REQUEST` failure for a payload the element-command
+ * grammar refused (`./element-command-payload.ts`): `failureDetails` gains the
+ * shape the command expects and the keys it received, and the first suggested
+ * recovery is to resend in that shape. Nothing was looked up, so no selector
+ * was tried.
+ */
+function withPayloadGrammar(
+  failure: ReturnType<typeof createActionFailure>,
+  refusal: ElementPayloadRefusal,
+  expectedPayload: string
+) {
+  return {
+    ...failure,
+    failureDetails: {
+      ...failure.failureDetails,
+      selectorsTried: [],
+      expectedPayload,
+      receivedKeys: refusal.receivedKeys,
+      suggestedActions: [
+        {
+          suggestion: `Resend the payload as ${expectedPayload}`,
+          confidence: 0.95,
+          retryable: true,
+        },
+        ...failure.failureDetails.suggestedActions,
+      ],
+    },
+  };
+}
+
+/**
  * Fallback resolution chain for stale element IDs.
  *
  * When an action targets an element ID that no longer exists in the registry
@@ -535,7 +700,16 @@ function resolveElementWithFallback(id: string): RegisteredElement | undefined {
 
 function elementToSnapshot(e: RegisteredElement) {
   const state = e.getState();
-  return { id: e.id, type: e.type, label: e.label, actions: e.actions, state };
+  // §4.6 CONTENT axis: `RegisteredElement.label` is stored raw (the registry
+  // scrubs it only when it serializes), and this projection is stored by
+  // `saveBookmark` and handed back verbatim by `getBookmark`.
+  return {
+    id: e.id,
+    type: e.type,
+    label: scrubContent(e.label, e.element),
+    actions: e.actions,
+    state,
+  };
 }
 
 /**
@@ -648,10 +822,13 @@ function inProcessComponentNotFoundMessage(id: string): string {
  *   2026-09-11. An inline copy here would have to be re-found and re-fixed on
  *   every future shape change; a call cannot drift.
  */
-function elementToFindResult(e: RegisteredElement) {
-  // `getState()` first: on a media element it re-captures the observation,
-  // so the top-level `mediaMetadata` below is as fresh as `state`'s.
-  const state = e.getState();
+function elementToFindResult(
+  e: RegisteredElement,
+  // The read the find filter already made for this row (`reportedState`),
+  // else the caller's own `getState()`, so a kept row's state is read once
+  // and reports what decided it.
+  state: ElementState
+) {
   return {
     id: e.id,
     type: e.type,
@@ -660,6 +837,7 @@ function elementToFindResult(e: RegisteredElement) {
     // other projection's.
     label: scrubContent(e.label, e.element),
     tagName: e.element.tagName.toLowerCase(),
+    // Echo: the attribute as captured (raw).
     role: e.element.getAttribute('role') ?? undefined,
     // §4.6: accessibleName reaches the client — scrub the scraped aria-label
     // (and the label fallback) against the element's boundary.
@@ -676,100 +854,6 @@ function elementToFindResult(e: RegisteredElement) {
     // find over the relay carried its facts only inside `state`.
     mediaMetadata: scrubMediaMetadata(e.mediaMetadata, verdictOf(e.element)),
   };
-}
-
-function getComputedStylesSafe(el: HTMLElement) {
-  const cs = getComputedStyle(el);
-  const keys = [
-    'color',
-    'backgroundColor',
-    'fontSize',
-    'fontFamily',
-    'fontWeight',
-    'padding',
-    'margin',
-    'border',
-    'borderRadius',
-    'display',
-    'position',
-    'width',
-    'height',
-    'opacity',
-    'overflow',
-    'textAlign',
-    'lineHeight',
-    'boxShadow',
-    'cursor',
-    'zIndex',
-    'colorScheme',
-    'appearance',
-  ];
-  const styles: Record<string, string> = {};
-  for (const k of keys)
-    styles[k] =
-      cs.getPropertyValue(k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)) ||
-      (cs as unknown as Record<string, string>)[k] ||
-      '';
-  return styles;
-}
-
-/**
- * Contrast ratio below this means foreground and background are nearly identical,
- * making text effectively invisible (WCAG contrast ratio scale starts at 1:1).
- */
-const NEARLY_INVISIBLE_CONTRAST_THRESHOLD = 1.15;
-
-/**
- * Linearize a single sRGB channel value (0–1) per WCAG 2.1 spec.
- */
-function srgbToLinear(c: number): number {
-  return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-}
-
-/**
- * Parse an rgb/rgba or hex color string and return WCAG 2.1 relative luminance (0–1).
- * Supports: rgb(r,g,b), rgba(r,g,b,a), #rgb, #rgba, #rrggbb, #rrggbbaa.
- * Returns -1 if unparseable.
- */
-function parseLuminance(color: string): number {
-  let r: number, g: number, b: number;
-
-  const rgbMatch = color.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
-  if (rgbMatch) {
-    r = parseInt(rgbMatch[1]) / 255;
-    g = parseInt(rgbMatch[2]) / 255;
-    b = parseInt(rgbMatch[3]) / 255;
-  } else {
-    const hexMatch = color.match(/^#([0-9a-fA-F]{3,8})$/);
-    if (!hexMatch) return -1;
-    const hex = hexMatch[1];
-    if (hex.length === 3 || hex.length === 4) {
-      // #rgb or #rgba — expand each digit
-      r = parseInt(hex[0] + hex[0], 16) / 255;
-      g = parseInt(hex[1] + hex[1], 16) / 255;
-      b = parseInt(hex[2] + hex[2], 16) / 255;
-    } else if (hex.length === 6 || hex.length === 8) {
-      // #rrggbb or #rrggbbaa
-      r = parseInt(hex.slice(0, 2), 16) / 255;
-      g = parseInt(hex.slice(2, 4), 16) / 255;
-      b = parseInt(hex.slice(4, 6), 16) / 255;
-    } else {
-      return -1;
-    }
-  }
-
-  // WCAG 2.1 relative luminance
-  return 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b);
-}
-
-function isLikelyDarkColor(color: string): boolean {
-  const l = parseLuminance(color);
-  return l >= 0 && l < 0.4;
-}
-
-function isLikelyLightColor(color: string): boolean {
-  const l = parseLuminance(color);
-  return l >= 0 && l > 0.6;
 }
 
 /** A network event source: what the relay's idle detector and timeline subscribe to. */
@@ -1103,7 +1187,9 @@ function enableChangeTracking() {
   if (changeObserver) return;
   changeObserver = new MutationObserver((mutations) => {
     if (!changeBufferEnabled) return;
-    for (const m of mutations) {
+    // The debug inspector panel's own DOM (its root's `pointer-events`
+    // toggle, its re-renders) is not a page change.
+    for (const m of withoutInspectorPanelRecords(mutations)) {
       changeBuffer.push({
         timestamp: Date.now(),
         type: m.type,
@@ -1156,12 +1242,14 @@ function loadedGuideConfig(): StyleGuideConfig | null {
 }
 
 /**
- * A `/design/evaluate*` failure, coded as the server handlers code it. Their
+ * A failure of a route both transports answer through a shared module
+ * (`/design/evaluate*` via `specs/quality-request.ts`, the design-inspection
+ * routes via `specs/design-request.ts`), coded as the server handlers code it. Their
  * `error()` maps the internal code onto the canonical `UB-*` vocabulary, while
  * the relay forwards a command's own `code` verbatim, so mapping it here keeps
  * one failure one code over either transport.
  */
-function qualityFailure(message: string, internalCode: string): Record<string, unknown> {
+function sharedRouteFailure(message: string, internalCode: string): Record<string, unknown> {
   return { success: false, error: message, code: mapInternalErrorCode(internalCode, message) };
 }
 
@@ -1250,6 +1338,9 @@ const SETTLE_BEFORE_READ_ACTIONS: ReadonlySet<string> = new Set([
   'aiAssert',
   'aiAssertBatch',
   'executeElementAction',
+  // Measures layout, paint order and colours: an element still registering
+  // would read as "not in the snapshot", a page mid-transition as a failure.
+  'visionAssert',
 ]);
 
 /**
@@ -1266,7 +1357,9 @@ const SETTLE_BEFORE_READ_ACTIONS: ReadonlySet<string> = new Set([
  *
  * `getControlSnapshot` is here because the relay builds its element array from
  * the `elements` captured below rather than going through
- * `registry.createSnapshot()`, which refreshes on its own.
+ * `registry.createSnapshot()`, which refreshes on its own. `getElement` is NOT
+ * here: it answers one element, so its case re-derives that element's own
+ * scraped text (`registry.refreshScrapedTextOf`) instead of the whole page's.
  */
 const LABEL_REFRESH_ACTIONS: ReadonlySet<string> = new Set([
   'getControlSnapshot',
@@ -1521,11 +1614,32 @@ async function relayExecuteWithDiff(payload: P, bridge: BridgeAccess): Promise<A
   });
 }
 
+/**
+ * Marks the inner `executeCommand` call {@link withElementActionEvents} makes,
+ * so the action it records is dispatched once. Not exported: no caller can
+ * skip the events.
+ */
+const ELEMENT_ACTION_EVENTS_EMITTED: unique symbol = Symbol('elementActionEventsEmitted');
+
 export async function executeCommand(
   action: string,
   payload: P,
-  bridge: BridgeAccess
+  bridge: BridgeAccess,
+  eventsEmitted?: typeof ELEMENT_ACTION_EVENTS_EMITTED
 ): Promise<unknown> {
+  // An element action runs between its `action:started` and
+  // `action:completed` / `action:failed` events on the global registry, so its
+  // `ElementEventLog` (and `getElementHistory`) records what was done to the
+  // element (`../core/element-action-events.ts`). A payload the grammar
+  // refuses names no action that ran, and records nothing.
+  if (action === 'executeElementAction' && eventsEmitted !== ELEMENT_ACTION_EVENTS_EMITTED) {
+    const parsed = readElementActionPayload(payload);
+    if (parsed.ok) {
+      return withElementActionEvents(getGlobalRegistry(), parsed.id, parsed.request.action, () =>
+        executeCommand(action, payload, bridge, ELEMENT_ACTION_EVENTS_EMITTED)
+      );
+    }
+  }
   const g = getBridge();
 
   // For AI actions, wait for the DOM to settle BEFORE reading the registry
@@ -1598,10 +1712,13 @@ export async function executeCommand(
       // Computed from public registry APIs; degrades gracefully if the global
       // registry is unavailable for any reason.
       let route: string | undefined;
+      // `contentDropped` stays absent (UNKNOWN) in the fallback: a registry this
+      // could not read has not said that nothing was dropped.
       let registration: {
         totalRegistered: number;
         everHadRegistrations: boolean;
         byRoute: Record<string, { count: number; ids: string[] }>;
+        contentDropped?: number;
       } = {
         totalRegistered: elements.length,
         everHadRegistrations: false,
@@ -1614,6 +1731,9 @@ export async function executeCommand(
           everHadRegistrations: reg.hasEverHadRegistrations(),
           byRoute: reg.getCountsByRoute(),
         };
+        // Absent while a counting source has not measured: UNKNOWN, not 0.
+        const contentDropped = reg.getContentDropped();
+        if (contentDropped !== undefined) registration.contentDropped = contentDropped;
       } catch {
         // Fall back to the conservative default above.
       }
@@ -1653,7 +1773,9 @@ export async function executeCommand(
         ...(route !== undefined ? { route } : {}),
         ...(visibility !== undefined ? { visibility } : {}),
         registration,
-        elements: elements.map((el) => serializeRegisteredElement(el, serializeOpts)),
+        elements: withSiblingIndexPass(() =>
+          elements.map((el) => serializeRegisteredElement(el, serializeOpts))
+        ),
         // Delegate to the canonical `serializeRegisteredComponent` so the
         // relay emits the same shape as `createSnapshot()` — canonical
         // `ComponentActionInfo` action objects (the previous inline map
@@ -1708,8 +1830,24 @@ export async function executeCommand(
     }
 
     case 'getElementState': {
+      // The request-scoped projection (`properties` / `attributes`) is
+      // validated before anything is read: a malformed list is refused whole,
+      // typed, never half-answered. See `core/element-projection.ts`.
+      let projection: ElementProjectionRequest | undefined;
+      try {
+        projection = parseProjectionRequest(payload, 'query');
+      } catch (err) {
+        if (!isProjectionRequestError(err)) throw err;
+        return { success: false, error: `element state ${err.message}`, code: err.code };
+      }
       const el = getElement(payload.id as string);
-      if (!el) throw new Error(`Element ${payload.id} not found`);
+      if (!el) {
+        // The `document` sentinel names `<html>`, which has no registration:
+        // its read answers the projection off it (core/page-sentinel.ts).
+        const page = resolvePageSentinel(payload.id, 'read');
+        if (page) return pageSentinelState(payload.id as string, page, projection);
+        throw new CommandDispatchError(`Element ${payload.id} not found`, 'ELEMENT_NOT_FOUND');
+      }
       const state = el.getState();
       // Spread the full canonical `ElementState` so callers see every field
       // the SDK populates (role, accessibleName, normalizedRect,
@@ -1725,22 +1863,141 @@ export async function executeCommand(
         isVisible: state.visible,
         isEnabled: state.enabled,
         text: state.textContent,
+        ...(projection ? { projection: projectElement(el.element, projection) } : {}),
       };
     }
 
+    case 'getElement': {
+      // A point read of the snapshot projection: the same object the matching
+      // `getControlSnapshot` element is, and the relay's cached answer already
+      // was — redaction scrubbing included. The relay and the runner's SDK
+      // route send this action to browser tabs; until this case existed it
+      // threw `Unknown command action: getElement`. It takes `{id}` or the
+      // WebSocket protocol's `{elementId}` (`./element-command-payload.ts`).
+      //
+      // No settle, like `getElementState`: a caller that needs a settled read
+      // runs `waitForSelector` / `waitForChange` first. A not-found — no
+      // registration, or a registration whose DOM node is gone — is a RETURNED
+      // `ELEMENT_NOT_FOUND`: never `null`, which exec mode would print as a
+      // result and exit 0 on, and never a throw.
+      const startTime = performance.now();
+      const parsed = readElementIdPayload('getElement', payload);
+      if (!parsed.ok) {
+        return withPayloadGrammar(
+          createActionFailure(parsed.elementId, 'INVALID_REQUEST', parsed.message, startTime),
+          parsed,
+          ELEMENT_READ_PAYLOAD_SHAPE
+        );
+      }
+      const el = getElement(parsed.id);
+      if (!el) {
+        return createActionFailure(
+          parsed.id,
+          'ELEMENT_NOT_FOUND',
+          `Element ${parsed.id} not found`,
+          startTime
+        );
+      }
+      if (!el.element?.isConnected) {
+        return createActionFailure(
+          parsed.id,
+          'ELEMENT_NOT_FOUND',
+          `DOM element for ${parsed.id} not found`,
+          startTime
+        );
+      }
+      // Re-derive THIS element's DOM-scraped label / content before it is
+      // serialized, so a changed `aria-label` is read fresh — one element's
+      // closures, not the page's (`LABEL_REFRESH_ACTIONS` would sweep every
+      // registered element). Non-fatal, like the sweep.
+      try {
+        registry.refreshScrapedTextOf(el);
+      } catch {
+        // Answer with the label the registry already holds.
+      }
+      return serializeRegisteredElement(el);
+    }
+
+    case 'controlBatch':
+      // One batch contract for every transport (`../control/control-batch.ts`).
+      // Each step runs through THIS dispatcher's own `executeElementAction` /
+      // `getControlSnapshot`, so a batched step is settled, grammar-checked,
+      // redacted and hover-released exactly as the single command is. A failed
+      // batch is a RETURNED `success: false` carrying every step result.
+      return runControlBatch(readControlBatchRequest(payload), {
+        runAction: (step) => executeCommand('executeElementAction', { ...step }, bridge),
+        snapshot: () => executeCommand('getControlSnapshot', {}, bridge),
+        now: () => performance.now(),
+      });
+
+    case 'getElementReactState': {
+      // The element's React props and hook state, through the one §4.6-scrubbed
+      // projection the in-process route serves (`../control/extract-react-state.ts`).
+      // Payload grammar and not-found answer exactly as `getElement`'s: a
+      // RETURNED `ELEMENT_NOT_FOUND` for no registration or a gone DOM node.
+      const startTime = performance.now();
+      const parsed = readElementIdPayload('getElementReactState', payload);
+      if (!parsed.ok) {
+        return withPayloadGrammar(
+          createActionFailure(parsed.elementId, 'INVALID_REQUEST', parsed.message, startTime),
+          parsed,
+          ELEMENT_READ_PAYLOAD_SHAPE
+        );
+      }
+      const el = getElement(parsed.id);
+      if (!el) {
+        return createActionFailure(
+          parsed.id,
+          'ELEMENT_NOT_FOUND',
+          `Element ${parsed.id} not found`,
+          startTime
+        );
+      }
+      if (!el.element?.isConnected) {
+        return createActionFailure(
+          parsed.id,
+          'ELEMENT_NOT_FOUND',
+          `DOM element for ${parsed.id} not found`,
+          startTime
+        );
+      }
+      return extractReactState(el.element) ?? noReactInternals();
+    }
+
+    case 'getDiagnostics':
+      // The one diagnostics builder (`../core/sdk-diagnostics.ts`), over THIS
+      // page's registry and the capture / navigation pieces the page carries.
+      return buildSdkDiagnostics({
+        registeredElements: elements.length,
+        hasConsoleCapture: !!g.consoleCapture,
+        hasNavigationTracker: !!g.navigationTracker,
+        hasNavigationAdapter: !!resolveNavigationAdapter(g),
+      });
+
+    case 'getElementHistory':
+      // The registry's per-element event log (`./history-commands.ts`); a
+      // registry that keeps none answers `UB-CAPABILITY-UNAVAILABLE`, never `[]`.
+      return elementHistoryCommand(payload, registry);
+
+    case 'getRecentEffects':
+      // The page's effect store, newest first (`./history-commands.ts`).
+      return recentEffectsCommand(payload);
+
     case 'executeElementAction': {
       const startTime = performance.now();
-      const { id, request } = payload as {
-        id: string;
-        request: {
-          action: string;
-          value?: string;
-          params?: P;
-          text?: string;
-          clear?: boolean;
-          fromSnapshotId?: string;
-        };
-      };
+      // One grammar, two accepted spellings beside the canonical {id, request},
+      // and a RETURNED refusal for every other shape — before the first
+      // `request` read below, so a mis-shaped payload can never throw a
+      // TypeError out of this case (`./element-command-payload.ts`).
+      const parsed = readElementActionPayload(payload);
+      if (!parsed.ok) {
+        return withPayloadGrammar(
+          createActionFailure(parsed.elementId, 'INVALID_REQUEST', parsed.message, startTime),
+          parsed,
+          ELEMENT_ACTION_PAYLOAD_SHAPE
+        );
+      }
+      const { id, request } = parsed;
 
       // Opt-in stale-snapshot precondition, on the INJECTED/RELAY path.
       //
@@ -1790,18 +2047,20 @@ export async function executeCommand(
         }
       }
 
-      // Page-level sentinel IDs ("document", "body", "window") resolve to
-      // document.documentElement for scroll actions, bypassing the element registry.
-      const isPageScrollSentinel =
-        request.action === 'scroll' && (id === 'document' || id === 'body' || id === 'window');
+      // A page sentinel ("document", "body", "window") scrolls the page: the
+      // shared resolver names `<html>` for it, bypassing the element registry
+      // — for an id the registry does not hold, the precedence every sentinel
+      // site applies (core/page-sentinel.ts).
+      const pageScrollTarget =
+        request.action === 'scroll' && !getElement(id) ? resolvePageSentinel(id, 'scroll') : null;
 
       let dom: HTMLElement;
       // The element's own registration, kept so the custom-action lookup below
       // can consult it. A page sentinel has no registration and therefore no
       // custom actions.
       let registered: RegisteredElement | undefined;
-      if (isPageScrollSentinel) {
-        dom = document.documentElement;
+      if (pageScrollTarget) {
+        dom = pageScrollTarget;
       } else {
         const el = getElement(id);
         if (!el)
@@ -1815,10 +2074,19 @@ export async function executeCommand(
             startTime,
             el
           );
-        const isVis =
-          domEl.offsetParent !== null &&
-          getComputedStyle(domEl).visibility !== 'hidden' &&
-          getComputedStyle(domEl).display !== 'none';
+        // NOT the canonical visibility verdict, deliberately: the dispatch
+        // gate asks "is the node rendered at all" (`isRenderedForAction`,
+        // `core/element-state`). Both arms share that check and its scope:
+        // it runs before every action on a registered element except
+        // `unhover` (below) and a page-sentinel `scroll` (above), here and in
+        // the HTTP executor's pre-dispatch gate (`performAction`), which adds
+        // explicit inline zero-size and -9999px off-screen reads on top for
+        // click-like actions only. The canonical
+        // verdict would wrongly refuse here: an `off-screen` target is
+        // scrolled into view by the action, an `occluded` one is the click
+        // gate's (and the caller's) concern, and an `opacity: 0` control (its
+        // `hidden` reason, e.g. a styled file input) still takes input.
+        const isVis = isRenderedForAction(domEl);
         // `unhover` releases the page's single forced hover whichever element
         // it names, and that element is often the one the release just hid
         // again: it is never refused for visibility or `disabled`.
@@ -1839,9 +2107,19 @@ export async function executeCommand(
         const clickRefusal = getClickRefusal(domEl, request.action);
         if (clickRefusal)
           return createClickRefusalFailure(id, request.action, clickRefusal, startTime);
-        // Every other action: native `disabled` only. A hover-revealed
-        // `pointer-events:none` target must still be focusable, typeable, etc.
-        if (readDisabledSignals(domEl).disabled && !isUnhover)
+        // Every other action: native `disabled` only, and only for a verb
+        // `refusedWhenNativelyDisabled` names — a mutating one or a custom
+        // action; `hover`, `unhover`, `scroll`, `scrollIntoView` and `blur`
+        // pass, as in the executor. A hover-revealed `pointer-events:none`
+        // target must still be focusable, typeable, etc.
+        if (
+          !isUnhover &&
+          refusedWhenNativelyDisabled(
+            request.action,
+            el.customActions?.[request.action] !== undefined
+          ) &&
+          readDisabledSignals(domEl).disabled
+        )
           return createActionFailure(
             id,
             'ELEMENT_NOT_ENABLED',
@@ -1885,27 +2163,12 @@ export async function executeCommand(
           ? { ...response, forcedHover: { ...forcedHover, released: heldRelease } }
           : response;
       };
-      // The verb is wire input. Refuse a missing or non-string one HERE, before
-      // anything uses it as a property key: a parsed object such as
-      // {"toString":"x"} throws on that coercion, and the catch below would
-      // throw it again on release.
-      if (typeof (request as { action?: unknown } | undefined)?.action !== 'string') {
-        const wireAction: unknown = (request as { action?: unknown } | undefined)?.action;
-        const hint = describeUnknownAction(wireAction, {
-          elementId: registered?.id,
-          accepted: relayAcceptedVerbs(registered),
-          keyboardEntry: isTypedWithKeys(registered?.type),
-        });
-        const failure = createActionFailure(id, 'UNSUPPORTED_ACTION', hint.message, startTime);
-        return refuse({
-          ...failure,
-          failureDetails: {
-            ...failure.failureDetails,
-            context: { action: null, ...unknownActionContext(hint) },
-          },
-        });
-      }
-      const revealSource = { getAllElements: () => registry.getAllElements() };
+      // A missing or non-string verb never reaches this point: the payload
+      // grammar at the top of this case refuses it as INVALID_REQUEST, so
+      // `request.action` is a non-empty string from here on.
+      // The registry and its discovery rescan, shared by both relay arms
+      // (`hover`, `hoverClick`), exactly as the executor's `revealSource()`.
+      const revealSource = revealSourceOf(registry);
       try {
         // Custom-action precedence — a registered handler wins over a
         // same-named built-in. This is the SAME defect, and the same fix, as
@@ -1948,9 +2211,13 @@ export async function executeCommand(
         }
 
         switch (request.action) {
-          case 'click':
-            dispatchRealClick(dom);
+          case 'click': {
+            // A `<details>` toggles only through its `<summary>`.
+            const clickArm = clickTargetArm(dom);
+            if (!clickArm.ok) return createKindRefusalFailure(id, 'click', clickArm, startTime);
+            dispatchRealClick(clickArm.target);
             break;
+          }
           case 'hoverClick': {
             // Composite reveal-then-click for a control whose interactivity is
             // gated behind a CSS `:hover` / Tailwind `group-hover` rule (the
@@ -1974,9 +2241,29 @@ export async function executeCommand(
             dispatchRealClick(dom);
             break;
           }
-          case 'focus':
-            dom.focus();
+          case 'focus': {
+            const arm = focusArm(dom);
+            if (!arm.ok) return refuse(createKindRefusalFailure(id, 'focus', arm, startTime));
+            // Read back, as the executor's `performFocus` does: a `focus()` the
+            // browser ignored (an unrendered or inert node) is a dispatched
+            // failure, not a success.
+            if (!focusAndReadBack(dom)) {
+              const failure = createActionFailure(
+                id,
+                'UB-ACTION-FAILED',
+                'focus did not land on the element (focus_not_taken)',
+                startTime
+              );
+              return settleDispatched({
+                ...failure,
+                failureDetails: {
+                  ...failure.failureDetails,
+                  context: { action: 'focus', reason: 'focus_not_taken' },
+                },
+              });
+            }
             break;
+          }
           case 'blur':
             dom.blur();
             break;
@@ -2007,48 +2294,25 @@ export async function executeCommand(
               sivParams?.smooth !== false ? ('smooth' as const) : ('auto' as const);
             const sivBlock = sivParams?.block || 'center';
             const sivInline = sivParams?.inline || 'nearest';
-            // Already-in-viewport short-circuit: if the element is fully on
-            // screen, skip the underlying scroll so a pre-click "scroll into
-            // view" doesn't surface as a confusing failure when downstream
-            // detectors observe "no change". Mirrors the same shape returned
-            // by `performScrollIntoView` in @qontinui/ui-bridge-auto.
-            const sivRect = dom.getBoundingClientRect();
-            const sivFullyVisible =
-              typeof window !== 'undefined' &&
-              window.innerWidth > 0 &&
-              window.innerHeight > 0 &&
-              sivRect.width > 0 &&
-              sivRect.height > 0 &&
-              sivRect.top >= 0 &&
-              sivRect.left >= 0 &&
-              sivRect.bottom <= window.innerHeight &&
-              sivRect.right <= window.innerWidth;
-            if (sivFullyVisible) {
-              return {
-                success: true,
-                action: 'scrollIntoView',
-                elementId: id,
-                durationMs: performance.now() - startTime,
-                alreadyVisible: true,
-                scrolled: false,
-                timestamp: Date.now(),
-              };
-            }
-            dom.scrollIntoView({ behavior: sivBehavior, block: sivBlock, inline: sivInline });
-            // For smooth scrollIntoView, wait for the animation to settle before returning.
-            // Use setTimeout instead of rAF — rAF doesn't fire when the tab is backgrounded.
-            if (sivBehavior === 'smooth') {
-              await new Promise<void>((r) => setTimeout(r, 400));
-            } else {
-              await new Promise<void>((r) => setTimeout(r, 16));
+            // Measured against the element's scroll containers, not the window
+            // alone, then re-read after the native call (which can be a real
+            // no-op, e.g. under an `overflow:hidden` ancestor).
+            const siv = await scrollIntoViewVerified(dom, {
+              smooth: sivBehavior === 'smooth',
+              block: sivBlock,
+              inline: sivInline,
+            });
+            if (!siv.alreadyVisible && !siv.scrolled) {
+              return createNoScrollEffectFailure(id, noScrollIntoViewMessage(), startTime);
             }
             return {
               success: true,
               action: 'scrollIntoView',
               elementId: id,
               durationMs: performance.now() - startTime,
-              alreadyVisible: false,
-              scrolled: true,
+              alreadyVisible: siv.alreadyVisible,
+              scrolled: siv.scrolled,
+              visible: siv.visible,
               timestamp: Date.now(),
             };
           }
@@ -2116,22 +2380,34 @@ export async function executeCommand(
             // Use setTimeout instead of requestAnimationFrame — rAF doesn't fire
             // when the tab is backgrounded, which causes SSE relay timeouts.
             // scrollBy with behavior:'auto' is synchronous, so a minimal yield suffices.
-            await new Promise<void>((r) => setTimeout(r, 16));
+            // Smooth scrolls animate: wait (bounded) for the position to settle.
+            await settleScroll(
+              () => `${scrollTarget.scrollTop}:${scrollTarget.scrollLeft}`,
+              behavior === 'smooth'
+            );
             const after = {
               scrollTop: scrollTarget.scrollTop,
               scrollLeft: scrollTarget.scrollLeft,
             };
+            const scrollChanged =
+              before.scrollTop !== after.scrollTop || before.scrollLeft !== after.scrollLeft;
+            const scrollInfo = { before, after, changed: scrollChanged };
+            if (!scrollChanged) {
+              // Not scrollable that way, or already at the boundary: nothing moved.
+              return createNoScrollEffectFailure(
+                id,
+                'scroll had no effect: the scroll position did not change (the target is not ' +
+                  'scrollable in that direction, or is already at its boundary)',
+                startTime,
+                scrollInfo
+              );
+            }
             return {
               success: true,
               action: 'scroll',
               elementId: id,
               durationMs: performance.now() - startTime,
-              scrollInfo: {
-                before,
-                after,
-                changed:
-                  before.scrollTop !== after.scrollTop || before.scrollLeft !== after.scrollLeft,
-              },
+              scrollInfo,
               timestamp: Date.now(),
             };
           }
@@ -2628,10 +2904,13 @@ export async function executeCommand(
       // "page not hydrated/registered yet" (`everHadRegistrations: false`)
       // from "genuinely zero matches" (`true` + empty). Degrades gracefully
       // to the conservative default if the registry probe throws.
+      // `contentDropped` stays absent (UNKNOWN) in the fallback: a registry this
+      // could not read has not said that nothing was dropped.
       let registration: {
         totalRegistered: number;
         everHadRegistrations: boolean;
         byRoute: Record<string, { count: number; ids: string[] }>;
+        contentDropped?: number;
       } = {
         totalRegistered: elements.length,
         everHadRegistrations: false,
@@ -2644,10 +2923,26 @@ export async function executeCommand(
           everHadRegistrations: reg.hasEverHadRegistrations(),
           byRoute: reg.getCountsByRoute(),
         };
+        // Absent while a counting source has not measured: UNKNOWN, not 0.
+        const contentDropped = reg.getContentDropped();
+        if (contentDropped !== undefined) registration.contentDropped = contentDropped;
       } catch {
         // Fall back to the conservative default above.
       }
-      const findElements = filtered.map(elementToFindResult);
+      // The request-scoped projection (`properties` / `attributes`), read off
+      // each RETURNED row's live node. See `core/element-projection.ts`.
+      const projection = filterCtx.projection;
+      const findElements = filtered.map((e) => {
+        // The state (the filter's own read, else `getState()` here) is taken
+        // before the row is built: on a media element `getState()` re-captures
+        // the observation, so the top-level `mediaMetadata` is as fresh as
+        // `state`.
+        const row = elementToFindResult(
+          e,
+          (reportedState(filterCtx, e) as ElementState | undefined) ?? e.getState()
+        );
+        return projection ? { ...row, projection: projectElement(e.element, projection) } : row;
+      });
       return {
         elements: findElements,
         total: filtered.length,
@@ -2812,6 +3107,20 @@ export async function executeCommand(
         timestamp: Date.now(),
       };
     }
+
+    // `GET /control/{component,element}/:id/capture` (matches_isolated_render).
+    case 'getComponentCapture':
+    case 'getElementCapture':
+      return componentCaptureCommandResult(
+        captureComponent(
+          registry,
+          {
+            kind: action === 'getComponentCapture' ? 'component' : 'element',
+            id: payload.id as string,
+          },
+          { props: payload.props === true }
+        )
+      );
 
     case 'executeComponentAction': {
       // The relay forwards the whole `ComponentActionRequest`, and this arm
@@ -3206,46 +3515,42 @@ export async function executeCommand(
     }
 
     case 'aiAssert': {
+      // Support NL assertions: {assertion: "a button exists"} → {target, type}.
+      // The parsed request is passed WHOLE: `attributeName`, `propertyName`,
+      // `allowedValues`, `range`, `tokenPath`, `relatedTarget`, `minGap`, … are
+      // what the attribute, style and spatial checks read, and the in-process
+      // handlers have always forwarded them. A request that names nothing to
+      // check is refused, typed — the relay refuses it before it is queued, so
+      // this answer is for a caller that reaches the dispatcher directly.
+      let parsed: import('../ai').AssertionRequest;
+      try {
+        parsed = normalizeAssertion(payload);
+      } catch (err) {
+        if (!isAssertionRequestError(err)) throw err;
+        return { success: false, error: err.message, code: err.code };
+      }
       const { createAssertionExecutor } = await import('../ai');
-      type AT = import('../ai').AssertionType;
       const exec = createAssertionExecutor({});
       exec.updateElements(elements as unknown as Parameters<typeof exec.updateElements>[0]);
-      const r = payload as {
-        target?: string;
-        type?: string;
-        expected?: unknown;
-        assertion?: string;
-      };
-      // Support NL assertions: {assertion: "a button exists"} → {target, type}
-      const parsed = parseNLAssertion(r);
-      return exec.assert({
-        target: parsed.target,
-        type: parsed.type as AT,
-        expected: parsed.expected,
-      });
+      return exec.assert(parsed);
     }
 
     case 'aiAssertBatch': {
+      // The batch normalisation the in-process handlers use, so a batch means
+      // the same thing on both transports: bare strings are NL assertions,
+      // every entry passes through whole, `stopOnFailure` is honoured, and a
+      // malformed batch is refused, typed (see `aiAssert`).
+      let batch: import('../ai').BatchAssertionRequest;
+      try {
+        batch = normalizeAssertionBatch(payload as Parameters<typeof normalizeAssertionBatch>[0]);
+      } catch (err) {
+        if (!isAssertionRequestError(err)) throw err;
+        return { success: false, error: err.message, code: err.code };
+      }
       const { createAssertionExecutor } = await import('../ai');
-      type AT = import('../ai').AssertionType;
       const exec = createAssertionExecutor({});
       exec.updateElements(elements as unknown as Parameters<typeof exec.updateElements>[0]);
-      const r = payload as {
-        assertions: Array<{
-          target?: string;
-          type?: string;
-          expected?: unknown;
-          assertion?: string;
-        }>;
-        mode?: 'all' | 'any';
-      };
-      return exec.assertBatch({
-        assertions: r.assertions.map((a) => {
-          const parsed = parseNLAssertion(a);
-          return { target: parsed.target, type: parsed.type as AT, expected: parsed.expected };
-        }),
-        mode: r.mode || 'all',
-      });
+      return exec.assertBatch(batch);
     }
 
     case 'getSemanticSnapshot': {
@@ -3357,7 +3662,9 @@ export async function executeCommand(
       };
       const timeout = opts.timeout ?? opts.options?.timeout ?? 5000;
       return new Promise((resolve) => {
-        const observer = new MutationObserver(() => {
+        const observer = new MutationObserver((records) => {
+          // The debug inspector panel's own DOM is not a change.
+          if (withoutInspectorPanelRecords(records).length === 0) return;
           observer.disconnect();
           resolve({ changed: true, timestamp: Date.now() });
         });
@@ -3405,6 +3712,14 @@ export async function executeCommand(
         timeoutMs?: number;
       };
       const predicate = req.predicate ?? {};
+      if (!predicateNamesAField(predicate)) {
+        // An EMPTY predicate constrains nothing, so every registered element
+        // would match and the wait would return the FIRST one immediately —
+        // the same false success a selector-only predicate produced before
+        // its arm existed. Refuse it rather than answer with an arbitrary
+        // element.
+        throw new CommandDispatchError(EMPTY_WAIT_PREDICATE_MESSAGE, 'VALIDATION_ERROR');
+      }
       const requirement = req.requirement ?? 'registered';
       const pollMs = Math.min(
         Math.max(typeof req.pollMs === 'number' ? req.pollMs : 100, 50),
@@ -3435,6 +3750,31 @@ export async function executeCommand(
           const testId = domEl?.getAttribute?.('data-testid');
           if (testId !== predicate.testId) return false;
         }
+        if (
+          typeof predicate.selector === 'string' &&
+          predicate.selector.length > 0 &&
+          !(typeof predicate.id === 'string' && predicate.id.length > 0) &&
+          !labelNeedle &&
+          !(typeof predicate.testId === 'string' && predicate.testId.length > 0)
+        ) {
+          // A SELECTOR-ONLY predicate must not match an arbitrary registered
+          // element: without this arm nothing constrained the registry match,
+          // so the wait returned the FIRST registered element immediately. A
+          // registered element now matches only when its own node matches the
+          // selector. When id / label / testId is also given, those identify
+          // the element and `selector` stays the fallback lookup it is
+          // documented as, so a selector aimed at a descendant still resolves
+          // the registered element. An invalid selector matches nothing here,
+          // and the DOM fallback below treats it as no match too, so the wait
+          // times out.
+          let selectorMatches: boolean;
+          try {
+            selectorMatches = domEl?.matches?.(predicate.selector) === true;
+          } catch {
+            selectorMatches = false;
+          }
+          if (!selectorMatches) return false;
+        }
         return true;
       };
 
@@ -3442,11 +3782,11 @@ export async function executeCommand(
         if (requirement === 'registered') return true;
 
         if (requirement === 'visible') {
-          if (typeof el.visible === 'boolean') return el.visible;
-          if (!domEl) return false;
-          if (domEl.offsetParent === null) return false;
-          const rect = domEl.getBoundingClientRect();
-          return rect.width > 0 && rect.height > 0;
+          // The canonical verdict on the live node (`core/element-state`)
+          // whenever there is one; the registry's tracked `visible` (a
+          // bounding-box hint) only without a node.
+          if (domEl) return readElementVisibility(domEl).visible;
+          return el.visible === true;
         }
 
         if (requirement === 'has-layout') {
@@ -3647,16 +3987,19 @@ export async function executeCommand(
           case 'present':
             return true;
           case 'visible': {
+            // The canonical verdict (`core/element-state`): laid out, not
+            // hidden, in the viewport and not fully occluded or clipped.
             if (!domEl) return false;
-            if (domEl.offsetParent === null) return false;
-            const rect = domEl.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0;
+            return readElementVisibility(domEl).visible;
           }
           case 'clickable': {
+            // "The next click would not be refused" by THIS arm's click path,
+            // the relay `executeElementAction`: its dispatch gate's render
+            // check (`isRenderedForAction`), NOT the visibility verdict (a
+            // below-the-fold or opacity:0 control is clicked), plus the
+            // interaction blockers.
             if (!domEl) return false;
-            if (domEl.offsetParent === null) return false;
-            const rect = domEl.getBoundingClientRect();
-            if (rect.width <= 0 || rect.height <= 0) return false;
+            if (!isRenderedForAction(domEl)) return false;
             // Same predicate as `ElementState.enabled` and the click-path
             // pre-check, so "clickable" means the next click is not refused.
             return !isInteractionBlocked(readInteractionBlockers(domEl));
@@ -4119,9 +4462,20 @@ export async function executeCommand(
     // ======================================================================
 
     case 'attemptRecovery':
+      // Not implemented here, so no strategy ran — but the verdict is still
+      // stated (`attemptSucceeded`). This is the IN-PAGE answer: over the
+      // relay server, `relayInnerFailureResponse` nests this whole envelope
+      // under the outer `data`, so the verdict sits at
+      // `data.data.attemptSucceeded` there (outer `success: false`).
       return {
         success: false,
         error: 'Recovery not implemented for generic relay',
+        data: {
+          attemptSucceeded: false,
+          originalActionPerformed: false,
+          originalActionAttempted: false,
+          strategiesAttempted: [],
+        },
         suggestions: getRecoverySuggestions('UNKNOWN_ERROR'),
         timestamp: Date.now(),
       };
@@ -4174,8 +4528,14 @@ export async function executeCommand(
         'search',
         'form',
       ];
+      // One query nominating the landmark role tokens, each element's role
+      // then read by ARIA's token rule (`role="Navigation"`, `role="x-custom
+      // navigation"`); the region reports the normalized token. Grouped by
+      // landmark, as before.
+      const withRole = Array.from(document.querySelectorAll(explicitRoleSelector(landmarkRoles)));
       for (const role of landmarkRoles) {
-        document.querySelectorAll(`[role="${role}"]`).forEach((el) => {
+        withRole.forEach((el) => {
+          if (explicitAriaRole(el) !== role) return;
           regions.push({
             role,
             tag: el.tagName.toLowerCase(),
@@ -4193,7 +4553,8 @@ export async function executeCommand(
       };
       for (const [tag, role] of Object.entries(semanticMap)) {
         document.querySelectorAll(tag).forEach((el) => {
-          if (!el.getAttribute('role'))
+          // The tag's implicit landmark, unless an explicit (recognised) role overrides it.
+          if (explicitAriaRole(el) === null)
             regions.push({
               role,
               tag,
@@ -4261,51 +4622,29 @@ export async function executeCommand(
           timestamp: Date.now(),
         };
       }
-      // Reject dangerous URL protocols that can execute JS or break the SSE relay.
-      // Only allow http:, https:, and relative paths starting with "/".
-      try {
-        const parsed = new URL(url, window.location.origin);
-        const dangerousProtocols = ['javascript:', 'data:', 'blob:', 'vbscript:'];
-        if (dangerousProtocols.includes(parsed.protocol)) {
-          return {
-            success: false,
-            error: `Dangerous URL protocol rejected: "${parsed.protocol}". Only http, https, and relative paths are allowed.`,
-            timestamp: Date.now(),
-          };
-        }
-        if (!['http:', 'https:'].includes(parsed.protocol) && !url.startsWith('/')) {
-          return {
-            success: false,
-            error: `Invalid URL protocol "${parsed.protocol}". Only http, https, and relative paths are allowed.`,
-            timestamp: Date.now(),
-          };
-        }
-      } catch {
-        // URL failed to parse — only allow if it looks like a relative path
-        if (!url.startsWith('/')) {
-          return {
-            success: false,
-            error:
-              'Invalid URL format. Only http, https, and relative paths starting with "/" are allowed.',
-            timestamp: Date.now(),
-          };
-        }
+      // The one navigation URL gate (`../core/navigation-url.ts`): a URL that
+      // could execute script in the tab (or break the SSE relay) is refused
+      // with its code under `failureDetails`, before anything navigates.
+      if (typeof url !== 'string' || navigationPathForm(url) === '') {
+        return navigationRefusal(
+          'INVALID_REQUEST',
+          'pageNavigate: "url" must be a non-empty string'
+        );
       }
+      const urlVerdict = checkNavigationUrl(url, window.location.href);
+      if (!urlVerdict.ok) return navigationRefusal(urlVerdict.code, urlVerdict.message);
 
       // Soft mode: pure client-side navigation via pushState + synthetic
       // popstate. React Router v6 subscribes to popstate by default, so this
       // drives the router without destroying window state (fetch patches,
       // spies, `window.__*` globals).
       if (rawMode === 'soft') {
-        let pathname = url;
-        try {
-          const target = new URL(url, window.location.origin);
-          if (target.origin === window.location.origin) {
-            pathname = target.pathname + target.search + target.hash;
-          }
-        } catch {
-          // Relative URL — use as-is.
-        }
+        // The same-origin path, re-checked (`softNavigationPath`): a URL on
+        // another origin, or one whose path the parser collapses to
+        // `//host/…`, is refused rather than handed to the router.
+        const soft = softNavigationPath(url, window.location.href);
+        if (!soft.ok) return navigationRefusal(soft.code, soft.message);
+        const pathname = soft.path;
         const softBridge = getBridge();
         if (softBridge.navigateHandler) {
           try {
@@ -4345,14 +4684,20 @@ export async function executeCommand(
       // SSE/WebSocket connection. Callers that need a full, SDK-reinitialising
       // reload (e.g. automation capture loops hitting pages that unmount the
       // UI Bridge provider tree) can pass `hard: true` to bypass the handler.
-      if (!hard) {
+      if (!hard && g.navigateHandler) {
+        // Resolved as soft navigation is (`softResolutionBase`): a bare name
+        // against the origin root, anything else against the full page URL.
+        const pageUrl = window.location.href;
+        const samePath = sameOriginPathOf(url, softResolutionBase(url, pageUrl) ?? pageUrl);
+        if (samePath === null) {
+          return navigationRefusal('INVALID_URL_FORMAT', originChangingPathMessage(url));
+        }
         try {
-          const target = new URL(url, window.location.origin);
-          if (target.origin === window.location.origin && g.navigateHandler) {
-            g.navigateHandler(target.pathname + target.search + target.hash);
+          if (samePath !== undefined) {
+            g.navigateHandler(samePath);
             return {
               success: true,
-              url: target.pathname,
+              url: new URL(samePath, window.location.href).pathname,
               clientSideNavigation: true,
               hard: false,
               mode: 'hard',
@@ -4363,9 +4708,27 @@ export async function executeCommand(
           // Invalid URL — fall through to hard navigation
         }
       }
-      window.location.href = url;
+      // Assigned as every other site resolves it: a bare route name as its
+      // root-relative path form (`settings` → `/settings`, not
+      // `/app/settings`), anything else cleaned as the gate read it — a
+      // relative reference keeps its page-relative meaning.
+      window.location.href = isBareRouteName(url) ? navigationPathForm(url) : parserNormalized(url);
       return { success: true, url, hard: true, mode: 'hard', timestamp: Date.now() };
     }
+
+    case 'getRoutes':
+      // The registered adapter's routes, or the window's one current-page
+      // route — and whether that list is the app's whole route table
+      // (`./navigation-commands.ts`, D4).
+      return getRoutesCommand(g);
+
+    case 'navigateByAdapter':
+      // Through the URL gate, then the adapter; with none, exactly
+      // `pageNavigate` on the path form of `page` (`./navigation-commands.ts`).
+      return navigateByAdapterCommand(payload, g, {
+        base: window.location.href,
+        pageNavigate: (url) => executeCommand('pageNavigate', { url }, bridge),
+      });
 
     case 'pageGoBack':
       window.history.back();
@@ -4405,13 +4768,50 @@ export async function executeCommand(
     }
 
     case 'pageScroll': {
-      const scrollReq = payload as { top?: number; left?: number; smooth?: boolean };
+      const scrollReq = payload as {
+        top?: number;
+        left?: number;
+        smooth?: boolean;
+        selector?: string;
+        elementId?: string;
+      };
       // Scroll the page's real scroll container. Where `<body>` scrolls
       // itself (the SPA / Tauri layout) the viewport does not move, so
       // `window.scrollBy` would be a silent no-op; everywhere else the
-      // container is the viewport and the window drives it.
-      const container = pageScrollContainer();
-      const viewport = container === (document.scrollingElement ?? document.documentElement);
+      // container is the viewport and the window drives it. With a `selector`
+      // or `elementId` the named container is scrolled instead.
+      // Contract: with NO named container the call keeps its historical
+      // `success:true, changed:false` when the page cannot move; with a NAMED
+      // container (selector/elementId) a no-op is NO_SCROLL_EFFECT, because the
+      // caller asked for that specific container to move.
+      let container: HTMLElement;
+      if (scrollReq?.selector || scrollReq?.elementId) {
+        const named: HTMLElement | null = scrollReq.elementId
+          ? ((getElement(scrollReq.elementId)?.element as HTMLElement | null | undefined) ??
+            findElementByIdentifier(scrollReq.elementId) ??
+            null)
+          : (() => {
+              try {
+                return document.querySelector<HTMLElement>(scrollReq.selector as string);
+              } catch {
+                return null;
+              }
+            })();
+        if (!named) {
+          return {
+            success: false,
+            error: `pageScroll container not found: ${scrollReq.elementId ?? scrollReq.selector}`,
+            code: 'ELEMENT_NOT_FOUND',
+            timestamp: Date.now(),
+          };
+        }
+        container = named;
+      } else {
+        container = pageScrollContainer();
+      }
+      const viewport =
+        !(scrollReq?.selector || scrollReq?.elementId) &&
+        container === (document.scrollingElement ?? document.documentElement);
       const target: Window | HTMLElement = viewport ? window : container;
       const position = () =>
         viewport
@@ -4437,12 +4837,33 @@ export async function executeCommand(
         });
       }
       const after = position();
+      const pageChanged = after.scrollX !== before.scrollX || after.scrollY !== before.scrollY;
+      const containerName = viewport
+        ? 'viewport'
+        : scrollReq?.selector || scrollReq?.elementId
+          ? 'element'
+          : 'body';
+      if (!pageChanged && (scrollReq?.selector || scrollReq?.elementId)) {
+        // A named container that did not move is a failure, not `changed:false`.
+        return {
+          success: false,
+          error:
+            'pageScroll had no effect: the container is not scrollable in that direction, ' +
+            'or is already at its boundary',
+          code: NO_SCROLL_EFFECT,
+          container: containerName,
+          before,
+          after,
+          changed: false,
+          timestamp: Date.now(),
+        };
+      }
       return {
         success: true,
-        container: viewport ? 'viewport' : 'body',
+        container: containerName,
         before,
         after,
-        changed: after.scrollX !== before.scrollX || after.scrollY !== before.scrollY,
+        changed: pageChanged,
         timestamp: Date.now(),
       };
     }
@@ -4714,7 +5135,7 @@ export async function executeCommand(
         limit = 100,
       } = payload as { type?: string; since?: number; limit?: number };
       const cap = g.browserCapture;
-      if (!cap) return { events: [], timestamp: Date.now() };
+      if (!cap) return noCapture('its browser events are UNKNOWN (not none)');
       let events: unknown[];
       if (type) events = cap.getByType(type);
       else if (since) events = cap.getSince(since);
@@ -4725,16 +5146,17 @@ export async function executeCommand(
     case 'getTimeline': {
       const { since, limit = 100 } = payload as { since?: number; limit?: number };
       const cap = g.browserCapture;
-      if (!cap) return { events: [], timestamp: Date.now() };
+      if (!cap) return noCapture('its event timeline is UNKNOWN (not empty)');
       const events = since ? cap.getSince(since) : cap.getRecent(limit);
       return { events: events.slice(0, limit), timestamp: Date.now() };
     }
 
     case 'getHealthReport': {
       const cap = g.browserCapture;
-      const errors = cap ? cap.getConsoleRecent(50) : [];
-      const memTrend = cap?.getMemoryTrend?.() ?? null;
-      const overlays = cap?.getFrameworkOverlays?.() ?? null;
+      if (!cap) return noCapture('its health is UNKNOWN (not healthy)');
+      const errors = cap.getConsoleRecent(50);
+      const memTrend = cap.getMemoryTrend?.() ?? null;
+      const overlays = cap.getFrameworkOverlays?.() ?? null;
       return {
         healthy: errors.length === 0,
         errorCount: errors.length,
@@ -4790,11 +5212,12 @@ export async function executeCommand(
         groupBy?: 'fingerprint' | 'message' | 'source';
       };
       const cap = g.browserCapture;
+      // Flat and grouped alike: no capture means the errors are UNKNOWN.
       if (!cap) {
-        if (group) {
-          return { groups: [], totalErrors: 0, totalGroups: 0, timestamp: Date.now() };
-        }
-        return { errors: [], timestamp: Date.now() };
+        return noCapture(
+          'its console errors are UNKNOWN (not zero)',
+          'No console capture is installed in this page'
+        );
       }
       const errors = since ? cap.getConsoleSince(since) : cap.getConsoleRecent(limit);
 
@@ -4976,7 +5399,7 @@ export async function executeCommand(
 
     case 'getNetworkChains': {
       const cap = g.browserCapture;
-      if (!cap) return { chains: [], timestamp: Date.now() };
+      if (!cap) return noCapture('its network chains are UNKNOWN (not none)');
       const events = cap.getByType('network');
       return { chains: events.slice(-((payload.limit as number) || 50)), timestamp: Date.now() };
     }
@@ -5094,15 +5517,19 @@ export async function executeCommand(
 
     case 'startErrorSession': {
       const { label } = payload as { label?: string };
+      // Refused, not started: a session whose baseline is an unmeasured `[]`
+      // would report every later error as new.
+      const cap = g.browserCapture;
+      if (!cap) {
+        return noCapture('its starting errors are UNKNOWN, and an error session cannot be started');
+      }
       currentErrorSession = {
         id: `session-${Date.now()}`,
         label,
         startTime: Date.now(),
-        errors: [],
+        // Capture current errors as starting point
+        errors: [...cap.getConsoleRecent(100)] as unknown[],
       };
-      // Capture current errors as starting point
-      const cap = g.browserCapture;
-      if (cap) currentErrorSession.errors = [...cap.getConsoleRecent(100)] as unknown[];
       return {
         sessionId: currentErrorSession.id,
         startTime: currentErrorSession.startTime,
@@ -5112,9 +5539,11 @@ export async function executeCommand(
 
     case 'endErrorSession': {
       if (!currentErrorSession) return { success: false, error: 'No active error session' };
-      currentErrorSession.endTime = Date.now();
       const cap = g.browserCapture;
-      const currentErrors = cap ? cap.getConsoleSince(currentErrorSession.startTime) : [];
+      // Refused before the session is touched: its new errors are unmeasured.
+      if (!cap) return noCapture("the error session's new errors are UNKNOWN (not none)");
+      currentErrorSession.endTime = Date.now();
+      const currentErrors = cap.getConsoleSince(currentErrorSession.startTime);
       const session = {
         ...currentErrorSession,
         newErrors: currentErrors,
@@ -5131,7 +5560,9 @@ export async function executeCommand(
     case 'captureErrorBaseline': {
       const { label } = payload as { label: string };
       const cap = g.browserCapture;
-      const errors = cap ? cap.getConsoleRecent(200) : [];
+      // No baseline is stored: an unmeasured `[]` would make every later error "new".
+      if (!cap) return noCapture('its baseline errors are UNKNOWN (not zero)');
+      const errors = cap.getConsoleRecent(200);
       errorBaselines.set(label, { label, timestamp: Date.now(), errors: errors as unknown[] });
       return { success: true, label, errorCount: errors.length, timestamp: Date.now() };
     }
@@ -5143,7 +5574,8 @@ export async function executeCommand(
       const baseline = errorBaselines.get(label);
       if (!baseline) return { success: false, error: `Baseline '${label}' not found` };
       const cap = g.browserCapture;
-      const current = cap ? cap.getConsoleRecent(200) : [];
+      if (!cap) return noCapture('its current errors are UNKNOWN (not zero)');
+      const current = cap.getConsoleRecent(200);
       return {
         baseline: { label, errorCount: baseline.errors.length, timestamp: baseline.timestamp },
         current: { errorCount: current.length, timestamp: Date.now() },
@@ -5154,14 +5586,17 @@ export async function executeCommand(
     case 'getErrorSnapshots': {
       const { limit = 10 } = payload as { limit?: number };
       const cap = g.browserCapture;
-      const errors = cap ? cap.getConsoleRecent(limit) : [];
+      if (!cap) return noCapture('its error snapshots are UNKNOWN (not none)');
+      const errors = cap.getConsoleRecent(limit);
       return { snapshots: errors, timestamp: Date.now() };
     }
 
     case 'getErrorReport': {
+      // Refused as a WHOLE read (not per half), as the direct transport does.
       const cap = g.browserCapture;
-      const errors = cap ? cap.getConsoleRecent(50) : [];
-      const overlays = cap?.getFrameworkOverlays?.() ?? null;
+      if (!cap) return noCapture('its error report is UNKNOWN (not healthy)');
+      const errors = cap.getConsoleRecent(50);
+      const overlays = cap.getFrameworkOverlays?.() ?? null;
       return {
         healthy: errors.length === 0,
         recentErrors: errors.slice(0, 20),
@@ -5182,194 +5617,96 @@ export async function executeCommand(
     // Design Review
     // ======================================================================
 
+    // The design-inspection routes run through specs/design-request.ts, which
+    // the server handlers call too — one model whichever transport answers,
+    // failures included (see `sharedRouteFailure`).
     case 'getElementStyles': {
-      const el = getElement(payload.id as string);
-      if (!el) return { error: `Element ${payload.id} not found` };
-      const dom = el.element as HTMLElement;
-      return {
-        id: payload.id,
-        styles: getComputedStylesSafe(dom),
-        rect: dom.getBoundingClientRect(),
-        timestamp: Date.now(),
-      };
+      try {
+        return elementStylesOf(payload.id as string, getElement(payload.id as string));
+      } catch (err) {
+        return sharedRouteFailure(
+          (err as Error).message,
+          designFailureCode(err, 'DESIGN_STYLES_ERROR')
+        );
+      }
     }
 
     case 'getElementStateStyles': {
-      const { id, states = ['hover', 'focus', 'active'] } = payload as {
+      // The relay default is the HTTP default minus `disabled` (which writes
+      // the element's `disabled` property), derived so a new state reaches
+      // both doors.
+      const { id, states: requested } = payload as {
         id: string;
-        states?: string[];
+        states?: string[] | null;
       };
+      // Refused, as the HTTP door does, rather than silently dropped: a
+      // caller that asked for a state it misspelled must not get a reply that
+      // looks complete. Omitted and `null` both take the default.
+      const invalid = invalidStatesMessage(requested);
+      if (invalid) return sharedRouteFailure(invalid, 'VALIDATION_ERROR');
+      const states = requested ?? INTERACTION_STATES.filter((s) => s !== 'disabled');
       const el = getElement(id);
       if (!el) return { error: `Element ${id} not found` };
       const dom = el.element as HTMLElement;
       // The same implementation the HTTP handler uses: `hover`/`active` are
-      // forced through the in-place selector rewrite (`forced-hover.ts`) and released
-      // after the read, `focus` through `el.focus()` with the previous focus
-      // restored. Each state is read in its real computed appearance, never
+      // forced through the in-place selector rewrite (`forced-hover.ts`) and
+      // released after the read, `focus` through `el.focus()` with the
+      // previous focus restored (its entry carries `focusVisible`, the
+      // browser's own match, or `'not_focused'` / `'document_unfocused'`),
+      // `focus-visible` through `el.focus()` plus the forced rewrite (its
+      // entry carries `forced`, `notForcedReason` when not forced,
+      // `focusCaveat` when forced in an unfocused document, and `focused`).
+      // Each state is read in its real computed appearance, never
       // the placeholder this case used to return without interacting at all.
-      const stateStyles = await captureStateVariations(
-        dom,
-        states.filter((s): s is InteractionStateName =>
-          (INTERACTION_STATES as readonly string[]).includes(s)
-        )
-      );
+      const stateStyles = await captureStateVariations(dom, states as InteractionStateName[]);
       return { elementId: id, stateStyles, timestamp: Date.now() };
     }
 
     case 'getDesignSnapshot': {
-      const { elementIds } = payload as { elementIds?: string[] };
-      const targetEls = elementIds
-        ? elements.filter((e) => elementIds.includes(e.id))
-        : elements.slice(0, 50);
-      const designs = targetEls.map((e) => ({
-        id: e.id,
-        label: e.label,
-        type: e.type,
-        styles: getComputedStylesSafe(e.element as HTMLElement),
-        rect: (e.element as HTMLElement).getBoundingClientRect(),
-      }));
-      return { elements: designs, timestamp: Date.now() };
+      try {
+        return designSnapshotOf(elements, payload);
+      } catch (err) {
+        return sharedRouteFailure(
+          (err as Error).message,
+          designFailureCode(err, 'DESIGN_SNAPSHOT_ERROR')
+        );
+      }
     }
 
-    case 'getResponsiveSnapshots':
-      return {
-        error: 'Responsive snapshots require server-side viewport manipulation',
-        timestamp: Date.now(),
-      };
+    case 'getResponsiveSnapshots': {
+      try {
+        // Read inside the root-width lock, once the capture's turn comes.
+        return await responsiveSnapshotsOf(() => registry.getAllElements(), payload);
+      } catch (err) {
+        return sharedRouteFailure(
+          (err as Error).message,
+          designFailureCode(err, 'RESPONSIVE_SNAPSHOT_ERROR')
+        );
+      }
+    }
 
     case 'setViewportConstraints': {
-      const { width, restore } = payload as { width?: number; restore?: boolean };
-      const docEl = document.documentElement;
-
-      if (restore) {
-        docEl.style.removeProperty('width');
-        docEl.style.removeProperty('min-width');
-        docEl.style.removeProperty('max-width');
-        docEl.style.removeProperty('overflow');
-      } else if (width) {
-        docEl.style.width = `${width}px`;
-        docEl.style.minWidth = `${width}px`;
-        docEl.style.maxWidth = `${width}px`;
-        docEl.style.overflow = 'hidden';
+      try {
+        // Serialized with responsive captures (`core/root-width-lock`), and
+        // narrows the root exactly as they do (`specs/design-request`).
+        return await viewportConstraintsOf(payload);
+      } catch (err) {
+        return sharedRouteFailure(
+          (err as Error).message,
+          designFailureCode(err, 'VIEWPORT_CONSTRAINTS_ERROR')
+        );
       }
-      // Force reflow so subsequent getControlSnapshot sees updated layout
-      void docEl.offsetHeight;
-
-      return {
-        success: true,
-        viewportWidth: window.innerWidth,
-        constrainedWidth: width ?? window.innerWidth,
-        timestamp: Date.now(),
-      };
     }
 
     case 'runDesignAudit': {
-      const issues: Array<{ element: string; issue: string; severity: string; fix?: string }> = [];
-      elements.slice(0, 100).forEach((e) => {
-        const dom = e.element as HTMLElement;
-        const cs = getComputedStyle(dom);
-        // Check contrast using WCAG 2.1 contrast ratio
-        const textColor = cs.color;
-        const bgColor = cs.backgroundColor;
-        if (
-          textColor &&
-          bgColor &&
-          textColor !== 'rgba(0, 0, 0, 0)' &&
-          bgColor !== 'rgba(0, 0, 0, 0)'
-        ) {
-          const fgLum = parseLuminance(textColor);
-          const bgLum = parseLuminance(bgColor);
-          if (fgLum >= 0 && bgLum >= 0) {
-            const lighter = Math.max(fgLum, bgLum);
-            const darker = Math.min(fgLum, bgLum);
-            // WCAG contrast ratio: (L1 + 0.05) / (L2 + 0.05)
-            const ratio = (lighter + 0.05) / (darker + 0.05);
-            if (ratio < NEARLY_INVISIBLE_CONTRAST_THRESHOLD) {
-              // Nearly identical colors — text is invisible
-              issues.push({
-                element: e.id,
-                issue: `Text nearly invisible: contrast ratio ${ratio.toFixed(2)}:1 (${textColor} on ${bgColor})`,
-                severity: 'error',
-                fix: `Add explicit text color with sufficient contrast against ${bgColor}`,
-              });
-            } else if (ratio < 3.0) {
-              // Below WCAG AA for large text
-              const fontSize = parseFloat(cs.fontSize);
-              issues.push({
-                element: e.id,
-                issue: `Low contrast: ${ratio.toFixed(2)}:1 (${textColor} on ${bgColor}) — fails WCAG AA${fontSize >= 18 ? ' for large text (3:1)' : ' (4.5:1)'}`,
-                severity: 'warning',
-                fix: `Increase contrast to at least ${fontSize >= 18 ? '3:1' : '4.5:1'} for WCAG AA compliance`,
-              });
-            } else if (ratio < 4.5) {
-              // Passes large text AA but fails normal text AA
-              const fontSize = parseFloat(cs.fontSize);
-              if (fontSize < 18) {
-                issues.push({
-                  element: e.id,
-                  issue: `Insufficient contrast for normal text: ${ratio.toFixed(2)}:1 (${textColor} on ${bgColor}) — WCAG AA requires 4.5:1`,
-                  severity: 'info',
-                  fix: `Increase contrast to 4.5:1, or increase font size to 18px+`,
-                });
-              }
-            }
-          }
-        }
-        // Check select elements for dark-mode dropdown visibility issues
-        if (dom.tagName === 'SELECT') {
-          const scheme = cs.colorScheme || '';
-          const isDarkBg = isLikelyDarkColor(bgColor);
-          const hasLightText = isLikelyLightColor(textColor);
-          if (isDarkBg && hasLightText && !scheme.includes('dark')) {
-            issues.push({
-              element: e.id,
-              issue: `Select has light text (${textColor}) on dark bg (${bgColor}) without color-scheme:dark — native <option> dropdowns may be invisible`,
-              severity: 'warning',
-              fix: `Add style={{ colorScheme: "dark" }} to the <select> element and set option colors explicitly: [&>option]:text-black [&>option]:bg-white`,
-            });
-          }
-          // Check if options explicitly have styling
-          const firstOption = dom.querySelector('option');
-          if (firstOption) {
-            const optCs = getComputedStyle(firstOption);
-            const optFgLum = parseLuminance(optCs.color || '');
-            const optBgLum = parseLuminance(optCs.backgroundColor || '');
-            if (optFgLum >= 0 && optBgLum >= 0) {
-              const optLighter = Math.max(optFgLum, optBgLum);
-              const optDarker = Math.min(optFgLum, optBgLum);
-              const optRatio = (optLighter + 0.05) / (optDarker + 0.05);
-              if (optRatio < 3.0) {
-                issues.push({
-                  element: e.id,
-                  issue: `Select option text has low contrast: ${optRatio.toFixed(2)}:1 (${optCs.color} on ${optCs.backgroundColor})`,
-                  severity: 'error',
-                  fix: `Add explicit option colors: select option { color: #000; background-color: #fff; } or use [&>option]:text-black [&>option]:bg-white`,
-                });
-              }
-            }
-          }
-        }
-        // Check font size
-        if (parseFloat(cs.fontSize) < 12) {
-          issues.push({
-            element: e.id,
-            issue: `Font size too small: ${cs.fontSize}`,
-            severity: 'info',
-          });
-        }
-        // Check interactive element size
-        if (e.type === 'button' || e.type === 'link') {
-          const rect = dom.getBoundingClientRect();
-          if (rect.width < 44 || rect.height < 44) {
-            issues.push({
-              element: e.id,
-              issue: `Touch target too small: ${Math.round(rect.width)}x${Math.round(rect.height)}px (min 44x44)`,
-              severity: 'warning',
-            });
-          }
-        }
-      });
-      return { issues, checkedElements: Math.min(elements.length, 100), timestamp: Date.now() };
+      try {
+        return designAuditOf(elements, payload, loadedGuideConfig());
+      } catch (err) {
+        return sharedRouteFailure(
+          (err as Error).message,
+          designFailureCode(err, 'DESIGN_AUDIT_ERROR')
+        );
+      }
     }
 
     case 'loadStyleGuide':
@@ -5383,18 +5720,43 @@ export async function executeCommand(
       loadedStyleGuide = null;
       return { success: true, timestamp: Date.now() };
 
+    // The same functions the server handlers call
+    // (specs/style-inference-request.ts), so the two routes answer with one
+    // model over either transport, failures included.
+    case 'inferStyleGuide': {
+      try {
+        return inferRegisteredStyleGuide(elements, payload);
+      } catch (err) {
+        return sharedRouteFailure(
+          (err as Error).message,
+          styleInferenceFailureCode(err, 'STYLE_INFERENCE_ERROR')
+        );
+      }
+    }
+
+    case 'diffDesignTokens': {
+      try {
+        return diffRegisteredDesignTokens(elements, payload, loadedGuideConfig());
+      } catch (err) {
+        return sharedRouteFailure(
+          (err as Error).message,
+          styleInferenceFailureCode(err, 'TOKEN_DRIFT_ERROR')
+        );
+      }
+    }
+
     // ======================================================================
     // Quality Evaluation
     // ======================================================================
 
     // The same functions the server handlers call (specs/quality-request.ts),
     // so `/design/evaluate*` answers with one model over either transport,
-    // failures included (see `qualityFailure`).
+    // failures included (see `sharedRouteFailure`).
     case 'evaluateQuality': {
       try {
         return evaluateRegisteredQuality(elements, payload, loadedGuideConfig());
       } catch (err) {
-        return qualityFailure(
+        return sharedRouteFailure(
           (err as Error).message,
           qualityFailureCode(err, 'QUALITY_EVALUATION_ERROR')
         );
@@ -5404,12 +5766,36 @@ export async function executeCommand(
     case 'getQualityContexts':
       return listContexts();
 
+    // ======================================================================
+    // Vision assertions
+    // ======================================================================
+
+    // `POST /vision/assert` with no runner: the same function the in-process
+    // handlers call (vision/dom-assertions.ts), measuring this page. The relay
+    // handler validated the body before queuing it; it is validated again
+    // here for a WS client that dispatches the command directly, and a
+    // malformed one is answered as a failed command carrying its code.
+    case 'visionAssert': {
+      try {
+        return evaluateVisionAssertions(registry, payload);
+      } catch (err) {
+        if (err instanceof VisionAssertRequestError) {
+          return {
+            success: false,
+            error: err.message,
+            code: mapInternalErrorCode(err.code, err.message),
+          };
+        }
+        throw err;
+      }
+    }
+
     case 'saveBaseline': {
       try {
         qualityBaseline = captureQualityBaseline(elements, payload);
         return { saved: true, elementCount: qualityBaseline.elements.length };
       } catch (err) {
-        return qualityFailure(
+        return sharedRouteFailure(
           (err as Error).message,
           qualityFailureCode(err, 'SAVE_BASELINE_ERROR')
         );
@@ -5418,12 +5804,12 @@ export async function executeCommand(
 
     case 'diffBaseline': {
       if (!qualityBaseline) {
-        return qualityFailure('No baseline saved. Call saveBaseline first.', 'NO_BASELINE');
+        return sharedRouteFailure('No baseline saved. Call saveBaseline first.', 'NO_BASELINE');
       }
       try {
         return diffQualityBaseline(qualityBaseline, elements, payload);
       } catch (err) {
-        return qualityFailure(
+        return sharedRouteFailure(
           (err as Error).message,
           qualityFailureCode(err, 'DIFF_BASELINE_ERROR')
         );
@@ -5563,36 +5949,36 @@ export async function executeCommand(
 
     case 'getIdleStatus': {
       const detector = await getIdleDetector();
-      if (!detector) return { idle: true, signals: {}, timestamp: Date.now() };
+      if (!detector) return noIdleDetector();
       return detector.getStatus();
     }
 
     case 'getIdleSignalStatus': {
       const detector = await getIdleDetector();
-      if (!detector) return { idle: true, timestamp: Date.now() };
+      if (!detector) return noIdleDetector();
       return detector.getSignalStatus(payload.signal as string);
     }
 
     case 'waitForIdle': {
       const detector = await getIdleDetector();
-      if (!detector) return { idle: true, timestamp: Date.now() };
+      if (!detector) return noIdleDetector();
       return detector.waitForIdle(payload);
     }
 
     case 'waitForSignalIdle': {
       const detector = await getIdleDetector();
-      if (!detector) return { idle: true, timestamp: Date.now() };
+      if (!detector) return noIdleDetector();
       const { signal, ...opts } = payload;
       if (detector.waitForSignal) return detector.waitForSignal(signal as string, opts);
-      return { idle: true, timestamp: Date.now() };
+      return idleDetectorLacks('waitForSignal', 'the signal is idle');
     }
 
     case 'waitForTargets': {
       const detector = await getIdleDetector();
-      if (!detector) return { idle: true, timestamp: Date.now() };
+      if (!detector) return noIdleDetector();
       const { targets, ...opts } = payload as { targets: unknown[]; [k: string]: unknown };
       if (detector.waitFor) return detector.waitFor(targets as never[], opts);
-      return { idle: true, timestamp: Date.now() };
+      return idleDetectorLacks('waitFor', 'the targets are idle');
     }
 
     // ======================================================================
@@ -6002,6 +6388,6 @@ export async function executeCommand(
     // ======================================================================
 
     default:
-      throw new Error(`Unknown command action: ${action}`);
+      throw new CommandDispatchError(`Unknown command action: ${action}`, 'UNSUPPORTED_ACTION');
   }
 }

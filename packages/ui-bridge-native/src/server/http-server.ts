@@ -266,6 +266,8 @@ const WS_ROUTES: readonly WsRoute[] = [
   // We keep a WS-only entry for the explicit "clear" subpath, and add a DELETE-on-style-guide entry.
   { pattern: 'design/style-guide/clear', handler: 'clearStyleGuide' },
   { pattern: 'design/style-guide', handler: 'clearStyleGuide', httpMethods: ['DELETE'] },
+  { pattern: 'design/style-guide/infer', handler: 'inferStyleGuide', httpMethods: ['POST'] },
+  { pattern: 'design/tokens/drift', handler: 'diffDesignTokens', httpMethods: ['POST'] },
 
   // Quality Evaluation
   { pattern: 'design/evaluate', handler: 'evaluateQuality', httpMethods: ['POST'] },
@@ -442,13 +444,16 @@ const HANDLER_DESCRIPTIONS: Record<string, string> = {
   pageGoForward: 'router.forward()',
   getScreenshot: 'PNG screenshot of the current screen',
   getElementStyles: 'Computed styles for an element (design review)',
-  getElementStateStyles: 'Computed styles per interaction state (hover/focus/disabled)',
+  getElementStateStyles:
+    'Computed styles per interaction state (default/pressed/focused/disabled). Optional body: { states?: string[] } — absent/null reads every state, a list reads default plus the named states ([] reads only default). States come in that fixed order, once each; a state with no override differing from default is omitted. A non-array, a non-string entry, or any other name (e.g. web-only `hover`) is refused with INVALID_REQUEST',
   getDesignSnapshot: 'Visual + style snapshot for design review',
   getResponsiveSnapshots: 'Screenshots at multiple viewport widths',
   runDesignAudit: 'Accessibility + visual audit',
   loadStyleGuide: 'Load a design system style guide',
   getStyleGuide: 'Fetch the currently loaded style guide',
   clearStyleGuide: 'Unload the style guide',
+  inferStyleGuide: 'Infer a draft style guide and token inventory from element styles',
+  diffDesignTokens: 'Report drift between element styles and declared design tokens',
   evaluateQuality: 'Score the current UI against a quality context',
   getQualityContexts: 'List available quality evaluation contexts',
   saveBaseline: 'Save a quality baseline snapshot',

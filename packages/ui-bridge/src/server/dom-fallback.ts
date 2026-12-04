@@ -8,76 +8,87 @@
  */
 
 import {
-  readScrubbedText,
-  readScrubbedValue,
+  isContentRedacted,
+  readScrubbedOwnValue,
+  truncateKeepingSentinel,
   REDACTED_VALUE,
+  touchesRedactionBoundary,
   verdictOf,
+  withBoundaryIndex,
   type RedactionVerdict,
 } from '../core/redaction';
 import { truncateCodePoints } from '../core/text';
-import type { ElementType, StandardAction } from '../core/types';
+import type { ElementState, ElementType, StandardAction } from '../core/types';
 import { inferActions, inferElementType } from '../core/element-kind';
+import { getElementState, withVisibilityPass } from '../core/element-state';
 import {
+  canonicalLabelFromName,
   computeVisibleText,
   readAriaLabelAttr,
   readAriaLabelledbyAttr,
   readTitleAttr,
-  isInteractionBlocked,
-  readInteractionBlockers,
+  resolveAccessibleName,
 } from '../core/a11y';
+import {
+  INTERACTIVE_NON_ROLE_SELECTORS,
+  INTERACTIVE_ROLES,
+  queryByNonRoleOrRole,
+} from '../core/interactive';
 
-/** Selectors for standard interactive DOM elements. */
-const INTERACTIVE_SELECTORS = [
-  'a[href]',
-  'button',
-  'input',
-  'select',
-  'textarea',
-  '[role="button"]',
-  '[role="link"]',
-  '[role="checkbox"]',
-  '[role="radio"]',
-  '[role="menuitem"]',
-  '[role="tab"]',
-  '[role="switch"]',
-  '[role="slider"]',
-  '[role="spinbutton"]',
-  '[role="combobox"]',
-  '[role="listbox"]',
-  '[role="option"]',
-  '[role="textbox"]',
-  '[tabindex]:not([tabindex="-1"])',
-  '[contenteditable="true"]',
-  '[onclick]',
-  '[data-ui-element]',
-  '[data-testid]',
-  'details > summary',
-];
+/**
+ * What the DOM fallback scans: the shared interactive non-role part
+ * ({@link INTERACTIVE_NON_ROLE_SELECTORS}) plus a disclosure `<summary>`, or an
+ * explicit role in {@link INTERACTIVE_ROLES} — read by ARIA's token rule
+ * (`role="Button"`, `role="x-custom button"`), never an exact `[role="button"]`.
+ */
+const FALLBACK_NON_ROLE_SELECTOR = [...INTERACTIVE_NON_ROLE_SELECTORS, 'details > summary'].join(
+  ', '
+);
 
-const COMBINED_SELECTOR = INTERACTIVE_SELECTORS.join(', ');
+/** Every element the DOM fallback scans under `container`, in document order. */
+function queryFallbackInteractive(container: ParentNode): HTMLElement[] {
+  return queryByNonRoleOrRole(
+    container,
+    FALLBACK_NON_ROLE_SELECTOR,
+    INTERACTIVE_ROLES
+  ) as HTMLElement[];
+}
 
-/** Get the accessible label for an element. */
-function getLabel(el: HTMLElement): string {
+/**
+ * The frozen ADDRESSING-KEY input for {@link generateId}'s text-slug rung.
+ *
+ * This is NOT a name and must never be displayed or reported as one. It is
+ * the label chain the DOM fallback used before its `label` moved to the
+ * canonical accessible name (`core/a11y` `resolveAccessibleName`), kept
+ * id-for-id (its `<label for>` rung was dropped: it needs an html `id`, and an
+ * element with one never reaches the slug rung) because fallback ids
+ * (`dom-button-save`) are addressing keys
+ * that agents, workflows and the runner hold across releases. The canonical
+ * name differs from this chain (multi-id `aria-labelledby`, a wrapping
+ * `<label>`, `alt`, `placeholder`, the `derived` rung), so building ids from
+ * it would move them. Frozen: do not "fix" it to match accname — that is the
+ * id change `dom-fallback.id-stability.test.ts` exists to catch (plan
+ * `2026-11-24-ui-bridge-find-visibility-and-fallback-label-read-the-canonical-verdicts`, D4).
+ *
+ * §4.6: returns `null` when the rung that answers reads ANOTHER node's text
+ * (an `aria-labelledby` target) and that node touches a
+ * redaction boundary (`touchesRedactionBoundary`, the test `boundarySafeName`
+ * in `core/a11y` applies to the same sources). The element's own verdict only
+ * looks UP, so without this a button outside a boundary that is labelled by a
+ * span inside one slugged the span's redacted text into its id.
+ */
+function fallbackIdText(el: HTMLElement): string | null {
   // aria-label takes precedence
   const ariaLabel = readAriaLabelAttr(el);
   if (ariaLabel) return ariaLabel;
 
-  // aria-labelledby
+  // aria-labelledby (a single id only — frozen, see above)
   const labelledBy = readAriaLabelledbyAttr(el);
   if (labelledBy) {
     const labelEl = document.getElementById(labelledBy);
-    if (labelEl) return computeVisibleText(labelEl) ?? '';
-  }
-
-  // Associated <label> for form inputs
-  if (
-    el instanceof HTMLInputElement ||
-    el instanceof HTMLSelectElement ||
-    el instanceof HTMLTextAreaElement
-  ) {
-    if (el.id) {
-      const label = document.querySelector<HTMLLabelElement>(`label[for="${CSS.escape(el.id)}"]`);
-      if (label) return computeVisibleText(label) ?? '';
+    if (labelEl) {
+      if (touchesRedactionBoundary(labelEl)) return null;
+      return computeVisibleText(labelEl) ?? '';
     }
   }
 
@@ -96,32 +107,56 @@ function getLabel(el: HTMLElement): string {
 }
 
 /**
- * The DOM-fallback label derivation **with** the §4.6 CONTENT scrub applied —
- * exactly what the scan below writes into `DOMFallbackElement.label`.
+ * The DOM-fallback `label`: the element's CANONICAL accessible name
+ * (`core/a11y` `resolveAccessibleName`, the one name algorithm the package
+ * has, and so the same value as `state.accessibleName`) capped at 200 code
+ * points, **with** the §4.6 CONTENT scrub applied — exactly what the scan
+ * below writes into `DOMFallbackElement.label`. It includes the `derived`
+ * rung (a `data-testid` or icon token) because `state.accessibleName` does;
+ * `state.nameSource` says which rung produced it. The rule itself is
+ * `core/a11y` `canonicalLabelFromName`, which the action executor's `find()`
+ * rows use too, so the two arms' labels agree by construction.
  *
  * Exported so the injected registry seeder can hand the registry a
  * re-derivation closure (`registerElement({ labelSource })`). Without that,
  * `RegisteredElement.label` stays frozen at the value scraped on the FIRST
  * discovery pass while the same snapshot's `ariaLabel`/`accessibleName` fields
- * are re-derived live — the stale-label defect. One definition here so the
+ * are re-derived live — the stale-label defect. One definition so the
  * refresh can never drift from the initial scrape.
  */
 export function computeDomFallbackLabel(
   el: HTMLElement,
   verdict: RedactionVerdict = verdictOf(el)
 ): string {
-  return verdict.content ? REDACTED_VALUE : getLabel(el);
+  return canonicalLabelFromName(resolveAccessibleName(el).name, verdict);
 }
 
-/** Check if element is visible (not hidden/zero-size). */
-function isVisible(el: HTMLElement): boolean {
-  if (el.offsetParent === null && getComputedStyle(el).position !== 'fixed') return false;
-  const rect = el.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0;
+/**
+ * {@link computeDomFallbackLabel} from a canonical name already resolved for
+ * this element — the full scan's `getElementState` read, whose
+ * `accessibleName` is `resolveAccessibleName(el).name` scrubbed by the same
+ * verdict — so the full scan does not run the accname algorithm twice per
+ * element. Same answer by construction.
+ */
+function fallbackLabelFromState(state: ElementState, verdict: RedactionVerdict): string {
+  return canonicalLabelFromName(state.accessibleName, verdict);
 }
 
-/** Generate a stable ID for an element. */
-function generateId(el: HTMLElement, index: number): string {
+/**
+ * Generate a stable ID for an element.
+ *
+ * §4.6: inside a content-redaction boundary (`verdict.content`) the text-slug
+ * rung is skipped, so an id never carries the text the row's `label` scrubs
+ * (`<button>123-45-6789</button>` used to be `dom-button-123-45-6789`). The
+ * element falls through to `dom-<type>-<index>`, mirroring the executor's
+ * `getElementId` (`control/action-executor.ts`). The same fall-through
+ * applies when the element is outside a boundary but its id text would be
+ * read from a node that touches one (an `aria-labelledby` target —
+ * {@link fallbackIdText} answers `null`). The `data-testid`
+ * and html `id` rungs are developer attributes, not page text, and keep their
+ * place.
+ */
+function generateId(el: HTMLElement, index: number, verdict: RedactionVerdict): string {
   // Prefer data-testid
   const testId = el.getAttribute('data-testid');
   if (testId) return `dom-${testId}`;
@@ -129,10 +164,14 @@ function generateId(el: HTMLElement, index: number): string {
   // Try id attribute
   if (el.id) return `dom-${el.id}`;
 
+  const type = inferElementType(el);
+  if (verdict.content) return `dom-${type}-${index}`;
+
   // Semantic fallback: tag + type + text snippet
   const tag = el.tagName.toLowerCase();
-  const type = inferElementType(el);
-  const text = getLabel(el)
+  const idText = fallbackIdText(el);
+  if (idText === null) return `dom-${type}-${index}`;
+  const text = idText
     .slice(0, 30)
     .replace(/[^a-zA-Z0-9]/g, '-')
     .replace(/-+/g, '-')
@@ -150,6 +189,7 @@ export interface DOMFallbackElement {
   label: string;
   /** The kind's verbs plus the node's own (`core/element-kind` `inferActions`). */
   actions: StandardAction[];
+  /** The canonical verdict — always equal to `state.visible` (one value per row). */
   visible: boolean;
   tagName: string;
   /**
@@ -159,15 +199,31 @@ export interface DOMFallbackElement {
    * cannot disagree about which keys exist — the divergence R8 was filed for
    * (this path emitted `disabled`, which the canonical type did not even
    * declare, while never emitting `ariaDisabled`).
+   *
+   * Those fields, `ariaBusy` and the visibility family are COPIED from one
+   * `getElementState` call (`core/element-state`, the one reader), so a
+   * fallback row's `visible` is the occlusion- and viewport-aware verdict every
+   * other path reports, and `checked` is the canonical one too (a checkbox or
+   * radio's own state, or `aria-checked` on a checkbox, radio, switch or menu-item-checkbox/radio role;
+   * absent otherwise). `textContent` is the canonical text capped at 500 code
+   * points (the canonical one is the whole subtree), so an element with no text
+   * reads its scrubbed `aria-label` or `title`, as every other path does. Only
+   * the rounding of `rect` and `value` (the element's OWN value) are this
+   * path's own.
    */
   state: {
     textContent: string;
     value?: string;
     checked?: boolean;
     visible: boolean;
+    visibilityReason?: ElementState['visibilityReason'];
+    occludedBy?: ElementState['occludedBy'];
+    occludedPct?: ElementState['occludedPct'];
     enabled: boolean;
     disabled: boolean;
     ariaDisabled: boolean;
+    /** `ElementState.ariaBusy`, copied from the canonical read. */
+    ariaBusy: boolean;
     focused: boolean;
     rect: {
       x: number;
@@ -201,9 +257,71 @@ export interface DOMFallbackElementWithRef extends DOMFallbackElement {
 }
 
 /**
+ * The default scan root: the page's `<body>`, or `null` in a server runtime
+ * (Node, a Next.js route handler) where there is no `document` to scan, so
+ * every scan answers "no elements" instead of throwing a ReferenceError.
+ */
+function defaultRoot(): HTMLElement | null {
+  return typeof document === 'undefined' ? null : document.body;
+}
+
+/**
+ * The selector walk and id derivation every scan shares: each interactive
+ * element under `container`, in document order, with its collision-free id
+ * and its §4.6 redaction verdict. The single source of truth for ids, so the
+ * full scan and the ref-only scan cannot disagree on one. The verdict is
+ * computed ONCE per element and handed to both the id derivation and `visit`.
+ */
+function walkInteractive(
+  container: HTMLElement,
+  visit: (el: HTMLElement, id: string, verdict: RedactionVerdict) => void
+): void {
+  const nodeList = queryFallbackInteractive(container);
+  const seenIds = new Set<string>();
+  nodeList.forEach((el, index) => {
+    const verdict = verdictOf(el);
+    let id = generateId(el, index, verdict);
+    // Disambiguate collisions
+    if (seenIds.has(id)) {
+      let suffix = 2;
+      while (seenIds.has(`${id}-${suffix}`)) suffix++;
+      id = `${id}-${suffix}`;
+    }
+    seenIds.add(id);
+    visit(el, id, verdict);
+  });
+}
+
+/** One interactive element's identity: what {@link scanDOMForInteractiveElementRefs} returns. */
+export interface DOMFallbackElementRef {
+  id: string;
+  /** Exactly the full scan's `label` (§4.6 CONTENT-scrubbed). */
+  label: string;
+  element: HTMLElement;
+}
+
+/**
+ * The ref-only scan: the same walk, ids and labels as
+ * {@link scanDOMForInteractiveElementsWithRefs}, without building any element
+ * state. For a caller that needs only identity — the injected registry seeder,
+ * which re-runs this on every debounced re-seed and lets the registry read the
+ * state live through the ONE reader. It builds no `visible` at all, so it is
+ * not a second visibility algorithm.
+ */
+export function scanDOMForInteractiveElementRefs(root?: HTMLElement): DOMFallbackElementRef[] {
+  const container = root ?? defaultRoot();
+  if (!container) return [];
+  const refs: DOMFallbackElementRef[] = [];
+  walkInteractive(container, (el, id, verdict) => {
+    refs.push({ id, label: computeDomFallbackLabel(el, verdict), element: el });
+  });
+  return refs;
+}
+
+/**
  * Core DOM scan: returns each interactive element's structured data **and**
- * its live `HTMLElement` ref. The single source of truth for the selector
- * walk, id derivation, and collision disambiguation.
+ * its live `HTMLElement` ref. Its ids come from the same walk as
+ * {@link scanDOMForInteractiveElementRefs}.
  *
  * Use this when you need to operate on the elements (register them, act on
  * them). Use {@link scanDOMForInteractiveElements} when you only need the
@@ -212,76 +330,78 @@ export interface DOMFallbackElementWithRef extends DOMFallbackElement {
 export function scanDOMForInteractiveElementsWithRefs(
   root?: HTMLElement
 ): DOMFallbackElementWithRef[] {
-  const container = root ?? document.body;
+  const container = root ?? defaultRoot();
   if (!container) return [];
 
-  const nodeList = container.querySelectorAll<HTMLElement>(COMBINED_SELECTOR);
   const elements: DOMFallbackElementWithRef[] = [];
-  const seenIds = new Set<string>();
 
-  nodeList.forEach((el, index) => {
-    let id = generateId(el, index);
-    // Disambiguate collisions
-    if (seenIds.has(id)) {
-      let suffix = 2;
-      while (seenIds.has(`${id}-${suffix}`)) suffix++;
-      id = `${id}-${suffix}`;
-    }
-    seenIds.add(id);
+  withVisibilityPass(() =>
+    walkInteractive(container, (el, id, verdict) => {
+      const type = inferElementType(el);
+      // ONE canonical read per element (plan
+      // `2026-11-23-ui-bridge-element-state-collapse-follow-ups`, D1). This path
+      // used to build its own `offsetParent` + size `visible`, with no viewport or
+      // occlusion arm — a second algorithm behind the same field name.
+      const state = getElementState(el);
+      const rect = state.rect;
 
-    const type = inferElementType(el);
-    const rect = el.getBoundingClientRect();
-    // The interaction blockers, unfolded once (`enabled` below is the derived
-    // fold). Same helper as the registry serializer and the click-path
-    // pre-check — see `core/a11y` — so the paths cannot drift on either value
-    // or key set.
-    const disabledSignals = readInteractionBlockers(el);
+      // §4.6 F5: this is the ONLY place the DOM-fallback path still holds the live
+      // `element` ref — `scanDOMForInteractiveElements` drops it right after. The
+      // landed `materializeElements` gate keyed on `el.element instanceof
+      // HTMLElement`, which is ALWAYS false once the ref is dropped, so it
+      // redacted nothing here. Scrub AT THE SOURCE instead: `materializeElements`
+      // then consumes already-safe data. CONTENT axis for text/label/aria-label,
+      // VALUE axis for the entered value. `verdict` is the walk's one read.
 
-    // §4.6 F5: this is the ONLY place the DOM-fallback path still holds the live
-    // `element` ref — `scanDOMForInteractiveElements` drops it right after. The
-    // landed `materializeElements` gate keyed on `el.element instanceof
-    // HTMLElement`, which is ALWAYS false once the ref is dropped, so it
-    // redacted nothing here. Scrub AT THE SOURCE instead: `materializeElements`
-    // then consumes already-safe data. CONTENT axis for text/label/aria-label,
-    // VALUE axis for the entered value.
-    const verdict = verdictOf(el);
-
-    elements.push({
-      id,
-      type,
-      label: computeDomFallbackLabel(el, verdict),
-      actions: inferActions(type, el),
-      visible: isVisible(el),
-      tagName: el.tagName.toLowerCase(),
-      state: {
-        textContent: readScrubbedText(el, verdict, { maxLen: 500 }) ?? '',
-        value: 'value' in el ? readScrubbedValue(el as HTMLInputElement, verdict) : undefined,
-        checked: 'checked' in el ? (el as HTMLInputElement).checked : undefined,
-        visible: isVisible(el),
-        enabled: !isInteractionBlocked(disabledSignals),
-        disabled: disabledSignals.disabled,
-        ariaDisabled: disabledSignals.ariaDisabled,
-        focused: document.activeElement === el,
-        rect: {
-          x: Math.round(rect.x),
-          y: Math.round(rect.y),
-          width: Math.round(rect.width),
-          height: Math.round(rect.height),
-          top: Math.round(rect.top),
-          right: Math.round(rect.right),
-          bottom: Math.round(rect.bottom),
-          left: Math.round(rect.left),
+      elements.push({
+        id,
+        type,
+        label: fallbackLabelFromState(state, verdict),
+        actions: inferActions(type, el),
+        // The snapshot path drops the live ref and `materializeElements` reads
+        // THIS field, so it must carry the same verdict as `state.visible`.
+        visible: state.visible,
+        tagName: el.tagName.toLowerCase(),
+        state: {
+          // The canonical (already §4.6-scrubbed) text, capped at 500 code points
+          // with the sentinel-safe cut, the same value render-log/dom-capture.ts
+          // converges on. For an element with text it equals the old capped
+          // scrubbed read. For an element with none it is the canonical fallback,
+          // the scrubbed `aria-label` or `title` (the sentinel inside a redaction
+          // boundary), where the old read gave "".
+          textContent: truncateKeepingSentinel(state.textContent ?? '', 500),
+          value: readScrubbedOwnValue(el, verdict),
+          checked: state.checked,
+          visible: state.visible,
+          visibilityReason: state.visibilityReason,
+          occludedBy: state.occludedBy,
+          occludedPct: state.occludedPct,
+          enabled: state.enabled,
+          disabled: state.disabled,
+          ariaDisabled: state.ariaDisabled,
+          ariaBusy: state.ariaBusy,
+          focused: state.focused,
+          rect: {
+            x: Math.round(rect.x),
+            y: Math.round(rect.y),
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
+            top: Math.round(rect.top),
+            right: Math.round(rect.right),
+            bottom: Math.round(rect.bottom),
+            left: Math.round(rect.left),
+          },
         },
-      },
-      identifiers: {
-        testId: el.getAttribute('data-testid') ?? undefined,
-        ariaLabel: verdict.content ? REDACTED_VALUE : (readAriaLabelAttr(el) ?? undefined),
-        htmlId: el.id || undefined,
-      },
-      _domFallback: true,
-      element: el,
-    });
-  });
+        identifiers: {
+          testId: el.getAttribute('data-testid') ?? undefined,
+          ariaLabel: verdict.content ? REDACTED_VALUE : (readAriaLabelAttr(el) ?? undefined),
+          htmlId: el.id || undefined,
+        },
+        _domFallback: true,
+        element: el,
+      });
+    })
+  );
 
   return elements;
 }
@@ -302,9 +422,9 @@ export function scanDOMForInteractiveElements(root?: HTMLElement): DOMFallbackEl
  * Used by the diagnostics endpoint.
  */
 export function countDOMInteractiveElements(root?: HTMLElement): number {
-  const container = root ?? document.body;
+  const container = root ?? defaultRoot();
   if (!container) return 0;
-  return container.querySelectorAll<HTMLElement>(COMBINED_SELECTOR).length;
+  return queryFallbackInteractive(container).length;
 }
 
 /**
@@ -314,7 +434,7 @@ export function findElementsByText(
   text: string,
   options?: { tag?: string; exact?: boolean; root?: HTMLElement }
 ): HTMLElement[] {
-  const container = options?.root ?? document.body;
+  const container = options?.root ?? defaultRoot();
   if (!container) return [];
 
   // Validate tag is a simple tag name (no selectors/combinators) to prevent injection
@@ -324,12 +444,21 @@ export function findElementsByText(
   const results: HTMLElement[] = [];
   const searchText = text.toLowerCase();
 
-  candidates.forEach((el) => {
-    // Use direct text, not deeply nested text for non-leaf nodes
-    const elText = computeVisibleText(el)?.toLowerCase() ?? '';
-    if (options?.exact ? elText === searchText : elText.includes(searchText)) {
-      results.push(el);
-    }
+  // The boundaries under the container are indexed once for the whole scan, so
+  // each candidate's boundary-excluded text costs its own children, not a
+  // search and a walk of its entire subtree (candidates x ancestor-subtree).
+  withBoundaryIndex(container, () => {
+    candidates.forEach((el) => {
+      // §4.6: an element inside a redaction boundary is never a text match, and
+      // `computeVisibleText` replaces a boundary BELOW a candidate with the
+      // sentinel. Together they keep the match (and so the hit count, and a
+      // click-by-text's found/not-found answer) from confirming redacted text.
+      if (isContentRedacted(el)) return;
+      const elText = computeVisibleText(el)?.toLowerCase() ?? '';
+      if (options?.exact ? elText === searchText : elText.includes(searchText)) {
+        results.push(el);
+      }
+    });
   });
 
   return results;
@@ -343,7 +472,7 @@ export function findElementBySelector(
   index?: number,
   root?: HTMLElement
 ): HTMLElement | null {
-  const container = root ?? document.body;
+  const container = root ?? defaultRoot();
   if (!container) return null;
 
   if (index !== undefined && index > 0) {
@@ -362,7 +491,7 @@ export function findElementBySelector(
  * set the singular read indexes into.
  */
 export function findAllElementsBySelector(selector: string, root?: HTMLElement): HTMLElement[] {
-  const container = root ?? document.body;
+  const container = root ?? defaultRoot();
   if (!container) return [];
   return Array.from(container.querySelectorAll<HTMLElement>(selector));
 }
@@ -371,7 +500,7 @@ export function findAllElementsBySelector(selector: string, root?: HTMLElement):
  * Find a form element by its associated label text.
  */
 export function findElementByLabel(labelText: string, root?: HTMLElement): HTMLElement | null {
-  const container = root ?? document.body;
+  const container = root ?? defaultRoot();
   if (!container) return null;
 
   const labels = container.querySelectorAll<HTMLLabelElement>('label');

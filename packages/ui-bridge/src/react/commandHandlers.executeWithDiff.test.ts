@@ -30,6 +30,7 @@ import {
 } from '../relay/relay-traffic';
 import { startRelayClient } from '../relay/relay-client';
 import { getGlobalRegistry } from '../core/registry';
+import { movingScrollBy, movingScrollIntoView } from '../control/scroll-test-fixture';
 import { CommandRelay } from '../server/command-relay';
 import { createRelayHandlers } from '../server/relay-handlers';
 
@@ -54,10 +55,19 @@ function makeVisible(el: HTMLElement): void {
   });
 }
 
+/** Every relay `relayRunningTheDispatcher()` built, destroyed after each test. */
+const relays: CommandRelay[] = [];
+
+afterEach(() => {
+  for (const relay of relays.splice(0)) relay.destroy();
+});
+
 /** A relay whose tab answers every command by running the real dispatcher. */
 function relayRunningTheDispatcher(): CommandRelay {
+  // No warm-up snapshot: it would land at a time no request chose.
   const prefix = `__uiBridgeTest_${Math.random().toString(36).slice(2, 10)}`;
-  const relay = new CommandRelay({ globalPrefix: prefix });
+  const relay = new CommandRelay({ globalPrefix: prefix, proactiveSnapshot: false });
+  relays.push(relay);
   relay.subscribeToCommands((cmd) => {
     void executeCommand(cmd.action, cmd.payload as Record<string, unknown>, emptyBridge).then(
       (result) => relay.resolveCommand(cmd.commandId, result, 'tab-a')
@@ -536,7 +546,8 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
     const list = document.createElement('div');
     list.textContent = 'Results';
     makeVisible(list);
-    const scrollBy = vi.fn();
+    // jsdom has no layout: model the movement (a scroll that moves nothing fails).
+    const scrollBy = vi.fn(movingScrollBy);
     (list as unknown as { scrollBy: typeof scrollBy }).scrollBy = scrollBy;
     document.body.appendChild(list);
     getGlobalRegistry().registerElement('results-list', list, {
@@ -592,7 +603,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
     const footer = document.createElement('div');
     footer.textContent = 'Footer';
     makeVisible(footer);
-    const scrollIntoView = vi.fn();
+    const scrollIntoView = vi.fn(movingScrollIntoView);
     (footer as unknown as { scrollIntoView: typeof scrollIntoView }).scrollIntoView =
       scrollIntoView;
     document.body.appendChild(footer);

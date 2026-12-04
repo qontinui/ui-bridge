@@ -12,10 +12,10 @@
  * or `--keep-alive <seconds>` elapses. On exit, the browser is closed.
  */
 
-import { realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { consumeValue, parsePositiveInt, type ArgErrorFactory } from '@qontinui/ui-bridge-cli-args';
+import { isEntryModule } from './entry-guard.js';
 import { launchHeadlessTab, type LaunchHeadlessTabResult } from './launcher.js';
+import { redactSecrets } from './redact-secrets.js';
 
 /**
  * Error raised by {@link parseArgs} on bad CLI input. `parseArgs` throws this
@@ -157,7 +157,7 @@ export function parseArgs(argv: string[]): CliArgs {
 }
 
 function log(quiet: boolean, msg: string) {
-  if (!quiet) process.stdout.write(`${msg}\n`);
+  if (!quiet) process.stdout.write(`${redactSecrets(msg)}\n`);
 }
 
 async function main(): Promise<void> {
@@ -166,7 +166,7 @@ async function main(): Promise<void> {
     args = parseArgs(process.argv.slice(2));
   } catch (err) {
     if (err instanceof HeadlessCliArgError) {
-      process.stderr.write(`${err.message}\n`);
+      process.stderr.write(`${redactSecrets(err.message)}\n`);
       process.exit(2);
     }
     throw err;
@@ -194,12 +194,12 @@ async function main(): Promise<void> {
       onPageUrl: args.quiet
         ? undefined
         : (url: string) => {
-            process.stdout.write(`[ui-bridge-tab] navigated: ${url}\n`);
+            process.stdout.write(`[ui-bridge-tab] navigated: ${redactSecrets(url)}\n`);
           },
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    process.stderr.write(`[ui-bridge-tab] launch failed: ${msg}\n`);
+    process.stderr.write(`[ui-bridge-tab] launch failed: ${redactSecrets(msg)}\n`);
     process.exit(1);
   }
 
@@ -209,7 +209,7 @@ async function main(): Promise<void> {
     } else {
       process.stderr.write(
         `[ui-bridge-tab] WARN: UI Bridge did not report a registered tab within ${args.waitForUiBridgeMs}ms. ` +
-          `Verify the app at ${args.url} loads @qontinui/ui-bridge.\n`
+          `Verify the app at ${redactSecrets(args.url)} loads @qontinui/ui-bridge.\n`
       );
     }
   }
@@ -243,28 +243,9 @@ async function main(): Promise<void> {
 }
 
 // Execute only when run as the bin — importing this module (e.g. from a unit
-// test that exercises `parseArgs`) must NOT launch a browser.
-//
-// This entry ships as ESM (`"bin": { "ui-bridge-tab": "./dist/cli.js" }` in a
-// `"type": "module"` package), so there is no `require.main` to compare
-// against and the check has to go through `process.argv[1]`. That is the path
-// AS INVOKED, and Node never resolves symlinks in it: running through the
-// installed bin symlink — `node_modules/.bin/ui-bridge-tab`, which is exactly
-// what `npx ... ui-bridge-tab` resolves to — made a raw comparison against
-// `import.meta.url` false, so `main()` never ran and the process exited 0
-// having printed nothing at all. Compare REAL paths so the symlink collapses.
-const isMain = (() => {
-  try {
-    const invokedAs = process.argv[1];
-    if (invokedAs === undefined) return false;
-    const here = fileURLToPath(import.meta.url);
-    if (invokedAs === here) return true;
-    return realpathSync(invokedAs) === realpathSync(here);
-  } catch {
-    return false;
-  }
-})();
-
-if (isMain) {
+// test that exercises `parseArgs`) must NOT launch a browser. The guard
+// compares real paths so the installed bin symlink still runs main()
+// (`entry-guard.ts`).
+if (isEntryModule(import.meta.url)) {
   void main();
 }

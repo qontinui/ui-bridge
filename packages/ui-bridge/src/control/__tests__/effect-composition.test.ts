@@ -47,6 +47,8 @@ function makeSnapshot(elementIds: string[] = []): SemanticSnapshot {
     activeModals: [],
     summary: 's',
     elementCounts: {},
+    elementsTotal: elementIds.length,
+    elementsTruncated: false,
   };
 }
 

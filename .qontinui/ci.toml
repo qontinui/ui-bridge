@@ -225,6 +225,23 @@ name = "observation-vendoring-check"
 command = ["npm", "run", "observation:check"]
 
 [[steps]]
+name = "density-vendoring-self-test"
+# parity: ci.yml lint-and-test "Density core vendoring self-test"
+# ci.yml "Density core vendoring self-test" → `density:check:test` =
+# `node scripts/sync-density.test.mjs`. Pins the vendoring check against fixture
+# trees (drift, missing, stale, forbidden imports) before the check runs.
+command = ["npm", "run", "density:check:test"]
+
+[[steps]]
+name = "density-vendoring-check"
+# parity: ci.yml lint-and-test "Density core vendoring check"
+# ci.yml "Density core vendoring check" → `density:check` =
+# `node scripts/sync-density.mjs --check`. Fails if ui-bridge-headless's
+# generated copy of the density core drifts from packages/ui-bridge/src/density/
+# and the Observation envelope.
+command = ["npm", "run", "density:check"]
+
+[[steps]]
 name = "redaction-surface-ratchet"
 # parity: ci.yml lint-and-test "Redaction surface ratchet"
 # ci.yml "Redaction surface ratchet" → `redaction:check-surface` =
@@ -232,6 +249,15 @@ name = "redaction-surface-ratchet"
 # Layer-2 projection-module list drifts from redaction-surface.manifest.json, so
 # a new client-reachable route gets a conscious redaction decision.
 command = ["npm", "run", "redaction:check-surface"]
+
+[[steps]]
+name = "dep-range-ratchet-self-test"
+# parity: ci.yml lint-and-test "Dependency range ratchet self-test"
+# ci.yml "Dependency range ratchet self-test" → `deps:check-ranges:test` =
+# `node scripts/check-dep-ranges.test.cjs`. Pins rule 6 (FROZEN) of the step
+# below against fixtures, and runs BEFORE it: a tag reader that misreads an
+# unreadable tag as "untagged" turns that gate QUIET, not red.
+command = ["npm", "run", "deps:check-ranges:test"]
 
 [[steps]]
 name = "dep-range-ratchet"
@@ -343,6 +369,15 @@ name = "browser-test-placement"
 command = ["npm", "run", "browser-tests:check-placement"]
 
 [[steps]]
+name = "vitest-verdict-self-test"
+# parity: ci.yml lint-and-test "Vitest verdict self-test"
+# ci.yml "Vitest verdict self-test" → `ci:vitest-verdict:test` =
+# `node scripts/vitest-verdict.test.cjs`. Pins the classifier the `test` step
+# below runs through, against table cases, and runs BEFORE it: a regression that
+# labels a real failure "not a verdict on this PR" turns nothing red.
+command = ["npm", "run", "ci:vitest-verdict:test"]
+
+[[steps]]
 name = "lint"
 # parity: ci.yml lint-and-test "Lint"
 # ci.yml "Lint" → `lint` = `eslint "packages/*/src/**/*.{ts,tsx}"
@@ -381,10 +416,15 @@ command = ["npm", "run", "typecheck"]
 [[steps]]
 name = "test"
 # parity: ci.yml lint-and-test "Test"
-# ci.yml "Test" → `test` = `npm run test --workspaces --if-present`.
+# ci.yml "Test" → `node scripts/vitest-verdict.cjs`, which runs `npm run test`
+# (= `npm run test --workspaces --if-present`), streams its output and exits with
+# its status. The "(not a verdict on this PR)" annotation is claimed only for a
+# GitHub pull_request run (it needs the event's base sha to read the PR's
+# changed files), and this lane sets no GITHUB_EVENT_*, so here it is never
+# printed: the step's verdict is npm's, exactly as before.
 # NOT `test:e2e`: that script targets the `e2e` workspace, which ci.yml does not
 # run on PRs either.
-command = ["npm", "run", "test"]
+command = ["node", "scripts/vitest-verdict.cjs"]
 timeout_secs = 7200
 
 # ---------------------------------------------------------------------------

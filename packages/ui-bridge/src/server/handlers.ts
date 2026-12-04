@@ -18,14 +18,18 @@ import type {
   WaitForElementSuccessResponse,
   ControlBatchRequest,
   ControlBatchResponse,
-  ControlBatchStepResult,
   StateSummary,
   ElementExpectRequest,
   ElementExpectResponse,
   SpawnHeadlessRequest,
   SpawnHeadlessResponse,
   RunnerWindowsList,
+  ElementStateQuery,
+  HandlerContext,
+  ComponentCaptureResponse,
+  ComponentCaptureQuery,
 } from './types';
+import { EMPTY_WAIT_PREDICATE_MESSAGE, predicateNamesAField } from '../core/wait-predicate';
 import type {
   ActionExecutor,
   ControlActionRequest,
@@ -43,25 +47,30 @@ import type {
   FillFormRequest,
   ActionChanges,
   ElementFieldChange,
-  BatchActionRequest,
-  BatchActionResponse,
   EffectRecordEntry,
   ComponentActionPredictRequest,
   ComponentActionPredictResponse,
 } from '../control';
-import { getGlobalEffectStore } from '../control/effect-store';
 import {
   applyCanonicalFindFilter,
   isFindRefusalError,
+  reportedState,
   type CanonicalFindContext,
   type FindFilterableElement,
 } from '../core/find-filter';
+import {
+  isProjectionRequestError,
+  liveElementOf,
+  parseProjectionRequest,
+  projectElement,
+  type ElementProjectionRequest,
+} from '../core/element-projection';
+import { isPageSentinelId, pageSentinelState, resolvePageSentinel } from '../core/page-sentinel';
 import { diagnoseSnapshotPageHealth } from './page-health';
 import { buildVisibilityReport } from './visibility-report';
 import {
   scanDOMForInteractiveElements,
   scanDOMForInteractiveElementsWithRefs,
-  countDOMInteractiveElements,
 } from './dom-fallback';
 import {
   matchesElementSelector,
@@ -69,8 +78,11 @@ import {
   type MatchableElement,
 } from './selector-match';
 import { answersToNamedType } from '../core/element-kind';
+import { requestedRole, roleAttrForMatching } from '../core/aria-role';
 import { buildComponentNotFoundError } from './component-not-found';
 import { describeInnerFailure } from './inner-failure';
+import { noCapture } from '../core/instrument-unavailable';
+import { readControlBatchRequest, runControlBatch } from '../control/control-batch';
 import {
   readValuePrimitive,
   findByTextPrimitive,
@@ -82,8 +94,37 @@ import {
   type SendKeysToPageResult,
 } from './page-primitives';
 import type { NavigationAdapter } from '../navigation/navigation-adapter';
-import { WindowLocationAdapter } from '../navigation/navigation-adapter';
-import { extractReactState } from '../control/action-executor';
+import {
+  getRoutesCommand,
+  isNavigationFailure,
+  navigateByAdapterCommand,
+  navigationRefusal,
+  type NavigatedAnswer,
+  type NavigationSlots,
+  type RoutesAnswer,
+} from '../react/navigation-commands';
+import {
+  checkNavigationUrl,
+  isBareRouteName,
+  navigationPathForm,
+  parserNormalized,
+  softNavigationPath,
+} from '../core/navigation-url';
+import { recordingActionExecutor } from '../core/element-action-events';
+import { extractReactState, noReactInternals } from '../control/extract-react-state';
+import { buildSdkDiagnostics, type SdkDiagnostics } from '../core/sdk-diagnostics';
+import {
+  elementHistoryCommand,
+  isHistoryCommandFailure,
+  recentEffectsCommand,
+  type HistoryCommandFailure,
+} from '../react/history-commands';
+import {
+  captureComponent,
+  componentCaptureRefusalEnvelope,
+  wantsCaptureProps,
+  type ComponentCaptureResult,
+} from '../control/component-capture';
 import {
   computeAriaLabel,
   computeAccessibleNameSafe,
@@ -94,6 +135,9 @@ import {
   readInteractionBlockers,
   readTitleAttr,
 } from '../core/a11y';
+import { queryByNonRoleOrRole } from '../core/interactive';
+import { readElementVisibility } from '../core/element-state';
+import { getClickVisibilityReason } from '../control/action-executor';
 import { measureFreshBbox } from '../core/registry';
 import {
   isContentRedacted,
@@ -102,16 +146,14 @@ import {
   scrubMediaMetadata,
   verdictOf,
   verdictFromState,
-  readScrubbedValue,
   readScrubbedText,
-  REDACTED_VALUE,
 } from '../core/redaction';
 import type { ElementState } from '../core/types';
 import { isMediaObservation } from '../core/media-observation';
 import type { RenderLogEntry } from '../render-log';
 import type { ActionFailureDetails, FillResult } from '../core';
 import type { UiBridgeErrorCode } from '../diagnostics';
-import { getRecoverySuggestions, mapInternalErrorCode } from '../diagnostics';
+import { codeOfThrown, getRecoverySuggestions, mapInternalErrorCode } from '../diagnostics';
 import type {
   SearchCriteria,
   SearchResponse,
@@ -119,7 +161,6 @@ import type {
   NLActionResponse,
   AssertionRequest,
   AssertionResult,
-  AssertionType,
   BatchAssertionRequest,
   BatchAssertionResult,
   SemanticSnapshot,
@@ -133,6 +174,7 @@ import type {
   IntentExecutionResult,
   RecoveryAttemptRequest,
   RecoveryAttemptResult,
+  ParsedAction,
   PageDataMap,
   PageRegionMap,
   StructuredDataExtraction,
@@ -152,7 +194,11 @@ import type {
   FindResult,
   FindContext,
 } from '../ai';
-import { parseNLAssertion as parseNLAssertionShared } from '../ai/nl-assertion-parser';
+import {
+  isAssertionRequestError,
+  normalizeAssertion,
+  normalizeAssertionBatch,
+} from '../ai/nl-assertion-parser';
 import { find } from '../ai/find';
 import { stateSourceFromRegistry, type StateRegistryLike } from '../ai/timeline-recorder';
 import { captureFormSnapshot, diffFormSnapshots } from '../ai/form-diff';
@@ -183,18 +229,12 @@ import {
   segmentPageRegions,
   extractStructuredData,
   generateComparisonReport,
-  getElementDesignData,
   captureStateVariations,
-  captureResponsiveSnapshots,
-  DEFAULT_VIEWPORTS,
   analyzeStructuredChanges,
+  parseNLInstruction,
 } from '../ai';
-import type {
-  InteractionStateName,
-  ElementDesignData,
-  StateStyles,
-  ResponsiveSnapshot,
-} from '../core/types';
+import { invalidStatesMessage } from '../ai/interaction-states';
+import type { InteractionStateName, StateStyles } from '../core/types';
 import type { NavigationTracker } from '../navigation';
 import type { ShortcutTracker } from '../shortcuts';
 import type { ModalDetector } from '../modal';
@@ -203,8 +243,23 @@ import type { ToastCapture } from '../toast';
 import type { RelationshipTracker } from '../relationships';
 import type { DragDropDetector } from '../drag-drop';
 import type { UndoTracker } from '../undo';
-import type { StyleGuideConfig, StyleAuditReport } from '../specs/style-types';
-import { runStyleAudit } from '../specs/style-validator';
+import type { StyleGuideConfig } from '../specs/style-types';
+import {
+  designAuditOf,
+  designFailureCode,
+  designSnapshotOf,
+  elementStylesOf,
+  responsiveSnapshotsOf,
+  viewportConstraintsOf,
+  type DesignAuditRequest,
+  type ElementStylesResponse,
+  type DesignAuditResponse,
+  type DesignSnapshotRequest,
+  type DesignSnapshotResponse,
+  type ResponsiveSnapshotsRequest,
+  type ResponsiveSnapshotsResponse,
+  type ViewportConstraintsResponse,
+} from '../specs/design-request';
 import type {
   QualityEvaluationReport,
   SnapshotDiffReport,
@@ -221,6 +276,11 @@ import {
   type QualityBaselineRequest,
   type QualityDiffRequest,
 } from '../specs/quality-request';
+import {
+  diffRegisteredDesignTokens,
+  inferRegisteredStyleGuide,
+  styleInferenceFailureCode,
+} from '../specs/style-inference-request';
 import { getGlobalSpecStore } from '../specs/store';
 import type { ElementAnnotation, AnnotationConfig, AnnotationCoverage } from '../annotations';
 import { AnnotationStore, getGlobalAnnotationStore } from '../annotations';
@@ -250,7 +310,6 @@ import { ChangeObserver } from '../core/change-observer';
 import type { BridgeEvent } from '../core';
 import { findElements } from '../core/find';
 import type { ElementQuery } from '../core/find';
-import { classString } from '../core/class-name';
 // The identity fold, stamped onto find/discover payloads so an off-process
 // driver can read `mountEvidence` instead of guessing what its own fold saw.
 import { computeSnapshotSignature } from '../core/snapshot-signature';
@@ -264,7 +323,9 @@ import {
 import type { RegisteredElement } from '../core/types';
 import { serializeElementCustomActions } from '../core/element-actions';
 import type { CustomAction } from '../core/types';
-import type { VisionCaptureRequest, VisionRawRequest } from '../vision/wire';
+import type { VisionAssertResponse, VisionCaptureRequest, VisionRawRequest } from '../vision/wire';
+import { evaluateVisionAssertions } from '../vision/dom-assertions';
+import { VisionAssertRequestError } from '../vision/assertion-request';
 import { pageViewportContext } from '../control/page-scroll-container';
 import { sdkDispatch } from '../core/sdk-dispatch';
 
@@ -295,46 +356,19 @@ interface HeadlessLauncherModule {
 }
 
 /**
- * Parse a natural language assertion into a structured AssertionRequest.
- * Delegates to the shared NL assertion parser and merges result back into the request.
- */
-function parseNLAssertion(request: AssertionRequest & { assertion?: string }): AssertionRequest {
-  // If already structured with target and type, pass through
-  if (request.target && request.type) return request;
-
-  const parsed = parseNLAssertionShared(request);
-  return {
-    ...request,
-    target: parsed.target,
-    type: parsed.type as AssertionType,
-    expected: parsed.expected,
-  };
-}
-
-/**
- * Normalize a batch assertion request: parse NL strings and ensure mode is set.
- */
-function normalizeBatchAssertions(
-  request: BatchAssertionRequest & { assertions?: (AssertionRequest | string)[] }
-): BatchAssertionRequest {
-  return {
-    ...request,
-    mode: request.mode || 'all',
-    assertions: (request.assertions || []).map((a: AssertionRequest | string) =>
-      typeof a === 'string'
-        ? parseNLAssertion({ assertion: a } as AssertionRequest & { assertion: string })
-        : parseNLAssertion(a as AssertionRequest & { assertion?: string })
-    ),
-  };
-}
-
-/**
  * Map raw registry elements to snapshot-format elements with computed state
  * (rect, visibility, text content, computed styles). Raw RegisteredElement
  * objects from registry.getAllElements() have a getState() method that must
  * be called to populate these fields — without this mapping, rects are null.
  */
-export function materializeElements(rawElements: unknown[]): ControlSnapshot['elements'] {
+export function materializeElements(
+  rawElements: unknown[],
+  /**
+   * A state already read for a row (the find filter's `getState()` read, see
+   * `reportedState`), so the row is not read twice. `undefined` = read it here.
+   */
+  stateOf?: (raw: unknown) => unknown
+): ControlSnapshot['elements'] {
   // One timestamp per materialization pass: synthesized `registeredAt`
   // values must be identical across the batch (and not churn per element)
   // so snapshot diffing doesn't see spurious per-element deltas.
@@ -391,6 +425,9 @@ export function materializeElements(rawElements: unknown[]): ControlSnapshot['el
     const titleAttr = scrubContent((liveEl ? readTitleAttr(liveEl) : null) ?? undefined, liveEl);
     const ariaRole = liveEl ? computeRoleSafe(liveEl) : undefined;
     const ariaLabel = scrubContent(liveEl ? computeAriaLabel(liveEl) : undefined, liveEl);
+    // `computeAccessibleNameSafe` is boundary-safe (§4.6): a name read from a
+    // subtree, label or labelledby target holding a redaction boundary carries
+    // the sentinel in its place; `scrubContent` then applies the row's own verdict.
     const accessibleName = scrubContent(
       liveEl ? computeAccessibleNameSafe(liveEl) : undefined,
       liveEl
@@ -402,7 +439,7 @@ export function materializeElements(rawElements: unknown[]): ControlSnapshot['el
     const freshBbox = measureFreshBbox(el.element);
     // `getState()` first: on a registry media element it re-captures the
     // observation, so the top-level `mediaMetadata` read below is as fresh.
-    const state = el.getState?.() ?? el.state;
+    const state = (stateOf?.(raw) as typeof el.state | undefined) ?? el.getState?.() ?? el.state;
     return {
       id: el.id,
       type: el.type,
@@ -494,6 +531,11 @@ export interface RegistryLike {
 
   // Element event log
   getElementHistory?(elementId: string, options?: ElementHistoryOptions): ElementLogEntry[];
+  /** `false` when the registry keeps no element event log (`react/history-commands.ts`). */
+  hasElementHistory?(): boolean;
+
+  /** Emit a bridge event (the element-action events, `../core/element-action-events.ts`). */
+  dispatchEvent?<T>(type: import('../core').BridgeEventType, data: T): void;
 
   // Event subscription (for push-based change observation)
   on?<T = unknown>(
@@ -525,6 +567,14 @@ export interface ActionExecutorLike {
    */
   executeComponentAction(componentId: string, request: ComponentActionRequest): Promise<unknown>;
   /**
+   * The node an element action on `elementId` would act on, resolved by the
+   * chain `executeAction` uses but as a read-only probe (no CTR self-healing,
+   * no cache writes, no events), or `null`. Optional: a host executor without
+   * it gets the registry node (while connected) where this is consulted (the
+   * wait-for-element `clickable` condition, which polls).
+   */
+  probeActionTarget?(elementId: string): HTMLElement | null;
+  /**
    * Phase 6 — the predict route's executor arm.
    *
    * **Optional on purpose, and the absence is reported rather than defaulted.**
@@ -544,7 +594,6 @@ export interface ActionExecutorLike {
     request?: ComponentActionPredictRequest
   ): Promise<ComponentActionPredictResponse>;
   fillForm?(request: FillFormRequest): Promise<FillResult>;
-  executeBatch?(request: BatchActionRequest): Promise<BatchActionResponse>;
 }
 
 /**
@@ -612,6 +661,13 @@ export interface BrowserEventCaptureLike extends ConsoleCapturelike {
   getRecent(n?: number): AnyCapturedEvent[];
   getByType(type: BrowserEventType): AnyCapturedEvent[];
   getFrameworkOverlays?(): import('../debug/captures/framework-overlays').DetectedErrorOverlay[];
+  /**
+   * Receive every captured event without taking the capture's single
+   * `setOnEvent` slot (`BrowserEventCapture.subscribe`). `createHandlers`
+   * feeds its error sessions, snapshots and event stream ONLY through this:
+   * a capture without it is not claimed as a feed.
+   */
+  subscribe?(cb: (event: AnyCapturedEvent) => void): () => void;
 }
 
 /**
@@ -648,6 +704,20 @@ export interface CreateHandlersConfig {
   /**
    * Browser event capture instance for error/event monitoring.
    * Accepts either the full BrowserEventCaptureLike or the legacy ConsoleCapturelike.
+   *
+   * When it has `subscribe` (`BrowserEventCapture` does), `createHandlers`
+   * subscribes to it to feed the error-session manager, the snapshot buffer
+   * and the browser event stream. A subscription is one of many: no write to
+   * the capture's `setOnEvent` slot (the provider's `onBrowserEvent` prop,
+   * written on every mount and cleared on unmount) displaces it, so the
+   * handlers own no slot and assume nothing about who else listens. One
+   * handlers instance feeds from a capture at a time: a later `createHandlers`
+   * on the same capture takes the feed, after which this instance's error
+   * session, snapshot and error report reads refuse (`UB-OBS-PRODUCER-NOT-RUN`,
+   * naming the displacement) and its `subscribeBrowserEvents` listeners stop
+   * receiving events. A capture without `subscribe` feeds none of those
+   * stores, and their reads refuse as UNKNOWN rather than answer from a feed
+   * nobody guarantees.
    */
   consoleCapture?: BrowserEventCaptureLike | ConsoleCapturelike;
   /**
@@ -786,6 +856,201 @@ function success<T>(data: T): APIResponse<T> {
 }
 
 /**
+ * The text after `RECOVERY_FAILED: ` for an attempt in which no strategy
+ * reported success. It says what actually stopped the attempt: every strategy
+ * ran, the `maxRetries` action budget ran out first (suggestions untried, or
+ * the direct-instruction fallback never run), or the at-most-once guard
+ * skipped strategies that would have re-run the original action.
+ */
+function recoveryFailureDetail(d: {
+  maxRetries: number;
+  executions: number;
+  untried: number;
+  fallbackSkippedForBudget: boolean;
+  skippedAsOriginal: number;
+}): string {
+  const parts: string[] = [];
+  const budgetSpent = d.executions >= d.maxRetries;
+  if (budgetSpent && (d.untried > 0 || d.fallbackSkippedForBudget)) {
+    const cut: string[] = [];
+    if (d.untried > 0) cut.push(`${d.untried} suggestion(s) untried`);
+    if (d.fallbackSkippedForBudget) cut.push('the direct-instruction fallback not run');
+    parts.push(`action budget of ${d.maxRetries} used up (${cut.join(', ')})`);
+  }
+  if (d.skippedAsOriginal > 0) {
+    parts.push(
+      `${d.skippedAsOriginal} strategy(ies) skipped because the original action already ran`
+    );
+  }
+  return parts.length > 0 ? parts.join('; ') : 'All recovery strategies exhausted';
+}
+
+/**
+ * The envelope of a recovery attempt in which no strategy reported success
+ * (`attemptRecovery`).
+ *
+ * Envelope `success: false`, the stated verdict under `data`
+ * (`attemptSucceeded: false`, never absent), the human text in both `error`
+ * fields, and an HTTP status hint: 400 when the attempt ran and no strategy
+ * reported success, or was refused for the caller's payload (the runner's
+ * `RECOVERY_FAILED` / refusal 400s), 500 when the server itself failed.
+ */
+function recoveryNotSucceeded(
+  data: Omit<RecoveryAttemptResult, 'originalActionPerformed' | 'originalActionAttempted'> & {
+    attemptSucceeded: false;
+    error: string;
+    /** Defaults to `false`: a refusal runs nothing. */
+    originalActionAttempted?: boolean;
+  },
+  internalCode: string,
+  httpStatus: 400 | 500
+): APIResponse<RecoveryAttemptResult> {
+  return {
+    success: false,
+    // No strategy reported success, so no acting strategy performed the
+    // original action.
+    data: {
+      ...data,
+      originalActionPerformed: false,
+      originalActionAttempted: data.originalActionAttempted ?? false,
+    },
+    error: data.error,
+    code: mapInternalErrorCode(internalCode, data.error),
+    timestamp: Date.now(),
+    httpStatus,
+  };
+}
+
+/**
+ * What is wrong with a recovery-attempt payload, or `null` when every field
+ * `attemptRecovery` reads has the shape it reads:
+ *
+ * - `failure`: an object; its `errorCode` and `message`, when present, strings;
+ * - `instruction`: a non-empty string;
+ * - `maxRetries`: a positive integer (required, no default). A budget below 1
+ *   would still reach the direct-instruction fallback and run the original
+ *   action, so it is refused rather than run;
+ * - `failure.suggestedActions`, when present, an array of objects whose
+ *   `suggestion` (string), `command` (string), `confidence` / `priority`
+ *   (finite numbers) and `retryable` (boolean) have those types when present.
+ *
+ * "Present" means neither absent nor `null`. `null` is accepted wherever a
+ * field is optional because the repo's own Python clients serialize every
+ * unset optional as `null` (`model_dump(by_alias=True)` of
+ * `StructuredFailureInfo` / `RecoverySuggestionInfo`, where `command` is
+ * `str | None`), and a commandless suggestion is ordinary.
+ */
+function recoveryPayloadProblem(request: unknown): string | null {
+  if (typeof request !== 'object' || request === null) return 'the body is not an object';
+  const body = request as { failure?: unknown; instruction?: unknown; maxRetries?: unknown };
+  const failure = body.failure;
+  if (typeof failure !== 'object' || failure === null || Array.isArray(failure)) {
+    return '`failure` must be an object';
+  }
+  const f = failure as Record<string, unknown>;
+  for (const key of ['errorCode', 'message']) {
+    const v = f[key];
+    if (isPresent(v) && typeof v !== 'string') {
+      return `\`failure.${key}\` must be a string`;
+    }
+  }
+  if (typeof body.instruction !== 'string' || body.instruction.trim() === '') {
+    return '`instruction` must be a non-empty string';
+  }
+  if (
+    typeof body.maxRetries !== 'number' ||
+    !Number.isInteger(body.maxRetries) ||
+    body.maxRetries < 1
+  ) {
+    return '`maxRetries` must be a positive integer';
+  }
+  const suggested = f.suggestedActions;
+  if (!isPresent(suggested)) return null;
+  if (!Array.isArray(suggested)) return '`failure.suggestedActions` must be an array';
+  for (let i = 0; i < suggested.length; i++) {
+    const s: unknown = suggested[i];
+    const at = `failure.suggestedActions[${i}]`;
+    if (typeof s !== 'object' || s === null || Array.isArray(s)) {
+      return `\`${at}\` must be an object`;
+    }
+    const field = s as Record<string, unknown>;
+    for (const key of ['suggestion', 'command']) {
+      const v = field[key];
+      if (isPresent(v) && typeof v !== 'string') {
+        return `\`${at}.${key}\` must be a string`;
+      }
+    }
+    for (const key of ['confidence', 'priority']) {
+      const v = field[key];
+      if (isPresent(v) && (typeof v !== 'number' || !Number.isFinite(v))) {
+        return `\`${at}.${key}\` must be a finite number`;
+      }
+    }
+    const retryable = field.retryable;
+    if (isPresent(retryable) && typeof retryable !== 'boolean') {
+      return `\`${at}.retryable\` must be a boolean`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Whether two instructions name the SAME action, for the recovery's
+ * at-most-once guard. Running one after the other would run the original
+ * action twice.
+ *
+ * Both are PARSED (`parseNLInstruction`) and compared on what the action
+ * does:
+ * - the action and its modifiers / scroll direction / wait condition /
+ *   assertion type;
+ * - the target, case- and whitespace-insensitively. The parser already drops
+ *   filler, so `Click the Submit button` and `click Submit` both target
+ *   `Submit`;
+ * - the typed or selected value, case-SENSITIVELY: `type 'ABC' into name` and
+ *   `type 'abc' into name` are different actions.
+ *
+ * The wait condition is compared case-insensitively too.
+ *
+ * When either side does not parse, the two raw strings are compared, trimmed,
+ * with internal whitespace collapsed, and case-insensitively.
+ *
+ * The comparison is on the instruction TEXT as parsed, not on the element it
+ * resolves to: two differently worded targets that resolve to the same element
+ * (`click Submit` and `click the primary button`) are different here, and both
+ * can run.
+ */
+function sameAction(a: string, b: string): boolean {
+  const pa = parseNLInstruction(a);
+  const pb = parseNLInstruction(b);
+  if (!pa || !pb)
+    return collapseWhitespace(a).toLowerCase() === collapseWhitespace(b).toLowerCase();
+  const target = (p: ParsedAction) => collapseWhitespace(p.targetDescription).toLowerCase();
+  const modifiers = (p: ParsedAction) => [...(p.modifiers ?? [])].sort().join('+');
+  // The parsed typed/selected value (an instruction string, not a DOM read).
+  const { value: valueA } = pa;
+  const { value: valueB } = pb;
+  return (
+    pa.action === pb.action &&
+    target(pa) === target(pb) &&
+    valueA === valueB &&
+    modifiers(pa) === modifiers(pb) &&
+    pa.scrollDirection === pb.scrollDirection &&
+    (pa.waitCondition ?? '').toLowerCase() === (pb.waitCondition ?? '').toLowerCase() &&
+    pa.assertionType === pb.assertionType
+  );
+}
+
+/** Trimmed, internal whitespace collapsed to one space. */
+function collapseWhitespace(text: string): string {
+  return text.trim().split(/\s+/).join(' ');
+}
+
+/** Neither absent nor `null` (an optional field the payload actually set). */
+function isPresent(value: unknown): boolean {
+  return value !== undefined && value !== null;
+}
+
+/**
  * Create an error response.
  *
  * The optional `code` accepts historical loosely-typed internal strings;
@@ -803,6 +1068,22 @@ function error<T = unknown>(message: string, code?: string): APIResponse<T> {
 }
 
 /**
+ * A component capture as the HTTP envelope: the capture under `data`, or the
+ * typed refusal (`componentCaptureRefusalEnvelope`: top-level `error` +
+ * `reason`, the refusal body repeated under `data`, 404 / 422). A throw is a
+ * `COMPONENT_CAPTURE_ERROR`, like every sibling read.
+ */
+function componentCaptureResponse(capture: () => ComponentCaptureResult): ComponentCaptureResponse {
+  try {
+    const result = capture();
+    if (result.ok) return success(result.capture);
+    return componentCaptureRefusalEnvelope(result.refusal.reason, result.message);
+  } catch (err) {
+    return error((err as Error).message, 'COMPONENT_CAPTURE_ERROR');
+  }
+}
+
+/**
  * The answer every dev-control route (the media override, text visibility)
  * gives on a transport with no browser context:
  * `capability_unavailable_in_build`, typed, so a caller never reads a 2xx as
@@ -817,6 +1098,82 @@ function devControlUnavailable(command: string): APIResponse<unknown> {
     code: 'UB-CAPABILITY-UNAVAILABLE',
     data: { code: 'capability_unavailable_in_build', reason: 'no_browser_context' },
     timestamp: Date.now(),
+  };
+}
+
+/**
+ * The answer a page-only route (`PAGE_ONLY_HANDLERS`) gives from handlers
+ * built in a runtime with no page — the same typed shape as
+ * {@link devControlUnavailable}: nothing was attempted.
+ */
+function noPageRuntime(handler: string): APIResponse<unknown> {
+  return {
+    success: false,
+    error:
+      `${handler} reads or drives the live page, and these handlers were built in a ` +
+      'runtime with none (server-side). Use the relay handlers or the in-tab bridge.',
+    code: 'UB-CAPABILITY-UNAVAILABLE',
+    data: { code: 'capability_unavailable_in_build', reason: 'no_browser_context' },
+    timestamp: Date.now(),
+  };
+}
+
+/**
+ * What a capture-less direct read names as missing (`noCapture`'s `missing`).
+ * The `!hasFullEventAPI` arms are ALSO taken when a legacy console-only capture
+ * is installed, so they never say "no capture is installed".
+ */
+const NO_CAPTURE = 'No browser capture is installed';
+const NO_CONSOLE_CAPTURE = 'No console capture is installed';
+const NO_FULL_EVENT_CAPTURE = 'No full browser event capture is installed';
+const NO_FEEDING_CAPTURE = 'No browser capture feeding error sessions and snapshots is installed';
+const FEED_DISPLACED =
+  'The browser capture these handlers were built on now feeds a later createHandlers instead of these';
+
+/**
+ * Lift a failure a shared command RETURNED (the page's own answer) onto the
+ * envelope, by the shared inner-failure rule the relay seam applies too: the
+ * canonical `UB-*` code on the envelope, the command's answer verbatim under
+ * `data` (raw `failureDetails.errorCode` included).
+ */
+function liftInnerFailure<T>(inner: unknown): APIResponse<T> {
+  const { message, code } = describeInnerFailure(
+    inner,
+    'The command did not report success and supplied no error message.'
+  );
+  return {
+    success: false,
+    error: message,
+    code: code as UiBridgeErrorCode,
+    data: inner as T,
+    timestamp: Date.now(),
+  };
+}
+
+/**
+ * The envelope for a history command's returned failure: the capability
+ * statement is already the typed `UB-CAPABILITY-UNAVAILABLE` envelope
+ * {@link noPageRuntime} shapes, and is answered as it is; a payload refusal is
+ * lifted like any inner failure.
+ */
+function historyFailureResponse<T>(failure: HistoryCommandFailure): APIResponse<T> {
+  if ('code' in failure) {
+    return { ...failure, timestamp: Date.now() } as unknown as APIResponse<T>;
+  }
+  return liftInnerFailure(failure);
+}
+
+/** The page dispatcher's not-found answer for an element read, as a returned failure. */
+function elementNotFound(id: string, message: string) {
+  return {
+    success: false as const,
+    error: message,
+    failureDetails: {
+      errorCode: 'ELEMENT_NOT_FOUND',
+      message,
+      elementId: id,
+      selectorsTried: [`registry:${id}`],
+    },
   };
 }
 
@@ -887,7 +1244,7 @@ function createFailureDetails(
  * Create server handlers for UI Bridge
  *
  * @param registry - The UI Bridge registry instance
- * @param actionExecutor - The action executor instance
+ * @param rawActionExecutor - The action executor instance (wrapped once so every element action records its `action:*` events)
  * @param config - Optional configuration
  * @returns Handler implementations for all endpoints
  *
@@ -978,11 +1335,41 @@ export async function closeAllSpawnedHeadlessTabs(): Promise<void> {
   await Promise.allSettled(allTabs.map((t) => t.close()));
 }
 
+/**
+ * Handlers that read or drive the live page and have no meaning without one;
+ * in a server runtime `createHandlers` refuses them `UB-CAPABILITY-UNAVAILABLE`
+ * (`no_browser_context`). `nextjs.node-construct.test.ts` sweeps every
+ * route in a Node environment, so a page-only handler missing here fails it.
+ */
+const PAGE_ONLY_HANDLERS = [
+  'pageRefresh',
+  'pageGoBack',
+  'pageGoForward',
+  'getResponsiveSnapshots',
+  'setViewportConstraints',
+  'evaluateQuality',
+  'saveBaseline',
+  'getRoutes',
+  'navigateByAdapter',
+] as const satisfies readonly (keyof UIBridgeServerHandlers)[];
+
+/**
+ * The unsubscriber of the handlers' error feed on each capture — one feed per
+ * capture, owned by the latest `createHandlers` built on it (see the feed
+ * wiring in `createHandlers`). Weak, so a dropped capture is not kept alive.
+ */
+const handlerFeedByCapture = new WeakMap<object, () => void>();
+
 export function createHandlers(
   registry: RegistryLike,
-  actionExecutor: ActionExecutorLike,
+  rawActionExecutor: ActionExecutorLike,
   config: CreateHandlersConfig = {}
 ): UIBridgeServerHandlers {
+  // Every element action this server runs — the route's, a batch step's, the
+  // change tracker's, the NL executor's — goes through this ONE executor, so
+  // each records its `action:*` events on the registry exactly once
+  // (`../core/element-action-events.ts`).
+  const actionExecutor = recordingActionExecutor(rawActionExecutor, registry);
   // Create AI module instances
   const searchEngine = new SearchEngine();
   const nlExecutor = new NLActionExecutor();
@@ -1000,8 +1387,9 @@ export function createHandlers(
   // owns snapshot.modalStack enrichment via setEnrichers).
   const modalDetector = config.modalDetector ?? null;
 
-  // Navigation adapter for app-agnostic page navigation
-  const navAdapter: NavigationAdapter = config.navigationAdapter ?? new WindowLocationAdapter();
+  // Navigation adapter for app-agnostic page navigation: the slot the page's
+  // own `getRoutes` / `navigateByAdapter` read (`../react/navigation-commands.ts`).
+  const navigationSlots: NavigationSlots = { navigationAdapter: config.navigationAdapter };
 
   // Undo tracker for action recording (recordAction) and /control/undo
   // /control/redo. Snapshot's undoRedo is enriched by the registry.
@@ -1018,8 +1406,15 @@ export function createHandlers(
 
   // Network request monitoring — create early so idle detector and chain tracker
   // can subscribe to events instead of independently patching fetch/XHR.
+  // A server runtime (Node, a Next.js route handler — `createUIBridgeHandler`)
+  // has no page to watch. Network monitoring and idle detection are then not
+  // built at all, so their routes answer the typed *_DISABLED refusal naming
+  // why, rather than an idle/empty reading that nothing observed — and the
+  // server's own outbound fetches are never recorded.
+  const pageRuntime = typeof document !== 'undefined';
+  const noPageReason = pageRuntime ? '' : ': no page in this runtime (server-side handlers)';
   const networkTracker =
-    config.networkMonitoring !== false
+    pageRuntime && config.networkMonitoring !== false
       ? new NetworkRequestTracker(
           typeof config.networkMonitoring === 'object' ? config.networkMonitoring : undefined
         )
@@ -1042,8 +1437,12 @@ export function createHandlers(
       // Extract visible error text from elements with alert roles or error classes
       const visibleErrors: string[] = [];
       if (typeof document !== 'undefined') {
-        const errorElements = document.querySelectorAll(
-          '[role="alert"], .error, .toast-error, .error-message, [data-error]'
+        // `role="alert"` by ARIA's token rule (`role="Alert"` too), not an
+        // exact `[role="alert"]` match.
+        const errorElements = queryByNonRoleOrRole(
+          document,
+          '.error, .toast-error, .error-message, [data-error]',
+          ['alert']
         );
         errorElements.forEach((el) => {
           const htmlEl = el as HTMLElement;
@@ -1093,50 +1492,103 @@ export function createHandlers(
   // can subscribe without displacing the existing session/snapshot/streaming handlers.
   const browserEventListeners: Array<(event: AnyCapturedEvent) => void> = [];
 
-  // Wire BrowserEventCapture's onEvent callback to feed sessions, snapshots, and streaming
-  if (
-    consoleCapture &&
-    'setOnEvent' in consoleCapture &&
-    typeof (consoleCapture as { setOnEvent?: unknown }).setOnEvent === 'function'
-  ) {
+  // Whether the capture CAN feed the error-session manager and the snapshot
+  // buffer (it has `subscribe`). Decided once, here. The arms that read those
+  // stores refuse on `feedLive` below — whether this instance's subscription
+  // feeds them now — and this flag only picks the reason `feedMissing()`
+  // gives: never fed, or displaced by a later `createHandlers` on the same
+  // capture. No `setOnEvent` write (the provider writes that slot on mount and
+  // unmount) displaces the subscription.
+  const captureSubscribe: BrowserEventCaptureLike['subscribe'] =
+    consoleCapture !== null &&
+    'subscribe' in consoleCapture &&
+    typeof (consoleCapture as { subscribe?: unknown }).subscribe === 'function'
+      ? (consoleCapture as Required<Pick<BrowserEventCaptureLike, 'subscribe'>>).subscribe.bind(
+          consoleCapture
+        )
+      : undefined;
+  const captureFeedsErrorState = captureSubscribe !== undefined;
+  // Live, not decided once: true while THIS instance's subscription feeds the
+  // stores. A later `createHandlers` on the same capture takes the feed (below)
+  // and flips it false, so this instance's reads refuse instead of answering
+  // from stores nothing feeds any more.
+  let feedLive = false;
+  /**
+   * Set when the capture can feed these handlers (it has `subscribe`). Run once
+   * construction has finished: it subscribes, then takes the feed from any
+   * earlier instance on the same capture.
+   */
+  let takeCaptureFeed: (() => void) | null = null;
+  /** Why the stores are unfed: never subscribed, or displaced by a later instance. */
+  const feedMissing = (): string => (captureFeedsErrorState ? FEED_DISPLACED : NO_FEEDING_CAPTURE);
+
+  // Feed sessions, snapshots, and streaming from every captured event. The
+  // handlers have no destroy hook, so nothing can unsubscribe them when they
+  // are dropped. To keep a long-lived capture from accumulating one permanent
+  // subscriber per `createHandlers` call (each keeping a stale handlers
+  // instance fed), the LATEST handlers built on a capture own its feed: a new
+  // `createHandlers` on the same capture unsubscribes the previous one's —
+  // the same last-writer-wins the `setOnEvent` slot had, without letting any
+  // other `setOnEvent` writer displace it.
+  if (captureSubscribe && consoleCapture !== null) {
     const emitBrowserEvent = config.onBrowserEvent;
 
-    (consoleCapture as { setOnEvent: (cb: (event: AnyCapturedEvent) => void) => void }).setOnEvent(
-      (event: AnyCapturedEvent) => {
-        // Feed error session manager
-        errorSessionManager.recordEvent(event);
+    // The feed itself. Nothing subscribes it until construction has finished
+    // (`takeCaptureFeed`, run just before `return handlers`), so a throw
+    // anywhere in construction leaves no subscription behind.
+    const feed = (event: AnyCapturedEvent) => {
+      // Feed error session manager
+      errorSessionManager.recordEvent(event);
 
-        // Feed error snapshot buffer
-        errorSnapshotBuffer.processEvent(event);
+      // Feed error snapshot buffer
+      errorSnapshotBuffer.processEvent(event);
 
-        // Feed browser event stream (for WebSocket subscribers)
-        const messages = browserEventStream.processEvent(event);
-        if (emitBrowserEvent && messages.size > 0) {
-          const { severity } = classifyEvent(event);
-          const eventType: import('../core').BridgeEventType =
-            severity === 'crash'
-              ? 'browser:crash'
-              : severity === 'error'
-                ? 'browser:error'
-                : 'browser:warning';
+      // Feed browser event stream (for WebSocket subscribers)
+      const messages = browserEventStream.processEvent(event);
+      if (emitBrowserEvent && messages.size > 0) {
+        const { severity } = classifyEvent(event);
+        const eventType: import('../core').BridgeEventType =
+          severity === 'crash'
+            ? 'browser:crash'
+            : severity === 'error'
+              ? 'browser:error'
+              : 'browser:warning';
 
-          emitBrowserEvent({
-            type: eventType,
-            timestamp: Date.now(),
-            data: { event, severity },
-          });
-        }
+        emitBrowserEvent({
+          type: eventType,
+          timestamp: Date.now(),
+          data: { event, severity },
+        });
+      }
 
-        // Tier 3.3: broadcast to change-buffer subscribers
-        for (const listener of browserEventListeners) {
-          try {
-            listener(event);
-          } catch {
-            /* ignore */
-          }
+      // Tier 3.3: broadcast to change-buffer subscribers
+      for (const listener of browserEventListeners) {
+        try {
+          listener(event);
+        } catch {
+          /* ignore */
         }
       }
-    );
+    };
+    // Subscribe FIRST, then displace the earlier instance's feed: if this
+    // capture's `subscribe` throws, the earlier instance keeps its feed and
+    // its reads — only a subscription that actually took may displace it.
+    takeCaptureFeed = () => {
+      const unsubscribeFeed = captureSubscribe(feed);
+      try {
+        handlerFeedByCapture.get(consoleCapture)?.();
+      } catch (err) {
+        // The earlier feed could not be removed: do not take over a capture
+        // two instances would then both claim. Drop our own subscription.
+        unsubscribeFeed();
+        throw err;
+      }
+      feedLive = true;
+      handlerFeedByCapture.set(consoleCapture, () => {
+        unsubscribeFeed();
+        feedLive = false;
+      });
+    };
   }
 
   // Annotation store
@@ -1149,7 +1601,7 @@ export function createHandlers(
   // Idle detection — pass the shared network tracker so the idle detector
   // subscribes to events instead of independently patching fetch/XHR.
   const idleDetector =
-    config.idleDetection !== false
+    pageRuntime && config.idleDetection !== false
       ? CompositeIdleDetector.create(
           (() => {
             const idleConfig =
@@ -1314,30 +1766,33 @@ export function createHandlers(
     },
 
     // Tier 3.3: hook into BrowserEventCapture for console errors via the shared broadcaster
-    subscribeBrowserEvents:
-      consoleCapture && 'setOnEvent' in consoleCapture
-        ? (callback) => {
-            const listener = (event: AnyCapturedEvent) => {
-              if (event.type === 'console') {
-                callback({
-                  type: event.type,
-                  timestamp: event.timestamp,
-                  level: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
-                    .level,
-                  message: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
-                    .message,
-                  stack: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
-                    .stack,
-                });
-              }
-            };
-            browserEventListeners.push(listener);
-            return () => {
-              const idx = browserEventListeners.indexOf(listener);
-              if (idx >= 0) browserEventListeners.splice(idx, 1);
-            };
-          }
-        : undefined,
+    // Offered only when the capture feeds the broadcaster (`subscribe`). Once a
+    // later `createHandlers` takes this capture's feed, this broadcaster gets
+    // no more events: silence on such a subscription is UNKNOWN, not "no
+    // console events" (see `subscribeBrowserEvents` in change-tracker.ts).
+    subscribeBrowserEvents: captureFeedsErrorState
+      ? (callback) => {
+          const listener = (event: AnyCapturedEvent) => {
+            if (event.type === 'console') {
+              callback({
+                type: event.type,
+                timestamp: event.timestamp,
+                level: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
+                  .level,
+                message: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
+                  .message,
+                stack: (event as import('../debug/browser-capture-types').ConsoleCapturedEvent)
+                  .stack,
+              });
+            }
+          };
+          browserEventListeners.push(listener);
+          return () => {
+            const idx = browserEventListeners.indexOf(listener);
+            if (idx >= 0) browserEventListeners.splice(idx, 1);
+          };
+        }
+      : undefined,
 
     // Tier 3.3: hook into NetworkRequestTracker for network requests
     subscribeNetworkEvents: networkTracker
@@ -1481,20 +1936,35 @@ export function createHandlers(
         findRequest,
         filterCtx
       );
+      // The live node behind each returned row, for the request-scoped
+      // projection (`properties` / `attributes`) read below.
+      let nodes: unknown[] = elements.map((el) => (el as FindFilterableElement).element);
+      let projection: ElementProjectionRequest | undefined = filterCtx.projection;
 
       // DOM fallback: when registry returns 0 elements, scan the DOM directly.
-      // The scan keeps each node until filtering is done, so `root`,
-      // `selector` and the live visibility check still evaluate against it.
+      // The scan keeps each node until filtering is done, so `root` and
+      // `selector` still evaluate against it. `include_hidden: false` reads
+      // each row's own `state.visible` (the canonical verdict the scan already
+      // computed), so the filter and the returned `state.visible` agree.
       if (elements.length === 0) {
         const domElements = scanDOMForInteractiveElementsWithRefs();
         if (domElements.length > 0) {
-          elements = applyCanonicalFindFilter(domElements, findRequest, {
-            transport: 'server',
-          }).map(({ element: _element, ...data }) => data);
+          const fallbackCtx: CanonicalFindContext = { transport: 'server' };
+          const kept = applyCanonicalFindFilter(domElements, findRequest, fallbackCtx);
+          nodes = kept.map((row) => row.element);
+          elements = kept.map(({ element: _element, ...data }) => data);
+          projection = fallbackCtx.projection;
         }
       }
 
-      const materialized = materializeElements(elements);
+      // The registry rows' state as the visibility filter read it (once).
+      const stateOf = (row: unknown) => reportedState(filterCtx, row as object);
+      const materialized = projection
+        ? materializeElements(elements, stateOf).map((row, i) => ({
+            ...row,
+            projection: projectElement(liveElementOf(nodes[i]), projection),
+          }))
+        : materializeElements(elements, stateOf);
       return success({
         elements: materialized,
         // Folded over exactly the array being returned — see
@@ -1516,7 +1986,7 @@ export function createHandlers(
     }
   };
 
-  return {
+  const handlers: UIBridgeServerHandlers = {
     // =========================================================================
     // Render Log Handlers
     // =========================================================================
@@ -1670,13 +2140,57 @@ export function createHandlers(
       }
     },
 
-    getElementState: async (id: string): Promise<APIResponse<unknown>> => {
+    /**
+     * `GET /control/element/:id/state` — the element's canonical state, in the
+     * shape the relay's `getElementState` command answers (`{ id, ...state }`
+     * plus the legacy `isVisible` / `isEnabled` / `text` aliases), and — when
+     * the query asks — the request-scoped projection (`properties` /
+     * `attributes`, comma-separated). A malformed projection is refused
+     * (`UB-VALIDATION-ERROR`) before anything is read.
+     *
+     * A registry entry exposes its state through `getState()`; a DOM-fallback
+     * entry carries a built `state`. This handler used to read `.state` only,
+     * so on a registry element it answered `success` with no data at all.
+     *
+     * The query follows the context (`RouteDefinition.queryAfterContext`),
+     * which has nothing to scope in process.
+     */
+    getElementState: async (
+      id: string,
+      _context?: HandlerContext,
+      query?: ElementStateQuery
+    ): Promise<APIResponse<unknown>> => {
       try {
-        const element = registry.getElement(id) as { state?: unknown } | undefined;
+        let projection: ElementProjectionRequest | undefined;
+        try {
+          projection = parseProjectionRequest(query, 'query');
+        } catch (err) {
+          if (isProjectionRequestError(err)) {
+            return error(`element state ${err.message}`, err.code);
+          }
+          throw err;
+        }
+        const element = registry.getElement(id) as
+          | { state?: ElementState; getState?: () => ElementState; element?: unknown }
+          | undefined;
         if (!element) {
+          // The `document` sentinel names `<html>`, which has no registration:
+          // its read answers the projection off it (core/page-sentinel.ts).
+          const page = resolvePageSentinel(id, 'read');
+          if (page) return success(pageSentinelState(id, page, projection));
           return error(`Element not found: ${id}`, 'NOT_FOUND');
         }
-        return success(element.state);
+        const state = element.getState?.() ?? element.state;
+        return success({
+          id,
+          ...state,
+          isVisible: state?.visible,
+          isEnabled: state?.enabled,
+          text: state?.textContent,
+          ...(projection
+            ? { projection: projectElement(liveElementOf(element.element), projection) }
+            : {}),
+        });
       } catch (err) {
         return error((err as Error).message, 'ELEMENT_STATE_ERROR');
       }
@@ -1684,27 +2198,30 @@ export function createHandlers(
 
     getElementReactState: async (id: string): Promise<APIResponse<unknown>> => {
       try {
+        // The one projection the page serves too (`../control/extract-react-state.ts`),
+        // and the page's not-found: a RETURNED `ELEMENT_NOT_FOUND` for no
+        // registration or a gone DOM node, lifted by the shared inner-failure rule.
         const element = registry.getElement(id) as { element?: HTMLElement } | undefined;
         if (!element) {
-          return error(`Element not found: ${id}`, 'NOT_FOUND');
+          return liftInnerFailure(elementNotFound(id, `Element ${id} not found`));
         }
-        if (!element.element) {
-          return error(`Element ${id} has no DOM node`, 'NO_DOM_NODE');
+        if (!element.element?.isConnected) {
+          return liftInnerFailure(elementNotFound(id, `DOM element for ${id} not found`));
         }
-        const reactState = extractReactState(element.element);
-        if (!reactState) {
-          return success({
-            props: {},
-            fiberState: [],
-            componentName: undefined,
-            note: 'No React internals found on this element',
-          });
-        }
-        return success(reactState);
+        return success(extractReactState(element.element) ?? noReactInternals());
       } catch (err) {
         return error((err as Error).message, 'REACT_STATE_ERROR');
       }
     },
+
+    getElementCapture: async (id: string, query?: ComponentCaptureQuery) =>
+      componentCaptureResponse(() =>
+        captureComponent(
+          registry,
+          { kind: 'element', id },
+          { props: wantsCaptureProps(query?.props) }
+        )
+      ),
 
     /**
      * `POST /control/element/:id/action` — the ONE exported action seam every
@@ -1732,10 +2249,10 @@ export function createHandlers(
         // though the DOM node exists.
         await awaitDOMSettled();
         // Pre-flight registry check.
-        // Page-level sentinel IDs ("document", "body", "window") bypass the registry
-        // check — the action executor resolves them to document.documentElement directly.
-        const isPageScrollSentinel =
-          request.action === 'scroll' && (id === 'document' || id === 'body' || id === 'window');
+        // A page sentinel ("document", "body", "window") on a scroll bypasses it:
+        // the action executor resolves the sentinel through the same shared
+        // resolver (core/page-sentinel.ts).
+        const isPageScrollSentinel = request.action === 'scroll' && isPageSentinelId(id, 'scroll');
         let element = isPageScrollSentinel ? true : registry.getElement(id);
 
         // Auto-rediscover: if the element isn't in the registry, refresh the
@@ -1900,16 +2417,8 @@ export function createHandlers(
 
         return success(result) as APIResponse<ControlActionResponse>;
       } catch (err) {
-        const errorMessage = (err as Error).message;
-        let errorCode: UiBridgeErrorCode = 'UB-UNKNOWN-ERROR';
-
-        if (errorMessage.includes('not found')) {
-          errorCode = 'UB-ELEM-NOT-FOUND';
-        } else if (errorMessage.includes('timeout')) {
-          errorCode = 'UB-ACTION-TIMEOUT';
-        } else if (errorMessage.includes('network') || errorMessage.includes('fetch')) {
-          errorCode = 'UB-NET-ERROR';
-        }
+        const errorMessage = err instanceof Error ? err.message : String(err);
+        const errorCode = codeOfThrown(err);
 
         const failureDetails = createFailureDetails(errorCode, errorMessage, {
           elementId: id,
@@ -2006,71 +2515,6 @@ export function createHandlers(
       return failureBody;
     },
 
-    executeBatchAction: async (
-      request: BatchActionRequest
-    ): Promise<APIResponse<BatchActionResponse>> => {
-      try {
-        if (!request?.steps || !Array.isArray(request.steps) || request.steps.length === 0) {
-          return error('Batch request must include a non-empty "steps" array', 'VALIDATION_ERROR');
-        }
-
-        if (actionExecutor.executeBatch) {
-          const result = await actionExecutor.executeBatch(request);
-          return success(result);
-        }
-
-        // Fallback: execute steps sequentially if executor doesn't support native batch
-        const startTime = performance.now();
-        const results: BatchActionResponse['results'] = [];
-        let succeededCount = 0;
-        let failedCount = 0;
-        let skippedCount = 0;
-        let stopped = false;
-        const stopOnFailure = request.stopOnFailure ?? true;
-        const delayBetweenMs = request.delayBetweenMs ?? 0;
-
-        for (let i = 0; i < request.steps.length; i++) {
-          if (stopped) {
-            skippedCount++;
-            continue;
-          }
-
-          const step = request.steps[i];
-          if (i > 0 && delayBetweenMs > 0) {
-            await new Promise((resolve) => setTimeout(resolve, delayBetweenMs));
-          }
-
-          refreshElements();
-          const response = await actionExecutor.executeAction(step.elementId, step.action);
-          results.push({
-            index: i,
-            label: step.label,
-            elementId: step.elementId,
-            response: response as ControlActionResponse,
-          });
-
-          if ((response as ControlActionResponse).success) {
-            succeededCount++;
-          } else {
-            failedCount++;
-            if (stopOnFailure) stopped = true;
-          }
-        }
-
-        return success({
-          success: failedCount === 0,
-          results,
-          succeededCount,
-          failedCount,
-          skippedCount,
-          durationMs: performance.now() - startTime,
-          timestamp: Date.now(),
-        });
-      } catch (err) {
-        return error((err as Error).message, 'BATCH_ACTION_ERROR');
-      }
-    },
-
     // =========================================================================
     // Component Handlers
     // =========================================================================
@@ -2141,6 +2585,15 @@ export function createHandlers(
         return error((err as Error).message, 'COMPONENT_STATE_ERROR');
       }
     },
+
+    getComponentCapture: async (id: string, query?: ComponentCaptureQuery) =>
+      componentCaptureResponse(() =>
+        captureComponent(
+          registry,
+          { kind: 'component', id },
+          { props: wantsCaptureProps(query?.props) }
+        )
+      ),
 
     executeComponentAction: async (id: string, request: ComponentActionRequest) => {
       try {
@@ -2260,8 +2713,22 @@ export function createHandlers(
       return error('route is runner-direct, mount the runner', 'RUNNER_REQUIRED');
     },
 
-    visionAssert: async (_request?: Record<string, unknown>) => {
-      return error('route is runner-direct, mount the runner', 'RUNNER_REQUIRED');
+    // Evaluated in the page by vision/dom-assertions.ts — the same function the
+    // browser relay calls (react/commandHandlers.ts, `visionAssert`), so one
+    // model answers whichever transport reaches the page. A malformed body is
+    // UB-VALIDATION-ERROR; anything the page cannot measure is an `unknown`
+    // result, not an error.
+    visionAssert: async (
+      request?: Record<string, unknown>
+    ): Promise<APIResponse<VisionAssertResponse>> => {
+      try {
+        return success(evaluateVisionAssertions(registry, request));
+      } catch (err) {
+        return error(
+          (err as Error).message,
+          err instanceof VisionAssertRequestError ? err.code : 'VISION_ASSERT_ERROR'
+        );
+      }
     },
 
     visionBaseline: async (_request?: Record<string, unknown>) => {
@@ -2622,17 +3089,10 @@ export function createHandlers(
       limit?: number;
     }): Promise<APIResponse<EffectRecordEntry[]>> => {
       try {
-        // The GET adapter passes query values as strings; coerce `limit`.
-        const rawLimit: unknown = options?.limit;
-        let limit: number | undefined;
-        if (typeof rawLimit === 'number' && Number.isFinite(rawLimit)) {
-          limit = rawLimit;
-        } else if (typeof rawLimit === 'string' && rawLimit.trim() !== '') {
-          const parsed = Number(rawLimit);
-          if (Number.isFinite(parsed)) limit = parsed;
-        }
-        const recent = getGlobalEffectStore().getRecent(limit);
-        return success(recent);
+        // The page's command (`../react/history-commands.ts`), `limit` coercion included.
+        const answer = recentEffectsCommand(options ?? {});
+        if (isHistoryCommandFailure(answer)) return historyFailureResponse(answer);
+        return success(answer);
       } catch (err) {
         return error((err as Error).message, 'RECENT_EFFECTS_ERROR');
       }
@@ -2687,17 +3147,12 @@ export function createHandlers(
       >
     > => {
       try {
+        // Flat and grouped alike: no capture means the errors are UNKNOWN —
+        // the same failure the relay transport answers.
         if (!consoleCapture) {
-          if (params?.group) {
-            return success({ groups: [], totalErrors: 0, totalGroups: 0 });
-          }
-          return success({
-            errors: [],
-            count: 0,
-            nextSinceId: typeof params?.sinceId === 'number' ? params.sinceId : 0,
-            droppedCount: 0,
-            bufferedCount: 0,
-          });
+          return liftInnerFailure(
+            noCapture('its console errors are UNKNOWN (not zero)', NO_CONSOLE_CAPTURE)
+          );
         }
 
         // Cursor path — `sinceId` takes precedence over the legacy `since`
@@ -3092,6 +3547,10 @@ export function createHandlers(
       request: AssertionRequest & { assertion?: string }
     ): Promise<APIResponse<AssertionResult>> => {
       try {
+        // Support natural language assertions: {assertion: "a button exists"} →
+        // {target, type}. A request that names nothing to check is refused
+        // (UB-VALIDATION-ERROR) before anything waits or reads.
+        const normalized = normalizeAssertion(request);
         // Same settle-then-read pattern as aiFind/aiExecute so mid-navigation
         // assertions don't observe a stale registry.
         const reqAny = request as unknown as { skipSettle?: boolean; settleTimeout?: number };
@@ -3100,11 +3559,10 @@ export function createHandlers(
         }
         // Refresh elements before assertion
         refreshElements();
-        // Support natural language assertions: {assertion: "a button exists"} → {target, type}
-        const normalized = parseNLAssertion(request);
         const result = await assertionExecutor.assert(normalized);
         return success(result);
       } catch (err) {
+        if (isAssertionRequestError(err)) return error(err.message, err.code);
         return error((err as Error).message, 'AI_ASSERT_ERROR');
       }
     },
@@ -3113,16 +3571,19 @@ export function createHandlers(
       request: BatchAssertionRequest & { assertions?: (AssertionRequest | string)[] }
     ): Promise<APIResponse<BatchAssertionResult>> => {
       try {
+        // A malformed batch is refused (UB-VALIDATION-ERROR) before anything
+        // waits or reads.
+        const normalized = normalizeAssertionBatch(request);
         const reqAny = request as unknown as { skipSettle?: boolean; settleTimeout?: number };
         if (!reqAny.skipSettle) {
           await awaitDOMSettled(reqAny.settleTimeout);
         }
         // Refresh elements before batch assertion
         refreshElements();
-        const normalized = normalizeBatchAssertions(request);
         const result = await assertionExecutor.assertBatch(normalized);
         return success(result);
       } catch (err) {
+        if (isAssertionRequestError(err)) return error(err.message, err.code);
         return error((err as Error).message, 'AI_ASSERT_BATCH_ERROR');
       }
     },
@@ -3346,59 +3807,17 @@ export function createHandlers(
     // Diagnostics Endpoint
     // =========================================================================
 
-    getDiagnostics: async (): Promise<
-      APIResponse<{
-        sdk_initialized: boolean;
-        auto_register_active: boolean;
-        registered_elements: number;
-        dom_interactive_elements: number;
-        mutation_observer_active: boolean;
-        navigation_adapter: string;
-        page_title: string;
-        page_url: string;
-        page_ready: boolean;
-        providers_mounted: string[];
-        last_discover_at: string | null;
-        capabilities: string[];
-      }>
-    > => {
+    getDiagnostics: async (): Promise<APIResponse<SdkDiagnostics>> => {
       try {
-        const registeredCount = registry.getAllElements().length;
-        const domCount = countDOMInteractiveElements();
-        const globalBridge =
-          typeof window !== 'undefined'
-            ? (
-                window as unknown as {
-                  __UI_BRIDGE__?: {
-                    autoRegisterActive?: boolean;
-                    mutationObserverActive?: boolean;
-                    providers?: string[];
-                  };
-                }
-              ).__UI_BRIDGE__
-            : null;
-
-        return success({
-          sdk_initialized: !!globalBridge,
-          auto_register_active: !!globalBridge?.autoRegisterActive,
-          registered_elements: registeredCount,
-          dom_interactive_elements: domCount,
-          mutation_observer_active: !!globalBridge?.mutationObserverActive,
-          navigation_adapter: config.navigationAdapter ? 'custom' : 'window-location',
-          page_title: typeof document !== 'undefined' ? document.title : '',
-          page_url: typeof window !== 'undefined' ? window.location.href : '',
-          page_ready: typeof document !== 'undefined' ? document.readyState === 'complete' : false,
-          providers_mounted: globalBridge?.providers ?? [],
-          last_discover_at: null,
-          capabilities: [
-            'control',
-            'find',
-            'ai',
-            ...(config.consoleCapture ? ['debug'] : []),
-            ...(config.navigationTracker ? ['navigation'] : []),
-            ...(config.navigationAdapter ? ['navigation-adapter'] : []),
-          ],
-        });
+        // The one builder the page serves too (`../core/sdk-diagnostics.ts`).
+        return success(
+          buildSdkDiagnostics({
+            registeredElements: registry.getAllElements().length,
+            hasConsoleCapture: !!config.consoleCapture,
+            hasNavigationTracker: !!config.navigationTracker,
+            hasNavigationAdapter: !!config.navigationAdapter,
+          })
+        );
       } catch (err) {
         return error((err as Error).message, 'DIAGNOSTICS_ERROR');
       }
@@ -3408,22 +3827,25 @@ export function createHandlers(
     // Navigation Adapter Endpoints
     // =========================================================================
 
-    getRoutes: async (): Promise<APIResponse<Array<{ name: string; path: string }>>> => {
+    // The page's own two commands (`../react/navigation-commands.ts`): the
+    // same route answer and the same URL gate. Both are page-only
+    // (`PAGE_ONLY_HANDLERS`).
+    getRoutes: async (): Promise<APIResponse<RoutesAnswer>> => {
       try {
-        const routes = navAdapter.getRoutes();
-        return success(routes);
+        return success(getRoutesCommand(navigationSlots));
       } catch (err) {
         return error((err as Error).message, 'GET_ROUTES_ERROR');
       }
     },
 
-    navigateByAdapter: async (request: {
-      page: string;
-    }): Promise<APIResponse<{ navigated: boolean; route: { name: string; path: string } }>> => {
+    navigateByAdapter: async (request: { page: string }): Promise<APIResponse<NavigatedAnswer>> => {
       try {
-        await navAdapter.navigate(request.page);
-        const current = navAdapter.getCurrentRoute();
-        return success({ navigated: true, route: current });
+        const answer = await navigateByAdapterCommand(request, navigationSlots, {
+          base: window.location.href,
+          pageNavigate: (url) => handlers.pageNavigate({ url }),
+        });
+        if (isNavigationFailure(answer)) return liftInnerFailure(answer);
+        return success(answer);
       } catch (err) {
         return error((err as Error).message, 'NAVIGATE_ERROR');
       }
@@ -3706,7 +4128,8 @@ export function createHandlers(
       request: PageNavigateRequest
     ): Promise<APIResponse<PageNavigationResponse>> => {
       try {
-        if (!request.url) {
+        // A url that is only whitespace / control characters names nothing.
+        if (typeof request.url !== 'string' || navigationPathForm(request.url) === '') {
           return error('URL is required', 'INVALID_REQUEST');
         }
         // F1: optional `mode` ("hard" | "soft"). Default: "hard" for back-compat.
@@ -3716,35 +4139,45 @@ export function createHandlers(
         }
         const mode: 'hard' | 'soft' = rawMode ?? 'hard';
 
-        // Validate URL scheme to prevent javascript:/data: injection
-        try {
-          const parsed = new URL(request.url, window.location.origin);
-          if (!['http:', 'https:'].includes(parsed.protocol) && !request.url.startsWith('/')) {
-            return error(
-              'Invalid URL protocol — only http/https and relative paths allowed',
-              'INVALID_REQUEST'
-            );
-          }
-        } catch {
-          // Relative URLs like "/foo" won't parse without a base — they're safe
-          if (!request.url.startsWith('/')) {
-            return error('Invalid URL format', 'INVALID_REQUEST');
-          }
+        // A bare name in hard mode is a TAB ID (the runner's
+        // `activity-timeline`): served by the ui-bridge-navigate event and
+        // never assigned. It is decided BEFORE the URL gate, which checks only
+        // what will be assigned — on a tauri:// or file:// page the gate would
+        // resolve the name against the page and refuse its scheme.
+        if (mode === 'hard' && isBareRouteName(request.url)) {
+          window.dispatchEvent(
+            new CustomEvent('ui-bridge-navigate', {
+              detail: { page: request.url, url: request.url },
+            })
+          );
+          return success({
+            success: true,
+            url: request.url,
+            hard: true,
+            mode: 'hard',
+            timestamp: Date.now(),
+          });
+        }
+
+        // The one navigation URL gate (`../core/navigation-url.ts`), as the
+        // page's `pageNavigate` and every `navigateByAdapter` ask it: one rule,
+        // one code set (INVALID_URL_PROTOCOL / INVALID_URL_FORMAT →
+        // UB-VALIDATION-ERROR), refused before anything navigates.
+        const urlVerdict = checkNavigationUrl(request.url, window.location.href);
+        if (!urlVerdict.ok) {
+          return liftInnerFailure(navigationRefusal(urlVerdict.code, urlVerdict.message));
         }
 
         if (mode === 'soft') {
           // SPA-friendly navigation: pushState + synthetic popstate event so
           // React Router v6 picks up the change without a full reload. This
           // preserves injected test state (fetch patches, `window.__*` globals).
-          let pathname = request.url;
-          try {
-            const target = new URL(request.url, window.location.origin);
-            if (target.origin === window.location.origin) {
-              pathname = target.pathname + target.search + target.hash;
-            }
-          } catch {
-            // Relative URL — use as-is.
-          }
+          // The same-origin path, re-checked (`softNavigationPath`): a URL on
+          // another origin, or one whose path the parser collapses to
+          // `//host/…`, is refused rather than pushed.
+          const soft = softNavigationPath(request.url, window.location.href);
+          if (!soft.ok) return liftInnerFailure(navigationRefusal(soft.code, soft.message));
+          const pathname = soft.path;
           window.history.pushState(null, '', pathname);
           try {
             window.dispatchEvent(new PopStateEvent('popstate'));
@@ -3772,10 +4205,12 @@ export function createHandlers(
           })
         );
 
-        // Only perform location.href navigation for actual URLs (not tab IDs)
-        if (request.url.startsWith('/') || request.url.startsWith('http')) {
-          window.location.href = request.url;
-        }
+        // Every gated target that is not a tab ID is assigned, in the
+        // normalized form the gate checked: a path, an absolute http(s) URL,
+        // or a relative reference (`?q=1`, `#h`, `./x`, `../x`, resolved by
+        // the browser against this page). A bare name never reaches here: it
+        // is a tab ID, answered (event only) before the gate.
+        window.location.href = parserNormalized(request.url);
         return success({
           success: true,
           url: request.url,
@@ -3912,10 +4347,20 @@ export function createHandlers(
             // Prioritize description and accessible name for semantic matching
             const state = 'getState' in el && el.getState ? el.getState() : el.state;
             const textContent = state?.textContent || '';
-            const label = el.label || '';
-            const accessibleName = el.accessibleName || '';
-            const placeholder = el.placeholder || '';
-            const title = el.title || '';
+            // §4.6 CONTENT axis: `getAllElements()` hands back the registry's
+            // RAW row — the registry scrubs `label` only when it serializes —
+            // so a `data-bridge-redact` element's label (and any other
+            // descriptive field a row carries) is scrubbed here, before it can
+            // reach `element.label` / `description` / `embeddedText` or score a
+            // match. `getState()` is already scrubbed at its source.
+            // `Element`, not `HTMLElement`: a registered `<svg>` is an
+            // SVGElement, and a null element finds no boundary (as in
+            // `materializeElements`).
+            const domEl = el.element instanceof Element ? (el.element as HTMLElement) : null;
+            const label = scrubContent(el.label, domEl) || '';
+            const accessibleName = scrubContent(el.accessibleName, domEl) || '';
+            const placeholder = scrubContent(el.placeholder, domEl) || '';
+            const title = scrubContent(el.title, domEl) || '';
 
             if (label) textParts.push(label);
             if (accessibleName && accessibleName !== label) textParts.push(accessibleName);
@@ -3931,10 +4376,11 @@ export function createHandlers(
               element: {
                 id: el.id,
                 type: el.type,
-                label: el.label,
+                // The scrubbed reads above — never the raw row (§4.6).
+                label: label || undefined,
                 tagName: el.tagName || el.type,
                 role: el.role,
-                accessibleName: el.accessibleName,
+                accessibleName: accessibleName || undefined,
                 actions: el.actions || [],
                 state: state || {},
                 registered: true,
@@ -3955,9 +4401,12 @@ export function createHandlers(
             answersToNamedType(element.type, criteria.type!)
           );
         }
-        if (criteria.role) {
+        // The one role-query rule (`core/aria-role`): a blank role names no
+        // role, and both sides are read by first recognised token, ASCII-folded.
+        const wantedRole = requestedRole(criteria.role);
+        if (wantedRole !== null) {
           filteredElements = filteredElements.filter(
-            ({ element }) => element.role?.toLowerCase() === criteria.role!.toLowerCase()
+            ({ element }) => roleAttrForMatching(element.role) === wantedRole
           );
         }
 
@@ -4399,10 +4848,52 @@ export function createHandlers(
     // Recovery Handler
     // =========================================================================
 
+    // Every arm states the verdict in `attemptSucceeded` — the field name the
+    // runner's `/ai/recovery/attempt` reads (`ai_analyze.rs` `attempt_verdict`;
+    // plan 2026-11-18-the-journey-ledger-never-records-an-unknown-action-
+    // verdict-as-a-success-or-a-failure, D4). `true` arms answer envelope
+    // `success: true` (200). Every other arm answers envelope `success: false`
+    // with `data.attemptSucceeded: false`, mirroring the runner's 400
+    // `RECOVERY_FAILED`. The runner's SDK twin
+    // (`/ui-bridge/sdk/ai/recovery/attempt`) forwards a `success: true` body
+    // verbatim, rebuilds every `success: false` body as `{success: false,
+    // error}` (dropping `data`), and records its journey edge from the
+    // top-level `success` alone — so a not-recovered attempt answered with
+    // `success: true` would be recorded as a success.
     attemptRecovery: async (
       request: RecoveryAttemptRequest
     ): Promise<APIResponse<RecoveryAttemptResult>> => {
       const startTime = Date.now();
+      // Declared outside the `try` so the fault arm reports the strategies
+      // that already ran, and whether the original action was among them.
+      const strategiesAttempted: string[] = [];
+      let executions = 0;
+      let ranOriginal = false;
+      // The strategy that reported success, once one has: the fault arm must
+      // not answer "nothing acted" for a throw while building its answer.
+      let acted: { result: NLActionResponse; isOriginal: boolean } | undefined;
+      // The last executed strategy's result, reported as `finalResult` on
+      // every arm that ran one (the fault arm included).
+      let lastResult: NLActionResponse | undefined;
+
+      // The caller's payload is validated before anything reads it: a missing
+      // `failure`, a non-array `suggestedActions` or a non-object suggestion
+      // is the caller's fault and nothing acted, so it is a 400 refusal — not
+      // a throw into the 500 "server failed" arm below.
+      const payloadProblem = recoveryPayloadProblem(request);
+      if (payloadProblem) {
+        return recoveryNotSucceeded(
+          {
+            attemptSucceeded: false,
+            strategiesAttempted: [],
+            error: `Invalid recovery request: ${payloadProblem}`,
+            durationMs: Date.now() - startTime,
+          },
+          'VALIDATION_ERROR',
+          400
+        );
+      }
+
       try {
         // Item A (iter-4 manual-test remediation): operator-contract errors
         // MUST surface verbatim. `WRONG_TYPE_PARAM` / `MISSING_PARAM` are
@@ -4416,20 +4907,24 @@ export function createHandlers(
         // recovery for these codes so the 400 propagates unchanged.
         const passthroughCodes = new Set(['WRONG_TYPE_PARAM', 'MISSING_PARAM']);
         if (passthroughCodes.has(request.failure?.errorCode)) {
-          return success({
-            recovered: false,
-            strategiesAttempted: [],
-            error:
-              `Operator-contract error (${request.failure.errorCode}) is not recoverable — ` +
-              'fix the request payload at the call site. ' +
-              (request.failure.message || ''),
-            durationMs: Date.now() - startTime,
-          });
+          // Refused before any strategy ran: the caller's payload is wrong,
+          // so this is a 400 validation refusal that did not act.
+          return recoveryNotSucceeded(
+            {
+              attemptSucceeded: false,
+              strategiesAttempted: [],
+              error:
+                `Operator-contract error (${request.failure.errorCode}) is not recoverable — ` +
+                'fix the request payload at the call site. ' +
+                (request.failure.message || ''),
+              durationMs: Date.now() - startTime,
+            },
+            'VALIDATION_ERROR',
+            400
+          );
         }
 
         refreshElements();
-        const strategiesAttempted: string[] = [];
-        let lastResult: NLActionResponse | undefined;
 
         // Try recovery strategies based on the failure info.
         //
@@ -4455,64 +4950,185 @@ export function createHandlers(
           })
           .map((x) => x.s);
 
-        for (let i = 0; i < Math.min(suggestions.length, request.maxRetries); i++) {
+        // Two invariants bound what one attempt may do:
+        //
+        // - `maxRetries` is the ACTION BUDGET: the attempt performs at most
+        //   `maxRetries` executions, the direct-instruction fallback included.
+        // - The ORIGINAL instruction (`request.instruction`) runs AT MOST ONCE.
+        //   A commandless suggestion, a suggestion whose command equals the
+        //   instruction, and the fallback all run it. Once one has (even if it
+        //   reported failure, because a failed action may have partly
+        //   applied), every later one is skipped.
+        //
+        // `ranOriginal` is answered on every arm as `originalActionAttempted`.
+        //
+        // The guard is PER SERVER ATTEMPT. It does not count the client's own
+        // earlier execution of the original, the failure that made the client
+        // ask for recovery, because the server cannot see it. The request only
+        // says what to recover from, not whether this instruction already ran.
+        // So one original-instruction strategy, or the fallback, may replay the
+        // original once after that client failure. That replay is the point of
+        // the fallback. The client accounts for it: it never re-executes after
+        // an attempt that ran the original, or might have.
+        // What cut the attempt short, for the failure message: suggestions the
+        // at-most-once guard skipped, and how far the budget let the loop get.
+        let skippedAsOriginal = 0;
+        let suggestionsConsidered = 0;
+        for (let i = 0; i < suggestions.length && executions < request.maxRetries; i++) {
+          suggestionsConsidered = i + 1;
           const suggestion = suggestions[i];
-          strategiesAttempted.push(suggestion.suggestion || `strategy-${i}`);
-
-          // If the suggestion has a command, try executing it
           const instruction = suggestion.command || request.instruction;
-          try {
-            const result = await nlExecutor.execute({
-              instruction,
-              context: `Recovery attempt ${i + 1}: ${suggestion.suggestion}`,
-            });
-            lastResult = result;
+          const isOriginal = sameAction(instruction, request.instruction);
+          if (isOriginal && ranOriginal) {
+            skippedAsOriginal += 1;
+            continue;
+          }
 
-            if (result.success) {
-              return success({
-                recovered: true,
-                strategiesAttempted,
-                finalResult: result,
-                durationMs: Date.now() - startTime,
-              });
-            }
+          strategiesAttempted.push(suggestion.suggestion || `strategy-${i}`);
+          executions += 1;
+          if (isOriginal) ranOriginal = true;
+          // Only the executor call is inside the per-strategy try. The
+          // success answer is built OUTSIDE it, so a throw while building it is
+          // never swallowed as a pre-action strategy failure, and no further
+          // strategy runs after one reported success.
+          let result: NLActionResponse | undefined;
+          try {
+            result = await nlExecutor.execute({
+              instruction,
+              context: `Recovery attempt ${executions}: ${suggestion.suggestion}`,
+            });
           } catch {
-            // Continue to next strategy
+            // A strategy whose execute() THREW did not act. NLActionExecutor.execute
+            // catches its own performAction (and scrollPage catches its own
+            // scroll) and answers `success: false` UB-ACTION-FAILED, so a throw
+            // that reaches here came from before any action ran (parsing,
+            // validation, search). Continue to the next strategy.
+            //
+            // "Pre-action" holds in practice, not strictly: execute's own
+            // catch around performAction builds its failure answer
+            // (createFailureResponse), and a throw from THERE would come after
+            // the action ran. That is why `ranOriginal` is set BEFORE the call:
+            // a throw from an original-instruction strategy still counts as
+            // the original having run, so the behaviour never depends on where
+            // the throw came from.
+            continue;
+          }
+          lastResult = result;
+          if (result.success) {
+            acted = { result, isOriginal };
+            return success({
+              attemptSucceeded: true,
+              // The acting strategy ran the ORIGINAL action itself, so it has
+              // already happened, and the caller must not perform it again.
+              originalActionPerformed: isOriginal,
+              originalActionAttempted: ranOriginal,
+              strategiesAttempted,
+              finalResult: result,
+              durationMs: Date.now() - startTime,
+            });
           }
         }
 
-        // If no suggestions or all failed, try the instruction directly
-        if (strategiesAttempted.length === 0 || !lastResult?.success) {
+        // The direct-instruction fallback: only when the original has not run
+        // in this attempt and budget remains.
+        if (!ranOriginal && executions < request.maxRetries) {
           strategiesAttempted.push('direct-instruction');
+          executions += 1;
+          ranOriginal = true;
+          let result: NLActionResponse | undefined;
           try {
-            const result = await nlExecutor.execute({
+            result = await nlExecutor.execute({
               instruction: request.instruction,
               context: 'Recovery: direct instruction attempt',
             });
+          } catch {
+            // Did not act, for the reason given at the strategy loop's catch:
+            // a throw out of execute() is pre-action. Fall through to failure.
+          }
+          if (result) {
             lastResult = result;
-
             if (result.success) {
+              acted = { result, isOriginal: true };
               return success({
-                recovered: true,
+                attemptSucceeded: true,
+                // The direct-instruction fallback IS the original action.
+                originalActionPerformed: true,
+                originalActionAttempted: true,
                 strategiesAttempted,
                 finalResult: result,
                 durationMs: Date.now() - startTime,
               });
             }
-          } catch {
-            // Fall through to failure
           }
         }
 
-        return success({
-          recovered: false,
-          strategiesAttempted,
-          finalResult: lastResult,
-          error: 'All recovery strategies exhausted',
-          durationMs: Date.now() - startTime,
-        });
+        // The attempt RAN and no strategy reported success: the runner's 400
+        // `RECOVERY_FAILED` arm. `false` means exactly that, not "nothing
+        // changed": performAction throws on an executeAction `success: false`,
+        // which can follow a partly applied action (same wording as
+        // `RecoveryAttemptResult.attemptSucceeded` in ai/types.ts).
+        return recoveryNotSucceeded(
+          {
+            attemptSucceeded: false,
+            originalActionAttempted: ranOriginal,
+            strategiesAttempted,
+            finalResult: lastResult,
+            error: `RECOVERY_FAILED: ${recoveryFailureDetail({
+              maxRetries: request.maxRetries,
+              executions,
+              untried: suggestions.length - suggestionsConsidered,
+              fallbackSkippedForBudget: !ranOriginal,
+              skippedAsOriginal,
+            })}`,
+            durationMs: Date.now() - startTime,
+          },
+          'RECOVERY_FAILED',
+          400
+        );
       } catch (err) {
-        return error((err as Error).message, 'RECOVERY_ERROR');
+        // Every executor call above is inside its own try, so a throw that
+        // reaches here came from outside a strategy: refreshing the registry,
+        // the bookkeeping between strategies, or building an answer. The fault
+        // is the server's (the caller's payload was validated above), so it
+        // is a 500.
+        const message = err instanceof Error ? err.message : String(err);
+        if (acted) {
+          // A strategy HAD reported success, and the server failed while
+          // building the success answer. The verdict is still stated as
+          // true, with what acted, inside a failed envelope. A reader must
+          // not take this 500 for "nothing acted"; the Python reader reads a
+          // stated success inside a failed 5xx as UNKNOWN and never retries
+          // on it.
+          return {
+            success: false,
+            data: {
+              attemptSucceeded: true,
+              originalActionPerformed: acted.isOriginal,
+              originalActionAttempted: ranOriginal,
+              strategiesAttempted,
+              finalResult: acted.result,
+              error: message,
+              durationMs: Date.now() - startTime,
+            },
+            error: message,
+            code: mapInternalErrorCode('RECOVERY_ERROR', message),
+            timestamp: Date.now(),
+            httpStatus: 500,
+          };
+        }
+        // No strategy reported success, so the verdict is `false`.
+        return recoveryNotSucceeded(
+          {
+            attemptSucceeded: false,
+            originalActionAttempted: ranOriginal,
+            strategiesAttempted,
+            finalResult: lastResult,
+            error: message,
+            durationMs: Date.now() - startTime,
+          },
+          'RECOVERY_ERROR',
+          500
+        );
       }
     },
 
@@ -4612,7 +5228,9 @@ export function createHandlers(
               : consoleCapture.getConsoleRecent(params?.limit ?? 50);
             return success({ events: errors, count: errors.length });
           }
-          return success({ events: [], count: 0 });
+          return liftInnerFailure(
+            noCapture('its browser events are UNKNOWN (not none)', NO_CAPTURE)
+          );
         }
 
         // Full browser event API available
@@ -4662,7 +5280,9 @@ export function createHandlers(
     }): Promise<APIResponse<{ entries: TimelineEntry[]; count: number }>> => {
       try {
         if (!hasFullEventAPI(consoleCapture)) {
-          return success({ entries: [], count: 0 });
+          return liftInnerFailure(
+            noCapture('its event timeline is UNKNOWN (not empty)', NO_FULL_EVENT_CAPTURE)
+          );
         }
 
         const entries = timelineBuffer.getTimeline(consoleCapture, {
@@ -4683,16 +5303,12 @@ export function createHandlers(
 
     getHealthReport: async (params?: { windowMs?: number }): Promise<APIResponse<HealthReport>> => {
       try {
+        // No full capture: the health is UNKNOWN, never `healthy` / 100 (the
+        // relay transport answers the same UB-OBS-PRODUCER-NOT-RUN).
         if (!hasFullEventAPI(consoleCapture)) {
-          return success({
-            status: 'healthy' as const,
-            score: 100,
-            summary: 'No event capture available',
-            breakdown: { crashes: 0, errors: 0, warnings: 0 },
-            errorRate: 0,
-            windowMs: params?.windowMs ?? 60_000,
-            timestamp: Date.now(),
-          });
+          return liftInnerFailure(
+            noCapture('its health is UNKNOWN (not healthy)', NO_FULL_EVENT_CAPTURE)
+          );
         }
 
         const report = computeHealthReport(consoleCapture, {
@@ -4768,7 +5384,16 @@ export function createHandlers(
       label?: string;
     }): Promise<APIResponse<{ sessionId: string }>> => {
       try {
-        const session = errorSessionManager.startSession(request.label);
+        // Refused, not started: a session nothing feeds would report "no errors".
+        if (!feedLive) {
+          return liftInnerFailure(
+            noCapture(
+              'its errors are UNKNOWN, and an error session cannot be started',
+              feedMissing()
+            )
+          );
+        }
+        const session = errorSessionManager.startSession(request?.label);
         return success({ sessionId: session.id });
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
@@ -4777,6 +5402,12 @@ export function createHandlers(
 
     endErrorSession: async (): Promise<APIResponse<ErrorSessionSummary | null>> => {
       try {
+        // Refused before the session state is touched.
+        if (!feedLive) {
+          return liftInnerFailure(
+            noCapture("the error session's errors are UNKNOWN (not none)", feedMissing())
+          );
+        }
         const summary = errorSessionManager.endSession();
         return success(summary);
       } catch (err) {
@@ -4786,6 +5417,14 @@ export function createHandlers(
 
     getErrorSessions: async (): Promise<APIResponse<ErrorSessionSummary[]>> => {
       try {
+        // A displaced instance's sessions stopped counting at displacement, so
+        // their summaries are not a measurement any more. Never fed: no session
+        // could have started, and `[]` is honest.
+        if (!feedLive && captureFeedsErrorState) {
+          return liftInnerFailure(
+            noCapture("its error sessions' counts are UNKNOWN (not final)", feedMissing())
+          );
+        }
         return success(errorSessionManager.getSessions());
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
@@ -4843,6 +5482,11 @@ export function createHandlers(
       limit?: number;
     }): Promise<APIResponse<{ snapshots: ErrorSnapshot[]; count: number }>> => {
       try {
+        if (!feedLive) {
+          return liftInnerFailure(
+            noCapture('its error snapshots are UNKNOWN (not none)', feedMissing())
+          );
+        }
         const snapshots = errorSnapshotBuffer.getRecent(params?.limit ?? 10);
         return success({ snapshots, count: snapshots.length });
       } catch (err) {
@@ -4863,23 +5507,34 @@ export function createHandlers(
       }>
     > => {
       try {
+        // Refused as a WHOLE read (not per half): a report whose health and
+        // errors are unmeasured is not a report, and the relay transport
+        // refuses it the same way.
+        if (!hasFullEventAPI(consoleCapture)) {
+          return liftInnerFailure(
+            noCapture('its error report is UNKNOWN (not healthy)', NO_FULL_EVENT_CAPTURE)
+          );
+        }
+        // Its snapshots and active session come from stores only a feeding
+        // capture fills; unfed they would read as an empty `[]` / `null`. Still
+        // refused as a whole read, so the report is never half measured.
+        if (!feedLive) {
+          return liftInnerFailure(
+            noCapture(
+              "its error report's session and snapshots are UNKNOWN (not none)",
+              feedMissing()
+            )
+          );
+        }
+
         // Health report
-        const health = hasFullEventAPI(consoleCapture)
-          ? computeHealthReport(consoleCapture)
-          : {
-              status: 'healthy' as const,
-              score: 100,
-              summary: 'No event capture available',
-              breakdown: { crashes: 0, errors: 0, warnings: 0 },
-              errorRate: 0,
-              windowMs: 60_000,
-              timestamp: Date.now(),
-            };
+        const health = computeHealthReport(consoleCapture);
 
         // Recent errors (last 30s, error severity or above)
-        const recentErrors = hasFullEventAPI(consoleCapture)
-          ? filterBySeverity(consoleCapture.getSince(Date.now() - 30_000), 'error')
-          : [];
+        const recentErrors = filterBySeverity(
+          consoleCapture.getSince(Date.now() - 30_000),
+          'error'
+        );
 
         // Active session summary
         const activeSession = errorSessionManager.getActive()?.getSummary() ?? null;
@@ -4897,33 +5552,26 @@ export function createHandlers(
     // Design Review Handlers
     // =========================================================================
 
-    getElementStyles: async (id: string): Promise<APIResponse<ElementDesignData>> => {
+    // The design-inspection routes run through specs/design-request.ts, which
+    // the browser relay calls too — one model whichever transport answers.
+    getElementStyles: async (id: string): Promise<APIResponse<ElementStylesResponse>> => {
       try {
-        const rawElement = registry.getElement(id);
-        if (!rawElement) {
-          return error(`Element not found: ${id}`, 'ELEMENT_NOT_FOUND');
-        }
-        const el = rawElement as unknown as RegistryElementView;
-        if (!el.element || !(el.element instanceof HTMLElement)) {
-          return error('Element does not have a DOM reference', 'NO_DOM_REFERENCE');
-        }
-        const data = getElementDesignData(el.element, {
-          elementId: el.id,
-          label: el.label,
-          type: el.type,
-          includePseudoElements: true,
-        });
-        return success(data);
+        const source = registry.getElement(id) as unknown as RegistryElementView | undefined;
+        return success(elementStylesOf(id, source ?? undefined));
       } catch (err) {
-        return error((err as Error).message, 'DESIGN_STYLES_ERROR');
+        return error((err as Error).message, designFailureCode(err, 'DESIGN_STYLES_ERROR'));
       }
     },
 
     getElementStateStyles: async (
       id: string,
-      request: { states?: InteractionStateName[] }
+      request: { states?: InteractionStateName[] | null }
     ): Promise<APIResponse<{ elementId: string; stateStyles: StateStyles[] }>> => {
       try {
+        // An unknown state name would come back as the default styles under
+        // that name, which reads like a measurement: refuse it instead.
+        const invalid = invalidStatesMessage(request?.states);
+        if (invalid) return error(invalid, 'VALIDATION_ERROR');
         const rawElement = registry.getElement(id);
         if (!rawElement) {
           return error(`Element not found: ${id}`, 'ELEMENT_NOT_FOUND');
@@ -4932,140 +5580,54 @@ export function createHandlers(
         if (!el.element || !(el.element instanceof HTMLElement)) {
           return error('Element does not have a DOM reference', 'NO_DOM_REFERENCE');
         }
-        const stateStyles = await captureStateVariations(el.element, request.states);
+        const stateStyles = await captureStateVariations(el.element, request?.states ?? undefined);
         return success({ elementId: id, stateStyles });
       } catch (err) {
         return error((err as Error).message, 'DESIGN_STATE_STYLES_ERROR');
       }
     },
 
-    getDesignSnapshot: async (request?: {
-      elementIds?: string[];
-      includePseudoElements?: boolean;
-    }): Promise<APIResponse<{ elements: ElementDesignData[]; timestamp: number }>> => {
+    getDesignSnapshot: async (
+      request?: DesignSnapshotRequest
+    ): Promise<APIResponse<DesignSnapshotResponse>> => {
       try {
-        const allElements = registry.getAllElements() as unknown as RegistryElementView[];
-        const elements = request?.elementIds
-          ? allElements.filter((el) => request.elementIds!.includes(el.id))
-          : allElements;
-
-        const designData: ElementDesignData[] = [];
-        for (const el of elements) {
-          if (el.element && el.element instanceof HTMLElement) {
-            designData.push(
-              getElementDesignData(el.element, {
-                elementId: el.id,
-                label: el.label,
-                type: el.type,
-                includePseudoElements: request?.includePseudoElements,
-              })
-            );
-          }
-        }
-
-        return success({ elements: designData, timestamp: Date.now() });
+        const elements = registry.getAllElements() as unknown as RegistryElementView[];
+        return success(designSnapshotOf(elements, request));
       } catch (err) {
-        return error((err as Error).message, 'DESIGN_SNAPSHOT_ERROR');
+        return error((err as Error).message, designFailureCode(err, 'DESIGN_SNAPSHOT_ERROR'));
       }
     },
 
-    getResponsiveSnapshots: async (request: {
-      viewports?: Record<string, number>;
-      elementIds?: string[];
-    }): Promise<APIResponse<ResponsiveSnapshot[]>> => {
+    getResponsiveSnapshots: async (
+      request: ResponsiveSnapshotsRequest
+    ): Promise<APIResponse<ResponsiveSnapshotsResponse>> => {
       try {
-        const viewports = request.viewports || DEFAULT_VIEWPORTS;
-
-        // Create a minimal registry adapter that filters by elementIds if specified
-        const allElements = registry.getAllElements() as unknown as RegistryElementView[];
-        const filteredElements = request.elementIds
-          ? allElements.filter((el) => request.elementIds!.includes(el.id))
-          : allElements;
-
-        const registryAdapter = {
-          getAllElements: () =>
-            filteredElements
-              .filter((el) => el.element instanceof HTMLElement)
-              .map((el) => ({
-                id: el.id,
-                element: el.element as HTMLElement,
-                type: el.type as string,
-                label: el.label,
-              })),
-        };
-
-        const snapshots = await captureResponsiveSnapshots(registryAdapter, viewports);
-        return success(snapshots);
+        // Read inside the root-width lock, once the capture's turn comes.
+        const elements = () => registry.getAllElements() as unknown as RegistryElementView[];
+        return success(await responsiveSnapshotsOf(elements, request));
       } catch (err) {
-        return error((err as Error).message, 'RESPONSIVE_SNAPSHOT_ERROR');
+        return error((err as Error).message, designFailureCode(err, 'RESPONSIVE_SNAPSHOT_ERROR'));
       }
     },
 
-    setViewportConstraints: async (request: {
-      width?: number;
-      restore?: boolean;
-    }): Promise<
-      APIResponse<{
-        success: boolean;
-        viewportWidth: number;
-        constrainedWidth: number;
-        timestamp: number;
-      }>
-    > => {
+    setViewportConstraints: async (
+      request: Parameters<UIBridgeServerHandlers['setViewportConstraints']>[0]
+    ): Promise<APIResponse<ViewportConstraintsResponse>> => {
       try {
-        const root = document.documentElement;
-        if (request.restore) {
-          root.style.removeProperty('max-width');
-          root.style.removeProperty('margin');
-          root.style.removeProperty('overflow-x');
-        } else if (request.width && request.width > 0) {
-          root.style.maxWidth = `${request.width}px`;
-          root.style.margin = '0 auto';
-          root.style.overflowX = 'hidden';
-        }
-        return success({
-          success: true,
-          viewportWidth: window.innerWidth,
-          constrainedWidth: root.clientWidth,
-          timestamp: Date.now(),
-        });
+        return success(await viewportConstraintsOf(request));
       } catch (err) {
-        return error((err as Error).message, 'VIEWPORT_CONSTRAINTS_ERROR');
+        return error((err as Error).message, designFailureCode(err, 'VIEWPORT_CONSTRAINTS_ERROR'));
       }
     },
 
-    runDesignAudit: async (request?: {
-      guide?: StyleGuideConfig;
-      elementIds?: string[];
-    }): Promise<APIResponse<StyleAuditReport>> => {
+    runDesignAudit: async (
+      request?: DesignAuditRequest
+    ): Promise<APIResponse<DesignAuditResponse>> => {
       try {
-        const guide = request?.guide || loadedStyleGuide;
-        if (!guide) {
-          return error('No style guide loaded or provided', 'NO_STYLE_GUIDE');
-        }
-
-        const allElements = registry.getAllElements() as unknown as RegistryElementView[];
-        const elements = request?.elementIds
-          ? allElements.filter((el) => request.elementIds!.includes(el.id))
-          : allElements;
-
-        const designData: ElementDesignData[] = [];
-        for (const el of elements) {
-          if (el.element && el.element instanceof HTMLElement) {
-            designData.push(
-              getElementDesignData(el.element, {
-                elementId: el.id,
-                label: el.label,
-                type: el.type,
-              })
-            );
-          }
-        }
-
-        const report = runStyleAudit(designData, guide);
-        return success(report);
+        const elements = registry.getAllElements() as unknown as RegistryElementView[];
+        return success(designAuditOf(elements, request, loadedStyleGuide));
       } catch (err) {
-        return error((err as Error).message, 'DESIGN_AUDIT_ERROR');
+        return error((err as Error).message, designFailureCode(err, 'DESIGN_AUDIT_ERROR'));
       }
     },
 
@@ -5087,6 +5649,29 @@ export function createHandlers(
     clearStyleGuide: async (): Promise<APIResponse<{ cleared: boolean }>> => {
       loadedStyleGuide = null;
       return success({ cleared: true });
+    },
+
+    // Style inference runs through specs/style-inference-request.ts, which the
+    // browser relay calls too — one model whichever transport answers.
+    inferStyleGuide: async (request) => {
+      try {
+        const elements = registry.getAllElements() as unknown as RegistryElementView[];
+        return success(inferRegisteredStyleGuide(elements, request));
+      } catch (err) {
+        return error(
+          (err as Error).message,
+          styleInferenceFailureCode(err, 'STYLE_INFERENCE_ERROR')
+        );
+      }
+    },
+
+    diffDesignTokens: async (request) => {
+      try {
+        const elements = registry.getAllElements() as unknown as RegistryElementView[];
+        return success(diffRegisteredDesignTokens(elements, request, loadedStyleGuide));
+      } catch (err) {
+        return error((err as Error).message, styleInferenceFailureCode(err, 'TOKEN_DRIFT_ERROR'));
+      }
     },
 
     // Quality evaluation endpoints
@@ -5260,7 +5845,10 @@ export function createHandlers(
 
     getNetworkRequests: async (params) => {
       if (!networkTracker) {
-        return error('Network monitoring is disabled', 'NETWORK_MONITORING_DISABLED');
+        return error(
+          `Network monitoring is disabled${noPageReason}`,
+          'NETWORK_MONITORING_DISABLED'
+        );
       }
       const filter: NetworkRequestFilter = {};
       if (params?.status) filter.status = params.status as NetworkRequestStatus;
@@ -5281,7 +5869,10 @@ export function createHandlers(
 
     getNetworkRequestsInFlight: async () => {
       if (!networkTracker) {
-        return error('Network monitoring is disabled', 'NETWORK_MONITORING_DISABLED');
+        return error(
+          `Network monitoring is disabled${noPageReason}`,
+          'NETWORK_MONITORING_DISABLED'
+        );
       }
       const requests = networkTracker.getInFlight();
       return {
@@ -5293,7 +5884,10 @@ export function createHandlers(
 
     waitForNetworkRequest: async (request) => {
       if (!networkTracker) {
-        return error('Network monitoring is disabled', 'NETWORK_MONITORING_DISABLED');
+        return error(
+          `Network monitoring is disabled${noPageReason}`,
+          'NETWORK_MONITORING_DISABLED'
+        );
       }
       try {
         const result = await networkTracker.waitForRequest(request);
@@ -5309,7 +5903,10 @@ export function createHandlers(
 
     getNetworkRequest: async (id) => {
       if (!networkTracker) {
-        return error('Network monitoring is disabled', 'NETWORK_MONITORING_DISABLED');
+        return error(
+          `Network monitoring is disabled${noPageReason}`,
+          'NETWORK_MONITORING_DISABLED'
+        );
       }
       const entry = networkTracker.getById(id);
       if (!entry) {
@@ -5333,14 +5930,14 @@ export function createHandlers(
 
     getIdleStatus: async () => {
       if (!idleDetector) {
-        return error('Idle detection is disabled', 'IDLE_DISABLED');
+        return error(`Idle detection is disabled${noPageReason}`, 'IDLE_DISABLED');
       }
       return success(idleDetector.getStatus());
     },
 
     getIdleSignalStatus: async (signal: string) => {
       if (!idleDetector) {
-        return error('Idle detection is disabled', 'IDLE_DISABLED');
+        return error(`Idle detection is disabled${noPageReason}`, 'IDLE_DISABLED');
       }
       const status = idleDetector.getSignalStatus(signal);
       if (!status) {
@@ -5358,7 +5955,7 @@ export function createHandlers(
       exclude?: string[];
     }) => {
       if (!idleDetector) {
-        return error('Idle detection is disabled', 'IDLE_DISABLED');
+        return error(`Idle detection is disabled${noPageReason}`, 'IDLE_DISABLED');
       }
       try {
         const status = await idleDetector.waitForIdle({
@@ -5377,7 +5974,7 @@ export function createHandlers(
       request?: { timeout?: number; minStableMs?: number }
     ) => {
       if (!idleDetector) {
-        return error('Idle detection is disabled', 'IDLE_DISABLED');
+        return error(`Idle detection is disabled${noPageReason}`, 'IDLE_DISABLED');
       }
       try {
         const status = await idleDetector.waitForSignal(signal, {
@@ -5396,7 +5993,7 @@ export function createHandlers(
       minStableMs?: number;
     }) => {
       if (!idleDetector) {
-        return error('Idle detection is disabled', 'IDLE_DISABLED');
+        return error(`Idle detection is disabled${noPageReason}`, 'IDLE_DISABLED');
       }
       try {
         const results = await idleDetector.waitFor(request.targets, {
@@ -5469,13 +6066,29 @@ export function createHandlers(
 
         const modalOpen = (snapshot.modalStack?.count ?? 0) > 0;
 
-        let hasErrors = false;
-        if (consoleCapture) {
+        // Three-state: an unmeasured buffer answers `null` plus its reason,
+        // never a default `false` ("no errors" from a read nobody made).
+        let hasErrors: boolean | null = null;
+        let hasErrorsUnmeasuredReason: string | null = null;
+        if (!consoleCapture) {
+          hasErrorsUnmeasuredReason = noCapture(
+            'its console errors are UNKNOWN (not zero)',
+            NO_CONSOLE_CAPTURE
+          ).error;
+        } else {
           try {
-            const recent = consoleCapture.getConsoleRecent(1);
-            hasErrors = Array.isArray(recent) && recent.length > 0;
-          } catch {
-            hasErrors = false;
+            const recent: unknown = consoleCapture.getConsoleRecent(1);
+            if (Array.isArray(recent)) {
+              hasErrors = recent.length > 0;
+            } else {
+              hasErrorsUnmeasuredReason = `getConsoleRecent returned ${
+                recent === null ? 'null' : typeof recent
+              }, not an array, so its console errors are UNKNOWN (not zero)`;
+            }
+          } catch (err) {
+            hasErrorsUnmeasuredReason = `getConsoleRecent threw (${
+              err instanceof Error ? err.message : String(err)
+            }), so its console errors are UNKNOWN (not zero)`;
           }
         }
 
@@ -5485,6 +6098,7 @@ export function createHandlers(
           visibleElementCount,
           modalOpen,
           hasErrors,
+          hasErrorsUnmeasuredReason,
           idleSignals,
           registeredComponents: snapshot.components.length,
           route: snapshot.route ?? null,
@@ -5540,9 +6154,12 @@ export function createHandlers(
         const all = registry.getAllElements() as Array<{
           id: string;
           label?: string;
+          element?: unknown;
           getState: () => {
             occludedBy?: string;
             occludedPct?: number;
+            clippedPct?: number;
+            clipScrollable?: boolean;
             textContent?: string;
           };
         }>;
@@ -5553,9 +6170,16 @@ export function createHandlers(
               const state = el.getState();
               return {
                 id: el.id,
-                label: el.label,
+                // §4.6: the registry row's label is raw (scrubbed only on
+                // serialization) and the report echoes it in `occlusions[]`.
+                label: scrubContent(
+                  el.label,
+                  el.element instanceof Element ? (el.element as HTMLElement) : null
+                ),
                 occludedBy: state?.occludedBy,
                 occludedPct: state?.occludedPct,
+                clippedPct: state?.clippedPct,
+                clipScrollable: state?.clipScrollable,
                 textContent: state?.textContent,
               };
             }),
@@ -5603,14 +6227,19 @@ export function createHandlers(
                   description: 'Get React props and fiber state for element',
                 },
                 {
+                  method: 'GET',
+                  path: '/control/element/:id/capture',
+                  description: 'Structural capture (matches_isolated_render) rooted at the element',
+                },
+                {
                   method: 'POST',
                   path: '/control/element/:id/action',
                   description: 'Execute action on element',
                 },
                 {
                   method: 'POST',
-                  path: '/control/actions/batch',
-                  description: 'Execute batch actions on multiple elements',
+                  path: '/control/batch-execute',
+                  description: 'Execute an ordered batch of action, wait and snapshot steps',
                 },
               ],
             },
@@ -5631,6 +6260,11 @@ export function createHandlers(
                   method: 'GET',
                   path: '/control/component/:id/state',
                   description: 'Get component state',
+                },
+                {
+                  method: 'GET',
+                  path: '/control/component/:id/capture',
+                  description: 'Structural capture (matches_isolated_render) of the component',
                 },
                 {
                   method: 'POST',
@@ -5891,9 +6525,17 @@ export function createHandlers(
                 {
                   method: 'POST',
                   path: '/design/responsive',
-                  description: 'Capture responsive snapshots at viewports',
+                  description:
+                    'Capture design snapshots at constrained root widths (method ' +
+                    "'document-width-constraint': @media width queries do not re-evaluate)",
                 },
-                { method: 'POST', path: '/design/audit', description: 'Run design style audit' },
+                {
+                  method: 'POST',
+                  path: '/design/audit',
+                  description:
+                    "Audit against the provided or loaded style guide (mode 'style-guide'), " +
+                    "else built-in heuristics (mode 'heuristic')",
+                },
                 {
                   method: 'POST',
                   path: '/design/style-guide/load',
@@ -5905,6 +6547,16 @@ export function createHandlers(
                   description: 'Get current style guide',
                 },
                 { method: 'DELETE', path: '/design/style-guide', description: 'Clear style guide' },
+                {
+                  method: 'POST',
+                  path: '/design/style-guide/infer',
+                  description: 'Infer a draft style guide and token inventory from computed styles',
+                },
+                {
+                  method: 'POST',
+                  path: '/design/tokens/drift',
+                  description: 'Report drift between computed styles and declared design tokens',
+                },
                 { method: 'POST', path: '/design/evaluate', description: 'Evaluate UI quality' },
                 {
                   method: 'GET',
@@ -6304,8 +6956,11 @@ export function createHandlers(
       options?: ElementHistoryOptions
     ): Promise<APIResponse<ElementLogEntry[]>> => {
       try {
-        const entries = registry.getElementHistory?.(elementId, options) ?? [];
-        return success(entries);
+        // The page's command (`../react/history-commands.ts`): a registry that
+        // keeps no history answers `UB-CAPABILITY-UNAVAILABLE`, never `[]`.
+        const answer = elementHistoryCommand({ elementId, options }, registry);
+        if (isHistoryCommandFailure(answer)) return historyFailureResponse(answer);
+        return success(answer);
       } catch (err) {
         return error((err as Error).message, 'ELEMENT_HISTORY_ERROR');
       }
@@ -6351,113 +7006,6 @@ export function createHandlers(
         'clipboardRead requires browser context — use relay-handlers',
         'NOT_IMPLEMENTED'
       );
-    },
-
-    // =========================================================================
-    // Enhanced Discovery & Navigation
-    // =========================================================================
-
-    query: async (request: { selector: string; limit?: number; includeState?: boolean }) => {
-      try {
-        const { selector, limit = 50, includeState = true } = request;
-        const found = document.querySelectorAll(selector);
-        const results: unknown[] = [];
-
-        for (let i = 0; i < Math.min(found.length, limit); i++) {
-          const el = found[i] as HTMLElement;
-          const info: Record<string, unknown> = {
-            tagName: el.tagName.toLowerCase(),
-            id: el.id || undefined,
-            className: classString(el) || undefined,
-            // §4.6: querySelector projection reaches the client — scrub cell text.
-            textContent: readScrubbedText(el, undefined, { maxLen: 200 }) ?? '',
-            visible: el.offsetParent !== null,
-          };
-          if (includeState) {
-            const rect = el.getBoundingClientRect();
-            info.rect = {
-              x: Math.round(rect.x),
-              y: Math.round(rect.y),
-              width: Math.round(rect.width),
-              height: Math.round(rect.height),
-            };
-            if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-              // §4.6 VALUE axis: password/boundary inputs must not ship cleartext.
-              info.value = readScrubbedValue(el) ?? '';
-              info.placeholder = el.placeholder;
-              info.disabled = el.disabled;
-            }
-            if (el instanceof HTMLSelectElement) {
-              info.value = readScrubbedValue(el) ?? '';
-              // §4.6: a redacted <select>'s option list (and its cardinality)
-              // can itself be sensitive — collapse it to a single sentinel.
-              info.options = isContentRedacted(el)
-                ? [{ value: REDACTED_VALUE, text: REDACTED_VALUE, selected: false }]
-                : Array.from(el.options).map((o) => ({
-                    value: o.value,
-                    text: o.text,
-                    selected: o.selected,
-                  }));
-            }
-            if (el instanceof HTMLButtonElement) info.disabled = el.disabled;
-            const attrs: Record<string, string> = {};
-            for (const a of [
-              'data-tutorial-id',
-              'title',
-              'aria-label',
-              'role',
-              'href',
-              'placeholder',
-            ]) {
-              const v = el.getAttribute(a);
-              if (v) attrs[a] = v;
-            }
-            if (Object.keys(attrs).length > 0) info.attributes = attrs;
-          }
-          results.push(info);
-        }
-        return success({ elements: results, count: found.length });
-      } catch (err) {
-        return error((err as Error).message, 'QUERY_ERROR');
-      }
-    },
-
-    waitForElement: async (request: {
-      selector?: string;
-      elementId?: string;
-      timeout?: number;
-      pollInterval?: number;
-    }) => {
-      const { selector, elementId, timeout = 10000, pollInterval = 200 } = request;
-      const target = selector || (elementId ? `#${elementId}, [data-testid="${elementId}"]` : null);
-      if (!target) return error('Must provide selector or elementId', 'INVALID_REQUEST');
-
-      const start = Date.now();
-      return new Promise((resolve) => {
-        const check = () => {
-          const el = document.querySelector(target) as HTMLElement | null;
-          const waited = Date.now() - start;
-          if (el && el.offsetParent !== null) {
-            resolve(
-              success({
-                found: true,
-                element: {
-                  tagName: el.tagName.toLowerCase(),
-                  id: el.id,
-                  textContent: readScrubbedText(el, undefined, { maxLen: 200 }),
-                  visible: true,
-                },
-                waitedMs: waited,
-              })
-            );
-          } else if (waited >= timeout) {
-            resolve(success({ found: false, waitedMs: waited }));
-          } else {
-            setTimeout(check, pollInterval);
-          }
-        };
-        check();
-      });
     },
 
     // =========================================================================
@@ -6517,20 +7065,45 @@ export function createHandlers(
             return true;
 
           case 'visible': {
-            if (!domEl) return false;
-            if (domEl.offsetParent === null) return false;
-            const rect = domEl.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0;
+            // The canonical verdict (`core/element-state`) read LIVE whenever
+            // there is a node: the materialized row's `state` comes from
+            // `getState()`, which carries the registry's post-action overlay
+            // (a frozen `visible` after `type`), and a wait must observe the
+            // field change (`control/action-executor.ts`'s note on
+            // `getElementState`). The row's own `state.visible` only when
+            // there is no live node.
+            if (domEl) return readElementVisibility(domEl).visible;
+            const state = el.state as { visible?: unknown } | undefined;
+            return state?.visible === true;
           }
 
           case 'clickable': {
-            if (!domEl) return false;
-            if (domEl.offsetParent === null) return false;
-            const rect = domEl.getBoundingClientRect();
-            if (rect.width <= 0 || rect.height <= 0) return false;
+            // "The next click would not be refused" by THIS arm's click path,
+            // the HTTP executor: its visibility pre-check
+            // (`getClickVisibilityReason`), NOT the visibility verdict (a
+            // below-the-fold or opacity:0 control is clicked), plus the
+            // interaction blockers.
+            // The node the executor's click would act on: its own resolution
+            // chain (a connected registry node, else by identifier, CTR or its
+            // discovery cache) run as a read-only PROBE, since this wait polls
+            // and must not self-heal the CTR or prune the cache as an acting
+            // resolution does. A detached registry node whose id now resolves
+            // to a replacement is judged on the replacement. A host executor
+            // without `probeActionTarget` falls back to the registry node
+            // while it is connected. Not clickable only when nothing resolves.
+            const id = typeof el.id === 'string' ? el.id : undefined;
+            const target = actionExecutor.probeActionTarget
+              ? id !== undefined
+                ? actionExecutor.probeActionTarget(id)
+                : null
+              : domEl?.isConnected
+                ? domEl
+                : null;
+            if (!target) return false;
+            if (getClickVisibilityReason(target) !== null) return false;
             // Same predicate as `ElementState.enabled` and the click-path
             // pre-check, so "clickable" means the next click is not refused.
-            return !isInteractionBlocked(readInteractionBlockers(domEl));
+            return !isInteractionBlocked(readInteractionBlockers(target));
           }
 
           case 'text-matches': {
@@ -6739,6 +7312,14 @@ export function createHandlers(
       >
     > => {
       const predicate = request?.predicate ?? {};
+      if (!predicateNamesAField(predicate)) {
+        // An EMPTY predicate constrains nothing, so every registered element
+        // would match and the wait would return the FIRST one immediately —
+        // the same false success a selector-only predicate produced before
+        // its arm existed. Refuse it rather than answer with an arbitrary
+        // element.
+        return error(EMPTY_WAIT_PREDICATE_MESSAGE, 'INVALID_REQUEST');
+      }
       const requirement = request?.requirement ?? 'registered';
       const pollMs = Math.min(
         Math.max(typeof request?.pollMs === 'number' ? request.pollMs : 100, 50),
@@ -6778,6 +7359,31 @@ export function createHandlers(
           const testId = domEl?.getAttribute?.('data-testid');
           if (testId !== predicate.testId) return false;
         }
+        if (
+          typeof predicate.selector === 'string' &&
+          predicate.selector.length > 0 &&
+          !(typeof predicate.id === 'string' && predicate.id.length > 0) &&
+          !labelNeedle &&
+          !(typeof predicate.testId === 'string' && predicate.testId.length > 0)
+        ) {
+          // A SELECTOR-ONLY predicate must not match an arbitrary registered
+          // element: without this arm nothing constrained the registry match,
+          // so the wait returned the FIRST registered element immediately. A
+          // registered element now matches only when its own node matches the
+          // selector. When id / label / testId is also given, those identify
+          // the element and `selector` stays the fallback lookup it is
+          // documented as, so a selector aimed at a descendant still resolves
+          // the registered element. An invalid selector matches nothing here,
+          // and the DOM fallback below treats it as no match too, so the wait
+          // times out.
+          let selectorMatches: boolean;
+          try {
+            selectorMatches = domEl?.matches?.(predicate.selector) === true;
+          } catch {
+            selectorMatches = false;
+          }
+          if (!selectorMatches) return false;
+        }
         return true;
       }
 
@@ -6792,11 +7398,12 @@ export function createHandlers(
           | undefined;
 
         if (requirement === 'visible') {
-          if (state && typeof state.visible === 'boolean') return state.visible;
-          if (!domEl) return false;
-          if (domEl.offsetParent === null) return false;
-          const rect = domEl.getBoundingClientRect();
-          return rect.width > 0 && rect.height > 0;
+          // LIVE whenever there is a node: a materialized row's `state` comes
+          // from `getState()`, which carries the registry's post-action
+          // overlay, and a wait must observe the field change. The row's own
+          // `state.visible` only when there is no live node.
+          if (domEl) return readElementVisibility(domEl).visible;
+          return state?.visible === true;
         }
 
         if (requirement === 'has-layout') {
@@ -7098,77 +7705,57 @@ export function createHandlers(
     controlBatch: async (
       request: ControlBatchRequest
     ): Promise<APIResponse<ControlBatchResponse>> => {
-      const { actions = [], stop_on_error = true } = request;
-      const results: ControlBatchStepResult[] = [];
-      let completed = 0;
-
-      for (let i = 0; i < actions.length; i++) {
-        const step = actions[i];
-        let stepResult: ControlBatchStepResult;
-
-        try {
-          if (step.type === 'wait') {
-            await new Promise<void>((r) => setTimeout(r, step.ms));
-            stepResult = { index: i, success: true, data: { waited_ms: step.ms } };
-          } else if (step.type === 'snapshot') {
-            // Capture a snapshot directly from the registry to avoid circular deps.
-            try {
-              const snap = registry.createSnapshot();
-              stepResult = { index: i, success: true, data: snap };
-            } catch (snapErr) {
-              stepResult = {
-                index: i,
-                success: false,
-                error: (snapErr as Error).message ?? 'Snapshot failed',
-              };
-            }
-          } else if (step.type === 'action') {
-            // Dispatch via the action executor directly — same as executeElementAction.
-            refreshElements();
-            const actionResult = await actionExecutor.executeAction(step.element_id, {
-              action: step.action,
-              params: step.params,
-            });
-            const resultAny = actionResult as { success?: boolean; error?: string };
-            if (resultAny?.success !== false) {
-              stepResult = { index: i, success: true, data: actionResult };
-            } else {
-              stepResult = {
-                index: i,
-                success: false,
-                error: resultAny.error ?? 'Action failed',
-              };
-            }
-          } else {
-            stepResult = {
-              index: i,
-              success: false,
-              error: `Unknown step type: ${(step as { type: string }).type}`,
-            };
-          }
-        } catch (err) {
-          stepResult = {
-            index: i,
-            success: false,
-            error: (err as Error).message ?? String(err),
-          };
-        }
-
-        results.push(stepResult);
-        completed++;
-
-        if (!stepResult.success && stop_on_error) {
-          break;
-        }
-      }
-
-      return success<ControlBatchResponse>({
-        results,
-        completed,
-        total: actions.length,
+      // The one batch contract (`../control/control-batch.ts`), run over this
+      // transport's own `executeElementAction` handler — settle, rediscovery,
+      // undo recording and failure enrichment included — and the registry's
+      // snapshot. A failed or skipped step makes the BATCH a failure, with the
+      // full batch answer kept under `data`; it used to be returned as
+      // `success({ results, completed, total })` whatever its steps did.
+      const batch = await runControlBatch(readControlBatchRequest(request), {
+        runAction: async ({ id, request: actionRequest }) => {
+          const answer = await handlers.executeElementAction(
+            id,
+            actionRequest as ControlActionRequest
+          );
+          // A step's answer is the action's own response: the envelope's
+          // `data` (the enriched failure carries `failureDetails` there), or
+          // the envelope itself when it carries none — and the envelope
+          // itself whenever it FAILED but its `data` does not say so (a
+          // catch-arm `error(…)` with partial data), so the step's verdict is
+          // never read off a `data` that cannot carry one.
+          const { data } = answer;
+          const dataSaysFailed =
+            data !== null &&
+            typeof data === 'object' &&
+            (data as { success?: unknown }).success === false;
+          if (answer.success === false && !dataSaysFailed) return answer;
+          return data !== undefined ? data : answer;
+        },
+        snapshot: () => registry.createSnapshot(),
+        now: () => performance.now(),
       });
+      if (batch.success) return success(batch);
+      return {
+        success: false,
+        error: batch.error,
+        code: batch.code as UiBridgeErrorCode,
+        data: batch,
+        timestamp: Date.now(),
+      } as APIResponse<ControlBatchResponse>;
     },
   };
+
+  if (!pageRuntime) {
+    // These read or drive the live page itself (history, viewport, layout,
+    // computed styles, the router's links) and have nothing to fall back on
+    // without one. Refuse them typed — nothing was attempted — instead of a
+    // `ReferenceError` surfacing as UB-UNKNOWN-ERROR.
+    for (const name of PAGE_ONLY_HANDLERS) {
+      (handlers as unknown as Record<string, unknown>)[name] = async () => noPageRuntime(name);
+    }
+  }
+  takeCaptureFeed?.();
+  return handlers;
 }
 
 /**
@@ -7178,7 +7765,7 @@ export function createHandlers(
  */
 export function createAIHandlers(
   registry: RegistryLike,
-  actionExecutor: ActionExecutorLike
+  rawActionExecutor: ActionExecutorLike
 ): Pick<
   UIBridgeServerHandlers,
   | 'aiSearch'
@@ -7190,6 +7777,8 @@ export function createAIHandlers(
   | 'getSemanticDiff'
   | 'getPageSummary'
 > {
+  // As `createHandlers`: one recording executor (`../core/element-action-events.ts`).
+  const actionExecutor = recordingActionExecutor(rawActionExecutor, registry);
   const searchEngine = new SearchEngine();
   const nlExecutor = new NLActionExecutor();
   const assertionExecutor = new AssertionExecutor();
@@ -7285,15 +7874,18 @@ export function createAIHandlers(
       request: AssertionRequest & { assertion?: string }
     ): Promise<APIResponse<AssertionResult>> => {
       try {
+        const normalized = normalizeAssertion(request);
         refreshElements();
-        const normalized = parseNLAssertion(request);
         const result = await assertionExecutor.assert(normalized);
         return { success: true, data: result, timestamp: Date.now() };
       } catch (err) {
         return {
           success: false,
           error: (err as Error).message,
-          code: mapInternalErrorCode('AI_ASSERT_ERROR', (err as Error).message),
+          code: mapInternalErrorCode(
+            isAssertionRequestError(err) ? err.code : 'AI_ASSERT_ERROR',
+            (err as Error).message
+          ),
           timestamp: Date.now(),
         };
       }
@@ -7303,15 +7895,18 @@ export function createAIHandlers(
       request: BatchAssertionRequest & { assertions?: (AssertionRequest | string)[] }
     ): Promise<APIResponse<BatchAssertionResult>> => {
       try {
+        const normalized = normalizeAssertionBatch(request);
         refreshElements();
-        const normalized = normalizeBatchAssertions(request);
         const result = await assertionExecutor.assertBatch(normalized);
         return { success: true, data: result, timestamp: Date.now() };
       } catch (err) {
         return {
           success: false,
           error: (err as Error).message,
-          code: mapInternalErrorCode('AI_ASSERT_BATCH_ERROR', (err as Error).message),
+          code: mapInternalErrorCode(
+            isAssertionRequestError(err) ? err.code : 'AI_ASSERT_BATCH_ERROR',
+            (err as Error).message
+          ),
           timestamp: Date.now(),
         };
       }

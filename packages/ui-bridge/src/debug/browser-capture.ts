@@ -18,6 +18,7 @@ import { installNetworkCapture } from './captures/network';
 import { installNavigationCapture } from './captures/navigation';
 import { installLongTaskCapture } from './captures/long-tasks';
 import { installResourceErrorCapture } from './captures/resource-errors';
+import { installResourceStatusCapture } from './captures/resource-status';
 import { installWebVitalsCapture } from './captures/web-vitals';
 import { installMemoryCapture } from './captures/memory';
 import { installHmrCapture } from './captures/hmr';
@@ -109,7 +110,10 @@ export class BrowserEventCapture {
   private maxEntries: number;
   private installed = false;
   private cleanups: (() => void)[] = [];
+  /** The single prop slot `setOnEvent` writes (the provider's `onBrowserEvent`). */
   private onEvent: OnBrowserEventCallback | null = null;
+  /** Every `subscribe`r — a write to the `setOnEvent` slot never displaces one. */
+  private subscribers = new Set<OnBrowserEventCallback>();
   private config: BrowserCaptureConfig;
   private memoryTrend: MemoryTrendAnalyzer | null = null;
 
@@ -132,8 +136,48 @@ export class BrowserEventCapture {
     this.trim();
   }
 
+  /**
+   * The single callback slot. Each call REPLACES the previous callback, and
+   * `null` clears it — `UIBridgeProvider` writes it on every mount (with its
+   * `onBrowserEvent` prop, or `null` when none is passed) and clears it on
+   * unmount. A consumer that must not be displaced uses {@link subscribe}.
+   */
   setOnEvent(cb: OnBrowserEventCallback | null): void {
     this.onEvent = cb;
+  }
+
+  /**
+   * Receive every captured event, alongside the `setOnEvent` slot and any
+   * other subscriber. No write to `setOnEvent` displaces a subscriber.
+   * Returns the unsubscriber. A subscriber that throws does not stop the
+   * others, nor the event's buffering.
+   */
+  subscribe(cb: OnBrowserEventCallback): () => void {
+    this.subscribers.add(cb);
+    return () => {
+      this.subscribers.delete(cb);
+    };
+  }
+
+  /**
+   * The ONE seam every captured event leaves through: the `setOnEvent` slot,
+   * then every subscriber. A throwing slot callback still propagates to the
+   * emitter as it always did, but only after the subscribers ran; a throwing
+   * subscriber is swallowed (reporting it through `console` would re-enter the
+   * console capture).
+   */
+  private dispatch(event: AnyCapturedEvent): void {
+    try {
+      this.onEvent?.(event);
+    } finally {
+      for (const subscriber of [...this.subscribers]) {
+        try {
+          subscriber(event);
+        } catch {
+          // One subscriber's failure must not starve the others.
+        }
+      }
+    }
   }
 
   /**
@@ -153,63 +197,105 @@ export class BrowserEventCapture {
       this.buffer.push(event);
       this.entries.push({ id, event });
       this.trim();
-      this.onEvent?.(event);
+      this.dispatch(event);
     };
 
-    if (cfg.console) {
-      const levels = cfg.consoleLevels ? new Set(cfg.consoleLevels) : undefined;
-      this.cleanups.push(installConsoleCapture(emit, levels ? { levels } : undefined));
-    }
-    if (cfg.network) {
-      this.cleanups.push(installNetworkCapture(emit, cfg.networkOptions));
-    }
-    if (cfg.navigation) {
-      this.cleanups.push(installNavigationCapture(emit));
-    }
-    if (cfg.longTasks) {
-      this.cleanups.push(installLongTaskCapture(emit));
-    }
-    if (cfg.longAnimationFrames) {
-      this.cleanups.push(installLoafCapture(emit));
-    }
-    if (cfg.resourceErrors) {
-      this.cleanups.push(installResourceErrorCapture(emit));
-    }
-    if (cfg.webVitals) {
-      this.cleanups.push(installWebVitalsCapture(emit));
-    }
-    if (cfg.memory) {
-      this.memoryTrend = new MemoryTrendAnalyzer();
-      this.cleanups.push(installMemoryCapture(emit, cfg.memoryIntervalMs));
-    }
-    if (cfg.hmr) {
-      this.cleanups.push(installHmrCapture(emit));
-    }
-    if (cfg.frameworkOverlays) {
-      this.cleanups.push(installFrameworkOverlayCapture(emit));
-    }
-    if (cfg.freezeDetector) {
-      this.cleanups.push(
-        installFreezeDetectorCapture(emit, cfg.freezeIntervalMs, cfg.freezeThresholdMs)
-      );
-    }
-    if (cfg.domMetrics) {
-      this.cleanups.push(installDomMetricsCapture(emit, cfg.domMetricsIntervalMs));
+    try {
+      if (cfg.console) {
+        const levels = cfg.consoleLevels ? new Set(cfg.consoleLevels) : undefined;
+        this.cleanups.push(
+          installConsoleCapture(emit, {
+            ...(levels ? { levels } : {}),
+            ...(cfg.consoleIgnore ? { ignore: cfg.consoleIgnore } : {}),
+          })
+        );
+      }
+      if (cfg.network) {
+        this.cleanups.push(installNetworkCapture(emit, cfg.networkOptions));
+      }
+      if (cfg.navigation) {
+        this.cleanups.push(installNavigationCapture(emit));
+      }
+      if (cfg.longTasks) {
+        this.cleanups.push(installLongTaskCapture(emit));
+      }
+      if (cfg.longAnimationFrames) {
+        this.cleanups.push(installLoafCapture(emit));
+      }
+      if (cfg.resourceErrors) {
+        this.cleanups.push(installResourceErrorCapture(emit));
+      }
+      if (cfg.resourceStatus) {
+        this.cleanups.push(installResourceStatusCapture(emit, this));
+      }
+      if (cfg.webVitals) {
+        this.cleanups.push(installWebVitalsCapture(emit));
+      }
+      if (cfg.memory) {
+        this.memoryTrend = new MemoryTrendAnalyzer();
+        this.cleanups.push(installMemoryCapture(emit, cfg.memoryIntervalMs));
+      }
+      if (cfg.hmr) {
+        this.cleanups.push(installHmrCapture(emit));
+      }
+      if (cfg.frameworkOverlays) {
+        this.cleanups.push(installFrameworkOverlayCapture(emit));
+      }
+      if (cfg.freezeDetector) {
+        this.cleanups.push(
+          installFreezeDetectorCapture(emit, cfg.freezeIntervalMs, cfg.freezeThresholdMs)
+        );
+      }
+      if (cfg.domMetrics) {
+        this.cleanups.push(installDomMetricsCapture(emit, cfg.domMetricsIntervalMs));
+      }
+    } catch (error) {
+      // A sub-install threw: undo the sub-modules installed before it, so their
+      // patches do not outlive the failed install and a retry does not stack
+      // them. The throwing sub-install's own partial setup is not reachable.
+      this.runCleanups();
+      throw error;
     }
 
     this.installed = true;
   }
 
   /**
-   * Uninstall all capture sub-modules.
+   * Uninstall all capture sub-modules. A cleanup that throws is reported with
+   * `console.warn` and does not propagate: the remaining cleanups still run and
+   * the capture is marked uninstalled, so a failed cleanup's patch may remain.
    */
   uninstall(): void {
     if (!this.installed) return;
-    for (const cleanup of this.cleanups) {
-      cleanup();
-    }
-    this.cleanups = [];
+    this.runCleanups();
     this.installed = false;
+  }
+
+  /**
+   * Run and clear every registered cleanup, newest first; one that throws does
+   * not stop the rest. Failures are reported only after every cleanup ran, so
+   * — once the console capture's own cleanup has run — the warning goes to the
+   * restored console rather than through the console capture, whose host
+   * callback could throw and abort the remaining cleanups.
+   */
+  private runCleanups(): void {
+    const cleanups = this.cleanups;
+    this.cleanups = [];
+    const failures: unknown[] = [];
+    for (const cleanup of cleanups.reverse()) {
+      try {
+        cleanup();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    for (const error of failures) {
+      try {
+        console.warn('[ui-bridge] capture cleanup failed', error);
+      } catch {
+        // Reporting is best-effort; it must not replace the caller's error.
+      }
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -229,7 +315,7 @@ export class BrowserEventCapture {
     this.buffer.push(event);
     this.entries.push({ id, event });
     this.trim();
-    this.onEvent?.(event);
+    this.dispatch(event);
   }
 
   reportWsStateChange(prev: string, next: string, reconnectAttempt?: number): void {
@@ -247,7 +333,7 @@ export class BrowserEventCapture {
       this.buffer.push(event);
       this.entries.push({ id, event });
       this.trim();
-      this.onEvent?.(event);
+      this.dispatch(event);
     }
   }
 

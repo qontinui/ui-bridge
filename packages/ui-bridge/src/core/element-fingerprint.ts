@@ -12,9 +12,12 @@
 
 import type { UIBridgeRegistry } from './registry';
 import type { RegisteredElement } from './types';
-import { classString, classList } from './class-name';
+import { classList } from './class-name';
+import { sameTagAndClassSlot, withSiblingIndexPass } from './sibling-index';
 import { readAriaLabelAttr, readAriaLabelledbyAttr, readPlaceholderAttr } from './a11y';
+import { explicitAriaRole, hasExplicitAriaRole } from './aria-role';
 import { truncateCodePoints } from './text';
+import { isContentRedacted, REDACTED_VALUE, textExcludingBoundaries } from './redaction';
 
 // ============================================================================
 // Types
@@ -155,7 +158,7 @@ function computePositionZone(element: HTMLElement): string {
   let ancestor: HTMLElement | null = element;
   while (ancestor) {
     if (
-      ancestor.getAttribute('role') === 'dialog' ||
+      hasExplicitAriaRole(ancestor, 'dialog') ||
       ancestor.getAttribute('aria-modal') === 'true' ||
       ancestor.tagName === 'DIALOG'
     ) {
@@ -182,10 +185,13 @@ function computePositionZone(element: HTMLElement): string {
 }
 
 /**
- * Get the ARIA role of an element (explicit or implicit).
+ * Get the ARIA role of an element (explicit or implicit). The explicit role is
+ * ARIA's token rule ({@link explicitAriaRole}): the first recognised token,
+ * lower-cased, so the fingerprint carries one spelling (`role="Dialog"` and
+ * `role="x-custom dialog"` both fingerprint as `dialog`).
  */
 function computeRole(element: HTMLElement): string {
-  const explicit = element.getAttribute('role');
+  const explicit = explicitAriaRole(element);
   if (explicit) return explicit;
 
   const implicit = IMPLICIT_ROLES[element.tagName];
@@ -201,6 +207,8 @@ function computeRole(element: HTMLElement): string {
  * Dynamic patterns (numbers, dates, UUIDs) are replaced with {…}.
  */
 function computeAccessibleName(element: HTMLElement): string | undefined {
+  // §4.6: inside a boundary no attribute or text of the element is read.
+  if (isContentRedacted(element)) return REDACTED_VALUE;
   // aria-label
   const ariaLabel = readAriaLabelAttr(element);
   if (ariaLabel) return normalizeName(ariaLabel);
@@ -210,7 +218,10 @@ function computeAccessibleName(element: HTMLElement): string | undefined {
   if (labelledBy) {
     const parts = labelledBy
       .split(/\s+/)
-      .map((id) => document.getElementById(id)?.textContent?.trim())
+      .map((id) => {
+        const target = document.getElementById(id);
+        return target ? textExcludingBoundaries(target)?.trim() : undefined;
+      })
       .filter(Boolean);
     if (parts.length > 0) return normalizeName(parts.join(' '));
   }
@@ -222,11 +233,10 @@ function computeAccessibleName(element: HTMLElement): string | undefined {
     tag === 'A' ||
     tag === 'SUMMARY' ||
     tag.match(/^H[1-6]$/) ||
-    element.getAttribute('role') === 'button' ||
-    element.getAttribute('role') === 'link' ||
-    element.getAttribute('role') === 'tab'
+    hasExplicitAriaRole(element, 'button', 'link', 'tab')
   ) {
-    const text = element.textContent?.trim();
+    // §4.6: boundary text (inside or below) reads as the sentinel.
+    const text = textExcludingBoundaries(element)?.trim();
     if (text) return normalizeName(text);
   }
 
@@ -239,11 +249,13 @@ function computeAccessibleName(element: HTMLElement): string | undefined {
     // Check for label[for]
     if (element.id) {
       const label = document.querySelector(`label[for="${CSS.escape(element.id)}"]`);
-      if (label?.textContent?.trim()) return normalizeName(label.textContent.trim());
+      const labelText = label ? textExcludingBoundaries(label)?.trim() : undefined;
+      if (labelText) return normalizeName(labelText);
     }
     // Check for wrapping label
     const wrappingLabel = element.closest('label');
-    if (wrappingLabel?.textContent?.trim()) return normalizeName(wrappingLabel.textContent.trim());
+    const wrappingText = wrappingLabel ? textExcludingBoundaries(wrappingLabel)?.trim() : undefined;
+    if (wrappingText) return normalizeName(wrappingText);
     // Placeholder as last resort
     const placeholder = readPlaceholderAttr(element);
     if (placeholder) return normalizeName(placeholder);
@@ -305,8 +317,8 @@ function computeLandmarkContext(element: HTMLElement): {
   let current: HTMLElement | null = element.parentElement;
 
   while (current && current.tagName !== 'BODY' && current.tagName !== 'HTML') {
-    // Explicit landmark role
-    const role = current.getAttribute('role');
+    // Explicit landmark role (ARIA's token rule; the normalized token is emitted)
+    const role = explicitAriaRole(current);
     if (role && ARIA_LANDMARKS.has(role)) {
       return { landmark: role, label: readAriaLabelAttr(current) || undefined };
     }
@@ -331,7 +343,7 @@ function computeRepeatPattern(element: HTMLElement): RepeatPatternData | undefin
   if (!parent) return undefined;
 
   // Check for semantic list/grid/table containers
-  const parentRole = parent.getAttribute('role');
+  const parentRole = explicitAriaRole(parent);
   const parentTag = parent.tagName;
 
   let containerType: 'list' | 'grid' | 'table' | undefined;
@@ -344,31 +356,17 @@ function computeRepeatPattern(element: HTMLElement): RepeatPatternData | undefin
     containerType = 'table';
   }
 
-  // Fallback: check if parent has 3+ children with identical tag+class
+  // The siblings sharing the element's tag+class, in document order.
+  const slot = sameTagAndClassSlot(parent, element);
+  const matchingSiblings = slot?.group ?? [];
+
+  // Fallback: infer a list when the parent has 3+ children with identical tag+class
   if (!containerType) {
-    const children = Array.from(parent.children);
-    if (children.length >= 3) {
-      const signature = (el: Element) => `${el.tagName}|${classString(el)}`;
-      const sig = signature(element);
-      const matches = children.filter((c) => signature(c) === sig);
-      if (matches.length >= 3) {
-        containerType = 'list'; // Infer as list
-      } else {
-        return undefined;
-      }
-    } else {
-      return undefined;
-    }
+    if (matchingSiblings.length < 3) return undefined;
+    containerType = 'list';
   }
 
-  // Compute index and total
-  const siblings = Array.from(parent.children);
-  const itemTag = element.tagName;
-  const itemClass = classString(element);
-  const matchingSiblings = siblings.filter(
-    (s) => s.tagName === itemTag && classString(s) === itemClass
-  );
-  const index = matchingSiblings.indexOf(element);
+  const index = slot?.index ?? -1;
 
   // Generate selectors
   const containerSelector = generateSimpleSelector(parent);
@@ -392,7 +390,7 @@ function computeRepeatPattern(element: HTMLElement): RepeatPatternData | undefin
 function generateSimpleSelector(element: HTMLElement): string {
   if (element.id) return `#${CSS.escape(element.id)}`;
   const testId = element.getAttribute('data-testid');
-  if (testId) return `[data-testid="${testId}"]`;
+  if (testId) return `[data-testid="${CSS.escape(testId)}"]`;
   return element.tagName.toLowerCase();
 }
 
@@ -487,15 +485,17 @@ export function computeAllFingerprints(
   const result = new Map<string, ElementFingerprintData>();
   const elements = registry.getAllElements();
 
-  for (const registered of elements) {
-    if (!registered.mounted || !registered.element.isConnected) continue;
+  withSiblingIndexPass(() => {
+    for (const registered of elements) {
+      if (!registered.mounted || !registered.element.isConnected) continue;
 
-    const fingerprint = computeElementFingerprint(registered.element);
-    // First-write wins for duplicate hashes (deduplicates repeating items)
-    if (!result.has(fingerprint.hash)) {
-      result.set(fingerprint.hash, fingerprint);
+      const fingerprint = computeElementFingerprint(registered.element);
+      // First-write wins for duplicate hashes (deduplicates repeating items)
+      if (!result.has(fingerprint.hash)) {
+        result.set(fingerprint.hash, fingerprint);
+      }
     }
-  }
+  });
 
   return result;
 }
@@ -518,20 +518,22 @@ export function computeFingerprintsWithMapping(registry: UIBridgeRegistry): {
 
   const elements = registry.getAllElements();
 
-  for (const registered of elements) {
-    if (!registered.mounted || !registered.element.isConnected) continue;
+  withSiblingIndexPass(() => {
+    for (const registered of elements) {
+      if (!registered.mounted || !registered.element.isConnected) continue;
 
-    const fingerprint = computeElementFingerprint(registered.element);
+      const fingerprint = computeElementFingerprint(registered.element);
 
-    if (!fingerprints.has(fingerprint.hash)) {
-      fingerprints.set(fingerprint.hash, fingerprint);
+      if (!fingerprints.has(fingerprint.hash)) {
+        fingerprints.set(fingerprint.hash, fingerprint);
+      }
+
+      const ids = hashToElementIds.get(fingerprint.hash) || [];
+      ids.push(registered.id);
+      hashToElementIds.set(fingerprint.hash, ids);
+      elementIdToHash.set(registered.id, fingerprint.hash);
     }
-
-    const ids = hashToElementIds.get(fingerprint.hash) || [];
-    ids.push(registered.id);
-    hashToElementIds.set(fingerprint.hash, ids);
-    elementIdToHash.set(registered.id, fingerprint.hash);
-  }
+  });
 
   return { fingerprints, hashToElementIds, elementIdToHash };
 }

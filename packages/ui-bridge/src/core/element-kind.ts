@@ -33,6 +33,7 @@
  *   (`control/element-arms.ts`), so that half cannot drift from them.
  */
 
+import { explicitAriaRole, hasExplicitAriaRole } from './aria-role';
 import type { ElementType, MediaType, StandardAction } from './types';
 
 /**
@@ -68,10 +69,11 @@ const ACTION_ORDER: Record<StandardAction, number> = {
 
 /**
  * What both dispatchers perform on ANY element: the pointer verbs (click-like
- * ones pre-check visibility and `disabled`, which is state, not kind), focus,
+ * ones pre-check visibility and `disabled`, which is state, not kind), blur,
  * scrolling, drag, and keyboard input. `sendKeys` is on every kind: keyboard
  * input to a canvas, a dialog or a terminal pane is a documented use, and the
- * runner gates it on this list.
+ * runner gates it on this list. `focus` is not here: only a focusable node
+ * takes it, which is its structure ({@link focusable}), not its kind.
  */
 const EVERY_ELEMENT: readonly StandardAction[] = [
   'click',
@@ -80,7 +82,6 @@ const EVERY_ELEMENT: readonly StandardAction[] = [
   'rightClick',
   'middleClick',
   'sendKeys',
-  'focus',
   'blur',
   'hover',
   'unhover',
@@ -151,8 +152,17 @@ export function isTypedWithKeys(type: string | undefined): boolean {
  * The verbs an element of kind `type` advertises: its kind's row plus what its
  * own structure grants, in canonical order. `type` is the kind the element is
  * REGISTERED as, which a caller may have declared rather than had inferred.
+ *
+ * A hidden `<input>` advertises nothing: it has no rendering, so both
+ * dispatchers refuse every verb on it for visibility (state, checked before
+ * kind), and a verb advertised there could never succeed.
+ *
+ * Structure is live state (a `tabindex` added after mount, an owner form), so
+ * a registration that did not declare its `actions` re-reads this on every
+ * read of the row (`core/registry.ts` `registerElement`).
  */
 export function inferActions(type: ElementType, element: Element): StandardAction[] {
+  if (element instanceof HTMLInputElement && element.type === 'hidden') return [];
   // A declared `type` arrives from callers' code, so a string outside the union
   // (or one naming an Object.prototype member) reads as an untyped element.
   const row = Object.prototype.hasOwnProperty.call(ELEMENT_KIND_ACTIONS, type)
@@ -213,7 +223,8 @@ const BUTTON_INPUT_TYPES: ReadonlySet<string> = new Set(['submit', 'button']);
  * `menu` arms, so no kind either of them had is lost.
  */
 export function inferElementType(element: Element): ElementType {
-  const role = element.getAttribute('role');
+  // ARIA's token rule: `role="Button"` and `role="x-custom button"` are a button.
+  const role = explicitAriaRole(element);
   const byRole = role === null ? undefined : ROLE_KINDS.get(role);
   // A role="img" on a media tag keeps the media kind the media scanner gives it.
   if (byRole === 'image') return mediaTagKind(element) ?? 'image';
@@ -352,18 +363,22 @@ export function impliedAriaRole(type: string): string | undefined {
  * matches a type a caller named — a query, a filter, a criterion, a selector,
  * a style rule — matches the name's whole family; a reader that classifies an
  * element by its own type reads the precise kind.
+ *
+ * The families hold strings, not only `ElementType`s, because a React Native
+ * element answers with the native package's own kinds: a style rule a caller
+ * wrote for a web `button` matches a native `pressable` or `touchable`, which
+ * is what a person means by "the button" on a phone.
  */
-const NAMED_TYPE_FAMILIES: readonly (readonly ElementType[])[] = [
+const NAMED_TYPE_FAMILIES: readonly (readonly string[])[] = [
   ['input', 'textbox'],
   ['select', 'combobox', 'listbox'],
+  ['button', 'pressable', 'touchable'],
 ];
 
 /** The kinds a caller-named type answers to, lower-cased: its family, else itself. */
 export function namedTypeFamily(named: string): readonly string[] {
   const lower = named.toLowerCase();
-  return (
-    NAMED_TYPE_FAMILIES.find((family) => (family as readonly string[]).includes(lower)) ?? [lower]
-  );
+  return NAMED_TYPE_FAMILIES.find((family) => family.includes(lower)) ?? [lower];
 }
 
 /** Whether an element of kind `type` answers to the caller-named type `named`. */
@@ -407,17 +422,12 @@ const FORMATTED_VALUE_INPUT_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * `<input>` types `setValue` writes a whole value into: a range position or a
- * hidden value, plus the formatted ones above. A range takes no `type` or
- * `clear` (its value is a number the browser clamps: typed characters write a
- * wrong value, and an empty one snaps back to the midpoint); a hidden input
- * takes both ({@link hiddenInput}).
+ * `<input>` types `setValue` writes a whole value into: a range position, plus
+ * the formatted ones above. A range takes no `type` or `clear` (its value is a
+ * number the browser clamps: typed characters write a wrong value, and an
+ * empty one snaps back to the midpoint).
  */
-const VALUE_INPUT_TYPES: ReadonlySet<string> = new Set([
-  'range',
-  'hidden',
-  ...FORMATTED_VALUE_INPUT_TYPES,
-]);
+const VALUE_INPUT_TYPES: ReadonlySet<string> = new Set(['range', ...FORMATTED_VALUE_INPUT_TYPES]);
 
 /**
  * The text field `autocomplete` (and `sendKeys`' value editing) writes to: a
@@ -442,23 +452,12 @@ export function formattedValueInput(element: Element): HTMLInputElement | null {
 }
 
 /**
- * A hidden `<input>`. Its value is a plain string with no sanitization, so
- * `type` appends to it and `clear` empties it, as the base executor did. It
- * has no rendering, so a dispatcher that refuses invisible elements (the
- * relay) refuses every verb on it, which is state, not kind.
- */
-export function hiddenInput(element: Element): HTMLInputElement | null {
-  return element instanceof HTMLInputElement && element.type === 'hidden' ? element : null;
-}
-
-/**
- * The field `type` writes to: a text field ({@link textEntryControl}) or a
- * hidden `<input>` ({@link hiddenInput}), which the typed text is appended
- * to, or a date, time or colour `<input>` ({@link formattedValueInput}),
- * whose whole value the typed text becomes.
+ * The field `type` writes to: a text field ({@link textEntryControl}), which
+ * the typed text is appended to, or a date, time or colour `<input>`
+ * ({@link formattedValueInput}), whose whole value the typed text becomes.
  */
 export function typeControl(element: Element): HTMLInputElement | HTMLTextAreaElement | null {
-  return textEntryControl(element) ?? formattedValueInput(element) ?? hiddenInput(element);
+  return textEntryControl(element) ?? formattedValueInput(element);
 }
 
 /** A file `<input>`. */
@@ -477,8 +476,8 @@ export function clearControl(element: Element): HTMLInputElement | HTMLTextAreaE
 
 /**
  * The field `setValue` writes a whole value into: a text field
- * ({@link textEntryControl}) or a value `<input>` (range, colour, date, time,
- * hidden). A `<select>` takes `setValue` too, through its own arm. A file
+ * ({@link textEntryControl}) or a value `<input>` (range, colour, date,
+ * time). A `<select>` takes `setValue` too, through its own arm. A file
  * `<input>` does not: its value is a file list, never a string.
  */
 export function valueControl(element: Element): HTMLInputElement | HTMLTextAreaElement | null {
@@ -551,7 +550,7 @@ const ARIA_SELECT_ONLY_ROLES: ReadonlySet<string> = new Set(['radio', 'menuitemr
  * it. `control/element-arms.ts` `checkArm` and `toggleArm` key on it.
  */
 export function ariaCheckedClickMode(element: Element): 'flip' | 'select-only' | null {
-  const role = element.getAttribute('role');
+  const role = explicitAriaRole(element);
   if (role === null) return null;
   if (ARIA_FLIP_CHECKED_ROLES.has(role)) return 'flip';
   if (ARIA_SELECT_ONLY_ROLES.has(role)) return 'select-only';
@@ -586,7 +585,7 @@ export function hasClickToggledState(element: Element): boolean {
  * `control/combobox-select.ts` `isComboboxLike` is this predicate.
  */
 export function opensListbox(element: Element): boolean {
-  if (element.getAttribute('role') === 'combobox') return true;
+  if (hasExplicitAriaRole(element, 'combobox')) return true;
   const popup = element.getAttribute('aria-haspopup')?.trim().toLowerCase();
   if (popup === undefined || popup === '' || popup === 'false') return false;
   if (popup === 'listbox') return true;
@@ -598,7 +597,7 @@ function controlsListbox(element: Element): boolean {
   const doc = element.ownerDocument;
   for (const attr of ['aria-controls', 'aria-owns']) {
     for (const id of (element.getAttribute(attr) ?? '').split(/\s+/)) {
-      if (id !== '' && doc.getElementById(id)?.getAttribute('role') === 'listbox') return true;
+      if (id !== '' && hasExplicitAriaRole(doc.getElementById(id), 'listbox')) return true;
     }
   }
   return false;
@@ -620,6 +619,57 @@ export function resolveOwnerForm(element: Element): HTMLFormElement | null {
   return element.closest('form');
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+
+/**
+ * Whether a browser moves focus to `element` on `element.focus()`, as far as
+ * its structure says: it carries a `tabindex` (any value, `-1` included:
+ * script focus takes it), is natively focusable (`tabIndex >= 0`: a link with
+ * an `href`, or an SVG `<a>` with `xlink:href` — an `<a>`/`<area>` without
+ * one is not — a form control, …), is an editing host (`contenteditable`), or is
+ * a shadow host whose open shadow root delegates focus.
+ *
+ * A custom element (any hyphenated tag, defined or not: `attachShadow` and
+ * declarative shadow DOM accept any valid custom-element name, and a scoped
+ * registry is invisible to a global lookup) whose shadow root cannot be read —
+ * it may be a CLOSED root, which may delegate focus — reads as focusable. That
+ * is UNKNOWN, and a deliberate trade: a light-DOM custom element with no
+ * shadow root at all is advertised `focus` too, and its `focus` then fails
+ * with `focus_not_taken` after dispatch, because a false refusal before
+ * dispatch could never be corrected while a false advertisement is caught by
+ * the dispatchers' read-back (`focusAndReadBack` in `core/composed-tree`),
+ * which still reports a focus that did not land. Whether
+ * the node is rendered, `inert` or `disabled` is state, checked by the
+ * dispatchers' gate, not here.
+ *
+ * `focus` is advertised exactly where this holds, and both dispatchers refuse
+ * it with the element-kind refusal where it does not
+ * (`control/element-arms.ts` `focusArm`).
+ */
+export function focusable(element: Element): boolean {
+  if (element.hasAttribute('tabindex') || isContentEditable(element)) return true;
+  // `<a>` / `<area>` report `tabIndex` 0 even with no `href`, and cannot take
+  // focus then (a `tabindex` attribute was handled above).
+  if (
+    (element.localName === 'a' || element.localName === 'area') &&
+    !element.hasAttribute('href') &&
+    !(element.namespaceURI === SVG_NS && element.hasAttributeNS(XLINK_NS, 'href'))
+  ) {
+    return false;
+  }
+  const tabIndex = (element as Partial<HTMLElement>).tabIndex;
+  if (typeof tabIndex === 'number' && tabIndex >= 0) return true;
+  const root = element.shadowRoot;
+  if (root) return root.delegatesFocus === true;
+  // A built-in shadow host (`div`, `section`, …) whose CLOSED root delegates
+  // focus reads as not focusable here: it cannot be told apart from a plain
+  // `div`, and advertising `focus` on every such tag would undo the advertised
+  // set. Give such a host a `tabindex` (or declare its `actions`) to make
+  // `focus` advertised on it.
+  return element.localName.includes('-');
+}
+
 /**
  * What THIS node performs because of the HTML element it is and the state it
  * carries, whatever kind it was inferred or declared as. Each line is the
@@ -627,6 +677,7 @@ export function resolveOwnerForm(element: Element): HTMLFormElement | null {
  */
 export function structuralActions(element: Element): StandardAction[] {
   const verbs: StandardAction[] = [];
+  if (focusable(element)) verbs.push('focus');
   if (textEntryControl(element)) verbs.push(...TEXT_ENTRY_VERBS);
   else if (typeControl(element)) verbs.push('type', 'clear', 'setValue');
   else if (valueControl(element)) verbs.push('setValue');

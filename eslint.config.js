@@ -20,6 +20,13 @@ export default tseslint.config(
       // failing the diagnostics:check drift gate. Same principle as the Rust
       // mirror's #[rustfmt::skip] (plan D-series).
       '**/diagnostics/codes.generated.ts',
+      // The density core's generated copy in ui-bridge-headless, owned by
+      // scripts/sync-density.mjs. The pre-commit hook runs `eslint --fix`,
+      // which must never rewrite a generated file (the density:check gate
+      // would then fail); the canonical packages/ui-bridge/src/density/ is
+      // the copy that is linted.
+      'packages/ui-bridge-headless/src/density/**',
+      'packages/ui-bridge-headless/src/observation/**',
     ],
   },
 
@@ -59,7 +66,9 @@ export default tseslint.config(
       '@typescript-eslint/explicit-module-boundary-types': 'off',
       // React Hooks rules (classic only, not React Compiler rules)
       'react-hooks/rules-of-hooks': 'error',
-      'react-hooks/exhaustive-deps': 'warn',
+      // useIsomorphicLayoutEffect is useLayoutEffect in the browser, so its deps
+      // are checked like those of any other effect.
+      'react-hooks/exhaustive-deps': ['warn', { additionalHooks: '(useIsomorphicLayoutEffect)' }],
       // @eslint-react/exhaustive-deps is intentionally disabled — react-hooks/exhaustive-deps
       // (above) is the canonical source of truth per the plan's "Scope — out" decision. Keeping
       // both layered produces duplicate warnings on the same hook. If react-hooks ever lags
@@ -340,13 +349,35 @@ export default tseslint.config(
           'packages/ui-bridge/src/server/handlers.ts',
           'packages/ui-bridge/src/server/dom-fallback.ts',
           'packages/ui-bridge/src/server/page-primitives.ts',
+          'packages/ui-bridge/src/core/element-projection.ts',
+          // The ONE ElementState reader (registry, executor, render-log and
+          // inspector all delegate to it): every DOM string mints through
+          // core/redaction.
+          'packages/ui-bridge/src/core/element-state.ts',
           'packages/ui-bridge/src/react/commandHandlers.ts',
           'packages/ui-bridge/src/render-log/dom-capture.ts',
           'packages/ui-bridge/src/recording/**/*.ts',
           'packages/ui-bridge/src/ai/search-engine.ts',
           'packages/ui-bridge/src/ai/semantic-snapshot.ts',
           'packages/ui-bridge/src/control/action-executor.ts',
+          // `getElementReactState`'s React-internals projection (§4.6 scrub).
+          'packages/ui-bridge/src/control/extract-react-state.ts',
           'packages/ui-bridge/src/control/media-override.ts',
+          'packages/ui-bridge/src/adapters/formik.ts',
+          'packages/ui-bridge/src/adapters/react-hook-form.ts',
+          'packages/ui-bridge/src/core/find-filter.ts',
+          'packages/ui-bridge/src/debug/captures/framework-overlays.ts',
+          'packages/ui-bridge/src/drag-drop/drag-drop-detector.ts',
+          'packages/ui-bridge/src/react/media-capture.ts',
+          'packages/ui-bridge/src/shortcuts/shortcut-tracker.ts',
+          'packages/ui-bridge/src/undo/undo-detector.ts',
+          // `vision/assert`'s in-tab evaluator: element text reaches a result
+          // detail only through scrubContentByVerdict.
+          'packages/ui-bridge/src/vision/dom-assertions.ts',
+          // `/design/evaluate`'s structure read: element text reaches the
+          // quality metrics only through readScrubbedText (plan
+          // 2026-11-28-ui-bridge-quality-metrics-measure-the-visible-union-real-overflow-and-structural-density).
+          'packages/ui-bridge/src/ai/design-structure.ts',
         ],
         // redaction-surface:projection-modules:end
         // redaction-surface:projection-module-ignores:start
@@ -371,5 +402,70 @@ export default tseslint.config(
         },
       },
     ];
-  })()
+  })(),
+
+  // ---- The density core is pure ---------------------------------------------
+  // Every file of packages/ui-bridge/src/density/ is copied verbatim into
+  // @qontinui/ui-bridge-headless, and must run with no DOM and no Node: the
+  // config above enables browser AND Node globals for every file, so without
+  // this block a `document` read in the core lints clean. It sets
+  // `no-restricted-globals` ON PURPOSE and not `no-restricted-syntax`: a
+  // `no-restricted-syntax` here would REPLACE the package-wide selectors (the
+  // redaction Layer-1, `.className` and interaction-predicate guards) for these
+  // files — flat config does not merge one rule across blocks (NOTE above).
+  // Plan 2026-11-23-ui-bridge-measures-information-density-as-reach-per-role-and-plans-the-change, Phase 1.
+  {
+    // redaction-surface:additive-guard-scopes:start
+    // The scope of an ADDITIVE guard block: one that only adds rules to src
+    // files and never sets `no-restricted-syntax`, so its `ignores` narrow
+    // where its own extra rules apply and exempt nothing from §4.6. Mirrored
+    // into packages/ui-bridge/redaction-surface.manifest.json and checked by
+    // scripts/check-redaction-surface.cjs, which also refuses this block if it
+    // ever configures `no-restricted-syntax`. After editing, run
+    // `npm run redaction:surface:update`.
+    files: ['packages/ui-bridge/src/density/**/*.ts'],
+    ignores: ['packages/ui-bridge/src/density/__tests__/**'],
+    // redaction-surface:additive-guard-scopes:end
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        ...[
+          'document',
+          'window',
+          'self',
+          'globalThis',
+          'navigator',
+          'location',
+          'localStorage',
+          'sessionStorage',
+          'getComputedStyle',
+          'fetch',
+          'TextEncoder',
+          'TextDecoder',
+          'crypto',
+        ].map((name) => ({
+          name,
+          message: `The density core is pure: no DOM (${name}). Code that touches the page lives in src/density-dom/ (plan D-F).`,
+        })),
+        ...['process', 'Buffer', 'require'].map((name) => ({
+          name,
+          message: `The density core is pure: no Node (${name}). It is copied into ui-bridge-headless and must run anywhere.`,
+        })),
+      ],
+      // A core file imports only its siblings and the envelope (the copy into
+      // headless resolves nothing else); a package or Node builtin is refused.
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^(?!\\./[a-z-]+$|\\.\\./observation/observation$)',
+              message:
+                'The density core imports only its siblings (./x) and ../observation/observation: the directory is copied verbatim into ui-bridge-headless.',
+            },
+          ],
+        },
+      ],
+    },
+  }
 );

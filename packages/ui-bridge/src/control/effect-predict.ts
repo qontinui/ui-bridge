@@ -127,6 +127,9 @@ export interface ComponentActionPrediction {
    * **`null` is not an empty delta.** An empty `PredictedDelta` (`{}`) is a
    * signature asserting that nothing observable changes; `null` is nobody
    * having asserted anything.
+   *
+   * Carried verbatim from `signature.predicts`, so a declared overlay's
+   * `coveredBy` reaches the caller exactly as the verifier will read it.
    */
   predicted: PredictedDelta | null;
   /** The winning signature's reversibility claim; `null` when none resolved. */

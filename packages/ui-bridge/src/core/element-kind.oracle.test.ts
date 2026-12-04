@@ -32,8 +32,9 @@
  * unowned control, `<details>`/`<summary>`, the attributes the dispatchers
  * branch on (`aria-expanded`), the role-on-a-native-tag spellings component
  * libraries render, and media registered through the media scanner. Hidden
- * inputs are not enumerated: they have no rendering, so every click-like verb
- * refuses them for visibility, which is state, not kind.
+ * inputs are not enumerated: they have no rendering, so both dispatchers
+ * refuse every verb on them for visibility, which is state checked before
+ * kind; they advertise nothing, and their own block below holds that.
  *
  * It replaces `registry.action-advertisement.test.ts`, which pinned the
  * registry's table alone.
@@ -53,6 +54,7 @@ import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { useAutoRegister } from '../react/useAutoRegister';
 import type { UIBridgeContextValue } from '../react/UIBridgeProvider';
 import { scanDOMForInteractiveElementsWithRefs } from '../server/dom-fallback';
+import { movingScrollIntoView } from '../control/scroll-test-fixture';
 
 let bridge: UIBridgeContextValue | null = null;
 vi.mock('../react/UIBridgeProvider', () => ({ useUIBridgeOptional: () => bridge }));
@@ -344,8 +346,22 @@ beforeAll(() => {
   // jsdom gaps, not kind facts: scrolling APIs it does not implement, and the
   // <dialog> methods (jsdom 23 reflects `open` but has no show/close).
   const proto = Element.prototype as unknown as Record<string, unknown>;
-  for (const api of ['scrollBy', 'scrollTo', 'scrollIntoView']) {
-    if (typeof proto[api] !== 'function') proto[api] = function noop(): void {};
+  // A scroll that moves nothing is a NO_SCROLL_EFFECT failure, so the stubs
+  // model a movement (jsdom has no layout to produce a real one).
+  const moveBy = (el: Element, dy: number): void => {
+    Object.defineProperty(el, 'scrollTop', {
+      configurable: true,
+      value: (el.scrollTop || 0) + dy,
+    });
+  };
+  if (typeof proto.scrollBy !== 'function') {
+    proto.scrollBy = function scrollBy(this: Element, o?: ScrollToOptions): void {
+      moveBy(this, o?.top || 1);
+    };
+  }
+  if (typeof proto.scrollTo !== 'function') proto.scrollTo = function noop(): void {};
+  if (typeof proto.scrollIntoView !== 'function') {
+    proto.scrollIntoView = movingScrollIntoView;
   }
   const dialog = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
   for (const api of ['show', 'showModal']) {
@@ -443,19 +459,22 @@ function viaDomFallback(fixture: Fixture, target: HTMLElement): Advertisement {
 interface Outcome {
   success: boolean;
   refusal?: unknown;
+  /** `failureDetails.errorCode`. */
+  code?: unknown;
   error?: string;
 }
 
 interface DispatchResponse {
   success?: boolean;
   error?: string;
-  failureDetails?: { context?: { refusal?: unknown } };
+  failureDetails?: { errorCode?: unknown; context?: { refusal?: unknown } };
 }
 
 function outcomeOf(res: DispatchResponse): Outcome {
   return {
     success: res.success === true,
     refusal: res.failureDetails?.context?.refusal,
+    code: res.failureDetails?.errorCode,
     error: res.error,
   };
 }
@@ -837,53 +856,46 @@ describe('toggle on click-toggled state: the framework handler runs on both disp
 });
 
 /**
- * A hidden `<input>` is not an oracle fixture: it has no rendering, so the
- * relay refuses every verb on it for visibility (state, not kind), at base and
- * now. The executor, which the base appended to and cleared one through, does
- * the value verbs: they are restored and advertised.
+ * A hidden `<input>` is not an oracle fixture: it has no rendering, so BOTH
+ * dispatchers refuse every verb on it for visibility (state, checked before
+ * kind) — the pre-dispatch gate the relay and the executor share (plan
+ * `2026-11-25-ui-bridge-http-executor-refuses-non-click-actions-on-unrendered-elements`).
+ * So it advertises nothing: a verb advertised there could never succeed (plan
+ * `2026-11-25-ui-bridge-advertised-verbs-disabled-mutating-only-and-workflow-step-failures`,
+ * D1). `unhover` is the one verb neither gate refuses — it releases the page's
+ * forced hover whichever element it names — so it is not driven here.
  */
-describe('a hidden input takes type, clear and setValue on the executor', () => {
+describe('a hidden input advertises nothing and is refused for visibility on both dispatchers', () => {
   async function onHidden(
+    via: Dispatcher,
     value: string,
-    verb: StandardAction,
-    params: Record<string, unknown>
+    verb: StandardAction
   ): Promise<{ outcome: Outcome; target: HTMLInputElement }> {
     getGlobalRegistry().clear();
     host.innerHTML = `<input type="hidden" value="${value}" ${T}>`;
     const target = host.querySelector(`[${T}]`) as HTMLInputElement;
     getGlobalRegistry().registerElement('oracle-target', target);
-    return { outcome: await dispatch('executor', verb, params), target };
+    return { outcome: await dispatch(via, verb), target };
   }
 
-  it('advertises type, clear and setValue, and not autocomplete', () => {
+  it('advertises no verb on any path that registers it', () => {
     host.innerHTML = `<input type="hidden" ${T}>`;
     const el = host.querySelector(`[${T}]`) as HTMLElement;
-    const actions = new UIBridgeRegistry().registerElement('h', el).actions;
-    expect(actions).toEqual(expect.arrayContaining(['type', 'clear', 'setValue']));
-    expect(actions).not.toContain('autocomplete');
+    expect(new UIBridgeRegistry().registerElement('h', el).actions).toEqual([]);
+    expect(new UIBridgeRegistry().registerElement('h', el, { type: 'input' }).actions).toEqual([]);
   });
 
-  it('type appends to the value', async () => {
-    const { outcome, target } = await onHidden('tok', 'type', { text: '-en' });
-    expect(outcome).toMatchObject({ success: true });
-    expect(target.value).toBe('tok-en');
-  });
-
-  it('type with clear replaces the value', async () => {
-    const { outcome, target } = await onHidden('old', 'type', { text: 'new', clear: true });
-    expect(outcome).toMatchObject({ success: true });
-    expect(target.value).toBe('new');
-  });
-
-  it('clear empties it', async () => {
-    const { outcome, target } = await onHidden('tok', 'clear', {});
-    expect(outcome).toMatchObject({ success: true });
-    expect(target.value).toBe('');
-  });
-
-  it('setValue writes it whole', async () => {
-    const { outcome, target } = await onHidden('tok', 'setValue', { value: 'abc' });
-    expect(outcome).toMatchObject({ success: true });
-    expect(target.value).toBe('abc');
+  describe.each(['executor', 'relay'] as const)('through the %s', (via) => {
+    it.each(VERBS.filter((verb) => verb !== 'unhover'))(
+      '%s is refused as not visible and leaves the value alone',
+      async (verb) => {
+        const { outcome, target } = await onHidden(via, 'tok', verb);
+        expect(outcome.success).toBe(false);
+        expect(outcome.code).toBe(
+          via === 'executor' ? 'UB-ELEM-NOT-VISIBLE' : 'ELEMENT_NOT_VISIBLE'
+        );
+        expect(target.value).toBe('tok');
+      }
+    );
   });
 });

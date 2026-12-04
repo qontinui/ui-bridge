@@ -7,7 +7,8 @@
  * cross-language hash compatibility.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
+import { computeElementFingerprint } from '../element-fingerprint';
 
 // Import the hash function directly for testing
 // The hash is computed from: "structuralPath|positionZone|role|accessibleName|sizeCategory"
@@ -199,5 +200,37 @@ describe('Element Fingerprint Hash', () => {
       );
     }
     console.log('\n=== END TEST VECTORS ===\n');
+  });
+});
+
+describe('repeatPattern.containerSelector escapes data-testid', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('a test id holding a quote and a backslash gives a selector that finds its container', () => {
+    const container = document.createElement('div');
+    container.setAttribute('data-testid', 'a"b\\c');
+    for (let i = 0; i < 3; i++) {
+      const item = document.createElement('div');
+      item.className = 'row';
+      item.textContent = `Row ${i}`;
+      container.appendChild(item);
+    }
+    document.body.appendChild(container);
+
+    const fp = computeElementFingerprint(container.children[1] as HTMLElement);
+    const selector = fp.repeatPattern?.containerSelector;
+    expect(selector).toBeDefined();
+    // An unescaped selector is invalid CSS, and querySelector throws on it.
+    // Record what it resolved to rather than asserting on the throw, so the
+    // failure reads as "found nothing" instead of an exception.
+    let found: Element | null | 'invalid selector';
+    try {
+      found = document.querySelector(selector!);
+    } catch {
+      found = 'invalid selector';
+    }
+    expect(found).toBe(container);
   });
 });

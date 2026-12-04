@@ -52,13 +52,34 @@ function serverHandlers(): ReturnType<typeof createHandlers> {
   );
 }
 
+/**
+ * Every relay `relayHandlers()` opened, with its tab subscription's
+ * unsubscribe. Both arm timers (the relay its cleanup interval, the
+ * subscription its proactive-snapshot timeout) that would otherwise outlive
+ * the file's last test. With the warm-up snapshot on (the default) that
+ * timeout sends and logs into a closing worker; these relays turn it off, so
+ * it is inert, but the cleanup interval still runs until `destroy()`.
+ */
+const openRelays: Array<{ relay: CommandRelay; unsubscribe: () => void }> = [];
+
+/** Close every relay `relayHandlers()` opened: unsubscribe its tab, then destroy it. */
+function closeRelays(): void {
+  for (const { relay, unsubscribe } of openRelays.splice(0)) {
+    unsubscribe();
+    relay.destroy();
+  }
+}
+
 /** Relay handlers whose one tab answers every command with the real in-page dispatcher. */
 function relayHandlers(): ReturnType<typeof createRelayHandlers> {
   // Own globalThis-key prefix: CommandRelay persists state on globalThis.
+  // No warm-up snapshot: these tests do not exercise it, and it would land
+  // at a time no request chose.
   const relay = new CommandRelay({
     globalPrefix: `__uiBridgeTest_${Math.random().toString(36).slice(2, 10)}`,
+    proactiveSnapshot: false,
   });
-  relay.subscribeToCommands((command) => {
+  const unsubscribe = relay.subscribeToCommands((command) => {
     void executeCommand(
       command.action,
       command.payload as Record<string, unknown>,
@@ -68,6 +89,7 @@ function relayHandlers(): ReturnType<typeof createRelayHandlers> {
       (err: unknown) => relay.rejectCommand(command.commandId, String(err))
     );
   }, 'tab-a');
+  openRelays.push({ relay, unsubscribe });
   return createRelayHandlers(relay);
 }
 
@@ -105,8 +127,24 @@ describe('/design/evaluate family · relay and server answer with one model', ()
   });
 
   afterEach(() => {
+    closeRelays();
     container.remove();
     resetGlobalRegistry();
+  });
+
+  it('closes every relay it opens: no timer outlives the test', () => {
+    vi.useFakeTimers();
+    try {
+      relayHandlers();
+      // The relay's cleanup interval plus its subscription's proactive timeout.
+      // A literal, not "> 0": each half of closeRelays() is load-bearing only
+      // while each arms a timer, so if either stops, this reddens first.
+      expect(vi.getTimerCount()).toBe(2);
+      closeRelays();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('evaluateQuality: the same report, 28 metrics as values, no grade', async () => {
@@ -173,6 +211,61 @@ describe('/design/evaluate family · relay and server answer with one model', ()
     expect(overflow?.enabled).toBe(false);
     expect(stable(fromRelay.data!)).toEqual(stable(fromServer.data!));
     await relay.clearStyleGuide();
+  });
+
+  it('evaluateQuality: a declared context with an unusable threshold is a request error on both', async () => {
+    const broken: QualityContext = {
+      name: 'broken',
+      description: 'A declared context whose threshold is out of range',
+      metrics: { contentOverflow: { thresholds: { good: 150, warning: 50 } } },
+    };
+    const guide = {
+      version: '1',
+      name: 'tenant guide',
+      rules: [],
+      qualityContexts: { broken },
+    } as unknown as StyleGuideConfig;
+    const server = serverHandlers();
+    const relay = relayHandlers();
+    await server.loadStyleGuide({ guide });
+    await relay.loadStyleGuide({ guide });
+    const request = { context: 'broken', viewport: VIEWPORT };
+    for (const response of [
+      await server.evaluateQuality(request),
+      await relay.evaluateQuality(request),
+    ]) {
+      expect(response.success).toBe(false);
+      expect(response.code).toBe('UB-VALIDATION-ERROR');
+      expect(response.error).toMatch(/from 0 to 100/);
+    }
+    await relay.clearStyleGuide();
+    await server.clearStyleGuide();
+  });
+
+  it('evaluateQuality: a declared context that is null or has no metrics is a request error on both', async () => {
+    const guide = {
+      version: '1',
+      name: 'tenant guide',
+      rules: [],
+      qualityContexts: { nothing: null, bare: { name: 'bare', description: '' } },
+    } as unknown as StyleGuideConfig;
+    const server = serverHandlers();
+    const relay = relayHandlers();
+    await server.loadStyleGuide({ guide });
+    await relay.loadStyleGuide({ guide });
+    for (const context of ['nothing', 'bare']) {
+      const request = { context, viewport: VIEWPORT };
+      for (const response of [
+        await server.evaluateQuality(request),
+        await relay.evaluateQuality(request),
+      ]) {
+        expect(response.success).toBe(false);
+        expect(response.code).toBe('UB-VALIDATION-ERROR');
+        expect(response.error).toContain(`quality context "${context}" must be an object`);
+      }
+    }
+    await relay.clearStyleGuide();
+    await server.clearStyleGuide();
   });
 
   it('getQualityContexts: the same list, and every listed context evaluates', async () => {
@@ -268,6 +361,39 @@ describe('/design/evaluate family · relay and server answer with one model', ()
       'a string metric weight',
       { customContext: { name: 'mine', metrics: { contentOverflow: { weight: 'heavy' } } } },
       'customContext.metrics.contentOverflow must be an object',
+    ],
+    [
+      'evaluateQuality',
+      'a good threshold above 100',
+      {
+        customContext: {
+          name: 'mine',
+          metrics: { contentOverflow: { thresholds: { good: 101, warning: 50 } } },
+        },
+      },
+      'customContext.metrics.contentOverflow must be an object whose enabled is a boolean, weight a finite number >= 0, and thresholds { good, warning } numbers from 0 to 100',
+    ],
+    [
+      'evaluateQuality',
+      'a good threshold below the warning threshold',
+      {
+        customContext: {
+          name: 'mine',
+          metrics: { contentOverflow: { thresholds: { good: 40, warning: 80 } } },
+        },
+      },
+      'customContext.metrics.contentOverflow must be an object whose enabled is a boolean, weight a finite number >= 0, and thresholds { good, warning } numbers from 0 to 100',
+    ],
+    [
+      'evaluateQuality',
+      'a negative threshold',
+      {
+        customContext: {
+          name: 'mine',
+          metrics: { contentOverflow: { thresholds: { good: 90, warning: -1 } } },
+        },
+      },
+      'customContext.metrics.contentOverflow must be an object whose enabled is a boolean, weight a finite number >= 0, and thresholds { good, warning } numbers from 0 to 100',
     ],
     ['saveBaseline', 'elementIds as a string', { elementIds: 'save' }, IDS],
     ['saveBaseline', 'a numeric label', { label: 3 }, 'label must be a string'],

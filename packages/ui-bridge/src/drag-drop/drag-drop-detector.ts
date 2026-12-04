@@ -17,7 +17,8 @@ import type {
   DropZoneInfo,
   SnapshotDragDropContext,
 } from './types';
-import { readAriaLabelAttr } from '../core/a11y';
+import { hasExplicitAriaRole, readAriaLabelAttr } from '../core/a11y';
+import { textExcludingBoundaries } from '../core/redaction';
 
 /** Priority order for deduplication: lower index = higher priority */
 const ORIGIN_PRIORITY: Record<DragDropOrigin, number> = {
@@ -348,8 +349,7 @@ export class DragDropDetector {
    * Heuristic: does this element look like a list/sortable container?
    */
   private looksLikeList(element: Element): boolean {
-    const role = element.getAttribute('role');
-    if (role === 'list' || role === 'listbox' || role === 'group') {
+    if (hasExplicitAriaRole(element, 'list', 'listbox', 'group')) {
       return true;
     }
     const tag = element.tagName.toLowerCase();
@@ -372,7 +372,8 @@ export class DragDropDetector {
 
     // Short text content (skip if too long — likely a container)
     if (element instanceof HTMLElement) {
-      const text = element.textContent?.trim();
+      // A boundary inside (or around) the element reads as the sentinel.
+      const text = textExcludingBoundaries(element)?.trim();
       if (text && text.length <= 60 && text.length > 0) {
         return text;
       }

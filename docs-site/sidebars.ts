@@ -12,6 +12,7 @@ const sidebars: SidebarsConfig = {
         'concepts/registry',
         'concepts/actions',
         'concepts/workflows',
+        'concepts/effect-verification',
         'concepts/drag-drop',
       ],
     },
@@ -100,6 +101,8 @@ const sidebars: SidebarsConfig = {
         'api/render-log-endpoints',
         'api/ai-endpoints',
         'api/state-endpoints',
+        'api/design-tokens',
+        'api/density',
       ],
     },
     {

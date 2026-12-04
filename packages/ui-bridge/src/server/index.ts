@@ -61,6 +61,8 @@ export { SSEManager } from './sse-handler';
 export {
   CommandRelay,
   TabRoutingError,
+  OwnerMismatchError,
+  RelayDestroyedError,
   type QueuedCommand,
   type CommandListener,
   type TabListener,
@@ -69,12 +71,33 @@ export {
   type TabInfo,
   type TransportDiagnostics,
   type CommandRelayOptions,
+  type QueueCommandOptions,
 } from './command-relay';
+
+// What became of a result a tab posted (resolveCommand / rejectCommand)
+export { type CommandResultOutcome } from './command-registry';
+
+// A relayed command's live answer: a tab's reported failure, or none at all
+export {
+  TabReportedFailure,
+  NoLiveAnswer,
+  isTabReportedFailure,
+  isNoLiveAnswer,
+  type NoLiveAnswerReason,
+} from './live-answer';
+
+// Command stream lease and listener slots: the relay owns a stream's end
+export { STREAM_LEASE_MS, type StreamEndReason, type StreamLeaseTimings } from './stream-lease';
+export { type CommandStreamHandle, type CommandStreamOptions } from './stream-slot';
 
 // Cross-instance relay bus (P0a) — optional shared-state for serverless scale-out
 export {
   RedisRelayBus,
   createRedisRelayBus,
+  redactRedisUserinfo,
+  summarizeRedisError,
+  type RedisRelayBusOptions,
+  type RelayBusErrorSummary,
   type RelayBus,
   type RelayCommandEnvelope,
   type RelayResponseEnvelope,

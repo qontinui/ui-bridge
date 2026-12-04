@@ -551,6 +551,42 @@ describe('AssertionExecutor', () => {
       expect(result.passed).toBe(false);
     });
 
+    it('counts an unmeasured check in failedCount, and again in the unmeasuredCount subset', async () => {
+      // No live node and no computed style for `color`: the check cannot read
+      // its value, so it is unmeasured — it did not pass.
+      const unmeasured = {
+        target: 'Submit',
+        type: 'cssProperty' as const,
+        propertyName: 'color',
+        expected: 'red',
+      };
+      const failed = { target: 'Submit', type: 'hidden' as const };
+      const all = await executor.assertBatch({
+        assertions: [{ target: 'Submit', type: 'visible' }, unmeasured, failed],
+        mode: 'all',
+      });
+      expect(all.results.map((r) => r.outcome)).toEqual(['passed', 'unmeasured', 'failed']);
+      expect(all).toMatchObject({
+        passed: false,
+        passedCount: 1,
+        failedCount: 2,
+        unmeasuredCount: 1,
+      });
+
+      const any = await executor.assertBatch({
+        assertions: [unmeasured, { target: 'Submit', type: 'visible' }],
+        mode: 'any',
+      });
+      expect(any).toMatchObject({ passed: true, failedCount: 1, unmeasuredCount: 1 });
+
+      // An 'all' batch whose only non-passing check is unmeasured does not pass.
+      const onlyUnmeasured = await executor.assertBatch({
+        assertions: [{ target: 'Submit', type: 'visible' }, unmeasured],
+        mode: 'all',
+      });
+      expect(onlyUnmeasured).toMatchObject({ passed: false, failedCount: 1, unmeasuredCount: 1 });
+    });
+
     it('should stop on first failure when stopOnFailure is true', async () => {
       const result = await executor.assertBatch({
         assertions: [
@@ -673,6 +709,97 @@ describe('AssertionExecutor', () => {
       expect(result.target).toBeDefined();
     });
 
+    it('inside a redaction boundary, placeholder and title are UNMEASURED by policy, not failed', async () => {
+      // An element that crossed a wire: no live node, its state stamped with the
+      // §4.6 verdict. The search projection drops its placeholder and title, so
+      // a comparison would read the page as failing with nothing to show.
+      const redacted = createMockAIElement('card-input', { type: 'input' });
+      redacted.state = { ...redacted.state, redaction: { content: true, value: true } };
+      executor.updateElements([redacted]);
+
+      for (const attributeName of ['placeholder', 'title']) {
+        const result = await executor.assert({
+          target: 'card-input',
+          type: 'attribute',
+          attributeName,
+          expected: 'Card number',
+        });
+        expect(result, attributeName).toMatchObject({
+          outcome: 'unmeasured',
+          passed: false,
+          failureCode: 'UB-OBS-NOT-ATTEMPTED-BY-POLICY',
+          unmeasured: { code: 'not_attempted_by_policy' },
+        });
+        // No value at all (the wire then carries no `actual` key).
+        expect(result.actual, attributeName).toBeUndefined();
+      }
+    });
+
+    it('placeholder is read off the live node; with no node, or a detached one, it is UNMEASURED', async () => {
+      const named = document.createElement('input');
+      named.setAttribute('placeholder', 'Order name');
+      const bare = document.createElement('input');
+      const detached = document.createElement('input');
+      detached.setAttribute('placeholder', 'Card 4111');
+      const boundary = document.createElement('div');
+      boundary.setAttribute('data-bridge-redact', 'true');
+      const secret = document.createElement('input');
+      secret.setAttribute('placeholder', 'Card 4111');
+      boundary.appendChild(secret);
+      document.body.append(named, bare, boundary);
+      try {
+        executor.updateElements([
+          { ...createMockAIElement('name-input', { type: 'input' }), element: named },
+          { ...createMockAIElement('bare-input', { type: 'input' }), element: bare },
+          { ...createMockAIElement('gone-input', { type: 'input' }), element: detached },
+          { ...createMockAIElement('card-input', { type: 'input' }), element: secret },
+          // Crossed a wire: no node. The placeholder handed in here is not what
+          // the search projection carries for a DOM-less element.
+          createMockAIElement('wire-input', { type: 'input', placeholder: 'Order name' }),
+        ] as AIDiscoveredElement[]);
+        const check = (target: string) =>
+          executor.assert({
+            target,
+            type: 'attribute',
+            attributeName: 'placeholder',
+            expected: 'Order name',
+          });
+
+        expect(await check('name-input')).toMatchObject({
+          outcome: 'passed',
+          actual: 'Order name',
+        });
+        expect(await check('bare-input')).toMatchObject({
+          outcome: 'failed',
+          actual: null,
+          failureReason: 'Attribute "placeholder" is absent but expected "Order name"',
+        });
+        // A detached node can no longer see a boundary it sat in: not read.
+        expect(await check('gone-input')).toMatchObject({
+          outcome: 'unmeasured',
+          failureCode: 'UB-OBS-INPUT-MISSING',
+          unmeasured: { code: 'input_missing' },
+        });
+        expect(await check('card-input')).toMatchObject({
+          outcome: 'unmeasured',
+          failureCode: 'UB-OBS-NOT-ATTEMPTED-BY-POLICY',
+        });
+        const wire = await check('wire-input');
+        expect(wire).toMatchObject({
+          outcome: 'unmeasured',
+          passed: false,
+          failureCode: 'UB-OBS-CAPABILITY-UNAVAILABLE-IN-BUILD',
+          unmeasured: { code: 'capability_unavailable_in_build' },
+        });
+        // Never a failure against `undefined`: no value at all.
+        expect(wire.actual).toBeUndefined();
+      } finally {
+        named.remove();
+        bare.remove();
+        boundary.remove();
+      }
+    });
+
     it('should fail for unsupported attributes', async () => {
       const elements = [
         createMockAIElement('btn-1', { textContent: 'Submit', aliases: ['btn-1', 'submit'] }),
@@ -692,18 +819,198 @@ describe('AssertionExecutor', () => {
   });
 
   describe('hasClass assertion', () => {
-    it('should fail with DOM access error', async () => {
-      const elements = [createMockAIElement('btn-1', { textContent: 'Submit' })];
-      executor.updateElements(elements);
+    it('reads the class list off the live node: a class it carries passes, one it lacks fails', async () => {
+      const node = document.createElement('button');
+      node.className = 'btn btn-primary';
+      document.body.append(node);
+      try {
+        executor.updateElements([
+          { ...createMockAIElement('btn-1', { textContent: 'Submit' }), element: node },
+        ] as AIDiscoveredElement[]);
+        expect(
+          await executor.assert({ target: 'btn-1', type: 'hasClass', expected: 'btn-primary' })
+        ).toMatchObject({ outcome: 'passed', passed: true, actual: 'btn btn-primary' });
+        expect(
+          await executor.assert({ target: 'btn-1', type: 'hasClass', expected: 'btn-danger' })
+        ).toMatchObject({
+          outcome: 'failed',
+          passed: false,
+          actual: 'btn btn-primary',
+          failureCode: 'UB-ASSERT-LAYOUT',
+        });
+      } finally {
+        node.remove();
+      }
+    });
+  });
 
-      const result = await executor.assert({
-        target: 'Submit',
-        type: 'hasClass',
-        expected: 'btn-primary',
+  /**
+   * The arms that compared nothing — a hasClass with no node to read, a
+   * spatial check whose rect is missing or whose `relatedTarget` was never
+   * named, and a type the executor does not know — answer UNMEASURED with
+   * the code that says why, never a UB-ASSERT-* failure of the page.
+   */
+  describe('an arm that compares nothing answers unmeasured', () => {
+    const detached = document.createElement('button');
+    detached.className = 'btn-primary';
+
+    function rectless(id: string, textContent: string): AIDiscoveredElement {
+      const el = createMockAIElement(id, { textContent });
+      (el.state as { rect?: unknown }).rect = undefined;
+      return el;
+    }
+
+    const rows: Array<{
+      arm: string;
+      request: Parameters<AssertionExecutor['assert']>[0];
+      failureCode: string;
+      code: string;
+      detail?: string;
+      /** What the suggestion must say, and what it must not (the other refusal's hint). */
+      suggests?: string;
+      notSuggests?: string;
+    }> = [
+      {
+        arm: 'hasClass on an element with no live node',
+        request: { target: 'Submit', type: 'hasClass', expected: 'btn-primary' },
+        failureCode: 'UB-OBS-CAPABILITY-UNAVAILABLE-IN-BUILD',
+        code: 'capability_unavailable_in_build',
+      },
+      {
+        arm: 'hasClass on a node no longer in the document',
+        request: { target: 'gone-btn', type: 'hasClass', expected: 'btn-primary' },
+        failureCode: 'UB-OBS-INPUT-MISSING',
+        code: 'input_missing',
+      },
+      {
+        arm: 'hasClass naming no class',
+        request: { target: 'Submit', type: 'hasClass' },
+        failureCode: 'UB-VALIDATION-ERROR',
+        code: 'no_expectation',
+        detail: '`expected`',
+      },
+      {
+        arm: 'noOverlap with a rect missing',
+        request: { target: 'Submit', type: 'noOverlap', relatedTarget: 'Footer' },
+        failureCode: 'UB-OBS-INPUT-MISSING',
+        code: 'input_missing',
+        detail: 'no layout rect for the related target',
+      },
+      {
+        arm: 'noOverlap whose target has no rect',
+        request: { target: 'Footer', type: 'noOverlap', relatedTarget: 'Submit' },
+        failureCode: 'UB-OBS-INPUT-MISSING',
+        code: 'input_missing',
+        detail: 'no layout rect for the target',
+      },
+      {
+        arm: 'minSpacing with a rect missing',
+        request: { target: 'Submit', type: 'minSpacing', relatedTarget: 'Footer', minGap: 8 },
+        failureCode: 'UB-OBS-INPUT-MISSING',
+        code: 'input_missing',
+        detail: 'no layout rect for the related target',
+      },
+      {
+        arm: 'noOverlap naming no relatedTarget',
+        request: { target: 'Submit', type: 'noOverlap' },
+        failureCode: 'UB-VALIDATION-ERROR',
+        code: 'no_expectation',
+        detail: '`relatedTarget`',
+        suggests: '`relatedTarget`',
+        notSuggests: 'hasClass',
+      },
+      {
+        arm: 'noOverlap whose relatedTarget is empty criteria',
+        request: { target: 'Submit', type: 'noOverlap', relatedTarget: {} },
+        failureCode: 'UB-VALIDATION-ERROR',
+        code: 'no_expectation',
+        detail: '`relatedTarget`',
+      },
+      {
+        arm: 'minSpacing whose relatedTarget only modifies a search',
+        request: {
+          target: 'Submit',
+          type: 'minSpacing',
+          relatedTarget: { fuzzy: true },
+          minGap: 8,
+        },
+        failureCode: 'UB-VALIDATION-ERROR',
+        code: 'no_expectation',
+        detail: '`relatedTarget`',
+      },
+      {
+        arm: 'minSpacing naming no relatedTarget',
+        request: { target: 'Submit', type: 'minSpacing', minGap: 8 },
+        failureCode: 'UB-VALIDATION-ERROR',
+        code: 'no_expectation',
+        detail: '`relatedTarget`',
+      },
+      {
+        arm: 'an unknown type',
+        request: { target: 'Submit', type: 'isPurple' as never },
+        failureCode: 'UB-VALIDATION-ERROR',
+        code: 'no_expectation',
+        detail: '`type`',
+        suggests: 'hasClass',
+        notSuggests: '`relatedTarget`',
+      },
+      {
+        arm: 'an unknown type on a target that resolves nothing',
+        request: { target: 'nothing-here', type: 'isPurple' as never },
+        failureCode: 'UB-VALIDATION-ERROR',
+        code: 'no_expectation',
+        detail: '`type`',
+      },
+    ];
+
+    beforeEach(() => {
+      executor.updateElements([
+        createMockAIElement('btn-1', { textContent: 'Submit' }),
+        rectless('footer', 'Footer'),
+        { ...createMockAIElement('gone-btn', { textContent: 'Gone' }), element: detached },
+      ] as AIDiscoveredElement[]);
+    });
+
+    it.each(rows)('$arm', async ({ request, failureCode, code, detail, suggests, notSuggests }) => {
+      const result = await executor.assert(request);
+      expect(result).toMatchObject({
+        outcome: 'unmeasured',
+        passed: false,
+        failureCode,
+        unmeasured: { code },
+      });
+      expect(result.actual).toBeUndefined();
+      if (detail) expect(result.unmeasured!.detail).toContain(detail);
+      if (suggests) expect(result.suggestion).toContain(suggests);
+      if (notSuggests) expect(result.suggestion).not.toContain(notSuggests);
+    });
+
+    it('a batch holding them all still returns the others, and none passes mode "all"', async () => {
+      const passing = { target: 'Submit', type: 'visible' as const };
+      const failing = { target: 'Submit', type: 'hasText' as const, expected: 'Cancel' };
+      const all = await executor.assertBatch({
+        mode: 'all',
+        assertions: [passing, ...rows.map((r) => r.request), failing],
+      });
+      expect(all.results.map((r) => r.outcome)).toEqual([
+        'passed',
+        ...rows.map(() => 'unmeasured'),
+        'failed',
+      ]);
+      // Main's convention (f67a17d): failedCount counts every non-passing
+      // check; unmeasuredCount is the subset that could not be read.
+      expect(all).toMatchObject({
+        passed: false,
+        passedCount: 1,
+        failedCount: rows.length + 1,
+        unmeasuredCount: rows.length,
       });
 
-      expect(result.passed).toBe(false);
-      expect(result.failureReason).toContain('DOM access');
+      const onlyUnmeasured = await executor.assertBatch({
+        mode: 'all',
+        assertions: [passing, ...rows.map((r) => r.request)],
+      });
+      expect(onlyUnmeasured).toMatchObject({ passed: false, unmeasuredCount: rows.length });
     });
   });
 

@@ -12,15 +12,61 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import {
+  chromium,
+  type Browser,
+  type BrowserContext,
+  type BrowserContextOptions,
+  type Page,
+} from 'playwright';
 import {
   restoreSessionStorageInitScript,
   splitSessionStorageArtifact,
   type StorageStateArtifact,
 } from './storage-state.js';
+import { redactSecrets } from './redact-secrets.js';
 
 /** The two `prefers-color-scheme` values a launch can emulate. */
 export type LaunchColorScheme = 'light' | 'dark';
+
+/**
+ * HAR recording for the launch's browser context: Playwright's own
+ * `recordHar` shape (`{ path, content?, mode?, urlFilter?, omitContent? }`),
+ * passed to `browser.newContext` unchanged.
+ *
+ * Playwright writes the archive when the CONTEXT closes, which the tab's
+ * `close()` does before it closes the browser. A `path` ending in `.zip` with
+ * `content: 'attach'` stores response bodies as files inside the zip.
+ */
+export type LaunchRecordHarOptions = NonNullable<BrowserContextOptions['recordHar']>;
+
+/**
+ * Video recording for the launch's browser context: Playwright's own
+ * `recordVideo` shape (`{ dir, size?, … }`), passed to `browser.newContext`
+ * with two differences. `dir` is required, because without it Playwright keeps
+ * the file in a temporary artifacts directory that is deleted when the browser
+ * closes. And a missing `size` defaults to the launch's viewport, so a frame is
+ * recorded at full CSS-pixel size instead of Playwright's default (the viewport
+ * scaled down to fit 800x800).
+ *
+ * Playwright writes one file per page when the page (or its context) closes;
+ * `tab.page.video()?.path()` names the tab's file, which is complete once
+ * `tab.close()` resolves.
+ */
+export type LaunchRecordVideoOptions = NonNullable<BrowserContextOptions['recordVideo']> & {
+  dir: string;
+};
+
+/** Whether the launch's context lets pages register service workers. */
+export type LaunchServiceWorkersPolicy = NonNullable<BrowserContextOptions['serviceWorkers']>;
+
+/**
+ * Called with the launch's browser context after it is created and before its
+ * first page exists, so whatever it installs (`context.route('**\/*', …)`,
+ * `context.routeWebSocket(…)`, an extra init script) is in place for the very
+ * first request the navigation makes. The launcher awaits it.
+ */
+export type LaunchInitRouter = (context: BrowserContext) => void | Promise<void>;
 
 /**
  * Validate a requested device scale factor, returning it unchanged.
@@ -134,7 +180,10 @@ export interface LaunchHeadlessTabOptions {
    * the Node process's stderr. Default `true`.
    *
    * Every console type (`log`, `info`, `debug`, `warning`, `error`, …) is
-   * written to **stderr** as `[browser.<type>] <text>`, and uncaught page
+   * written to **stderr** as `[browser.<type>] <text>`, followed by
+   * ` @ <url>` when the message carries a source location — for a
+   * `Failed to load resource` error that URL is the resource that failed, so
+   * the line names what returned the 429 or 404. Uncaught page
    * errors as `[browser.pageerror] <message>`. Nothing is forwarded to stdout:
    * stdout is reserved for the embedding process's machine output, which a
    * browser `console.log` would otherwise corrupt.
@@ -208,6 +257,52 @@ export interface LaunchHeadlessTabOptions {
    * refusal there still closes the browser before the launch rejects.
    */
   storageStatePath?: string;
+
+  /**
+   * Record a HAR of every request the context makes, passed to
+   * `newContext({ recordHar })` unchanged (see {@link LaunchRecordHarOptions}).
+   * The file is written when the context closes: the tab's `close()` closes the
+   * context before the browser, so it is complete once `close()` resolves. A
+   * context close that fails (including a HAR that could not be written) is
+   * reported on stderr, like a browser close that fails.
+   *
+   * Backward-compatible: when unset, no HAR is recorded.
+   */
+  recordHar?: LaunchRecordHarOptions;
+
+  /**
+   * Record a video of every page the context opens (see
+   * {@link LaunchRecordVideoOptions}). `dir` must be a non-empty string; a
+   * missing `size` defaults to `{ width: viewportWidth, height: viewportHeight }`.
+   * Checked before Chromium launches, so a malformed value rejects the launch
+   * with no browser to clean up. The file is complete once the tab's `close()`
+   * resolves.
+   *
+   * Backward-compatible: when unset, no video is recorded.
+   */
+  recordVideo?: LaunchRecordVideoOptions;
+
+  /**
+   * `'block'` stops pages registering service workers, passed to
+   * `newContext({ serviceWorkers })`. A service worker answers requests
+   * itself, so they never reach `recordHar` or a route installed by
+   * `initRouter`; block them when either must see every request.
+   *
+   * Default: unset, so Playwright's default (`'allow'`) applies.
+   */
+  serviceWorkers?: LaunchServiceWorkersPolicy;
+
+  /**
+   * Install routes on the context before the first page loads (see
+   * {@link LaunchInitRouter}). Runs after the context and its init scripts are
+   * set up and before `newPage`, so a `context.route('**\/*', …)` it installs
+   * intercepts the first navigation's own document request. If it throws, the
+   * launch fails like any other post-launch step: the browser is closed and the
+   * error is rethrown.
+   *
+   * Backward-compatible: when unset, nothing is installed.
+   */
+  initRouter?: LaunchInitRouter;
 }
 
 export interface HeadlessTab {
@@ -218,9 +313,11 @@ export interface HeadlessTab {
   /** The underlying browser instance. Closing this closes everything. */
   browser: Browser;
   /**
-   * Close the browser and all associated resources. Safe to call multiple
-   * times; subsequent calls resolve immediately. Resolves even when closing
-   * the browser fails: that failure is reported on stderr, not thrown.
+   * Close the context, then the browser and all associated resources. The
+   * context is closed first so a `recordHar` archive is written before the
+   * browser goes away. Safe to call multiple times: every call returns the
+   * first close's promise, so a later caller also waits for it. Resolves even when closing the context or the browser fails:
+   * that failure is reported on stderr, not thrown.
    */
   close(): Promise<void>;
   /**
@@ -370,7 +467,7 @@ export async function waitForUiBridgeRegistration(
   // ever registered" — the single most confusing failure this CLI can emit.
   if (lastStatus === 401 || lastStatus === 403) {
     process.stderr.write(
-      `[ui-bridge] relay ${url} returned HTTP ${lastStatus} for the registration poll` +
+      `[ui-bridge] relay ${redactSecrets(url)} returned HTTP ${lastStatus} for the registration poll` +
         `${auth?.authToken ? ' (the supplied auth token was rejected)' : ' — the relay is auth-gated but no auth token was supplied (pass --auth-token)'}` +
         `. The tab may well have registered; the POLL could not read it.\n`
     );
@@ -440,9 +537,64 @@ async function closeBrowserReportingFailure(browser: Browser, what: string): Pro
   } catch (closeError) {
     const detail = closeError instanceof Error ? closeError.message : String(closeError);
     process.stderr.write(
-      `[ui-bridge] could not close ${what}, so a Chromium may still be running: ${detail}\n`
+      `[ui-bridge] could not close ${what}, so a Chromium may still be running: ${redactSecrets(detail)}\n`
     );
   }
+}
+
+/**
+ * Check a {@link LaunchRecordVideoOptions} and fill in its default `size` (the
+ * viewport). Throws before Chromium launches on a missing or empty `dir`, or a
+ * `size` that is not two positive integers.
+ */
+function resolveRecordVideo(
+  recordVideo: LaunchRecordVideoOptions,
+  viewportWidth: number,
+  viewportHeight: number
+): LaunchRecordVideoOptions {
+  if (
+    typeof recordVideo !== 'object' ||
+    recordVideo === null ||
+    typeof recordVideo.dir !== 'string' ||
+    recordVideo.dir.length === 0
+  ) {
+    throw new Error('recordVideo must be an object with a non-empty string `dir`');
+  }
+  const { size } = recordVideo;
+  if (size !== undefined) {
+    const positiveInt = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n > 0;
+    if (
+      typeof size !== 'object' ||
+      size === null ||
+      !positiveInt(size.width) ||
+      !positiveInt(size.height)
+    ) {
+      throw new Error('recordVideo.size must be { width, height } with positive integer sides');
+    }
+    return recordVideo;
+  }
+  return { ...recordVideo, size: { width: viewportWidth, height: viewportHeight } };
+}
+
+/**
+ * Close a tab's `context`, then its `browser`, reporting either failure on
+ * stderr instead of throwing it.
+ *
+ * The context is closed explicitly, BEFORE the browser, because Playwright
+ * writes a `recordHar` archive on `BrowserContext.close()`; a bare
+ * `browser.close()` would end the context without writing it. The browser is
+ * closed even when the context close fails.
+ */
+async function closeTabReportingFailure(context: BrowserContext, browser: Browser): Promise<void> {
+  try {
+    await context.close();
+  } catch (closeError) {
+    const detail = closeError instanceof Error ? closeError.message : String(closeError);
+    process.stderr.write(
+      `[ui-bridge] could not close the tab's browser context (a recordHar archive or recordVideo file may be missing or incomplete): ${redactSecrets(detail)}\n`
+    );
+  }
+  await closeBrowserReportingFailure(browser, "the tab's browser");
 }
 
 /**
@@ -455,6 +607,35 @@ async function closeBrowserReportingFailure(browser: Browser, what: string): Pro
  */
 function closeAfterFailedLaunch(browser: Browser): Promise<void> {
   return closeBrowserReportingFailure(browser, 'the browser of a failed launch');
+}
+
+/**
+ * The subset of Playwright's `ConsoleMessage` the forwarder reads.
+ * `location` is optional so a message without one still forwards its text.
+ */
+interface ForwardedConsoleMessage {
+  type(): string;
+  text(): string;
+  location?(): { url?: string } | undefined;
+}
+
+/**
+ * Render one forwarded console line: `[browser.<type>] <text>`, plus
+ * ` @ <url>` when Playwright reports a source location. The text of a
+ * `Failed to load resource: ... status of 429` error names no URL; the
+ * location does, and without it a failed load on stderr cannot be attributed.
+ * A location that is absent, empty or throws is omitted, never guessed. The
+ * whole line is redacted (`redactSecrets`): pages log token-bearing URLs.
+ */
+function formatConsoleLine(msg: ForwardedConsoleMessage): string {
+  let url: string;
+  try {
+    url = msg.location?.()?.url ?? '';
+  } catch {
+    url = '';
+  }
+  const suffix = url ? ` @ ${url}` : '';
+  return `${redactSecrets(`[browser.${msg.type()}] ${msg.text()}${suffix}`)}\n`;
 }
 
 /**
@@ -501,12 +682,20 @@ export async function launchHeadlessTab(
     authToken,
     callerUserId,
     pinnedTabId,
+    recordHar,
+    recordVideo,
+    serviceWorkers,
+    initRouter,
   } = options;
 
   if (deviceScaleFactor !== undefined) validateDeviceScaleFactor(deviceScaleFactor);
   if (colorScheme !== undefined && colorScheme !== 'light' && colorScheme !== 'dark') {
     throw new Error(`colorScheme must be 'light' or 'dark' (got ${String(colorScheme)})`);
   }
+  const videoOptions =
+    recordVideo !== undefined
+      ? resolveRecordVideo(recordVideo, viewportWidth, viewportHeight)
+      : undefined;
 
   // Resolve the storageState seed. When a path is given we READ the file here
   // (rather than handing the path to Playwright) so we can split off the custom
@@ -545,6 +734,9 @@ export async function launchHeadlessTab(
       ...(colorScheme !== undefined ? { colorScheme } : {}),
       userAgent,
       ...(storageStateSeed ? { storageState: storageStateSeed as never } : {}),
+      ...(recordHar !== undefined ? { recordHar } : {}),
+      ...(videoOptions !== undefined ? { recordVideo: videoOptions } : {}),
+      ...(serviceWorkers !== undefined ? { serviceWorkers } : {}),
     });
 
     // sessionStorage restore (Playwright's storageState can't carry it). The
@@ -564,6 +756,12 @@ export async function launchHeadlessTab(
       await context.addInitScript({ content });
     }
 
+    // Caller routes go in before the first page exists, so they intercept the
+    // first navigation's own requests, its document included.
+    if (initRouter) {
+      await initRouter(context);
+    }
+
     const page = await context.newPage();
 
     if (forwardConsole) {
@@ -571,10 +769,10 @@ export async function launchHeadlessTab(
       // caller such as inject-cli emits one JSON line per action there, and a
       // `[browser.log]` line interleaved with them breaks its consumer's parse.
       page.on('console', (msg) => {
-        process.stderr.write(`[browser.${msg.type()}] ${msg.text()}\n`);
+        process.stderr.write(formatConsoleLine(msg));
       });
       page.on('pageerror', (err) => {
-        process.stderr.write(`[browser.pageerror] ${err.message}\n`);
+        process.stderr.write(`${redactSecrets(`[browser.pageerror] ${err.message}`)}\n`);
       });
     }
 
@@ -602,12 +800,12 @@ export async function launchHeadlessTab(
       tabId = result.tabId;
     }
 
-    let closed = false;
-    const close = async (): Promise<void> => {
-      if (closed) return;
-      // Set before the await, so a second call, even a concurrent one, is a no-op.
-      closed = true;
-      await closeBrowserReportingFailure(browser, "the tab's browser");
+    // Every call returns the FIRST close's promise, so a concurrent second
+    // caller also waits until the context (and any recordHar archive) is closed.
+    let closing: Promise<void> | undefined;
+    const close = (): Promise<void> => {
+      closing ??= closeTabReportingFailure(context, browser);
+      return closing;
     };
 
     const navigate = async (nextUrl: string): Promise<void> => {

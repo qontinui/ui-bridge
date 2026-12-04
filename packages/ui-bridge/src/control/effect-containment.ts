@@ -17,7 +17,9 @@
 
 import type { IRElementCriteria } from '../react/ir-types';
 import { impliedAriaRole } from '../core/element-kind';
+import { requestedRole, roleAttrForMatching } from '../core/aria-role';
 import type { SemanticSnapshot, ElementChange, ElementModification } from '../ai/types';
+import type { ConcurrentChange, ConcurrentObservations } from './action-window-registry';
 import type {
   PredictedDelta,
   ObservedDelta,
@@ -25,6 +27,7 @@ import type {
   EffectCause,
   EffectOutcome,
   EffectVerification,
+  OcclusionAbsorption,
 } from './effect-types';
 
 // ---------------------------------------------------------------------------
@@ -53,14 +56,17 @@ function criteriaMatchesChange(criteria: IRElementCriteria, change: ElementChang
   if (criteria.id !== undefined && !idMatches(criteria.id, change.elementId)) {
     return false;
   }
-  // `role` is matched against the change's `type`/`semanticType` (the diff
-  // does not surface ARIA role on appeared/disappeared changes), and against
-  // the ARIA role its type implies: a predicted `textbox` is a native <input>
-  // as much as an ARIA one.
-  if (criteria.role !== undefined) {
-    const role = criteria.role.toLowerCase();
-    const type = change.type?.toLowerCase() ?? '';
-    const semanticType = change.semanticType?.toLowerCase() ?? '';
+  // `role` is read by the one role-query rule (`requestedRole` in
+  // `core/aria-role`): the first recognised token, else the ASCII-folded
+  // value, and a blank request names no role, so it constrains nothing. It is
+  // matched against the change's `type`/`semanticType` (the diff does not
+  // surface ARIA role on appeared/disappeared changes), folded the same way,
+  // and against the ARIA role the folded type implies: a predicted `textbox`
+  // is a native <input> as much as an ARIA one.
+  const role = requestedRole(criteria.role);
+  if (role !== null) {
+    const type = roleAttrForMatching(change.type) ?? '';
+    const semanticType = roleAttrForMatching(change.semanticType) ?? '';
     if (type !== role && semanticType !== role && impliedAriaRole(type) !== role) return false;
   }
   if (criteria.text !== undefined) {
@@ -245,10 +251,122 @@ function stateDeactivatedInObserved(state: string, observed: ObservedDelta): boo
 }
 
 // ---------------------------------------------------------------------------
+// Declared-overlay occlusion (`PredictedDelta.coveredBy`, plan D1)
+// ---------------------------------------------------------------------------
+
+/**
+ * The registered occluder a `coveredBy` criterion names, when the element's
+ * attribution on its NOT-visible side reads `visibilityReason: 'occluded'`
+ * and its `occludedBy` matches a criterion's `id` (exact or glob). Every
+ * other reason — `clipped`, `hidden`, `off-screen`, `no-layout`, none —
+ * returns `undefined`, as does an occluder no criterion names. `occludedBy`
+ * is a registry id only when the occluder (or an ancestor) carries
+ * `data-ui-bridge-id`; an unregistered overlay is a DOM descriptor
+ * (`div.menu`), which a criterion naming registry ids does not match, so it
+ * reads `Surprise`, never a silent pass. Only the criterion's `id` is read.
+ */
+function declaredOccluder(
+  visibilityReason: string | undefined,
+  occludedBy: string | undefined,
+  coveredBy: readonly IRElementCriteria[] | undefined
+): string | undefined {
+  if (coveredBy === undefined || coveredBy.length === 0) return undefined;
+  if (visibilityReason !== 'occluded' || occludedBy === undefined) return undefined;
+  const named = coveredBy.some((c) => c.id !== undefined && idMatches(c.id, occludedBy));
+  return named ? occludedBy : undefined;
+}
+
+/**
+ * Does `coveredBy` absorb this observed modification? Only a `visible`
+ * change qualifies (D1):
+ *   - `true → false` (covered): read the element's POST state;
+ *   - `false → true` (uncovered): read its PRE state.
+ * The state is looked up by element id in the corresponding snapshot. Any
+ * other property, direction or missing state is not absorbed.
+ */
+const ELEMENT_INDEX = new WeakMap<
+  SemanticSnapshot,
+  Map<string, SemanticSnapshot['elements'][number]>
+>();
+
+/** id -> element for one snapshot, built once per snapshot so absorbing M changes costs O(M + N). */
+function elementIndex(
+  snapshot: SemanticSnapshot
+): Map<string, SemanticSnapshot['elements'][number]> {
+  let index = ELEMENT_INDEX.get(snapshot);
+  if (index === undefined) {
+    index = new Map();
+    for (const el of snapshot.elements) if (!index.has(el.id)) index.set(el.id, el);
+    ELEMENT_INDEX.set(snapshot, index);
+  }
+  return index;
+}
+
+function occlusionAbsorption(
+  mod: ElementModification,
+  coveredBy: readonly IRElementCriteria[] | undefined,
+  omegaPre: SemanticSnapshot,
+  omegaPost: SemanticSnapshot
+): OcclusionAbsorption | undefined {
+  if (mod.property !== 'visible') return undefined;
+  let direction: OcclusionAbsorption['direction'];
+  let hiddenSide: SemanticSnapshot;
+  if (mod.from === 'true' && mod.to === 'false') {
+    direction = 'covered';
+    hiddenSide = omegaPost;
+  } else if (mod.from === 'false' && mod.to === 'true') {
+    direction = 'uncovered';
+    hiddenSide = omegaPre;
+  } else {
+    return undefined;
+  }
+  const state = elementIndex(hiddenSide).get(mod.elementId)?.state;
+  const by = declaredOccluder(state?.visibilityReason, state?.occludedBy, coveredBy);
+  return by === undefined ? undefined : { elementId: mod.elementId, by, direction };
+}
+
+/** Is a modification covered by an `elementsModify` prediction or a state (de)activation? */
+function modificationPredicted(predicted: PredictedDelta, mod: ElementModification): boolean {
+  const covered = (predicted.elementsModify ?? []).some((m) =>
+    criteriaMatchesModification(m.criteria, Object.keys(m.expect ?? {}), mod)
+  );
+  // A modification can also realise a predicted state (de)activation.
+  const coveredByState =
+    (predicted.stateActivates ?? []).some((s) => idMatches(s, mod.elementId)) ||
+    (predicted.stateDeactivates ?? []).some((s) => idMatches(s, mod.elementId));
+  return covered || coveredByState;
+}
+
+/**
+ * The observed modifications `coveredBy` absorbs, in observation order. A
+ * modification an explicit prediction already covers is not listed — it was
+ * predicted, not absorbed.
+ */
+function absorbedOcclusions(
+  predicted: PredictedDelta,
+  observed: ObservedDelta,
+  omegaPre: SemanticSnapshot,
+  omegaPost: SemanticSnapshot
+): Map<ElementModification, OcclusionAbsorption> {
+  const out = new Map<ElementModification, OcclusionAbsorption>();
+  if (predicted.coveredBy === undefined) return out;
+  for (const mod of observed.modified) {
+    if (modificationPredicted(predicted, mod)) continue;
+    const absorption = occlusionAbsorption(mod, predicted.coveredBy, omegaPre, omegaPost);
+    if (absorption !== undefined) out.set(mod, absorption);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // O ⊆ P — every observed change was predicted (nothing extra)
 // ---------------------------------------------------------------------------
 
-function observedSubsetOfPredicted(predicted: PredictedDelta, observed: ObservedDelta): boolean {
+function observedSubsetOfPredicted(
+  predicted: PredictedDelta,
+  observed: ObservedDelta,
+  absorbed: ReadonlyMap<ElementModification, OcclusionAbsorption>
+): boolean {
   const appearCriteria = predicted.elementsAppear ?? [];
   const stateActivates = predicted.stateActivates ?? [];
   for (const change of observed.appeared) {
@@ -269,16 +387,9 @@ function observedSubsetOfPredicted(predicted: PredictedDelta, observed: Observed
     if (!predictedByDisappear && !predictedByState) return false;
   }
 
-  const modifyPredictions = predicted.elementsModify ?? [];
   for (const mod of observed.modified) {
-    const covered = modifyPredictions.some((m) =>
-      criteriaMatchesModification(m.criteria, Object.keys(m.expect ?? {}), mod)
-    );
-    // A modification can also realise a predicted state (de)activation.
-    const coveredByState =
-      stateActivates.some((s) => idMatches(s, mod.elementId)) ||
-      stateDeactivates.some((s) => idMatches(s, mod.elementId));
-    if (!covered && !coveredByState) return false;
+    // Predicted explicitly, or a `visible` change a declared overlay absorbs.
+    if (!modificationPredicted(predicted, mod) && !absorbed.has(mod)) return false;
   }
 
   if (observed.navigatedTo !== undefined) {
@@ -356,20 +467,35 @@ function detectActiveNegation(
  *   - else ¬P⊆O ∧ activeNegation → `Contradiction`.
  *   - else (¬P⊆O ∧ ¬activeNegation) → `Failure`.
  *
- * Mixed-cause downgrade: if `cause === 'mixed'` and the outcome would be
- * `Confirmed`, it is downgraded to `Surprise` (a concurrent observational
- * change happened alongside the causal one).
+ * Declared-overlay occlusion: `omegaPost` is read only to resolve
+ * {@link PredictedDelta.coveredBy} — a `visible` `true → false` modification
+ * whose POST state reads `occluded` by a named overlay (and `false → true`
+ * from the PRE state) counts as predicted for O ⊆ P and is listed in
+ * `occlusionAbsorbed`. `observed` must be the UNCAPPED diff
+ * (`computeDiff(..., { maxModifications: Infinity })`): a modification the
+ * diff dropped is invisible to O ⊆ P.
+ *
+ * Attribution downgrade: if `cause` is `'mixed'` or `'unknown'` and the
+ * outcome would be `Confirmed`, it is downgraded to `Surprise`. `'mixed'`: a
+ * concurrent observational change happened alongside the causal one.
+ * `'unknown'`: the action's window expired before the settle, so a later
+ * concurrent change could not have been seen and a clean confirmation cannot
+ * be claimed. Consumers that read `outcome` alone (the runner's effect_check
+ * step) must not see `Confirmed` for a cycle whose attribution is not
+ * established.
  */
 export function computeVerification(
   predicted: PredictedDelta,
   observed: ObservedDelta,
   omegaPre: SemanticSnapshot,
+  omegaPost: SemanticSnapshot,
   scope: ObservabilityScope,
   cause: EffectCause,
   durationMs: number
 ): EffectVerification {
+  const absorbed = absorbedOcclusions(predicted, observed, omegaPre, omegaPost);
   const predictedSubsetObserved = predictedSubsetOfObserved(predicted, observed);
-  const observedSubsetPredicted = observedSubsetOfPredicted(predicted, observed);
+  const observedSubsetPredicted = observedSubsetOfPredicted(predicted, observed, absorbed);
   const activeNegation = detectActiveNegation(predicted, observed, omegaPre);
   const coverage = computeCoverage(predicted, scope);
 
@@ -386,13 +512,14 @@ export function computeVerification(
     outcome = 'Failure';
   }
 
-  // Mixed-cause downgrade: a concurrent observational change muddies a clean
-  // confirmation.
-  if (cause === 'mixed' && outcome === 'Confirmed') {
+  // Attribution downgrade: a concurrent observational change ('mixed') or an
+  // attribution that could not be established ('unknown') both rule out a
+  // clean confirmation.
+  if ((cause === 'mixed' || cause === 'unknown') && outcome === 'Confirmed') {
     outcome = 'Surprise';
   }
 
-  return {
+  const verification: EffectVerification = {
     outcome,
     predicted,
     observed,
@@ -405,4 +532,100 @@ export function computeVerification(
     cause,
     durationMs,
   };
+  if (predicted.coveredBy !== undefined) {
+    verification.occlusionAbsorbed = [...absorbed.values()];
+  }
+  return verification;
+}
+
+// ---------------------------------------------------------------------------
+// Concurrent attribution — is a recorded background change the action's own?
+// ---------------------------------------------------------------------------
+
+/**
+ * The elements an action owns for concurrent attribution: ids (exact or glob)
+ * it may change itself — the acting element, a component's id and registered
+ * element ids — and its declared {@link ./effect-types#EffectSignature}
+ * `incidental` UI criteria (progress, spinner, busy state).
+ */
+export interface OwnedElements {
+  elementIds: readonly string[];
+  incidental: readonly IRElementCriteria[];
+}
+
+/** Does `pre` already reflect this change (the observer diffed across the window start)? */
+function preReflects(change: ConcurrentChange, pre: SemanticSnapshot): boolean {
+  if (change.elementId === undefined) return false;
+  const id = change.elementId;
+  const inPre = pre.elements.some((el) => el.id === id);
+  if (change.kind === 'appeared') return inPre;
+  if (change.kind === 'disappeared') return !inPre;
+  return false;
+}
+
+/**
+ * Decide whether a window's recorded concurrent observations include a change
+ * the action did NOT cause. Returns `true` when a foreign change exists (the
+ * verifier then reports `'mixed'`), `false` when every recorded change is the
+ * action's own (or nothing was recorded).
+ *
+ * Rules, in order — each failing toward the honest `'mixed'`:
+ *   1. an overflowed change list is foreign (what was dropped is unknown);
+ *   2. a non-`page` change naming no element is foreign (unattributable);
+ *   3. a `page` (URL) change is owned only when the prediction carries
+ *      `navigationTo`;
+ *   4. a change `pre` already reflects is dropped — the observer diffs tick to
+ *      tick, so a tick inside the window can report a change made before the
+ *      action started. Only `appeared` / `disappeared` can be checked against
+ *      `pre`; a pre-window `modified` / `content` change first seen by a tick
+ *      inside the window reads foreign (fails toward `mixed`, never `causal`);
+ *   5. a change is owned when its id matches an owned id, or it satisfies a
+ *      predicted criterion or an `incidental` criterion;
+ *   6. a `'modified'` `visible` change is owned when a declared overlay
+ *      absorbs it — the same D1 rule containment applies: the attribution the
+ *      observer recorded from the element's not-visible side reads `occluded`
+ *      by an occluder `predicted.coveredBy` names. Recorded per tick, so an
+ *      element covered then uncovered inside one window is exact both times;
+ *   7. anything else is foreign.
+ *
+ * Deliberately NOT owned: ids in the post-vs-pre net delta. A transient
+ * spinner is in neither snapshot, and a persistent concurrent change already
+ * breaks O ⊆ P, so excluding the net delta would only relabel a real
+ * concurrent change as `'causal'`.
+ */
+export function attributeConcurrentChanges(
+  obs: ConcurrentObservations,
+  predicted: PredictedDelta,
+  owned: OwnedElements,
+  pre: SemanticSnapshot
+): boolean {
+  if (obs.overflow) return true;
+  const criteria = [...predictedCriteria(predicted), ...owned.incidental];
+  for (const change of obs.changes) {
+    if (change.kind === 'page') {
+      if (predicted.navigationTo === undefined) return true;
+      continue;
+    }
+    if (change.elementId === undefined) return true;
+    if (preReflects(change, pre)) continue;
+    const id = change.elementId;
+    if (owned.elementIds.some((pattern) => idMatches(pattern, id))) continue;
+    if (
+      change.kind === 'modified' &&
+      change.property === 'visible' &&
+      declaredOccluder(change.visibilityReason, change.occludedBy, predicted.coveredBy) !==
+        undefined
+    ) {
+      continue;
+    }
+    const asChange: ElementChange = {
+      elementId: id,
+      description: change.description ?? '',
+      type: change.type ?? '',
+      semanticType: change.semanticType,
+    };
+    if (criteria.some((c) => criteriaMatchesChange(c, asChange))) continue;
+    return true;
+  }
+  return false;
 }

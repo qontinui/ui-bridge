@@ -4,7 +4,15 @@
  * Register a native element with UI Bridge for control and observation.
  */
 
-import { useRef, useEffect, useLayoutEffect, useCallback, useMemo, useState } from 'react';
+import {
+  useRef,
+  useEffect,
+  useInsertionEffect,
+  useLayoutEffect,
+  useCallback,
+  useMemo,
+  useState,
+} from 'react';
 import { StyleSheet } from 'react-native';
 import type {
   NativeElementType,
@@ -76,6 +84,15 @@ interface LayoutEventData {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyHandler = (...args: any[]) => any;
+
+/** The function-valued entries of a `handlers` option: what reaches the registry. */
+function pickHandlerProps(handlers: Record<string, unknown>): Record<string, unknown> {
+  const fnProps: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(handlers)) {
+    if (typeof value === 'function') fnProps[key] = value;
+  }
+  return fnProps;
+}
 
 /**
  * A press handler for `button`/`pressable` types. Matches the loose RN
@@ -383,7 +400,6 @@ export function useUIElement(options: UseUIElementOptionsHandlersOptional): UseU
   const bridge = useUIBridgeNativeOptional();
   const [registered, setRegistered] = useState(false);
   const [_layout, setLayout] = useState<NativeLayout | null>(null);
-  const propsRef = useRef<Record<string, unknown>>({});
   // Authoritative registration tracking. See the web `useUIElement` for
   // rationale: consumers commonly pass inline `style`/`stateStyles` objects,
   // and threading the `registered` state into the register useCallback's deps
@@ -397,11 +413,23 @@ export function useUIElement(options: UseUIElementOptionsHandlersOptional): UseU
   // call site republishes the same string on its own".
   const autoPublishedLabelRef = useRef<string | undefined>(undefined);
 
-  // Latest bridge for the ref interceptor below. React attaches/detaches
-  // refs during the commit phase — outside any effect closure — so the
-  // interceptor reads the live bridge through this ref.
+  // The committed bridge, for the ref interceptor below. React attaches and
+  // detaches refs during the commit, outside any effect closure, so the
+  // interceptor reads the bridge through this ref.
+  //
+  // Refreshed in an INSERTION effect, not in the render body. A render-phase
+  // write let an abandoned render (a `startTransition` render that suspends)
+  // swap in a bridge that never committed. A later detach, from a child that
+  // re-rendered without this component, would then write `visible: false` into
+  // the wrong registry. Insertion effects run in the mutation phase, so they
+  // run before React attaches this commit's refs in the layout phase. The
+  // interceptor therefore always sees the bridge of the latest commit. A layout
+  // effect would run too late: a child's ref attaches before its parent's
+  // layout effects.
   const bridgeRef = useRef(bridge);
-  bridgeRef.current = bridge;
+  useInsertionEffect(() => {
+    bridgeRef.current = bridge;
+  }, [bridge]);
 
   // Element ref with attach/detach interception.
   //
@@ -542,12 +570,17 @@ export function useUIElement(options: UseUIElementOptionsHandlersOptional): UseU
   const unregister = useCallback(() => {
     if (!bridge || !registeredRef.current) return;
 
-    bridge.registry.unregisterElement(registeredIdRef.current ?? id);
+    // Pass the ref this instance registered with, so the registry deletes the
+    // entry only if THIS instance still owns the id. A slot-keyed id can be
+    // held by another instance by the time this one unmounts, and deleting
+    // that entry would strand it: still mounted, with no registry entry.
+    bridge.registry.unregisterElement(registeredIdRef.current ?? id, ref);
     registeredRef.current = false;
     registeredIdRef.current = null;
     autoPublishedLabelRef.current = undefined;
     setRegistered(false);
-  }, [bridge, id]);
+    // `ref` is the once-per-hook interceptor object, so it is identity-stable.
+  }, [bridge, id, ref]);
 
   // Keep `onStateChange` in a ref so the layout callback doesn't get
   // re-created (and thereby miss the first layout event) when the consumer
@@ -760,19 +793,26 @@ export function useUIElement(options: UseUIElementOptionsHandlersOptional): UseU
   // Auto-register handler props (onPress, onChangeText, etc.) when provided.
   // We use a ref to track which keys were last registered so we can clear
   // stale handlers on cleanup or when the handlers object changes.
+  //
+  // A LAYOUT effect, so the registry changes in the commit that rendered the
+  // handlers. A passive effect runs a whole task after a non-discrete commit.
+  // In that gap, a bridge `press` ran the PREVIOUS render's `onPress`, and a
+  // handler the commit had dropped was still called. Here the cleanup and the
+  // re-run land in the same commit, so a dropped `onPress` is gone at commit and
+  // a press fails "No press handler found on element", as it does in steady
+  // state. React Native has no server render, so no isomorphic helper is
+  // needed. The layout mount also re-runs on a Suspense reveal, which puts the
+  // handlers back on the entry the reveal re-registers.
+  //
+  // Every write passes `ref`, the ref this instance registered with. When
+  // another instance holds the same id now (slot-keyed ids, last-write-wins
+  // registration), these handlers neither land on its entry nor clear its.
   const registeredHandlerKeysRef = useRef<string[]>([]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!bridge || !registered || !handlersProp) return;
 
-    // Filter to only function values
-    const fnProps: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(handlersProp)) {
-      if (typeof value === 'function') {
-        fnProps[key] = value;
-      }
-    }
-
+    const fnProps = pickHandlerProps(handlersProp);
     const newKeys = Object.keys(fnProps);
 
     // Clear any previously registered keys that are no longer present
@@ -782,11 +822,11 @@ export function useUIElement(options: UseUIElementOptionsHandlersOptional): UseU
       for (const key of removedKeys) {
         cleared[key] = undefined;
       }
-      bridge.registry.updateElementProps(id, cleared);
+      bridge.registry.updateElementProps(id, cleared, ref);
     }
 
     if (newKeys.length > 0) {
-      bridge.registry.updateElementProps(id, fnProps);
+      bridge.registry.updateElementProps(id, fnProps, ref);
     }
     registeredHandlerKeysRef.current = newKeys;
 
@@ -797,11 +837,36 @@ export function useUIElement(options: UseUIElementOptionsHandlersOptional): UseU
         for (const key of registeredHandlerKeysRef.current) {
           cleared[key] = undefined;
         }
-        bridge.registry.updateElementProps(id, cleared);
+        bridge.registry.updateElementProps(id, cleared, ref);
         registeredHandlerKeysRef.current = [];
       }
     };
-  }, [bridge, registered, id, handlersProp]);
+    // `ref` is the once-per-hook interceptor object, so it is identity-stable.
+  }, [bridge, registered, id, handlersProp, ref]);
+
+  // The same handlers once more, after the passive flush.
+  //
+  // `register()` runs in a passive effect, AFTER the layout effect above, and
+  // `registerElement` replaces the entry, props included. That happens on an
+  // `id` change (a recycled list cell) and on a `bridge` change. The provider
+  // hands out a new bridge when its server starts, so every element
+  // registered before the server came up re-registers.
+  //
+  // The render that follows such a swap bails out, because `registered` ends
+  // where it started. Its effects never commit, so without this the new entry
+  // would keep no handlers at all. The passive effect this hook used before
+  // ran after the re-registration, so it never had that hole.
+  //
+  // Re-applying this commit's own handlers cannot publish anything stale:
+  // React flushes a commit's passive effects before it starts the next
+  // commit. A dropped handler stays dropped. The layout cleanup cleared it,
+  // and this returns on the same guard.
+  useEffect(() => {
+    if (!bridge || !registered || !handlersProp) return;
+    const fnProps = pickHandlerProps(handlersProp);
+    if (Object.keys(fnProps).length === 0) return;
+    bridge.registry.updateElementProps(id, fnProps, ref);
+  }, [bridge, registered, id, handlersProp, ref]);
 
   // Keep the registry's `state.value` in sync with the controlled `value`
   // prop. RN controlled inputs re-render with a new `value` on every
@@ -810,13 +875,49 @@ export function useUIElement(options: UseUIElementOptionsHandlersOptional): UseU
   // the last bridge-driven `type`/`setValue`. Guarded on `registered` so the
   // write lands after registration; `updateElementState` is a no-op for
   // unknown ids anyway.
-  useEffect(() => {
+  //
+  // A LAYOUT effect, for the same reason as the handlers effect above: a
+  // passive sync left a bridge read between commit and passive flush
+  // returning the previous render's value. The write emits
+  // `element:stateChanged`, which is safe at layout time. Only the HTTP
+  // server's wait loop and the WS event bridge listen to it; no SDK React hook
+  // does. The write is owner-guarded by `ref`, like the handlers.
+  useLayoutEffect(() => {
     if (!bridge || !registered) return;
     if (typeof valueProp !== 'string') return;
     const current = bridge.registry.getElement(id)?.getState().value;
     if (current === valueProp) return;
-    bridge.registry.updateElementState(id, { value: valueProp });
-  }, [bridge, registered, id, valueProp]);
+    bridge.registry.updateElementState(id, { value: valueProp }, ref);
+    // `ref` is the once-per-hook interceptor object, so it is identity-stable.
+  }, [bridge, registered, id, valueProp, ref]);
+
+  // Publish the COMMITTED `customActions` at every commit.
+  //
+  // `register()` publishes them once, and its effect re-runs only on
+  // `[autoRegister, bridge, id]`. Until now the registry held the mount-time
+  // object for the life of the registration. A handler whose closure changed
+  // kept running stale, an action a later render added was refused, and one it
+  // withdrew stayed advertised and callable.
+  //
+  // The executor reads `element.customActions[action].handler` per call, and
+  // the snapshot reads the field when it is built. So one pointer write per
+  // commit is the whole fix, and the advertised set, each action's `effect` and
+  // the handler that runs all come from this commit's object. `undefined`
+  // CLEARS the field, so a dropped option withdraws every action; the
+  // executor's own fallthrough then refuses the action `UNKNOWN_ACTION`, as in
+  // steady state.
+  //
+  // The write goes to the id this instance REGISTERED, guarded by the ref it
+  // registered with, so a second instance holding the same id keeps its own
+  // actions. No deps: the option is usually an inline literal, and the setter
+  // skips an unchanged object. This is declared after the unregister-at-commit
+  // effect, so a Suspense reveal re-registers first and this then re-applies the
+  // committed set.
+  useLayoutEffect(() => {
+    const ownedId = registeredIdRef.current;
+    if (!bridge || ownedId === null) return;
+    bridge.registry.setElementCustomActions(ownedId, customActions, ref);
+  });
 
   // Keep the registry's label in sync with the `label` OPTION — automatically.
   //
@@ -859,17 +960,6 @@ export function useUIElement(options: UseUIElementOptionsHandlersOptional): UseU
       testId: id,
     });
   }, [bridge, registered, id, label]);
-
-  // Update props for action execution (allows accessing onPress, onChangeText, etc.)
-  const _updateProps = useCallback(
-    (props: Record<string, unknown>) => {
-      propsRef.current = { ...propsRef.current, ...props };
-      if (bridge && registered) {
-        bridge.registry.updateElementProps(id, props);
-      }
-    },
-    [bridge, registered, id]
-  );
 
   // Get state
   const getState = useCallback((): NativeElementState | null => {
@@ -1009,8 +1099,33 @@ export function useUIElement(options: UseUIElementOptionsHandlersOptional): UseU
  * ```
  */
 export interface UseUIElementWithPropsReturn extends UseUIElementReturn {
-  /** Capture props for action execution */
+  /**
+   * Capture props for action execution. Call it from the render body. The
+   * props are published when that render commits, so a render React abandons
+   * never reaches the registry. A call made after the render committed (from
+   * an effect or a handler) publishes immediately.
+   *
+   * Keys merge across calls and renders. A key that a later render does not
+   * pass keeps its last published value. The function is created per render,
+   * because it writes into that render's stage, so its identity is not stable.
+   * Listing it in an effect's deps re-runs that effect at each commit. That is
+   * safe as long as the effect does not set state; prefer listing the captured
+   * values.
+   */
   captureProps: (props: Record<string, unknown>) => void;
+}
+
+/**
+ * What one render passed to `captureProps`. Each render gets its own stage, and
+ * only the render that COMMITS publishes it. A render React abandons (a
+ * `startTransition` render that suspends, an interrupted concurrent render, a
+ * StrictMode double render) takes its captures with it.
+ */
+interface CapturedPropsStage {
+  /** The merged props of every `captureProps` call this render made. */
+  props: Record<string, unknown> | undefined;
+  /** Set by this render's commit. After that, a call publishes immediately. */
+  committed: boolean;
 }
 
 /**
@@ -1032,15 +1147,67 @@ export function useUIElementWithProps<T extends NativeElementType = NativeElemen
   // no onPress ever lands in the registry, regardless of the cast.
   const elementReturn = useUIElement(options as unknown as UseUIElementOptions<'view'>);
   const bridge = useUIBridgeNativeOptional();
+  // `ref` is what `useUIElement` registered with. Every write below passes it
+  // as the registry's ownership guard, so captures never land on the entry of
+  // another instance holding the same id.
+  const { registered, ref } = elementReturn;
 
-  const captureProps = useCallback(
-    (props: Record<string, unknown>) => {
-      if (bridge && elementReturn.registered) {
-        bridge.registry.updateElementProps(options.id, props);
-      }
-    },
-    [bridge, elementReturn.registered, options.id]
-  );
+  // `captureProps` is called from the render body, and it used to write the
+  // registry right there. A render that React then abandoned still published
+  // its handlers, so a bridge `press` could run an `onPress` that never
+  // committed. Each render now stages its captures in its own object, and the
+  // layout effect of the render that COMMITS publishes exactly that stage.
+  //
+  // A single ref shared by every render would not be enough. Abandoned renders
+  // write it too, so their keys would ride into the next commit. A Suspense
+  // reveal re-runs this effect without a render, and with a shared ref it would
+  // re-publish whatever render ran last.
+  //
+  // That is also why `captureProps` is created per render rather than
+  // memoized. A stable function cannot tell a call from the render body, which
+  // must wait for that render's commit, from a call made after the commit,
+  // which must publish now. A render that never commits leaves nothing behind
+  // that such a function could check. A stable `captureProps` would therefore
+  // either let abandoned renders publish again, or drop or delay effect-time
+  // calls, and effect-time callers are exactly the ones that list it in deps.
+  // Listing this one in an effect's deps re-runs that effect at each commit,
+  // and its call publishes at once. That is safe as long as the effect does
+  // not set state; prefer listing the captured values instead.
+  const stage: CapturedPropsStage = { props: undefined, committed: false };
+  const captureProps = (props: Record<string, unknown>) => {
+    stage.props = { ...stage.props, ...props };
+    // Called after this render committed, from an effect or a handler. There
+    // is no commit left to wait for, so publish now, as this always did.
+    if (stage.committed && bridge && registered) {
+      bridge.registry.updateElementProps(options.id, props, ref);
+    }
+  };
+
+  // No deps: every commit publishes its own render's captures. A Suspense
+  // reveal re-runs layout effects without re-rendering, so this also puts the
+  // captures back on the entry that the reveal re-registered.
+  useLayoutEffect(() => {
+    stage.committed = true;
+    if (!bridge || !registered || !stage.props) return;
+    bridge.registry.updateElementProps(options.id, stage.props, ref);
+  });
+
+  // The same stage once more, after the passive flush. `useUIElement`
+  // (re-)registers in a passive effect, which runs AFTER the layout effect
+  // above and replaces the entry: on an `id` change (a recycled list cell) or
+  // a `bridge` change. The render that follows such a swap bails out, because
+  // `registered` ends where it started, so its effects never commit and no
+  // later commit puts the captures back. The render-phase write used to cover
+  // that render; this covers it now.
+  //
+  // It runs after the auto-register effect, because `useUIElement` declared
+  // that one first. Re-applying this commit's own stage cannot publish anything
+  // stale: React flushes a commit's passive effects before it starts the next
+  // commit.
+  useEffect(() => {
+    if (!bridge || !registered || !stage.props) return;
+    bridge.registry.updateElementProps(options.id, stage.props, ref);
+  });
 
   return {
     ...elementReturn,

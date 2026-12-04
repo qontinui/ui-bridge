@@ -17,12 +17,24 @@ import type {
   SignalTransitionCallback,
 } from './types';
 import { classList } from '../core/class-name';
+import { explicitRoleSelector, hasExplicitAriaRole } from '../core/a11y';
+
+/**
+ * The selector a `role="progressbar"` indicator is reported under. It is a
+ * label, not the query: the role is decided by `hasExplicitAriaRole` over
+ * the elements nominated by the progressbar role token (ARIA role tokens are case-insensitive and the first
+ * recognised one wins), so `role="ProgressBar"` and `role="x-custom
+ * progressbar"` are indicators where the attribute selector would miss them.
+ * The label names the KIND of indicator; it is not promised to re-select the
+ * element in a browser (a `role="ProgressBar"` hit does not match it there).
+ */
+const PROGRESSBAR_SELECTOR = '[role="progressbar"]';
 
 /** Common loading indicator CSS selectors */
 const DEFAULT_LOADING_SELECTORS = [
   // ARIA
   '[aria-busy="true"]',
-  '[role="progressbar"]',
+  PROGRESSBAR_SELECTOR,
 
   // Common class conventions
   '.loading',
@@ -52,6 +64,20 @@ const DEFAULT_LOADING_SELECTORS = [
   '[data-pending="true"]',
   '[data-state="loading"]',
 ];
+
+/**
+ * The elements a configured selector names: for {@link PROGRESSBAR_SELECTOR},
+ * every element whose explicit role is progressbar; for any other, the
+ * elements it matches. In document order. Throws on an invalid selector.
+ */
+function queryIndicatorSelector(selector: string): HTMLElement[] {
+  if (selector === PROGRESSBAR_SELECTOR) {
+    return Array.from(
+      document.querySelectorAll<HTMLElement>(explicitRoleSelector(['progressbar']))
+    ).filter((el) => hasExplicitAriaRole(el, 'progressbar'));
+  }
+  return Array.from(document.querySelectorAll<HTMLElement>(selector));
+}
 
 /** CSS animation names that typically indicate loading */
 const LOADING_ANIMATION_KEYWORDS = [
@@ -89,6 +115,10 @@ export class LoadingIndicatorDetector implements IdleSignal<LoadingIndicatorSign
 
   install(): void {
     if (this.installed) return;
+    // No DOM to observe in a server runtime (Node, a Next.js route handler):
+    // stay uninstalled rather than throw. `createHandlers` builds no idle
+    // detector there at all, so no route reports this unobserved reading.
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
     this.installed = true;
 
     // Do initial scan
@@ -108,7 +138,8 @@ export class LoadingIndicatorDetector implements IdleSignal<LoadingIndicatorSign
       childList: true,
       attributes: true,
       subtree: true,
-      attributeFilter: ['class', 'aria-busy', 'data-loading', 'data-pending', 'data-state'],
+      // `role` too: a role change alone can make (or unmake) a progressbar.
+      attributeFilter: ['class', 'aria-busy', 'data-loading', 'data-pending', 'data-state', 'role'],
     });
   }
 
@@ -199,10 +230,8 @@ export class LoadingIndicatorDetector implements IdleSignal<LoadingIndicatorSign
       const check = () => {
         this.scan();
         const matchingSelector = this.selectors.includes(selector) ? selector : undefined;
-        const hasMatch = matchingSelector
-          ? document.querySelector(selector) !== null &&
-            this.isElementVisible(document.querySelector(selector) as HTMLElement)
-          : false;
+        const first = matchingSelector ? (queryIndicatorSelector(selector)[0] ?? null) : null;
+        const hasMatch = this.isElementVisible(first);
 
         if (!hasMatch) {
           return resolve(this.getStatus());
@@ -233,7 +262,7 @@ export class LoadingIndicatorDetector implements IdleSignal<LoadingIndicatorSign
     // 1. Check CSS selectors
     for (const selector of this.selectors) {
       try {
-        const elements = document.querySelectorAll<HTMLElement>(selector);
+        const elements = queryIndicatorSelector(selector);
         for (const el of elements) {
           if (this.isElementVisible(el)) {
             indicators.push({

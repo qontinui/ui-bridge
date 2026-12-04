@@ -1,11 +1,13 @@
 /**
  * Tests for the D3 Effect Calculus pure containment core
  * ({@link computeVerification}). Covers every outcome in the §3.4 table plus
- * the §6.3 active-negation edge case and the mixed-cause downgrade.
+ * the §6.3 active-negation edge case and the mixed-cause downgrade, and the
+ * concurrent-change attribution ({@link attributeConcurrentChanges}).
  */
 
 import { describe, it, expect } from 'vitest';
-import { computeVerification } from '../effect-containment';
+import { attributeConcurrentChanges, computeVerification } from '../effect-containment';
+import type { ConcurrentChange, ConcurrentObservations } from '../action-window-registry';
 import type {
   PredictedDelta,
   ObservedDelta,
@@ -49,6 +51,8 @@ function makeSnapshot(elementIds: string[]): SemanticSnapshot {
     activeModals: [],
     summary: 's',
     elementCounts: {},
+    elementsTotal: elementIds.length,
+    elementsTruncated: false,
   };
 }
 
@@ -76,7 +80,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved({ appeared: [appeared('modal-1')] });
     const pre = makeSnapshot(['btn']); // modal not present pre
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Confirmed');
     expect(v.containment.predictedSubsetObserved).toBe(true);
@@ -90,7 +94,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved({ appeared: [appeared('modal-1'), appeared('toast-x')] });
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Surprise');
     expect(v.containment.predictedSubsetObserved).toBe(true);
@@ -102,7 +106,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved();
     const pre = makeSnapshot(['btn']); // modal-1 absent pre
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Failure');
     expect(v.containment.predictedSubsetObserved).toBe(false);
@@ -114,7 +118,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved({ disappeared: [appeared('modal-1')] });
     const pre = makeSnapshot(['btn', 'modal-1']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Contradiction');
     expect(v.containment.predictedSubsetObserved).toBe(false);
@@ -126,7 +130,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved({ appeared: [appeared('spinner')] });
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Contradiction');
     expect(v.containment.activeNegation).toBe(true);
@@ -137,7 +141,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved(); // empty delta for modal-1
     const pre = makeSnapshot(['btn', 'modal-1']); // already present pre
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Failure');
     expect(v.containment.activeNegation).toBe(false);
@@ -155,7 +159,7 @@ describe('computeVerification — outcome table', () => {
     const pre = makeSnapshot(['btn']);
     const scope: ObservabilityScope = { elementIds: ['card-1'] };
 
-    const v = computeVerification(predicted, observed, pre, scope, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, scope, 'causal', 5);
 
     expect(v.outcome).toBe('Partial');
     expect(v.containment.coverage).toBeLessThan(1);
@@ -167,10 +171,32 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved({ appeared: [appeared('modal-1')] });
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'mixed', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'mixed', 5);
 
     expect(v.outcome).toBe('Surprise');
     expect(v.cause).toBe('mixed');
+  });
+
+  it('unknown cause downgrades Confirmed → Surprise', () => {
+    const predicted: PredictedDelta = { elementsAppear: [{ id: 'modal-1' }] };
+    const observed = emptyObserved({ appeared: [appeared('modal-1')] });
+    const pre = makeSnapshot(['btn']);
+
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'unknown', 5);
+
+    expect(v.outcome).toBe('Surprise');
+    expect(v.cause).toBe('unknown');
+    expect(v.containment.observedSubsetPredicted).toBe(true);
+  });
+
+  it('unknown cause does NOT change a Failure', () => {
+    const predicted: PredictedDelta = { elementsAppear: [{ id: 'modal-1' }] };
+    const observed = emptyObserved();
+    const pre = makeSnapshot(['btn']);
+
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'unknown', 5);
+
+    expect(v.outcome).toBe('Failure');
   });
 
   it('mixed cause does NOT upgrade a Failure', () => {
@@ -178,7 +204,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved();
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'mixed', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'mixed', 5);
 
     expect(v.outcome).toBe('Failure');
   });
@@ -188,7 +214,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved();
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Confirmed');
     expect(v.containment.coverage).toBe(1);
@@ -201,7 +227,7 @@ describe('computeVerification — outcome table', () => {
     const observed = emptyObserved({ appeared: [appeared('surprise-el')] });
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     expect(v.outcome).toBe('Surprise');
     expect(v.containment.observedSubsetPredicted).toBe(false);
@@ -214,7 +240,7 @@ describe('computeVerification — navigation', () => {
     const observed = emptyObserved({ navigatedTo: '/dashboard' });
     const pre = makeSnapshot([]);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
     expect(v.outcome).toBe('Confirmed');
   });
 
@@ -223,7 +249,7 @@ describe('computeVerification — navigation', () => {
     const observed = emptyObserved();
     const pre = makeSnapshot([]);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
     expect(v.outcome).toBe('Failure');
   });
 
@@ -232,7 +258,7 @@ describe('computeVerification — navigation', () => {
     const observed = emptyObserved({ navigatedTo: '/tasks/42' });
     const pre = makeSnapshot([]);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
     expect(v.outcome).toBe('Confirmed');
   });
 
@@ -241,7 +267,7 @@ describe('computeVerification — navigation', () => {
     const observed = emptyObserved({ appeared: [appeared('x')], navigatedTo: '/elsewhere' });
     const pre = makeSnapshot([]);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
     expect(v.outcome).toBe('Surprise');
   });
 });
@@ -252,7 +278,7 @@ describe('computeVerification — errors', () => {
     const observed = emptyObserved({ errorsAppeared: 0 });
     const pre = makeSnapshot([]);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
     expect(v.outcome).toBe('Confirmed');
   });
 
@@ -264,7 +290,7 @@ describe('computeVerification — errors', () => {
     });
     const pre = makeSnapshot([]);
 
-    const v = computeVerification(predicted, observed, pre, WHOLE_PAGE, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
     // P⊄O (none-prediction violated) and no active negation → Failure.
     expect(v.outcome).toBe('Failure');
     expect(v.containment.predictedSubsetObserved).toBe(false);
@@ -277,9 +303,97 @@ describe('computeVerification — glob id matching (reveals)', () => {
     const observed = emptyObserved({ appeared: [appeared('session-card-7')] });
     const pre = makeSnapshot(['btn']);
 
-    const v = computeVerification(predicted, observed, pre, { elementIds: ['session-card-*'] }, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, { elementIds: ['session-card-*'] }, 'causal', 5);
     expect(v.outcome).toBe('Confirmed');
     expect(v.containment.coverage).toBe(1);
+  });
+});
+
+// A predicted `role` is read by the one role-query rule (`requestedRole` in
+// `core/aria-role`): first recognised token, ASCII case-insensitive, and a
+// blank request names no role.
+describe('computeVerification — role criteria use the one role rule', () => {
+  function roleMatches(role: string, change: ElementChange, id?: string): boolean {
+    const predicted: PredictedDelta = { elementsAppear: [{ ...(id ? { id } : {}), role }] };
+    const observed = emptyObserved({ appeared: [change] });
+    const v = computeVerification(
+      predicted,
+      observed,
+      makeSnapshot(['btn']),
+      WHOLE_PAGE,
+      'causal',
+      5
+    );
+    return v.containment.predictedSubsetObserved;
+  }
+
+  it('a token-list role matches by its first recognised token', () => {
+    expect(roleMatches('x-custom button', appeared('save', { type: 'button' }))).toBe(true);
+  });
+
+  it('a role is trimmed and ASCII-case-folded', () => {
+    expect(roleMatches(' Button ', appeared('save', { type: 'button' }))).toBe(true);
+  });
+
+  it('a KELVIN SIGN is not folded to k, so LIN\\u212A is not link', () => {
+    expect(roleMatches('LIN\u212A', appeared('docs', { type: 'link' }))).toBe(false);
+    // Control: the ASCII spelling does match.
+    expect(roleMatches('LINK', appeared('docs', { type: 'link' }))).toBe(true);
+  });
+
+  // The change carries a `semanticType`, so no side of the compare is blank:
+  // a blank role can only match by constraining nothing.
+  it.each(['', '  '])('a blank role %j constrains nothing', (role) => {
+    const change = appeared('modal-1', { type: 'dialog', semanticType: 'modal' });
+    expect(roleMatches(role, change, 'modal-1')).toBe(true);
+  });
+
+  // The same rule holds on the active-negation path: a blank role reads
+  // exactly as no role, so `{ role: '' }` is the wildcard `{}` already is
+  // and an unrelated disappearance contradicts the prediction.
+  it.each(['', '  '])('on the negation path a blank role %j reads as no role', (role) => {
+    const observed = emptyObserved({
+      disappeared: [appeared('spinner', { type: 'status', semanticType: 'loading' })],
+    });
+    const verify = (predicted: PredictedDelta) =>
+      computeVerification(predicted, observed, makeSnapshot(['btn']), WHOLE_PAGE, 'causal', 5);
+
+    const blank = verify({ elementsAppear: [{ role }] });
+    const none = verify({ elementsAppear: [{}] });
+
+    expect(blank.outcome).toBe(none.outcome);
+    expect(blank.containment).toEqual(none.containment);
+    expect(blank.containment.activeNegation).toBe(true);
+  });
+
+  // The change side is read by the same rule: a semanticType that is a role
+  // token list matches the role its first recognised token names.
+  it('a change semanticType token list matches by its first recognised token', () => {
+    const change = appeared('dlg', { type: 'div', semanticType: 'x-custom dialog' });
+    expect(roleMatches('dialog', change)).toBe(true);
+  });
+
+  // No producer emits a token list in `type` (an ElementType kind); this case
+  // pins that both sides of the compare go through the same rule.
+  it('a change type token list matches by its first recognised token', () => {
+    expect(roleMatches('button', appeared('save', { type: 'x-custom button' }))).toBe(true);
+  });
+
+  // On O-subset-P a blank role reads as no role too: an id-less `{ role: '' }`
+  // covers every appeared change exactly as `{}` does.
+  it.each(['', '  '])('on O-subset-P a blank role %j reads as no role', (role) => {
+    const observed = emptyObserved({
+      appeared: [appeared('toast-1', { type: 'status', semanticType: 'toast' })],
+    });
+    const verify = (predicted: PredictedDelta) =>
+      computeVerification(predicted, observed, makeSnapshot(['btn']), WHOLE_PAGE, 'causal', 5);
+
+    const blank = verify({ elementsAppear: [{ role }] });
+    const none = verify({ elementsAppear: [{}] });
+
+    expect(blank.outcome).toBe(none.outcome);
+    expect(blank.containment).toEqual(none.containment);
+    expect(blank.containment.observedSubsetPredicted).toBe(true);
   });
 });
 
@@ -291,7 +405,7 @@ describe('computeVerification — elementsModify', () => {
     const observed = emptyObserved({ modified: [modification('input-1', 'value')] });
     const pre = makeSnapshot(['input-1']);
 
-    const v = computeVerification(predicted, observed, pre, { elementIds: ['input-1'] }, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, { elementIds: ['input-1'] }, 'causal', 5);
     expect(v.outcome).toBe('Confirmed');
   });
 
@@ -302,9 +416,149 @@ describe('computeVerification — elementsModify', () => {
     const observed = emptyObserved({ modified: [modification('input-1', 'focused')] });
     const pre = makeSnapshot(['input-1']);
 
-    const v = computeVerification(predicted, observed, pre, { elementIds: ['input-1'] }, 'causal', 5);
+    const v = computeVerification(predicted, observed, pre, pre, { elementIds: ['input-1'] }, 'causal', 5);
     // predicted value-mod not satisfied (property mismatch) AND observed
     // focused-mod not predicted → P⊄O, no active negation → Failure.
     expect(v.outcome).toBe('Failure');
+  });
+});
+
+describe('attributeConcurrentChanges — is a recorded concurrent change foreign?', () => {
+  function obs(changes: ConcurrentChange[], overflow = false): ConcurrentObservations {
+    return { saw: true, changes, overflow };
+  }
+  const NOTHING_OWNED = { elementIds: [], incidental: [] };
+  const PRE = makeSnapshot(['menu-btn', 'existing-banner']);
+
+  it('nothing recorded is not foreign', () => {
+    expect(attributeConcurrentChanges({ saw: false, changes: [], overflow: false }, {}, NOTHING_OWNED, PRE)).toBe(
+      false
+    );
+  });
+
+  it('an owned id (exact or glob) is not foreign', () => {
+    const owned = { elementIds: ['drawer', 'drawer-progress-*'], incidental: [] };
+    expect(
+      attributeConcurrentChanges(
+        obs([
+          { kind: 'modified', elementId: 'drawer' },
+          { kind: 'appeared', elementId: 'drawer-progress-bar', type: 'div' },
+        ]),
+        {},
+        owned,
+        PRE
+      )
+    ).toBe(false);
+  });
+
+  it('an incidental-criterion match is not foreign', () => {
+    const owned = { elementIds: [], incidental: [{ role: 'progressbar' }] };
+    expect(
+      attributeConcurrentChanges(
+        obs([{ kind: 'appeared', elementId: 'anon-42', type: 'progressbar' }]),
+        {},
+        owned,
+        PRE
+      )
+    ).toBe(false);
+  });
+
+  // A blank predicted role reads as no role here too, so an id-less
+  // `{ role: '' }` claims a concurrent change exactly as `{}` does.
+  it.each(['', '  '])('a blank predicted role %j attributes as no role', (role) => {
+    const changes = obs([
+      { kind: 'appeared', elementId: 'toast-9', type: 'status', semanticType: 'toast' },
+    ]);
+    const blank = attributeConcurrentChanges(
+      changes,
+      { elementsAppear: [{ role }] },
+      NOTHING_OWNED,
+      PRE
+    );
+    const none = attributeConcurrentChanges(changes, { elementsAppear: [{}] }, NOTHING_OWNED, PRE);
+    expect(blank).toBe(none);
+    expect(blank).toBe(false);
+  });
+
+  it('a predicted element is not foreign', () => {
+    const predicted: PredictedDelta = {
+      elementsAppear: [{ id: 'user-menu' }],
+      elementsModify: [{ criteria: { id: 'menu-btn' }, expect: {} }],
+    };
+    expect(
+      attributeConcurrentChanges(
+        obs([
+          { kind: 'appeared', elementId: 'user-menu', type: 'menu' },
+          { kind: 'modified', elementId: 'menu-btn' },
+        ]),
+        predicted,
+        NOTHING_OWNED,
+        PRE
+      )
+    ).toBe(false);
+  });
+
+  it('a change on an id the action does not own is foreign (mixed)', () => {
+    const owned = { elementIds: ['drawer'], incidental: [{ id: 'spinner' }] };
+    expect(
+      attributeConcurrentChanges(
+        obs([
+          { kind: 'modified', elementId: 'drawer' },
+          { kind: 'appeared', elementId: 'toast-1', type: 'div' },
+        ]),
+        { elementsAppear: [{ id: 'user-menu' }] },
+        owned,
+        PRE
+      )
+    ).toBe(true);
+  });
+
+  it('a change pre already reflects is dropped (the tick diffed across the window start)', () => {
+    // 'existing-banner' is in pre: its "appeared" happened before the action.
+    expect(
+      attributeConcurrentChanges(
+        obs([{ kind: 'appeared', elementId: 'existing-banner', type: 'div' }]),
+        {},
+        NOTHING_OWNED,
+        PRE
+      )
+    ).toBe(false);
+    // 'gone-toast' is already absent from pre: its "disappeared" did too.
+    expect(
+      attributeConcurrentChanges(
+        obs([{ kind: 'disappeared', elementId: 'gone-toast', type: 'div' }]),
+        {},
+        NOTHING_OWNED,
+        PRE
+      )
+    ).toBe(false);
+    // An element that was in pre and then disappeared is NOT dropped.
+    expect(
+      attributeConcurrentChanges(
+        obs([{ kind: 'disappeared', elementId: 'existing-banner', type: 'div' }]),
+        {},
+        NOTHING_OWNED,
+        PRE
+      )
+    ).toBe(true);
+  });
+
+  it('an overflowed change list is foreign, even when every kept change is owned', () => {
+    const owned = { elementIds: ['drawer'], incidental: [] };
+    expect(
+      attributeConcurrentChanges(obs([{ kind: 'modified', elementId: 'drawer' }], true), {}, owned, PRE)
+    ).toBe(true);
+  });
+
+  it('a non-page change naming no element is foreign', () => {
+    expect(attributeConcurrentChanges(obs([{ kind: 'content' }]), {}, NOTHING_OWNED, PRE)).toBe(true);
+  });
+
+  it('a page change is owned only when the prediction carries navigationTo', () => {
+    const page: ConcurrentChange[] = [{ kind: 'page' }];
+    expect(attributeConcurrentChanges(obs(page), {}, NOTHING_OWNED, PRE)).toBe(true);
+    expect(attributeConcurrentChanges(obs(page), { navigationTo: '/next' }, NOTHING_OWNED, PRE)).toBe(
+      false
+    );
   });
 });

@@ -314,17 +314,25 @@ function LoginForm() {
 The declaration follows your options across renders. A label that carries state,
 an action that only exists conditionally (with its `effect`), or a `paramSchema`
 that widens after mount reaches the registry on the render that changes it, in
-place, with no unregister in between. The registered handler is always the
-latest render's closure, and `updateActions`, `addElement` and `removeElement`
-publish immediately. The `useUIComponent` exported from `@qontinui/ui-bridge/native`
-behaves the same from `@qontinui/ui-bridge` 0.39.0. Earlier versions of that entry
-point published the first render's declaration only.
+place, with no unregister in between. A call runs the handler of the latest
+committed render, and `updateActions`, `addElement` and `removeElement` publish
+immediately. A call to an action that the latest committed render withdrew (one
+that exists only while a row is selected, called just after the row is
+deselected) runs no handler and fails with its own message naming the action,
+even if the registry still lists the action for a moment. Dropping the `actions`
+option altogether withdraws the list it declared the same way. The
+`useUIComponent` exported from `@qontinui/ui-bridge/native` behaves the same from
+`@qontinui/ui-bridge` 0.39.0. Earlier versions of that entry point published the
+first render's declaration only.
 
 One behaviour change comes with it. From 0.39.0, an action list installed with
 `updateActions` is cleared when the component's `id` changes, or when the
 declared `actions` option changes value, and the declared list is published in
 its place. The old `/native` hook kept an `updateActions` list across an `id`
 change (while an inline `actions` array silently reset it on the next render).
+In `@qontinui/ui-bridge-native` an installed list is likewise cleared when the
+declared `actions` option changes value, dropping the option included, but it
+survives a change of `id`, `name` or `description`.
 
 ## Logging Component Renders
 
@@ -419,7 +427,7 @@ the same field the web SDK uses. The runner's journey ledger reads
 `page.route.pattern` from that field and stores it as the screen's node key.
 
 ```typescript
-function useRouteAwareness(info: RouteInfo, options?: { unmatched?: boolean }): void
+function useRouteAwareness(info: RouteInfo, options?: { unmatched?: boolean }): void;
 ```
 
 `RouteInfo` has the same fields as the web hook's (`pattern`, `patternSource`,
@@ -565,16 +573,16 @@ route names, not the file routes.
 From version 0.11.0, the server in `@qontinui/ui-bridge-native` admits only
 callers on the device itself unless a request is signed:
 
-| Caller | Answer |
-| --- | --- |
-| `adb forward` or anything else on the device, with a loopback `Host` and nothing a web page sends | Admitted, no token |
-| Any other caller with a valid `X-UI-Bridge-Auth` signature | Admitted |
-| Anyone else, `GET /ui-bridge/health` | Answered with status, `serverTime`, `pairing`, `deviceId` (null until set), and `uiBridge` when the app passes `appInfo` |
-| Anyone but a web page, `POST /ui-bridge/pair` | Answered, and needs the armed code unless the caller is on the device |
-| A web page, `POST /ui-bridge/pair` | `403 PAIRING_WEB_CALLER_REFUSED` |
-| Everyone else | `401 PAIRING_REQUIRED` |
-| Off the device, on an app with no `pairingStore` | `401 PAIRING_UNCONFIGURED` |
-| WebSocket upgrade from anywhere but a trusted caller on the device, signed or not | `403 PAIRING_WS_LOOPBACK_ONLY` |
+| Caller                                                                                            | Answer                                                                                                                   |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `adb forward` or anything else on the device, with a loopback `Host` and nothing a web page sends | Admitted, no token                                                                                                       |
+| Any other caller with a valid `X-UI-Bridge-Auth` signature                                        | Admitted                                                                                                                 |
+| Anyone else, `GET /ui-bridge/health`                                                              | Answered with status, `serverTime`, `pairing`, `deviceId` (null until set), and `uiBridge` when the app passes `appInfo` |
+| Anyone but a web page, `POST /ui-bridge/pair`                                                     | Answered, and needs the armed code unless the caller is on the device                                                    |
+| A web page, `POST /ui-bridge/pair`                                                                | `403 PAIRING_WEB_CALLER_REFUSED`                                                                                         |
+| Everyone else                                                                                     | `401 PAIRING_REQUIRED`                                                                                                   |
+| Off the device, on an app with no `pairingStore`                                                  | `401 PAIRING_UNCONFIGURED`                                                                                               |
+| WebSocket upgrade from anywhere but a trusted caller on the device, signed or not                 | `403 PAIRING_WS_LOOPBACK_ONLY`                                                                                           |
 
 So an emulator needs nothing new, and a cable should not, as long as the
 [server adapter](https://github.com/qontinui/ui-bridge/tree/main/packages/ui-bridge-native#custom-server-adapter)
@@ -596,6 +604,10 @@ again, with no new pairing.
 
 LAN traffic is plain HTTP. The token crosses the network only in the answer to a
 code pairing, so a cable is the stronger way to pair.
+
+The Qontinui runner does the signing for you once it is paired with a phone: see
+[mobile transport paths](../api/runner-features.md#mobile-transport-paths--required-reading-before-testing)
+for its pairing route.
 
 ## HTTP Server (Development)
 
@@ -630,12 +642,13 @@ curl -X POST http://localhost:8087/ui-bridge/control/element/submit-button/actio
   -d '{"action": "press"}'
 ```
 
+<!-- prettier-ignore -->
 ```jsonc
 // Request body schema
 {
-  "action": "press",          // required — the action name (press, type, setValue, scroll, …)
-  "params": { },              // optional — per-action arguments (see below)
-  "waitOptions": { }          // optional — pre-action wait predicate
+  "action": "press", // required — the action name (press, type, setValue, scroll, …)
+  "params": {}, // optional — per-action arguments (see below)
+  "waitOptions": {} // optional — pre-action wait predicate
 }
 ```
 

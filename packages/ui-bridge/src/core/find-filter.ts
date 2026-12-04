@@ -35,10 +35,19 @@
  *   unless the caller explicitly passes `include_hidden: false` (or camelCase
  *   `includeHidden: false`). Previously the React command path silently
  *   filtered hidden elements by default, which broke the superset invariant.
- *   When `include_hidden === false`, the live DOM check
- *   (`offsetParent !== null || position === 'fixed'`) is used when a DOM node
- *   is available; otherwise the serialized `state.visible !== false`
- *   (falling back to the top-level `visible` field) decides.
+ *   When `include_hidden === false`, the row is kept or dropped by the ONE
+ *   canonical visibility verdict (`core/element-state`), read from where
+ *   the arm reports the row's `state`: a registry row's `getState().visible`
+ *   (post-action overlay included), else the row's own `state.visible`, else
+ *   `readElementVisibility` on its live node, else the top-level `visible`.
+ *   So an occluded, off-screen (below the fold) or fully ancestor-clipped row
+ *   is dropped — on every arm, the rows whose reported `state.visible` is
+ *   `false` (the relay's cached rows: their cached `state.visible`, else the
+ *   top-level `visible`) — and a partially covered one is kept. (Before plan
+ *   `2026-11-24-ui-bridge-find-visibility-and-fallback-label-read-the-canonical-verdicts`
+ *   a live node was judged by `offsetParent !== null || position === 'fixed'`,
+ *   a fifth algorithm that kept occluded and off-screen rows and a
+ *   `display:none` element that is itself `position: fixed`.)
  *
  * A filter acts only on what it can evaluate. An EXCLUSION drops only rows it
  * can prove fail: an element with no visibility signal at all survives
@@ -59,14 +68,32 @@
  * snapshot from an SDK build that predates it), a media question asked of a
  * registry that has nothing registered, and requests that contradict
  * themselves (`mediaOnly` with `interactiveOnly`, …), which no row can match.
+ *
+ * `properties` / `attributes` are not filters but a request-scoped projection
+ * (`core/element-projection.ts`). They are VALIDATED here, so every arm refuses
+ * a malformed list identically, and handed back on
+ * `CanonicalFindContext.projection` for each call site to read off the rows it
+ * returns.
  */
 
 import type { UiBridgeErrorCode } from '../diagnostics';
 import type { UnknownCode } from '../observation/observation';
+import {
+  isProjectionRequestError,
+  parseProjectionRequest,
+  type ElementProjectionRequest,
+} from './element-projection';
 import { isMediaObservation, mediaFactsOf, unmeasuredMediaDimension } from './media-observation';
 import { hasNestedQuantifiers } from './param-schema';
+import { requestedRole, roleAttrForMatching, roleForMatching } from './aria-role';
 import { answersToNamedType, impliedAriaRole } from './element-kind';
-import { scrubMediaMetadata, verdictFromState, verdictOf } from './redaction';
+import { readElementVisibility, withVisibilityPass } from './element-state';
+import {
+  scrubMediaMetadata,
+  textExcludingBoundaries,
+  verdictFromState,
+  verdictOf,
+} from './redaction';
 import type { MediaFacts, MediaObservation } from './types';
 
 /**
@@ -120,6 +147,12 @@ export interface FindFilterableElement {
   identifiers?: { testId?: string };
   /** Live DOM node when available (RegisteredElement / DiscoveredElement). */
   element?: unknown;
+  /**
+   * The registry's live state read (a `RegisteredElement`), overlay included.
+   * When present, its `visible` is what the arm reports and what
+   * `include_hidden: false` reads.
+   */
+  getState?: () => { visible?: boolean } | undefined;
   /** Content metadata — `contentRole` is what the `contentRole` option reads. */
   contentMetadata?: { contentRole?: string };
   /**
@@ -206,6 +239,21 @@ export interface CanonicalFindCriteria {
    * does not apply (an SVG, a broken image) simply does not match.
    */
   oversizeThreshold?: number | null;
+  /**
+   * NOT a filter: a request-scoped style projection. Each returned row carries
+   * the computed value of every named CSS property (standard, camel-cased, or
+   * custom `--name`; `var()` resolved) in `projection.properties`. Validated
+   * here, so every arm refuses a malformed list the same way
+   * (`UB-VALIDATION-ERROR`); read by `core/element-projection.ts`. Needs a
+   * live DOM: a transport whose rows carry none refuses it, typed.
+   */
+  properties?: readonly string[] | null;
+  /**
+   * NOT a filter: a request-scoped attribute projection over the allow-list
+   * (`lang`, `dir`, `id`, `role`, `title`, `alt`, `href`, `aria-*`), answered
+   * in `projection.attributes`. Any other name is refused. See `properties`.
+   */
+  attributes?: readonly string[] | null;
 }
 
 /** Which transport ran the filter — named in every refusal. */
@@ -279,10 +327,42 @@ export interface CanonicalFindContext {
    * OUTPUT. Set by the filter when the request carried a media-fact filter
    * (`mediaType`, `brokenOnly`, `missingAltOnly`, `srcPattern`,
    * `oversizeThreshold`): the rows it could not evaluate, which it left out.
-   * `[]` = every row was evaluated. Left untouched otherwise. Call sites copy
-   * it onto the response as `unevaluated`.
+   * `[]` = every row was evaluated. Cleared at the start of every call and set
+   * only when the call completes, so it is `undefined` after a call without a
+   * media-fact filter or a refused call. Call sites copy it onto the response
+   * as `unevaluated`.
    */
   unevaluated?: FindUnevaluated[];
+  /**
+   * OUTPUT. Set by the filter when the request asked for a projection
+   * (`properties` / `attributes`): the validated names to read. Call sites read
+   * each RETURNED row through `projectElement(<the row's node>, projection)`
+   * and attach the answer as the row's `projection`. Cleared at the start of
+   * every call and set only when the call completes, so it is `undefined`
+   * after a call without a projection or a refused call.
+   */
+  projection?: ElementProjectionRequest;
+  /**
+   * OUTPUT. Set by the filter when `include_hidden: false` judged a row by its
+   * `getState()` (a registry row): the state object each such row was read as,
+   * keyed by the row. A call site building the returned row reads its `state`
+   * from here ({@link reportedState}) instead of calling `getState()` again,
+   * so each kept row's state is read ONCE and the value that decided its
+   * visibility is the value it reports. Cleared at the start of every call and
+   * set only when the call completes, so a reused context never carries an
+   * earlier call's reads, and a refused call leaves it `undefined`.
+   */
+  stateReads?: WeakMap<object, unknown>;
+}
+
+/**
+ * The `state` a call site should report for a row the filter returned: the
+ * `getState()` read the filter already made for it (see
+ * {@link CanonicalFindContext.stateReads}), else `undefined` — the call site
+ * then reads the row's state its usual way.
+ */
+export function reportedState(ctx: CanonicalFindContext, row: object): unknown {
+  return ctx.stateReads?.get(row);
 }
 
 /** Resolve the live DOM node for an element, when one is attached. */
@@ -306,23 +386,61 @@ function liveElement(el: FindFilterableElement): Element | undefined {
 
 /** Best-available text content across the element shapes. */
 function elementText(el: FindFilterableElement): string {
-  return el.state?.textContent ?? el.textContent ?? domNode(el)?.textContent ?? '';
+  if (el.state?.textContent != null) return el.state.textContent;
+  const { textContent: rowText } = el;
+  if (rowText != null) return rowText;
+  // §4.6: a live-DOM row carries no scrubbed text, and a text predicate over
+  // raw `textContent` is an oracle for a boundary's content — match against the
+  // boundary-excluded read instead.
+  const node = domNode(el);
+  return (node ? textExcludingBoundaries(node) : null) ?? '';
 }
 
 /**
  * Visibility check used ONLY when the caller explicitly passed
- * `include_hidden: false`. Live DOM check when a node is available
- * (`offsetParent` is null for `display:none` subtrees and detached nodes,
- * but also for `position:fixed` elements — hence the second clause);
- * serialized `state.visible` / top-level `visible` otherwise. Elements with
- * no visibility signal at all are kept (unknown ≠ hidden).
+ * `include_hidden: false`. It reads the ONE canonical verdict
+ * (`core/element-state`), taken from the SAME place the arm reports the row's
+ * `state` from, so the filter and the returned `state.visible` agree (plan
+ * `2026-11-24-ui-bridge-find-visibility-and-fallback-label-read-the-canonical-verdicts`, D1).
+ * In order:
+ *  1. `getState().visible`, when the row has a `getState` (a registry
+ *     `RegisteredElement`). The registry arms report exactly that read as the
+ *     row's `state` (`materializeElements` reports the filter's own read via
+ *     `stateOf`, else `getState?.() ?? state`; the React arm passes the same
+ *     read to `elementToFindResult`, else `getState()`), and it carries the
+ *     post-action overlay (`refreshElement`), so a live-node read would
+ *     disagree with the reported row after a mutation action;
+ *  2. the row's own boolean `state.visible` — fallback rows, executor rows
+ *     and serialized snapshot rows already carry the canonical verdict, so it
+ *     is read, not recomputed (and no second hit-test runs);
+ *  3. a live node and neither of the above — `readElementVisibility(node)`;
+ *  4. the top-level `visible`;
+ *  5. no signal at all — kept (unknown ≠ hidden).
+ * An occluded, off-screen or fully ancestor-clipped row is therefore dropped,
+ * and a partially covered one kept, exactly as its reported `state.visible`
+ * says.
  */
-function isConsideredVisible(el: FindFilterableElement): boolean {
-  const dom = domNode(el);
-  if (dom) {
-    return dom.offsetParent !== null || getComputedStyle(dom).position === 'fixed';
+function isConsideredVisible(
+  el: FindFilterableElement,
+  stateReads: WeakMap<object, unknown>
+): boolean {
+  if (typeof el.getState === 'function') {
+    let reported: boolean | undefined;
+    try {
+      const state = el.getState();
+      // Kept for the call site, so the returned row reports this very read.
+      if (state !== undefined) stateReads.set(el, state);
+      reported = state?.visible;
+    } catch {
+      reported = undefined;
+    }
+    if (typeof reported === 'boolean') return reported;
   }
-  return (el.state?.visible ?? el.visible) !== false;
+  const own = el.state?.visible;
+  if (typeof own === 'boolean') return own;
+  const dom = domNode(el);
+  if (dom) return readElementVisibility(dom).visible;
+  return el.visible !== false;
 }
 
 function isContentRow(el: FindFilterableElement): boolean {
@@ -362,6 +480,7 @@ interface ResolvedCriteria {
   missingAltOnly: boolean;
   srcPattern?: string;
   oversizeThreshold?: number;
+  projection?: ElementProjectionRequest;
 }
 
 function refuse(
@@ -434,6 +553,13 @@ function resolveCriteria(raw: CanonicalFindCriteria, ctx: CanonicalFindContext):
   const role = readString(ctx, c, 'role');
   const label = readString(ctx, c, 'label');
   const srcPattern = readString(ctx, c, 'srcPattern');
+  let projection: ElementProjectionRequest | undefined;
+  try {
+    projection = parseProjectionRequest(c, 'body');
+  } catch (err) {
+    if (!isProjectionRequestError(err)) throw err;
+    refuse(ctx, 'UB-VALIDATION-ERROR', [err.option], `find ${err.message}`);
+  }
   return {
     interactiveOnly:
       readBool(ctx, c, 'interactive_only') ?? readBool(ctx, c, 'interactiveOnly') ?? false,
@@ -443,7 +569,7 @@ function resolveCriteria(raw: CanonicalFindCriteria, ctx: CanonicalFindContext):
     types: given(typesRaw) ? (typesRaw as readonly string[]) : undefined,
     textLc: text?.toLowerCase(),
     exactTextLc: exactText?.toLowerCase(),
-    roleLc: role?.toLowerCase(),
+    roleLc: requestedRole(role) ?? undefined,
     labelLc: label?.toLowerCase(),
     testId: readString(ctx, c, 'testId'),
     root: readString(ctx, c, 'root') || undefined,
@@ -459,6 +585,7 @@ function resolveCriteria(raw: CanonicalFindCriteria, ctx: CanonicalFindContext):
     missingAltOnly: readBool(ctx, c, 'missingAltOnly') ?? false,
     srcPattern: srcPattern || undefined,
     oversizeThreshold,
+    projection,
   };
 }
 
@@ -607,6 +734,22 @@ export function applyCanonicalFindFilter<T extends FindFilterableElement>(
   criteria?: CanonicalFindCriteria | null,
   ctx: CanonicalFindContext = {}
 ): T[] {
+  // One visibility pass over the whole synchronous filter: ancestor opacity is
+  // read once per element however many rows share it.
+  return withVisibilityPass(() => filterCanonical(elements, criteria, ctx));
+}
+
+function filterCanonical<T extends FindFilterableElement>(
+  elements: readonly T[],
+  criteria: CanonicalFindCriteria | null | undefined,
+  ctx: CanonicalFindContext
+): T[] {
+  // Every OUTPUT field is cleared before anything can refuse and set only once
+  // the call has completed, so a reused context (refused calls included)
+  // never carries an earlier call's values.
+  ctx.stateReads = undefined;
+  ctx.unevaluated = undefined;
+  ctx.projection = undefined;
   if (!criteria) return [...elements];
 
   const r = resolveCriteria(criteria, ctx);
@@ -666,13 +809,38 @@ export function applyCanonicalFindFilter<T extends FindFilterableElement>(
     }
   }
 
+  // A projection reads each returned row's live node. Rows that are serialized
+  // JSON (a relay's cached snapshot) have none, so the request is refused,
+  // typed, as `root` / `selector` are — never answered with rows that silently
+  // lack the values asked for. A single row without a node (a DOM-less
+  // registry double) answers its names as unmeasured instead.
+  if (r.projection) {
+    const projectionOptions = [
+      ...(r.projection.properties ? ['properties'] : []),
+      ...(r.projection.attributes ? ['attributes'] : []),
+    ];
+    if (ctx.liveDom === false || typeof document === 'undefined') {
+      refuse(
+        ctx,
+        'UB-OBS-CAPABILITY-UNAVAILABLE-IN-BUILD',
+        projectionOptions,
+        `the ${ctx.transport ?? 'direct'} transport cannot read ${projectionOptions
+          .map((o) => `\`${o}\``)
+          .join(' / ')}: its rows carry no DOM node`,
+        'capability_unavailable_in_build'
+      );
+    }
+  }
+
   // Media-fact predicates read a row's observation envelope. A media row
   // carrying anything else came from a build that predates the envelope: this
   // transport cannot evaluate the predicate, so it must not guess.
   const factObservations = new Map<T, MediaObservation>();
   const unevaluated: FindUnevaluated[] = [];
+  // The registry rows' `getState()` reads the visibility arm makes, handed to
+  // the call site so a kept row's state is not read a second time.
+  const stateReads = new WeakMap<object, unknown>();
   if (facts.length > 0) {
-    ctx.unevaluated = unevaluated;
     for (const el of elements) {
       if (!isMediaRow(el)) continue;
       const obs = el.refreshMediaMetadata ? el.refreshMediaMetadata() : el.mediaMetadata;
@@ -693,7 +861,7 @@ export function applyCanonicalFindFilter<T extends FindFilterableElement>(
     }
   }
 
-  const filtered = elements.filter((el) => {
+  const keeps = (el: T): boolean => {
     const content = isContentRow(el);
     const media = isMediaRow(el);
 
@@ -721,8 +889,6 @@ export function applyCanonicalFindFilter<T extends FindFilterableElement>(
       if (!isInteractive) return false;
     }
 
-    if (r.includeHidden === false && !isConsideredVisible(el)) return false;
-
     // A type the caller names answers for its whole family: `input` also finds
     // an ARIA textbox, `select` a combobox or listbox (`core/element-kind`).
     if (r.typeFilter && !answersToNamedType(el.type, r.typeFilter)) return false;
@@ -731,8 +897,13 @@ export function applyCanonicalFindFilter<T extends FindFilterableElement>(
     }
 
     if (r.roleLc !== undefined) {
-      const domRole = liveElement(el)?.getAttribute('role')?.toLowerCase();
-      const elRole = el.role?.toLowerCase();
+      // The one role-query rule (`roleForMatching`) on both the live attribute
+      // and the row's captured role: `role="x-custom Button"` answers `button`,
+      // and a role with no recognised token (an implicit `legend`, an author's
+      // custom role) still matches as written, lower-cased.
+      const live = liveElement(el);
+      const domRole = live === undefined ? undefined : (roleForMatching(live) ?? undefined);
+      const elRole = roleAttrForMatching(el.role) ?? undefined;
       const typeAsRole = el.type?.toLowerCase();
       // The role a role-less row's kind implies: a native <input> is a
       // `textbox`, a native <select> a `combobox`.
@@ -787,6 +958,14 @@ export function applyCanonicalFindFilter<T extends FindFilterableElement>(
     if (rootEl && !rootEl.contains(liveElement(el) ?? null)) return false;
     if (r.selector && !liveElement(el)?.matches(r.selector)) return false;
 
+    // Visibility goes after every cheap predicate: on a live node with no
+    // `state.visible` it is the canonical verdict, a multi-point hit-test, so a
+    // row a type / role / label / text / testId / scope predicate rejects must
+    // never pay for it. Before the media facts, so a hidden row is dropped,
+    // not reported as `unevaluated`. The predicates are independent, so the
+    // order changes cost, not the result.
+    if (r.includeHidden === false && !isConsideredVisible(el, stateReads)) return false;
+
     // The media-fact predicates go LAST: a row is reported as unevaluated only
     // when every decidable predicate already let it through.
     if (facts.length > 0) {
@@ -802,7 +981,22 @@ export function applyCanonicalFindFilter<T extends FindFilterableElement>(
     }
 
     return true;
-  });
+  };
 
+  // `limit` stops the walk once it is met, so the rows after it pay for no
+  // predicate (the visibility arm's state read above all). Not when a
+  // media-fact filter is active: every row it cannot evaluate must still be
+  // reported in `unevaluated`, so that walk runs to the end and is cut after.
+  const stopEarly = r.limit !== undefined && facts.length === 0;
+  const filtered: T[] = [];
+  for (const el of elements) {
+    if (stopEarly && filtered.length >= (r.limit as number)) break;
+    if (keeps(el)) filtered.push(el);
+  }
+
+  // The call completed: publish its outputs (see the reset at the top).
+  if (r.projection) ctx.projection = r.projection;
+  if (facts.length > 0) ctx.unevaluated = unevaluated;
+  if (r.includeHidden === false) ctx.stateReads = stateReads;
   return r.limit !== undefined ? filtered.slice(0, r.limit) : filtered;
 }

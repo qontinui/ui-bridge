@@ -158,7 +158,11 @@ Report the current screen as a route **template** (never the concrete path), emi
 
 ```tsx
 import { useSegments } from 'expo-router';
-import { expoRouterPattern, isExpoRouterUnmatched, useRouteAwareness } from '@qontinui/ui-bridge-native';
+import {
+  expoRouterPattern,
+  isExpoRouterUnmatched,
+  useRouteAwareness,
+} from '@qontinui/ui-bridge-native';
 
 const segments = useSegments();
 useRouteAwareness(
@@ -219,10 +223,10 @@ The bridge serves **56** method+path pairs. Two of them tell you about the other
 the surface grew, and a partial table read as a complete one is worse than no
 table:
 
-| Method | Path                  | Description                                                  |
-| ------ | --------------------- | ------------------------------------------------------------ |
-| GET    | `/ui-bridge/_routes`  | Every mounted route as `{method, path}` — ask the live server |
-| GET    | `/ui-bridge/_help`    | The same list plus per-handler descriptions, actions and tips |
+| Method | Path                 | Description                                                   |
+| ------ | -------------------- | ------------------------------------------------------------- |
+| GET    | `/ui-bridge/_routes` | Every mounted route as `{method, path}` — ask the live server |
+| GET    | `/ui-bridge/_help`   | The same list plus per-handler descriptions, actions and tips |
 
 ```bash
 # Over `adb forward`, which arrives as loopback. On a device IP this route answers
@@ -250,20 +254,20 @@ header naming the verbs it accepts (and the same verbs in the JSON envelope's
 
 The server admits callers as follows:
 
-| Caller | Answer |
-| --- | --- |
-| Loopback peer with a loopback `Host` and nothing a web page sends (`Origin`, `Referer`, a `Sec-Fetch-Site` other than `none`) | Admitted, no token |
-| Any other caller with a valid `X-UI-Bridge-Auth` signature | Admitted |
-| Anyone, `GET /ui-bridge/health` (trimmed) | Answered |
-| Anyone but a web page, `POST /ui-bridge/pair` | Answered |
-| A web page, `POST /ui-bridge/pair` | `403 PAIRING_WEB_CALLER_REFUSED` |
-| Signature outside the 300 s window, or older than this server will accept | `401 PAIRING_TIMESTAMP_REFUSED` with `data.serverTime`: re-sync and sign again, no new pairing needed |
-| Signed body over `SIGNED_BODY_MAX_CHARS` (262,144 characters) | `413 PAIRING_BODY_TOO_LARGE` |
-| Signed method over 16 characters, or target over `SIGNED_TARGET_MAX_CHARS` (8,192) | `414 PAIRING_TARGET_TOO_LONG` |
-| A peer whose last signature failed, until its backoff ends (1 s, doubling to 30 s per further failure; per source address, so a peer sharing a NAT with a paired phone shares its backoff; cleared by a valid signature, a successful pair from that address, or a cable pair; not applied when the adapter passes no `remoteAddress`) | `429 PAIRING_BACKOFF`, with `Retry-After` in seconds |
-| Everyone else | `401 PAIRING_REQUIRED` |
-| Not loopback, on a server with no `pairingStore` | `401 PAIRING_UNCONFIGURED` |
-| WebSocket upgrade from anywhere but a trusted loopback caller, signed or not | `403 PAIRING_WS_LOOPBACK_ONLY` |
+| Caller                                                                                                                                                                                                                                                                                                                                 | Answer                                                                                                |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Loopback peer with a loopback `Host` and nothing a web page sends (`Origin`, `Referer`, a `Sec-Fetch-Site` other than `none`)                                                                                                                                                                                                          | Admitted, no token                                                                                    |
+| Any other caller with a valid `X-UI-Bridge-Auth` signature                                                                                                                                                                                                                                                                             | Admitted                                                                                              |
+| Anyone, `GET /ui-bridge/health` (trimmed)                                                                                                                                                                                                                                                                                              | Answered                                                                                              |
+| Anyone but a web page, `POST /ui-bridge/pair`                                                                                                                                                                                                                                                                                          | Answered                                                                                              |
+| A web page, `POST /ui-bridge/pair`                                                                                                                                                                                                                                                                                                     | `403 PAIRING_WEB_CALLER_REFUSED`                                                                      |
+| Signature outside the 300 s window, or older than this server will accept                                                                                                                                                                                                                                                              | `401 PAIRING_TIMESTAMP_REFUSED` with `data.serverTime`: re-sync and sign again, no new pairing needed |
+| Signed body over `SIGNED_BODY_MAX_CHARS` (262,144 characters)                                                                                                                                                                                                                                                                          | `413 PAIRING_BODY_TOO_LARGE`                                                                          |
+| Signed method over 16 characters, or target over `SIGNED_TARGET_MAX_CHARS` (8,192)                                                                                                                                                                                                                                                     | `414 PAIRING_TARGET_TOO_LONG`                                                                         |
+| A peer whose last signature failed, until its backoff ends (1 s, doubling to 30 s per further failure; per source address, so a peer sharing a NAT with a paired phone shares its backoff; cleared by a valid signature, a successful pair from that address, or a cable pair; not applied when the adapter passes no `remoteAddress`) | `429 PAIRING_BACKOFF`, with `Retry-After` in seconds                                                  |
+| Everyone else                                                                                                                                                                                                                                                                                                                          | `401 PAIRING_REQUIRED`                                                                                |
+| Not loopback, on a server with no `pairingStore`                                                                                                                                                                                                                                                                                       | `401 PAIRING_UNCONFIGURED`                                                                            |
+| WebSocket upgrade from anywhere but a trusted loopback caller, signed or not                                                                                                                                                                                                                                                           | `403 PAIRING_WS_LOOPBACK_ONLY`                                                                        |
 
 `POST /ui-bridge/pair` refuses in its own terms: `401 PAIRING_NOT_ARMED` with no code live, `400 PAIRING_CODE_REQUIRED` with no well-formed code, `401 PAIRING_CODE_INVALID` for a wrong one, and `503 PAIRING_UNAVAILABLE` while the store or the device id is not ready, or, for a cable caller, while the store holds an unusable token (`PAIRING_TOKEN_UNUSABLE_MESSAGE`; a revoke replaces it).
 
@@ -304,6 +308,17 @@ An adapter must also pass what the gate reads. Fill each `HTTPRequest` with `rem
 
 **Refuse on headers, then read the body.** Once the header block is complete, call `server.preflightNetworkRequest({ method, rawTarget, headers, remoteAddress, contentLength })`. A non-null result is the response the gate would give (no store configured, a missing or malformed auth header, a timestamp outside the window, a backed-off peer, a declared body no signed body could fit in, or under `allowUnauthenticatedNetwork` a web page or rebindable `Host`): write it and close without buffering the body. **`null` is not admission**: it means the body is needed to decide, so read it and call `handleNetworkRequest`, which still runs the whole gate. Pass `rawBody` and leave `body` unset: the SDK parses it after admission (a body that is not JSON reaches a route as the raw string), so a caller that has proved nothing never costs a parse. A WebSocket adapter must call `onWebSocketUpgrade(req)` before sending the 101 and answer `decision.response` when `decision.admit` is false. Messages are refused on an adapter that never calls `onWebSocketUpgrade`.
 
+### Design audit (`POST /ui-bridge/design/audit`)
+
+The audit runs the web SDK's shared core (`auditDesign` from `@qontinui/ui-bridge/specs`), so a phone answers with the same request fields and report shape as the web transports: `limit`, `includePassed` and `maxResults` are validated and applied, a guide (in the request, or loaded with `/design/style-guide/load`) gives `mode: "style-guide"`, and no guide gives `mode: "heuristic"` with a `heuristicCoverage` row per check. It needs the optional peer `@qontinui/ui-bridge` 0.59.0 or later; without it the route answers `VALIDATOR_NOT_AVAILABLE`. What React Native can and cannot measure (contrast from an element's own style only, no `<select>`, no layout or a collapsed 0x0 one counted as not measured) is described in the docs site's design-tokens page, "React Native".
+
+**Breaking in 0.17.0:**
+
+- The peer range is now `@qontinui/ui-bridge >=0.59.0 <1` (was `>=0.4.0 <1`).
+- No guide answers `success: true, mode: "heuristic"`; the `NO_STYLE_GUIDE` error code is gone.
+- The raw `StyleAuditReport` answer is gone: a style-guide answer is `NativeStyleGuideDesignAuditReport` (`summary` as counts, failures only unless `includePassed`, the selection bounds).
+- `createDesignHandlers`' `styleValidator` option and the `StyleValidatorModule` export are removed; inject the core with the `designAudit` option (`DesignAuditCoreModule`, or `null` for none).
+
 ## Debug Inspector
 
 Built-in visual inspector for development:
@@ -326,7 +341,11 @@ function App() {
 Full TypeScript support included. Import types as needed:
 
 ```tsx
-import type { NativeElementState, NativeElementType, UseUIElementOptions } from '@qontinui/ui-bridge-native';
+import type {
+  NativeElementState,
+  NativeElementType,
+  UseUIElementOptions,
+} from '@qontinui/ui-bridge-native';
 ```
 
 ## License

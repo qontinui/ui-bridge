@@ -354,8 +354,8 @@ export interface NativePageRect {
 /**
  * Why an element is not plainly visible.
  *
- * DUPLICATE of `@qontinui/ui-bridge` `VisibilityReason`
- * (`src/core/types.ts` — `'hidden' | 'off-screen' | 'occluded' | 'no-layout'`),
+ * DUPLICATE of `@qontinui/ui-bridge` `ElementState.visibilityReason`
+ * (`src/core/types.ts`; not the four-valued action-failure union there — `'hidden' | 'off-screen' | 'occluded' | 'clipped' | 'no-layout'`),
  * for the same reason the action types above are duplicated: `@qontinui/ui-bridge`
  * is an OPTIONAL peer of this package, so this module must not import from it.
  * KEEP IN SYNC — one vocabulary across both SDKs is the point; do not coin
@@ -364,9 +364,12 @@ export interface NativePageRect {
  * `'occluded'` is declared but never produced here: React Native gives the
  * registry no hit-test equivalent of `document.elementFromPoint`, so this SDK
  * cannot honestly claim occlusion. It stays in the union so a native reason
- * string is always a valid web reason string.
+ * string is always a valid web reason string. `'clipped'` (the web SDK's
+ * ancestor-overflow clip, computed beside the same hit-test) is declared and
+ * never produced for the same reason; a native element outside its scroll
+ * container keeps reporting `'off-screen'`.
  */
-export type NativeVisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'no-layout';
+export type NativeVisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'clipped' | 'no-layout';
 
 /** The three-value verdict carried on every snapshot element. */
 export type NativeVisibility = 'visible' | 'likely-visible' | 'hidden';
@@ -1018,10 +1021,21 @@ export class NativeUIBridgeRegistry {
   }
 
   /**
-   * Unregister an element
+   * Unregister an element.
+   *
+   * `expectedRef` is an OWNERSHIP guard, the same one the `@qontinui/ui-bridge`
+   * native registry's `unregisterElement` takes. Ids are a shared key space
+   * and `registerElement` is last-write-wins, so a consumer that keys ids on a
+   * *slot* rather than on a component instance can have two components hold
+   * the same id: A registers, B re-registers over it, then A unmounts.
+   * Deleting unconditionally there strands B: still mounted, with no registry
+   * entry, permanently. A caller that holds the ref it registered passes it,
+   * and a mismatch makes this a no-op. Omitting it keeps the historical
+   * unconditional behavior.
    */
-  unregisterElement(id: string): void {
+  unregisterElement(id: string, expectedRef?: React.RefObject<NativeElementRef>): void {
     const element = this.elements.get(id);
+    if (expectedRef && element && element.ref !== expectedRef) return;
     if (element) {
       this.elements.delete(id);
       this.emit('element:unregistered', { id });
@@ -1256,10 +1270,21 @@ export class NativeUIBridgeRegistry {
   }
 
   /**
-   * Update element state
+   * Update element state.
+   *
+   * `expectedRef` is the ownership guard that {@link setElementCustomActions}
+   * takes. A caller that holds the ref it registered with passes it, and a
+   * mismatch makes the write a no-op. So when another instance now holds a
+   * shared id (slot-keyed ids, last-write-wins registration), that instance's
+   * state stays its own. Omitting it keeps the historical unconditional write.
    */
-  updateElementState(id: string, state: Partial<NativeElementState>): void {
+  updateElementState(
+    id: string,
+    state: Partial<NativeElementState>,
+    expectedRef?: React.RefObject<NativeElementRef>
+  ): void {
     const element = this.elements.get(id);
+    if (expectedRef && element && element.ref !== expectedRef) return;
     if (element) {
       // Create a new getState that includes the updated state
       const currentState = element.getState();
@@ -1368,9 +1393,18 @@ export class NativeUIBridgeRegistry {
    * mirror is gated on `type === 'input'` to avoid touching non-input
    * elements that may carry an unrelated `value` prop (e.g. a Switch's
    * boolean value, which lives on `state.checked`).
+   *
+   * `expectedRef` is the same ownership guard {@link updateElementState}
+   * takes. Without it, one instance's handlers would land on the entry of
+   * another instance holding the same id.
    */
-  updateElementProps(id: string, props: Record<string, unknown>): void {
+  updateElementProps(
+    id: string,
+    props: Record<string, unknown>,
+    expectedRef?: React.RefObject<NativeElementRef>
+  ): void {
     const element = this.elements.get(id);
+    if (expectedRef && element && element.ref !== expectedRef) return;
     if (element) {
       const updated: RegisteredNativeElement = {
         ...element,
@@ -1390,6 +1424,49 @@ export class NativeUIBridgeRegistry {
         }
       }
     }
+  }
+
+  /**
+   * Replace an element's custom actions with exactly `customActions` — and
+   * `undefined` CLEARS them. `useUIElement` calls this at every commit with the
+   * object that commit rendered.
+   *
+   * Before this door existed, `registerElement` was the only writer of the
+   * field, and it ran once per registration. A handler whose closure changed
+   * therefore kept running the mount-time closure, an action a later render
+   * added was refused, and one it withdrew stayed advertised and callable.
+   * `registerElement`'s options cannot fix that: they treat an absent field as
+   * "nothing to register", not as "withdraw". Hence a setter where `undefined`
+   * means "none".
+   *
+   * The object is stored by reference. That keeps the advertised set, each
+   * action's `effect` and the handler that runs coming from the same object, so
+   * they never disagree. Nothing is emitted: the snapshot reads the field when
+   * it is built, and the executor reads it per call.
+   *
+   * `expectedRef` is an ownership guard. Ids are a shared key space and
+   * `registerElement` is last-write-wins. So when two hook instances hold the
+   * same id (slot-keyed ids such as `row-<index>`), a caller passes the ref it
+   * registered with, and a mismatch makes this a no-op. The second instance
+   * keeps its own actions.
+   *
+   * Returns `true` when the entry holds `customActions` afterwards, and `false`
+   * when there is no entry or another ref owns it.
+   *
+   * Scope: this replaces `customActions` only. It is deliberately not a general
+   * "re-publish my options" door.
+   */
+  setElementCustomActions(
+    id: string,
+    customActions: Record<string, NativeCustomAction> | undefined,
+    expectedRef?: React.RefObject<NativeElementRef>
+  ): boolean {
+    const element = this.elements.get(id);
+    if (!element) return false;
+    if (expectedRef && element.ref !== expectedRef) return false;
+    if (element.customActions === customActions) return true;
+    this.elements.set(id, { ...element, customActions });
+    return true;
   }
 
   /**

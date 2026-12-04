@@ -13,7 +13,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from './action-executor';
 import { DefaultWorkflowEngine } from './workflow-engine';
-import { UI_BRIDGE_ERROR_CODES } from '../diagnostics';
+import { UI_BRIDGE_ERROR_CODES, buildActionFailureDetails } from '../diagnostics';
 import type { Workflow } from '../core/types';
 
 const VALID_CODES = new Set<string>(UI_BRIDGE_ERROR_CODES);
@@ -121,6 +121,188 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
     expect(failed, 'expected a failed step').toBeDefined();
     expect(typeof failed?.error).toBe('string'); // prose retained (goal #3)
     expectValidFailureDetails(failed?.failureDetails);
+  });
+
+  it('an element-action step whose action is refused fails the step and stops the run', async () => {
+    const input = document.createElement('input');
+    input.disabled = true;
+    document.body.appendChild(input);
+    registry.registerElement('locked', input, { type: 'input', label: 'locked' });
+    const wf: Workflow = {
+      id: 'wf-refused-element',
+      name: 'Refused element action',
+      steps: [
+        {
+          id: 'type-locked',
+          type: 'element-action',
+          target: 'locked',
+          action: 'type',
+          params: { text: 'x' },
+        },
+        { id: 'after', type: 'element-action', target: 'locked', action: 'blur' },
+      ],
+    };
+    registry.registerWorkflow(wf);
+    try {
+      const run = await engine.run('wf-refused-element');
+      expect(run.status).toBe('failed');
+      expect(run.steps).toHaveLength(1);
+      const [step] = run.steps;
+      expect(step.success).toBe(false);
+      expect(step.error).toContain('type was not dispatched');
+      expect(run.error).toBe(step.error);
+      expectValidFailureDetails(step.failureDetails);
+      expect(step.failureDetails?.errorCode).toBe('UB-ELEM-DISABLED');
+      expect((step.result as { success: boolean }).success).toBe(false);
+      expect(input.value).toBe('');
+    } finally {
+      input.remove();
+    }
+  });
+
+  it('a component-action step whose component is not found fails the step', async () => {
+    const wf: Workflow = {
+      id: 'wf-refused-component',
+      name: 'Refused component action',
+      steps: [
+        { id: 'missing', type: 'component-action', target: 'no-such-component', action: 'go' },
+      ],
+    };
+    registry.registerWorkflow(wf);
+    const run = await engine.run('wf-refused-component');
+    expect(run.status).toBe('failed');
+    const [step] = run.steps;
+    expect(step.success).toBe(false);
+    expect(typeof step.error).toBe('string');
+    expect(run.error).toBe(step.error);
+    expectValidFailureDetails(step.failureDetails);
+    expect(step.failureDetails?.errorCode).toBe('UB-ELEM-NOT-FOUND');
+  });
+
+  it('an injected executor that resolves no response fails the step with a message', async () => {
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    registry.registerElement('field', input, { type: 'input', label: 'field' });
+    const silent = {
+      ...executor,
+      executeAction: async () => undefined,
+    } as unknown as DefaultActionExecutor;
+    const silentEngine = new DefaultWorkflowEngine(registry, silent);
+    const wf: Workflow = {
+      id: 'wf-silent-executor',
+      name: 'Silent executor',
+      steps: [{ id: 'click-field', type: 'element-action', target: 'field', action: 'click' }],
+    };
+    registry.registerWorkflow(wf);
+    try {
+      const run = await silentEngine.run('wf-silent-executor');
+      expect(run.status).toBe('failed');
+      const [step] = run.steps;
+      expect(step.success).toBe(false);
+      expect(step.error).toContain('not an action response');
+      expectValidFailureDetails(step.failureDetails);
+      expect(step.failureDetails?.errorCode).toBe('UB-ACTION-FAILED');
+    } finally {
+      input.remove();
+    }
+  });
+
+  it('an injected executor that fails with no failureDetails still yields classified details', async () => {
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    registry.registerElement('bare-fail', input, { type: 'input', label: 'bare' });
+    const bare = {
+      ...executor,
+      executeAction: async () => ({ success: false, error: 'nope' }),
+    } as unknown as DefaultActionExecutor;
+    const bareEngine = new DefaultWorkflowEngine(registry, bare);
+    registry.registerWorkflow({
+      id: 'wf-bare-fail',
+      name: 'Bare failure',
+      steps: [{ id: 'c', type: 'element-action', target: 'bare-fail', action: 'click' }],
+    });
+    try {
+      const run = await bareEngine.run('wf-bare-fail');
+      expect(run.status).toBe('failed');
+      const [step] = run.steps;
+      expect(step.success).toBe(false);
+      expect(step.error).toBe('nope');
+      expect(run.error).toBe(step.error);
+      expectValidFailureDetails(step.failureDetails);
+      expect(step.failureDetails?.errorCode).toBe('UB-ACTION-FAILED');
+    } finally {
+      input.remove();
+    }
+  });
+
+  it.each([
+    {
+      name: 'a not-found message is classified like the throw arm',
+      response: { success: false, error: 'Element x not found' },
+      error: 'Element x not found',
+      code: 'UB-ELEM-NOT-FOUND',
+    },
+    {
+      name: 'an empty error falls back to the executor details message and keeps its code',
+      response: {
+        success: false,
+        error: '',
+        failureDetails: buildActionFailureDetails('UB-ELEM-DISABLED', 'locked', {
+          // stepId/stepType here must LOSE to the step's own: the engine's win.
+          context: { disabledReason: 'native', stepId: 'executor-id', stepType: 'executor-type' },
+        }),
+      },
+      error: 'locked',
+      code: 'UB-ELEM-DISABLED',
+    },
+  ])('a returned failure: $name', async ({ response, error, code }) => {
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    registry.registerElement('returned-fail', input, { type: 'input', label: 'r' });
+    const returning = {
+      ...executor,
+      executeAction: async () => response,
+    } as unknown as DefaultActionExecutor;
+    const returningEngine = new DefaultWorkflowEngine(registry, returning);
+    registry.registerWorkflow({
+      id: 'wf-returned-fail',
+      name: 'Returned failure',
+      steps: [{ id: 'r1', type: 'element-action', target: 'returned-fail', action: 'click' }],
+    });
+    try {
+      const run = await returningEngine.run('wf-returned-fail');
+      const [step] = run.steps;
+      expect(step.success).toBe(false);
+      expect(step.error).toBe(error);
+      expect(run.error).toBe(error);
+      expect(step.failureDetails?.errorCode).toBe(code);
+      expect(step.failureDetails?.context).toMatchObject({ stepId: 'r1', stepType: 'element-action' });
+      if (response.failureDetails) {
+        expect(step.failureDetails?.context).toMatchObject({ disabledReason: 'native' });
+      }
+    } finally {
+      input.remove();
+    }
+  });
+
+  it('a returned component-action failure with no details is classified and carries the step', async () => {
+    const returning = {
+      ...executor,
+      executeComponentAction: async () => ({ success: false, error: 'Component c not found' }),
+    } as unknown as DefaultActionExecutor;
+    const returningEngine = new DefaultWorkflowEngine(registry, returning);
+    registry.registerWorkflow({
+      id: 'wf-returned-component',
+      name: 'Returned component failure',
+      steps: [{ id: 'c1', type: 'component-action', target: 'c', action: 'go' }],
+    });
+    const run = await returningEngine.run('wf-returned-component');
+    const [step] = run.steps;
+    expect(run.status).toBe('failed');
+    expect(step.success).toBe(false);
+    expect(step.error).toBe('Component c not found');
+    expect(step.failureDetails?.errorCode).toBe('UB-ELEM-NOT-FOUND');
+    expect(step.failureDetails?.context).toMatchObject({ stepId: 'c1', stepType: 'component-action' });
   });
 
   it('a missing-target wait step classifies via failureDetails', async () => {

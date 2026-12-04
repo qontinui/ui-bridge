@@ -56,7 +56,11 @@ programmatically, `--quiet` on the CLI) writes **only to stderr**:
 
 - every page `console.*` call, whatever its type, as `[browser.<type>] <text>`
   (`[browser.log]`, `[browser.info]`, `[browser.debug]`, `[browser.warning]`,
-  `[browser.error]`, …);
+  `[browser.error]`, …), followed by ` @ <url>` when the message carries a
+  source location — for `Failed to load resource: ... status of 429` that is
+  the URL of the resource that failed, which the message text never names. A
+  `console.*` call made from a page script is usually reported with a location
+  too, in which case its line ends with that script's URL;
 - every uncaught page error as `[browser.pageerror] <message>`.
 
 The launcher never writes to stdout. stdout is reserved for the embedding
@@ -127,7 +131,7 @@ A registration wait that runs out is not a failure: the launch resolves with
 `uiBridgeRegistered: false`, and the tab is still yours to close.
 
 `tab.close()` resolves even when closing the browser fails, and reports that
-failure on stderr the same way. Calling it again is a no-op.
+failure on stderr the same way. Calling it again returns the same promise.
 
 Up to 0.7.0, a launch whose first navigation failed (or any earlier step after
 the browser started) rejected with Chromium still running and no handle to
@@ -156,6 +160,63 @@ Do not reach for Chromium's `--force-device-scale-factor` through
 metrics emulation overrides the flag, so the page keeps reading
 `devicePixelRatio` 1.
 
+### HAR recording, service workers and routes (context passthrough)
+
+Four options reach the browser context for a caller that records what a page
+loads or serves it from somewhere else (0.8.0 and later; an older launcher
+accepts the keys and ignores them):
+
+| Option           | Type                                                      | Passed to                                                       |
+| ---------------- | --------------------------------------------------------- | --------------------------------------------------------------- |
+| `recordHar`      | `LaunchRecordHarOptions` (Playwright's `recordHar` shape) | `newContext({ recordHar })`, unchanged                          |
+| `recordVideo`    | `LaunchRecordVideoOptions` (`{ dir, size?, … }`)          | `newContext({ recordVideo })`, `size` defaulted to the viewport |
+| `serviceWorkers` | `'allow' \| 'block'`                                      | `newContext({ serviceWorkers })`                                |
+| `initRouter`     | `(context: BrowserContext) => void \| Promise<void>`      | called with the context before `newPage()`                      |
+
+```ts
+const tab = await launchHeadlessTab({
+  url: 'https://example.com/',
+  headless: true,
+  recordHar: { path: './capture.zip', content: 'attach', mode: 'minimal' },
+  serviceWorkers: 'block',
+  initRouter: async (context) => {
+    await context.route('**/*', (route) => route.continue());
+    await context.routeWebSocket(/.*/, (ws) => ws.close());
+  },
+});
+// …
+await tab.close(); // the HAR is complete once this resolves
+```
+
+- **The HAR is written when the context closes.** `tab.close()` closes the
+  context first and the browser second, so the archive exists once `close()`
+  resolves. Closing only `tab.browser` yourself leaves no HAR. A context close
+  that fails (a HAR that could not be written, say) is reported on stderr, and
+  the browser is still closed. Calling `close()` again, even concurrently,
+  returns the same promise, so every caller waits for the archive.
+- **`recordVideo` needs a `dir`, and records at the viewport size.** Without a
+  `dir` Playwright keeps the file in a temporary directory deleted with the
+  browser, so the launcher refuses a missing or empty one before Chromium
+  starts. A missing `size` becomes the launch's viewport size rather than
+  Playwright's default (the viewport scaled down to fit 800x800). The file is written when the page closes;
+  `tab.page.video()?.path()` names it, and it is complete once `tab.close()`
+  resolves.
+- **A failed launch writes no HAR.** If the first navigation or the UI Bridge
+  wait fails, only the browser is closed and the error rethrown; do not expect
+  an archive of a launch that threw. Such a launch may leave a partial video
+  file in `recordVideo.dir`.
+- **Block service workers when every request must be seen.** A service worker
+  answers requests itself, so they reach neither the HAR nor your routes.
+- **`initRouter` runs before the first page exists**, after the context and
+  any init scripts are set up, so a `context.route('**/*', …)` it installs
+  intercepts the first navigation's own document request. If it throws, the
+  launch fails like any other post-launch step: the browser is closed and the
+  error rethrown.
+
+With none of the four set, the context is created exactly as before. The
+close sequence did change for every tab: `tab.close()` now closes the context
+before the browser, whether or not `recordHar` is set.
+
 ## Flags
 
 | Flag                  | Type              | Default            | Purpose                                             |
@@ -168,6 +229,77 @@ metrics emulation overrides the flag, so the page keeps reading
 | `--viewport <WxH>`    | string            | `1280x720`         | Viewport size                                       |
 | `--user-agent <ua>`   | string            | (Chromium default) | UA override                                         |
 | `--quiet`             | boolean           | `false`            | Suppress browser console forwarding                 |
+
+## `ui-bridge-density`
+
+A second bin measures, from a UI Bridge control snapshot, how much effort it
+takes an audience role to reach what it came for, holds that to a budget, and
+plans the change. It has seven verbs:
+
+```bash
+ui-bridge-density init    --surface /orders --profile audience_profile/<name>@<version> \
+                          [--targets-out density-targets.json] [--budget-out density-budget.json]
+ui-bridge-density lint    --targets targets.json --profile-text profile.md [--profile <doc>]
+ui-bridge-density fit     --targets targets.json --shell capture.json [--shell <capture>]... [--budget budget.json]
+ui-bridge-density measure --snapshot snapshot.json --role buyer \
+                          [--fixture <name>] [--targets targets.json] [--capture-out capture.json]
+ui-bridge-density measure --capture capture.json [--capture <file>]... [--targets targets.json]
+ui-bridge-density plan    --capture capture.json [--capture <file>]... [--targets targets.json] [--budget budget.json] \
+                          [--ordered-by <quantity>:<ascending|descending>] [--ordered-by-cell <n>]
+ui-bridge-density assert  --budget budget.json --snapshot snapshot.json --role buyer [--targets targets.json]
+ui-bridge-density assert  --draft budget.json --snapshot snapshot.json --role buyer
+ui-bridge-density diff    --before before.json --after after.json [--targets targets.json] [--budget budget.json] \
+                          [--plan plan.json --applied <proposal id> [--applied <proposal id>]...]
+```
+
+- `init` writes an empty, valid targets file and budget file (no role, no ask,
+  no limit) and never overwrites a file.
+- `lint` checks that each ask's quote is in the audience profile's text, and
+  lists the profile sentences that no ask quotes.
+- `fit` stacks the asks in rank order at their declared form and the budget's
+  floors under the chrome of a shell capture, and reports the rank at which
+  the fold is crossed (labelled predicted). Without floors it answers
+  `unknown{no_expectation}`.
+- `measure` reports each cell: the bases, the structure, the ledger, and with
+  `--targets` the reach of every ask, `answeredAt[k]` as intervals and the
+  unclaimed blocks. `--snapshot` takes a `GET /control/snapshot` answer, in
+  the relay's `{ success, data, _meta }` envelope or bare; `-` reads standard
+  input. `--capture-out` writes the text-free `ui-bridge/density-capture@1`;
+  `--capture` measures saved captures instead (one cell each).
+- `plan` lists proposals (`demote`, `order`, `pitch`, `one-line`, `chrome`,
+  `disclose`, `finder`, `dedupe`), each with its evidence, its edits, per-cell
+  predicted deltas with bounds, its costs and its conflicts. A prediction is
+  `measure` of the capture with the edits applied (`column-shift@1`).
+  Proposals are unranked unless `--ordered-by` names a quantity.
+- `assert` evaluates a `ui-bridge/density-budget@1`: each rule names a
+  quantity of `DENSITY_QUANTITIES` and answers `pass`, `fail` or `unknown` per
+  matching cell, on intervals. A null limit is unknown, never a pass. A
+  compaction rule with neither `floors` nor `floorsWaived` is unknown and
+  flagged `unbounded`; a required matrix cell with no capture is unknown. It
+  prints the three counts. `--draft` writes a budget whose rules carry the
+  current values and null limits. The tool never supplies a limit.
+- `diff` reports per-quantity deltas between two captures of one cell and,
+  with `--plan` (a saved `plan` output) and `--applied`, each applied
+  proposal's `predictionError`.
+- Standard output is one JSON document per run.
+- Exit codes: 0 for an answer (`measure`, `plan`, `fit`, `diff`, `init`) or a
+  clean result (`assert`, `lint`), 1 when a rule fails or a quote is missing
+  (or on an internal error), 3 when the only non-passes are unknowns, 2 for a
+  usage error. On SIGHUP, SIGINT or SIGTERM before any verdict, every verb
+  prints an `interrupted` document naming the verb and the step it reached,
+  and exits 129, 130 or 143. A signal after the verdict is printed adds a note
+  on stderr that the verdict stands, and the run exits with the verdict's own
+  code.
+
+The schemas, the quantity table, what a snapshot cannot measure and a worked
+example are in the docs site's
+[Information Density](https://qontinui.github.io/ui-bridge/docs/api/density)
+page.
+
+It runs a generated copy of the density core and does not load
+`@qontinui/ui-bridge`. A capture holds no page text, but its text hashes are
+equality tokens, so keep captures of a real app's pages in that app's own
+store.
 
 ## License
 

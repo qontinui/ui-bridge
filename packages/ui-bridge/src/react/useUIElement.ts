@@ -23,7 +23,6 @@ import { useOwningComponent } from './UIBridgeComponentScope';
 import { useUIBridgeWindowLabel } from './UIBridgeWindowContext';
 import { pollForTaggedElement, trackElementBbox, UI_BRIDGE_ID_ATTR } from './bbox-tracker';
 import { UI_BRIDGE_PERSIST_ATTR } from './useAutoRegister';
-import { serializeElementCustomActions } from '../core/element-actions';
 
 /**
  * useUIElement options
@@ -202,8 +201,13 @@ export function useUIElement(options: UseUIElementOptions): UseUIElementReturn {
   // callers pass neither, so this stays `undefined` (byte-identical behavior).
   const windowLabel = options.windowLabel ?? contextWindowLabel;
 
-  // See useUIState for rationale on capturing id at register time.
+  // See useUIState for rationale on capturing id at register time. The window
+  // is captured beside it for the same reason: the registry files an entry
+  // under (window, id), so an entry is addressed by what it was REGISTERED
+  // under until the option sync below moves it — never by this render's values.
+  // `undefined` is a real value here (the default window), not "unknown".
   const registeredElementIdRef = useRef<string | null>(null);
+  const registeredWindowLabelRef = useRef<string | undefined>(undefined);
 
   // Tear-down function for the live bbox tracker (ResizeObserver + shared
   // scroll/resize listeners). Null when we aren't tracking an element —
@@ -263,6 +267,7 @@ export function useUIElement(options: UseUIElementOptions): UseUIElementReturn {
     });
     registeredRef.current = true;
     registeredElementIdRef.current = id;
+    registeredWindowLabelRef.current = windowLabel;
 
     if (logLevel) {
       bridge.registry.setElementLogLevel(id, logLevel);
@@ -297,16 +302,19 @@ export function useUIElement(options: UseUIElementOptions): UseUIElementReturn {
     // THIS instance still owns it. Ids are commonly keyed on a slot
     // (`panel-<zoneIndex>`), so across a re-layout another component can have
     // re-registered the same id with its own node; deleting that entry on our
-    // unmount would strand a live element with no registry entry.
+    // unmount would strand a live element with no registry entry. The window
+    // is the one the entry was registered under, which this render's
+    // `windowLabel` is not until the option sync below has moved it.
     bridge.registry.unregisterElement(
       registeredElementIdRef.current ?? id,
-      windowLabel,
+      registeredWindowLabelRef.current,
       elementRef.current
     );
     registeredRef.current = false;
     registeredElementIdRef.current = null;
+    registeredWindowLabelRef.current = undefined;
     stopBboxTracking();
-  }, [bridge, id, windowLabel, stopBboxTracking]);
+  }, [bridge, id, stopBboxTracking]);
 
   // Keep latest register/unregister in refs so the ref callback doesn't
   // churn identity when consumers pass inline `actions`/`customActions`
@@ -405,33 +413,62 @@ export function useUIElement(options: UseUIElementOptions): UseUIElementReturn {
     };
   }, []);
 
-  // In-place option sync — see useUIState for rationale. Treats an `id`
-  // change as a re-registration (registry is keyed by id); all other
-  // changes go through `updateElement` which skips the re-register emit.
+  // Custom actions, mirrored AT COMMIT into the entry THIS instance registered.
   //
-  // `customActions` holds FUNCTION REFERENCES, so it cannot go into the key
-  // whole: consumers pass the object inline, a fresh identity every render, and
-  // `JSON.stringify` drops function values anyway — the key would churn or say
-  // nothing. It used to be excluded outright, which was correct while the only
-  // thing a projection emitted was the KEYS: an entry's shape could not change
-  // without its key changing.
+  // The registry holds the `customActions` object by reference, and everything
+  // downstream reads that one pointer per call: the executor's unknown-verb
+  // gate, the handler the executor runs, and every projection that advertises
+  // the set and its `effect` classes. So the pointer must be the latest
+  // COMMITTED object, which rules out three other places to write it:
   //
-  // That stopped being true on 2026-09-11. Plan
-  // `2026-09-04-effect-calculus-joins-the-component-action-registry` gave
-  // `CustomAction` an `effect` safety class, and the projections now emit it —
-  // so an author flipping `effect: 'write'` to `'destructive'` mid-lifecycle
-  // changed a SAFETY annotation that this key could not see, and the registry
-  // went on advertising the old class. That is a fail-open miss on exactly the
-  // annotation whose one job is to keep an autonomous walk off a destructive
-  // action.
+  // - A passive effect. A call that lands after a commit and before its passive
+  //   flush would run the previous render's handler, still offer an action the
+  //   commit withdrew, refuse one it added, and advertise a `'destructive'`
+  //   flip as the `'write'` it used to be — the one annotation that keeps an
+  //   autonomous walk off the action.
+  // - An effect keyed on the declaration. A handler whose closure changed while
+  //   its `id`/`label`/`description`/`effect` did not is invisible to such a
+  //   key, so the old closure ran — reporting `success: true` — for as long as
+  //   the declaration held still.
+  // - The render phase. An abandoned render's object must never reach the
+  //   registry.
   //
-  // Fix: key on the WIRE PROJECTION of the custom actions rather than on the
-  // object. `serializeElementCustomActions` yields only the serializable
-  // fields (`id`/`label`/`description`/`effect`) and drops the handlers, so the
-  // key moves when a declaration changes and stays put when only a handler's
-  // identity does — which is the churn the exclusion existed to prevent. The
-  // latest object (handlers included) is still mirrored into the registry by
-  // the `updateElement` call below.
+  // No deps, so it runs after every commit of this component. `undefined`
+  // CLEARS the field: a dropped option withdraws every custom action, which
+  // `updateElement`'s "absent means keep" never did. The write is owner-guarded
+  // and window-exact (see `setElementCustomActions`), so an instance whose
+  // slot-keyed id another instance took over cannot overwrite that instance's
+  // handlers. It is a pointer write that emits nothing, so an inline
+  // `customActions` object costs no re-registration and wakes no subscriber.
+  //
+  // It addresses the entry by what it was REGISTERED under —
+  // `registeredElementIdRef` and `registeredWindowLabelRef` — never by this
+  // render's `id` / `windowLabel`. On the commit that changes either, the entry
+  // is still filed under the old key until the option sync below moves it, and
+  // that entry is the one a call reaches in the meantime. A `false` from the
+  // setter (nothing written) is expected exactly when another instance has taken
+  // the id over or the entry was removed outside this hook, so it is not acted on.
+  useIsomorphicLayoutEffect(() => {
+    const node = elementRef.current;
+    const registeredElementId = registeredElementIdRef.current;
+    if (!bridge || !node || registeredElementId === null) return;
+    bridge.registry.setElementCustomActions(
+      registeredElementId,
+      node,
+      customActions,
+      registeredWindowLabelRef.current
+    );
+  });
+
+  // In-place option sync — see useUIState for rationale. Treats an `id` or
+  // `windowLabel` change as a re-registration (the registry files an entry
+  // under (window, id), so the entry has to MOVE); all other changes go through
+  // `updateElement`, which skips the re-register emit.
+  //
+  // `customActions` is in neither the key nor the `updateElement` call: the
+  // layout effect above already mirrors it at every commit, handlers included.
+  // The re-registration still passes it, because `registerElement` REPLACES the
+  // entry and would otherwise drop it until the next commit.
   const elementKey =
     bridge && registeredRef.current
       ? JSON.stringify({
@@ -450,22 +487,34 @@ export function useUIElement(options: UseUIElementOptions): UseUIElementReturn {
           // Reveals is a plain string array — include it so mid-lifecycle
           // updates (e.g. dynamic reveal targets) propagate into the registry.
           reveals: reveals ?? null,
-          // Declarations only — handlers deliberately excluded. See above.
-          customActions: serializeElementCustomActions(customActions) ?? null,
+          // A window change MOVES the entry (see below), so it must re-run
+          // this sync. Without it the entry stayed in the old window's bucket
+          // while every later commit's custom actions were addressed to the
+          // new one.
+          windowLabel: windowLabel ?? null,
         })
       : null;
   useEffect(() => {
     if (!bridge || !registeredRef.current || !elementRef.current || elementKey === null) return;
     const registeredElementId = registeredElementIdRef.current;
     if (registeredElementId === null) return;
-    if (registeredElementId !== id) {
-      // Re-register under new id. Also re-point the bbox tracker at the
-      // new registry key so updates land on the right entry.
+    const registeredWindowLabel = registeredWindowLabelRef.current;
+    if (registeredElementId !== id || registeredWindowLabel !== windowLabel) {
+      // Re-register under the new (window, id). Also restart the bbox tracker
+      // for the new id. The tracker addresses entries by id alone
+      // (`updateElementBbox` resolves through `findElement`, default window
+      // first), so a window-only move does not change where its writes land.
       stopBboxTracking();
-      // Same ownership guard as the unmount path — only drop the old id if our
-      // node is still the one registered under it.
-      bridge.registry.unregisterElement(registeredElementId, windowLabel, elementRef.current);
+      // Same ownership guard as the unmount path — only drop the old entry if
+      // our node is still the one registered under it — and the old key's
+      // window, which is where that entry is filed.
+      bridge.registry.unregisterElement(
+        registeredElementId,
+        registeredWindowLabel,
+        elementRef.current
+      );
       registeredElementIdRef.current = id;
+      registeredWindowLabelRef.current = windowLabel;
       bridge.registry.registerElement(id, elementRef.current, {
         type,
         label,
@@ -477,6 +526,7 @@ export function useUIElement(options: UseUIElementOptions): UseUIElementReturn {
         color,
         contextPath,
         reveals,
+        windowLabel,
       });
       if (logLevel) bridge.registry.setElementLogLevel(id, logLevel);
       startBboxTracking(elementRef.current);
@@ -486,7 +536,6 @@ export function useUIElement(options: UseUIElementOptions): UseUIElementReturn {
       type,
       label,
       actions,
-      customActions,
       variant,
       position,
       color,
@@ -494,9 +543,9 @@ export function useUIElement(options: UseUIElementOptions): UseUIElementReturn {
       reveals,
     });
     if (logLevel) bridge.registry.setElementLogLevel(id, logLevel);
-    // `customActions` enters the key as its wire projection, not by identity —
-    // see the comment above. The object itself is still read here (handlers and
-    // all) and mirrored into the registry on each sync.
+    // Keyed on `elementKey`, the value projection of the options read here.
+    // `customActions` is read only by the re-registration, which the key's
+    // `id` and `windowLabel` fields already drive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge, elementKey]);
 

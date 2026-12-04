@@ -45,10 +45,13 @@ import type { ControlActionRequest, FindRequest, WorkflowRunRequest } from '../c
 import { createHandlers, type RegistryLike, type ActionExecutorLike } from './handlers';
 import { SSEManager } from './sse-handler';
 import type { CommandRelay } from './command-relay';
+import { CommandStreamLease, readStreamClient, STREAM_HIGH_WATER_MARK } from './stream-lease';
+import { slotActionForEnd, type CommandStreamHandle } from './stream-slot';
 import { CDPTabDiscovery } from './cdp-tabs';
-import { withoutReservedCaller } from './reserved-caller';
+import { queryAndContextArgs, withoutReservedCaller } from './reserved-caller';
 import { scopedCallerRefusal } from './scoped-refusal';
 import { readJsonBody } from './request-body';
+import { routeQueryOf } from './request-query';
 
 /**
  * Next.js specific configuration
@@ -209,14 +212,14 @@ export function createNextRouteHandlers(
       // relay command to a specific tab instead of `primaryTabId`. Body
       // takes lowest precedence — see `extractTabRouting` in relay-handlers.
       const queryTabId =
-        request.nextUrl.searchParams.get('tabId') ??
-        request.nextUrl.searchParams.get('targetTabId') ??
+        request.nextUrl.searchParams.get('tabId') ||
+        request.nextUrl.searchParams.get('targetTabId') ||
         undefined;
       const headerTabId =
-        request.headers.get('x-ui-bridge-tab-id') ??
-        request.headers.get('X-UI-Bridge-Tab-Id') ??
+        request.headers.get('x-ui-bridge-tab-id') ||
+        request.headers.get('X-UI-Bridge-Tab-Id') ||
         undefined;
-      const externalTabId = queryTabId ?? headerTabId ?? undefined;
+      const externalTabId = queryTabId || headerTabId || undefined;
 
       // Per-user tab scoping (§4.2): the consumer's auth gate populates
       // `X-Caller-User-Id` from the authenticated identity (NEVER from a
@@ -271,18 +274,19 @@ export function createNextRouteHandlers(
         }
       }
 
-      // Add the query object when the route's handler takes one — EMPTY
-      // included, so the trailing context below always lands in the
-      // context slot. A route whose handler takes no query never gets one:
-      // it would land in that slot, and a query string could then name the
-      // caller identity. Per-user tab scoping (§4.2): `__callerUserId` is
-      // delivered via the trailing `context` arg (below), never spliced
-      // into the searchParams bag. The `tabId` splice stays (it's a payload
-      // field many handlers read via `extractTabRouting`).
+      // The query object, when the route's handler takes one — EMPTY
+      // included, so the context below always lands in the context slot. A
+      // route whose handler takes no query never gets one: it would land in
+      // that slot, and a query string could then name the caller identity.
+      // Per-user tab scoping (§4.2): `__callerUserId` is delivered via the
+      // `context` arg (below), never spliced into the searchParams bag. The
+      // `tabId` splice stays (it's a payload field many handlers read via
+      // `extractTabRouting`). A repeated list-valued key
+      // (`?properties=a&properties=b`) arrives as the whole list, not its
+      // last value (`request-query.ts`).
+      let query: unknown;
       if (route.queryRequired) {
-        const searchParams = withoutReservedCaller(
-          Object.fromEntries(request.nextUrl.searchParams)
-        );
+        const searchParams = withoutReservedCaller(routeQueryOf(request.nextUrl.searchParams));
         if (
           externalTabId &&
           searchParams.tabId === undefined &&
@@ -290,18 +294,29 @@ export function createNextRouteHandlers(
         ) {
           searchParams.tabId = externalTabId;
         }
-        args.push(searchParams);
+        query = searchParams;
       }
 
-      // Per-user tab scoping (§4.2) — trailing context arg. The adapter
-      // ALWAYS supplies this final positional argument so zero-arg /
-      // id-only handlers (captureSnapshot, clearRenderLog,
-      // getElementState(id)) — whose signatures don't carry
+      // Per-user tab scoping (§4.2) — the context arg. The adapter ALWAYS
+      // supplies it so zero-arg / id-only handlers (captureSnapshot,
+      // clearRenderLog, getElementState(id)) — whose signatures don't carry
       // __callerUserId in the body/query — still enforce ownership when
       // X-Caller-User-Id is present. Adds NO overhead when the header is
       // absent (context.callerUserId undefined → relay falls back to
-      // primary-tab dispatch).
-      args.push({ callerUserId });
+      // primary-tab dispatch). It is the last argument, except on a
+      // `queryAfterContext` route, where the query follows it
+      // (`queryAndContextArgs`).
+      //
+      // The pin rides in the context too: most handlers take no body or
+      // query (`getStateSummary(context)`, `getComponent(id, context)`), so
+      // without it a `?tabId=` on those routes never reached the relay and
+      // the command went to whichever tab ranked first (finding 3df6267e).
+      args.push(
+        ...queryAndContextArgs(route, query, {
+          callerUserId,
+          ...(externalTabId ? { targetTabId: externalTabId } : {}),
+        })
+      );
 
       // Call handler
       const result = await (handler as (...args: unknown[]) => Promise<APIResponse<unknown>>)(
@@ -380,7 +395,27 @@ function callerContextOf(request?: Request): HandlerContext {
     request?.headers.get('x-caller-user-id') ??
     request?.headers.get('X-Caller-User-Id') ??
     undefined;
-  return { callerUserId };
+  const targetTabId = request ? pinnedTabOf(request) : undefined;
+  return { callerUserId, ...(targetTabId ? { targetTabId } : {}) };
+}
+
+/**
+ * The tab a request is pinned to: `?tabId=` (or `?targetTabId=`), then the
+ * `X-UI-Bridge-Tab-Id` header. The catch-all reads the same three spellings.
+ */
+function pinnedTabOf(request: Request): string | undefined {
+  let searchParams: URLSearchParams | undefined;
+  try {
+    searchParams = new URL(request.url).searchParams;
+  } catch {
+    searchParams = undefined;
+  }
+  return (
+    searchParams?.get('tabId') ||
+    searchParams?.get('targetTabId') ||
+    request.headers.get('x-ui-bridge-tab-id') ||
+    undefined
+  );
 }
 
 /**
@@ -801,6 +836,19 @@ function tabCommandErrorResponse(err: unknown, scoped: boolean): Response {
       named.code === 'TAB_STALE' ? 410 : 404
     );
   }
+  // The relay was destroyed under the command (shutdown or hot reload): the
+  // server is going away, which is a 503, not a 500 from the page.
+  if (named?.name === 'RelayDestroyedError' && named.code === 'RELAY_DESTROYED') {
+    return jsonResponse(
+      {
+        success: false,
+        error: String(named.message),
+        code: 'RELAY_DESTROYED',
+        timestamp: Date.now(),
+      },
+      503
+    );
+  }
   const msg = err instanceof Error ? err.message : String(err);
   return jsonResponse({ success: false, error: msg, timestamp: Date.now() }, 500);
 }
@@ -890,8 +938,9 @@ function handleRelayRoute(
       // .userId` is caller-asserted. When the proven identity is present
       // it must match the claimed userId, otherwise the transfer is
       // refused and the prior owner stands — closing the "know a tabId,
-      // steal the tab" takeover primitive while still allowing a genuine
-      // re-login (which carries the new user's proven identity).
+      // steal the tab" takeover primitive. A tab streaming here under a
+      // verified identity is claimable only by that identity; a re-login
+      // reopens the stream under the new one (see `recordRegistration`).
       const callerUserId =
         request.headers.get('x-caller-user-id') ??
         request.headers.get('X-Caller-User-Id') ??
@@ -899,7 +948,10 @@ function handleRelayRoute(
       const registration = relay.recordRegistration(
         heartbeatTabId,
         { userId, sessionId },
-        { callerUserId }
+        {
+          callerUserId,
+          ...(typeof body?.streamId === 'string' ? { streamId: body.streamId as string } : {}),
+        }
       );
       // A refused claim leaves the tab exactly as its owner left it: no
       // heartbeat time, url or title is taken from the refused request.
@@ -911,28 +963,49 @@ function handleRelayRoute(
             typeof body?.visibility === 'string' ? (body.visibility as string) : undefined,
         });
 
-      // Report whether the server currently holds an SSE listener for this
-      // tabId. The SDK uses this to detect silent disconnects (e.g. when a
-      // client-side route change dropped the EventSource without firing
-      // onerror) and recover by reopening the stream.
+      // Report whether the FLEET holds an open command stream for this tabId:
+      // a listener here, or another instance's hold per the bus (plan
+      // 2026-11-08-ui-bridge-relay-client-drops-refused-results-and-heartbeats-silently,
+      // D4) — a heartbeat that lands on an instance not holding the stream must
+      // not read as a dropped one. The SDK uses this to detect silent
+      // disconnects (e.g. when a client-side route change dropped the
+      // EventSource without firing onerror) and recover by reopening the
+      // stream. An unreadable bus is UNKNOWN, so the field is omitted.
       // A refused claim is not told whether the tab holds a stream: that would
       // answer for a tab the caller does not own.
-      const diag = relay.getTransportDiagnostics();
-      const tabRegistered = registration.ownershipAssigned
-        ? diag.connectedTabs.includes(heartbeatTabId)
-        : undefined;
+      // The owner's beat names the stream its page holds; one this instance
+      // does not know means the tab streams elsewhere (plan D7). The listener
+      // here, delivering into nothing, is marked dead before the fleet read
+      // below, so a dead local slot cannot answer for the tab.
+      if (registration.ownershipAssigned) {
+        relay.noteHeartbeatStream(
+          heartbeatTabId,
+          typeof body?.streamId === 'string' ? (body.streamId as string) : undefined
+        );
+      }
+      const streamed = registration.ownershipAssigned
+        ? await relay.isTabStreamedAnywhere(heartbeatTabId)
+        : null;
+      const tabRegistered = streamed === null ? undefined : streamed;
+      // A scoped caller learns why only when it holds the tab's stream (a
+      // stream id is sent down that stream alone). Any other reason would
+      // tell a tab another user owns from one they are only streaming.
+      const ownerChangeRejected =
+        callerUserId && registration.rejectedReason !== 'STREAM_IDENTITY_CHANGED'
+          ? 'OWNER_CHANGE_UNVERIFIED'
+          : registration.rejectedReason;
       return jsonResponse({
         success: true,
         data: {
           received: true,
           ...(tabRegistered === undefined ? {} : { tabRegistered }),
           // Observability: signals an ownership claim/transfer was refused
-          // because the claimed userId was not auth-proven. Not a fatal
+          // (see `recordRegistration` for the rules). Not a fatal
           // heartbeat error — the loop continues; the tab simply keeps its
           // prior (or no) owner. Absent when ownership was assigned.
           ...(registration.ownershipAssigned
             ? {}
-            : { ownershipAssigned: false, ownerChangeRejected: registration.rejectedReason }),
+            : { ownershipAssigned: false, ownerChangeRejected }),
         },
         timestamp: Date.now(),
       });
@@ -1019,13 +1092,23 @@ function handleRelayRoute(
       const deadline = startedAt + timeoutMs;
       while (Date.now() < deadline) {
         const diag = relay.getTransportDiagnostics();
-        const visibleIds = callerUserId ? relay.listOwnedTabs(callerUserId) : diag.connectedTabs;
+        // A caller's own tabs that hold an open transport: `listOwnedTabs`
+        // also lists a dead slot, which dispatch parks on (stream-slot.ts).
+        const open = new Set([...diag.connectedTabs, ...diag.wsClientIds]);
+        const visibleIds = callerUserId
+          ? relay.listOwnedTabs(callerUserId).filter((id) => open.has(id))
+          : diag.connectedTabs;
         if (visibleIds.length > 0) {
+          // A scoped caller's primary is the tab its own unpinned command
+          // reaches, as its `/health` reports, not the global primary.
+          const primaryTabId = callerUserId
+            ? relay.ownedPrimaryTabId(callerUserId)
+            : diag.primaryTabId;
           const tabs = visibleIds.map((tabId) => ({
             tabId,
             ...(diag.tabMetadata[tabId] || {}),
             lastHeartbeat: diag.tabHeartbeats[tabId] ?? null,
-            isPrimary: tabId === diag.primaryTabId,
+            isPrimary: tabId === primaryTabId,
             isDemoted: diag.demotedTabs.includes(tabId),
           }));
           return jsonResponse({
@@ -1070,6 +1153,9 @@ function handleRelayRoute(
     const callerUserId =
       request.headers.get('x-caller-user-id') ?? request.headers.get('X-Caller-User-Id') ?? null;
     const diag = relay.getTransportDiagnostics();
+    // A scoped caller's primary is the tab its own unpinned command reaches,
+    // as its `/health` reports, not the global primary.
+    const primaryTabId = callerUserId ? relay.ownedPrimaryTabId(callerUserId) : diag.primaryTabId;
     const ownedSet = callerUserId ? new Set(relay.listOwnedTabs(callerUserId)) : null;
     const baseIds = activeOnly ? diag.activeTabs : diag.connectedTabs;
     const tabIds = ownedSet ? baseIds.filter((id) => ownedSet.has(id)) : baseIds;
@@ -1087,7 +1173,7 @@ function handleRelayRoute(
           ...info,
           ...(diag.tabMetadata[info.tabId] || {}),
           lastHeartbeat: diag.tabHeartbeats[info.tabId] ?? null,
-          isPrimary: info.tabId === diag.primaryTabId,
+          isPrimary: info.tabId === primaryTabId,
           isDemoted: diag.demotedTabs.includes(info.tabId),
           isActive: activeSet.has(info.tabId),
         }));
@@ -1102,7 +1188,7 @@ function handleRelayRoute(
       tabId,
       ...(diag.tabMetadata[tabId] || {}),
       lastHeartbeat: diag.tabHeartbeats[tabId] ?? null,
-      isPrimary: tabId === diag.primaryTabId,
+      isPrimary: tabId === primaryTabId,
       isDemoted: diag.demotedTabs.includes(tabId),
       isActive: activeSet.has(tabId),
     }));
@@ -1157,11 +1243,18 @@ function handleRelayRoute(
 }
 
 /**
- * SSE stream that delivers commands from the relay to browser tabs.
+ * SSE stream that delivers commands from the relay to browser tabs. The
+ * server owns its end (stream-lease.ts): it rotates a stream whose client
+ * declared `rotate`, closes any other at the legacy lease, and tells the relay
+ * of every end it hears, so a tab's listener never outlives its stream unseen.
  */
-function createCommandStreamResponse(request: NextRequest, relay: CommandRelay): Response {
+async function createCommandStreamResponse(
+  request: NextRequest,
+  relay: CommandRelay
+): Promise<Response> {
   const url = new URL(request.url);
   const tabId = url.searchParams.get('tabId') ?? undefined;
+  const client = readStreamClient(url.searchParams);
   const encoder = new TextEncoder();
   const callerUserId = relayCallerUserId(request);
 
@@ -1179,101 +1272,101 @@ function createCommandStreamResponse(request: NextRequest, relay: CommandRelay):
       400
     );
   }
+  // Whether another instance holds this tab's stream decides whether another
+  // user's heartbeat-only record here may be set aside (`openCommandStream`).
+  // Asked only when such a record exists: it costs a bus round trip.
+  const recordedOwner = callerUserId && tabId ? relay.getOwnership(tabId) : null;
+  const streamedElsewhere =
+    tabId && recordedOwner && recordedOwner.userId !== callerUserId
+      ? await relay.isTabStreamedElsewhere(tabId)
+      : undefined;
+  // The client went away during that round trip: open nothing for it, or a
+  // listener nobody reads would bind the tab until its lease noticed.
+  if (request.signal.aborted) return new Response(null, { status: 499 });
   let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
-  let closed = false;
+  // Frames written before the stream starts (a flush of commands parked for
+  // this tab happens while it opens); they follow the `connected` event.
   const early: Uint8Array[] = [];
-  const send = (bytes: Uint8Array): boolean => {
-    if (!controllerRef) {
-      early.push(bytes);
-      return true;
-    }
-    try {
-      controllerRef.enqueue(bytes);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  let opened: { streamId: string; unsubscribe: () => void };
+  let opened: CommandStreamHandle | null = null;
+  const lease = new CommandStreamLease({
+    tabId,
+    rotate: client.caps.includes('rotate'),
+    timings: relay.streamLeaseTimings,
+    // Keep-alive, and the client's throttle-immune heartbeat clock: a NAMED
+    // `ping` event with a `data:` payload, because the client cannot keep its
+    // own clock (browsers clamp a hidden tab's `setInterval` to ~1/min) and
+    // beats in response to it instead (see `relay-client.ts`). An older
+    // `fetch`-based client parses the payload, matches neither `connected`
+    // nor `commandId && action`, and ignores it; an `EventSource` client's
+    // `onmessage` never sees a named event.
+    pingIntervalMs: RELAY_COMMAND_STREAM_HEARTBEAT_MS,
+    sink: {
+      enqueue: (frame) => {
+        const bytes = encoder.encode(frame);
+        if (controllerRef) controllerRef.enqueue(bytes);
+        else early.push(bytes);
+      },
+      desiredSize: () => controllerRef?.desiredSize ?? null,
+      close: () => controllerRef?.close(),
+    },
+    // A death mid-life parks the tab's slot for its next stream; a lease
+    // close awaits the tab's return; a replacement leaves nothing to hold
+    // (stream-slot.ts).
+    onEnd: (reason) => {
+      if (!opened) return;
+      const action = slotActionForEnd(reason);
+      if (action === 'park') opened.park(reason);
+      else if (action === 'await-return') opened.closedAtLease(reason);
+      else opened.unsubscribe();
+    },
+    onRotate: () => opened?.rotated(),
+  });
   try {
     opened = relay.openCommandStream(
-      (command) => {
-        if (closed) return;
-        if (!send(encoder.encode(`data: ${JSON.stringify(command)}\n\n`))) cleanup();
-      },
+      // `false` when the write failed: the relay then counts no delivery.
+      (command) => lease.write(`data: ${JSON.stringify(command)}\n\n`),
       tabId,
-      callerUserId
+      callerUserId,
+      {
+        close: () => lease.end('replaced'),
+        caps: client.caps,
+        ...(client.clientInstanceId ? { clientInstanceId: client.clientInstanceId } : {}),
+        ...(streamedElsewhere === undefined ? {} : { streamedElsewhere }),
+      }
     );
   } catch (err) {
     if ((err as { name?: unknown })?.name === 'OwnerMismatchError') return tabNotFoundResponse();
     throw err;
   }
-  const { streamId, unsubscribe } = opened;
-  let heartbeat: ReturnType<typeof setInterval> | null = null;
-  function cleanup() {
-    if (closed) return;
-    closed = true;
-    if (heartbeat) {
-      clearInterval(heartbeat);
-      heartbeat = null;
-    }
-    unsubscribe();
-  }
+  const { streamId } = opened;
+  lease.streamId = streamId;
 
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controllerRef = controller;
-
-      // Initial connection event. `streamId` names this stream: the client
-      // presents it with every command result it posts back.
-      const connected = {
-        type: 'connected',
-        buildId: relay.buildId,
-        streamId,
-        timestamp: Date.now(),
-      };
-      send(encoder.encode(`data: ${JSON.stringify(connected)}\n\n`));
-      for (const bytes of early.splice(0)) send(bytes);
-
-      // Keep-alive, and the client's throttle-immune heartbeat clock.
-      //
-      // This used to be an SSE comment (`: heartbeat`). It is now a NAMED
-      // `ping` event carrying a `data:` payload, because the client cannot
-      // keep its own reliable clock: its heartbeat is a `setInterval`, and
-      // browsers clamp timers in hidden tabs to ~1 firing per minute. Arriving
-      // bytes are not throttled, so the client beats in response to this ping
-      // instead of waiting on its timer (see `relay-client.ts`).
-      //
-      // Safe in both directions. An older `fetch`-based client parses the
-      // payload, matches neither `type === 'connected'` nor
-      // `commandId && action`, and ignores it. An `EventSource`-based client
-      // dispatches it as a `ping`-typed event, so its `onmessage` — which
-      // handles only unnamed `message` events — never sees it. Either way the
-      // bytes still serve the original keep-alive/dead-connection purpose.
-      heartbeat = setInterval(() => {
-        if (closed) return;
-        try {
-          controller.enqueue(
-            encoder.encode(
-              `event: ping\ndata: ${JSON.stringify({ type: 'ping', timestamp: Date.now() })}\n\n`
-            )
-          );
-        } catch {
-          cleanup();
-        }
-      }, RELAY_COMMAND_STREAM_HEARTBEAT_MS);
-
-      // Clean up on disconnect
-      request.signal.addEventListener('abort', () => {
-        cleanup();
-        try {
-          controller.close();
-        } catch {
-          /* already closed */
-        }
-      });
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        controllerRef = controller;
+        // Initial connection event. `streamId` names this stream: the client
+        // presents it with every command result it posts back.
+        const connected = {
+          type: 'connected',
+          buildId: relay.buildId,
+          streamId,
+          timestamp: Date.now(),
+        };
+        lease.write(`data: ${JSON.stringify(connected)}\n\n`);
+        for (const bytes of early.splice(0)) controller.enqueue(bytes);
+        lease.start();
+        request.signal.addEventListener('abort', () => lease.end('abort'));
+        // An abort that fired before this listener was added is not replayed.
+        if (request.signal.aborted) lease.end('abort');
+      },
+      // The consumer cancelled: heard now, not at the next enqueue.
+      cancel() {
+        lease.end('cancel');
+      },
     },
-  });
+    { highWaterMark: STREAM_HIGH_WATER_MARK }
+  );
 
   return new Response(stream, {
     headers: {
@@ -1290,8 +1383,23 @@ function stringOrUndefined(value: unknown): string | undefined {
   return typeof value === 'string' && value ? value : undefined;
 }
 
+/** A result the relay refused (wrong tab, stream or owner): 403. */
+function commandResponseRefusedResponse(): Response {
+  return jsonResponse(
+    {
+      success: false,
+      error: 'This result does not come from the stream the command was delivered on.',
+      code: 'COMMAND_RESPONSE_REFUSED',
+      timestamp: Date.now(),
+    },
+    403
+  );
+}
+
 /**
- * Handle command responses from the browser (POST /commands).
+ * Handle command responses from the browser (POST /commands): 200 when the
+ * result settled or was forwarded, 403 `COMMAND_RESPONSE_REFUSED` when the
+ * responder may not settle it, 404 `COMMAND_UNKNOWN` when no instance awaits it.
  */
 async function handleCommandResponse(request: NextRequest, relay: CommandRelay): Promise<Response> {
   // Read through `readJsonBody` so the 10 MB cap holds here as on every other
@@ -1318,37 +1426,42 @@ async function handleCommandResponse(request: NextRequest, relay: CommandRelay):
 
     // Per-user tab scoping (§4.2): a result settles a command only when it
     // comes from the tab the command went to, presents that stream's id (when
-    // it presents one), and is posted by the tab's verified owner.
+    // it presents one), and is posted by the tab's verified owner. The relay
+    // applies that check itself, before it settles, forwards or reads the
+    // command registry, and answers `refused`.
     const tabId = typeof responseTabId === 'string' ? responseTabId : undefined;
     const responder = {
       streamId: typeof body.streamId === 'string' ? (body.streamId as string) : undefined,
       callerUserId: relayCallerUserId(request),
     };
-    if (relay.commandResponseRefusal(commandId, tabId, responder)) {
+    const outcome = ok
+      ? await relay.resolveCommand(commandId, result, tabId, responder)
+      : await relay.rejectCommand(
+          commandId,
+          stringOrUndefined(errorMsg) ||
+            stringOrUndefined((result as { error?: unknown } | null)?.error) ||
+            'Unknown error',
+          tabId,
+          responder,
+          // The tab's own verdict (the dispatcher's envelope), so the caller is
+          // answered with its code and failureDetails, not the message alone.
+          result
+        );
+
+    if (outcome === 'refused') return commandResponseRefusedResponse();
+    // No instance awaits the command (plan 2026-11-08 relay-client, D2): the
+    // result was not published, and the tab is told so rather than 200.
+    if (outcome === 'unknown') {
       return jsonResponse(
         {
           success: false,
-          error: 'This result does not come from the stream the command was delivered on.',
-          code: 'COMMAND_RESPONSE_REFUSED',
+          code: 'COMMAND_UNKNOWN',
+          error: 'No relay instance is awaiting this command.',
           timestamp: Date.now(),
         },
-        403
+        404
       );
     }
-
-    if (ok) {
-      relay.resolveCommand(commandId, result, tabId, responder);
-    } else {
-      relay.rejectCommand(
-        commandId,
-        stringOrUndefined(errorMsg) ||
-          stringOrUndefined((result as { error?: unknown } | null)?.error) ||
-          'Unknown error',
-        tabId,
-        responder
-      );
-    }
-
     return jsonResponse({ success: true, timestamp: Date.now() });
   } catch {
     return jsonResponse(

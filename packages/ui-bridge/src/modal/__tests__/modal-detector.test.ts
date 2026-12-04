@@ -498,4 +498,102 @@ describe('ModalDetector', () => {
     const stack = detector.detect();
     expect(stack.modals[0].escDismiss).toBe(false);
   });
+
+  // §4.6: dialog titles, aria labels and primary-action text reach every
+  // snapshot through modalStack; a boundary in (or around) them must not.
+  it('a dialog whose labelledby title holds a boundary reports the sentinel', () => {
+    const title = createElement(
+      'h2',
+      { id: 'dlg-title' },
+      'Your key <span data-bridge-redact="true">sk-LIVE-777</span>'
+    );
+    createElement(
+      'div',
+      { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dlg-title' },
+      '<p>Copy it now</p><footer><button>Copy <b data-bridge-redact="true">sk-LIVE-777</b></button></footer>'
+    );
+    void title;
+    const context = JSON.stringify(detector.getSnapshotModalContext());
+    expect(context).not.toContain('sk-LIVE-777');
+    expect(detector.detect().modals[0].title).toBe('Your key [REDACTED]');
+  });
+
+  it('a dialog inside a boundary reports no title text', () => {
+    const wrap = createElement('div', { 'data-bridge-redact': 'true' }, '');
+    const dlg = document.createElement('div');
+    dlg.setAttribute('role', 'dialog');
+    dlg.setAttribute('aria-modal', 'true');
+    dlg.setAttribute('aria-label', 'Recovery code R-5566');
+    dlg.innerHTML = '<h2>Recovery code R-5566</h2><button type="submit">Save R-5566</button>';
+    wrap.appendChild(dlg);
+    expect(JSON.stringify(detector.getSnapshotModalContext())).not.toContain('R-5566');
+  });
+
+  // ========================================================================
+  // Role reads go through ARIA's token rule (any case, first recognised token)
+  // Plan: 2026-12-01-ui-bridge-semantic-role-reads-go-through-explicit-aria-role
+  // ========================================================================
+
+  it('a role="Alertdialog" / role="x-custom alertdialog" modal is typed alertdialog and blocking', () => {
+    createElement('div', { role: 'Alertdialog', id: 'mixed-case' }, '<p>Delete?</p>');
+    createElement('div', { role: 'x-custom alertdialog', id: 'token-list' }, '<p>Discard?</p>');
+
+    const stack = detector.detect();
+    const byId = Object.fromEntries(stack.modals.map((m) => [m.id, m]));
+    expect(Object.keys(byId).sort()).toEqual(['mixed-case', 'token-list']);
+    for (const id of ['mixed-case', 'token-list']) {
+      expect(byId[id].type).toBe('alertdialog');
+      expect(byId[id].blocking).toBe(true);
+      expect(byId[id].escDismiss).toBe(false);
+    }
+    expect(stack.hasBlockingModal).toBe(true);
+    // The echoed role stays as written.
+    expect(byId['mixed-case'].role).toBe('Alertdialog');
+  });
+
+  it('a role="Dialog" aria-modal="true" overlay enters the modal stack', () => {
+    const el = createElement('div', { role: 'Dialog', 'aria-modal': 'true', id: 'overlay' });
+    createElement('div', { role: 'x-custom dialog', 'aria-modal': 'true', id: 'token-list' });
+    createElement('div', { role: 'Dialog', 'data-state': 'open', id: 'radix' });
+    // The first recognised token decides: this is a button, not a dialog.
+    createElement('div', { role: 'button dialog', 'aria-modal': 'true', id: 'not-a-dialog' });
+
+    const stack = detector.detect();
+    expect(stack.modals.map((m) => m.id).sort()).toEqual(['overlay', 'radix', 'token-list']);
+    for (const modal of stack.modals) expect(modal.type).toBe('dialog');
+    const overlay = stack.modals.find((m) => m.id === 'overlay');
+    expect(overlay?.blocking).toBe(true);
+    expect(document.querySelector(overlay?.selector ?? '')).toBe(el);
+  });
+
+  it('two role modals in different parents: each selector re-selects its own modal', () => {
+    // Each modal is the first div of its parent, so an index taken among ALL
+    // document matches (`:nth-of-type(2)` for the second) names nothing.
+    const parentA = createElement('section');
+    const parentB = createElement('section');
+    const a = document.createElement('div');
+    a.setAttribute('role', 'dialog');
+    a.setAttribute('aria-modal', 'true');
+    parentA.appendChild(a);
+    const b = document.createElement('div');
+    b.setAttribute('role', 'dialog');
+    b.setAttribute('aria-modal', 'true');
+    parentB.appendChild(b);
+
+    const stack = detector.detect();
+    expect(stack.count).toBe(2);
+    const reselected = stack.modals.map((m) => document.querySelectorAll(m.selector));
+    for (const found of reselected) expect(found).toHaveLength(1);
+    expect(new Set(reselected.map((found) => found[0]))).toEqual(new Set([a, b]));
+  });
+
+  it('a modal whose role holds a double quote gets a selector that re-selects it', () => {
+    const el = createElement('dialog', { open: '', role: 'x"y' });
+
+    const stack = detector.detect();
+    expect(stack.count).toBe(1);
+    const selector = stack.modals[0].selector;
+    expect(() => document.querySelectorAll(selector)).not.toThrow();
+    expect(document.querySelector(selector)).toBe(el);
+  });
 });

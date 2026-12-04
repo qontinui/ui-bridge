@@ -9,6 +9,8 @@
  *
  * Each strategy returns a confidence score. The highest-confidence match wins.
  */
+import { textExcludingBoundaries } from '../core/redaction';
+import { explicitRoleSelector, hasExplicitAriaRole } from '../core/a11y';
 
 export interface DetectedValidationError {
   /** Associated form field element ID or DOM selector */
@@ -21,27 +23,39 @@ export interface DetectedValidationError {
   source: 'html5' | 'aria' | 'adjacent-element' | 'css-class';
 }
 
-/** CSS classes commonly used on error message containers */
-const ERROR_CONTAINER_SELECTORS = [
-  '.error',
-  '.field-error',
-  '.form-error',
-  '.invalid-feedback',
-  '.help-block.error',
-  '.error-message',
-  '.validation-error',
-  '.form-text.text-danger',
-  '[role="alert"]',
+/**
+ * One kind of error message container: the elements `query` matches that
+ * `accept` (when given) also accepts. The `alert` rule nominates by role token
+ * (`explicitRoleSelector`, any case) and decides the role with `hasExplicitAriaRole` (ARIA role tokens are
+ * case-insensitive and the first recognised one wins), so `role="Alert"`
+ * counts where a `[role="alert"]` attribute selector would not.
+ */
+interface ErrorContainerRule {
+  query: string;
+  accept?: (el: Element) => boolean;
+}
+
+/** CSS classes (and the alert role) commonly used on error message containers */
+const ERROR_CONTAINER_RULES: ErrorContainerRule[] = [
+  { query: '.error' },
+  { query: '.field-error' },
+  { query: '.form-error' },
+  { query: '.invalid-feedback' },
+  { query: '.help-block.error' },
+  { query: '.error-message' },
+  { query: '.validation-error' },
+  { query: '.form-text.text-danger' },
+  { query: explicitRoleSelector(['alert']), accept: (el) => hasExplicitAriaRole(el, 'alert') },
   // Material UI
-  '.MuiFormHelperText-root.Mui-error',
+  { query: '.MuiFormHelperText-root.Mui-error' },
   // Ant Design
-  '.ant-form-item-explain-error',
+  { query: '.ant-form-item-explain-error' },
   // Chakra UI
-  '.chakra-form__error-message',
+  { query: '.chakra-form__error-message' },
   // Tailwind UI common patterns
-  '.text-red-500',
-  '.text-red-600',
-  '.text-destructive',
+  { query: '.text-red-500' },
+  { query: '.text-red-600' },
+  { query: '.text-destructive' },
 ];
 
 /** CSS classes that indicate an input is in error state */
@@ -151,9 +165,8 @@ function getAriaErrorMessage(element: HTMLElement): string | null {
   const errorMsgId = element.getAttribute('aria-errormessage');
   if (errorMsgId) {
     const errorEl = document.getElementById(errorMsgId);
-    if (errorEl?.textContent?.trim()) {
-      return errorEl.textContent.trim();
-    }
+    const errorText = errorEl ? textExcludingBoundaries(errorEl)?.trim() : undefined;
+    if (errorText) return errorText;
   }
 
   // aria-describedby may also reference error text
@@ -163,11 +176,12 @@ function getAriaErrorMessage(element: HTMLElement): string | null {
     const ids = describedById.split(/\s+/);
     for (const id of ids) {
       const el = document.getElementById(id);
-      if (el?.textContent?.trim()) {
+      // §4.6: the referenced element's verdict is not the field's.
+      const text = el ? textExcludingBoundaries(el)?.trim() : undefined;
+      if (el && text) {
         // Check if it looks like an error (not just a description)
-        const text = el.textContent.trim();
         if (
-          el.getAttribute('role') === 'alert' ||
+          hasExplicitAriaRole(el, 'alert') ||
           hasErrorClass(el) ||
           text.length < 200 // Short text near an aria-invalid input is likely an error
         ) {
@@ -194,12 +208,14 @@ function findAdjacentError(element: HTMLElement): string | null {
 
   if (!container) return null;
 
-  // Check each error selector within the container
-  for (const selector of ERROR_CONTAINER_SELECTORS) {
+  // Check each error rule within the container: its first accepted match
+  for (const { query, accept } of ERROR_CONTAINER_RULES) {
     try {
-      const errorEl = container.querySelector(selector);
+      const errorEl = accept
+        ? (Array.from(container.querySelectorAll(query)).find(accept) ?? null)
+        : container.querySelector(query);
       if (errorEl && errorEl !== element) {
-        const text = errorEl.textContent?.trim();
+        const text = textExcludingBoundaries(errorEl)?.trim();
         if (text) return text;
       }
     } catch {
@@ -210,7 +226,7 @@ function findAdjacentError(element: HTMLElement): string | null {
   // Also check the immediate next sibling
   const next = element.nextElementSibling;
   if (next && hasErrorClass(next as HTMLElement)) {
-    const text = next.textContent?.trim();
+    const text = textExcludingBoundaries(next)?.trim();
     if (text) return text;
   }
 

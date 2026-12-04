@@ -15,73 +15,73 @@ and their recovery templates.
 Every code is `UB-`-prefixed and belongs to one of five categories: `element`,
 `action`, `assertion`, `network`, `system`. There are 65:
 
-| Code | Category | Description |
-| ---- | -------- | ----------- |
-| `UB-ACTION-FAILED` | action | The action could not be completed. |
-| `UB-ACTION-REJECTED` | action | The action was rejected before execution (e.g. by a guard, policy, or validation gate). |
-| `UB-ACTION-TIMEOUT` | action | The action timed out waiting for a condition to be met. |
-| `UB-AMBIGUOUS-MATCH` | element | Multiple elements match with similar confidence; a single best match could not be chosen. |
-| `UB-ASSERT-CONTRAST` | assertion | A color-contrast (accessibility) assertion failed. |
-| `UB-ASSERT-ELEMENT-MISSING` | assertion | An assertion targeted an element that does not exist. |
-| `UB-ASSERT-LAYOUT` | assertion | A layout/geometry assertion failed (position, size, alignment, overlap). |
-| `UB-ASSERT-TEXT-MISMATCH` | assertion | An assertion about element text content failed (exact/contains/regex mismatch). |
-| `UB-ASSERT-TIMEOUT` | assertion | An assertion timed out waiting for its condition. |
-| `UB-ASSERT-VISIBILITY` | assertion | An assertion about element visibility failed. |
-| `UB-CAPABILITY-UNAVAILABLE` | system | The running build does not serve this capability (e.g. a runner-direct `/vision/*` route called on an SDK-only bridge). Nothing was attempted; this is not an action rejection. |
-| `UB-ELEM-BLOCKED` | element | The element is blocked by another element such as a modal, overlay, or popup. |
-| `UB-ELEM-DISABLED` | element | The element is disabled and cannot be interacted with. |
-| `UB-ELEM-NOT-ENABLED` | element | The element is present and visible but disabled, so it cannot be interacted with. |
-| `UB-ELEM-NOT-FOUND` | element | No element matching the target description or selector could be found. |
-| `UB-ELEM-NOT-INTERACTABLE` | element | The element is visible and enabled but cannot receive the interaction (e.g. covered, animating, or pointer-events:none). |
-| `UB-ELEM-NOT-VISIBLE` | element | The element exists in the DOM but is not currently visible. |
-| `UB-HEALTH-EMPTY-CONTENT-AREA` | system | Page health: the main content area is nearly empty while the sidebar/left region has content. |
-| `UB-HEALTH-EMPTY-TEXT-SIGNAL` | system | Page health: empty-state text was detected (e.g. "no results", "nothing here"). |
-| `UB-HEALTH-ERROR-TEXT-SIGNAL` | system | Page health: error-indicating text was detected on the page. |
-| `UB-HEALTH-LOADING-CLASS-SIGNAL` | system | Page health: a loading/skeleton/spinner CSS class was detected on a visible element. |
-| `UB-HEALTH-LOADING-TEXT-SIGNAL` | system | Page health: loading-indicating text was detected, suggesting the page is not settled. |
-| `UB-HEALTH-LOW-ELEMENT-DIVERSITY` | system | Page health: all visible elements are navigation-type, suggesting the content body is missing. |
-| `UB-HEALTH-LOW-SPATIAL-COVERAGE` | system | Page health: rendered elements occupy a critically/abnormally small fraction of the viewport. |
-| `UB-HEALTH-MANY-DISABLED-INTERACTIVE` | system | Page health: over half of interactive elements are disabled. |
-| `UB-HEALTH-NO-CONTENT-ELEMENTS` | system | Page health: no elements were found in the content region. |
-| `UB-HEALTH-OFF-SCREEN-ELEMENT` | system | Page health: a visible element is positioned entirely off-screen. |
-| `UB-HEALTH-SPARSE-CONTENT` | system | Page health: the content region has very few elements. |
-| `UB-HEALTH-ZERO-SIZE-ELEMENT` | system | Page health: a visible element has zero width or height. |
-| `UB-LOW-CONFIDENCE` | element | The best matching element has confidence below the acceptance threshold. |
-| `UB-MULTIPLE-ELEMENTS` | element | Multiple elements match the description; the target is ambiguous. |
-| `UB-NAVIGATION-ERROR` | network | Navigation to the target page failed. |
-| `UB-NET-ERROR` | network | A network error occurred while performing the action or loading data. |
-| `UB-OBS-APP-UNREACHABLE` | network | The bridge, the runner, or the app behind it could not be reached, so nothing was attempted or observed (an observation carrying it is unknown, not empty). |
-| `UB-OBS-BELOW-CONFIDENCE-FLOOR` | system | Observation unknown: observations existed but every one fell under the caller's confidence floor. |
-| `UB-OBS-CAPABILITY-UNAVAILABLE-IN-BUILD` | system | Observation unknown: the running build does not serve the capability this observation needs. |
-| `UB-OBS-FRONTIER-OPEN` | system | Observation unknown: the answer depends on frontier entries (declared affordances never yet activated) that are still open, so a negative answer would be a claim about unexplored territory. |
-| `UB-OBS-HIT-TEST-UNMEASURABLE` | system | Observation unknown: the hit-test looked and cannot tell whether a pointer reaches the target (a null hit, a hit on a shadow host on the target's composed path, a cross-origin frame, no `document.elementFromPoint`, or a target computing `pointer-events: none`), so the target is neither reachable nor blocked as far as is known. |
-| `UB-OBS-INPUT-MISSING` | system | Observation unknown: a required input was absent (no `elements` array, no geometry/bbox, no frame, no viewport). This says nothing about the page itself. |
-| `UB-OBS-LEDGER-SCHEMA-ABSENT` | system | Observation unknown: the observation ledger's storage does not exist in this deployment, so nothing could be recorded or read. |
-| `UB-OBS-LEDGER-WRITE-FAILING` | system | Observation unknown: the observation ledger exists but its writes are failing, so recent observations are missing from it. |
-| `UB-OBS-MODEL-REPLY-UNPARSEABLE` | system | Observation unknown: a model reply could not be parsed or failed strict validation. |
-| `UB-OBS-NEEDS-MULTI-FRAME-INPUT` | system | Observation unknown: the question needs more than one frame (e.g. animation_settled) and only one was available. |
-| `UB-OBS-NO-EVENT-BEFORE-TIMEOUT` | system | Observation unknown: the awaited event did not occur before the observation window closed, so the timing it would have measured does not exist for this run. |
-| `UB-OBS-NO-EXPECTATION` | system | Verdict unknown: there was no usable expectation to judge against (assertion criteria that do not parse, an empty `activateStates`), so the result can be called neither passed nor failed. |
-| `UB-OBS-NO-OBSERVATIONS` | system | Observation unknown: the ledger holds no observations at all for the question asked, so nothing can be said either way. |
-| `UB-OBS-NO-RESULTS` | system | Verdict unknown: there was nothing to judge — zero results or assertions were folded, so the verdict is unknown, never passed. An empty set is not a pass. |
-| `UB-OBS-NOT-ATTEMPTED-BY-POLICY` | system | Verdict unknown: a policy withheld the attempt (e.g. `stopOnFailure` after an earlier failure, an effects allow-list), so the check never ran — skipped is not passed. |
-| `UB-OBS-NOT-ATTEMPTED-DESTRUCTIVE` | system | Verdict unknown: the check was deliberately not attempted because performing it would be a destructive action, so nothing was observed and nothing passed. |
-| `UB-OBS-NOT-ATTEMPTED-WRITE` | system | Verdict unknown: the check was deliberately not attempted because performing it would be a write, so nothing was observed and nothing passed. |
-| `UB-OBS-NOT-REPORTED` | system | Verdict unknown: the producer ran but reported no result for this item, so the missing result is unknown, never passed. |
-| `UB-OBS-PERFORMANCE-OBSERVER-UNSUPPORTED` | system | Observation unknown: the webview's PerformanceObserver does not support the entry type this measurement needs (e.g. layout-shift, longtask), so the value was not measured — it is not zero. |
-| `UB-OBS-PRODUCER-FAILED` | system | The producer (an observation producer, or the runner answering a proxied call) ran and failed: transport error, HTTP error status, timeout, or a thrown exception. An observation carrying it is unknown — nothing is known about the page. |
-| `UB-OBS-PRODUCER-NOT-RUN` | system | Observation unknown: the producer did not run because there was nothing to look at yet (e.g. zero registered elements and components). |
-| `UB-OBS-STALE-INPUT` | system | Observation unknown: the input is known to be stale, so an answer over it would describe a page that no longer exists. |
-| `UB-OBS-TO-NODE-UNOBSERVED` | system | Observation unknown: the query's destination node has never been observed, so whether it is reachable is not known. |
-| `UB-PAGE-LOAD-ERROR` | network | The page failed to load correctly. |
-| `UB-PARSE-ERROR` | system | Could not parse the natural language instruction. |
-| `UB-STALE-ELEMENT` | element | The element reference is no longer attached to the DOM. |
-| `UB-STATE-NOT-REACHED` | system | The expected post-action state was not reached. |
-| `UB-UNEXPECTED-STATE` | system | The element or page is in an unexpected state. |
-| `UB-UNKNOWN-ERROR` | system | An unknown or uncategorized error occurred. |
-| `UB-UNSUPPORTED-ACTION` | action | The requested action type is not supported for this element or surface. |
-| `UB-VALIDATION-ERROR` | system | The parsed action failed validation. |
-| `UB-VLM-STRUCTURED-PARSE-FAIL` | system | The VLM Describe response could not be parsed into the closed structured schema; the prose-only response was returned with structured=null. |
+| Code                                      | Category  | Description                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UB-ACTION-FAILED`                        | action    | The action could not be completed.                                                                                                                                                                                                                                                                                                       |
+| `UB-ACTION-REJECTED`                      | action    | The action was rejected before execution (e.g. by a guard, policy, or validation gate).                                                                                                                                                                                                                                                  |
+| `UB-ACTION-TIMEOUT`                       | action    | The action timed out waiting for a condition to be met.                                                                                                                                                                                                                                                                                  |
+| `UB-AMBIGUOUS-MATCH`                      | element   | Multiple elements match with similar confidence; a single best match could not be chosen.                                                                                                                                                                                                                                                |
+| `UB-ASSERT-CONTRAST`                      | assertion | A color-contrast (accessibility) assertion failed.                                                                                                                                                                                                                                                                                       |
+| `UB-ASSERT-ELEMENT-MISSING`               | assertion | An assertion targeted an element that does not exist.                                                                                                                                                                                                                                                                                    |
+| `UB-ASSERT-LAYOUT`                        | assertion | A layout/geometry assertion failed (position, size, alignment, overlap).                                                                                                                                                                                                                                                                 |
+| `UB-ASSERT-TEXT-MISMATCH`                 | assertion | An assertion about element text content failed (exact/contains/regex mismatch).                                                                                                                                                                                                                                                          |
+| `UB-ASSERT-TIMEOUT`                       | assertion | An assertion timed out waiting for its condition.                                                                                                                                                                                                                                                                                        |
+| `UB-ASSERT-VISIBILITY`                    | assertion | An assertion about element visibility failed.                                                                                                                                                                                                                                                                                            |
+| `UB-CAPABILITY-UNAVAILABLE`               | system    | The running build does not serve this capability (e.g. a runner-direct `/vision/*` route called on an SDK-only bridge). Nothing was attempted; this is not an action rejection.                                                                                                                                                          |
+| `UB-ELEM-BLOCKED`                         | element   | The element is blocked by another element such as a modal, overlay, or popup.                                                                                                                                                                                                                                                            |
+| `UB-ELEM-DISABLED`                        | element   | The element is disabled and cannot be interacted with.                                                                                                                                                                                                                                                                                   |
+| `UB-ELEM-NOT-ENABLED`                     | element   | The element is present and visible but disabled, so it cannot be interacted with.                                                                                                                                                                                                                                                        |
+| `UB-ELEM-NOT-FOUND`                       | element   | No element matching the target description or selector could be found.                                                                                                                                                                                                                                                                   |
+| `UB-ELEM-NOT-INTERACTABLE`                | element   | The element is visible and enabled but cannot receive the interaction (e.g. covered, animating, or pointer-events:none).                                                                                                                                                                                                                 |
+| `UB-ELEM-NOT-VISIBLE`                     | element   | The element exists in the DOM but is not currently visible.                                                                                                                                                                                                                                                                              |
+| `UB-HEALTH-EMPTY-CONTENT-AREA`            | system    | Page health: the main content area is nearly empty while the sidebar/left region has content.                                                                                                                                                                                                                                            |
+| `UB-HEALTH-EMPTY-TEXT-SIGNAL`             | system    | Page health: empty-state text was detected (e.g. "no results", "nothing here").                                                                                                                                                                                                                                                          |
+| `UB-HEALTH-ERROR-TEXT-SIGNAL`             | system    | Page health: error-indicating text was detected on the page.                                                                                                                                                                                                                                                                             |
+| `UB-HEALTH-LOADING-CLASS-SIGNAL`          | system    | Page health: a loading/skeleton/spinner CSS class was detected on a visible element.                                                                                                                                                                                                                                                     |
+| `UB-HEALTH-LOADING-TEXT-SIGNAL`           | system    | Page health: loading-indicating text was detected, suggesting the page is not settled.                                                                                                                                                                                                                                                   |
+| `UB-HEALTH-LOW-ELEMENT-DIVERSITY`         | system    | Page health: all visible elements are navigation-type, suggesting the content body is missing.                                                                                                                                                                                                                                           |
+| `UB-HEALTH-LOW-SPATIAL-COVERAGE`          | system    | Page health: rendered elements occupy a critically/abnormally small fraction of the viewport.                                                                                                                                                                                                                                            |
+| `UB-HEALTH-MANY-DISABLED-INTERACTIVE`     | system    | Page health: over half of interactive elements are disabled.                                                                                                                                                                                                                                                                             |
+| `UB-HEALTH-NO-CONTENT-ELEMENTS`           | system    | Page health: no elements were found in the content region.                                                                                                                                                                                                                                                                               |
+| `UB-HEALTH-OFF-SCREEN-ELEMENT`            | system    | Page health: a visible element is positioned entirely off-screen.                                                                                                                                                                                                                                                                        |
+| `UB-HEALTH-SPARSE-CONTENT`                | system    | Page health: the content region has very few elements.                                                                                                                                                                                                                                                                                   |
+| `UB-HEALTH-ZERO-SIZE-ELEMENT`             | system    | Page health: a visible element has zero width or height.                                                                                                                                                                                                                                                                                 |
+| `UB-LOW-CONFIDENCE`                       | element   | The best matching element has confidence below the acceptance threshold.                                                                                                                                                                                                                                                                 |
+| `UB-MULTIPLE-ELEMENTS`                    | element   | Multiple elements match the description; the target is ambiguous.                                                                                                                                                                                                                                                                        |
+| `UB-NAVIGATION-ERROR`                     | network   | Navigation to the target page failed.                                                                                                                                                                                                                                                                                                    |
+| `UB-NET-ERROR`                            | network   | A network error occurred while performing the action or loading data.                                                                                                                                                                                                                                                                    |
+| `UB-OBS-APP-UNREACHABLE`                  | network   | The bridge, the runner, or the app behind it could not be reached, so nothing was attempted or observed (an observation carrying it is unknown, not empty).                                                                                                                                                                              |
+| `UB-OBS-BELOW-CONFIDENCE-FLOOR`           | system    | Observation unknown: observations existed but every one fell under the caller's confidence floor.                                                                                                                                                                                                                                        |
+| `UB-OBS-CAPABILITY-UNAVAILABLE-IN-BUILD`  | system    | Observation unknown: the running build does not serve the capability this observation needs.                                                                                                                                                                                                                                             |
+| `UB-OBS-FRONTIER-OPEN`                    | system    | Observation unknown: the answer depends on frontier entries (declared affordances never yet activated) that are still open, so a negative answer would be a claim about unexplored territory.                                                                                                                                            |
+| `UB-OBS-HIT-TEST-UNMEASURABLE`            | system    | Observation unknown: the hit-test looked and cannot tell whether a pointer reaches the target (a null hit, a hit on a shadow host on the target's composed path, a cross-origin frame, no `document.elementFromPoint`, or a target computing `pointer-events: none`), so the target is neither reachable nor blocked as far as is known. |
+| `UB-OBS-INPUT-MISSING`                    | system    | Observation unknown: a required input was absent (no `elements` array, no geometry/bbox, no frame, no viewport). This says nothing about the page itself.                                                                                                                                                                                |
+| `UB-OBS-LEDGER-SCHEMA-ABSENT`             | system    | Observation unknown: the observation ledger's storage does not exist in this deployment, so nothing could be recorded or read.                                                                                                                                                                                                           |
+| `UB-OBS-LEDGER-WRITE-FAILING`             | system    | Observation unknown: the observation ledger exists but its writes are failing, so recent observations are missing from it.                                                                                                                                                                                                               |
+| `UB-OBS-MODEL-REPLY-UNPARSEABLE`          | system    | Observation unknown: a model reply could not be parsed or failed strict validation.                                                                                                                                                                                                                                                      |
+| `UB-OBS-NEEDS-MULTI-FRAME-INPUT`          | system    | Observation unknown: the question needs more than one frame (e.g. animation_settled) and only one was available.                                                                                                                                                                                                                         |
+| `UB-OBS-NO-EVENT-BEFORE-TIMEOUT`          | system    | Observation unknown: the awaited event did not occur before the observation window closed, so the timing it would have measured does not exist for this run.                                                                                                                                                                             |
+| `UB-OBS-NO-EXPECTATION`                   | system    | Verdict unknown: there was no usable expectation to judge against (assertion criteria that do not parse, an empty `activateStates`), so the result can be called neither passed nor failed.                                                                                                                                              |
+| `UB-OBS-NO-OBSERVATIONS`                  | system    | Observation unknown: the ledger holds no observations at all for the question asked, so nothing can be said either way.                                                                                                                                                                                                                  |
+| `UB-OBS-NO-RESULTS`                       | system    | Verdict unknown: there was nothing to judge — zero results or assertions were folded, so the verdict is unknown, never passed. An empty set is not a pass.                                                                                                                                                                               |
+| `UB-OBS-NOT-ATTEMPTED-BY-POLICY`          | system    | Verdict unknown: a policy withheld the attempt (e.g. `stopOnFailure` after an earlier failure, an effects allow-list), so the check never ran — skipped is not passed.                                                                                                                                                                   |
+| `UB-OBS-NOT-ATTEMPTED-DESTRUCTIVE`        | system    | Verdict unknown: the check was deliberately not attempted because performing it would be a destructive action, so nothing was observed and nothing passed.                                                                                                                                                                               |
+| `UB-OBS-NOT-ATTEMPTED-WRITE`              | system    | Verdict unknown: the check was deliberately not attempted because performing it would be a write, so nothing was observed and nothing passed.                                                                                                                                                                                            |
+| `UB-OBS-NOT-REPORTED`                     | system    | Verdict unknown: the producer ran but reported no result for this item, so the missing result is unknown, never passed.                                                                                                                                                                                                                  |
+| `UB-OBS-PERFORMANCE-OBSERVER-UNSUPPORTED` | system    | Observation unknown: the webview's PerformanceObserver does not support the entry type this measurement needs (e.g. layout-shift, longtask), so the value was not measured — it is not zero.                                                                                                                                             |
+| `UB-OBS-PRODUCER-FAILED`                  | system    | The producer (an observation producer, or the runner answering a proxied call) ran and failed: transport error, HTTP error status, timeout, or a thrown exception. An observation carrying it is unknown — nothing is known about the page.                                                                                              |
+| `UB-OBS-PRODUCER-NOT-RUN`                 | system    | Observation unknown: the producer did not run because there was nothing to look at yet (e.g. zero registered elements and components).                                                                                                                                                                                                   |
+| `UB-OBS-STALE-INPUT`                      | system    | Observation unknown: the input is known to be stale, so an answer over it would describe a page that no longer exists.                                                                                                                                                                                                                   |
+| `UB-OBS-TO-NODE-UNOBSERVED`               | system    | Observation unknown: the query's destination node has never been observed, so whether it is reachable is not known.                                                                                                                                                                                                                      |
+| `UB-PAGE-LOAD-ERROR`                      | network   | The page failed to load correctly.                                                                                                                                                                                                                                                                                                       |
+| `UB-PARSE-ERROR`                          | system    | Could not parse the natural language instruction.                                                                                                                                                                                                                                                                                        |
+| `UB-STALE-ELEMENT`                        | element   | The element reference is no longer attached to the DOM.                                                                                                                                                                                                                                                                                  |
+| `UB-STATE-NOT-REACHED`                    | system    | The expected post-action state was not reached.                                                                                                                                                                                                                                                                                          |
+| `UB-UNEXPECTED-STATE`                     | system    | The element or page is in an unexpected state.                                                                                                                                                                                                                                                                                           |
+| `UB-UNKNOWN-ERROR`                        | system    | An unknown or uncategorized error occurred.                                                                                                                                                                                                                                                                                              |
+| `UB-UNSUPPORTED-ACTION`                   | action    | The requested action type is not supported for this element or surface.                                                                                                                                                                                                                                                                  |
+| `UB-VALIDATION-ERROR`                     | system    | The parsed action failed validation.                                                                                                                                                                                                                                                                                                     |
+| `UB-VLM-STRUCTURED-PARSE-FAIL`            | system    | The VLM Describe response could not be parsed into the closed structured schema; the prose-only response was returned with structured=null.                                                                                                                                                                                              |
 
 The twelve `UB-HEALTH-*` codes are emitted by the page-health diagnostic
 (`POST /control/page-health`) rather than by an action, but they share the same
@@ -249,10 +249,116 @@ Content-Type: application/json
 }
 ```
 
-The response is a `RecoveryAttemptResult`:
-`{ recovered, strategiesAttempted, finalResult?, error?, durationMs }` —
+The response data is a `RecoveryAttemptResult`:
+`{ attemptSucceeded, originalActionPerformed, originalActionAttempted, strategiesAttempted, finalResult?, error?, durationMs }` —
 `strategiesAttempted` names what was tried, so a failed recovery is still
 diagnostic rather than opaque.
+
+Two limits bound one attempt:
+
+- `maxRetries` is its **action budget**. The attempt performs at most
+  `maxRetries` executions, and the direct-instruction fallback counts against
+  it.
+- The **original instruction runs at most once**. A commandless suggestion, a
+  suggestion whose `command` equals `instruction`, and the direct-instruction
+  fallback all run it. Commands are compared as PARSED actions: same action,
+  same target (ignoring case, whitespace and filler words, so
+  `Click the Submit button` is `click Submit`), and the same typed or selected
+  value, compared case-sensitively because typed text is case-significant. A
+  command that does not parse is compared as text, with whitespace trimmed and
+  collapsed, ignoring case. The comparison is on the instruction text, not on the element it
+  resolves to: two differently worded targets that resolve to the same element
+  are different here, and both can run.
+  Once one of them has run it (whatever it reported), every later one is
+  skipped, the fallback included. The guard is per server attempt. It does not
+  count the client's own earlier failed execution of the original, the one
+  that led the client to ask for recovery: the attempt may run the original
+  once more.
+
+`attemptSucceeded` is the verdict. Where each server states it:
+
+- **The `createHandlers` server** (`POST /ai/recovery/attempt`) states it on
+  every answer, at `data.attemptSucceeded`.
+- **The generic relay's in-page stub** (`executeCommand('attemptRecovery')`)
+  answers `success: false` with `data: {attemptSucceeded: false,
+originalActionPerformed: false, originalActionAttempted: false,
+strategiesAttempted: []}`. Recovery is not implemented there, so no strategy
+  runs. Over the relay server, that in-page answer is an inner failure, which
+  the relay nests whole under the outer envelope's `data` (outer
+  `success: false`). The verdict therefore sits at `data.data.attemptSucceeded`.
+
+From the `createHandlers` server: when a strategy's action reported success,
+the envelope is `success: true` (HTTP 200) with `attemptSucceeded: true`.
+Otherwise the envelope is `success: false` with `attemptSucceeded: false` still
+under `data`:
+
+- HTTP 400 (code `UB-ACTION-FAILED`, error `RECOVERY_FAILED: …`) when the
+  attempt ran and no strategy reported success;
+- HTTP 400 `UB-VALIDATION-ERROR` when it was refused for the caller's payload:
+  - a missing or malformed `failure`, `instruction`, `maxRetries` (not a
+    positive integer: a budget below 1 runs no strategy, not even the
+    direct-instruction fallback) or `suggestedActions`. An optional field set
+    to `null` counts as absent;
+  - or an operator-contract failure (`failure.errorCode` `WRONG_TYPE_PARAM` or
+    `MISSING_PARAM`), which no strategy can fix: fix the request at the call
+    site;
+- HTTP 500 (code `UB-UNKNOWN-ERROR`) when the server itself failed;
+  `strategiesAttempted` names what already ran.
+
+`attemptSucceeded: false` means no strategy reported success, not that the UI
+is unchanged: an action that reported failure may have partly applied. The
+runner's own `/ai/recovery/attempt` uses the same field name, and its 200 / 400
+`RECOVERY_FAILED` split.
+
+`attemptSucceeded: true` says a recovery strategy's action reported success.
+Whether the original action now succeeds depends on `originalActionPerformed`,
+which the `createHandlers` server states on every answer:
+
+- `true`: the acting strategy executed the original instruction itself (the
+  direct-instruction fallback, a commandless suggestion, or a command equal to
+  the instruction), and it reported success; `finalResult` is its result. The
+  original action has already happened, so do NOT perform it again. The Python
+  clients return success without another execution.
+- `false` with `attemptSucceeded: true`: a different command acted (scroll,
+  wait, dismiss). What to do next depends on `originalActionAttempted`:
+  - `false`: the original did not run in this attempt. Retry it to find out
+    whether it now succeeds.
+  - `true`: the original already ran in this attempt and reported failure
+    before the other command succeeded. Do NOT re-run it, because a failed
+    action may have partly applied. The Python clients stop and report the
+    original as not succeeded.
+  - unstated (a server that does not send it, such as the runner, whose
+    scoped recovery runs the original instruction itself): UNKNOWN. Do NOT
+    re-run it. The Python clients stop with `ORIGINAL_OUTCOME_UNKNOWN_ERROR`.
+
+`originalActionPerformed` is `false` on every answer whose `attemptSucceeded`
+is `false`; there, `originalActionAttempted` still says whether the original
+ran. `originalActionAttempted` is `false` on every refusal (nothing runs).
+
+If the server fails while building a success answer, it answers HTTP 500
+(`success: false`) and still states `attemptSucceeded: true`, together with
+what acted. Treat that as UNKNOWN: neither retry the original nor report it as
+succeeded.
+
+### Python client stop codes
+
+When a recovery attempt's answer makes the Python clients'
+`execute_with_recovery` stop without retrying the original, the returned
+`ExecuteWithRecoveryResult` carries `success: False` and one of these
+`error_code` values. Other stops (recovery disabled, no retry recommended, the
+retry budget spent, or a recovery that reported no success and did not re-run
+the original) keep the client's own `error_code`. Each constant is exported
+from `ui_bridge`, so a caller compares against it rather than a string literal:
+
+| Constant                           | `error_code`                           | When                                                                                                        |
+| ---------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `ORIGINAL_ALREADY_ATTEMPTED_CODE`  | `RECOVERY_ORIGINAL_ALREADY_ATTEMPTED`  | The recovery acted, but it already ran the original and the original reported failure.                      |
+| `ORIGINAL_OUTCOME_UNKNOWN_CODE`    | `RECOVERY_ORIGINAL_OUTCOME_UNKNOWN`    | The recovery acted and did not state `originalActionAttempted` (for example, the runner).                   |
+| `ORIGINAL_RETRIED_AND_FAILED_CODE` | `RECOVERY_ORIGINAL_RETRIED_AND_FAILED` | The recovery did not act; it re-ran the original and the original failed again.                             |
+| `VERDICT_UNKNOWN_CODE`             | `RECOVERY_VERDICT_UNKNOWN`             | The recovery stated no verdict (a transport error, a verdict-less answer, or a 5xx that states no failure). |
+
+`result.recovery_result` holds the parsed `RecoveryExecutorResult` behind each
+stop.
 
 ## Server-Side Codes
 

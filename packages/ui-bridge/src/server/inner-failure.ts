@@ -16,6 +16,21 @@
 
 import { mapInternalErrorCode } from '../diagnostics';
 
+/** What `describeInnerFailure` reads off an inner result. */
+export interface InnerFailureDescription {
+  message: string;
+  code: string;
+  /**
+   * True when `code` was read from the result itself — its hoisted `code`, or
+   * an `errorCode` at the top level, under `failureDetails` or under
+   * `failureInfo`; false when it is `mapInternalErrorCode`'s fallback for a
+   * result that named no code. The one list of code fields lives here, so a
+   * caller that needs "did the result name a code?" asks this rather than
+   * re-listing them.
+   */
+  codeFromResult: boolean;
+}
+
 /**
  * Read the human message and the envelope code off an inner result.
  *
@@ -25,7 +40,7 @@ import { mapInternalErrorCode } from '../diagnostics';
 export function describeInnerFailure(
   result: unknown,
   fallbackMessage: string
-): { message: string; code: string } {
+): InnerFailureDescription {
   const r =
     result !== null && typeof result === 'object' && !Array.isArray(result)
       ? (result as Record<string, unknown>)
@@ -37,7 +52,9 @@ export function describeInnerFailure(
   // It is propagated VERBATIM: the handler's vocabulary is not the SDK
   // taxonomy, so `mapInternalErrorCode` would flatten it to `UB-UNKNOWN-ERROR`
   // and the only surviving signal would be prose.
-  if (typeof r.code === 'string' && r.code.length > 0) return { message, code: r.code };
+  if (typeof r.code === 'string' && r.code.length > 0) {
+    return { message, code: r.code, codeFromResult: true };
+  }
 
   // Otherwise the code came from the SDK's own vocabulary — a hoisted
   // `errorCode`, `failureDetails.errorCode` (what `createActionFailure`
@@ -50,5 +67,9 @@ export function describeInnerFailure(
     return typeof c === 'string' && c.length > 0 ? c : undefined;
   };
   const internal = nestedCode(r) ?? nestedCode(r.failureDetails) ?? nestedCode(r.failureInfo);
-  return { message, code: mapInternalErrorCode(internal, message) };
+  return {
+    message,
+    code: mapInternalErrorCode(internal, message),
+    codeFromResult: internal !== undefined,
+  };
 }

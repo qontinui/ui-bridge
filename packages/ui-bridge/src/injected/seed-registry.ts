@@ -3,7 +3,7 @@
  *
  * Framework-free analog of the embedded `useAutoRegister` scan→observe→
  * register cycle. Walks the live DOM via the shipping `dom-fallback`
- * substrate (`scanDOMForInteractiveElementsWithRefs`) and registers each
+ * substrate (`scanDOMForInteractiveElementRefs`) and registers each
  * interactive node into a real {@link UIBridgeRegistry} with its live
  * `HTMLElement` ref — so the relay command dispatcher (`executeCommand`) can
  * `find`, snapshot, and act on a page that ships **zero** UI Bridge code.
@@ -26,18 +26,19 @@
 
 import type { UIBridgeRegistry } from '../core/registry';
 import {
-  scanDOMForInteractiveElementsWithRefs,
+  scanDOMForInteractiveElementRefs,
   computeDomFallbackLabel,
-  type DOMFallbackElementWithRef,
+  type DOMFallbackElementRef,
 } from '../server/dom-fallback';
 import {
-  MEDIA_SELECTORS,
+  queryMediaCandidates,
   registerMediaInRegistry,
   shouldRegisterMedia,
 } from '../react/media-discovery';
 import { IMAGE_SLOT_ATTR } from '../react/media-capture';
+import { withoutInspectorPanelRecords } from '../core/inspector-panel';
 import {
-  CONTENT_SELECTORS,
+  queryContentCandidates,
   registerContentInRegistry,
   shouldRegisterContent,
 } from '../react/content-discovery';
@@ -47,6 +48,9 @@ const MAX_SEEDED_MEDIA = 200;
 
 /** Most content elements the seeder registers, as `useAutoRegister`'s default. */
 const MAX_SEEDED_CONTENT = 500;
+
+/** The key this seeder reports refused content rows under. */
+const SEED_DROP_SOURCE = 'injected-seed';
 
 /** Content that comes in bulk, seeded after the rest so it cannot crowd it out. */
 const BULK_CONTENT_SELECTORS = 'li, td, th, pre, code, dd, dt';
@@ -71,7 +75,7 @@ export interface SeedOptions {
 }
 
 /** True when the element type carries no actionable verbs worth registering. */
-function isActionable(item: DOMFallbackElementWithRef): boolean {
+function isActionable(item: DOMFallbackElementRef): boolean {
   return item.element.isConnected;
 }
 
@@ -90,7 +94,7 @@ export function seedRegistryFromDom(
   options: SeedOptions = {}
 ): SeedResult {
   const tracked = options.tracked;
-  const scanned = scanDOMForInteractiveElementsWithRefs(root);
+  const scanned = scanDOMForInteractiveElementRefs(root);
 
   // Seed the used-id set from both the registry's current contents and any
   // ids this seeder assigned on prior passes, so collisions disambiguate
@@ -144,9 +148,7 @@ export function seedRegistryFromDom(
   // collision rule and the observation are identical across both runtimes.
   // Background images stay off, as `useAutoRegister`'s default.
   const mediaRoot = root ?? document.body;
-  const media = mediaRoot
-    ? Array.from(mediaRoot.querySelectorAll<HTMLElement>(MEDIA_SELECTORS.join(', ')))
-    : [];
+  const media = mediaRoot ? queryMediaCandidates(mediaRoot) : [];
   const isRegistered = (el: HTMLElement) =>
     tracked ? tracked.has(el) : registry.findByDOMElement(el) !== undefined;
   let mediaCount = registry.getAllMediaElements().length;
@@ -166,23 +168,30 @@ export function seedRegistryFromDom(
   // Headings and prose go first, so that when the cap binds in a pass it binds on
   // table cells and list items, not on a hero heading further down the page. Only
   // within a pass: nothing evicts a row, so a heading mounted after a large table
-  // filled the cap gets none. verify-page-verdict.sh's `contentRowsCapped` says so.
-  const matched = mediaRoot
-    ? Array.from(mediaRoot.querySelectorAll<HTMLElement>(CONTENT_SELECTORS.join(', ')))
-    : [];
+  // filled the cap gets none. The pass does not stop at the cap: it counts every
+  // registrable element it had to refuse and reports that count, which the
+  // snapshot serves as `registration.contentDropped`.
+  const matched = mediaRoot ? queryContentCandidates(mediaRoot) : [];
   const isBulk = (el: HTMLElement) => el.matches(BULK_CONTENT_SELECTORS);
   const content = [...matched.filter((el) => !isBulk(el)), ...matched.filter(isBulk)];
   let contentCount = registry.getAllElements().filter((e) => e.category === 'content').length;
+  const refused: HTMLElement[] = [];
   for (const el of content) {
-    if (contentCount >= MAX_SEEDED_CONTENT) break;
     // The scan above can hold an element a content selector matches too.
     if (isRegistered(el) || !shouldRegisterContent(el)) continue;
+    if (contentCount >= MAX_SEEDED_CONTENT) {
+      refused.push(el);
+      continue;
+    }
     const id = registerContentInRegistry(registry, el);
     if (id === null) continue;
     tracked?.set(el, id);
     contentCount++;
     registered++;
   }
+  // The pass's whole refused set, so it replaces the previous pass's: a refused
+  // element that has since got a row, or left the page, is no longer counted.
+  registry.reportContentDropped(SEED_DROP_SOURCE, refused);
 
   return { registered, total: scanned.length + media.length + content.length };
 }
@@ -238,8 +247,10 @@ export function observeAndSeed(
     }
   };
 
-  const observer = new MutationObserver((mutations) => {
-    for (const m of mutations) {
+  const observer = new MutationObserver((records) => {
+    // A removed node is pruned whatever it was part of, the inspector panel
+    // included, so the registry never keeps a detached element.
+    for (const m of records) {
       m.removedNodes.forEach((node) => {
         if (node.nodeType !== Node.ELEMENT_NODE) return;
         const el = node as HTMLElement;
@@ -247,6 +258,9 @@ export function observeAndSeed(
         el.querySelectorAll<HTMLElement>('*').forEach(pruneRemoved);
       });
     }
+    // The debug inspector panel's own DOM (its root's toggle, its re-renders)
+    // is not a page change: it must not schedule a re-seed.
+    if (withoutInspectorPanelRecords(records).length === 0) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(reseed, debounceMs);
   });
@@ -279,5 +293,7 @@ export function observeAndSeed(
       clearTimeout(timer);
       timer = null;
     }
+    // A stopped seeder no longer keeps its refused set current, so it withdraws it.
+    registry.endContentCount(SEED_DROP_SOURCE);
   };
 }

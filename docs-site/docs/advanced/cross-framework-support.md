@@ -7,12 +7,12 @@ never heard of and one that ships zero UI Bridge code.
 There are no Vue, Angular or Svelte adapter packages. Framework coverage beyond
 React comes from injected mode, not from a per-framework plugin.
 
-| Situation | Use |
-| --- | --- |
-| Your app is React (web) | [`@qontinui/ui-bridge/react`](../react/provider.md) |
-| Your app is React Native | [`@qontinui/ui-bridge-native`](../guides/mobile.md), the only entry point with [device pairing](../guides/mobile.md#device-pairing) |
-| Any other framework, or no framework, or an app you cannot modify | **Injected mode** — below |
-| You are driving from outside the browser | The HTTP + WebSocket API, which is language-agnostic |
+| Situation                                                         | Use                                                                                                                                 |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Your app is React (web)                                           | [`@qontinui/ui-bridge/react`](../react/provider.md)                                                                                 |
+| Your app is React Native                                          | [`@qontinui/ui-bridge-native`](../guides/mobile.md), the only entry point with [device pairing](../guides/mobile.md#device-pairing) |
+| Any other framework, or no framework, or an app you cannot modify | **Injected mode** — below                                                                                                           |
+| You are driving from outside the browser                          | The HTTP + WebSocket API, which is language-agnostic                                                                                |
 
 ## Injected Mode
 
@@ -36,8 +36,8 @@ What the scan registers, and the limits on it:
   most 200 rows, as `useAutoRegister`'s default. Background images are not
   registered.
 - **Content** — headings, paragraphs, list items, table cells and the rest of
-  `CONTENT_SELECTORS`, at most 500 rows, registered through the same
-  `registerContentInRegistry` the React scanner uses, so a heading gets one id
+  `CONTENT_NON_ROLE_SELECTORS` plus the `CONTENT_ROLES` role tokens, at most
+  500 rows, registered through the same `registerContentInRegistry` the React scanner uses, so a heading gets one id
   in either runtime. Within a pass, headings and prose are seeded before list
   items, table cells and code, so the cap binds on bulk content first. Nothing
   evicts a row already held: a heading that mounts after the cap filled gets no
@@ -134,7 +134,7 @@ const result = await page.evaluate(() =>
 
 ### Configuring It
 
-Inject `window.__uiBridgeInjectedConfig` as a sibling init-script *ahead* of the
+Inject `window.__uiBridgeInjectedConfig` as a sibling init-script _ahead_ of the
 bundle:
 
 ```typescript
@@ -258,8 +258,15 @@ const relayConfig: RelayClientConfig = {
 };
 
 const handle: RelayClientHandle = startRelayClient(relayConfig);
-// handle.tabId, handle.forceReconnect(), handle.stop()
+// handle.tabId, handle.streamId, handle.forceReconnect(), handle.stop()
 ```
+
+Every stream it opens declares `caps=rotate,dedupe` and a `cid` naming this
+client instance, so a relay that knows them can replace the stream
+make-before-break and redeliver into the replacement; a relay that does not
+ignores both. `handle.streamId` is the current stream's id. Whether an ended
+stream is reopened at once or after a delay is decided by
+`HEALTHY_STREAM_MIN_MS` in `relay/relay-client.ts`.
 
 `resolveTabId()` returns a stable per-tab id, reusing the one persisted in
 `sessionStorage` when there is one so a reconnect keeps its identity.

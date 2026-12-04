@@ -815,6 +815,47 @@ describe('LoadingIndicatorDetector', () => {
     expect(ariaBusyIndicator).toBeDefined();
   });
 
+  // Plan: 2026-12-01-ui-bridge-semantic-role-reads-go-through-explicit-aria-role
+  it('should detect a role="ProgressBar" / role="x-custom progressbar" indicator', () => {
+    for (const role of ['ProgressBar', 'x-custom progressbar']) {
+      const el = document.createElement('div');
+      el.setAttribute('role', role);
+      el.id = role;
+      document.body.appendChild(el);
+      makeVisible(el);
+    }
+    // The first recognised token decides: a status is no progressbar.
+    const status = document.createElement('div');
+    status.setAttribute('role', 'status progressbar');
+    document.body.appendChild(status);
+    makeVisible(status);
+
+    createDetector();
+
+    expect(detector.isIdle()).toBe(false);
+    const byRole = detector
+      .getStatus()
+      .indicators.filter((i) => i.selector === '[role="progressbar"]')
+      .map((i) => i.element);
+    expect(byRole).toEqual(['ProgressBar', 'x-custom progressbar']);
+  });
+
+  it("should rescan when only an element's role changes to progressbar", async () => {
+    const el = document.createElement('div');
+    el.setAttribute('role', 'note');
+    document.body.appendChild(el);
+    makeVisible(el);
+
+    createDetector();
+    expect(detector.isIdle()).toBe(true);
+
+    el.setAttribute('role', 'x-custom progressbar');
+    await vi.advanceTimersByTimeAsync(0); // MutationObserver fires
+    await vi.advanceTimersByTimeAsync(100); // scan debounce fires
+
+    expect(detector.isIdle()).toBe(false);
+  });
+
   it('should detect elements with loading-related CSS classes', () => {
     const spinner = document.createElement('div');
     spinner.className = 'spinner';

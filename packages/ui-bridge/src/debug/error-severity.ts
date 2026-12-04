@@ -99,8 +99,18 @@ const CRITICAL_ENDPOINT_PATTERNS = [
   '/graphql',
 ];
 
+/** The path of a URL (absolute or relative); a query or fragment never matches a pattern. */
+function urlPath(url: string): string {
+  try {
+    return new URL(url, 'http://localhost/').pathname;
+  } catch {
+    return url.split(/[?#]/)[0] ?? url;
+  }
+}
+
 function isCriticalEndpoint(url: string): boolean {
-  return CRITICAL_ENDPOINT_PATTERNS.some((pattern) => url.includes(pattern));
+  const path = urlPath(url);
+  return CRITICAL_ENDPOINT_PATTERNS.some((pattern) => path.includes(pattern));
 }
 
 // ---------------------------------------------------------------------------
@@ -118,7 +128,8 @@ const COMMON_ASSET_PATTERNS = [
 ];
 
 function isCommonAsset404(url: string): boolean {
-  return COMMON_ASSET_PATTERNS.some((pattern) => url.includes(pattern));
+  const path = urlPath(url);
+  return COMMON_ASSET_PATTERNS.some((pattern) => path.includes(pattern));
 }
 
 // ---------------------------------------------------------------------------
@@ -203,6 +214,89 @@ function classifyReactError(_event: AnyCapturedEvent & { type: 'react-error' }):
   return { severity: 'crash', reason: 'React error boundary' };
 }
 
+/** One step down: crash → error, error → warning, warning → noise; noise stays. */
+function demoteSeverity(severity: ErrorSeverity): ErrorSeverity {
+  if (severity === 'crash') return 'error';
+  if (severity === 'error') return 'warning';
+  if (severity === 'warning') return 'noise';
+  return severity;
+}
+
+/** Initiators graded as `classifyResourceError` grades a failed media element. */
+const MEDIA_INITIATORS = new Set(['img', 'image', 'css', 'video', 'audio', 'track']);
+
+/** Request initiators, graded as `classifyNetwork` grades a fetch status. */
+const REQUEST_INITIATORS = new Set(['fetch', 'xmlhttprequest', 'beacon', 'ping', 'other']);
+
+/**
+ * Grade a failing status by what initiated it, consistent with the captures
+ * that see the same failures: a request as `classifyNetwork` grades a status
+ * (critical-endpoint 5xx crash, 5xx error, 4xx warning); media as
+ * `classifyResourceError` grades a failed media element (warning); script,
+ * link (stylesheet), the document itself and anything else, error.
+ */
+function resourceStatusSeverity(initiatorType: string, status: number, url: string): ErrorSeverity {
+  // A fetch 4xx — the plan's 429 included — grades warning, consistent with
+  // how classifyNetwork grades the same failure from the network capture.
+  if (REQUEST_INITIATORS.has(initiatorType)) {
+    if (status >= 500) return isCriticalEndpoint(url) ? 'crash' : 'error';
+    return 'warning';
+  }
+  if (MEDIA_INITIATORS.has(initiatorType)) return 'warning';
+  return 'error';
+}
+
+function classifyResourceStatus(event: AnyCapturedEvent & { type: 'resource-status' }): {
+  severity: ErrorSeverity;
+  reason: string;
+} {
+  const own = classifyOwnResourceStatus(event);
+  // A previous document's failure is evidence about the navigation that led
+  // here, not about this page: it scores one step down — but never below
+  // warning, the floor of the event stream's default subscription.
+  if (event.fromPreviousDocument) {
+    const demoted = demoteSeverity(own.severity);
+    // Anything not noise on its own page (a failing status, a blind spot) is
+    // floored at warning.
+    const severity =
+      own.severity !== 'noise' && SEVERITY_RANK[demoted] > SEVERITY_RANK.warning
+        ? 'warning'
+        : demoted;
+    return { severity, reason: `${own.reason} (previous document)` };
+  }
+  return own;
+}
+
+function classifyOwnResourceStatus(event: AnyCapturedEvent & { type: 'resource-status' }): {
+  severity: ErrorSeverity;
+  reason: string;
+} {
+  switch (event.kind) {
+    case 'status': {
+      const status = event.responseStatus;
+      // Unknown is not a failure and not a pass; it does not score.
+      if (status === null) return { severity: 'noise', reason: 'resource status unknown' };
+      if (status === 404 && isCommonAsset404(event.resourceUrl)) {
+        return { severity: 'noise', reason: '404 for common asset' };
+      }
+      return {
+        severity: resourceStatusSeverity(event.initiatorType, status, event.resourceUrl),
+        reason: `${event.initiatorType} HTTP ${status}`,
+      };
+    }
+    case 'observer-unavailable':
+      return { severity: 'warning', reason: 'resource statuses unobservable' };
+    case 'buffer-full':
+      return { severity: 'warning', reason: 'resource timing buffer full' };
+    case 'replay-truncated':
+      // A window this consumer could not see, like a full buffer.
+      return { severity: 'warning', reason: 'resource-status replay truncated' };
+    case 'unknown-status-capped':
+      // Unknown statuses do not score; neither does running out of budget for them.
+      return { severity: 'noise', reason: 'unknown resource statuses capped' };
+  }
+}
+
 function classifyResourceError(event: AnyCapturedEvent & { type: 'resource-error' }): {
   severity: ErrorSeverity;
   reason: string;
@@ -285,12 +379,18 @@ function classifyLoaf(event: AnyCapturedEvent & { type: 'long-animation-frame' }
  * Classify a single event's severity.
  *
  * Classification rules:
- * - **crash**: React error boundary, unhandled rejection, network errors on critical endpoints
- * - **error**: console.error (not noise), network 5xx, script/stylesheet load failures, HMR errors
+ * - **crash**: React error boundary, unhandled rejection, network errors on critical endpoints,
+ *   resource-status request 5xx on critical endpoints
+ * - **error**: console.error (not noise), network 5xx, script/stylesheet load failures, HMR errors,
+ *   resource-status request 5xx, script/stylesheet/document 4xx/5xx
  * - **warning**: console.warn (not noise), network 4xx, image load failures, WS disconnection,
- *   long tasks >= 500ms, long animation frames with high blocking duration
+ *   long tasks >= 500ms, long animation frames with high blocking duration, resource-status
+ *   request (fetch/XHR/beacon/ping/other) 4xx, media 4xx/5xx, observer unavailable / buffer full
  * - **noise**: Noise-pattern matches, long tasks < 100ms, navigation, memory, web vitals,
- *   HMR reconnect messages, aborted requests, WS reconnect attempts
+ *   HMR reconnect messages, aborted requests, WS reconnect attempts, resource-status with an
+ *   unknown (null) status or the unknown-status cap
+ * A previous document's resource-status event scores one step lower (anything not noise
+ * never below warning).
  */
 export function classifyEvent(event: AnyCapturedEvent): {
   severity: ErrorSeverity;
@@ -305,6 +405,8 @@ export function classifyEvent(event: AnyCapturedEvent): {
       return classifyReactError(event);
     case 'resource-error':
       return classifyResourceError(event);
+    case 'resource-status':
+      return classifyResourceStatus(event);
     case 'hmr':
       return classifyHmr(event);
     case 'ws-disconnection':

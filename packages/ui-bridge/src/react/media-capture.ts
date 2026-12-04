@@ -20,6 +20,8 @@
  */
 
 import { readAltAttr, readAriaLabelAttr } from '../core/a11y';
+import { hasExplicitAriaRole } from '../core/aria-role';
+import { textExcludingBoundaries } from '../core/redaction';
 import type {
   MediaFacts,
   MediaFactsDimension,
@@ -416,10 +418,11 @@ function ingestLcp(t: PerfTracker, entries: PerformanceEntryList): void {
 function ingestShifts(t: PerfTracker, entries: PerformanceEntryList): void {
   for (const e of entries) {
     const s = e as LayoutShiftEntryLike;
+    const { value, startTime, hadRecentInput } = s;
     t.shifts.push({
-      value: s.value,
-      startTime: s.startTime,
-      hadRecentInput: s.hadRecentInput,
+      value,
+      startTime,
+      hadRecentInput,
       sources: (s.sources ?? []).map((src) => ({
         node: src.node ?? null,
         previousRect: rectOf(src.previousRect),
@@ -502,10 +505,11 @@ function measurePaintTiming(b: FactsBuilder, targets: ReadonlyArray<Element>): v
   for (const s of t.shifts) {
     const src = s.sources.find((x) => x.node !== null && targets.includes(x.node as Element));
     if (src) {
+      const { value, startTime, hadRecentInput } = s;
       shifts.push({
-        value: s.value,
-        startTime: s.startTime,
-        hadRecentInput: s.hadRecentInput,
+        value,
+        startTime,
+        hadRecentInput,
         previousRect: src.previousRect,
         currentRect: src.currentRect,
       });
@@ -672,7 +676,7 @@ function measureImage(b: FactsBuilder, img: HTMLImageElement, host: Element): vo
   b.facts.altText = alt || undefined;
   // `img.alt` reads '' for a MISSING alt too; only a present-and-empty one
   // marks the image decorative. A missing alt is a finding, not a decoration.
-  b.facts.isDecorative = alt === '' || img.getAttribute('role') === 'presentation';
+  b.facts.isDecorative = alt === '' || hasExplicitAriaRole(img, 'presentation');
 
   const loading = readEnumAttr(img, 'loading', ['lazy', 'eager'] as const, 'eager');
   b.facts.loading = loading;
@@ -743,7 +747,9 @@ function measureVideo(b: FactsBuilder, video: HTMLVideoElement, rect: DOMRect): 
 
 function measureCanvas(b: FactsBuilder, canvas: HTMLCanvasElement, rect: DOMRect): void {
   const cs = computedStyleOf(canvas);
-  b.facts.altText = readAriaLabelAttr(canvas) || canvas.textContent?.trim() || undefined;
+  // §4.6: the fallback content is a subtree read, so a boundary below reads as the sentinel.
+  b.facts.altText =
+    readAriaLabelAttr(canvas) || textExcludingBoundaries(canvas)?.trim() || undefined;
   b.facts.loadingState = 'loaded';
   measureReplacedStyle(b, cs);
   // The backing store IS the canvas's intrinsic size; a blurry canvas is one
@@ -754,9 +760,11 @@ function measureCanvas(b: FactsBuilder, canvas: HTMLCanvasElement, rect: DOMRect
 
 function measureSvg(b: FactsBuilder, svg: Element): void {
   b.facts.svgViewBox = svg.getAttribute('viewBox') || undefined;
-  b.facts.altText = readAriaLabelAttr(svg) || svg.querySelector('title')?.textContent || undefined;
+  const titleEl = svg.querySelector('title');
+  b.facts.altText =
+    readAriaLabelAttr(svg) || (titleEl ? textExcludingBoundaries(titleEl) : null) || undefined;
   b.facts.isDecorative =
-    svg.getAttribute('aria-hidden') === 'true' || svg.getAttribute('role') === 'presentation';
+    svg.getAttribute('aria-hidden') === 'true' || hasExplicitAriaRole(svg, 'presentation');
   // Inline SVG is painted with the document: nothing is pending.
   b.facts.loadingState = 'loaded';
   measurePaintTiming(b, [svg]);
@@ -817,7 +825,7 @@ function measureMedia(element: HTMLElement): FactsBuilder {
     measurePaintTiming(b, [element]);
   }
 
-  if (element.getAttribute('role') === 'img') {
+  if (hasExplicitAriaRole(element, 'img')) {
     b.facts.altText = b.facts.altText || readAriaLabelAttr(element) || undefined;
     b.facts.isDecorative = !b.facts.altText && element.getAttribute('aria-hidden') === 'true';
   }

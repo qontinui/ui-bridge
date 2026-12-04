@@ -16,6 +16,7 @@
 import type { RegisteredElement } from './types';
 import { getGlobalRegistry } from './registry';
 import { computeElementFingerprint, findNearestRegisteredElement } from './element-fingerprint';
+import { withSiblingIndexPass } from './sibling-index';
 import {
   buildElementResolution,
   scoreResolution,
@@ -71,7 +72,7 @@ function buildSemanticPath(element: HTMLElement): string | undefined {
     // Prefer data-testid or id for precise targeting
     const testId = current.getAttribute('data-testid');
     if (testId) {
-      parts.unshift(`[data-testid="${testId}"]`);
+      parts.unshift(`[data-testid="${CSS.escape(testId)}"]`);
       break; // Anchored — no need to go higher
     }
 
@@ -81,10 +82,12 @@ function buildSemanticPath(element: HTMLElement): string | undefined {
       break; // Anchored
     }
 
-    // Add role or landmark info
+    // Add role or landmark info. Identity, not meaning: the role is kept as
+    // written (escaped), because `resolveStableRef` re-queries this path;
+    // `density/structure.ts` reads its meaning by ARIA's token rule.
     const role = current.getAttribute('role');
     if (role) {
-      selector += `[role="${role}"]`;
+      selector += `[role="${CSS.escape(role)}"]`;
     }
 
     // Add first meaningful class (skip utility classes)
@@ -208,13 +211,15 @@ function tryUiBridgeIdAttr(ref: StableElementRef): RegisteredElement | null {
  */
 function tryFingerprint(ref: StableElementRef): RegisteredElement | null {
   if (!ref.fingerprint) return null;
+  const fingerprint = ref.fingerprint;
   const registry = getGlobalRegistry();
-  for (const el of registry.getAllElements()) {
-    if (!el.mounted || !el.element.isConnected) continue;
-    const fp = computeElementFingerprint(el.element);
-    if (fp.hash === ref.fingerprint) return el;
-  }
-  return null;
+  return withSiblingIndexPass(() => {
+    for (const el of registry.getAllElements()) {
+      if (!el.mounted || !el.element.isConnected) continue;
+      if (computeElementFingerprint(el.element).hash === fingerprint) return el;
+    }
+    return null;
+  });
 }
 
 /**

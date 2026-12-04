@@ -11,22 +11,29 @@ coord's `merge-candidate*/**` pushes, and by hand (`workflow_dispatch`).
 
 ### Where the Linux jobs run — the self-hosted pool and its hosted floor
 
-On a **push** (`main` and coord's `merge-candidate*/**` refs) or a
-**`workflow_dispatch`**, the jobs of `ci.yml`, `qontinui-ci.yml`,
-`smoke-test.yml` and `ci-integrity-selftest.yml` can run on the self-hosted
-pool `[self-hosted, Linux, X64, ram-16g]` instead of GitHub's hosted
-`ubuntu-latest`. Each of those workflows has a `route` job that decides, using
+On a **push** (`main` and coord's `merge-candidate*/**` refs), a
+**`workflow_dispatch`**, or a **same-repo `pull_request`**, the jobs of `ci.yml`,
+`qontinui-ci.yml`, `smoke-test.yml` and `ci-integrity-selftest.yml` can run on
+the self-hosted pool `[self-hosted, Linux, X64, ram-16g]` instead of the hosted
+floor `ubuntu-24.04` (a fork PR or a re-run always takes the floor). The floor
+is pinned, not `ubuntu-latest`: `ubuntu-latest` became Ubuntu 26.04, on which
+Playwright refuses to install chromium, and `scripts/check-ci-routing.py`
+requires one floor label for every routed job, so it is spelled `ubuntu-24.04`
+in each `route` step's `UIBRIDGE_CI_LINUX_HOSTED_LABEL`, its mismatch fallback,
+each routed `runs-on` and the checker's `HOSTED` constant. The router's own
+`DEFAULT_HOSTED_LABEL` stays `ubuntu-latest` (it is a verbatim copy) and is
+always overridden by that env var. Each of those workflows has a `route` job that decides, using
 the fleet's router `.github/scripts/route-ci-lane.py` (a verbatim copy of
 qontinui-claude-config `scripts/route-ci-lane.py`; re-sync by copying it and
 updating the blob pin in each `route` step, never by editing it — under
 `auto`, a copy that does not match its pin routes to the hosted floor). The
 repository variable `UIBRIDGE_CI_LINUX_LANE` picks the lane:
 
-| Value | `route` | The routed jobs |
-|---|---|---|
-| `auto` | runs | the pool, unless it is stalled (a pool job queued 10 min or more), saturated (4 or more queued) or unreadable — then the hosted floor |
-| `self-hosted` | skipped | the pool, with no overflow: a dead pool queues them for up to 24 h |
-| `hosted`, unset, anything else | skipped | the hosted floor (the kill switch) |
+| Value                          | `route` | The routed jobs                                                                                                                       |
+| ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `auto`                         | runs    | the pool, unless it is stalled (a pool job queued 10 min or more), saturated (4 or more queued) or unreadable — then the hosted floor |
+| `self-hosted`                  | skipped | the pool, with no overflow: a dead pool queues them for up to 24 h                                                                    |
+| `hosted`, unset, anything else | skipped | the hosted floor (the kill switch)                                                                                                    |
 
 What `auto` costs: `route` itself runs on a hosted runner, so a run still waits
 for one hosted job before its pool jobs start — and when `route` picks the floor,
@@ -35,13 +42,15 @@ wait and gives up the overflow.
 
 What these workflows never route to the pool, whatever the variable says:
 
-- **A `pull_request` run.** Routing is gated on an allowlist of events (`push`,
-  `workflow_dispatch`), checked in every routed job's own `runs-on`. Every PR
-  check runs on GitHub's hosted runners, exactly as before. Two things this does
-  not decide: a fork PR that edits `runs-on` itself is held by the repository's
-  fork-PR approval policy (`all_external_contributors`), and a PR's code does run
-  on the pool once coord pushes it to a `merge-candidate*` ref — that is the
-  candidate CI this exists to move.
+- **A FORK `pull_request` run** (head repo is not this repo). Routing is gated
+  on an allowlist of events (`push`, `workflow_dispatch`, and a SAME-REPO
+  `pull_request`), checked in every routed job's own `runs-on`. Same-repo PR
+  runs route exactly like pushes: external PRs are prohibited on every qontinui
+  repo, so repo visibility is not a trust boundary (decision record
+  `self-hosted-runners-on-public-repos`, amendment 2026-11-04; policy
+  `production-and-cost` `external-prs-are-prohibited-so-public-repo-ci-is-not-a-trust-boundary`).
+  The fork guard is an optional extra on top of the repository's fork-PR
+  approval policy (`all_external_contributors`), which stays.
 - **A re-run** (attempt 2 and later), so a pool that picks jobs up and then fails
   them cannot fail the retry too.
 - **`ci-integrity.yml`** (`pull_request_target`), **`docs.yml`** (the Pages
@@ -61,8 +70,11 @@ explanation.
 
 The pool label set and the router's blob pin are spelled by hand at every site:
 `--self-hosted-labels` in each `route` step, the forced-lane literal in each
-routed `runs-on`, the `# coord-pools:` line directly above it, and the `want=`
-pin. `scripts/check-ci-routing.py` (run by `ci-integrity-selftest.yml`'s
+routed `runs-on`, the `# coord-pools:` line directly above it, the `want=`
+pin, and the variable's `pool` in `.qontinui/ci-pool-variables.toml` (the
+declaration coord's pool-variable controller reads to decide the lane, in
+shadow only for now; plan `2026-11-11-coord-owns-ci-lane-variables`).
+`scripts/check-ci-routing.py` (run by `ci-integrity-selftest.yml`'s
 `guard-tests` job) fails on any disagreement among them or between a pin and the
 committed router, so after a re-sync or a label change run
 `python3 scripts/check-ci-routing.py` before pushing.
@@ -82,11 +94,11 @@ Runs `scripts/check-runner-contract.mjs` (zero dependencies, no build step)
 against a checkout of the sibling runner repo. **Two modes, and the split is
 the safety property:**
 
-| Event | Sibling tree | Route drift / extraction failure |
-|---|---|---|
-| `pull_request` | the commit in `.github/sibling-pins.conf` | **gating** |
-| `push` to `main` | same pin | advisory |
-| `schedule` (nightly) / `workflow_dispatch` | runner's default branch (pin bypassed) | advisory |
+| Event                                      | Sibling tree                              | Route drift / extraction failure |
+| ------------------------------------------ | ----------------------------------------- | -------------------------------- |
+| `pull_request`                             | the commit in `.github/sibling-pins.conf` | **gating**                       |
+| `push` to `main`                           | same pin                                  | advisory                         |
+| `schedule` (nightly) / `workflow_dispatch` | runner's default branch (pin bypassed)    | advisory                         |
 
 **"Advisory" is scoped to the peer, not to the job.** Route drift and
 extraction failure are softened there, because a moving peer repo must never
@@ -95,7 +107,7 @@ the peer's doing: a usage error, and a **sibling-provenance violation** — the
 run being handed a runner tree this repo did not ask for.
 
 The gating job must never float on the runner's `main` — a runner land exposing
-a route this repo does not declare would then red *this* repo's main, which is
+a route this repo does not declare would then red _this_ repo's main, which is
 the same defect pointed the other way. Only the advisory nightly floats, and a
 rotting pin therefore shows up as a growing nightly warning rather than as
 silence.
@@ -105,7 +117,7 @@ passes `--expect-sibling pinned|floating` and the checker fails closed if the
 sibling resolver's own `source` output disagrees. That covers the ways the pin
 can quietly stop applying — manifest deleted or renamed, the `qontinui-runner`
 line dropped from it, or the `mode` step regressing to an empty `pin_file` —
-each of which is only a *log line* inside the resolver, not an error.
+each of which is only a _log line_ inside the resolver, not an error.
 
 On the pinned arm it also checks the pin is **ours**: the resolver looks for a
 relative `pin-file` in the action's own repo as well as this workspace, and the
@@ -121,13 +133,42 @@ too — deliberately, in a reviewable diff.
 
 `scripts/check-runner-contract.test.mjs` covers the provenance logic (every
 `source` string the resolver can emit, both `--expect-sibling` arms, the
-absent-vs-empty splits, and the entry-module guard). It runs in the same job,
+absent-vs-empty splits, and the entry-module guard) and the reading of the
+runner's own accepted-divergence lists: both shapes `runner_only_baseline` /
+`sdk_only_baseline` take in the runner's `mod.rs` — an inline
+`let NAME: .. = [ .. ].into_iter().collect();` and the
+`fn NAME() -> .. { [ .. ].into_iter().collect() }` form the runner hoisted to at
+`786329ddb` — each held to that exact tail, and refused (fail-closed: exit 2 on
+a gating run, an annotated exit 0 on an advisory one) in any other shape rather
+than harvested. When the runner changes the shape
+again, teach `parseRunnerBaselines` the new one; never loosen the tail check.
+It runs in the same job,
 before the sibling is fetched — it needs no runner tree and no `npm ci` — and is
 gating on every event, since it asserts only this repo's own logic.
 
 Run it locally before pushing a route change: see
 [CONTRIBUTING.md](../../CONTRIBUTING.md) → "Adding or removing a route in
 `UI_BRIDGE_ROUTES`".
+
+### `vision-conformance.yml` — the vision fixture against qontinui-schemas
+
+`packages/ui-bridge/src/vision/conformance/vision-assertions.json` is a byte
+copy of qontinui-schemas' vision-core conformance fixture, at the commit its
+sidecar `vision-assertions.source.json` records. ci.yml's test run holds the
+in-tab evaluator to every case of the copy, but cannot see qontinui-schemas.
+This workflow does, with no dependencies installed:
+
+| Event | qontinui-schemas tree | A mismatch |
+|---|---|---|
+| `pull_request` | the commit the sidecar records | **gating** |
+| `push` to `main` | same commit | advisory |
+| `schedule` (nightly) / `workflow_dispatch` | the default branch | advisory: a warning to re-vendor |
+
+As in `runner-contract.yml`, "advisory" covers only what the peer can cause.
+The copy matching its own sidecar (`sync-vision-conformance.mjs --check`, no
+source) is checked first and is hard on every event. qontinui-schemas is
+public, so no secret is needed. To re-vendor after a warning, run the command
+the warning prints, then run the port's conformance test over the new cases.
 
 ### `ci-integrity.yml` — guard gating workflows from self-edits
 
@@ -136,10 +177,10 @@ touches `.github/workflows/**` or `.github/actions/**`. Every such file counts a
 a gate, except this README (listed in the guard's `NON_GATING`, with the reason).
 The guard never checks out PR code; it reads the diff through the API.
 
-| The PR... | It needs |
-|---|---|
-| touches no workflow or action | nothing |
-| only ADDS (a new job or file; nothing existing altered) | label `ci:gate-change=declared` |
+| The PR...                                                              | It needs                                                                       |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| touches no workflow or action                                          | nothing                                                                        |
+| only ADDS (a new job or file; nothing existing altered)                | label `ci:gate-change=declared`                                                |
 | ALTERS or REMOVES an existing job, or changes anything outside `jobs:` | label `ci:gate-change=alters-a-gate`, plus one line per finding in the PR body |
 
 Body lines are matched as WHOLE lines, each on its own line starting at column
@@ -161,7 +202,8 @@ against the guard as committed in the PR, since the guard itself only ever runs
 One job:
 
 - **`lint-smoke-script`** (runs on every PR + push to `main`; Ubuntu-hosted for a
-  PR, routed to the self-hosted pool on a push — see "Where the Linux jobs run")
+  fork PR or a re-run, routed to the self-hosted pool on a push or a same-repo
+  PR — see "Where the Linux jobs run")
   - `bash -n scripts/smoke-test-runner.sh` — catches shell syntax errors early.
   - `shellcheck` — informational only; warnings do **not** fail the job.
   - Confirms `scripts["smoke-test:runner"]` exists in root `package.json`.
@@ -178,8 +220,8 @@ always-green syntax gate.
 
 ## Running the full smoke locally
 
-The full smoke runs from your own dev machine, where the supervisor + backend
-+ a primary runner already exist — no CI job involved.
+The full smoke runs from your own dev machine, where the supervisor, backend
+and a primary runner already exist — no CI job involved.
 
 Prerequisites:
 

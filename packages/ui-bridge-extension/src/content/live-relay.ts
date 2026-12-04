@@ -16,15 +16,27 @@
  */
 
 import { STORAGE_KEYS, DEFAULT_LIVE_RELAY_RUNNER_URL } from '../shared/constants';
+import type { ExtensionMessage } from '../shared/messages';
+import { buildLiveRelayOptions } from './live-relay-config';
+import {
+  createScreenshotHandler,
+  SCREENSHOT_ACTION,
+  type WrapperTransportErrorCtor,
+} from './screenshot-handler';
 
 /** Minimal subset of the wrapper-package surface we use. */
 interface LiveTransportLike {
   ready(): Promise<void>;
   close(): Promise<void>;
+}
+
+/** The wrapper's handler registry: handlers are registered BEFORE the transport exists. */
+interface HandlerRegistryLike {
   register(actionId: string, fn: (params?: unknown, ctx?: unknown) => unknown): void;
 }
 
 interface WrapperModule {
+  HandlerRegistry: new () => HandlerRegistryLike;
   LiveSessionTransport: new (
     config: {
       kind: 'live';
@@ -36,6 +48,8 @@ interface WrapperModule {
     registry?: unknown,
     injected?: { webSocketCtor?: typeof WebSocket }
   ) => LiveTransportLike;
+  /** Thrown by handlers so a typed code (e.g. `TAB_NOT_VISIBLE`) reaches the runner. */
+  WrapperTransportError: WrapperTransportErrorCtor;
 }
 
 /** Currently-active transport for this tab, if any. */
@@ -84,10 +98,13 @@ async function start(): Promise<void> {
 
   const runnerUrl = await loadRunnerUrl();
 
-  // Lazy-load the wrapper. Bundled via esbuild — see build.mjs.
+  // Lazy-load the wrapper's BROWSER-SAFE entry. Bundled via esbuild — see
+  // build.mjs. Never the package root: it re-exports Node-only transports, and
+  // its bundle initialises with `require("module")`-style calls that throw in
+  // a content script (tests/content-bundle-node-free.test.ts guards this).
   let mod: WrapperModule;
   try {
-    mod = (await import('@qontinui/ui-bridge-wrapper')) as unknown as WrapperModule;
+    mod = (await import('@qontinui/ui-bridge-wrapper/live')) as unknown as WrapperModule;
   } catch (err) {
     console.error('[ui-bridge live-relay] failed to load wrapper module', err);
     return;
@@ -95,6 +112,44 @@ async function start(): Promise<void> {
 
   const appId = deriveAppId();
   const appName = deriveAppName();
+
+  // Handlers go on a registry FIRST, so the register frame can advertise
+  // exactly what was registered (the transport reads its options when it
+  // sends that frame).
+  const registry = new mod.HandlerRegistry();
+
+  // A demo handler so the runner can prove the round-trip end-to-end without
+  // a custom wrapper. Wrappers built on top of this script may register more.
+  try {
+    registry.register('ping', () => ({
+      ok: true,
+      href: location.href,
+      ts: Date.now(),
+    }));
+  } catch (err) {
+    // If the registry rejects us we still want to attempt connection;
+    // surface the error but keep going.
+    console.warn('[ui-bridge live-relay] register("ping") failed', err);
+  }
+
+  // Answer the runner's vision capture over this socket. Refuses with
+  // TAB_NOT_VISIBLE while the tab is hidden; the service worker re-checks the
+  // sender is the active tab before and after it captures.
+  let screenshot = false;
+  try {
+    registry.register(
+      SCREENSHOT_ACTION,
+      createScreenshotHandler({
+        WrapperTransportError: mod.WrapperTransportError,
+        doc: document,
+        win: window,
+        sendMessage: (message: ExtensionMessage) => chrome.runtime.sendMessage(message),
+      })
+    );
+    screenshot = true;
+  } catch (err) {
+    console.warn(`[ui-bridge live-relay] register("${SCREENSHOT_ACTION}") failed`, err);
+  }
 
   let t: LiveTransportLike;
   try {
@@ -104,17 +159,11 @@ async function start(): Promise<void> {
         runnerUrl,
         appId,
         appName,
-        // Forward the page's origin and href so the runner's registry
-        // surfaces a real URL to the integration tool. Without these,
-        // the runner falls back to a synthetic "ws://runner/ui-bridge/ws"
-        // placeholder that's useless on the card.
-        options: {
-          origin: location.origin,
-          pageUrl: location.href,
-          appType: 'wrapper',
-        },
+        // origin/pageUrl for the registry card; `screenshot` only when its
+        // handler was registered above.
+        options: { ...buildLiveRelayOptions(location, { screenshot }) },
       },
-      undefined,
+      registry,
       // Use the browser's native WebSocket. The wrapper picks this up
       // from globalThis automatically, but we pass it explicitly to be
       // robust against bundler-globals quirks in extension-isolated
@@ -124,21 +173,6 @@ async function start(): Promise<void> {
   } catch (err) {
     console.error('[ui-bridge live-relay] failed to construct transport', err);
     return;
-  }
-
-  // Register a single demo handler so the runner can prove the
-  // round-trip end-to-end without a custom wrapper. Wrappers built on
-  // top of this script are free to register more.
-  try {
-    t.register('ping', () => ({
-      ok: true,
-      href: location.href,
-      ts: Date.now(),
-    }));
-  } catch (err) {
-    // If the registry rejects us we still want to attempt connection;
-    // surface the error but keep going.
-    console.warn('[ui-bridge live-relay] register("ping") failed', err);
   }
 
   transport = t;

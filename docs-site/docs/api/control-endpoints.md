@@ -35,9 +35,19 @@ Returns all registered elements.
       "type": "button",
       "label": "Submit Button",
       "actions": [
-        "click", "hoverClick", "doubleClick", "rightClick", "middleClick",
-        "sendKeys", "focus", "blur", "hover", "unhover", "scroll",
-        "scrollIntoView", "drag"
+        "click",
+        "hoverClick",
+        "doubleClick",
+        "rightClick",
+        "middleClick",
+        "sendKeys",
+        "focus",
+        "blur",
+        "hover",
+        "unhover",
+        "scroll",
+        "scrollIntoView",
+        "drag"
       ],
       "state": {
         "visible": true,
@@ -67,9 +77,23 @@ Get details for a specific element.
     "type": "input",
     "label": "Email Input",
     "actions": [
-      "click", "hoverClick", "doubleClick", "rightClick", "middleClick",
-      "type", "sendKeys", "clear", "focus", "blur", "hover", "unhover",
-      "scroll", "scrollIntoView", "setValue", "drag", "autocomplete"
+      "click",
+      "hoverClick",
+      "doubleClick",
+      "rightClick",
+      "middleClick",
+      "type",
+      "sendKeys",
+      "clear",
+      "focus",
+      "blur",
+      "hover",
+      "unhover",
+      "scroll",
+      "scrollIntoView",
+      "setValue",
+      "drag",
+      "autocomplete"
     ],
     "identifier": {
       "uiId": "email-input",
@@ -90,9 +114,38 @@ Get details for a specific element.
 
 ```http
 GET /control/element/:id/state
+GET /control/element/:id/state?properties=border-top-color,--color-accent&attributes=lang,aria-label
 ```
 
 Get current state of an element.
+
+`properties` and `attributes` ask for a request-scoped projection: the computed
+values of the named CSS properties (`var()` resolved) and the allow-listed
+attributes (`lang`, `dir`, `id`, `role`, `title`, `alt`, `href`, `aria-*`),
+answered in `projection` beside the state. Each is a comma-separated list, a
+repeated key (`?properties=hyphens&properties=outline-offset`), or both. The
+names, bounds, redaction and the `unmeasured` and `redacted` lists are those of
+[`POST /control/find`](./discovery-endpoints.md#style-and-attribute-projection);
+a malformed list is refused with `UB-VALIDATION-ERROR`. Through the relay, a
+tab whose UI Bridge SDK predates the projection answers without one, and that
+answer is refused with `UB-OBS-CAPABILITY-UNAVAILABLE-IN-BUILD` rather than
+passed on as a state that lacks the values asked for.
+
+The projection is served by the `@qontinui/ui-bridge/server` adapters
+(`createHandlers`, `createRelayHandlers`). **`@qontinui/ui-bridge-server` does
+not serve it on this route**: that package routes
+`GET /control/element/:id/state` with no query, so it ignores `properties` and
+`attributes` and answers the state alone — no `projection`, and no refusal
+either. Read a projection there through `POST /control/find`, which that
+package forwards to the `@qontinui/ui-bridge` action executor it is given: its
+rows carry `projection` when that executor's build serves one.
+
+The id `document` names `<html>` itself, which has no registration: its state
+read answers `{ id, sentinel: "document", tagName: "html" }` plus the
+projection asked for (`?attributes=lang,dir&properties=--color-accent`). A
+registered element with that id wins over the sentinel. As an `ai/assert`
+target, `document` is first resolved like any other target, by id, label or
+text: it names `<html>` only when no element matches.
 
 **Response:**
 
@@ -331,6 +384,132 @@ POST /control/component/:id/action/:actionId
 }
 ```
 
+### Capture Component / Element
+
+```http
+GET /control/component/:id/capture
+GET /control/element/:id/capture
+```
+
+Return a `ComponentCapture`, a structural record of how a component or element
+is rendered. The `matches_isolated_render` vision assertion compares two of
+them: one taken in isolation (a Storybook story wrapped in `UIBridgeProvider`)
+and one taken in situ on the real page. It compares structure, not pixels.
+
+- **Element target:** the root is that element.
+- **Component target:** the root is the nearest common DOM ancestor of the
+  component's mounted, non-portalled `elementIds`. Portalled elements are
+  recorded as portal nodes. If every mounted element is portalled, the root
+  is their common DOM ancestor, and a note says so.
+
+**Query parameters:**
+
+| Name    | Description                                                                                                                                                                                                                                                                                                                                       |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `props` | `true` (or `1`) reads the owning component's props and scrubs them. Any other value, or no value, answers `props: null` without reading them. Redaction fails closed: if the owner's subtree holds a redacted element, a password input, an open shadow root, a custom element, or more nodes than the scan budget, every prop value is redacted. |
+| `tabId` | Per-tab routing, as on every queried route.                                                                                                                                                                                                                                                                                                       |
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "data": {
+    "schemaVersion": 1,
+    "target": { "kind": "component", "id": "date-range-picker" },
+    "snapshotId": "ubs2_1k_1k_9a2c41e07b3d5f68_00000000000000a4",
+    "route": "/bookings",
+    "sourceSha": "7e8794d2",
+    "viewport": { "width": 1280, "height": 800 },
+    "dpr": 1,
+    "root": {
+      "bbox": { "x": 120, "y": 340, "width": 320, "height": 40 },
+      "parentContentBox": { "x": 100, "y": 320, "width": 640, "height": 400 }
+    },
+    "nodes": [
+      {
+        "path": "",
+        "tag": "div",
+        "role": null,
+        "registeredId": "date-range-picker",
+        "componentName": "DateRangePicker",
+        "bbox": { "x": 0, "y": 0, "width": 320, "height": 40 },
+        "styles": { "display": "flex", "overflow": "visible", "fontSize": "14px", "...": "..." },
+        "portal": null
+      }
+    ],
+    "clipAncestors": [],
+    "state": { "open": false },
+    "props": null,
+    "unknownChecks": [
+      "componentName/props: the component fiber is resolved heuristically as the deepest component owning all its elementIds, and may name a wrapper (e.g. Layout)"
+    ]
+  }
+}
+```
+
+- `nodes` is depth-first pre-order, and `nodes[0]` is the root. Each node's
+  `bbox` is relative to the root's origin. `root.bbox`, `parentContentBox` and
+  every clip ancestor's `rect` are in page coordinates.
+- `path` is the node's element-child index path from the root, separated by
+  `/` (`"0/2"`). A
+  portalled node is numbered under its React parent, after that parent's DOM
+  children. Its `portal` gives the actual `mountTarget` and the
+  `reactParentPath`.
+- `componentName` is the registered `useUIComponent` id that owns the node if
+  there is one, otherwise the name of the nearest owning React component. It is
+  `null` when the name cannot be read (minified, redacted, or not managed by
+  React). On a component target, the root's `componentName` is the React name
+  of the component's resolved owner fiber (e.g. `DateRangePicker`) when one
+  resolves and is readable; otherwise the root follows the per-node rule
+  above. That owner is resolved heuristically, as the deepest component owning
+  all of the component's `elementIds`. A note always says so, or says that no
+  owner resolved.
+- `styles` holds a fixed set of 27 computed styles (the example shows three):
+  display, position, sizing and min/max sizing, flex, box-sizing, overflow,
+  font, color, background color, visibility, opacity, z-index, text overflow
+  and white-space.
+- `clipAncestors` lists, nearest first, every ancestor outside the root (up to
+  but excluding `<html>`) whose `overflowX` or `overflowY` clips. Each entry
+  is `{ descriptor, overflowX, overflowY, rect }`.
+- `snapshotId` names the registry snapshot the capture was taken against, or
+  is `null` when there is none.
+- `props` can still be `null` with `props=true`, when no React owner can be
+  resolved for the target.
+- `state` is the component's `state()` for a component target. It is `null`
+  for an element target.
+- `sourceSha` is read from `window.__QONTINUI_SOURCE_SHA__`, or else from
+  `<meta name="qontinui-source-sha" content="…">`. It is `null` when the app
+  exposes neither. The assertion uses it to report a baseline captured from a
+  different build as stale.
+- `unknownChecks` lists the checks the capture could not support. Examples are
+  an exceeded node cap (2000 nodes), an unreadable `componentName` with its
+  cause, portals that could not be enumerated, and the heuristic used to find
+  a component's owning fiber. The list is bounded, and any notes past the
+  bound are counted in one final note.
+
+**Refusals** carry `error` and `reason` at the top level:
+
+| `reason`              | Status | When                                                                                                         |
+| --------------------- | ------ | ------------------------------------------------------------------------------------------------------------ |
+| `not_found`           | 404    | No registered component or element has this id.                                                              |
+| `no_mounted_elements` | 422    | The element is not mounted, or the component has no mounted element (or none sharing a common DOM ancestor). |
+
+```json
+{
+  "success": false,
+  "error": "component_capture_refused",
+  "reason": "no_mounted_elements",
+  "code": "UB-OBS-INPUT-MISSING",
+  "data": { "error": "component_capture_refused", "reason": "no_mounted_elements" },
+  "suggestions": ["Component date-range-picker has no mounted elementIds to root a capture on"],
+  "timestamp": 1234567890
+}
+```
+
+The refusal looks the same whether the request is served directly or through
+the relay.
+
 ## Snapshot
 
 ### Get Control Snapshot
@@ -356,6 +535,261 @@ Get a full snapshot of all controllable UI.
 }
 ```
 
+#### Response metadata (relay transport)
+
+Over the relay, the snapshot carries a `_meta` block saying where its data
+came from:
+
+```json
+{
+  "success": true,
+  "data": { "timestamp": 1234567890, "elements": [...], "...": "..." },
+  "_meta": { "stale": false, "cacheAgeMs": 0, "answeredBy": "tab-b" }
+}
+```
+
+| Field          | Meaning                                                                                                                                                                                            |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stale`        | `true` when the relay could not refresh the snapshot and answered from its cache, or the cache has aged past its staleness threshold.                                                              |
+| `staleSinceMs` | How long the cache has been known stale, when it is.                                                                                                                                               |
+| `cacheAgeMs`   | The age of the snapshot answered (`0` for a live read).                                                                                                                                            |
+| `fallback`     | `true` when no tab gave a live answer (none connected, none answered, or the answer was malformed) and the relay answered from its cache instead.                                                  |
+| `reason`       | With `fallback`: why there was no live answer, and that the cached snapshot answered.                                                                                                              |
+| `answeredBy`   | The tab whose answer `data` is: the pinned tab, the primary, or the tab a failover re-sent the read to. For an answer from the cache, a `fallback` answer included, the tab that filled the cache. |
+
+`answeredBy` is **absent** when the relay cannot name the tab (a broadcast with
+no primary tab, or an older relay). A reader treats that absence as UNKNOWN,
+**never as the tab it asked for**: after a failover the answering tab is not
+the requested one. `GET /control/state-summary` carries the same `answeredBy`
+for the snapshot it summarises.
+
+When the registry has no elements, the snapshot (and the DOM fallback of
+`POST /control/find`) lists DOM-fallback rows (`_domFallback: true`). A fallback
+row's `visible` and `state.visible` are the same verdict every other path
+reports. It accounts for the viewport and for occlusion, so a fallback button
+that is off-screen or covered reads `visible: false`. `state` carries
+`visibilityReason` (`hidden`, `off-screen`, `occluded`, `clipped` or
+`no-layout`), `occludedBy` and `occludedPct`, as a registered element's state
+does. A fallback row's `state.textContent` is the canonical text capped at 500
+code points: an element with no text (an icon-only button) reads its scrubbed
+`aria-label` or `title`, and inside a redaction boundary the redaction sentinel.
+`state.checked` is the canonical one: set for a checkbox or radio input and for
+an `aria-checked` checkbox, radio, switch, menuitemcheckbox or menuitemradio
+role, absent for anything else. The top-level `label` is the element's canonical
+accessible name, the one name algorithm every reader shares
+(`resolveAccessibleName`): the W3C accessible name, else a text-like input's own
+`placeholder`, else a name derived from developer affordances (a `data-testid`,
+an `id`, an icon token). It is capped at 200 code points, and is the redaction
+sentinel inside a redaction boundary. It is the value a registered element
+reports as `state.accessibleName`; a fallback row's `state` does not carry that
+field. The top-level `accessibleName` depends on which serializer produced the
+row:
+
+- the registry serializer (`serializeRegisteredElement`: the registry snapshot,
+  the React `getControlSnapshot` command and the in-page executor's snapshot)
+  emits the scrubbed `resolveAccessibleName` name, so it equals
+  `state.accessibleName`;
+- the server's `materializeElements` (`POST /control/find` and `discover` over
+  the registry, and the server snapshot's registry fallback) emits the W3C
+  algorithm alone (`computeAccessibleNameSafe`), without the `placeholder` and
+  derived rungs;
+- the React `find` command emits the element's scrubbed `aria-label`, else its
+  registered `label`;
+- the in-page action executor's `find` builds it with its own name chain;
+- a DOM-fallback row carries NO top-level `accessibleName`: its element
+  reference is dropped before `materializeElements` runs.
+
+A fallback row's `id` is built from a separate, frozen input so it does not move
+when the name does: `dom-<testid>`, `dom-<html id>`, a slug of the element's
+text (`dom-button-save`), or `dom-<type>-<index>`. The text slug is skipped, and
+the id falls to `dom-<type>-<index>`, when the element is inside a redaction
+boundary or its text would come from an `aria-labelledby` target that touches
+one, so an id never carries redacted text. One consequence: a NON-redacted
+element whose text matches a redacted sibling's can lose its collision suffix.
+Two `Save` buttons, the first inside a boundary, used to read `dom-button-save`
+and `dom-button-save-2`; they now read `dom-button-0` and `dom-button-save`.
+Keeping the `-2` would reveal that a redacted sibling shares the text.
+
+The same rows, and so the same `visible`, feed the other in-page responses that
+fall back to a DOM scan when nothing is registered: `GET /ai/summary` (an
+element that is not visible is listed as hidden, and the visible-input and
+visible-link lists skip it) and the visible-only filter that `POST /ai/search`
+and `POST /ai/find` apply by default to a non-fuzzy search. The semantic
+snapshot (`GET /ai/snapshot`) reads the registry only, never these rows.
+
+`include_hidden: false` on `POST /control/find` filters on this same verdict,
+read from where each arm reports the row's `state`, so it drops the rows whose
+returned `state.visible` is `false`: an occluded, off-screen (scrolled out of
+the viewport) or fully ancestor-clipped row is left out, and a partially
+covered one is kept. A registered element (the server's registry pass and the
+React `find` command) is judged by its `getState().visible`, the value the row
+reports, including a post-action override the registry holds. A DOM-fallback
+or executor row is judged by the `state.visible` it already carries. A relay
+row from a cached snapshot is judged by its cached `state.visible`, else its
+top-level `visible`. A row with no visibility signal at all is kept. A
+registered row's top-level `visible` is a separate bounding-box hint and is
+not what this filter reads. To get below-the-fold rows, pass
+`include_hidden: true`, which is the default.
+
+Unreleased (after 0.61.0). Up to 0.61.0, a fallback row's `visible` only checked
+`offsetParent` and a non-zero size, so an off-screen or covered fallback button
+read `visible: true`. Its `state` carried none of the three fields,
+`state.textContent` was `""` for an element with no text, and `state.checked`
+read the `checked` property of any element that has one (so a text input read
+`false`) and ignored `aria-checked`. Also unreleased: `include_hidden: false`
+used to judge a live node by its own check
+(`offsetParent !== null || position: fixed`), so it kept occluded and off-screen
+rows (and a `display: none` element that is itself `position: fixed`) while
+those rows read `visible: false`. It now drops occluded, off-screen and fully
+clipped rows. A fallback row's `label` used to come from a separate label chain
+that read only a single-id `aria-labelledby` and ignored a wrapping `<label>`,
+`alt` and the rest of the accessible-name algorithm; it is now the canonical
+name (and `resolveAccessibleName` gained HTML-AAM's last-resort `placeholder`
+rung, `nameSource: 'placeholder'`, for a text-like input or textarea). The
+executor's `find()` rows (`POST /control/find`, `discover()`) now carry the same
+canonical name: every interactive row's `accessibleName` (scanned, registered
+or not) is its `state.accessibleName`, and an unregistered row's `label` (capped
+at 200 code points; a registered row keeps its registry label) equals it and the
+fallback row's `label` for the same node; a nameless, non-redacted unregistered
+row has no `label` (the fallback row's is `''`). Content and media rows are unchanged. Both used to come from two private chains that cut
+text at 50 characters, kept raw whitespace and missed a wrapping `<label>`,
+`alt` and the derived rung (and, for `label`, `<label for>`). A
+content-redacted unregistered executor row's `label` now reads `[REDACTED]`
+rather than being absent, so a case-insensitive `label` / `text` filter for
+`redacted` (or `exact_text: '[REDACTED]'`) now matches such rows, as it already
+did on the fallback arm; it reveals which nodes are redacted, never their
+content. A NAMED content-redacted executor row's `accessibleName` (and
+`state.accessibleName`) likewise now reads `[REDACTED]` where it was absent; a
+nameless redacted row's `accessibleName` stays absent. Executor ids are unchanged. Fallback
+ids are unchanged, except for an element whose id was a slug of redacted text
+(it was inside a redaction boundary, or labelled by an `aria-labelledby` target
+touching one): those now read `dom-<type>-<index>`. A non-redacted element whose
+text matches such a redacted sibling's can lose its `-2`-style collision suffix
+(`dom-button-save-2` becomes `dom-button-save`), because keeping it would reveal
+that a redacted sibling shares the text. The derived name rung (an icon's
+`svg > title` or class) no longer reads a descendant that touches a redaction
+boundary. The same canonical verdict now backs three more readers that kept
+their own check: `findByText`'s per-hit `visible` (it read
+`offsetParent !== null || position: fixed`); the `visible` condition of
+`POST /ai/wait-for-element-condition` (it read `offsetParent !== null` and a
+non-zero size); and `POST /ai/wait-for-element`'s `requirement: "visible"`. Both
+waits read the verdict live, on both arms, whenever the element has a node,
+because a registered row's state carries the registry's post-action override,
+which nothing expires. Without a node they differ by arm: the server arm of
+either wait falls back to the row's `state.visible`; the relay arm of
+`wait-for-element` falls back to the registry's tracked `visible` (a
+bounding-box hint); the relay arm of `wait-for-element-condition` has no
+fallback and is not visible. An occluded or off-screen element now reads
+`visible: false` from `findByText` and satisfies neither `visible` wait. The
+`clickable` condition is deliberately NOT the visibility verdict: it means the
+next click on that arm would not be refused, so it mirrors each arm's own click
+path. Both arms share one render check: the node is connected, has no
+`display: none` on itself or a flat-tree ancestor, is taken by a slot when its
+parent hosts an open shadow root, and is not `visibility: hidden` or
+`collapse`; an `<option>` is judged by its own style and its `<optgroup>`, then
+by its `<select>`. The server
+(HTTP executor) arm judges the node the executor's click would act on, resolved
+by the executor's own chain (a connected registry node, else by identifier, the
+target registry or its discovery cache), and runs the executor's click pre-check
+on it (`getClickVisibilityReason`: the render check, then no explicit zero
+inline size and no inline `-9999px` offset); it is not `clickable` when nothing
+resolves. The React relay arm runs the relay dispatch gate's render check. Both
+add the interaction blockers. A below-the-fold, `opacity: 0`, `position: fixed`
+or covered control is `clickable` on both arms; one inside a `display: none`
+subtree is `clickable` on neither. The relay's `executeElementAction` dispatch
+gate uses the same render check, so it no longer refuses a `position: fixed`
+control, which its old `offsetParent` test did.
+
+Behaviour change, also unreleased: an HTTP (`POST /control/element/{id}/action`)
+click-like action on a control inside a `display: none` subtree is now refused
+with `UB-ELEM-NOT-VISIBLE` (`visibilityReason: hidden`). The executor's click
+pre-check used to read only the control's own style, so it dispatched the
+click and reported success on a node no user could reach. Content inside a
+closed `<details>` is refused the same way. An `<option>` is refused on both
+arms when it is itself hidden (`hidden`, `display: none` or
+`visibility: hidden` / `collapse`) or sits in a `display: none` `<optgroup>`; otherwise it
+is judged by its `<select>`. Measured in headless Chromium, an option inside a
+closed dropdown reports no box (its select does), yet clicking it to select it
+stays supported, while an option inside a `display: none` subtree is refused
+because its select is. The server
+`clickable` wait resolves the click's target as a read-only probe, so polling
+it never re-ranks Central Target Registry selectors, emits `ctr:*` events or
+prunes the discovery cache.
+
+Both arms run this render check before every element action, not only clicks:
+the React relay's `executeElementAction` dispatch gate and the HTTP executor's
+pre-dispatch gate refuse any action on an unrendered node, custom actions
+included. Over HTTP the refusal is `UB-ELEM-NOT-VISIBLE` with
+`visibilityReason: hidden`; over the relay it is `ELEMENT_NOT_VISIBLE`, with
+no `visibilityReason`.
+Exactly two actions are exempt on both: `unhover`, which releases the page's
+single forced hover and whose element is often the one that release hides, and
+a page-level `scroll` (an id of `document`, `body` or `window`), which scrolls
+the page rather than an element. The two arms decide "page-level"
+differently. Over HTTP, the id is a page sentinel only when nothing else
+resolves it first: not the registry, not an element identifier
+(`data-testid`, an HTML `id`, the id read as a CSS selector, …), not the
+Central Target Registry and not the discovery cache. The relay checks only
+the element registry. So the arms differ for an id that is not registered
+but does identify an element. `body` is the everyday case: read as a CSS
+selector it names the `<body>` element, so over HTTP a `scroll` on `body`
+acts on that element and is gated like any other, while the relay scrolls the
+page ungated. `document` and `window` name no element and reach the sentinel
+on both arms unless something else claims them. An element registered under
+such an id is gated on both arms. So a `type`,
+`focus` or `setValue` on a node
+inside a `display: none` subtree, or one whose computed visibility is
+`hidden` or `collapse` (including one inside a collapsed table row), is
+refused over HTTP and over the relay alike. Both arms also refuse a mutating
+non-click action on a natively `disabled` control (`UB-ELEM-DISABLED` with
+`disabledReason: native` over HTTP, `ELEMENT_NOT_ENABLED` over the relay):
+`type`, `sendKeys`, `clear`, `select`, `setValue`, `autocomplete`, `submit`,
+`reset`, `drag`, `focus` and every custom action, whatever its name.
+Native disabled includes `:disabled` inherited from a `<fieldset disabled>`
+(but not for a control in its first `<legend>`) or from an
+`<optgroup disabled>`. The non-mutating verbs pass on both arms: a `hover`,
+`unhover`, `scroll`, `scrollIntoView` or `blur` on a natively `disabled`
+control is dispatched, since browsers apply `:hover` and deliver `mouseover`
+to a disabled control (hovering one to read its "why disabled" tooltip is the
+everyday case). Click-like actions keep the fuller click refusal (`disabled`,
+`aria-disabled`, `pointer-events: none`). The HTTP executor adds
+its click-only reads on top: an explicit zero inline size (`no-layout`) and an
+inline `-9999px` offset (`off-screen`).
+
+`focus` is refused before `element.focus()` is called on a node that cannot
+take focus (no `tabindex`, not natively focusable, not an editing host, not a
+shadow host that delegates focus), on both arms, with `UB-ACTION-FAILED` and
+the element-kind refusal (`failureDetails.context.refusal: "element-kind"`);
+such a node does not advertise `focus`. Two shapes are judged by tag rather
+than by what the page does: a custom element (any hyphenated tag) whose shadow
+root cannot be read is advertised `focus`, since it may carry a closed root
+that delegates focus, and a light-DOM one then fails after dispatch with
+`focus_not_taken`; a built-in host such as a `div` whose CLOSED root delegates
+focus is refused, since it cannot be told apart from a plain `div` (give it a
+`tabindex` to make `focus` advertised). On a focusable node, `focus` reports
+whether focus landed. After `element.focus()`,
+focus counts as taken when the focused element (descending into open shadow
+roots) is the target or inside it in the flat tree, so a focusable wrapper that
+forwards focus to an inner input succeeds, as does one whose `<slot>` takes the
+light-DOM input that received focus. Focus also counts as taken when a
+`focusin` reached the target during the call and focus is still at the target
+or inside it afterwards: a focus trap or roving container that hands focus
+straight back to the descendant that already held it succeeds, while a focus
+that a document-level modal trap pulls back OUT of the target does not. When it
+did not land, the action fails with `UB-ACTION-FAILED` and
+`failureDetails.context.reason: "focus_not_taken"`. Neither arm dispatches a
+synthetic `focus` or `blur` event for these two verbs: the real `focus()` /
+`blur()` call fires the page's handlers at most once (`blur` on an element that
+does not hold focus fires none, and still reports success).
+
+The read-back judges where focus ended up, not whether the page meant to move
+it. A page whose own focus handling forwards focus to a DESCENDANT of the
+target (a wrapper focusing its inner input) reports success; one that forwards
+it OUTSIDE the target's subtree (for example a combobox that moves focus into
+an input rendered in a portal) reports `focus_not_taken`, because the target
+and everything inside it are left unfocused. Target the element that ends up
+holding focus, or treat that failure as expected for such a control.
+
 ## Diagnostics
 
 Two page-level diagnostic routes share the `diagnostics` category in
@@ -373,18 +807,18 @@ POST /control/visibility
 Reports **what is covering what**, page-wide.
 
 `/control/page-health` and `/control/find` both report per-element visibility,
-but neither answers the question asked after a layout regression: *is a floating
-widget hiding something?* That needs the **directed** relation — occluder over
+but neither answers the question asked after a layout regression: _is a floating
+widget hiding something?_ That needs the **directed** relation — occluder over
 occluded — rather than a per-element boolean. "These two boxes intersect" does
 not tell you which one the user can actually read.
 
 **Request body** (all fields optional; send `{}` for defaults):
 
-| Field | Type | Default | Meaning |
-|---|---|---|---|
-| `minRatio` | number | `0.02` | Drop occlusions covering less than this fraction of the covered element. Filters hairline overlaps. |
-| `includeExpected` | boolean | `false` | Keep occlusions caused by a tracked modal. See [Expected overlays](#expected-overlays). |
-| `recency` | string | relay cache TTL (5 s) | **Relay transport only.** How fresh the backing snapshot must be: `"any"` (accept any non-empty cache), `"current"` (always refetch), or a max age in ms. Omitted, it falls back to the relay's configured `cacheTtlMs`. Ignored by the in-page handler, which always reads the live registry. |
+| Field             | Type    | Default               | Meaning                                                                                                                                                                                                                                                                                        |
+| ----------------- | ------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `minRatio`        | number  | `0.02`                | Drop occlusions covering less than this fraction of the covered element, and clipped entries clipped less than it. Filters hairline overlaps.                                                                                                                                                  |
+| `includeExpected` | boolean | `false`               | Keep occlusions caused by a tracked modal. See [Expected overlays](#expected-overlays).                                                                                                                                                                                                        |
+| `recency`         | string  | relay cache TTL (5 s) | **Relay transport only.** How fresh the backing snapshot must be: `"any"` (accept any non-empty cache), `"current"` (always refetch), or a max age in ms. Omitted, it falls back to the relay's configured `cacheTtlMs`. Ignored by the in-page handler, which always reads the live registry. |
 
 **Response:**
 
@@ -402,6 +836,15 @@ not tell you which one the user can actually read.
         "isExpectedOverlay": false,
         "hidesText": true,
         "source": "hit-test"
+      }
+    ],
+    "clipped": [
+      {
+        "element": "button-gates-12",
+        "label": "Gates",
+        "text": "Gates",
+        "ratio": 1,
+        "scrollReachable": true
       }
     ],
     "elementCount": 184,
@@ -424,12 +867,48 @@ bounding-box model cannot derive. The field is a union (`"geometry" | "hit-test"
 because a consumer merging these findings with `@qontinui/ui-bridge-auto`'s
 geometric z-order model needs to say which probe produced which entry.
 
+#### Clipped is not covered
+
+An element whose own paint is cut off by an ancestor's `overflow` — a nav item
+scrolled out of its sidebar, the tail of a `truncate`d label — is **not
+occluded**: nothing paints over it. The sample pass tells the two apart. A
+sample point outside the element's **clip box** (the padding box of every
+ancestor whose overflow applies to it, following the containing-block chain, so
+a `position: fixed` or escaping `absolute` element is not clipped by a scroller
+it does not belong to) counts as clipped and is never hit-tested or blamed.
+
+Clipped elements are listed in `clipped`, never in `occlusions`:
+
+| Field             | Meaning                                                                                                                                |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `element`         | Registry id of the clipped element.                                                                                                    |
+| `label`, `text`   | As for an occlusion entry.                                                                                                             |
+| `ratio`           | Fraction of the element's sample points clipped away, 0..1. Filtered by `minRatio`; worst first.                                       |
+| `scrollReachable` | `true` when every clipping ancestor is `auto`/`scroll` on the clipped axis (scroll to reveal it); `false` for a `hidden`/`clip` cut. |
+
+`scrollReachable` speaks for a user's scroll, and it is a bound rather than a
+proof in both directions. `false` is not "unreachable by an agent": script or a
+`scrollIntoView` action can still reveal a `hidden` cut (a carousel item). `true`
+can over-report: content cut on the side before a scroller's scroll origin (above
+or left of it, or right of / below it on a reversed axis) reads `true` although
+no scroll reveals it.
+
+`clipped` never affects `verdict` or `hidesText`: a page whose only findings are
+clipped entries reads `clear`, with the list beside it. An element both partly
+clipped and partly covered appears in both lists; its `occlusions` ratio is
+measured over the in-clip sample points only.
+
+The same measurement is on each element's state: `visibilityReason: "clipped"`
+(with `visible: false`) when every sample is clipped, otherwise
+`clippedPct` (0-100) and `clipScrollable`, with `visible` following the
+occlusion verdict over the in-clip sample points.
+
 #### Verdicts
 
-| `verdict` | Meaning |
-|---|---|
-| `clear` | Elements were swept and nothing (unexpected) is covered. |
-| `occlusions_found` | At least one entry in `occlusions`. |
+| `verdict`                | Meaning                                                   |
+| ------------------------ | --------------------------------------------------------- |
+| `clear`                  | Elements were swept and nothing (unexpected) is covered.  |
+| `occlusions_found`       | At least one entry in `occlusions`.                       |
 | `unknown_empty_registry` | The registry held no elements, so nothing could be swept. |
 
 `unknown_empty_registry` exists so an empty `occlusions` list is never mistaken
@@ -446,14 +925,14 @@ Classification runs against the snapshot's `modalStack`, populated by the
 Matching is deliberately narrow: only identity-bearing forms count — the
 occluder registered under the modal's own id, or an unregistered occluder whose
 DOM id is the modal's. Class and bare-tag descriptors are not identities and
-never match, because an entry marked expected is *removed* from the default
+never match, because an entry marked expected is _removed_ from the default
 response, and a loose rule would hide the very regressions this endpoint exists
 to surface.
 
-| `expectedOverlayDetection` | Meaning |
-|---|---|
-| `modal-stack` | A modal stack was available and used to classify every occluder. An empty stack is still `modal-stack` — that genuinely means no modals are open. |
-| `unavailable` | No `modalDetector` enricher, so nothing could be classified: every `isExpectedOverlay` is `false` and nothing was filtered. |
+| `expectedOverlayDetection` | Meaning                                                                                                                                           |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `modal-stack`              | A modal stack was available and used to classify every occluder. An empty stack is still `modal-stack` — that genuinely means no modals are open. |
+| `unavailable`              | No `modalDetector` enricher, so nothing could be classified: every `isExpectedOverlay` is `false` and nothing was filtered.                       |
 
 `unavailable` is **UNKNOWN, not "no expected overlays"** — the same
 absence-is-not-zero distinction `unknown_empty_registry` draws. `includeExpected`

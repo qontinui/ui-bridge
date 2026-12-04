@@ -23,7 +23,7 @@ interface NextRequestLike extends Request {
 function makeRequest(
   method: string,
   path: string,
-  init?: { body?: unknown; headers?: Record<string, string>; query?: string },
+  init?: { body?: unknown; headers?: Record<string, string>; query?: string }
 ): NextRequestLike {
   const url = `https://test.local${path}${init?.query ? `?${init.query}` : ''}`;
   const req = new Request(url, {
@@ -156,7 +156,8 @@ describe('Next.js · POST /heartbeat ownership-transfer proof gate (§4.2)', () 
   });
 
   /** Alice legitimately owns `victim-tab` (proven identity == claimed). */
-  async function seedAlice(): Promise<void> {
+  async function seedAlice(): Promise<{ unsubscribe: () => void; streamId: string }> {
+    const stream = relay.openCommandStream(() => {}, 'victim-tab', 'alice');
     const req = makeRequest('POST', '/heartbeat', {
       headers: { 'X-Caller-User-Id': 'alice' },
       body: {
@@ -167,6 +168,7 @@ describe('Next.js · POST /heartbeat ownership-transfer proof gate (§4.2)', () 
     const res = await routes.POST(req, { params: { path: ['heartbeat'] } });
     expect(res.status).toBe(200);
     expect(relay.getOwnership('victim-tab')).toMatchObject({ userId: 'alice' });
+    return stream;
   }
 
   it('attacker who knows the tabId but proves no matching identity CANNOT take it over', async () => {
@@ -213,42 +215,109 @@ describe('Next.js · POST /heartbeat ownership-transfer proof gate (§4.2)', () 
     expect(relay.getOwnership('victim-tab')).toMatchObject({ userId: 'alice' });
   });
 
-  it('genuine re-login (auth-proven new identity, same tab) transfers ownership once the previous owner is quiet', async () => {
-    await seedAlice();
-    const relogin = () =>
+  it('genuine re-login (auth-proven new identity, same tab) registers once the stream is reopened under it', async () => {
+    const aliceStream = await seedAlice();
+    const relogin = (streamId?: string) =>
       makeRequest('POST', '/heartbeat', {
         headers: { 'X-Caller-User-Id': 'bob' },
         body: {
           tabId: 'victim-tab',
+          ...(streamId ? { streamId } : {}),
           registrationMetadata: { userId: 'bob', sessionId: 'bob-s1' },
         },
       });
 
-    // Same physical tab; operator logs out of alice, into bob. While alice's
-    // session on the tab is live, the transfer is refused.
-    const early = await routes.POST(relogin(), { params: { path: ['heartbeat'] } });
-    expect(early.status).toBe(200);
-    const earlyJson = (await early.json()) as {
-      data: { ownershipAssigned?: boolean; ownerChangeRejected?: string };
-    };
-    expect(earlyJson.data.ownershipAssigned).toBe(false);
-    expect(earlyJson.data.ownerChangeRejected).toBe('OWNER_SESSION_LIVE');
-    expect(relay.getOwnership('victim-tab')).toMatchObject({ userId: 'alice' });
-
-    // Past the active window (alice's heartbeats stopped with the logout),
-    // bob's heartbeat takes the tab.
+    // Same physical tab; operator logs out of alice, into bob. While the tab's
+    // stream is alice's, bob's claim is refused however quiet alice has been.
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
-      vi.setSystemTime(Date.now() + 30_001);
-      const res = await routes.POST(relogin(), { params: { path: ['heartbeat'] } });
-      expect(res.status).toBe(200);
-      const json = (await res.json()) as { data: { ownershipAssigned?: boolean } };
-      // No rejection flag present when ownership was assigned.
-      expect(json.data.ownershipAssigned).toBeUndefined();
-      expect(relay.getOwnership('victim-tab')).toMatchObject({
-        userId: 'bob',
-        sessionId: 'bob-s1',
+      vi.setSystemTime(Date.now() + 60_000);
+      const early = await routes.POST(relogin(), { params: { path: ['heartbeat'] } });
+      expect(early.status).toBe(200);
+      const earlyJson = (await early.json()) as {
+        data: { ownershipAssigned?: boolean; ownerChangeRejected?: string };
+      };
+      expect(earlyJson.data.ownershipAssigned).toBe(false);
+      expect(earlyJson.data.ownerChangeRejected).toBe('OWNER_CHANGE_UNVERIFIED');
+      // The page that holds the stream names it, and is told to reopen it.
+      const holder = await routes.POST(relogin(aliceStream.streamId), {
+        params: { path: ['heartbeat'] },
       });
+      const holderJson = (await holder.json()) as { data: { ownerChangeRejected?: string } };
+      expect(holderJson.data.ownerChangeRejected).toBe('STREAM_IDENTITY_CHANGED');
+      expect(relay.getOwnership('victim-tab')).toMatchObject({ userId: 'alice' });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // The SDK reopens the stream on the refusal: alice's closes, bob's opens,
+    // and bob's next heartbeat registers the tab.
+    aliceStream.unsubscribe();
+    relay.openCommandStream(() => {}, 'victim-tab', 'bob');
+    const res = await routes.POST(relogin(), { params: { path: ['heartbeat'] } });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { data: { ownershipAssigned?: boolean } };
+    // No rejection flag present when ownership was assigned.
+    expect(json.data.ownershipAssigned).toBeUndefined();
+    expect(relay.getOwnership('victim-tab')).toMatchObject({
+      userId: 'bob',
+      sessionId: 'bob-s1',
+    });
+  });
+
+  it('a scoped heartbeat reads every tab another user holds alike, and claims none of them', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // alice: a registered live tab, a registered tab gone quiet, a tab
+      // streaming to her whose first heartbeat has not landed, and a tab with
+      // no stream here (its stream is on another instance) whose owner is live.
+      relay.openCommandStream(() => {}, 'live-tab', 'alice');
+      relay.recordRegistration(
+        'live-tab',
+        { userId: 'alice', sessionId: 'a' },
+        { callerUserId: 'alice' }
+      );
+      relay.openCommandStream(() => {}, 'quiet-tab', 'alice');
+      relay.recordRegistration(
+        'quiet-tab',
+        { userId: 'alice', sessionId: 'a' },
+        { callerUserId: 'alice' }
+      );
+      relay.openCommandStream(() => {}, 'pending-tab', 'alice');
+      vi.setSystemTime(Date.now() + 60_000);
+      relay.recordRegistration(
+        'live-tab',
+        { userId: 'alice', sessionId: 'a' },
+        { callerUserId: 'alice' }
+      );
+      relay.recordRegistration(
+        'far-tab',
+        { userId: 'alice', sessionId: 'a' },
+        { callerUserId: 'alice' }
+      );
+
+      const answers: unknown[] = [];
+      for (const tabId of ['live-tab', 'quiet-tab', 'pending-tab', 'far-tab']) {
+        const res = await routes.POST(
+          makeRequest('POST', '/heartbeat', {
+            headers: { 'X-Caller-User-Id': 'mallory' },
+            body: { tabId, registrationMetadata: { userId: 'mallory', sessionId: 'm' } },
+          }),
+          { params: { path: ['heartbeat'] } }
+        );
+        expect(res.status).toBe(200);
+        const json = (await res.json()) as { data: unknown };
+        answers.push(json.data);
+      }
+      expect(answers[0]).toEqual({
+        received: true,
+        ownershipAssigned: false,
+        ownerChangeRejected: 'OWNER_CHANGE_UNVERIFIED',
+      });
+      for (const answer of answers) expect(answer).toEqual(answers[0]);
+      expect(relay.getOwnership('pending-tab')).toBeNull();
+      expect(relay.getOwnership('quiet-tab')).toMatchObject({ userId: 'alice' });
+      expect(relay.getOwnership('far-tab')).toMatchObject({ userId: 'alice' });
     } finally {
       vi.useRealTimers();
     }
@@ -301,7 +370,7 @@ describe('Next.js · GET /tabs filters by X-Caller-User-Id (§4.2)', () => {
     expect(ids).toEqual(['tab-a', 'tab-b']);
   });
 
-  it('with X-Caller-User-Id=alice, only alice\'s tab is returned', async () => {
+  it("with X-Caller-User-Id=alice, only alice's tab is returned", async () => {
     const req = makeRequest('GET', '/tabs', {
       headers: { 'X-Caller-User-Id': 'alice' },
     });
@@ -431,22 +500,62 @@ describe('Next.js · GET /health is scoped per-user (§4.2 · U2 regression)', (
     expect(serialized).not.toContain('tab-bob');
   });
 
-  it('primaryTabId is nulled for a caller who does not own the primary', async () => {
-    // Whichever tab the relay elected primary, only its OWNER may see its id —
-    // `primaryTabId` is a tab id like any other.
-    const primary = relay.getTransportDiagnostics().primaryTabId;
-    expect(primary).not.toBeNull();
-    const owner = relay.getOwnership(primary!)!.userId;
-    const other = owner === 'alice' ? 'bob' : 'alice';
+  it("a scoped primaryTabId is the caller's own tab, never the global primary's id", async () => {
+    // The relay elected bob's tab primary (it registered last), so only bob
+    // may see that id: `primaryTabId` is a tab id like any other. A scoped
+    // view names the tab the caller's OWN unpinned command reaches (the
+    // owner-scoped dispatch arm), so alice sees her own tab, and a caller
+    // with no tab sees none.
+    expect(relay.getTransportDiagnostics().primaryTabId).toBe('tab-bob');
 
-    expect((await getHealth('health', owner)).primaryTabId).toBe(primary);
-    expect((await getHealth('health', other)).primaryTabId).toBeNull();
+    expect((await getHealth('health', 'bob')).primaryTabId).toBe('tab-bob');
+    expect((await getHealth('health', 'alice')).primaryTabId).toBe('tab-alice');
     expect((await getHealth('health', 'eve')).primaryTabId).toBeNull();
+  });
+
+  it("/tabs, /tabs?detailed=true and /tabs/wait mark as primary the tab the caller's own command reaches, as /health does", async () => {
+    // Streams that answer getTabInfo, so the detailed listing does not wait
+    // out its per-tab probe. Each replaces its tab's stream, which resumes
+    // the tab, so the global primary stays bob's.
+    for (const tabId of ['tab-alice', 'tab-bob']) {
+      relay.subscribeToCommands(
+        (command) =>
+          relay.resolveCommand(command.commandId, { url: `https://app.local/${tabId}` }, tabId),
+        tabId
+      );
+    }
+    expect(relay.getTransportDiagnostics().primaryTabId).toBe('tab-bob');
+
+    /** `{tabId: isPrimary}` for each tab one listing returns. */
+    async function primaryFlags(
+      route: 'tabs' | 'tabs/wait',
+      userId?: string,
+      query?: string
+    ): Promise<Record<string, boolean>> {
+      const req = makeRequest('GET', `/${route}`, {
+        ...(userId ? { headers: { 'X-Caller-User-Id': userId } } : {}),
+        ...(query ? { query } : {}),
+      });
+      const res = await routes.GET(req, { params: { path: route.split('/') } });
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as {
+        data: { tabs: Array<{ tabId: string; isPrimary: boolean }> };
+      };
+      return Object.fromEntries(json.data.tabs.map((tab) => [tab.tabId, tab.isPrimary]));
+    }
+
+    expect(await primaryFlags('tabs', 'alice')).toEqual({ 'tab-alice': true });
+    expect(await primaryFlags('tabs', 'alice', 'detailed=true')).toEqual({ 'tab-alice': true });
+    expect(await primaryFlags('tabs/wait', 'alice')).toEqual({ 'tab-alice': true });
+    expect(await primaryFlags('tabs', 'bob')).toEqual({ 'tab-bob': true });
+    // The unscoped (admin) view still marks the global primary.
+    expect(await primaryFlags('tabs')).toEqual({ 'tab-alice': false, 'tab-bob': true });
   });
 
   it('pendingCommandIds are withheld from a scoped view (POST /commands settles by id)', async () => {
     // In-flight command, never resolved — a pending entry exists.
-    void relay.queueCommand('snapshot', {}, { targetTabId: 'tab-bob' });
+    // `afterEach`'s destroy() rejects it with RelayDestroyedError; caught here.
+    void relay.queueCommand('snapshot', {}, { targetTabId: 'tab-bob' }).catch(() => {});
     await new Promise((r) => setTimeout(r, 0));
     expect(relay.getTransportDiagnostics().pendingCommandIds.length).toBeGreaterThan(0);
 
@@ -468,5 +577,42 @@ describe('Next.js · GET /health is scoped per-user (§4.2 · U2 regression)', (
     expect(bob.connectedTabs).toEqual(['tab-bob']);
     expect(JSON.stringify(bob)).not.toContain('tab-alice');
     expect(JSON.stringify(bob)).not.toContain('sess-alice');
+  });
+});
+
+describe('Next.js · POST /heartbeat streamId supersession (plan D7)', () => {
+  const meta = (userId: string) => ({ userId, sessionId: 's' });
+  let relay: CommandRelay;
+  let routes: ReturnType<typeof createNextRouteHandlers>;
+
+  beforeEach(() => {
+    relay = freshRelay();
+    routes = createNextRouteHandlers({}, { relay });
+  });
+  afterEach(() => relay.destroy());
+
+  async function beat(userId: string, streamId: string | undefined, caller?: string) {
+    const res = await routes.POST(
+      makeRequest('POST', '/heartbeat', {
+        body: { tabId: 'tab-a', registrationMetadata: meta(userId), streamId },
+        ...(caller ? { headers: { 'X-Caller-User-Id': caller } } : {}),
+      }),
+      { params: { path: ['heartbeat'] } }
+    );
+    return (await res.json()) as { data: { tabRegistered?: boolean } };
+  }
+
+  it('an owner’s beat naming an unknown stream ends the listener and answers tabRegistered false', async () => {
+    relay.openCommandStream(() => {}, 'tab-a', 'alice');
+    expect((await beat('alice', undefined, 'alice')).data.tabRegistered).toBe(true);
+    expect((await beat('alice', 'some-other-stream', 'alice')).data.tabRegistered).toBe(false);
+    expect(relay.getConnectedTabs()).not.toContain('tab-a');
+  });
+
+  it('(3) a beat from a caller that does not own the tab changes nothing', async () => {
+    relay.openCommandStream(() => {}, 'tab-a', 'alice');
+    const body = await beat('mallory', 'some-other-stream', 'mallory');
+    expect(body.data.tabRegistered).toBeUndefined();
+    expect(relay.getConnectedTabs()).toContain('tab-a');
   });
 });

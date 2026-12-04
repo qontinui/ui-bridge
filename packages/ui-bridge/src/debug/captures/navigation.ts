@@ -19,8 +19,8 @@ export function installNavigationCapture(emit: Emit): () => void {
   function emitNav(to: string, trigger: NavigationCapturedEvent['trigger']) {
     const from = lastUrl;
     lastUrl = to;
-    if (from === to) return;
-    emit({
+    if (from === to || !sink) return;
+    sink({
       type: 'navigation',
       timestamp: Date.now(),
       url: to,
@@ -33,15 +33,27 @@ export function installNavigationCapture(emit: Emit): () => void {
   const originalPushState = history.pushState;
   const originalReplaceState = history.replaceState;
 
-  history.pushState = function (...args: Parameters<typeof history.pushState>) {
+  // Restored on uninstall only while `history` still holds these patches; a
+  // wrapper installed on top since (a router, an analytics hook) is left in
+  // place, and the patch under it stays an inert pass-through holding no
+  // reference to `emit`.
+  let sink: Emit | null = emit;
+
+  const patchedPushState = function (this: History, ...args: Parameters<typeof history.pushState>) {
     originalPushState.apply(this, args);
-    emitNav(window.location.href, 'pushState');
+    if (sink) emitNav(window.location.href, 'pushState');
   };
 
-  history.replaceState = function (...args: Parameters<typeof history.replaceState>) {
+  const patchedReplaceState = function (
+    this: History,
+    ...args: Parameters<typeof history.replaceState>
+  ) {
     originalReplaceState.apply(this, args);
-    emitNav(window.location.href, 'replaceState');
+    if (sink) emitNav(window.location.href, 'replaceState');
   };
+
+  history.pushState = patchedPushState;
+  history.replaceState = patchedReplaceState;
 
   const popstateHandler = () => {
     emitNav(window.location.href, 'popstate');
@@ -49,8 +61,9 @@ export function installNavigationCapture(emit: Emit): () => void {
   window.addEventListener('popstate', popstateHandler);
 
   return () => {
-    history.pushState = originalPushState;
-    history.replaceState = originalReplaceState;
+    sink = null;
+    if (history.pushState === patchedPushState) history.pushState = originalPushState;
+    if (history.replaceState === patchedReplaceState) history.replaceState = originalReplaceState;
     window.removeEventListener('popstate', popstateHandler);
   };
 }

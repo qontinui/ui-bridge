@@ -11,8 +11,6 @@ import type {
   ControlActionResponse,
   ComponentActionRequest,
   ComponentActionResponse,
-  BatchActionRequest,
-  BatchActionResponse,
   FindRequest,
   FindResponse,
   ControlSnapshot,
@@ -25,7 +23,16 @@ import type {
   ComponentActionPredictRequest,
   ComponentActionPredictResponse,
 } from '../control';
-import type { FillResult } from '../core/types';
+import type { ElementState, FillResult } from '../core/types';
+import type { ControlBatchRequest, ControlBatchResponse } from '../control/control-batch';
+import type { ElementProjection } from '../core/element-projection';
+import type { SdkDiagnostics } from '../core/sdk-diagnostics';
+import type { NavigatedAnswer, RoutesAnswer } from '../react/navigation-commands';
+import type {
+  ComponentCapture,
+  ComponentCaptureRefusal,
+  ComponentCaptureRefusalReason,
+} from '../control/component-capture';
 import type { PageHealthObservation } from './page-health';
 import type {
   VisionAnalyzeResponse,
@@ -83,11 +90,23 @@ import type {
 } from '../ai';
 import type {
   InteractionStateName,
-  ElementDesignData,
   StateStyles,
-  ResponsiveSnapshot,
 } from '../core/types';
-import type { StyleGuideConfig, StyleAuditReport } from '../specs/style-types';
+import type { StyleGuideConfig } from '../specs/style-types';
+import type {
+  DesignAuditRequest,
+  DesignAuditResponse,
+  DesignSnapshotRequest,
+  ElementStylesResponse,
+  DesignSnapshotResponse,
+  ResponsiveSnapshotsRequest,
+  ResponsiveSnapshotsResponse,
+  ViewportConstraintsResponse,
+} from '../specs/design-request';
+import type {
+  StyleInferenceResponse,
+  TokenDriftResponse,
+} from '../specs/style-inference-request';
 import type {
   QualityEvaluationReport,
   SnapshotDiffReport,
@@ -185,6 +204,13 @@ export interface APIResponse<T = unknown> {
     cacheAgeMs?: number;
     fallback?: boolean;
     reason?: string;
+    /**
+     * The tab whose answer `data` is (the snapshot routes): the pinned tab,
+     * the primary, or the tab a failover settled on. Absent when the relay
+     * could not name one, which a reader holds as UNKNOWN — never as the tab
+     * it asked for.
+     */
+    answeredBy?: string;
   };
   /** Recovery suggestions for error responses */
   suggestions?: string[];
@@ -324,14 +350,38 @@ export interface ElementExpectResponse {
  * page in a sensible state right now?". Synthesized from the live snapshot,
  * console-errors buffer, and idle detector so the caller spends one round-
  * trip instead of four. Distinct from the NL `/ai/page-summary` digest.
+ *
+ * On the relay, a success's snapshot-derived fields (`visibleElementCount`,
+ * `modalOpen`, `registeredComponents`, `route`, `activeTab`) were measured by
+ * a tab, but may be stale — see `_meta.stale` / `_meta.cacheAgeMs`. An
+ * unpinned summary whose caller cache no tab ever filled reads the tab first,
+ * and refuses when none answers.
  */
 export interface StateSummary {
   /** Count of snapshot elements that are both layout-positioned and visible. */
   visibleElementCount: number;
   /** True when the snapshot's `modalStack` has at least one entry. */
   modalOpen: boolean;
-  /** True when the console-errors buffer has at least one entry. */
-  hasErrors: boolean;
+  /**
+   * True when the console buffer read has at least one entry, false when it
+   * was read and is empty. `null` when it was not measured (no console
+   * capture, the read failed, the tab did not answer, nothing cached);
+   * `hasErrorsUnmeasuredReason` says why. Never a default `false`.
+   *
+   * What "read" means differs by transport. Direct: the capture's own buffer,
+   * read now — any console or hmr entry the capture keeps at its configured
+   * levels counts (warnings included, not only errors). Relay, pinned (`tabId`):
+   * that tab's `getConsoleErrors`, read now. Relay, unpinned: the caller's
+   * last cached ungrouped `getConsoleErrors` read, of unstated age and with
+   * whatever tab and filter that read used — not a fresh measurement.
+   */
+  hasErrors: boolean | null;
+  /**
+   * Why `hasErrors` is `null` — `null` iff `hasErrors !== null`. A capture-less
+   * page answers the same `CAPTURE_UNAVAILABLE: …` text its console-errors
+   * read refuses with.
+   */
+  hasErrorsUnmeasuredReason: string | null;
   /**
    * Pass-through of the idle detector's composite status, or `null` when
    * idle detection is disabled. Lets callers gate work on idle without
@@ -392,6 +442,64 @@ export interface SpawnHeadlessResponse {
 }
 
 /**
+ * Query of `GET /control/element/:id/state`: the request-scoped projection.
+ *
+ * Over HTTP each list is a comma-separated string
+ * (`?properties=border-top-color,--color-accent&attributes=lang,aria-label`); a
+ * repeated key and an in-process caller's array are read the same way. The
+ * names, the allow-list, the bounds and what each read answers are those of
+ * `POST /control/find`'s `properties` / `attributes` — see
+ * `core/element-projection.ts`. A malformed list is refused
+ * (`UB-VALIDATION-ERROR`) before anything is read.
+ */
+export interface ElementStateQuery {
+  /** CSS property names (standard, camel-cased, or custom `--name`) whose computed values to read. */
+  properties?: string | string[];
+  /** Attribute names to read: `lang`, `dir`, `id`, `role`, `title`, `alt`, `href`, `aria-*`. */
+  attributes?: string | string[];
+  /** Per-tab routing, as on every queried route. */
+  tabId?: string;
+}
+
+/**
+ * Response of `GET /control/element/:id/state`: the element's canonical
+ * {@link ElementState} with its id, the legacy `isVisible` / `isEnabled` /
+ * `text` aliases, and the projection when the query asked for one.
+ */
+export type ElementStateResponse = Partial<ElementState> & {
+  id: string;
+  /** @deprecated read `visible`. */
+  isVisible?: boolean;
+  /** @deprecated read `enabled`. */
+  isEnabled?: boolean;
+  /** @deprecated read `textContent`. */
+  text?: string;
+  /** The requested `properties` / `attributes`, read off the live element. */
+  projection?: ElementProjection;
+};
+
+/**
+ * Query of `GET /control/{component,element}/:id/capture`. `props=true`
+ * opts in to reading the owning component's (fail-closed scrubbed) props;
+ * absent or anything else answers `props: null` without reading them.
+ */
+export interface ComponentCaptureQuery {
+  props?: string | boolean;
+  /** Per-tab routing, as on every queried route. */
+  tabId?: string;
+}
+
+/**
+ * The answer of `GET /control/{component,element}/:id/capture`: the capture
+ * under `data`, or a typed refusal carrying `reason` at the top level beside
+ * `error: 'component_capture_refused'` (contract body
+ * `{ error: "component_capture_refused", reason }`).
+ */
+export type ComponentCaptureResponse = APIResponse<ComponentCapture | ComponentCaptureRefusal> & {
+  reason?: ComponentCaptureRefusalReason;
+};
+
+/**
  * Per-user tab scoping context (§4.2) — threaded as the final positional
  * argument of every relay-dispatching handler.
  *
@@ -404,7 +512,7 @@ export interface SpawnHeadlessResponse {
  *
  * The reason this is a dedicated final-arg `context` object instead of a
  * field in the request body / query: many handlers (e.g. `captureSnapshot`,
- * `clearRenderLog`, `getElementState(id)`) have zero-arg or args-without-bag
+ * `clearRenderLog`, `getElementReactState(id)`) have zero-arg or args-without-bag
  * signatures, so there is no body/query for the adapter to splice
  * `__callerUserId` into. Without this explicit channel, those handlers
  * would bypass per-user scoping entirely and silently dispatch to whichever
@@ -419,6 +527,18 @@ export interface HandlerContext {
    * fallback applies.
    */
   callerUserId?: string;
+  /**
+   * The tab the request is pinned to, as the adapter read it from `?tabId=`
+   * (or `?targetTabId=`) or the `X-UI-Bridge-Tab-Id` header. The adapter
+   * also splices it into the body or query when the route takes one, but
+   * most handlers take neither — `getStateSummary(context)`,
+   * `getComponent(id, context)` — so this is the one channel that reaches
+   * every handler. A pin in the request payload itself takes precedence.
+   * When present, the command goes to this tab only (an unreachable tab is
+   * its routing or timeout error, never another tab), and no answer is
+   * served from a cache filled by another tab.
+   */
+  targetTabId?: string;
 }
 
 /**
@@ -488,20 +608,48 @@ export interface UIBridgeServerHandlers {
     options?: { recency?: string },
     context?: HandlerContext
   ) => Promise<APIResponse<ControlSnapshot['elements'][0]>>;
-  getElementState: (id: string, context?: HandlerContext) => Promise<APIResponse<unknown>>;
+  /**
+   * `GET /control/element/:id/state`. `query` carries the request-scoped
+   * projection ({@link ElementStateQuery}); the answer is an
+   * {@link ElementStateResponse}. The query comes AFTER the context, which
+   * held the second slot first: an `(id, context)` caller keeps its per-user
+   * scoping (`RouteDefinition.queryAfterContext`).
+   *
+   * 0.47.0 shipped this as `(id, query?, context?)`. A JavaScript caller
+   * written against 0.47.0 that passes its query second now has the two read
+   * the other way round, and nothing fails: the projection it asked for is
+   * not read, the query's `tabId` no longer pins the tab, and its
+   * `callerUserId` no longer scopes the call, which a relay then dispatches
+   * as a trusted caller's (§4.2). Swap the two arguments. A TypeScript caller
+   * gets a compile error instead: the two types share no key
+   * (`server/element-state-argument-order.test-d.ts`).
+   */
+  getElementState: (
+    id: string,
+    context?: HandlerContext,
+    query?: ElementStateQuery
+  ) => Promise<APIResponse<unknown>>;
   getElementReactState: (
     id: string,
     context?: HandlerContext
   ) => Promise<APIResponse<unknown>>;
+  /**
+   * `GET /control/element/:id/capture` — the element's structural
+   * {@link ComponentCapture}. Refusal: `success:false`,
+   * `error: 'component_capture_refused'` and `reason` at the top level, the
+   * refusal body repeated under `data` (404 `not_found`, 422
+   * `no_mounted_elements`).
+   */
+  getElementCapture: (
+    id: string,
+    query?: ComponentCaptureQuery,
+    context?: HandlerContext
+  ) => Promise<ComponentCaptureResponse>;
   executeElementAction: (
     id: string,
     request: ControlActionRequest,
     context?: HandlerContext
   ) => Promise<APIResponse<ControlActionResponse>>;
-  executeBatchAction: (
-    request: BatchActionRequest,
-    context?: HandlerContext
-  ) => Promise<APIResponse<BatchActionResponse>>;
   /**
    * Rank snapshot elements by natural-language query against the
    * structured disambiguation metadata (variant, position, color,
@@ -562,6 +710,16 @@ export interface UIBridgeServerHandlers {
       timestamp: number;
     }>
   >;
+  /**
+   * `GET /control/component/:id/capture` — the component's structural
+   * {@link ComponentCapture}, rooted at the nearest common DOM ancestor of its
+   * mounted `elementIds`. Refusals as {@link UIBridgeServerHandlers.getElementCapture}.
+   */
+  getComponentCapture: (
+    id: string,
+    query?: ComponentCaptureQuery,
+    context?: HandlerContext
+  ) => Promise<ComponentCaptureResponse>;
   executeComponentAction: (
     id: string,
     request: ComponentActionRequest,
@@ -1100,44 +1258,35 @@ export interface UIBridgeServerHandlers {
   getElementStyles: (
     id: string,
     context?: HandlerContext
-  ) => Promise<APIResponse<ElementDesignData>>;
+  ) => Promise<APIResponse<ElementStylesResponse>>;
   getElementStateStyles: (
     id: string,
-    request: { states?: InteractionStateName[] },
+    /**
+     * `states` omitted or `null` reads the door's default set. A name that is
+     * not an interaction state is refused with `UB-VALIDATION-ERROR` on every
+     * door (see `ai/interaction-states.ts`), never answered with the default
+     * styles under that name.
+     */
+    request: { states?: InteractionStateName[] | null },
     context?: HandlerContext
   ) => Promise<APIResponse<{ elementId: string; stateStyles: StateStyles[] }>>;
   getDesignSnapshot: (
-    request?: {
-      elementIds?: string[];
-      includePseudoElements?: boolean;
-    },
+    request?: DesignSnapshotRequest,
     context?: HandlerContext
-  ) => Promise<APIResponse<{ elements: ElementDesignData[]; timestamp: number }>>;
+  ) => Promise<APIResponse<DesignSnapshotResponse>>;
   getResponsiveSnapshots: (
-    request: {
-      viewports?: Record<string, number>;
-      elementIds?: string[];
-    },
+    request: ResponsiveSnapshotsRequest,
     context?: HandlerContext
-  ) => Promise<APIResponse<ResponsiveSnapshot[]>>;
+  ) => Promise<APIResponse<ResponsiveSnapshotsResponse>>;
   setViewportConstraints: (
-    request: { width?: number; restore?: boolean },
+    /** `budgetMs`: how long to wait for the root-width lock (see `core/root-width-lock`). */
+    request: { width?: number; restore?: boolean; budgetMs?: number },
     context?: HandlerContext
-  ) => Promise<
-    APIResponse<{
-      success: boolean;
-      viewportWidth: number;
-      constrainedWidth: number;
-      timestamp: number;
-    }>
-  >;
+  ) => Promise<APIResponse<ViewportConstraintsResponse>>;
   runDesignAudit: (
-    request?: {
-      guide?: StyleGuideConfig;
-      elementIds?: string[];
-    },
+    request?: DesignAuditRequest,
     context?: HandlerContext
-  ) => Promise<APIResponse<StyleAuditReport>>;
+  ) => Promise<APIResponse<DesignAuditResponse>>;
   loadStyleGuide: (
     request: {
       guide: StyleGuideConfig;
@@ -1146,6 +1295,24 @@ export interface UIBridgeServerHandlers {
   ) => Promise<APIResponse<{ loaded: boolean }>>;
   getStyleGuide: (context?: HandlerContext) => Promise<APIResponse<StyleGuideConfig | null>>;
   clearStyleGuide: (context?: HandlerContext) => Promise<APIResponse<{ cleared: boolean }>>;
+  /**
+   * `POST /design/style-guide/infer` — a draft `StyleGuideConfig` and a ranked,
+   * capped token inventory derived from the page's computed styles. The body is
+   * validated in `specs/style-inference-request.ts`, which both transports call.
+   */
+  inferStyleGuide: (
+    request?: unknown,
+    context?: HandlerContext
+  ) => Promise<APIResponse<StyleInferenceResponse>>;
+  /**
+   * `POST /design/tokens/drift` — computed values vs a declared token set
+   * (`tokens`, `customProperties`, `pageCustomPropertyPrefix`, else the loaded
+   * style guide's tokens).
+   */
+  diffDesignTokens: (
+    request?: unknown,
+    context?: HandlerContext
+  ) => Promise<APIResponse<TokenDriftResponse>>;
 
   // Quality evaluation endpoints
   evaluateQuality: (
@@ -1343,26 +1510,6 @@ export interface UIBridgeServerHandlers {
   /** Tear down internal subscriptions and observers to prevent resource leaks. */
   destroy?: () => void;
 
-  // Enhanced discovery endpoints
-  query: (
-    request: {
-      selector: string;
-      limit?: number;
-      includeState?: boolean;
-    },
-    context?: HandlerContext
-  ) => Promise<APIResponse<{ elements: unknown[]; count: number }>>;
-
-  waitForElement: (
-    request: {
-      selector?: string;
-      elementId?: string;
-      timeout?: number;
-      pollInterval?: number;
-    },
-    context?: HandlerContext
-  ) => Promise<APIResponse<{ found: boolean; element?: unknown; waitedMs: number }>>;
-
   /**
    * Tier 3.1 — Wait for an element matching a structured selector to satisfy
    * a given condition (present / visible / clickable / text-matches).
@@ -1406,7 +1553,9 @@ export interface UIBridgeServerHandlers {
 
   /**
    * Tier 3.2 — Execute a heterogeneous sequence of actions, waits, and
-   * snapshots in one round-trip.
+   * snapshots in one round-trip (`../control/control-batch.ts`). A batch with
+   * a failed or skipped step answers `success: false`, its full
+   * {@link ControlBatchResponse} kept under `data`.
    */
   controlBatch: (
     request: ControlBatchRequest,
@@ -1522,31 +1671,14 @@ export interface UIBridgeServerHandlers {
   >;
 
   // Diagnostics endpoint
-  getDiagnostics: (context?: HandlerContext) => Promise<
-    APIResponse<{
-      sdk_initialized: boolean;
-      auto_register_active: boolean;
-      registered_elements: number;
-      dom_interactive_elements: number;
-      mutation_observer_active: boolean;
-      navigation_adapter: string;
-      page_title: string;
-      page_url: string;
-      page_ready: boolean;
-      providers_mounted: string[];
-      last_discover_at: string | null;
-      capabilities: string[];
-    }>
-  >;
+  getDiagnostics: (context?: HandlerContext) => Promise<APIResponse<SdkDiagnostics>>;
 
-  // Navigation adapter endpoints
-  getRoutes: (
-    context?: HandlerContext
-  ) => Promise<APIResponse<Array<{ name: string; path: string }>>>;
+  // Navigation adapter endpoints (`../react/navigation-commands.ts`)
+  getRoutes: (context?: HandlerContext) => Promise<APIResponse<RoutesAnswer>>;
   navigateByAdapter: (
     request: { page: string },
     context?: HandlerContext
-  ) => Promise<APIResponse<{ navigated: boolean; route: { name: string; path: string } }>>;
+  ) => Promise<APIResponse<NavigatedAnswer>>;
 }
 
 /**
@@ -1664,8 +1796,11 @@ export interface WaitForRouteChangeResponse {
 /**
  * Selector predicate for POST /ai/wait-for-element.
  *
- * All provided fields are ANDed. At least one field should be provided;
- * otherwise the first registered element is returned.
+ * The id / label / testId fields provided are ANDed (see `selector` for how it
+ * combines). At least one field must hold non-whitespace text: an empty
+ * predicate is refused with `UB-VALIDATION-ERROR` (by the server handler, and
+ * by the relay before any tab is consulted; the browser dispatcher itself
+ * throws) rather than answered with whichever element registered first.
  */
 export interface WaitForElementPredicate {
   /** Match by element id (exact). */
@@ -1674,7 +1809,13 @@ export interface WaitForElementPredicate {
   label?: string;
   /** Match by data-testid attribute (exact). */
   testId?: string;
-  /** CSS selector — falls back to document.querySelector if element is not in registry. */
+  /**
+   * CSS selector. Alone, it must match a registered element's own node
+   * (never an arbitrary registered element), and otherwise falls back to
+   * document.querySelector for an element that is not in the registry.
+   * Beside id / label / testId it is only that fallback lookup. An invalid
+   * selector matches nothing, so the wait times out.
+   */
   selector?: string;
 }
 
@@ -1713,56 +1854,17 @@ export interface WaitForElementSuccessResponse {
   elapsedMs: number;
 }
 
-/**
- * A single step in a Tier 3.2 control batch request.
- */
-export type ControlBatchStep =
-  | {
-      type: 'action';
-      /** ID of the element to act on */
-      element_id: string;
-      /** Action name (click, type, focus, …) */
-      action: string;
-      /** Optional action parameters */
-      params?: Record<string, unknown>;
-    }
-  | {
-      type: 'wait';
-      /** Milliseconds to sleep */
-      ms: number;
-    }
-  | {
-      type: 'snapshot';
-    };
-
-/**
- * Request body for POST /control/batch (Tier 3.2)
- */
-export interface ControlBatchRequest {
-  actions: ControlBatchStep[];
-  /** When true (default), stop executing on the first error */
-  stop_on_error?: boolean;
-}
-
-/**
- * Per-step result in a Tier 3.2 batch response
- */
-export interface ControlBatchStepResult {
-  index: number;
-  success: boolean;
-  data?: unknown;
-  error?: string;
-}
-
-/**
- * Response body for POST /control/batch (Tier 3.2)
- */
-export interface ControlBatchResponse {
-  results: ControlBatchStepResult[];
-  completed: number;
-  total: number;
-}
-
+// The `controlBatch` contract (`POST /control/batch-execute`) has ONE
+// definition, shared by the in-page dispatcher and the in-process handler.
+export type {
+  ControlBatchActionStep,
+  ControlBatchRequest,
+  ControlBatchResponse,
+  ControlBatchSnapshotStep,
+  ControlBatchStep,
+  ControlBatchStepResult,
+  ControlBatchWaitStep,
+} from '../control/control-batch';
 /**
  * Route definition.
  *
@@ -1794,6 +1896,13 @@ export interface RouteDefinition {
    * all, so a query string can never reach the context slot.
    */
   queryRequired?: boolean;
+  /**
+   * With `queryRequired`: the handler takes the context BEFORE the query,
+   * `(...urlParams, context, query)`. For a handler whose context slot
+   * predates its query, so that an existing `(id, context)` caller keeps its
+   * meaning: `getElementState(id, context?, query?)`.
+   */
+  queryAfterContext?: boolean;
 }
 
 /**
@@ -1826,12 +1935,29 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     params: ['id'],
     queryRequired: true,
   },
-  { method: 'GET', path: '/control/element/:id/state', handler: 'getElementState', params: ['id'] },
+  {
+    method: 'GET',
+    path: '/control/element/:id/state',
+    handler: 'getElementState',
+    params: ['id'],
+    queryRequired: true,
+    queryAfterContext: true,
+  },
   {
     method: 'GET',
     path: '/control/element/:id/react-state',
     handler: 'getElementReactState',
     params: ['id'],
+  },
+  // Structural capture for the `matches_isolated_render` vision assertion
+  // (plan 2026-11-13-ui-bridge-matches-isolated-render-assertion, Phase 2).
+  // Answers a `ComponentCapture` (control/component-capture.ts).
+  {
+    method: 'GET',
+    path: '/control/element/:id/capture',
+    handler: 'getElementCapture',
+    params: ['id'],
+    queryRequired: true,
   },
   {
     method: 'POST',
@@ -1861,12 +1987,6 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
   },
   {
     method: 'POST',
-    path: '/control/actions/batch',
-    handler: 'executeBatchAction',
-    bodyRequired: true,
-  },
-  {
-    method: 'POST',
     path: '/control/elements/rank',
     handler: 'rankElements',
     bodyRequired: true,
@@ -1886,6 +2006,16 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     path: '/control/component/:id/state',
     handler: 'getComponentState',
     params: ['id'],
+  },
+  // Structural capture for `matches_isolated_render`: rooted at the nearest
+  // common DOM ancestor of the component's mounted `elementIds`. A component
+  // with none mounted is a typed `component_capture_refused` refusal.
+  {
+    method: 'GET',
+    path: '/control/component/:id/capture',
+    handler: 'getComponentCapture',
+    params: ['id'],
+    queryRequired: true,
   },
   {
     method: 'POST',
@@ -2296,6 +2426,13 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
   },
   { method: 'GET', path: '/design/style-guide', handler: 'getStyleGuide' },
   { method: 'DELETE', path: '/design/style-guide', handler: 'clearStyleGuide' },
+  {
+    method: 'POST',
+    path: '/design/style-guide/infer',
+    handler: 'inferStyleGuide',
+    bodyRequired: true,
+  },
+  { method: 'POST', path: '/design/tokens/drift', handler: 'diffDesignTokens', bodyRequired: true },
 
   // Quality evaluation
   { method: 'POST', path: '/design/evaluate', handler: 'evaluateQuality', bodyRequired: true },
@@ -2617,21 +2754,23 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
  *
  * These are the cross-platform "convenience" interactions (click/type/read)
  * that the server relays verbatim over the SDK command channel (SSE for web,
- * WebSocket for the runner). The *action string* here is the single source of
- * truth shared by three sites:
+ * WebSocket for the runner). The *action string* here is shared by two sites:
  *
  *   1. `relay-handlers.ts` — `relayCommand('<action>', request)` queues it for
- *      the connected browser/native tab.
- *   2. `react/commandHandlers.ts` — the browser-side `executeCommand` switch
- *      MUST have a matching `case '<action>'`, otherwise the relay hits
+ *      the connected browser tab.
+ *   2. `react/commandHandlers.ts` — the in-page `executeCommand` switch MUST
+ *      have a matching `case '<action>'`, otherwise the browser answers
  *      `default: throw new Error('Unknown command action')` and the runner
  *      silently falls back to its own Tauri webview (masking the failure).
- *   3. `native/react/commandHandlers.ts` — the React-Native relay parity case.
  *
- * The drift guard test (`relay-handlers.contract.test.ts`) asserts every entry
- * here resolves to a handler case so the browser executor can never again
- * queue an action it cannot execute. Add new app-agnostic interactions here
- * first, then wire all three sites.
+ * The drift guard (`relay-handlers.contract.test.ts`) pins these six as both
+ * relayed and served. It does not stop at this list: it extracts EVERY action
+ * the SDK relays to a browser — from the TypeScript AST of each `queueCommand`
+ * call and of the wrappers that forward to one (`relayCommand`,
+ * `relayWithFallback`) — and fails on any that `executeCommand` does not
+ * serve, with no exception list. So every new relayed action needs its
+ * browser case, listed here or not; list an app-agnostic interaction here when it should stay pinned as
+ * both relayed and served.
  */
 export const INTERACTION_RELAY_COMMAND_ACTIONS = [
   'clickByText',
@@ -2714,8 +2853,46 @@ export interface VisibilityOcclusionEntry {
   source: 'geometry' | 'hit-test';
 }
 
+/**
+ * One element an ancestor's `overflow` cuts off, as reported by
+ * `/control/visibility`.
+ *
+ * Kept OUT of `occlusions`: nothing paints over a clipped element, so there is
+ * no occluder to name, and it never affects `verdict` or `hidesText`. A
+ * scrolled-away sidebar item and the tail of a `truncate`d label are both
+ * clipped; `scrollReachable` is what separates them.
+ */
+export interface VisibilityClippedEntry {
+  /** Registry id of the clipped element. */
+  element: string;
+  label?: string;
+  /** The clipped element's text, when it has any. */
+  text?: string;
+  /** Fraction of the element's sampled points that are clipped away, 0..1. */
+  ratio: number;
+  /**
+   * True when every ancestor that clipped it can scroll (`auto`/`scroll` on
+   * the clipped axis) — the user reaches it by scrolling. False for an
+   * `overflow: hidden`/`clip` cut the user cannot reveal. "User" is literal:
+   * script and a `scrollIntoView` action can still reveal a `hidden` cut (a
+   * carousel item), so `false` is not "unreachable by an agent".
+   *
+   * A bound, not a proof: `true` can over-report. Content cut on the side
+   * BEFORE a scroller's scroll origin (above or left of it, or right of /
+   * below it on a reversed axis) reads `true` although no scroll reveals it.
+   */
+  scrollReachable: boolean;
+}
+
 export interface VisibilityReport {
+  /** Elements another element paints over. Covering only — never clipping. */
   occlusions: VisibilityOcclusionEntry[];
+  /**
+   * Elements an ancestor's overflow cuts off, worst first, filtered by
+   * `minRatio` like `occlusions`. The count is its length. Informational: a
+   * page whose only findings are here still reads `clear`.
+   */
+  clipped: VisibilityClippedEntry[];
   elementCount: number;
   minRatio: number;
   /** Echo of the request's `includeExpected` (default `false`). */

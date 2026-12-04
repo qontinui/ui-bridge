@@ -205,6 +205,25 @@ client.ai.assert_exists("form")
 client.ai.assert_not_exists("error")
 client.ai.assert_checked("checkbox")
 client.ai.assert_unchecked("checkbox")
+client.ai.assert_count("list item", 3)
+
+# Layout relations between two targets
+client.ai.assert_no_overlap("header", "main content")
+client.ai.assert_min_spacing("Save button", "Cancel button", 8)
+```
+
+### Structured Targets
+
+Every single-target `assert_*` and `wait_for_*` helper takes either a natural-language
+description or a `SearchCriteria`, the same as the TypeScript SDK's
+`string | SearchCriteria` (in `assert_batch`, wrap one in an `AssertionRequest`):
+
+```python
+from ui_bridge import SearchCriteria
+
+client.ai.assert_visible(SearchCriteria(role="button", text="Submit"))
+client.ai.assert_count(SearchCriteria(role="listitem", within="cart"), 3)
+client.ai.wait_for_hidden(SearchCriteria(id_pattern="loading-*"), timeout=5000)
 ```
 
 ### With Timeout
@@ -229,9 +248,10 @@ result = client.ai.assert_batch([
     ("email input", "enabled"),
 ])
 
-print(result.passed)         # True if all passed
-print(result.passed_count)   # Number that passed
-print(result.failed_count)   # Number that failed
+print(result.passed)            # True if all passed
+print(result.passed_count)      # Number that passed
+print(result.failed_count)      # Number that did not pass, unmeasured ones included
+print(result.unmeasured_count)  # How many of those could not read their value (None: an older SDK)
 
 # Stop on first failure
 result = client.ai.assert_batch(
@@ -245,6 +265,15 @@ result = client.ai.assert_batch(
     mode="any"
 )
 ```
+
+A check that could not read the value it judges — a style or attribute check
+on an element with no live DOM node, or on a value a `data-bridge-redact`
+boundary withholds — has `outcome == "unmeasured"`, no `actual`, and the reason
+in `unmeasured` (`code`, `detail`). It is not a pass, so it keeps an `all`
+batch from passing: `failed_count` counts it with every other check that did
+not pass, and `unmeasured_count` counts it again as the subset that could not
+read a value, so `failed_count - unmeasured_count` checks read a value that
+failed.
 
 ### Verify Page State
 

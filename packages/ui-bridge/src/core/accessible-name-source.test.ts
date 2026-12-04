@@ -66,6 +66,59 @@ describe('accessible-name source — which rung named this element, and did anyt
     });
   });
 
+  it('names a text-like input or textarea by its own placeholder, as `placeholder`, last', () => {
+    document.body.innerHTML = `
+      <input id="i" placeholder="Search docs" />
+      <input id="e" type="email" placeholder="you@example.test" />
+      <textarea id="t" placeholder="Write a reply"></textarea>
+      <input id="titled" title="Query" placeholder="Search docs" />
+      <label for="labelled">Find</label><input id="labelled" placeholder="Search docs" />
+    `;
+    const of = (id: string) => resolveAccessibleName(document.getElementById(id)!);
+    expect(of('i')).toEqual({ name: 'Search docs', source: 'placeholder' });
+    expect(of('e')).toEqual({ name: 'you@example.test', source: 'placeholder' });
+    expect(of('t')).toEqual({ name: 'Write a reply', source: 'placeholder' });
+    // Every earlier rung, title included, still wins.
+    expect(of('titled')).toEqual({ name: 'Query', source: 'title' });
+    expect(of('labelled')).toEqual({ name: 'Find', source: 'label' });
+  });
+
+  it('reads the REFLECTED type: an empty or unknown type attribute is text', () => {
+    document.body.innerHTML = `
+      <input type="" placeholder="Empty type" />
+      <input type="foo" placeholder="Unknown type" />
+    `;
+    const [empty, unknown] = Array.from(document.querySelectorAll('input'));
+    expect(resolveAccessibleName(empty)).toEqual({ name: 'Empty type', source: 'placeholder' });
+    expect(resolveAccessibleName(unknown)).toEqual({ name: 'Unknown type', source: 'placeholder' });
+  });
+
+  it('names an input from another realm (an iframe) by its placeholder', () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const doc = frame.contentDocument!;
+    doc.body.innerHTML = `<input placeholder="Frame search" />`;
+    const input = doc.querySelector('input')!;
+    // Not this realm's HTMLInputElement: an `instanceof` test would miss it.
+    expect(input instanceof HTMLInputElement).toBe(false);
+    expect(resolveAccessibleName(input)).toEqual({ name: 'Frame search', source: 'placeholder' });
+  });
+
+  it('falls back to aria-placeholder after placeholder (HTML-AAM 4.1.1)', () => {
+    document.body.innerHTML = `
+      <input id="ap" aria-placeholder="Search issues" />
+      <input id="both" placeholder="Native" aria-placeholder="Aria" />
+    `;
+    const of = (id: string) => resolveAccessibleName(document.getElementById(id)!);
+    expect(of('ap')).toEqual({ name: 'Search issues', source: 'placeholder' });
+    expect(of('both')).toEqual({ name: 'Native', source: 'placeholder' });
+  });
+
+  it('does not read a placeholder on a non-text input', () => {
+    document.body.innerHTML = `<input type="checkbox" placeholder="Agree" />`;
+    expect(resolveAccessibleName(document.querySelector('input')!)).toEqual({ source: 'none' });
+  });
+
   it('reports a name SCRAPED from subtree text as `text`, distinguishable from an authored one', () => {
     document.body.innerHTML = `<button id="b">Refresh</button>`;
     const resolved = resolveAccessibleName(document.getElementById('b')!);

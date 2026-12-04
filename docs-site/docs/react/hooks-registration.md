@@ -4,7 +4,7 @@ sidebar_position: 2.1
 
 # Registration Hooks
 
-Five hooks from `@qontinui/ui-bridge/react` put things *into* the registry: a DOM
+Five hooks from `@qontinui/ui-bridge/react` put things _into_ the registry: a DOM
 node, a logical component, or the scope that links the two. What the registry
 holds and how it is queried is covered in
 [The Registry](../concepts/registry.md) and
@@ -35,13 +35,13 @@ Attaching the returned `ref` is what registers the element — the hook has no D
 node to register before that. It also stamps `data-ui-bridge-id="<your id>"` on
 the node so out-of-process runners can resolve it without holding the React ref;
 you do not write that attribute yourself. It is an output of registration, not
-an identification input — to pin the id an *unregistered* element is discovered
+an identification input — to pin the id an _unregistered_ element is discovered
 under, stamp `data-ui-bridge-test-id` instead (see
 [Element Identification](../concepts/element-identification.md#pinning-a-discovered-id)).
 
 `id` is a key in a registry-wide namespace, and registration is last-write-wins.
 Two components may legitimately hold the same id at different moments when the
-id is keyed on a *slot* (`panel-<zoneIndex>`) rather than on a component
+id is keyed on a _slot_ (`panel-<zoneIndex>`) rather than on a component
 instance; the hook's unmount cleanup removes the registry entry only if this
 instance's node is still the one registered under that id, so a component that
 took the id over is never stranded. Unique-per-instance ids remain the
@@ -51,24 +51,24 @@ recommendation.
 
 `UseUIElementOptions`:
 
-| Option | Type | Default | Meaning |
-|--------|------|---------|---------|
-| `id` | `string` | — | **Required.** Unique element identifier |
-| `type` | `ElementType` | auto-detected | Element type (inferred as every discovery path infers it) |
-| `label` | `string` | — | Human-readable label |
-| `actions` | `StandardAction[]` | derived from the element | Override the available actions. The default is the type's verbs plus what the element itself takes ([Actions](../concepts/actions.md)), even when `type` is declared |
-| `customActions` | `Record<string, CustomAction>` | — | Named handlers callable via `trigger` |
-| `autoRegister` | `boolean` | `true` | Register as soon as the ref attaches |
-| `onStateChange` | `(state: ElementState) => void` | — | State-change callback |
-| `logLevel` | `ElementLogLevel` | — | Per-element event-logging level |
-| `relationships` | `Array<{ targetId, type, bidirectional?, metadata? }>` | — | Relationships declared from this element |
-| `variant` | `string` | — | Semantic role: `"primary"`, `"destructive"`, `"ghost"`, … |
-| `position` | `string` | — | Positional hint: `"top-right"`, `"center"`, … |
-| `color` | `string` | — | Dominant colour as the user sees it: `"red"`, `"#ef4444"`, `"danger"` |
-| `contextPath` | `string` | — | Hierarchical path, e.g. `"settings-modal > theme-section > accent-color"` |
-| `persistWhileMounted` | `boolean` | `false` | Stay registered through visibility changes; see below |
-| `reveals` | `string[]` | — | Element ids or `*`-globs this control unhides |
-| `windowLabel` | `string` | context, then `"main"` | Registry bucket in multi-window hosts |
+| Option                | Type                                                   | Default                  | Meaning                                                                                                                                                              |
+| --------------------- | ------------------------------------------------------ | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                  | `string`                                               | —                        | **Required.** Unique element identifier                                                                                                                              |
+| `type`                | `ElementType`                                          | auto-detected            | Element type (inferred as every discovery path infers it)                                                                                                            |
+| `label`               | `string`                                               | —                        | Human-readable label                                                                                                                                                 |
+| `actions`             | `StandardAction[]`                                     | derived from the element | Override the available actions. The default is the type's verbs plus what the element itself takes ([Actions](../concepts/actions.md)), even when `type` is declared |
+| `customActions`       | `Record<string, CustomAction>`                         | —                        | Named handlers callable via `trigger`                                                                                                                                |
+| `autoRegister`        | `boolean`                                              | `true`                   | Register as soon as the ref attaches                                                                                                                                 |
+| `onStateChange`       | `(state: ElementState) => void`                        | —                        | State-change callback                                                                                                                                                |
+| `logLevel`            | `ElementLogLevel`                                      | —                        | Per-element event-logging level                                                                                                                                      |
+| `relationships`       | `Array<{ targetId, type, bidirectional?, metadata? }>` | —                        | Relationships declared from this element                                                                                                                             |
+| `variant`             | `string`                                               | —                        | Semantic role: `"primary"`, `"destructive"`, `"ghost"`, …                                                                                                            |
+| `position`            | `string`                                               | —                        | Positional hint: `"top-right"`, `"center"`, …                                                                                                                        |
+| `color`               | `string`                                               | —                        | Dominant colour as the user sees it: `"red"`, `"#ef4444"`, `"danger"`                                                                                                |
+| `contextPath`         | `string`                                               | —                        | Hierarchical path, e.g. `"settings-modal > theme-section > accent-color"`                                                                                            |
+| `persistWhileMounted` | `boolean`                                              | `false`                  | Stay registered through visibility changes; see below                                                                                                                |
+| `reveals`             | `string[]`                                             | —                        | Element ids or `*`-globs this control unhides                                                                                                                        |
+| `windowLabel`         | `string`                                               | context, then `"main"`   | Registry bucket in multi-window hosts                                                                                                                                |
 
 `variant`, `position`, `color` and `contextPath` are open-ended strings passed
 through to snapshots verbatim — they exist to let a natural-language query
@@ -150,23 +150,50 @@ function ColorPicker() {
 Each entry is a `CustomAction` **object**, not a bare function:
 
 ```typescript
+import type { ActionHandlerOptions } from '@qontinui/ui-bridge';
+
 interface CustomAction<TParams = unknown, TResult = unknown> {
   id: string;
   label?: string;
   description?: string;
-  handler: (params?: TParams) => TResult | Promise<TResult>;
+  effect?: 'read' | 'write' | 'destructive'; // safety class; absent = unclassified
+  handler: (
+    params?: TParams,
+    options?: ActionHandlerOptions // { signal?: AbortSignal }
+  ) => TResult | Promise<TResult>;
 }
 ```
 
-`customActions` is deliberately excluded from the hook's internal change key —
-handler identity churns on every render, and re-registering per render would
-wake every registry subscriber. The registry is still updated in place with the
-latest handlers whenever another option changes.
+The executor always passes the second argument, `{ signal }`, so a handler
+written `(params, { signal }) => …` is safe to call. An element action has no
+cancellation source, though: its `signal` is a real `AbortSignal` you can
+listen on, but it never aborts.
+
+The hook mirrors `customActions` into its registry entry at every commit, in a
+layout effect. The actions an agent sees, each one's `effect`, and the handler a
+call runs therefore all come from the latest committed render: a handler that
+closes over state is always the current closure, including for a call that lands
+before the commit's passive effects have run. The mirror is a pointer write — it
+emits no event and wakes no registry subscriber — so passing the object inline
+costs nothing per render.
+
+Removing an action from the object withdraws it at that commit, and dropping the
+`customActions` option altogether withdraws them all. A call to a withdrawn name
+is then answered exactly as for a name the element never declared:
+`UB-UNSUPPORTED-ACTION`, or the built-in verb when the name is one (such as
+`sendKeys`). No withdrawn handler runs.
+
+Custom actions are written only to the entry this instance registered. When
+another instance takes over the same `id` — a slot-keyed id across a re-layout —
+this instance's later renders leave that instance's custom actions alone. The
+guarantee covers custom actions only: the hook's other options (`label`, `type`
+and the rest) are still written by `id` alone, without that check. Changing `id`
+or `windowLabel` re-registers the element, moving its entry to the new key.
 
 ## useUIElementRef
 
 ```typescript
-function useUIElementRef(id: string): React.RefCallback<HTMLElement>
+function useUIElementRef(id: string): React.RefCallback<HTMLElement>;
 ```
 
 :::danger Deprecated no-op
@@ -220,9 +247,16 @@ function LoginForm() {
 ```
 
 Handlers are wrapped at registration time in a stable delegator that looks the
-handler up again on each call, so a handler closing over React state always sees
-current values rather than the closure captured at registration. `state` and
-`computed` are read the same way.
+handler up again on each call, as of the latest committed render, so a handler
+closing over React state sees the values on screen rather than the closure
+captured at registration. `state` and `computed` are read the same way.
+
+A call to an action that the latest committed render withdrew (one that exists
+only while a row is selected, say, called just after the row is deselected) runs
+no handler. The registry may still list the action for a moment, because the
+withdrawal is republished from a passive effect, but the call fails with its own
+message naming the action, under `UB-UNSUPPORTED-ACTION`: the code an action the
+registry no longer lists gets.
 
 The rest of the declaration is republished when its value changes: an action's
 `label`, `description`, `paramSchema` or `effect`, the list of actions itself,
@@ -241,17 +275,17 @@ not.
 
 `UseUIComponentOptions`:
 
-| Option | Type | Default | Meaning |
-|--------|------|---------|---------|
-| `id` | `string` | — | **Required.** Unique component identifier |
-| `name` | `string` | — | **Required.** Display name |
-| `description` | `string` | — | Description |
-| `actions` | `ComponentActionDef[]` | `[]` | Actions exposed on this component |
-| `elementIds` | `string[]` | `[]` | Child element ids owned by this component |
-| `autoRegister` | `boolean` | `true` | Register on mount |
-| `state` | `() => Record<string, unknown>` | — | Getter for the component's current state |
-| `computed` | `Record<string, ComputedPropertyDef \| (() => unknown)>` | — | Computed properties |
-| `scope` | `'global' \| 'route'` | `'route'` | Discoverability hint |
+| Option         | Type                                                     | Default   | Meaning                                   |
+| -------------- | -------------------------------------------------------- | --------- | ----------------------------------------- |
+| `id`           | `string`                                                 | —         | **Required.** Unique component identifier |
+| `name`         | `string`                                                 | —         | **Required.** Display name                |
+| `description`  | `string`                                                 | —         | Description                               |
+| `actions`      | `ComponentActionDef[]`                                   | `[]`      | Actions exposed on this component         |
+| `elementIds`   | `string[]`                                               | `[]`      | Child element ids owned by this component |
+| `autoRegister` | `boolean`                                                | `true`    | Register on mount                         |
+| `state`        | `() => Record<string, unknown>`                          | —         | Getter for the component's current state  |
+| `computed`     | `Record<string, ComputedPropertyDef \| (() => unknown)>` | —         | Computed properties                       |
+| `scope`        | `'global' \| 'route'`                                    | `'route'` | Discoverability hint                      |
 
 `actions` is **optional** in the type — a component that only exposes `state` or
 `computed` is valid.
@@ -261,12 +295,9 @@ interface ComponentActionDef<TParams = unknown, TResult = unknown> {
   id: string;
   label?: string;
   description?: string;
-  paramSchema?: Record<string, unknown>;   // surfaced verbatim AND validated
+  paramSchema?: Record<string, unknown>; // surfaced verbatim AND validated
   effect?: 'read' | 'write' | 'destructive';
-  handler: (
-    params?: TParams,
-    options?: { signal?: AbortSignal }
-  ) => TResult | Promise<TResult>;
+  handler: (params?: TParams, options?: { signal?: AbortSignal }) => TResult | Promise<TResult>;
 }
 ```
 
@@ -286,7 +317,7 @@ prose and constrains nothing, and map form can never mark a param required.
 deploy. Nothing can infer it for you: the static verb map behind this field
 never produces `'destructive'`, because destructiveness depends on what the
 control does, not what it is called, and a walk skips only what is declared. An
-absent `effect` means *unclassified*, not *safe*.
+absent `effect` means _unclassified_, not _safe_.
 
 `options.signal` is aborted when the caller cancels or the request's
 `timeoutMs` elapses. Observing it is optional — the executor races your promise
@@ -342,7 +373,7 @@ render and does not itself trigger one.
 function useUIComponentAction<TParams, TResult>(
   handler: (params?: TParams) => TResult | Promise<TResult>,
   deps: React.DependencyList
-): (params?: TParams) => TResult | Promise<TResult>
+): (params?: TParams) => TResult | Promise<TResult>;
 ```
 
 A typed `useCallback` for component action handlers — it memoizes `handler`
@@ -355,7 +386,11 @@ const login = useUIComponentAction(
   [authenticate]
 );
 
-useUIComponent({ id: 'login-form', name: 'Login Form', actions: [{ id: 'login', handler: login }] });
+useUIComponent({
+  id: 'login-form',
+  name: 'Login Form',
+  actions: [{ id: 'login', handler: login }],
+});
 ```
 
 It is rarely necessary: `useUIComponent` already delegates through a stable
@@ -366,7 +401,7 @@ somewhere else too.
 ## useOwningComponent
 
 ```typescript
-function useOwningComponent(): string | null
+function useOwningComponent(): string | null;
 ```
 
 Reads the `componentId` of the nearest enclosing `UIBridgeComponentScope`, or

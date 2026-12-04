@@ -48,7 +48,11 @@ export interface SemanticSnapshotConfig {
   inferPageType: boolean;
   /** Generate element descriptions */
   generateDescriptions: boolean;
-  /** Maximum elements to include */
+  /**
+   * Maximum elements to include. A DISPLAY limit: the snapshot reports
+   * `elementsTotal` / `elementsTruncated`, and the effect verifier's own
+   * captures pass `Infinity` so containment sees every element.
+   */
   maxElements: number;
   /** Merge annotations from the annotation store (default: true) */
   useAnnotations: boolean;
@@ -152,6 +156,8 @@ export class SemanticSnapshotManager {
       snapshotId,
       page: fullPageContext,
       elements: budgetedElements,
+      elementsTotal: aiElements.length,
+      elementsTruncated: budgetedElements.length < aiElements.length,
       forms,
       activeModals: modals,
       focusedElement,

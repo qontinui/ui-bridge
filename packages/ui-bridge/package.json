@@ -1,6 +1,6 @@
 {
   "name": "@qontinui/ui-bridge",
-  "version": "0.45.0",
+  "version": "0.71.0",
   "description": "UI Bridge Framework - React hooks and providers for UI observation, control, and debugging",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
@@ -35,6 +35,11 @@
       "types": "./dist/observation/index.d.ts",
       "import": "./dist/observation/index.mjs",
       "require": "./dist/observation/index.js"
+    },
+    "./density": {
+      "types": "./dist/density/index.d.ts",
+      "import": "./dist/density/index.mjs",
+      "require": "./dist/density/index.js"
     },
     "./react": {
       "types": "./dist/react/index.d.ts",
@@ -162,12 +167,12 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsup && node -e \"process.exit(require('fs').statSync('dist/index.d.ts').size > 0 ? 0 : 1)\"",
-    "dev": "tsup --watch",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsup && node -e \"process.exit(require('fs').statSync('dist/index.d.ts').size > 0 ? 0 : 1)\"",
+    "dev": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsup --watch",
     "test": "vitest run",
     "test:smoke": "vitest run smoke --reporter=default --reporter=json --outputFile.json=.smoke-report.json && node ../../test-support/assert-no-skipped-tests.mjs .smoke-report.json",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.native.json --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.native.json --noEmit",
     "lint": "eslint src --ext .ts,.tsx",
     "format": "prettier --write \"src/**/*.{ts,tsx}\"",
     "prepublishOnly": "node ../../scripts/check-clean-tree.cjs && npm run build"

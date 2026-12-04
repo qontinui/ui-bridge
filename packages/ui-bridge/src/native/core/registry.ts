@@ -24,6 +24,7 @@ import type {
   RouteInfo,
 } from './types';
 import { serializeElementCustomActions } from '../../core/element-actions';
+import { queryByNonRoleOrRole } from '../../core/interactive';
 
 /**
  * Options for registering an element
@@ -211,6 +212,24 @@ function copyRouteInfo(info: RouteInfo): RouteInfo {
 }
 
 /**
+ * What the snapshot's `totalInteractiveInDOM` diagnostic counts (when a DOM is
+ * present): these tags, or an explicit role in {@link NATIVE_COUNTED_ROLES}.
+ * This counter's own set, kept as it was — it is not the web auto-register
+ * definition (no `radio`, no tabindex / contenteditable / data-* part).
+ */
+const NATIVE_COUNTED_NON_ROLE_SELECTOR = 'button, input, select, textarea, a[href]';
+
+/** The explicit roles the `totalInteractiveInDOM` diagnostic counts. */
+const NATIVE_COUNTED_ROLES: readonly string[] = [
+  'button',
+  'tab',
+  'link',
+  'checkbox',
+  'switch',
+  'menuitem',
+];
+
+/**
  * Native UI Bridge Registry
  *
  * Manages registration and lookup of native UI elements and components.
@@ -394,10 +413,21 @@ export class NativeUIBridgeRegistry {
   }
 
   /**
-   * Update element props (for action execution)
+   * Update element props (for action execution).
+   *
+   * `expectedRef` is the ownership guard `unregisterElement` takes. A caller
+   * that holds the ref it registered with passes it, and a mismatch makes the
+   * write a no-op. So captured props never land on the entry of another
+   * component holding the same id. Omitting it keeps the historical
+   * unconditional write.
    */
-  updateElementProps(id: string, props: Record<string, unknown>): void {
+  updateElementProps(
+    id: string,
+    props: Record<string, unknown>,
+    expectedRef?: React.RefObject<NativeElementRef>
+  ): void {
     const element = this.elements.get(id);
+    if (expectedRef && element && element.ref !== expectedRef) return;
     if (element) {
       const updated: RegisteredNativeElement = {
         ...element,
@@ -405,6 +435,45 @@ export class NativeUIBridgeRegistry {
       };
       this.elements.set(id, updated);
     }
+  }
+
+  /**
+   * Replace an element's custom actions with exactly `customActions` — and
+   * `undefined` CLEARS them. `useUIElement` calls this at every commit with the
+   * object that commit rendered.
+   *
+   * Before this door existed, the field was written only by `registerElement`.
+   * The hook re-registered whenever the IDENTITY of `customActions` changed,
+   * and an inline object changes identity on every render. So every passive
+   * flush replaced the whole entry, wiping its captured props, and emitted
+   * `element:registered`. This setter instead swaps the one field in place.
+   * `undefined` means "none", so a dropped option withdraws every action.
+   *
+   * The object is stored by reference. That keeps the advertised set, each
+   * action's `effect` and the handler that runs coming from the same object.
+   * Nothing is emitted: the snapshot reads the field when it is built, and the
+   * executor reads it per call.
+   *
+   * `expectedRef` is the same ownership guard `unregisterElement` takes. When a
+   * different component holds the id now, a mismatch makes this a no-op.
+   *
+   * Returns `true` when the entry holds `customActions` afterwards, and `false`
+   * when there is no entry or another ref owns it.
+   *
+   * Scope: this replaces `customActions` only. It is deliberately not a general
+   * "re-publish my options" door.
+   */
+  setElementCustomActions(
+    id: string,
+    customActions: Record<string, NativeCustomAction> | undefined,
+    expectedRef?: React.RefObject<NativeElementRef>
+  ): boolean {
+    const element = this.elements.get(id);
+    if (!element) return false;
+    if (expectedRef && element.ref !== expectedRef) return false;
+    if (element.customActions === customActions) return true;
+    this.elements.set(id, { ...element, customActions });
+    return true;
   }
 
   /**
@@ -686,10 +755,14 @@ export class NativeUIBridgeRegistry {
     // Count interactive elements actually in the DOM for the diagnostic
     // `totalInteractiveInDOM` field. Agents compare this against the
     // snapshot's element count to detect under-registration.
+    // An explicit role is read by ARIA's token rule (`role="Button"`,
+    // `role="x-custom button"`), never by an exact `[role="button"]` match.
     let totalInteractiveInDOM = 0;
     try {
-      totalInteractiveInDOM = document.querySelectorAll(
-        'button, input, select, textarea, a[href], [role="button"], [role="tab"], [role="link"], [role="checkbox"], [role="switch"], [role="menuitem"]'
+      totalInteractiveInDOM = queryByNonRoleOrRole(
+        document,
+        NATIVE_COUNTED_NON_ROLE_SELECTOR,
+        NATIVE_COUNTED_ROLES
       ).length;
     } catch {
       // querySelectorAll can fail in non-browser contexts (SSR, tests)

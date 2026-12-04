@@ -261,5 +261,67 @@ describe('UndoDetector', () => {
 
       expect(result.undoElement!.selector).toBe('[data-testid="undo"]');
     });
+
+    it('builds a selector that re-selects its element when the role selector is not unique', () => {
+      // Each role="button" div is the first div of its parent, so an index
+      // taken among ALL document matches (`:nth-of-type(2)`) names nothing.
+      document.body.innerHTML =
+        '<section><div role="button" aria-label="Save">S</div></section>' +
+        '<section><div role="button" aria-label="Undo">↩</div></section>';
+
+      const result = detector.detect();
+
+      expect(result.undoElement?.label).toBe('Undo');
+      const found = document.querySelectorAll(result.undoElement!.selector);
+      expect(found).toHaveLength(1);
+      expect(found[0]).toBe(document.querySelector('[aria-label="Undo"]'));
+    });
+
+    it('builds a selector that re-selects an element whose role holds a double quote', () => {
+      document.body.innerHTML = '<div role=\'x"y\' data-action="undo">Undo</div>';
+
+      const result = detector.detect();
+
+      expect(result.undoElement).toBeDefined();
+      const selector = result.undoElement!.selector;
+      expect(() => document.querySelectorAll(selector)).not.toThrow();
+      expect(document.querySelector(selector)).toBe(document.querySelector('[data-action]'));
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // Role reads go through ARIA's token rule (any case, first recognised token)
+  // Plan: 2026-12-01-ui-bridge-semantic-role-reads-go-through-explicit-aria-role
+  // -----------------------------------------------------------------------
+
+  describe('roles', () => {
+    it('detects a role="MenuItem" undo and a role="x-custom Button" redo', () => {
+      document.body.innerHTML =
+        '<div role="MenuItem" aria-label="Undo typing">↩</div>' +
+        '<div role="x-custom Button" aria-label="Redo">↪</div>';
+
+      const result = detector.detect();
+
+      expect(result.undoElement?.label).toBe('Undo typing');
+      expect(result.undoElement?.selector).toBe('div[role="MenuItem"]');
+      expect(result.redoElement?.label).toBe('Redo');
+    });
+
+    it('finds a role="x-custom Button" undo by its text', () => {
+      document.body.innerHTML = '<span role="x-custom Button">Undo</span>';
+
+      const result = detector.detect();
+
+      expect(result.undoElement).toBeDefined();
+      expect(document.querySelector(result.undoElement!.selector)).toBe(
+        document.querySelector('span')
+      );
+    });
+
+    it('a role whose first recognised token is not a control is not an undo control', () => {
+      document.body.innerHTML = '<div role="note menuitem" aria-label="Undo">↩</div>';
+
+      expect(detector.detect().undoElement).toBeUndefined();
+    });
   });
 });

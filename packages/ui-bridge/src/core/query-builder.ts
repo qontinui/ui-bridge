@@ -12,6 +12,7 @@
  */
 
 import { isInteractionBlocked, readInteractionBlockers } from './a11y';
+import { requestedRole, roleForMatching } from './aria-role';
 import type { UIBridgeRegistry } from './registry';
 import { answersToNamedType } from './element-kind';
 import type { RegisteredElement, ElementState, ElementType } from './types';
@@ -215,15 +216,21 @@ export class UIQuery {
   }
 
   /**
-   * Filter to elements with a specific ARIA or HTML role.
+   * Filter to elements with a specific ARIA or HTML role. The role is the one
+   * rule every role query uses ({@link roleForMatching}: the first recognised
+   * token, any case, else the attribute as written, lower-cased — so a custom
+   * `role="x-custom"` is matchable); an element with no `role` answers to its
+   * tag name. The requested role is read by {@link requestedRole} (trimmed,
+   * lower-cased); a blank one names no role and leaves the query unfiltered.
    */
   withRole(role: string): UIQuery {
     const parent = this.resolveElements;
-    const lowerRole = role.toLowerCase();
+    const wanted = requestedRole(role);
+    if (wanted === null) return new UIQuery(this.registry, parent);
     return new UIQuery(this.registry, () =>
       parent().filter((el) => {
-        const elRole = el.getAttribute('role')?.toLowerCase() ?? el.tagName.toLowerCase();
-        return elRole === lowerRole;
+        const elRole = roleForMatching(el) ?? el.tagName.toLowerCase();
+        return elRole === wanted;
       })
     );
   }

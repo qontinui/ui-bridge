@@ -13,6 +13,7 @@ import type {
 import type { ComponentActionResponse, PageNavigationResponse } from '../control/types';
 import type { ElementDesignData, StateStyles, ResponsiveSnapshot } from '../design/design-types';
 import type { PageHealthObservation } from './page-health';
+import type { NativeDesignAuditResponse } from './design-audit-native';
 import type { PairingStore } from './pairing';
 
 /**
@@ -29,6 +30,21 @@ export interface NavigationProvider {
   replace?: (url: string) => void;
   /** Refresh the current route. For Expo Router: router.replace(currentPath) */
   refresh?: () => void;
+}
+
+/**
+ * The element bound a request's `limit` applies, reported with the same four
+ * fields the web transports' `designSnapshotOf` reports for its cut:
+ * `totalElements` selected, `returned`, the `limit`, and whether it
+ * `truncated` the selection. It is a SUBSET of web's report: native carries
+ * none of web's `missingElement*` / `unreadable*` fields, and with no `limit`
+ * native applies no default bound, so nothing is cut and nothing is reported.
+ */
+export interface ElementBoundReport {
+  totalElements: number;
+  returned: number;
+  limit: number;
+  truncated: boolean;
 }
 
 /**
@@ -426,7 +442,8 @@ export const UI_BRIDGE_NATIVE_ROUTES: Record<string, RouteDefinition> = {
   DESIGN_AUDIT: {
     method: 'POST',
     path: '/ui-bridge/design/audit',
-    description: 'Run style guide audit on elements',
+    description:
+      'Audit elements against the requested or loaded style guide, else run the built-in heuristics',
   },
   DESIGN_STYLE_GUIDE_LOAD: {
     method: 'POST',
@@ -442,6 +459,16 @@ export const UI_BRIDGE_NATIVE_ROUTES: Record<string, RouteDefinition> = {
     method: 'DELETE',
     path: '/ui-bridge/design/style-guide',
     description: 'Clear loaded style guide',
+  },
+  DESIGN_STYLE_GUIDE_INFER: {
+    method: 'POST',
+    path: '/ui-bridge/design/style-guide/infer',
+    description: 'Infer a draft style guide and token inventory from element styles',
+  },
+  DESIGN_TOKENS_DRIFT: {
+    method: 'POST',
+    path: '/ui-bridge/design/tokens/drift',
+    description: 'Report drift between element styles and declared design tokens',
   },
 
   // Quality Evaluation
@@ -826,12 +853,16 @@ export interface NativeServerHandlers {
   // Design Review
   getElementStyles: HandlerFunction<ElementDesignData>;
   getElementStateStyles: HandlerFunction<{ elementId: string; stateStyles: StateStyles[] }>;
-  getDesignSnapshot: HandlerFunction<{ elements: ElementDesignData[]; timestamp: number }>;
-  getResponsiveSnapshots: HandlerFunction<ResponsiveSnapshot[]>;
-  runDesignAudit: HandlerFunction<unknown>;
+  getDesignSnapshot: HandlerFunction<
+    { elements: ElementDesignData[]; timestamp: number } & Partial<ElementBoundReport>
+  >;
+  getResponsiveSnapshots: HandlerFunction<Array<ResponsiveSnapshot & Partial<ElementBoundReport>>>;
+  runDesignAudit: HandlerFunction<NativeDesignAuditResponse>;
   loadStyleGuide: HandlerFunction<{ loaded: boolean }>;
   getStyleGuide: HandlerFunction<unknown>;
   clearStyleGuide: HandlerFunction<{ cleared: boolean }>;
+  inferStyleGuide: HandlerFunction<unknown>;
+  diffDesignTokens: HandlerFunction<unknown>;
 
   // Quality Evaluation
   evaluateQuality: HandlerFunction<unknown>;

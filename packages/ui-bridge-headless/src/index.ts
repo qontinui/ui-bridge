@@ -33,6 +33,10 @@ export {
   type LaunchColorScheme,
   type LaunchHeadlessTabOptions,
   type LaunchHeadlessTabResult,
+  type LaunchInitRouter,
+  type LaunchRecordHarOptions,
+  type LaunchRecordVideoOptions,
+  type LaunchServiceWorkersPolicy,
 } from './launcher.js';
 
 export {

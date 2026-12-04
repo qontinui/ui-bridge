@@ -12,36 +12,75 @@
 
 import type { ModalInfo, ModalStack, SnapshotModalContext, ModalDetectorConfig } from './types';
 import { classString } from '../core/class-name';
-import { readAriaLabelAttr, readAriaLabelledbyAttr } from '../core/a11y';
+import { buildElementSelector } from '../core/element-selector';
+import {
+  explicitRoleSelector,
+  hasExplicitAriaRole,
+  readAriaLabelAttr,
+  readAriaLabelledbyAttr,
+} from '../core/a11y';
+import { isContentRedacted, REDACTED_VALUE, textExcludingBoundaries } from '../core/redaction';
+
+/**
+ * §4.6: text of a node inside the modal (or its labelledby target), with any
+ * boundary it holds — or sits in — replaced by the sentinel. Every modal field
+ * that reaches `snapshot.modalStack` reads text through this.
+ */
+function safeText(node: Element | null | undefined): string | undefined {
+  if (!node) return undefined;
+  return textExcludingBoundaries(node)?.trim() || undefined;
+}
 
 // ---------------------------------------------------------------------------
 // Default selectors for common modal patterns
 // ---------------------------------------------------------------------------
 
-/** Native and ARIA modal selectors */
-const NATIVE_SELECTORS = [
-  'dialog[open]',
-  '[role="dialog"][aria-modal="true"]',
-  '[role="alertdialog"]',
+/**
+ * One way a modal is found: every element `query` matches that `accept` (when
+ * given) also accepts. A rule on a role nominates by role token
+ * (`explicitRoleSelector`, any case) and decides the role with
+ * `hasExplicitAriaRole`, so `role="Dialog"` and `role="x-custom dialog"`
+ * are dialogs — ARIA role tokens are case-insensitive and the first recognised
+ * one wins, which a `[role="dialog"]` attribute selector cannot express.
+ */
+interface ModalRule {
+  query: string;
+  accept?: (el: Element) => boolean;
+}
+
+/** Native and ARIA modal rules */
+const NATIVE_RULES: ModalRule[] = [
+  { query: 'dialog[open]' },
+  {
+    query: explicitRoleSelector(['dialog'], '[aria-modal="true"]'),
+    accept: (el) => hasExplicitAriaRole(el, 'dialog'),
+  },
+  {
+    query: explicitRoleSelector(['alertdialog']),
+    accept: (el) => hasExplicitAriaRole(el, 'alertdialog'),
+  },
 ];
 
 /** Popular component library selectors */
-const LIBRARY_SELECTORS = [
+const LIBRARY_RULES: ModalRule[] = [
   // MUI
-  '.MuiDialog-root',
-  '.MuiDrawer-root',
+  { query: '.MuiDialog-root' },
+  { query: '.MuiDrawer-root' },
   // Ant Design
-  '.ant-modal-wrap:not(.ant-modal-wrap-hidden)',
+  { query: '.ant-modal-wrap:not(.ant-modal-wrap-hidden)' },
   // Bootstrap
-  '.modal.show',
-  '.modal.fade.show',
+  { query: '.modal.show' },
+  { query: '.modal.fade.show' },
   // Chakra UI
-  '.chakra-modal__overlay',
+  { query: '.chakra-modal__overlay' },
   // Radix / shadcn
-  '[data-radix-dialog-overlay]',
-  '[data-state="open"][role="dialog"]',
+  { query: '[data-radix-dialog-overlay]' },
+  {
+    query: explicitRoleSelector(['dialog'], '[data-state="open"]'),
+    accept: (el) => hasExplicitAriaRole(el, 'dialog'),
+  },
   // Headless UI
-  '[data-headlessui-state~="open"]',
+  { query: '[data-headlessui-state~="open"]' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -63,52 +102,13 @@ function parseZIndex(value: string): number {
 }
 
 /**
- * Build a CSS selector that can uniquely target `el`.
- * Prefers #id, falls back to tag + nth-of-type.
- */
-function buildSelector(el: Element): string {
-  if (el.id) {
-    return `#${CSS.escape(el.id)}`;
-  }
-
-  // Use data-testid if available
-  const testId = el.getAttribute('data-testid');
-  if (testId) {
-    return `[data-testid="${CSS.escape(testId)}"]`;
-  }
-
-  // Fall back to role + tag + nth-of-type
-  const role = el.getAttribute('role');
-  const tag = el.tagName.toLowerCase();
-
-  if (role) {
-    const siblings = Array.from(document.querySelectorAll(`${tag}[role="${role}"]`));
-    if (siblings.length === 1) {
-      return `${tag}[role="${CSS.escape(role)}"]`;
-    }
-    const index = siblings.indexOf(el);
-    return `${tag}[role="${CSS.escape(role)}"]:nth-of-type(${index + 1})`;
-  }
-
-  // Plain tag with nth-of-type
-  const parent = el.parentElement;
-  if (parent) {
-    const sameTag = Array.from(parent.children).filter((c) => c.tagName === el.tagName);
-    if (sameTag.length === 1) {
-      return tag;
-    }
-    const idx = sameTag.indexOf(el);
-    return `${tag}:nth-of-type(${idx + 1})`;
-  }
-
-  return tag;
-}
-
-/**
  * Find title text for a modal element.
  * Checks aria-label, aria-labelledby, and heading elements inside.
  */
 function extractTitle(el: Element): string | undefined {
+  // §4.6: a modal inside a redaction boundary reports no title text at all.
+  if (isContentRedacted(el as HTMLElement)) return REDACTED_VALUE;
+
   // aria-label
   const ariaLabel = readAriaLabelAttr(el);
   if (ariaLabel) return ariaLabel;
@@ -116,35 +116,25 @@ function extractTitle(el: Element): string | undefined {
   // aria-labelledby → resolve to element text
   const labelledBy = readAriaLabelledbyAttr(el);
   if (labelledBy) {
-    const labelEl = document.getElementById(labelledBy);
-    if (labelEl?.textContent) {
-      return labelEl.textContent.trim();
-    }
+    const text = safeText(document.getElementById(labelledBy));
+    if (text) return text;
   }
 
   // First heading inside the modal
   const heading = el.querySelector('h1, h2, h3, [class*="title"], [class*="header"]');
-  if (heading?.textContent) {
-    return heading.textContent.trim();
-  }
-
-  return undefined;
+  return safeText(heading);
 }
 
 /**
  * Resolve aria-label text: direct attribute or via aria-labelledby.
  */
 function resolveAriaLabel(el: Element): string | undefined {
+  if (isContentRedacted(el as HTMLElement)) return REDACTED_VALUE;
   const direct = readAriaLabelAttr(el);
   if (direct) return direct;
 
   const labelledBy = readAriaLabelledbyAttr(el);
-  if (labelledBy) {
-    const labelEl = document.getElementById(labelledBy);
-    if (labelEl?.textContent) {
-      return labelEl.textContent.trim();
-    }
-  }
+  if (labelledBy) return safeText(document.getElementById(labelledBy));
 
   return undefined;
 }
@@ -153,9 +143,7 @@ function resolveAriaLabel(el: Element): string | undefined {
  * Determine the modal type from element attributes and class names.
  */
 function resolveType(el: Element): ModalInfo['type'] {
-  const role = el.getAttribute('role');
-
-  if (role === 'alertdialog') return 'alertdialog';
+  if (hasExplicitAriaRole(el, 'alertdialog')) return 'alertdialog';
 
   const lower = classString(el).toLowerCase();
   if (lower) {
@@ -167,7 +155,7 @@ function resolveType(el: Element): ModalInfo['type'] {
   // Check data attributes for Radix/Headless UI variants
   if (el.hasAttribute('data-radix-dialog-overlay')) return 'modal';
 
-  if (role === 'dialog') return 'dialog';
+  if (hasExplicitAriaRole(el, 'dialog')) return 'dialog';
 
   // Native <dialog> element
   if (el.tagName === 'DIALOG') return 'dialog';
@@ -233,7 +221,7 @@ function findCloseButton(el: Element): string | undefined {
       'button[aria-label*="dismiss" i], button[aria-label*="Dismiss"]'
   );
   if (ariaClose) {
-    return buildSelector(ariaClose);
+    return buildElementSelector(ariaClose);
   }
 
   // Button containing × or ✕ character
@@ -241,7 +229,7 @@ function findCloseButton(el: Element): string | undefined {
   for (const btn of buttons) {
     const text = btn.textContent?.trim() ?? '';
     if (text === '×' || text === '✕' || text === '✖' || text === 'X' || text === 'x') {
-      return buildSelector(btn);
+      return buildElementSelector(btn);
     }
   }
 
@@ -256,7 +244,7 @@ function findPrimaryAction(el: Element): string | undefined {
   // submit button
   const submit = el.querySelector('button[type="submit"]');
   if (submit?.textContent) {
-    return submit.textContent.trim();
+    return safeText(submit);
   }
 
   // Button with primary class
@@ -264,7 +252,7 @@ function findPrimaryAction(el: Element): string | undefined {
     'button.primary, button.btn-primary, button[class*="primary" i]'
   );
   if (primary?.textContent) {
-    return primary.textContent.trim();
+    return safeText(primary);
   }
 
   // Last button in a footer-like element
@@ -276,7 +264,7 @@ function findPrimaryAction(el: Element): string | undefined {
     if (footerButtons.length > 0) {
       const lastBtn = footerButtons[footerButtons.length - 1];
       if (lastBtn.textContent) {
-        return lastBtn.textContent.trim();
+        return safeText(lastBtn);
       }
     }
   }
@@ -294,9 +282,8 @@ function isEscDismissable(el: Element): boolean {
   // aria-modal dialogs are typically ESC-dismissable
   if (el.getAttribute('aria-modal') === 'true') return true;
 
-  // Alert dialogs are typically NOT ESC-dismissable (require explicit action)
-  if (el.getAttribute('role') === 'alertdialog') return false;
-
+  // Anything else — alert dialogs included, which typically require an
+  // explicit action — is not assumed ESC-dismissable.
   return false;
 }
 
@@ -304,7 +291,7 @@ function isEscDismissable(el: Element): boolean {
  * Determine if this modal blocks interaction with content behind it.
  */
 function isBlocking(el: Element, hasBackdropEl: boolean): boolean {
-  if (el.getAttribute('role') === 'alertdialog') return true;
+  if (hasExplicitAriaRole(el, 'alertdialog')) return true;
   if (el.getAttribute('aria-modal') === 'true') return true;
   if (hasBackdropEl) return true;
 
@@ -360,21 +347,22 @@ export class ModalDetector {
       };
     }
 
-    // Collect all selectors
-    const allSelectors = [
-      ...NATIVE_SELECTORS,
-      ...LIBRARY_SELECTORS,
-      ...this.config.customSelectors,
+    // Collect all rules
+    const allRules: ModalRule[] = [
+      ...NATIVE_RULES,
+      ...LIBRARY_RULES,
+      ...this.config.customSelectors.map((query) => ({ query })),
     ];
 
     // Query all matching elements, deduplicating
     const seen = new Set<Element>();
     const elements: Element[] = [];
 
-    for (const selector of allSelectors) {
+    for (const { query, accept } of allRules) {
       try {
-        const matches = Array.from(document.querySelectorAll(selector));
+        const matches = Array.from(document.querySelectorAll(query));
         for (const el of matches) {
+          if (accept && !accept(el)) continue;
           if (!seen.has(el)) {
             seen.add(el);
             elements.push(el);
@@ -400,10 +388,11 @@ export class ModalDetector {
         closeButton: this.config.detectCloseButton ? findCloseButton(el) : undefined,
         primaryAction: this.config.detectPrimaryAction ? findPrimaryAction(el) : undefined,
         escDismiss: isEscDismissable(el),
+        // Echo: the role as written, not normalized (`type` is the reading).
         role: el.getAttribute('role') ?? undefined,
         ariaLabel: resolveAriaLabel(el),
         detectedAt: now,
-        selector: buildSelector(el),
+        selector: buildElementSelector(el),
       };
 
       modalIndex++;

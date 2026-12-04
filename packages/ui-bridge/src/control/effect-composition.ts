@@ -174,6 +174,8 @@ function mergeErrors(
  *     destination, not an intermediate hop).
  *   - `errorsAppear` — the STRICTEST wins (`'none'` beats any bound; a lower
  *     `severityAtMost` ceiling beats a higher one).
+ *   - `coveredBy` — concatenated + deduped like `elementsAppear`: a workflow
+ *     whose steps open overlays absorbs the occlusion of any of them.
  *
  * The composed scope is the BROADEST across step scopes: the union of every
  * step's `elementIds`, EXCEPT that if any contributing step is whole-page
@@ -243,6 +245,7 @@ export function composeSignatures(
       predicted.navigationTo = stepPredicted.navigationTo;
     }
     predicted.errorsAppear = mergeErrors(predicted.errorsAppear, stepPredicted.errorsAppear);
+    predicted.coveredBy = mergeCriteria(predicted.coveredBy, stepPredicted.coveredBy);
 
     // Merge the scope (broadest).
     const stepScope = signature.scope;

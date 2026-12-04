@@ -11,8 +11,10 @@
 import type { ContentType, ContentRole, ContentMetadata } from '../core/types';
 import { classString } from '../core/class-name';
 import { truncateCodePoints } from '../core/text';
-import { isContentRedacted } from '../core/redaction';
+import { isContentRedacted, textExcludingBoundaries } from '../core/redaction';
 import type { UIBridgeRegistry } from '../core/registry';
+import { explicitAriaRole, hasExplicitAriaRole } from '../core/aria-role';
+import { INTERACTIVE_ROLES, queryByNonRoleOrRole } from '../core/interactive';
 
 // ============================================================================
 // Configuration
@@ -43,9 +45,11 @@ export interface ContentDiscoveryOptions {
 // ============================================================================
 
 /**
- * CSS selectors for content elements
+ * CSS selectors for content elements — the NON-ROLE part of content discovery.
+ * An element with an explicit role in {@link CONTENT_ROLES} is content too;
+ * {@link queryContentCandidates} runs both as one query.
  */
-export const CONTENT_SELECTORS = [
+export const CONTENT_NON_ROLE_SELECTORS = [
   'h1',
   'h2',
   'h3',
@@ -64,14 +68,34 @@ export const CONTENT_SELECTORS = [
   'code',
   'dd',
   'dt',
-  '[role="heading"]',
-  '[role="status"]',
-  '[role="alert"]',
   '[aria-live]',
   'legend',
   'summary',
   '[data-content-role]',
 ];
+
+/**
+ * The explicit roles that make an element content, read by ARIA's token rule
+ * (`role="Heading"`, `role="x-custom heading"`), never an exact
+ * `[role="heading"]` match.
+ */
+export const CONTENT_ROLES: readonly string[] = ['heading', 'status', 'alert'];
+
+/**
+ * Every content-discovery candidate under `root`, in document order, each
+ * once: {@link CONTENT_NON_ROLE_SELECTORS} plus the caller's
+ * `includeContentSelectors`, or an explicit role in {@link CONTENT_ROLES}.
+ */
+export function queryContentCandidates(
+  root: ParentNode,
+  includeContentSelectors: readonly string[] = []
+): HTMLElement[] {
+  return queryByNonRoleOrRole(
+    root,
+    [...CONTENT_NON_ROLE_SELECTORS, ...includeContentSelectors].join(', '),
+    CONTENT_ROLES
+  ) as HTMLElement[];
+}
 
 /**
  * CSS selectors for elements that should always be excluded
@@ -234,23 +258,8 @@ function isInteractiveElement(element: HTMLElement): boolean {
   const interactiveTags = ['button', 'input', 'select', 'textarea', 'a'];
   if (interactiveTags.includes(tag)) return true;
 
-  const role = element.getAttribute('role');
-  const interactiveRoles = [
-    'button',
-    'link',
-    'checkbox',
-    'radio',
-    'menuitem',
-    'tab',
-    'switch',
-    'slider',
-    'spinbutton',
-    'combobox',
-    'listbox',
-    'option',
-    'textbox',
-  ];
-  if (role && interactiveRoles.includes(role)) return true;
+  // The shared widget roles, by ARIA's token rule (any case, first recognised token).
+  if (hasExplicitAriaRole(element, ...INTERACTIVE_ROLES)) return true;
 
   if (element.getAttribute('contenteditable') === 'true') return true;
   if (element.hasAttribute('data-ui-element')) return true;
@@ -271,9 +280,9 @@ export function inferContentType(element: HTMLElement): ContentType {
   if (explicitRole) return roleToContentType(explicitRole as ContentRole);
 
   const tag = element.tagName.toLowerCase();
-  const role = element.getAttribute('role');
+  const role = explicitAriaRole(element);
 
-  // ARIA role-based inference
+  // ARIA role-based inference (ARIA's token rule: `role="Heading"` is a heading)
   if (role === 'heading') return 'heading';
   if (role === 'status') return 'status-message';
   if (role === 'alert') return 'status-message';
@@ -370,7 +379,7 @@ export function inferContentMetadata(element: HTMLElement): ContentMetadata {
   // Heading level: explicit data-content-level > tag > aria-level
   const explicitLevel = element.getAttribute('data-content-level');
   const tag = element.tagName.toLowerCase();
-  const role = element.getAttribute('role');
+  const role = explicitAriaRole(element);
   if (explicitLevel) {
     metadata.headingLevel = parseInt(explicitLevel, 10);
   } else if (/^h([1-6])$/.test(tag)) {
@@ -392,21 +401,40 @@ export function inferContentMetadata(element: HTMLElement): ContentMetadata {
     if (row && table) {
       const rows = Array.from(table.querySelectorAll('tr'));
       const rowIndex = rows.indexOf(row);
-      const cells = Array.from(row.children);
-      const colIndex = cells.indexOf(element);
+      const colIndex = cellColumnIndex(element);
       metadata.structuralContext = `table > row ${rowIndex} > col ${colIndex}`;
     }
   }
 
   // Stable text prefix for dynamic content
   if (metadata.dynamic && !isContentRedacted(element)) {
-    const text = element.textContent?.trim() || '';
+    // A boundary BELOW the element must not leak its first characters here:
+    // `contentMetadata` is emitted as-is.
+    const text = textExcludingBoundaries(element)?.trim() || '';
     if (text.length > 10) {
       metadata.stableTextPrefix = truncateCodePoints(text, 10);
     }
   }
 
   return metadata;
+}
+
+/**
+ * The column of a `<td>`/`<th>` within its row, or -1 when the element is not a
+ * `<td>`/`<th>` (an element typed as a table cell by `data-content-role`) or its
+ * parent is not a `<tr>`.
+ *
+ * `cellIndex` rather than `Array.from(row.children).indexOf(element)`: the
+ * latter copies the whole row for every cell, so seeding one row of N cells
+ * cost O(N^2) — 20 s for 1000 cells under jsdom (plan
+ * 2026-12-01-ui-bridge-dom-seed-cost-grows-with-page-size). Both give the same
+ * column whenever every element child of the row is a cell, and both give -1
+ * for a cell that is not a child of its `<tr>`. The one row they read apart is
+ * one holding a non-cell element (a `<script>` or `<template>` the parser
+ * allows there): `cellIndex` counts cells only, `children` counted it too.
+ */
+function cellColumnIndex(element: HTMLElement): number {
+  return element instanceof HTMLTableCellElement ? element.cellIndex : -1;
 }
 
 // ============================================================================
@@ -441,7 +469,8 @@ export function generateContentId(element: HTMLElement): string {
   // (`registerContentInRegistry`).
   const redacted = isContentRedacted(element);
   const contentLabel = redacted ? null : element.getAttribute('data-content-label');
-  const scrapedText = redacted ? '' : element.textContent?.trim() || '';
+  // A boundary BELOW the element reads as the sentinel, never its text.
+  const scrapedText = redacted ? '' : textExcludingBoundaries(element)?.trim() || '';
 
   // Headings: heading-{level}-{textSlug}
   if (contentType === 'heading') {
@@ -460,8 +489,7 @@ export function generateContentId(element: HTMLElement): string {
     if (row && table) {
       const rows = Array.from(table.querySelectorAll('tr'));
       const rowIndex = rows.indexOf(row);
-      const cells = Array.from(row.children);
-      const colIndex = cells.indexOf(element);
+      const colIndex = cellColumnIndex(element);
       const tableAnchor = table.getAttribute('data-testid') || table.id || 'table';
       return `cell-r${rowIndex}-c${colIndex}-${tableAnchor}`;
     }
@@ -495,7 +523,8 @@ export function generateContentId(element: HTMLElement): string {
  * is a text no check can read, and one card's contrast must not stand for all three.
  * An AUTHORED `data-content-id` is not numbered, as `data-ui-bridge-content` is not:
  * a suffix the author never wrote would confuse an assertion naming that id, so the
- * later element is left without a row.
+ * later element is left without a row. A holder that is a scanner registration of a
+ * node no longer in the DOM does not count: its id is taken over (ui-bridge#372).
  */
 export function registerContentInRegistry(
   registry: UIBridgeRegistry,
@@ -506,7 +535,16 @@ export function registerContentInRegistry(
   for (let n = 2; ; n++) {
     const holder = registry.getElement(id);
     if (holder === undefined) break;
-    if (holder.element === element || element.getAttribute('data-content-id')) return null;
+    if (holder.element === element) return null;
+    // A scanner-registered holder that has left the DOM no longer owns its id
+    // (ui-bridge#372): the outgoing page's heading, registered while it was
+    // still mounted, must not number or refuse the incoming page's. The
+    // ownership guard removes it only while it still points at that node.
+    if (holder.origin === 'auto' && !holder.element?.isConnected) {
+      registry.unregisterElement(id, undefined, holder.element);
+      break;
+    }
+    if (element.getAttribute('data-content-id')) return null;
     id = `${baseId}-${n}`;
   }
 
@@ -529,7 +567,8 @@ export function registerContentInRegistry(
   // scrape and the `refreshScrapedText()` re-derivation cannot drift.
   const deriveContentLabel = (el: HTMLElement): string | undefined => {
     if (isContentRedacted(el)) return undefined;
-    const raw = el.textContent?.trim();
+    // A boundary BELOW `el` reads as the sentinel (§4.6, ancestor reads).
+    const raw = textExcludingBoundaries(el)?.trim();
     const normalized = raw ? raw.replace(/\s+/g, ' ') : undefined;
     return (
       el.getAttribute('data-content-label') ||
@@ -542,7 +581,7 @@ export function registerContentInRegistry(
   // `deriveContentLabel` above uses, for the same reason.
   const deriveContent = (el: HTMLElement): string | undefined => {
     if (isContentRedacted(el)) return undefined;
-    const raw = el.textContent?.trim();
+    const raw = textExcludingBoundaries(el)?.trim();
     return raw ? raw.replace(/\s+/g, ' ') : undefined;
   };
 

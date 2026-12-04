@@ -17,6 +17,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UIBridgeRegistry, getGlobalRegistry } from '../core/registry';
 import { DefaultActionExecutor } from './action-executor';
+import { movingScrollIntoView } from './scroll-test-fixture';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { __resetForcedPseudoStateForTest, getForcedPseudoState } from './forced-hover';
 
@@ -161,7 +162,7 @@ describe('DefaultActionExecutor — forced hover', () => {
 
   it('hover → scrollIntoView / focus (read-class) → still held', async () => {
     // jsdom implements no scrolling; the verb's own outcome is not under test.
-    f.tool.scrollIntoView = () => undefined;
+    f.tool.scrollIntoView = movingScrollIntoView;
     await executor.executeAction('header', { action: 'hover' });
     const scrolled = await executor.executeAction('tool', { action: 'scrollIntoView' });
     expect(scrolled.success).toBe(true);
@@ -194,6 +195,36 @@ describe('DefaultActionExecutor — forced hover', () => {
       released: false,
       restore: 'nothing_held',
     });
+  });
+
+  it('unhover on a node that is not rendered still releases (exempt from the render gate)', async () => {
+    await executor.executeAction('header', { action: 'hover' });
+    f.header.style.display = 'none';
+    const res = await executor.executeAction('header', { action: 'unhover' });
+    expect(res.failureDetails?.errorCode).not.toBe('UB-ELEM-NOT-VISIBLE');
+    expect(res.success).toBe(true);
+    expect(res.forcedHover?.released).toMatchObject({ released: true, reason: 'explicit' });
+    expect(getForcedPseudoState()).toBeNull();
+  });
+
+  it('hover → a non-click action refused on an unrendered node → still held', async () => {
+    const hidden = document.createElement('div');
+    hidden.style.display = 'none';
+    const hiddenInput = document.createElement('input');
+    hidden.appendChild(hiddenInput);
+    root.appendChild(hidden);
+    registry.registerElement('hidden-field', hiddenInput, { type: 'input' });
+    await executor.executeAction('header', { action: 'hover' });
+    const typed = await executor.executeAction('hidden-field', {
+      action: 'type',
+      params: { text: 'x' },
+    });
+    expect(typed.success).toBe(false);
+    expect(typed.failureDetails?.errorCode).toBe('UB-ELEM-NOT-VISIBLE');
+    expect(typed.forcedHover).toBeUndefined();
+    expect(hiddenInput.value).toBe('');
+    expect(getForcedPseudoState()).not.toBeNull();
+    expect(pointerEvents(f.tool)).toBe('auto');
   });
 
   it('unhover names any element: the hold is the page’s single pointer', async () => {
@@ -463,6 +494,53 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
     expect(getForcedPseudoState()).toBeNull();
   });
 
+  it('hover runs the registry discovery rescan, so a control hidden by its own opacity is revealed with appeared: true', async () => {
+    // An own-`opacity-0` control the hover's CSS reveals, which discovery
+    // would not admit at rest: the rescanner registers it once it draws.
+    const extra = document.createElement('style');
+    extra.textContent = `.late { opacity: 0; } .group:hover .late { opacity: 1; }`;
+    document.head.appendChild(extra);
+    const late = document.createElement('button');
+    late.id = 'late';
+    late.className = 'late';
+    late.textContent = 'schedule';
+    f.group.appendChild(late);
+    makeVisible(late);
+    let lateClicks = 0;
+    late.addEventListener('click', () => (lateClicks += 1));
+    const reg = getGlobalRegistry();
+    const uninstall = reg.addDiscoveryRescanner(() => {
+      if (!reg.getElement('late') && getComputedStyle(late).opacity !== '0') {
+        reg.registerElement('late', late, { type: 'button' });
+      }
+    });
+    try {
+      expect(reg.getElement('late')).toBeUndefined();
+      const hover = await relay('header', { action: 'hover' });
+      expect(hover.success).toBe(true);
+      expect(hover.forcedHover.applied.rescanners).toBe(1);
+      expect(hover.forcedHover.applied.revealedComplete).toBe(true);
+      expect(hover.forcedHover.applied.revealed).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: 'late', appeared: true })])
+      );
+      // The new id is one a click accepts, and the write-class click releases.
+      const click = await relay('late', { action: 'click' });
+      expect(click.success).toBe(true);
+      expect(lateClicks).toBe(1);
+      expect(click.forcedHover.released).toMatchObject({
+        released: true,
+        reason: 'next-action',
+        restore: 'verified',
+      });
+      expect(click.forcedHover.released.checked).toEqual(
+        expect.arrayContaining([{ id: 'late', appeared: true, verdict: 'pass' }])
+      );
+    } finally {
+      uninstall();
+      extra.remove();
+    }
+  });
+
   it('hover honours holdMs and settleTimeoutMs on this path too', async () => {
     const res = await relay('tool', { action: 'hoverClick', params: { holdMs: 4321 } });
     expect(res.forcedHover.applied.holdMs).toBe(4321);
@@ -572,5 +650,35 @@ describe('relay getElementStateStyles — reads each state for real', () => {
     expect(getForcedPseudoState()).toBeNull();
     expect(document.activeElement).not.toBe(btn);
     expect(getComputedStyle(btn).color).toBe('rgb(0, 0, 0)');
+  });
+
+  it('with no states passed, reads every interaction state except disabled, and leaves disabled alone', async () => {
+    root = document.createElement('div');
+    const btn = document.createElement('button');
+    btn.id = 'b';
+    btn.textContent = 'b';
+    root.appendChild(btn);
+    document.body.appendChild(root);
+    getGlobalRegistry().registerElement('b', btn, { type: 'button' });
+    let disabledWrites = 0;
+    const observer = new MutationObserver((records) => {
+      for (const r of records) if (r.attributeName === 'disabled') disabledWrites += 1;
+    });
+    observer.observe(btn, { attributes: true });
+
+    const out = (await executeCommand('getElementStateStyles', { id: 'b' }, emptyBridge)) as {
+      stateStyles: Array<{ state: string }>;
+    };
+    for (const r of observer.takeRecords()) if (r.attributeName === 'disabled') disabledWrites += 1;
+    observer.disconnect();
+
+    expect(out.stateStyles.map((s) => s.state)).toEqual([
+      'default',
+      'hover',
+      'focus',
+      'focus-visible',
+      'active',
+    ]);
+    expect(disabledWrites).toBe(0);
   });
 });

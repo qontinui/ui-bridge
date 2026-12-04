@@ -29,7 +29,10 @@ import type {
  * The five terminal classifications of a predict-then-verify cycle.
  *
  * - `Confirmed`     — prediction exactly matched observation (P ⊆ O ∧ O ⊆ P).
- * - `Surprise`      — prediction held but extra unpredicted changes occurred.
+ * - `Surprise`      — prediction held but extra unpredicted changes occurred, OR
+ *                   it matched exactly but the cycle's cause is `mixed` or
+ *                   `unknown`, so the match cannot be credited to the action.
+ *                   `containment.observedSubsetPredicted` tells the two apart.
  * - `Failure`       — a predicted change simply did not happen (no active negation).
  * - `Contradiction` — a predicted change was met by its opposite (active negation).
  * - `Partial`       — part of the predicted scope was unobservable (coverage < 1).
@@ -53,8 +56,14 @@ export type ReversibilityKind = 'idempotent' | 'reversible' | 'one-way';
  * - `causal`        — the change was caused by this action.
  * - `observational` — the change happened concurrently (not caused by us).
  * - `mixed`         — both causal and concurrent changes occurred in the window.
+ * - `unknown`       — attribution could not be established: the action's
+ *                     window expired (it outlived its un-anchored bound)
+ *                     before its settle began, so concurrent observations
+ *                     after the expiry were not attributed. Never reported as
+ *                     a clean `causal`, and like `mixed` it downgrades a
+ *                     `Confirmed` outcome to `Surprise`.
  */
-export type EffectCause = 'causal' | 'observational' | 'mixed';
+export type EffectCause = 'causal' | 'observational' | 'mixed' | 'unknown';
 
 // ---------------------------------------------------------------------------
 // Predicted delta — what a signature predicts will change
@@ -85,6 +94,28 @@ export interface PredictedDelta {
   stateActivates?: string[];
   /** Named app states predicted to deactivate. */
   stateDeactivates?: string[];
+  /**
+   * Overlays this action opens or closes, named by registry id (exact or glob,
+   * e.g. `[{ id: 'menu.*' }]`). Which elements an overlay covers depends on
+   * its box, which does not exist until it opens, so no prediction written
+   * from the pre-snapshot can list them. `coveredBy` lets the prediction say
+   * "whatever this overlay turns out to cover" and the verifier resolve it
+   * from the occlusion sweep's own verdict.
+   *
+   * It absorbs ONLY a `visible` modification, and only when:
+   *   - `true → false` and the POST state reads `visibilityReason: 'occluded'`
+   *     with `occludedBy` matching a criterion's `id` (covered), or
+   *   - `false → true` and the PRE state read the same (uncovered).
+   * Any other property change on the element still needs its own prediction;
+   * `clipped`, `hidden` and every other reason never match; a DOM-descriptor
+   * occluder (`div.menu`, an unregistered overlay) never matches, so register
+   * the overlay with a `data-ui-bridge-id`. Only the criterion's `id` is read.
+   *
+   * It asserts nothing must change (P ⊆ O is untouched) — the overlay's own
+   * appearance stays an `elementsAppear` / `elementsModify` prediction. Every
+   * absorbed change is reported in {@link EffectVerification.occlusionAbsorbed}.
+   */
+  coveredBy?: IRElementCriteria[];
 }
 
 // ---------------------------------------------------------------------------
@@ -182,6 +213,15 @@ export interface EffectSignature {
   provenance?: 'declared' | 'inferred';
   /** For inferred signatures: mean measured confidence across kept consequences, 0..1. */
   confidence?: number;
+  /**
+   * This action's own transient UI (progress, spinner, busy state). A
+   * concurrent background observation that touches an element matching one of
+   * these criteria is attributed to the action, not counted as foreign
+   * activity. It is excluded from concurrent attribution ONLY — never from
+   * O ⊆ P, so a declared spinner left behind after the settle is still an
+   * unpredicted change.
+   */
+  incidental?: IRElementCriteria[];
 }
 
 // ---------------------------------------------------------------------------
@@ -230,8 +270,26 @@ export interface EffectVerification {
     /** Fraction of the predicted scope that was observable, 0..1. */
     coverage: number;
   };
+  /**
+   * Every observed `visible` change that {@link PredictedDelta.coveredBy}
+   * absorbed, in observation order: `elementId` was covered (`true → false`)
+   * or uncovered (`false → true`) by the registered occluder `by`. Present
+   * (possibly empty) whenever the prediction carried `coveredBy`, absent
+   * otherwise. Absorbed changes are a reported class, never silently dropped.
+   */
+  occlusionAbsorbed?: OcclusionAbsorption[];
   /** Attribution of the observed delta to this action. */
   cause: EffectCause;
   /** Wall-clock duration of the verify cycle, ms. */
   durationMs: number;
+}
+
+/** One `visible` change absorbed by {@link PredictedDelta.coveredBy}. */
+export interface OcclusionAbsorption {
+  /** The element whose visibility changed. */
+  elementId: string;
+  /** The registered occluder id (`occludedBy`) that covered it. */
+  by: string;
+  /** `covered`: `true → false`; `uncovered`: `false → true`. */
+  direction: 'covered' | 'uncovered';
 }

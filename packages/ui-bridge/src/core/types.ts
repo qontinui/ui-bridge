@@ -23,6 +23,7 @@ import type { SnapshotUndoContext } from '../undo/types';
 import type { SnapshotShortcutContext } from '../shortcuts/types';
 import type { Scrubbed } from './redaction';
 import type { Observation } from '../observation/observation';
+import type { DensityLandmark } from '../density/schema';
 // Snapshot identity (plan `2026-08-20-ui-bridge-snapshot-identity-and-selector-candidates`
 // Phase 1). `snapshot-signature` imports nothing, so this creates no cycle.
 import type { SnapshotFreshness, SnapshotSignature } from './snapshot-signature';
@@ -122,9 +123,12 @@ export interface ElementState {
    */
   enabled: boolean;
   /**
-   * The native DOM `disabled` IDL property ONLY (`<button disabled>`,
-   * `<input disabled>`, …). `false` for elements that have no such property.
-   * This is the signal that actually stops the browser dispatching events.
+   * Native disabled as the browser applies it: the element's own `disabled`
+   * property (`<button disabled>`, `<input disabled>`, …) or inherited
+   * `:disabled` (a control in a `<fieldset disabled>` outside its first
+   * `<legend>`, an `<option>` in an `<optgroup disabled>`). `false` for
+   * elements that can be neither. This is the signal that actually stops the
+   * browser dispatching events.
    */
   disabled: boolean;
   /**
@@ -139,8 +143,13 @@ export interface ElementState {
   /** ARIA role attribute value (e.g. "tablist", "tab", "button") */
   role?: string;
   /**
-   * Computed accessible name (aria-label > aria-labelledby > associated label
-   * > title > text). §4.6 CONTENT-bearing — `Scrubbed<string>`: a raw DOM
+   * Computed accessible name, `core/a11y` `resolveAccessibleName`: the W3C
+   * accname order (aria-labelledby > aria-label > associated / wrapping
+   * label > subtree text > title), then a text-like input's placeholder, then
+   * a derived name (data-testid, id, icon token). `nameSource` names the rung;
+   * its attribution (`attributeNameSource`) tests aria-label before
+   * aria-labelledby and title before subtree text, which only matters when two
+   * rungs yield the same string. §4.6 CONTENT-bearing — `Scrubbed<string>`: a raw DOM
    * string cannot be assigned here, only a value routed through the
    * `core/redaction` minters (`scrubContent`).
    */
@@ -176,8 +185,13 @@ export interface ElementState {
   textContent?: Scrubbed<string>;
   /** Inner HTML of the element (sanitized) */
   innerHTML?: string;
-  /** href for anchor elements */
-  href?: string;
+  /**
+   * href for anchor elements. §4.6 CONTENT-bearing — `Scrubbed<string>`: a
+   * URL can carry a secret (`/reset?token=…`), so inside a
+   * `data-bridge-redact` boundary it collapses to the sentinel, exactly as the
+   * render-log's `attributes.href` does.
+   */
+  href?: Scrubbed<string>;
   /**
    * All `data-*` attributes of the element, keyed camelCase per
    * `HTMLElement.dataset` (e.g. `data-claude-session-id` →
@@ -203,6 +217,27 @@ export interface ElementState {
   ariaExpanded?: boolean;
   /** ARIA checked state (switches, checkboxes with role="switch"/"checkbox", can be true/false/'mixed') */
   ariaChecked?: boolean | 'mixed';
+  /**
+   * Whether this element is busy: `true` only when the element's OWN
+   * `aria-busy` attribute is the literal `"true"`; every other value
+   * (`"false"`, `""`, `"yes"`, …) and absence read `false`.
+   *
+   * Always set, unlike the set-only-when-present `ariaPressed` /
+   * `ariaExpanded`: WAI-ARIA defines `aria-busy` as a global state whose
+   * default is `false` on every element, so absence is a reading ("not busy"),
+   * not "not applicable". Leaving it `undefined` would make a wait on
+   * `{ state: { ariaBusy: false } }` hang on every element that never declared
+   * the attribute.
+   *
+   * Only the element's own attribute is read; a busy ANCESTOR does not make
+   * this element busy. Page-wide busy regions are the idle detector's signal
+   * (`idle/loading-indicators.ts`), which reads the same attribute for a
+   * different question — "is the page loading" versus "is this element" — so
+   * both can be true without contradiction. The request-scoped attribute
+   * projection (`core/element-projection.ts`) still reports the raw attribute
+   * value when asked.
+   */
+  ariaBusy: boolean;
   /** Computed styles relevant for automation and visual debugging */
   computedStyles?: {
     // Visibility & interaction
@@ -233,13 +268,36 @@ export interface ElementState {
     borderColor: string;
     borderWidth: string;
     borderRadius: string;
+    // Sizing, flex and box model — optional, and NOT filled by snapshots or
+    // the render log (`projectComputedStyles` keeps the base set). Only
+    // `projectExtendedComputedStyles` (core/computed-styles.ts), read by the
+    // `matches_isolated_render` component capture, fills them.
+    width?: string;
+    height?: string;
+    minWidth?: string;
+    maxWidth?: string;
+    minHeight?: string;
+    maxHeight?: string;
+    flexGrow?: string;
+    flexShrink?: string;
+    flexBasis?: string;
+    flexDirection?: string;
+    boxSizing?: string;
+    overflowX?: string;
+    overflowY?: string;
+    fontFamily?: string;
   };
   /** Whether the element is required (form controls only) */
   required?: boolean;
   /** HTML5 constraint validation state (form controls only) */
   validationState?: {
     valid: boolean;
-    validationMessage?: string;
+    /**
+     * §4.6 VALUE-bearing — `Scrubbed<string>`: a browser's message can quote
+     * the entered value (e.g. an email field's "include an '@' in 'x'"), so it
+     * is hidden wherever the value is (password fields and boundaries).
+     */
+    validationMessage?: Scrubbed<string>;
     valueMissing?: boolean;
     typeMismatch?: boolean;
     patternMismatch?: boolean;
@@ -250,14 +308,19 @@ export interface ElementState {
     stepMismatch?: boolean;
     customError?: boolean;
   };
-  /** HTML5 constraint attributes (form controls only) */
+  /**
+   * HTML5 constraint attributes (form controls only). The string attributes
+   * are §4.6 CONTENT-bearing — `Scrubbed<string>`: inside a boundary every
+   * attribute value collapses (as the render-log `attributes` record does);
+   * the numeric lengths carry no text.
+   */
   constraints?: {
-    pattern?: string;
+    pattern?: Scrubbed<string>;
     minLength?: number;
     maxLength?: number;
-    min?: string;
-    max?: string;
-    step?: string;
+    min?: Scrubbed<string>;
+    max?: Scrubbed<string>;
+    step?: Scrubbed<string>;
   };
   /**
    * Media observation for images, video, canvas, SVG elements. Already
@@ -269,13 +332,20 @@ export interface ElementState {
   /** Whether this element is within the viewport bounds (separate from `visible` which also checks display/opacity) */
   inViewport?: boolean;
   /**
-   * Why `visible` is false, when it is. `visible` folds six different
+   * Why `visible` is false, when it is. `visible` folds seven different
    * causes together (zero-size, `display:none`, `visibility:hidden`,
-   * `opacity:0`, out-of-viewport, covered by another element) and a
-   * consumer reading the bare boolean cannot tell "scrolled away" from
-   * "a widget is on top of it" — which are opposite bugs.
+   * `opacity:0`, out-of-viewport, cut off by an ancestor's overflow,
+   * covered by another element) and a consumer reading the bare boolean
+   * cannot tell "scrolled away" from "a widget is on top of it" — which
+   * are opposite bugs.
+   *
+   * `clipped` — every sampled point lies outside the region the element's
+   * containing-block chain lets it paint into (a nav item scrolled out of
+   * its sidebar, text past a `truncate` parent). Nothing covers it, so no
+   * `occludedBy` accompanies it; `clipScrollable` says whether scrolling
+   * reveals it.
    */
-  visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'no-layout';
+  visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'clipped' | 'no-layout';
   /**
    * Identifier of the element painting on top of this one, when the
    * hit-test found anything covering it. The UI Bridge registry id where
@@ -288,8 +358,31 @@ export interface ElementState {
    * vanished.
    */
   occludedBy?: string;
-  /** Share of the sampled points another element owns, 0-100. */
+  /**
+   * Share of the sampled points another element owns, 0-100 — measured over
+   * the points inside the element's clip box only, so a partly clipped label
+   * is not reported as partly covered.
+   */
   occludedPct?: number;
+  /**
+   * Share of the sampled points an ancestor's overflow cuts off, 0-100.
+   * Present only when above 0. `100` pairs with `visibilityReason: 'clipped'`;
+   * below it `visible` follows the occlusion verdict over the in-clip points
+   * (a truncated label nothing covers stays `visible: true`). Clipping is never
+   * occlusion and names no occluder.
+   */
+  clippedPct?: number;
+  /**
+   * Whether every ancestor that clipped a sample is `auto`/`scroll` on the
+   * axis it clipped — i.e. the user can scroll the clipped part into view.
+   * `false` for an `overflow: hidden` / `clip` cut (truncated text). Present
+   * only alongside `clippedPct`.
+   *
+   * A bound, not a proof: it can over-report. Content cut on the side BEFORE a
+   * scroller's scroll origin (above or left of it, or right of / below it on a
+   * reversed axis) reads `true` although no scroll can reveal it.
+   */
+  clipScrollable?: boolean;
   /**
    * Laid-out content width vs. the visible box, in CSS pixels. When
    * `scrollWidth > clientWidth` the text is horizontally truncated —
@@ -824,7 +917,13 @@ export interface RegisteredElement {
   type: ElementType;
   /** Human-readable label */
   label?: string;
-  /** Available standard actions for this element */
+  /**
+   * Available standard actions for this element. On a registry row whose
+   * actions were not declared, this is an accessor that re-infers the list
+   * from the live node on EVERY read and returns a new array each time, so
+   * never compare it by reference or mutate it in place; assigning it declares
+   * a list.
+   */
   actions: StandardAction[];
   /** Custom actions specific to this element */
   customActions?: Record<string, CustomAction>;
@@ -1728,8 +1827,10 @@ export interface ActionFailureDetails {
   timeoutMs?: number;
   /**
    * Why the element was disabled (set on disabled-signal failure paths).
-   * `native` = the element's `disabled` DOM property/attribute is set;
-   * `aria` = `aria-disabled="true"` without a native disabled property;
+   * `native` = the element is natively disabled: its own `disabled`
+   *   property, or inherited `:disabled` (a `<fieldset disabled>` outside its
+   *   first `<legend>`, an `<optgroup disabled>`);
+   * `aria` = `aria-disabled="true"` without native disabled;
    * `pointer-none` = effective `pointer-events: none` blocks interaction.
    * Precedence when several apply: native > aria > pointer-none.
    */
@@ -1960,6 +2061,28 @@ export interface SnapshotRegistrationMetadata {
    * `activeTab` by the runner's snapshot handler for the same reason.
    */
   route?: string;
+  /**
+   * How many content elements (headings, paragraphs, cells — anything that
+   * passed `shouldRegisterContent`) are on the page with NO row, because a
+   * registration cap was full: the injected seeder's 500, or an embedded
+   * `useAutoRegister`'s `contentDiscovery.maxContentElements`. Exact, not a
+   * lower bound, and current: a refused element that later gets a row leaves
+   * the count. A check that reads text rows (`text_over_image_contrast`) has not
+   * seen the whole page when this is above 0. A number only — no page text.
+   *
+   * Exact across sources: it is the union of every source's refused elements,
+   * less any that left the page or that some source (another hook, the seeder)
+   * has since given a row, so two sources over one page do not double-count.
+   * Each source re-derives its set on its own passes, so an element that stops
+   * being registrable without leaving the page (its text cleared) stays counted
+   * until that source's next pass.
+   *
+   * This SDK sends it once every counting source has measured, 0 when nothing
+   * was refused. ABSENT is UNKNOWN, never 0: an SDK that predates the field, or
+   * a source that has not measured yet (a hook before its first content pass,
+   * any source right after a registry `clear()`).
+   */
+  contentDropped?: number;
 }
 
 /**
@@ -2150,7 +2273,7 @@ export interface BridgeSnapshot {
     accessibleName?: Scrubbed<string>;
     /**
      * WHICH RUNG produced `accessibleName` — `'aria-label'`, `'aria-labelledby'`,
-     * `'label'`, `'title'`, `'text'`, `'derived'`, or `'none'`.
+     * `'label'`, `'title'`, `'placeholder'`, `'text'`, `'derived'`, or `'none'`.
      *
      * Always present. `'none'` is an explicit statement that the element has no
      * name, which is a finding the page owner should act on — before this field
@@ -3253,7 +3376,43 @@ export interface ExtendedComputedStyles {
 /**
  * Interaction state name for state variation capture
  */
-export type InteractionStateName = 'default' | 'hover' | 'focus' | 'active' | 'disabled';
+export type InteractionStateName =
+  | 'default'
+  | 'hover'
+  | 'focus'
+  | 'focus-visible'
+  | 'active'
+  | 'disabled';
+
+/**
+ * Why an element did not count as holding focus.
+ * - `'not_focused'`: `el.focus()` did not land on it (a non-focusable,
+ *   disabled or inert element, or a focus handler that moved focus elsewhere).
+ * - `'document_unfocused'`: it IS the focused element of its document, but the
+ *   document does not have focus (`document.hasFocus()` is `false`: another
+ *   window or app is in front), or, in a frame, the frame element does not
+ *   hold focus in its parent. The browser draws no focus ring then.
+ */
+export type FocusNotHeldReason = 'not_focused' | 'document_unfocused';
+
+/**
+ * A caveat on a FORCED `focus-visible` entry. `'document_unfocused'`: the
+ * element was the focused element of its document, but the document (or its
+ * frame) had no focus — typically a background window. The ring was forced and
+ * the rules the rewrite reaches applied, but any rule that also needs the real
+ * `:focus` (for example `:focus:focus-visible`) could not match.
+ */
+export type FocusCaveat = 'document_unfocused';
+
+/**
+ * Whether the browser's own `:focus-visible` matched an element while the
+ * inspector held it focused. A {@link FocusNotHeldReason} when the element did
+ * not hold focus: there is no focus appearance to classify. `'unknown'` when
+ * the match could not be read (an engine without the selector makes `matches`
+ * throw). None of these is ever reported as `false`, which means the
+ * pointer-focus appearance.
+ */
+export type FocusVisibleMatch = boolean | FocusNotHeldReason | 'unknown';
 
 /**
  * Style diff entry: a property that changed from default state
@@ -3271,6 +3430,49 @@ export interface StateStyles {
   state: InteractionStateName;
   styles: ExtendedComputedStyles;
   diffFromDefault: StyleDiff[];
+  /**
+   * Present on the `focus` entry only: whether the browser's own
+   * `:focus-visible` matched while `el.focus()` held the element, read by
+   * `el.matches(':focus-visible')` before the focus was restored. `false`
+   * means the `focus` entry's styles are the `:focus`-without-`:focus-visible`
+   * appearance (Chromium answers `false` to a programmatic focus that follows
+   * a pointer focus); the `focus-visible` entry forces the other appearance.
+   * `'not_focused'`: the focus never landed, so the entry's styles are the
+   * unfocused ones. `'document_unfocused'`: the focus landed but the document
+   * (or its frame) has no focus, so no focus ring is drawn.
+   */
+  focusVisible?: FocusVisibleMatch;
+  /**
+   * Present on the `focus-visible` entry only: whether `:focus-visible` was
+   * forced, decided at apply time right after `el.focus()`. `false` means the
+   * focus did not land and nothing was forced (`notForcedReason`). It is
+   * `true` when the focus landed, even in a document or frame without focus;
+   * `focusCaveat` then says so.
+   */
+  forced?: boolean;
+  /**
+   * Present on the `focus-visible` entry when `forced` is `false`:
+   * `'not_focused'` — the focus did not land, so the element can never draw a
+   * focus ring.
+   */
+  notForcedReason?: 'not_focused';
+  /**
+   * Present on the `focus-visible` entry when it was forced while the document
+   * or its frame had no focus: see {@link FocusCaveat}. It is fixed when the
+   * state is applied, while `focused` is read later, with the styles, so the
+   * two can disagree: `focused` is usually `false` alongside the caveat, but
+   * can be `true` if the window gained focus in between (and `focused` can be
+   * `false` without the caveat if the window lost focus, or something moved
+   * the focus, in between).
+   */
+  focusCaveat?: FocusCaveat;
+  /**
+   * Present on the `focus-visible` entry only: whether the element held focus
+   * when its styles were read (after the force and a frame). `forced: true`
+   * with `focused: false` means the focus moved away in between (a focus
+   * handler, an app timer): the styles carry the forced ring without focus.
+   */
+  focused?: boolean;
 }
 
 /**
@@ -3283,6 +3485,53 @@ export interface PseudoElementStyles {
 }
 
 /**
+ * How one design property value relates to the page's design tokens (CSS
+ * custom properties). See `ai/design-tokens.ts` for the full rules.
+ */
+export interface TokenAttribution {
+  /**
+   * Tokens a declaration that applies to the element references with `var()`
+   * for this property, and whose resolved value the computed value equals (the
+   * declaration won the cascade).
+   */
+  derived?: string[];
+  /** `derived` through an ancestor's declaration of this inherited property. */
+  via?: 'inherited';
+  /** `derived` through `calc()`, another function, or a multi-value shorthand. */
+  expression?: true;
+  /**
+   * Tokens such declarations reference when none of them computes to the
+   * element's value (and they are comparable): they lost the cascade.
+   */
+  overridden?: string[];
+  /**
+   * Tokens such declarations reference when none could be compared with the
+   * element's value (a percentage without layout, a token that does not
+   * resolve). Neither derived nor overridden.
+   */
+  unverified?: string[];
+  /**
+   * Tokens of a compatible family whose root value equals this computed value
+   * (at most 8). Can be coincidence.
+   */
+  matches?: string[];
+  /** How many tokens matched, when more than `matches` lists. */
+  matchCount?: number;
+  /** An inherited property whose value comes unchanged from the parent, from no token. */
+  inherited?: true;
+  /**
+   * With `inherited`, where the value came from: `literal` (an ancestor
+   * declares it without `var()`), `initial` (no author declaration: the
+   * user-agent default), or `unknown` (an ancestor's `var()` could not be
+   * confirmed, or the walk stopped at its depth cap).
+   */
+  inheritedFrom?: 'literal' | 'initial' | 'unknown';
+}
+
+/** Per design property, its token attribution; a property with none is absent. */
+export type TokenMatches = Partial<Record<keyof ExtendedComputedStyles, TokenAttribution>>;
+
+/**
  * Full design data for a single element
  */
 export interface ElementDesignData {
@@ -3292,7 +3541,28 @@ export interface ElementDesignData {
   styles: ExtendedComputedStyles;
   stateVariations?: StateStyles[];
   pseudoElements?: PseudoElementStyles[];
+  /**
+   * Custom properties the element itself declares (by rule or inline). Tokens
+   * from the root and from ancestor scopes are reported once per response
+   * (`tokens`, `scopes`), not repeated per element.
+   */
   customProperties?: Record<string, string>;
+  /**
+   * Token attribution of the element's design properties, present when the
+   * element was read with a stylesheet index (every design route does). An
+   * empty object means no property relates to a token.
+   */
+  tokenMatches?: TokenMatches;
+  /**
+   * The token scopes (ancestors that re-declare tokens) the element sits in,
+   * outermost first; ids into the response's `scopes`.
+   */
+  tokenScopes?: string[];
+  /**
+   * `uncovered` when the element is outside the indexed document (a shadow
+   * tree, or detached), so its tokens were not analysed.
+   */
+  tokenAnalysis?: 'uncovered';
   className?: string;
   classes?: string[];
   rect: {
@@ -3301,7 +3571,221 @@ export interface ElementDesignData {
     width: number;
     height: number;
   };
+  /**
+   * The element's place in the page, read only for `/design/evaluate` (the
+   * structural quality metrics read it; `collectDesignData` with
+   * `structure: true`). Absent on every other design route, and on design data
+   * a caller built by hand — a metric that needs it then reports what it could
+   * not measure instead of a score it did not earn.
+   */
+  structure?: ElementStructure;
 }
+
+/** The kind of functional group an element belongs to (`ElementStructure.group`). */
+export type QualityGroupKind =
+  | 'search'
+  | 'form'
+  | 'table'
+  | 'toolbar'
+  | 'dialog'
+  | 'nav'
+  | 'list'
+  | 'region';
+
+/**
+ * Why an element is not rendered (`ElementStructure.hiddenReason`): the
+ * canonical visibility verdict's `hidden` (display none, visibility hidden,
+ * opacity 0 on it or an ancestor) and `no-layout` (no box), plus `clipped` for
+ * an element an ancestor's overflow clips away entirely with no scroll to
+ * bring it back (the visually-hidden pattern), and `detached`.
+ */
+export type QualityHiddenReason = 'hidden' | 'no-layout' | 'clipped' | 'detached';
+
+/**
+ * Structure the quality metrics read beside an element's rect and styles:
+ * whether it is rendered, its nearest registered ancestor, its scroll extent,
+ * its scrubbed text (text-bearing elements only), and the functional group
+ * (form, search, table, ...) it sits in. All rects are viewport-relative, as
+ * `ElementDesignData.rect` is.
+ */
+export interface ElementStructure {
+  /** Lower-case tag name. */
+  tagName: string;
+  /** Computed ARIA role, when one resolves. */
+  role?: string;
+  /** The nearest ancestor that is also in the evaluated batch. */
+  parentId?: string;
+  /**
+   * False when the element is not rendered (see `hiddenReason`). An element
+   * that is rendered but outside the viewport is `true`: off-screen is a
+   * position, not a visibility.
+   */
+  visible: boolean;
+  hiddenReason?: QualityHiddenReason;
+  /** Share of the element another element paints over, 0-100 (in-viewport elements only). */
+  occludedPct?: number;
+  scrollWidth: number;
+  clientWidth: number;
+  scrollHeight: number;
+  clientHeight: number;
+  /** Computed `text-overflow` (`clip`, `ellipsis`, ...). */
+  textOverflow?: string;
+  /** An ancestor below the page root scrolls or clips horizontally, registered or not. */
+  insideHorizontalScroller?: boolean;
+  /** A direct DOM child is a table or grid (tag `table`, role table/grid/treegrid), registered or not. */
+  holdsGridDirectly?: boolean;
+  /**
+   * Whether a truncated value has a way back to its full form that a sighted
+   * reader can reach: a non-blank `title` on the element itself, or an
+   * enclosing (or own) `<abbr>` with a non-blank `title`. The attribute value
+   * is checked for non-blankness only; no text is emitted. An `aria-label` is
+   * not one: it reaches assistive technology only and never shows the clipped
+   * text.
+   */
+  fullValueRecovery?: { title: boolean; abbr: boolean };
+  /**
+   * Whitespace-normalised text, read through the redaction-safe reader
+   * (`readScrubbedText`) and capped; only for text-bearing elements (headings,
+   * paragraphs, labels, header cells, captions, buttons, links, selects). The redaction
+   * sentinel when the element is inside a redaction boundary.
+   */
+  text?: string;
+  /** The `type` attribute of a `button` or `input`. */
+  controlType?: string;
+  /**
+   * The `aria-level` attribute (1-6) of an element with role `heading`, when
+   * it parses; a heading level for a non-`h1`-`h6` heading
+   * (`<div role="heading" aria-level="2">`).
+   */
+  ariaLevel?: number;
+  /**
+   * The nearest landmark ancestor in the DOM (the element itself included),
+   * registered or not; null when none. Starts from the density metric's rule
+   * (`density/structure.ts` `landmarkOfRole` / `landmarkOfTag`: an explicit
+   * landmark role wins; a `header` / `footer` is banner / contentinfo only
+   * outside `article`/`aside`/`main`/`nav`/`section`), plus role-aware
+   * ancestor scoping that density's tag-only input cannot see (an ancestor's
+   * explicit sectioning role scopes; any other explicit role, `none` /
+   * `presentation` / `generic` included, removes its tag's scoping).
+   * Collection sets it on every element, so absent means "not collected",
+   * never "no landmark".
+   *
+   * Contract for design data built or posted by a producer other than this
+   * package's collection: set `landmark` on every element whose ancestry you
+   * know. It is the ONLY ancestry the quality metrics read for page chrome —
+   * `parentId` is not walked (the primary-content and disproportionate-space
+   * metrics stopped deriving chrome from the registered parent chain). So a
+   * leaf posted with `parentId` pointing into a registered `header` / `nav`
+   * but no `landmark` is classified by its own tag, role and group alone, and
+   * counts as prose / other, not chrome, in `primary-below-fold`'s `above`
+   * partition (the score is unaffected). Send `null` for a known "no
+   * landmark"; leave it absent only when the ancestry is genuinely unknown.
+   */
+  landmark?: DensityLandmark | null;
+  /** The nearest functional group ancestor (or the element itself). */
+  group?: {
+    /** The group element's registered id, else `<kind>#<n>` in document order. */
+    key: string;
+    kind: QualityGroupKind;
+    rect: { x: number; y: number; width: number; height: number };
+    /** The group's accessible label, or its labelled section's, scrubbed. */
+    label?: string;
+    /**
+     * A `list` group's item count, of rendered items only: the `li` /
+     * `role=listitem` elements whose nearest list is this one (a nested list's
+     * items, and those of a `ul[role=menu]` inside it, are not counted), or for
+     * a `role=feed` its top-level `article` / `role=article` children, else
+     * every top-level child. Absent on every other kind, and on design data a
+     * caller built by hand — a list without it is not ranked as the primary
+     * content (its items were not read).
+     */
+    itemCount?: number;
+    /**
+     * True on a `list` group that sits inside another list group (a tag list in a
+     * result card). The enclosing list is found by walking outward past lists too
+     * small to be primary content, so a tag list in a 2-item facet list in a
+     * 10-item results list is nested in the results, however far out they are.
+     */
+    nestedInList?: boolean;
+    /**
+     * True on a `list` group inside the page's own chrome, decided by the
+     * list's collected landmark (the same resolver as `landmark`): any
+     * landmark but `main` — `banner`, `navigation`, `contentinfo`,
+     * `complementary`. So a `header` / `footer` counts only when unscoped (one
+     * inside `main`, `article`, `section`, `aside`, `nav` or an ancestor with
+     * such a role is not a landmark), and an `aside` always does. A link list
+     * there is not the page's answer. A footer no landmark marks is not caught.
+     */
+    pageChrome?: boolean;
+  };
+  /**
+   * What is painted BEHIND the element, read in the page at collection time
+   * (`ai/design-backdrop.ts`): its paint ancestors' backgrounds composited up
+   * to the first opaque layer, else the page canvas (`core/page-canvas.ts`).
+   * The element's own background is NOT folded in; the metrics composite it.
+   * Absent means "not read" (hand-built design data, `ui-bridge-native`),
+   * never "white".
+   */
+  backdrop?: ElementBackdrop;
+}
+
+/**
+ * `ElementStructure.backdrop`.
+ *
+ * - `color`: an opaque `rgb()` colour. `from: 'ancestor'` — a painted paint
+ *   ancestor resolved it (the body included, when the root paints and so the
+ *   body's background is not propagated to the canvas); `'canvas'` — the walk
+ *   reached the canvas, painted by the root's or (with a transparent root) the
+ *   body's background; `'canvasDefault'` — nothing painted, so it is the
+ *   `Canvas` colour of the root's `color-scheme`. `groupOpacity` is the
+ *   product of the `opacity` of the element and every paint ancestor between
+ *   it and the resolved layer (`body` and `html` included); a
+ *   reader flattens the element's own paint first (its text over its own
+ *   fill), then fades that group by it over `color`
+ *   (`specs/quality/backdrop.ts` `throughBackdrop`; exact when the faded
+ *   ancestors paint nothing themselves, an approximation when one also paints).
+ * - `unmeasured`: no colour is claimed. `image` — a layer reached carries a
+ *   `background-image` (it paints above its own colour); `unparseable` — a
+ *   layer's colour, or the page's, is outside the colour grammar; `escapes` —
+ *   the element, or an out-of-flow (`absolute` / `fixed`) ancestor below the
+ *   resolved layer, is outside the box of a painted layer between it and the
+ *   resolved layer (that layer included), so that paint is not under it; or
+ *   it, or such an
+ *   ancestor, is `position: fixed` over the canvas (scrolled content passes
+ *   under it); or it sits in the top layer with no paint parent. An
+ *   `absolute` element over the canvas is measured: the canvas has no box and
+ *   lies under the whole page, so ordinary page content is not flagged.
+ *
+ * Blind spot: the walk follows paint ANCESTORS only. A foreign layer that is
+ * not an ancestor (a positioned sibling underneath, an in-flow element over a
+ * negatively z-indexed sibling) is not seen; out-of-flow elements are caught
+ * by `escapes`, in-flow ones are read from their ancestors. `contrast_meets_wcag`
+ * hit-tests the paint stack instead.
+ */
+export type ElementBackdrop =
+  | {
+      kind: 'color';
+      /** `rgb(r, g, b)`, channels rounded. */
+      color: string;
+      from: 'ancestor' | 'canvas' | 'canvasDefault';
+      groupOpacity: number;
+      /**
+       * The exact chain, served only when `groupOpacity < 1` (with every
+       * opacity 1 the chain is exactly "the element's pixel over `color`").
+       * An affine map on PREMULTIPLIED `[r, g, b, a]` (channels 0-255, alpha
+       * 0-1): `shown = m·v + c`, `m` a row-major 4x4. Its input `v` is the
+       * element's own isolated pixel — its content composited over its own
+       * fill, BEFORE its own opacity; the map applies the element's own
+       * opacity and every ancestor's fill and opacity up to the canvas. `c`
+       * is the map of nothing, the unrounded `color`. Entries are rounded to 6
+       * decimals (at most 228 bytes for the whole backdrop). Without it a reader fades by `groupOpacity` over
+       * `color`, exact only when the faded ancestors paint nothing. A map that
+       * is present but not 16 + 4 finite numbers is a corrupt backdrop: the
+       * metrics count it unmeasured (`unparseable`), never read it as zeros.
+       */
+      map?: { m: number[]; c: number[] };
+    }
+  | { kind: 'unmeasured'; reason: 'image' | 'unparseable' | 'escapes' };
 
 /**
  * Design snapshot at a specific viewport width

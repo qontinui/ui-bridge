@@ -7,6 +7,7 @@ semantic snapshots, and assertion capabilities.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
 
 from .ai_types import (
     AIDiscoveredElement,
+    AssertionRange,
     AssertionRequest,
     AssertionResult,
     AssertionType,
@@ -267,22 +269,40 @@ class AsyncAIClient:
 
     async def assert_that(
         self,
-        target: str,
+        target: str | SearchCriteria,
         assertion: str | AssertionType,
         expected: Any = None,
         *,
         timeout: int | None = None,
         message: str | None = None,
+        fuzzy: bool | None = None,
+        attribute_name: str | None = None,
+        property_name: str | None = None,
+        allowed_values: list[str] | None = None,
+        range: AssertionRange | dict[str, float] | None = None,
+        token_path: str | None = None,
+        related_target: str | SearchCriteria | None = None,
+        min_gap: float | None = None,
     ) -> AssertionResult:
         """
         Make an assertion about an element.
 
         Args:
-            target: Element ID or natural language description
+            target: Element ID, natural language description, or ``SearchCriteria``
             assertion: Assertion type (e.g., "visible", "hidden", "enabled")
             expected: Expected value (for hasText, hasValue, count, etc.)
             timeout: Wait timeout in milliseconds
             message: Custom failure message
+            fuzzy: Use fuzzy matching for the element search
+            attribute_name: Attribute to read (``attribute``)
+            property_name: CSS property to read (``cssProperty``,
+                ``cssPropertyInSet``, ``cssPropertyRange``, ``tokenCompliance``)
+            allowed_values: Allowed values (``cssPropertyInSet``)
+            range: ``{"min": ..., "max": ...}`` bounds (``cssPropertyRange``)
+            token_path: Design-token path (``tokenCompliance``)
+            related_target: The element a spatial check compares with
+                (``noOverlap``, ``minSpacing``; required for both)
+            min_gap: Minimum gap in pixels (``minSpacing``)
 
         Returns:
             AssertionResult with pass/fail status
@@ -298,6 +318,14 @@ class AsyncAIClient:
             expected=expected,
             timeout=timeout,
             message=message,
+            fuzzy=fuzzy,
+            attribute_name=attribute_name,
+            property_name=property_name,
+            allowed_values=allowed_values,
+            range=AssertionRange.model_validate(range) if range is not None else None,
+            token_path=token_path,
+            related_target=related_target,
+            min_gap=min_gap,
         )
         data = await self._client._request(
             "POST",
@@ -306,61 +334,110 @@ class AsyncAIClient:
         )
         return AssertionResult.model_validate(data)
 
-    async def assert_visible(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    async def assert_visible(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert element is visible."""
         return await self.assert_that(target, AssertionType.VISIBLE, timeout=timeout)
 
-    async def assert_hidden(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    async def assert_hidden(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert element is hidden."""
         return await self.assert_that(target, AssertionType.HIDDEN, timeout=timeout)
 
-    async def assert_enabled(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    async def assert_enabled(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert element is enabled."""
         return await self.assert_that(target, AssertionType.ENABLED, timeout=timeout)
 
-    async def assert_disabled(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    async def assert_disabled(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert element is disabled."""
         return await self.assert_that(target, AssertionType.DISABLED, timeout=timeout)
 
     async def assert_has_text(
-        self, target: str, text: str, *, timeout: int | None = None
+        self, target: str | SearchCriteria, text: str, *, timeout: int | None = None
     ) -> AssertionResult:
         """Assert element has exact text."""
         return await self.assert_that(target, AssertionType.HAS_TEXT, text, timeout=timeout)
 
     async def assert_contains_text(
-        self, target: str, text: str, *, timeout: int | None = None
+        self, target: str | SearchCriteria, text: str, *, timeout: int | None = None
     ) -> AssertionResult:
         """Assert element contains text."""
         return await self.assert_that(target, AssertionType.CONTAINS_TEXT, text, timeout=timeout)
 
     async def assert_has_value(
-        self, target: str, value: str, *, timeout: int | None = None
+        self, target: str | SearchCriteria, value: str, *, timeout: int | None = None
     ) -> AssertionResult:
         """Assert input element has value."""
         return await self.assert_that(target, AssertionType.HAS_VALUE, value, timeout=timeout)
 
-    async def assert_exists(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    async def assert_exists(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert element exists."""
         return await self.assert_that(target, AssertionType.EXISTS, timeout=timeout)
 
     async def assert_not_exists(
-        self, target: str, *, timeout: int | None = None
+        self, target: str | SearchCriteria, *, timeout: int | None = None
     ) -> AssertionResult:
         """Assert element does not exist."""
         return await self.assert_that(target, AssertionType.NOT_EXISTS, timeout=timeout)
 
-    async def assert_checked(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    async def assert_checked(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert checkbox is checked."""
         return await self.assert_that(target, AssertionType.CHECKED, timeout=timeout)
 
-    async def assert_unchecked(self, target: str, *, timeout: int | None = None) -> AssertionResult:
+    async def assert_unchecked(
+        self, target: str | SearchCriteria, *, timeout: int | None = None
+    ) -> AssertionResult:
         """Assert checkbox is unchecked."""
         return await self.assert_that(target, AssertionType.UNCHECKED, timeout=timeout)
 
+    async def assert_count(
+        self, target: str | SearchCriteria, expected_count: int, *, timeout: int | None = None
+    ) -> AssertionResult:
+        """Assert the number of elements matching ``target`` (TS ``assertCount``)."""
+        return await self.assert_that(target, AssertionType.COUNT, expected_count, timeout=timeout)
+
+    async def assert_no_overlap(
+        self,
+        target: str | SearchCriteria,
+        related_target: str | SearchCriteria,
+        *,
+        timeout: int | None = None,
+    ) -> AssertionResult:
+        """Assert the target's layout rect does not overlap ``related_target``'s."""
+        return await self.assert_that(
+            target, AssertionType.NO_OVERLAP, related_target=related_target, timeout=timeout
+        )
+
+    async def assert_min_spacing(
+        self,
+        target: str | SearchCriteria,
+        related_target: str | SearchCriteria,
+        min_gap: float,
+        *,
+        timeout: int | None = None,
+    ) -> AssertionResult:
+        """Assert at least ``min_gap`` pixels separate the target from ``related_target``."""
+        return await self.assert_that(
+            target,
+            AssertionType.MIN_SPACING,
+            related_target=related_target,
+            min_gap=min_gap,
+            timeout=timeout,
+        )
+
     async def assert_batch(
         self,
-        assertions: list[tuple[str, str, Any] | tuple[str, str]],
+        assertions: Sequence[AssertionRequest | tuple[str, str, Any] | tuple[str, str]],
         *,
         mode: str = "all",
         stop_on_failure: bool = False,
@@ -369,15 +446,20 @@ class AsyncAIClient:
         Execute multiple assertions.
 
         Args:
-            assertions: List of (target, assertion_type) or (target, assertion_type, expected) tuples
+            assertions: ``AssertionRequest`` objects (which carry every request field,
+                e.g. ``related_target`` for ``noOverlap``), or (target, assertion_type) /
+                (target, assertion_type, expected) tuples
             mode: "all" requires all to pass, "any" requires at least one
             stop_on_failure: Stop on first failure
 
         Returns:
             BatchAssertionResult with all results
         """
-        requests = []
+        requests: list[AssertionRequest] = []
         for item in assertions:
+            if isinstance(item, AssertionRequest):
+                requests.append(item)
+                continue
             if len(item) == 2:
                 target, assertion_type = item
                 expected = None
@@ -438,15 +520,21 @@ class AsyncAIClient:
     # Convenience Methods
     # =========================================================================
 
-    async def wait_for_visible(self, target: str, *, timeout: int = 5000) -> AssertionResult:
+    async def wait_for_visible(
+        self, target: str | SearchCriteria, *, timeout: int = 5000
+    ) -> AssertionResult:
         """Wait for an element to become visible."""
         return await self.assert_visible(target, timeout=timeout)
 
-    async def wait_for_hidden(self, target: str, *, timeout: int = 5000) -> AssertionResult:
+    async def wait_for_hidden(
+        self, target: str | SearchCriteria, *, timeout: int = 5000
+    ) -> AssertionResult:
         """Wait for an element to become hidden."""
         return await self.assert_hidden(target, timeout=timeout)
 
-    async def wait_for_enabled(self, target: str, *, timeout: int = 5000) -> AssertionResult:
+    async def wait_for_enabled(
+        self, target: str | SearchCriteria, *, timeout: int = 5000
+    ) -> AssertionResult:
         """Wait for an element to become enabled."""
         return await self.assert_enabled(target, timeout=timeout)
 
@@ -672,27 +760,70 @@ class AsyncAIClient:
             context: Optional context to help disambiguate
             timeout: Action timeout in milliseconds
             confidence_threshold: Minimum confidence for element matching (0-1)
-            max_retries: Maximum number of recovery attempts (default: 3)
+            max_retries: Maximum number of executions of the instruction by this
+                client (default: 3). It also bounds the recovery: after its k-th
+                failed execution the client hands the server a budget of
+                ``max_retries - k`` UI actions for one recovery attempt. Across
+                client and server, at most ``max_retries + max_retries *
+                (max_retries - 1) / 2`` UI actions run (6 for the default 3).
             recovery_enabled: Whether to attempt recovery on failure (default: True)
 
         Returns:
             ExecuteWithRecoveryResult with execution and recovery history
+            (``success=True`` without a further execution when the recovery
+            itself performed the original instruction and it reported success:
+            ``recovery_result.original_action_performed``), or ``success=False``
+            with ``ORIGINAL_ALREADY_ATTEMPTED_ERROR`` / ``ORIGINAL_OUTCOME_UNKNOWN_ERROR``
+            without a further execution when the recovery acted but the
+            original already ran in it, or may have (an unstated
+            ``originalActionAttempted``, as from the runner). The server's
+            at-most-once guard is per server attempt: it cannot see this
+            client's own earlier failed execution, so the recovery may replay
+            the original once more (its direct-instruction fallback). That is
+            why the client never re-executes after an attempt that ran the
+            original, or might have. On a ``success=False`` result,
+            ``executed_action``, ``element_used``, ``element_state``,
+            ``confidence`` and ``duration_ms`` describe this client's last own
+            execution (the one before any recovery), and a stop after a
+            recovery carries its own ``error_code``
+            (``RECOVERY_ORIGINAL_ALREADY_ATTEMPTED``,
+            ``RECOVERY_ORIGINAL_OUTCOME_UNKNOWN``,
+            ``RECOVERY_ORIGINAL_RETRIED_AND_FAILED``, or
+            ``RECOVERY_VERDICT_UNKNOWN`` when the recovery stated no verdict). A recovery attempt
+            is posted only while a retry remains (``max_retries`` > attempts
+            made).
+
+        Raises:
+            Exception: Any non-transport exception raised while requesting the
+                recovery attempt propagates. Only an ``httpx.HTTPError`` (the
+                request got no usable answer) is caught, and it is recorded as
+                ``recovery_result.attempt_succeeded = None`` (UNKNOWN). Before
+                plan 2026-11-18-the-journey-ledger-never-records-an-unknown-
+                action-verdict-as-a-success-or-a-failure, every exception was
+                swallowed and read as "recovery failed", which hid client bugs.
         """
         import time
 
-        from .recovery_types import ExecuteWithRecoveryResult, RecoveryExecutorResult
+        import httpx
+
+        from .recovery_types import (
+            ExecuteWithRecoveryResult,
+            RecoveryExecutorResult,
+            performed_recovery_result,
+            read_recovery_attempt,
+            recovery_stop,
+        )
 
         start_time = time.time()
         total_attempts = 0
         recovery_result: RecoveryExecutorResult | None = None
         last_response: NLActionResponse | None = None
-        current_instruction = instruction
 
         while total_attempts < max_retries:
             total_attempts += 1
 
             response = await self.execute(
-                current_instruction,
+                instruction,
                 context=context,
                 timeout=timeout,
                 confidence_threshold=confidence_threshold,
@@ -722,36 +853,65 @@ class AsyncAIClient:
             if not failure_info or not failure_info.retry_recommended:
                 break
 
+            # No retry budget left: stop. `remaining_retries` is sent as the
+            # recovery's ACTION budget — the server performs at most that many
+            # executions, its direct-instruction fallback included, and refuses
+            # a budget below 1. This client's own retry after a recovery is a
+            # further loop iteration, bounded by `max_retries` here.
+            remaining_retries = max_retries - total_attempts
+            if remaining_retries <= 0:
+                break
+
+            # Attempt recovery via the server. A failed attempt answers a 4xx /
+            # `success: false` envelope, so the answer is read whatever its
+            # status, and its verdict decides (`read_recovery_attempt`).
             try:
-                recovery_data = await self._client._request(
+                status, body = await self._client._request_envelope(
                     "POST",
                     "/ai/recovery/attempt",
                     json={
                         "failure": failure_info.model_dump(by_alias=True),
                         "instruction": instruction,
-                        "elementId": (response.element_used.id if response.element_used else None),
-                        "maxRetries": max_retries - total_attempts,
+                        "elementId": response.element_used.id if response.element_used else None,
+                        "maxRetries": remaining_retries,
                     },
                 )
-                recovery_result = RecoveryExecutorResult.model_validate(recovery_data)
+            except httpx.HTTPError as e:
+                # No answer at all: whether the attempt acted is unknown.
+                recovery_result = RecoveryExecutorResult(
+                    attempt_succeeded=None,
+                    error=f"recovery attempt request failed: {e}",
+                )
+                break
+            recovery_result = read_recovery_attempt(status, body)
 
-                if not recovery_result.success or not recovery_result.should_retry:
-                    break
+            # Only a stated `attemptSucceeded: true` retries the action. A
+            # `False` (no strategy reported success) and a `None` (verdict UNKNOWN)
+            # both stop.
+            if recovery_result.attempt_succeeded is not True:
+                break
 
-                if recovery_result.alternative_element:
-                    alt_desc = recovery_result.alternative_element.description
-                    action_type = "click"
-                    lower_instruction = instruction.lower()
-                    if "type" in lower_instruction or "enter" in lower_instruction:
-                        action_type = "type"
-                    elif "select" in lower_instruction:
-                        action_type = "select"
-                    current_instruction = f'{action_type} "{alt_desc}"'
+            # The acting strategy WAS the original instruction (a commandless
+            # suggestion or the direct-instruction fallback) and it reported
+            # success: the action already happened. Performing it again would
+            # repeat a non-idempotent action (a second "click Submit").
+            if recovery_result.original_action_performed is True:
+                return performed_recovery_result(
+                    recovery_result,
+                    total_attempts=total_attempts,
+                    total_duration_ms=(time.time() - start_time) * 1000,
+                    timestamp=int(time.time() * 1000),
+                )
 
-            except Exception:
+            # Only an EXPLICIT originalActionAttempted: false (a different command
+            # acted, the original did not run) permits a retry. True means the
+            # original already ran and failed; unstated (the runner) is UNKNOWN,
+            # and the runner's recovery does run the original. Never repeat it.
+            if recovery_result.original_action_attempted is not False:
                 break
 
         total_duration_ms = (time.time() - start_time) * 1000
+        stop = recovery_stop(recovery_result)
         return ExecuteWithRecoveryResult(
             success=False,
             executed_action=last_response.executed_action if last_response else instruction,
@@ -760,8 +920,8 @@ class AsyncAIClient:
             element_state=last_response.element_state if last_response else None,
             duration_ms=last_response.duration_ms if last_response else 0.0,
             timestamp=(last_response.timestamp if last_response else int(time.time() * 1000)),
-            error=last_response.error if last_response else "Unknown error",
-            error_code=last_response.error_code if last_response else None,
+            error=stop[0] if stop else (last_response.error if last_response else "Unknown error"),
+            error_code=stop[1] if stop else (last_response.error_code if last_response else None),
             recovery_attempted=recovery_result is not None,
             recovery_result=recovery_result,
             total_attempts=total_attempts,

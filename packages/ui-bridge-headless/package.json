@@ -1,13 +1,14 @@
 {
   "name": "@qontinui/ui-bridge-headless",
-  "version": "0.7.0",
+  "version": "0.9.0",
   "description": "Playwright-backed headless browser launcher for UI Bridge — spin up a real Chromium tab so web apps can be driven through UI Bridge without a visible browser open.",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "type": "module",
   "bin": {
-    "ui-bridge-tab": "./dist/cli.js"
+    "ui-bridge-tab": "./dist/cli.js",
+    "ui-bridge-density": "./dist/density-cli.js"
   },
   "exports": {
     ".": {
@@ -30,7 +31,7 @@
     "dev": "tsup --watch",
     "test": "vitest run",
     "test:smoke": "vitest run smoke --reporter=default --reporter=json --outputFile.json=.smoke-report.json && node ../../test-support/assert-no-skipped-tests.mjs .smoke-report.json",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.vitest.json",
     "clean": "rimraf dist",
     "prepublishOnly": "node ../../scripts/check-clean-tree.cjs && npm run build"
   },
@@ -52,10 +53,10 @@
     "access": "public"
   },
   "dependencies": {
-    "@qontinui/ui-bridge-cli-args": ">=0.3.0 <1",
     "playwright": "^1.48.0"
   },
   "devDependencies": {
+    "@qontinui/ui-bridge-cli-args": ">=0.3.0 <1",
     "@types/node": "^20.10.0",
     "rimraf": "^5.0.0",
     "tsup": "^8.0.0",

@@ -292,6 +292,47 @@ describe('useAutoRegister — persistWhileMounted', () => {
     expect(skipped.getAttribute('data-ui-bridge-id')).toBeNull();
   });
 
+  it('never registers a persistent element that left the DOM before the debounce flushed: its remounted twin keeps the id', async () => {
+    // A table header button marked persistent is queued, then the table
+    // unmounts (a loading state) and remounts within one debounce window.
+    // Only the connected button may hold the test id; no `-1` twin appears.
+    function SlowHarness() {
+      useAutoRegister({
+        enabled: true,
+        // Wide enough that the remove-and-remount below lands inside one
+        // window even on a loaded machine.
+        debounceMs: 400,
+        contentDiscovery: { enabled: false },
+        mediaDiscovery: { enabled: false },
+      });
+      return null;
+    }
+    const persistentButton = () => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Typ';
+      btn.setAttribute('data-ui-bridge-test-id', 'documents.list.sort-type');
+      btn.setAttribute('data-ui-bridge-persist', 'true');
+      return btn;
+    };
+    render(<SlowHarness />);
+    await new Promise((r) => setTimeout(r, 5));
+
+    const first = persistentButton();
+    document.body.appendChild(first);
+    await new Promise((r) => setTimeout(r, 5));
+    first.remove();
+    const second = persistentButton();
+    document.body.appendChild(second);
+    await new Promise((r) => setTimeout(r, 600));
+
+    expect(registry.getElement('documents.list.sort-type')?.element).toBe(second);
+    expect(registry.getElement('documents.list.sort-type-1')).toBeUndefined();
+    expect(
+      registry.getAllElements().filter((e) => e.id.startsWith('documents.list.sort-type'))
+    ).toHaveLength(1);
+  });
+
   it('keeps legacy behavior when the flag is off and element is not marked', async () => {
     // Baseline: opacity-0 element with no persist marker stays out of the
     // registry when the hook option is default-off. Protects the current
@@ -331,6 +372,38 @@ describe('useAutoRegister — data-ui-bridge-content (Item 1)', () => {
     cleanup();
     mockBridge = null;
     document.body.innerHTML = '';
+  });
+
+  it('never registers a detached content node: a card remounted inside one debounce window keeps its id on the live node', async () => {
+    function SlowContentHarness() {
+      useAutoRegister({
+        enabled: true,
+        debounceMs: 0,
+        contentDiscovery: { contentDebounceMs: 400 },
+        mediaDiscovery: { enabled: false },
+      });
+      return null;
+    }
+    const card = (text: string) => {
+      const div = document.createElement('div');
+      div.setAttribute('data-ui-bridge-content', 'documents.list.card-1');
+      div.textContent = text;
+      return div;
+    };
+    render(<SlowContentHarness />);
+    await new Promise((r) => setTimeout(r, 5));
+
+    const first = card('alt');
+    document.body.appendChild(first);
+    await new Promise((r) => setTimeout(r, 5));
+    first.remove();
+    const second = card('neu');
+    document.body.appendChild(second);
+    await new Promise((r) => setTimeout(r, 600));
+
+    const registered = registry.getElement('documents.list.card-1');
+    expect(registered?.element).toBe(second);
+    expect(registered?.content).toBe('neu');
   });
 
   it('registers a data-ui-bridge-content element as kind: "content" with normalized text', async () => {
