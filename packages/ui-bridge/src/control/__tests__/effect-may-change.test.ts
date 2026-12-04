@@ -428,6 +428,23 @@ describe('clearing an error may be permitted (re-review A1/A2)', () => {
       verify(predicted, observed({ modified: [mod('textContent', '', 'Failed')] }), snap, snap)
         .outcome
     ).toBe('Surprise');
+    // The diff reports emptied text as the string 'undefined' (formatValue).
+    expect(
+      verify(
+        predicted,
+        observed({ modified: [mod('textContent', 'Failed', 'undefined')] }),
+        snap,
+        snap
+      ).outcome
+    ).toBe('Confirmed');
+    expect(
+      verify(
+        predicted,
+        observed({ modified: [mod('textContent', 'undefined', 'Failed')] }),
+        snap,
+        snap
+      ).outcome
+    ).toBe('Surprise');
     // Scope: hiding an out-of-scope banner is dropped; showing it is not.
     const scoped = (m: ElementModification) =>
       verify({}, observed({ modified: [m] }), snap, snap, { elementIds: ['form.*'] }).outcome;

@@ -378,7 +378,12 @@ function isErrorLike(change: ElementChange): boolean {
 function surfacesError(mod: ElementModification, element: ElementChange | undefined): boolean {
   if (element === undefined || !isErrorLike(element)) return false;
   if (mod.property === 'visible') return mod.from === 'false' && mod.to === 'true';
-  if (mod.property === 'textContent') return mod.to.trim().length > 0;
+  if (mod.property === 'textContent') {
+    // The diff formats an absent value as the string 'undefined' / 'null'
+    // (`formatValue`), and empty text is read as absent, so those are empty.
+    const to = mod.to.trim();
+    return to.length > 0 && to !== 'undefined' && to !== 'null';
+  }
   return false;
 }
 
