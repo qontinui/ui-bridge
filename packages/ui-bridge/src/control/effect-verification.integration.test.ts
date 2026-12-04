@@ -17,6 +17,7 @@ import {
 } from './action-window-registry';
 import { resetGlobalEffectStore, getGlobalEffectStore } from './effect-store';
 import { EffectVerifier } from './effect-verifier';
+import { createDefaultSignatureRegistry, type SignatureLookup } from './effect-signatures';
 import type { SemanticSnapshot } from '../ai/types';
 
 /**
@@ -25,6 +26,28 @@ import type { SemanticSnapshot } from '../ai/types';
  * as 'mixed'.
  */
 const UNRELATED: ConcurrentChange[] = [{ kind: 'appeared', elementId: 'toast-1', type: 'div' }];
+
+/**
+ * The default registry, except a built-in `click` observes the WHOLE page
+ * (`scope: {}`) instead of its `reveals` ids. Since plan
+ * 2026-12-04-ui-bridge-effect-prediction-may-change-and-scoped-semantic-snapshot
+ * D5 an id scope makes an out-of-scope concurrent change (like `toast-1`) the
+ * action's business no longer, so the window-timing tests below use a
+ * whole-page click to keep `toast-1` foreign. The id-scoped behaviour is
+ * pinned by V8.
+ */
+function wholePageClicks(): SignatureLookup {
+  const inner = createDefaultSignatureRegistry();
+  return {
+    resolve(action, element, params) {
+      const sig = inner.resolve(action, element, params);
+      return sig && action === 'click' ? { ...sig, scope: {} } : sig;
+    },
+    resolveComponentSignature(componentId, actionId, params) {
+      return inner.resolveComponentSignature(componentId, actionId, params);
+    },
+  };
+}
 
 describe('DefaultActionExecutor — D3 effect verification wiring', () => {
   let registry: UIBridgeRegistry;
@@ -207,6 +230,7 @@ describe('DefaultActionExecutor — D3 effect verification wiring', () => {
   it("cause: 'mixed' downgrades Confirmed → Surprise when a concurrent observation lands in the window", async () => {
     const executor = new DefaultActionExecutor(registry, undefined, {
       enableEffectVerification: true,
+      signatureRegistry: wholePageClicks(),
     });
     const btn = makeButton('menu-btn');
     registry.registerElement('menu-btn', btn, {
@@ -261,6 +285,7 @@ describe('DefaultActionExecutor — D3 effect verification wiring', () => {
 
     const executor = new DefaultActionExecutor(registry, undefined, {
       enableEffectVerification: true,
+      signatureRegistry: wholePageClicks(),
       effectTiming: {
         now: () => {
           // The first read inside the action cycle is the verifier's own start;
@@ -318,6 +343,33 @@ describe('DefaultActionExecutor — D3 effect verification wiring', () => {
 
   it("cause: 'mixed' when a slow click (outlasting settleMs) is observed only during the real settle, via executeAction on a pinned clock", async () => {
     await runSlowClickObservedOnce('settle');
+  });
+
+  it("V8: an out-of-scope concurrent change during an id-scoped built-in click is not foreign ('causal', Confirmed)", async () => {
+    const executor = new DefaultActionExecutor(registry, undefined, {
+      enableEffectVerification: true,
+    });
+    const btn = makeButton('menu-btn');
+    registry.registerElement('menu-btn', btn, {
+      type: 'button',
+      label: 'Menu',
+      reveals: ['user-menu'],
+    });
+    btn.addEventListener('click', () => {
+      const menu = document.createElement('div');
+      menu.setAttribute('data-testid', 'user-menu');
+      container.appendChild(menu);
+      registry.registerElement('user-menu', menu, { type: 'menu', label: 'User Menu' });
+      getGlobalActionWindowRegistry().recordConcurrentObservation(Date.now(), UNRELATED);
+    });
+
+    const res = await executor.executeAction('menu-btn', {
+      action: 'click',
+      requestId: 'req-scoped-1',
+    });
+
+    expect(res.effectVerification?.cause).toBe('causal');
+    expect(res.effectVerification?.outcome).toBe('Confirmed');
   });
 
   it('records each verified cycle into the global effect store (newest-first)', async () => {
@@ -498,5 +550,173 @@ describe('EffectVerifier — the settle window is anchored to the real settle', 
 
     expect(verification.cause).toBe('causal');
     expect(verification.outcome).toBe('Confirmed');
+  });
+});
+
+/**
+ * Plan 2026-12-04-ui-bridge-effect-prediction-may-change-and-scoped-semantic-snapshot,
+ * Phase 2: the verifier captures whole-page, narrows O ⊆ P to the signature's
+ * scope, and the built-in navigate permits page content to change.
+ */
+describe('EffectVerifier — mayChange and scoped O ⊆ P', () => {
+  beforeEach(() => resetGlobalActionWindowRegistry());
+  afterEach(() => resetGlobalActionWindowRegistry());
+
+  interface El {
+    id: string;
+    type?: string;
+    text?: string;
+    focused?: boolean;
+  }
+
+  function snapshot(pathname: string, els: El[]): SemanticSnapshot {
+    return {
+      timestamp: 0,
+      snapshotId: `snap-${pathname}-${els.map((e) => e.id).join('+')}`,
+      page: { url: `http://localhost${pathname}`, pathname, title: 't', activeModals: [] },
+      elements: els.map((e) => ({
+        id: e.id,
+        type: e.type ?? 'div',
+        label: e.id,
+        tagName: 'div',
+        actions: [],
+        state: {
+          visible: true,
+          enabled: true,
+          focused: e.focused ?? false,
+          rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
+          textContent: e.text ?? e.id,
+        },
+        registered: true,
+        description: e.id,
+        aliases: [],
+        suggestedActions: [],
+        category: 'interactive' as const,
+      })),
+      forms: [],
+      activeModals: [],
+      summary: 's',
+      elementCounts: {},
+      elementsTotal: els.length,
+      elementsTruncated: false,
+    } as SemanticSnapshot;
+  }
+
+  function verifierOver(pre: SemanticSnapshot, post: SemanticSnapshot) {
+    let captures = 0;
+    const calls: unknown[][] = [];
+    const verifier = new EffectVerifier({
+      captureSnapshot: async (...args: unknown[]) => {
+        calls.push(args);
+        return captures++ === 0 ? pre : post;
+      },
+      settle: async () => undefined,
+    });
+    return { verifier, calls };
+  }
+
+  const registryDefault = createDefaultSignatureRegistry();
+
+  it('V1: a change outside the signature scope is reported in outOfScope, not a Surprise', async () => {
+    const pre = snapshot('/a', [
+      { id: 'form.email', text: '' },
+      { id: 'shell.clock', text: '10:00' },
+    ]);
+    const post = snapshot('/a', [
+      { id: 'form.email', text: 'a@b' },
+      { id: 'shell.clock', text: '10:01' },
+    ]);
+    const { verifier } = verifierOver(pre, post);
+    const { verification } = await verifier.verifyAction(
+      { action: 'type', elementId: 'form.email' },
+      {
+        predicts: () => ({
+          elementsModify: [{ criteria: { id: 'form.email' }, expect: { textContent: 'a@b' } }],
+        }),
+        scope: { elementIds: ['form.*'] },
+        reversibility: 'reversible',
+      },
+      async () => 'typed'
+    );
+    expect(verification.outcome).toBe('Confirmed');
+    expect(verification.outOfScope?.modified.map((m) => m.elementId)).toEqual(['shell.clock']);
+  });
+
+  it('V2: the built-in navigate is Confirmed across a content-changing page swap, the change listed in mayChangeAbsorbed', async () => {
+    const pre = snapshot('/a', [{ id: 'page.title', text: 'A' }]);
+    const post = snapshot('/b', [{ id: 'page.title', text: 'B' }]);
+    const signature = registryDefault.resolve('navigate', undefined, { url: '/b' });
+    expect(signature).toBeDefined();
+    const { verifier } = verifierOver(pre, post);
+    const { verification } = await verifier.verifyAction(
+      { action: 'navigate', params: { url: '/b' } },
+      signature!,
+      async () => 'navigated'
+    );
+    expect(verification.outcome).toBe('Confirmed');
+    expect(verification.mayChangeAbsorbed).toEqual([
+      { elementId: 'page.title', kind: 'modify', property: 'textContent', entry: 0 },
+    ]);
+  });
+
+  it('V3: the built-in focus is Confirmed when the previously focused element blurs (out of scope)', async () => {
+    const pre = snapshot('/a', [
+      { id: 'a', focused: true },
+      { id: 'b', focused: false },
+    ]);
+    const post = snapshot('/a', [
+      { id: 'a', focused: false },
+      { id: 'b', focused: true },
+    ]);
+    const signature = registryDefault.resolve('focus', { id: 'b' });
+    expect(signature).toBeDefined();
+    const { verifier } = verifierOver(pre, post);
+    const { verification } = await verifier.verifyAction(
+      { action: 'focus', elementId: 'b' },
+      signature!,
+      async () => 'focused'
+    );
+    expect(verification.outcome).toBe('Confirmed');
+    expect(verification.outOfScope?.modified.map((m) => m.elementId)).toEqual(['a']);
+  });
+
+  it('V5: captureSnapshot is called with no arguments for both captures', async () => {
+    const snap = snapshot('/a', []);
+    const { verifier, calls } = verifierOver(snap, snap);
+    await verifier.verifyAction(
+      { action: 'wait', params: { state: 'x' } },
+      { predicts: () => ({}), scope: { elementIds: ['x'] }, reversibility: 'idempotent' },
+      async () => 'waited'
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls.every((args) => args.length === 0)).toBe(true);
+  });
+
+  it('V6: the built-in navigate to the wrong route is a Failure', async () => {
+    const pre = snapshot('/a', [{ id: 'page.title', text: 'A' }]);
+    const post = snapshot('/c', [{ id: 'page.title', text: 'C' }]);
+    const { verifier } = verifierOver(pre, post);
+    const { verification } = await verifier.verifyAction(
+      { action: 'navigate', params: { url: '/b' } },
+      registryDefault.resolve('navigate', undefined, { url: '/b' })!,
+      async () => 'navigated'
+    );
+    expect(verification.outcome).toBe('Failure');
+  });
+
+  it('V7: the built-in navigate during which an alert appears is a Surprise', async () => {
+    const pre = snapshot('/a', [{ id: 'page.title', text: 'A' }]);
+    const post = snapshot('/b', [
+      { id: 'page.title', text: 'B' },
+      { id: 'err', type: 'alert' },
+    ]);
+    const { verifier } = verifierOver(pre, post);
+    const { verification } = await verifier.verifyAction(
+      { action: 'navigate', params: { url: '/b' } },
+      registryDefault.resolve('navigate', undefined, { url: '/b' })!,
+      async () => 'navigated'
+    );
+    expect(verification.outcome).toBe('Surprise');
+    expect(verification.mayChangeAbsorbed?.map((a) => a.elementId)).toEqual(['page.title']);
   });
 });

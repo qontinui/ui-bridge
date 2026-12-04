@@ -399,6 +399,10 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
     const observed = observedFromSnapshots(preSnapshot, post);
     const durationMs = Date.now() - startedAt;
 
+    // Plan D5b: composition keeps WHOLE-PAGE O ⊆ P. The composed scope is the
+    // union of the signature-bearing steps' scopes, and a signature-less or
+    // `custom` step contributes none of it while it can change anything, so
+    // narrowing to it would hide exactly the drift this check exists to catch.
     state.compositionVerification = computeVerification(
       composed.predicted,
       observed,
@@ -407,6 +411,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
       composed.scope,
       'causal',
       durationMs,
+      { narrowToScope: false },
     );
   }
 

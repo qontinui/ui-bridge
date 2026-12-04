@@ -28,6 +28,9 @@ import type {
   EffectOutcome,
   EffectVerification,
   OcclusionAbsorption,
+  MayChangeAbsorption,
+  MayChangeEntry,
+  MayChangeKind,
 } from './effect-types';
 
 // ---------------------------------------------------------------------------
@@ -359,37 +362,275 @@ function absorbedOcclusions(
 }
 
 // ---------------------------------------------------------------------------
+// Explicit coverage of an appear / disappear (shared by O ⊆ P and absorption)
+// ---------------------------------------------------------------------------
+
+/** The error-like heuristic the verifier counts `errorsAppeared` by. */
+function isErrorLike(change: ElementChange): boolean {
+  return change.semanticType?.includes('error') === true || change.type === 'alert';
+}
+
+/**
+ * Is an appeared change covered by an explicit prediction: an `elementsAppear`
+ * criterion, a `stateActivates` id, or — for an error-like element — an
+ * `errorsAppear` bound that allows errors (non-`'none'`)?
+ */
+function appearPredicted(predicted: PredictedDelta, change: ElementChange): boolean {
+  if ((predicted.elementsAppear ?? []).some((c) => criteriaMatchesChange(c, change))) return true;
+  if ((predicted.stateActivates ?? []).some((s) => idMatches(s, change.elementId))) return true;
+  return (
+    isErrorLike(change) && predicted.errorsAppear !== undefined && predicted.errorsAppear !== 'none'
+  );
+}
+
+/** Is a disappeared change covered by `elementsDisappear` or a `stateDeactivates` id? */
+function disappearPredicted(predicted: PredictedDelta, change: ElementChange): boolean {
+  if ((predicted.elementsDisappear ?? []).some((c) => criteriaMatchesChange(c, change))) {
+    return true;
+  }
+  return (predicted.stateDeactivates ?? []).some((s) => idMatches(s, change.elementId));
+}
+
+// ---------------------------------------------------------------------------
+// `PredictedDelta.mayChange` — a permission, never an assertion (plan D1-D4)
+// ---------------------------------------------------------------------------
+
+/**
+ * Is a `mayChange` entry well-formed? `kinds: []` and `properties: []` permit
+ * nothing, and `properties` beside `kinds` that exclude `'modify'` is
+ * contradictory. A malformed entry absorbs NOTHING (fails toward `Surprise`),
+ * never "everything"; the authoring lint names it.
+ */
+export function mayChangeEntryProblem(entry: MayChangeEntry): string | undefined {
+  if (entry.kinds !== undefined && entry.kinds.length === 0) {
+    return 'kinds is empty, so the entry permits nothing';
+  }
+  if (entry.properties !== undefined && entry.properties.length === 0) {
+    return 'properties is empty, so the entry permits nothing';
+  }
+  if (
+    entry.properties !== undefined &&
+    entry.kinds !== undefined &&
+    !entry.kinds.includes('modify')
+  ) {
+    return "properties is given but kinds excludes 'modify', which is the only kind properties narrow";
+  }
+  return undefined;
+}
+
+/**
+ * Stable structural key for a `mayChange` entry: its criteria (key order
+ * ignored), its kinds and its properties (each sorted; an omitted list and an
+ * empty one stay distinct, since they mean "all" and "none"). Shared by
+ * composition dedupe and the declared-vs-inferred comparison so the two can
+ * never disagree about which entries are the same.
+ */
+export function mayChangeKey(entry: MayChangeEntry): string {
+  const criteria = JSON.stringify(entry.criteria, Object.keys(entry.criteria).sort());
+  const list = (v: readonly string[] | undefined): string =>
+    v === undefined ? '*' : JSON.stringify([...v].sort());
+  return `${criteria}|${list(entry.kinds)}|${list(entry.properties)}`;
+}
+
+/** Does a well-formed entry permit this kind (and, for `modify`, this property)? */
+function entryPermits(entry: MayChangeEntry, kind: MayChangeKind, property?: string): boolean {
+  if (mayChangeEntryProblem(entry) !== undefined) return false;
+  if (entry.kinds !== undefined && !entry.kinds.includes(kind)) return false;
+  if (kind === 'modify' && entry.properties !== undefined) {
+    if (property === undefined) return false;
+    if (!(entry.properties as readonly string[]).includes(property)) return false;
+  }
+  return true;
+}
+
+/** Index of the first `mayChange` entry that permits this change, or -1. */
+function mayChangeEntryFor(
+  entries: readonly MayChangeEntry[],
+  change: ElementChange,
+  kind: MayChangeKind,
+  property?: string
+): number {
+  return entries.findIndex(
+    (e) => entryPermits(e, kind, property) && criteriaMatchesChange(e.criteria, change)
+  );
+}
+
+/**
+ * Project a modification onto an {@link ElementChange} so the FULL criteria
+ * (role included) can be tested: `type` / `semanticType` from the element in
+ * `omegaPost` (falling back to `omegaPre`), `description` from the
+ * modification — the same shape the diff's appeared projection builds. An
+ * element in neither snapshot cannot be checked and yields `undefined`.
+ */
+function projectModification(
+  mod: ElementModification,
+  omegaPre: SemanticSnapshot,
+  omegaPost: SemanticSnapshot
+): ElementChange | undefined {
+  const el =
+    elementIndex(omegaPost).get(mod.elementId) ?? elementIndex(omegaPre).get(mod.elementId);
+  if (el === undefined) return undefined;
+  return {
+    elementId: mod.elementId,
+    description: mod.description,
+    type: el.type,
+    semanticType: el.semanticType,
+  };
+}
+
+/** The observed changes `mayChange` absorbed: identity set for O ⊆ P, ordered list for the report. */
+interface MayChangeAbsorbed {
+  changes: Set<ElementChange | ElementModification>;
+  list: MayChangeAbsorption[];
+}
+
+/**
+ * The observed changes {@link PredictedDelta.mayChange} absorbs, in
+ * observation order (appeared, disappeared, modified). A change an explicit
+ * prediction (or a `coveredBy` absorption) already covers is predicted, not
+ * absorbed, and is not listed. An error-like appear is never absorbed —
+ * errors are `errorsAppear`'s alone.
+ */
+function absorbedMayChanges(
+  predicted: PredictedDelta,
+  observed: ObservedDelta,
+  omegaPre: SemanticSnapshot,
+  omegaPost: SemanticSnapshot,
+  occlusions: ReadonlyMap<ElementModification, OcclusionAbsorption>
+): MayChangeAbsorbed {
+  const out: MayChangeAbsorbed = { changes: new Set(), list: [] };
+  const entries = predicted.mayChange;
+  if (entries === undefined || entries.length === 0) return out;
+  for (const change of observed.appeared) {
+    if (isErrorLike(change) || appearPredicted(predicted, change)) continue;
+    const entry = mayChangeEntryFor(entries, change, 'appear');
+    if (entry < 0) continue;
+    out.changes.add(change);
+    out.list.push({ elementId: change.elementId, kind: 'appear', entry });
+  }
+  for (const change of observed.disappeared) {
+    if (disappearPredicted(predicted, change)) continue;
+    const entry = mayChangeEntryFor(entries, change, 'disappear');
+    if (entry < 0) continue;
+    out.changes.add(change);
+    out.list.push({ elementId: change.elementId, kind: 'disappear', entry });
+  }
+  for (const mod of observed.modified) {
+    if (modificationPredicted(predicted, mod) || occlusions.has(mod)) continue;
+    const projected = projectModification(mod, omegaPre, omegaPost);
+    if (projected === undefined) continue;
+    const entry = mayChangeEntryFor(entries, projected, 'modify', mod.property);
+    if (entry < 0) continue;
+    out.changes.add(mod);
+    out.list.push({ elementId: mod.elementId, kind: 'modify', property: mod.property, entry });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Scope — which observed element changes O ⊆ P reads (plan D5)
+// ---------------------------------------------------------------------------
+
+/** Does an element id fall inside a scope that names `elementIds`? */
+function idInScope(elementId: string, elementIds: readonly string[]): boolean {
+  return elementIds.some((s) => idMatches(s, elementId) || idMatches(elementId, s));
+}
+
+/** The observed element changes O ⊆ P reads, and the ones it does not. */
+interface ScopePartition {
+  inScope: ObservedDelta;
+  outOfScope: NonNullable<EffectVerification['outOfScope']>;
+}
+
+/**
+ * Split the observation by the signature's scope. With no `elementIds` (or an
+ * empty list) everything is in scope. Otherwise a change is dropped from O ⊆ P
+ * iff (i) its id matches no scope id/glob AND (ii) O ⊆ P would otherwise
+ * refuse it — none of that loop's own disjuncts holds. So scope only ever
+ * removes UNPREDICTED changes; it never hides one P ⊆ O or absorption needs.
+ * `navigatedTo` and `errorsAppeared` are page-level and never filtered.
+ */
+function partitionByScope(
+  predicted: PredictedDelta,
+  observed: ObservedDelta,
+  scope: ObservabilityScope,
+  occlusions: ReadonlyMap<ElementModification, OcclusionAbsorption>,
+  mayChange: MayChangeAbsorbed
+): ScopePartition | undefined {
+  const elementIds = scope.elementIds;
+  if (elementIds === undefined || elementIds.length === 0) return undefined;
+  const outOfScope: ScopePartition['outOfScope'] = { appeared: [], disappeared: [], modified: [] };
+  const appeared = observed.appeared.filter((c) => {
+    if (idInScope(c.elementId, elementIds) || appearCovered(predicted, c, mayChange)) return true;
+    outOfScope.appeared.push(c);
+    return false;
+  });
+  const disappeared = observed.disappeared.filter((c) => {
+    if (idInScope(c.elementId, elementIds) || disappearCovered(predicted, c, mayChange)) {
+      return true;
+    }
+    outOfScope.disappeared.push(c);
+    return false;
+  });
+  const modified = observed.modified.filter((m) => {
+    if (
+      idInScope(m.elementId, elementIds) ||
+      modificationCovered(predicted, m, occlusions, mayChange)
+    ) {
+      return true;
+    }
+    outOfScope.modified.push(m);
+    return false;
+  });
+  return { inScope: { ...observed, appeared, disappeared, modified }, outOfScope };
+}
+
+// ---------------------------------------------------------------------------
 // O ⊆ P — every observed change was predicted (nothing extra)
 // ---------------------------------------------------------------------------
+
+/** O ⊆ P's appear disjuncts: an explicit prediction or a `mayChange` absorption. */
+function appearCovered(
+  predicted: PredictedDelta,
+  change: ElementChange,
+  mayChange: MayChangeAbsorbed
+): boolean {
+  return appearPredicted(predicted, change) || mayChange.changes.has(change);
+}
+
+/** O ⊆ P's disappear disjuncts: an explicit prediction or a `mayChange` absorption. */
+function disappearCovered(
+  predicted: PredictedDelta,
+  change: ElementChange,
+  mayChange: MayChangeAbsorbed
+): boolean {
+  return disappearPredicted(predicted, change) || mayChange.changes.has(change);
+}
+
+/** O ⊆ P's modify disjuncts: explicit, a declared-overlay absorption, or a `mayChange` absorption. */
+function modificationCovered(
+  predicted: PredictedDelta,
+  mod: ElementModification,
+  occlusions: ReadonlyMap<ElementModification, OcclusionAbsorption>,
+  mayChange: MayChangeAbsorbed
+): boolean {
+  return modificationPredicted(predicted, mod) || occlusions.has(mod) || mayChange.changes.has(mod);
+}
 
 function observedSubsetOfPredicted(
   predicted: PredictedDelta,
   observed: ObservedDelta,
-  absorbed: ReadonlyMap<ElementModification, OcclusionAbsorption>
+  occlusions: ReadonlyMap<ElementModification, OcclusionAbsorption>,
+  mayChange: MayChangeAbsorbed
 ): boolean {
-  const appearCriteria = predicted.elementsAppear ?? [];
-  const stateActivates = predicted.stateActivates ?? [];
   for (const change of observed.appeared) {
-    const predictedByAppear = appearCriteria.some((c) => criteriaMatchesChange(c, change));
-    const predictedByState = stateActivates.some((s) => idMatches(s, change.elementId));
-    // An appeared error is covered iff the prediction allows errors (non-'none').
-    const isError = change.semanticType?.includes('error') || change.type === 'alert';
-    const predictedByError =
-      isError && predicted.errorsAppear !== undefined && predicted.errorsAppear !== 'none';
-    if (!predictedByAppear && !predictedByState && !predictedByError) return false;
+    if (!appearCovered(predicted, change, mayChange)) return false;
   }
-
-  const disappearCriteria = predicted.elementsDisappear ?? [];
-  const stateDeactivates = predicted.stateDeactivates ?? [];
   for (const change of observed.disappeared) {
-    const predictedByDisappear = disappearCriteria.some((c) => criteriaMatchesChange(c, change));
-    const predictedByState = stateDeactivates.some((s) => idMatches(s, change.elementId));
-    if (!predictedByDisappear && !predictedByState) return false;
+    if (!disappearCovered(predicted, change, mayChange)) return false;
   }
-
   for (const mod of observed.modified) {
-    // Predicted explicitly, or a `visible` change a declared overlay absorbs.
-    if (!modificationPredicted(predicted, mod) && !absorbed.has(mod)) return false;
+    if (!modificationCovered(predicted, mod, occlusions, mayChange)) return false;
   }
 
   if (observed.navigatedTo !== undefined) {
@@ -457,6 +698,18 @@ function detectActiveNegation(
 // Public API
 // ---------------------------------------------------------------------------
 
+/** Options for {@link computeVerification}. */
+export interface ComputeVerificationOptions {
+  /**
+   * Narrow O ⊆ P to the signature's `scope.elementIds` (default `true`, plan
+   * D5). Workflow composition passes `false` (D5b): its scope is the union of
+   * the executed steps' scopes, which a signature-less step never contributes
+   * to, so narrowing would hide exactly the drift the composition check
+   * exists to catch. With `false`, `outOfScope` is absent.
+   */
+  narrowToScope?: boolean;
+}
+
 /**
  * Classify a predict-then-verify cycle. Pure: no DOM, no side effects.
  *
@@ -475,6 +728,18 @@ function detectActiveNegation(
  * (`computeDiff(..., { maxModifications: Infinity })`): a modification the
  * diff dropped is invisible to O ⊆ P.
  *
+ * `mayChange` (plan D1-D4): an observed element change matching a
+ * well-formed {@link PredictedDelta.mayChange} entry counts as predicted for
+ * O ⊆ P and is listed in `mayChangeAbsorbed`. It never satisfies P ⊆ O, never
+ * absorbs a navigation or an error-like appear, and is not read by active
+ * negation or coverage.
+ *
+ * Scope (plan D5): when `scope.elementIds` is non-empty, O ⊆ P reads only the
+ * observed element changes whose id falls inside the scope or that some
+ * prediction covers; the rest are listed in `outOfScope`. P ⊆ O, active
+ * negation and absorption read the full observation; navigation and errors are
+ * page-level and never narrowed. `options.narrowToScope: false` opts out (D5b).
+ *
  * Attribution downgrade: if `cause` is `'mixed'` or `'unknown'` and the
  * outcome would be `Confirmed`, it is downgraded to `Surprise`. `'mixed'`: a
  * concurrent observational change happened alongside the causal one.
@@ -491,11 +756,22 @@ export function computeVerification(
   omegaPost: SemanticSnapshot,
   scope: ObservabilityScope,
   cause: EffectCause,
-  durationMs: number
+  durationMs: number,
+  options: ComputeVerificationOptions = {}
 ): EffectVerification {
   const absorbed = absorbedOcclusions(predicted, observed, omegaPre, omegaPost);
+  const mayChange = absorbedMayChanges(predicted, observed, omegaPre, omegaPost, absorbed);
+  const partition =
+    options.narrowToScope === false
+      ? undefined
+      : partitionByScope(predicted, observed, scope, absorbed, mayChange);
   const predictedSubsetObserved = predictedSubsetOfObserved(predicted, observed);
-  const observedSubsetPredicted = observedSubsetOfPredicted(predicted, observed, absorbed);
+  const observedSubsetPredicted = observedSubsetOfPredicted(
+    predicted,
+    partition?.inScope ?? observed,
+    absorbed,
+    mayChange
+  );
   const activeNegation = detectActiveNegation(predicted, observed, omegaPre);
   const coverage = computeCoverage(predicted, scope);
 
@@ -535,6 +811,12 @@ export function computeVerification(
   if (predicted.coveredBy !== undefined) {
     verification.occlusionAbsorbed = [...absorbed.values()];
   }
+  if (predicted.mayChange !== undefined) {
+    verification.mayChangeAbsorbed = mayChange.list;
+  }
+  if (partition !== undefined) {
+    verification.outOfScope = partition.outOfScope;
+  }
   return verification;
 }
 
@@ -551,6 +833,24 @@ export function computeVerification(
 export interface OwnedElements {
   elementIds: readonly string[];
   incidental: readonly IRElementCriteria[];
+}
+
+/** The `mayChange` kind (and modify property) a recorded concurrent change maps to (plan D3). */
+function concurrentMayChangeKind(
+  change: ConcurrentChange
+): { kind: MayChangeKind; property?: string } | undefined {
+  switch (change.kind) {
+    case 'appeared':
+      return { kind: 'appear' };
+    case 'disappeared':
+      return { kind: 'disappear' };
+    case 'modified':
+      return { kind: 'modify', property: change.property };
+    case 'content':
+      return { kind: 'modify', property: 'textContent' };
+    default:
+      return undefined;
+  }
 }
 
 /** Does `pre` already reflect this change (the observer diffed across the window start)? */
@@ -586,7 +886,16 @@ function preReflects(change: ConcurrentChange, pre: SemanticSnapshot): boolean {
  *      observer recorded from the element's not-visible side reads `occluded`
  *      by an occluder `predicted.coveredBy` names. Recorded per tick, so an
  *      element covered then uncovered inside one window is exact both times;
- *   7. anything else is foreign.
+ *   7. a change is owned when a well-formed `predicted.mayChange` entry
+ *      permits it: `appeared` → `appear`, `disappeared` → `disappear`,
+ *      `modified` → `modify` with the recorded property, `content` → `modify`
+ *      with property `textContent`. A recorded `modified` / `content` change
+ *      carries no `type`, so an entry constraining `role` never owns one
+ *      (fails toward `mixed`);
+ *   8. a change whose element id falls outside a scope that names
+ *      `elementIds` is skipped, not foreign (plan D5) — O ⊆ P does not read
+ *      it either. A whole-page scope (the default) skips nothing;
+ *   9. anything else is foreign.
  *
  * Deliberately NOT owned: ids in the post-vs-pre net delta. A transient
  * spinner is in neither snapshot, and a persistent concurrent change already
@@ -597,9 +906,12 @@ export function attributeConcurrentChanges(
   obs: ConcurrentObservations,
   predicted: PredictedDelta,
   owned: OwnedElements,
-  pre: SemanticSnapshot
+  pre: SemanticSnapshot,
+  scope: ObservabilityScope = {}
 ): boolean {
   if (obs.overflow) return true;
+  const mayChange = predicted.mayChange ?? [];
+  const scopeIds = scope.elementIds ?? [];
   const criteria = [...predictedCriteria(predicted), ...owned.incidental];
   for (const change of obs.changes) {
     if (change.kind === 'page') {
@@ -625,6 +937,14 @@ export function attributeConcurrentChanges(
       semanticType: change.semanticType,
     };
     if (criteria.some((c) => criteriaMatchesChange(c, asChange))) continue;
+    const kind = concurrentMayChangeKind(change);
+    if (
+      kind !== undefined &&
+      mayChangeEntryFor(mayChange, asChange, kind.kind, kind.property) >= 0
+    ) {
+      continue;
+    }
+    if (scopeIds.length > 0 && !idInScope(id, scopeIds)) continue;
     return true;
   }
   return false;

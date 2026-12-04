@@ -166,6 +166,49 @@ describe('DefaultWorkflowEngine — D3 workflow composition', () => {
     expect(res.compositionVerification?.containment.observedSubsetPredicted).toBe(false);
   });
 
+  it('V4: composition keeps whole-page O ⊆ P, so a plain-div drift outside every step scope is a Surprise (plan D5b)', async () => {
+    registerRevealButton('btn-a', 'panel-a');
+    registerRevealButton('btn-b', 'panel-b');
+    // Same shape as the drift test, but the injected element is a plain
+    // `div`: the error block cannot decide it, so only O ⊆ P can. Every
+    // verified step is id-scoped (`reveals`), so the composed scope is
+    // ['panel-a', 'panel-b'] and `drift-div` lies outside it.
+    const driftWorkflow: Workflow = {
+      id: 'wf-drift-div',
+      name: 'Drift div',
+      steps: [
+        { id: 's1', type: 'element-action', target: 'btn-a', action: 'click' },
+        {
+          id: 'inject',
+          type: 'custom',
+          handler: () => {
+            const el = document.createElement('div');
+            el.setAttribute('data-testid', 'drift-div');
+            container.appendChild(el);
+            registry.registerElement('drift-div', el, { type: 'div', label: 'Drift' });
+            return { injected: true };
+          },
+        },
+        { id: 's2', type: 'element-action', target: 'btn-b', action: 'click' },
+      ],
+    };
+    registry.registerWorkflow(driftWorkflow);
+
+    const executor = new DefaultActionExecutor(registry, undefined, {
+      enableEffectVerification: true,
+    });
+    const engine = new DefaultWorkflowEngine(registry, executor, {
+      enableEffectComposition: true,
+    });
+
+    const res = await engine.run('wf-drift-div');
+
+    expect(res.success).toBe(true);
+    expect(res.compositionVerification?.outcome).toBe('Surprise');
+    expect(res.compositionVerification?.containment.observedSubsetPredicted).toBe(false);
+    expect(res.compositionVerification && 'outOfScope' in res.compositionVerification).toBe(false);
+  });
+
   it('off-by-default: no compositionVerification and behaviour matches baseline', async () => {
     registerRevealButton('btn-a', 'panel-a');
     registerRevealButton('btn-b', 'panel-b');

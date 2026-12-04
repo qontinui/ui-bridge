@@ -155,12 +155,7 @@ import {
   UnknownActionError,
   type UnknownActionHint,
 } from './actionVocabulary';
-import type {
-  ActionParams,
-  EffectSignature,
-  EffectVerification,
-  ObservabilityScope,
-} from './effect-types';
+import type { ActionParams, EffectSignature, EffectVerification } from './effect-types';
 import type {
   ControlActionRequest,
   ControlActionResponse,
@@ -1180,13 +1175,13 @@ export class DefaultActionExecutor implements ActionExecutor {
   /**
    * Lazily build the {@link EffectVerifier}. Its snapshot dependency reuses the
    * executor's existing `getSnapshot()` (ControlSnapshot) and the semantic
-   * snapshot manager — no parallel capture pipeline. The scope arg is accepted
-   * for future scoped capture; Phase 1 captures whole-page (coverage stays 1).
+   * snapshot manager — no parallel capture pipeline. Capture is whole-page;
+   * scope is applied by `computeVerification`, not at capture.
    */
   private getEffectVerifier(): EffectVerifier {
     if (!this.effectVerifier) {
       this.effectVerifier = new EffectVerifier({
-        captureSnapshot: (scope: ObservabilityScope) => this.captureSemanticSnapshot(scope),
+        captureSnapshot: () => this.captureSemanticSnapshot(),
         settle: this.effectTiming?.settle ?? ((ms: number) => sleep(ms)),
         now: this.effectTiming?.now,
       });
@@ -1207,10 +1202,9 @@ export class DefaultActionExecutor implements ActionExecutor {
    * registry; nothing here mutates registry state, opens a settle window or
    * touches the effect store.
    *
-   * The scope arg is accepted for future scoped capture; today the capture is
-   * whole-page (coverage stays 1), exactly as Phase 1 left it.
+   * Whole-page: scope is applied by `computeVerification`, not at capture.
    */
-  private async captureSemanticSnapshot(_scope: ObservabilityScope): Promise<SemanticSnapshot> {
+  private async captureSemanticSnapshot(): Promise<SemanticSnapshot> {
     const control = await this.getSnapshot();
     // Uncapped: the snapshot's 500-element default is a display limit, and an
     // element past it would be invisible to the containment check.
@@ -2201,7 +2195,7 @@ export class DefaultActionExecutor implements ActionExecutor {
 
     let pre: SemanticSnapshot;
     try {
-      pre = await this.captureSemanticSnapshot(arms.signature?.scope ?? {});
+      pre = await this.captureSemanticSnapshot();
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       const message = `Could not capture a pre-snapshot to predict "${componentId}.${actionId}" against (${detail}).`;

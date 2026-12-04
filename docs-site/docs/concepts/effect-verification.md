@@ -59,9 +59,12 @@ function SettingsForm() {
 
 The fields of a prediction are `elementsAppear`, `elementsDisappear`,
 `elementsModify`, `navigationTo`, `errorsAppear`, `stateActivates`,
-`stateDeactivates` and `coveredBy`. An omitted field predicts "no change of
-that kind". Element criteria match by id, either exact or a glob such as
-`menu.*`.
+`stateDeactivates`, `coveredBy` and `mayChange`. An omitted field predicts "no
+change of that kind". Element criteria match by id, either exact or a glob such
+as `menu.*`. `coveredBy` and `mayChange` are permissions rather than
+predictions: they let a change through without asserting that it happens (see
+[Verifying overlays](#verifying-overlays) and
+[Permitting changes](#permitting-changes-maychange)).
 
 ## The check sees every change
 
@@ -152,3 +155,109 @@ Every absorbed change is listed on the verification as
 overlay covered. Use the narrowest id glob that names the overlay: a glob broad
 enough to match an unrelated registered occluder, such as a toast, absorbs that
 occluder's coverage as well.
+
+## Permitting changes: `mayChange`
+
+Some actions change things a signature cannot know in advance. A navigate
+replaces the page with whatever the target route renders, and a filter may or
+may not empty a list. `mayChange` lets a prediction say "this region may
+change" without asserting that it does:
+
+```ts
+import type { EffectSignature } from '@qontinui/ui-bridge';
+
+const openOrders: EffectSignature = {
+  scope: {},
+  reversibility: 'reversible',
+  predicts: () => ({
+    navigationTo: '/orders',
+    errorsAppear: 'none',
+    elementsAppear: [{ id: 'orders.table' }],
+    mayChange: [{ criteria: { id: 'page.*' } }],
+  }),
+};
+```
+
+Each entry names elements with the usual `criteria` (id exact or glob, `role`,
+`text`, `textContains`, `ariaLabel`) and can narrow what it permits:
+
+- `kinds` limits the kinds of change: `'appear'`, `'disappear'`, `'modify'`.
+  Omitted means all three.
+- `properties` limits which properties a `modify` may touch: `'visible'`,
+  `'enabled'`, `'focused'`, `'checked'`, `'value'`, `'textContent'`. Omitted
+  means any tracked property.
+
+So `{ criteria: { id: 'page.*' }, properties: ['textContent'] }` lets the page's
+text change but still reads `Surprise` if a `page.*` element vanishes.
+
+The rules `mayChange` follows:
+
+- It is a permission only. It never satisfies P ⊆ O, and a permitted region
+  that does not change is fine. Active negation and coverage do not read it.
+- It never absorbs a navigation. `navigationTo` governs that.
+- It never absorbs an error. An appeared error element (an `alert`, or a
+  semantic type containing `error`) is governed by `errorsAppear` alone, even
+  under `mayChange: [{ criteria: {} }]`.
+- A change an explicit prediction already covers counts as predicted, not
+  absorbed.
+- A `modify` is matched against the modified element's post-snapshot type, so
+  a `role` constraint is honoured.
+- `criteria: {}` is allowed and means "any element may change".
+- An entry with `kinds: []` or `properties: []`, or with `properties` beside
+  `kinds` that exclude `'modify'`, permits nothing. The authoring lint
+  (`assertSignatureEffectConsistency`, `assertComponentActionEffectConsistency`)
+  names it.
+- Background observation follows the same rule. A change a background tick
+  records inside the action's window belongs to the action when an entry
+  permits it. A recorded `content` change counts as a `textContent` modify. A
+  recorded `modified` or `content` change carries no element type, so an entry
+  that constrains `role` never owns one, and the cause reads `mixed`.
+- Composed workflows merge `mayChange` across their steps.
+
+Every absorbed change is listed on the verification as
+`mayChangeAbsorbed: { elementId, kind, property?, entry }[]`, in observation
+order (appeared, then disappeared, then modified). `entry` is the index of the
+first matching entry.
+
+The built-in `navigate` signature predicts
+`{ navigationTo: url, mayChange: [{ criteria: {} }] }`. A navigate to the right
+route with no error reads `Confirmed`, and every content change is listed in
+`mayChangeAbsorbed`. A wrong route reads `Failure`, and an appeared error reads
+`Surprise`. To check a navigate more strictly, for example that the shell
+header must not change, declare your own signature with narrower `mayChange`
+entries. Because a composed workflow merges this entry too, a workflow that
+contains a built-in `navigate` step absorbs every element change across the
+run. Its check reduces to P ⊆ O plus navigation plus errors.
+
+## Scope
+
+A signature's `scope.elementIds` (ids or globs) names the part of the page it
+answers for. Capture is always whole-page: the prediction reads page-wide
+pre-state, and errors are page-wide facts. Scope is applied where the verdict
+is computed:
+
+- When `elementIds` is empty or omitted, every observed change counts.
+- Otherwise O ⊆ P ignores an observed element change only when its id matches
+  no scope id or glob and no prediction covers it. Scope never hides a change
+  that something predicts or permits, so an id-less criterion such as
+  `{ role: 'status', textContains: 'saved' }` still matches outside the scope.
+- Navigation and errors are page-level and are never narrowed.
+- P ⊆ O, active negation, `coveredBy` and `mayChange` read the full observation.
+- Background observation follows the same rule. A recorded element change
+  outside the scope that nothing predicts does not make the cause `mixed`.
+
+Each change O ⊆ P ignored is listed on the verification as
+`outOfScope: { appeared, disappeared, modified }`. The field is present
+whenever the scope names `elementIds`, and absent for a whole-page scope.
+`observed` stays the full observation.
+
+The built-in element signatures (`click` with `reveals`, `type`, `select`,
+`focus`, `fill`, `wait` with a `state`) are scoped to the ids they predict. So
+`focus` on `b` reads `Confirmed` even though the previously focused `a` lost
+focus, and `a`'s change is listed in `outOfScope`.
+
+Workflow composition is the exception. Its composed scope is the union of the
+signature-bearing steps' scopes. A `custom` step or a step with no signature
+contributes no scope but can change anything, so the composition check keeps
+whole-page O ⊆ P. `computeVerification` takes this as an option,
+`{ narrowToScope: false }`, and with it no `outOfScope` is reported.
