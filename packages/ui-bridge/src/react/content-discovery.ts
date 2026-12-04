@@ -523,7 +523,8 @@ export function generateContentId(element: HTMLElement): string {
  * is a text no check can read, and one card's contrast must not stand for all three.
  * An AUTHORED `data-content-id` is not numbered, as `data-ui-bridge-content` is not:
  * a suffix the author never wrote would confuse an assertion naming that id, so the
- * later element is left without a row.
+ * later element is left without a row. A holder that is a scanner registration of a
+ * node no longer in the DOM does not count: its id is taken over (ui-bridge#372).
  */
 export function registerContentInRegistry(
   registry: UIBridgeRegistry,
@@ -534,7 +535,16 @@ export function registerContentInRegistry(
   for (let n = 2; ; n++) {
     const holder = registry.getElement(id);
     if (holder === undefined) break;
-    if (holder.element === element || element.getAttribute('data-content-id')) return null;
+    if (holder.element === element) return null;
+    // A scanner-registered holder that has left the DOM no longer owns its id
+    // (ui-bridge#372): the outgoing page's heading, registered while it was
+    // still mounted, must not number or refuse the incoming page's. The
+    // ownership guard removes it only while it still points at that node.
+    if (holder.origin === 'auto' && !holder.element?.isConnected) {
+      registry.unregisterElement(id, undefined, holder.element);
+      break;
+    }
+    if (element.getAttribute('data-content-id')) return null;
     id = `${baseId}-${n}`;
   }
 

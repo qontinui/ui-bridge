@@ -17,6 +17,7 @@ import { useEffect, useRef, useCallback } from 'react';
 import { useUIBridgeOptional } from './UIBridgeProvider';
 import { trackElementBbox } from './bbox-tracker';
 import { classString } from '../core/class-name';
+import { computeElementFingerprint } from '../core/element-fingerprint';
 import { isBridgeInvisible } from '../core/registry';
 import { isInspectorPanelRecord } from '../core/inspector-panel';
 import {
@@ -763,6 +764,104 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   const contentDebounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaDebounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // One rule for every shared id: an id belongs to a CONNECTED node
+  // (ui-bridge#372). During a client route change the outgoing page can stay
+  // mounted past a debounce (an exit animation, a view transition), so the
+  // incoming page's node can find its id held by the outgoing one. A
+  // scanner-registered holder that has left the DOM is replaced on sight
+  // (`releaseStaleHolder`). A live node refused, or registered under a numbered
+  // id, because a CONNECTED holder had its id, waits here for that id. When the
+  // holder leaves, `offerAwaitedIds` hands the id over.
+  //
+  // `content` waiters are `data-ui-bridge-content` nodes the registry refused:
+  // the author chose the id, so the first waiter takes it. `interactive`
+  // waiters are either registered under `<id>-<n>` (see `numberedRef`), or
+  // carry a `data-ui-bridge-id` stamp naming a connected node's id (registered
+  // under it when it frees).
+  const awaitingIdRef = useRef(new Map<string, Map<HTMLElement, 'content' | 'interactive'>>());
+  // Nodes this hook registered under a NUMBERED id because a connected holder
+  // had the base id: the base id, the numbered id, and the holder's
+  // fingerprint at that moment. A numbered node takes the base id back only
+  // while its own fingerprint still matches the holder's — the same node
+  // re-rendered on the next page (a shell nav link), not a different one that
+  // happened to derive the same id (the second of two list rows, which keeps
+  // its number when the first row is deleted). A WeakMap, and never reset with
+  // the registry: after `resetAndRescan` the node still carries the numbered
+  // stamp this hook wrote, and this is how a rescan knows to take the base id.
+  const numberedRef = useRef(
+    new WeakMap<HTMLElement, { base: string; numbered: string; holderHash: string }>()
+  );
+
+  const awaitId = useCallback(
+    (id: string, element: HTMLElement, kind: 'content' | 'interactive'): void => {
+      let waiters = awaitingIdRef.current.get(id);
+      if (!waiters) {
+        waiters = new Map();
+        awaitingIdRef.current.set(id, waiters);
+      }
+      waiters.set(element, kind);
+    },
+    []
+  );
+
+  /**
+   * Remove `id`'s registration, whose node has left the DOM, so a connected
+   * node can take the id. Ownership-guarded: it removes the entry only while
+   * it still points at that node. Also forgets the node in this hook's own
+   * maps, so a later removal mutation does not try to unregister it again.
+   * Its bbox tracker goes first, so the next owner's tracker under the same id
+   * is never the one stopped.
+   */
+  const releaseStaleHolder = useCallback(
+    (id: string, stale: HTMLElement): void => {
+      if (!bridge?.registry) return;
+      if (bridge.registry.getElement(id)?.element !== stale) return;
+      const untrack = bboxUntrackersRef.current.get(id);
+      untrack?.();
+      bboxUntrackersRef.current.delete(id);
+      bridge.registry.unregisterElement(id, undefined, stale);
+      if (registeredElementsRef.current.get(stale) === id) {
+        registeredElementsRef.current.delete(stale);
+        onUnregister?.(id);
+      }
+      if (registeredContentElementsRef.current.get(stale) === id) {
+        registeredContentElementsRef.current.delete(stale);
+      }
+      if (registeredMediaElementsRef.current.get(stale) === id) {
+        registeredMediaElementsRef.current.delete(stale);
+      }
+    },
+    [bridge, onUnregister]
+  );
+
+  /**
+   * Release `id` when its holder is a scanner registration (`origin: 'auto'`)
+   * of another node that has left the DOM. A `useUIElement` registration is
+   * its component's to remove — it carries a developer-set label and actions
+   * that a scan cannot rebuild — so it is never released here.
+   */
+  const releaseIfStale = useCallback(
+    (id: string, element: HTMLElement): void => {
+      const holder = bridge?.registry?.getElement(id);
+      if (
+        holder &&
+        holder.element !== element &&
+        holder.origin === 'auto' &&
+        !holder.element?.isConnected
+      ) {
+        releaseStaleHolder(id, holder.element);
+      }
+    },
+    [bridge, releaseStaleHolder]
+  );
+
+  /** Whether `element` reads as the node whose fingerprint was `holderHash`. */
+  const sameNodeAs = useCallback(
+    (element: HTMLElement, holderHash: string): boolean =>
+      computeElementFingerprint(element).hash === holderHash,
+    []
+  );
+
   /**
    * Check if element should be registered
    */
@@ -829,6 +928,57 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   );
 
   /**
+   * Register `element` under `id` in the registry and in this hook's maps,
+   * start its bbox tracking, and report it. `writeStamp`: write the registered
+   * id to the element's `data-ui-bridge-id`. Returns the id the registry
+   * registered it under (`preserveIdAcrossRemount` can substitute one).
+   */
+  const commitInteractiveRegistration = useCallback(
+    (element: HTMLElement, id: string, writeStamp: boolean): string | null => {
+      if (!bridge?.registry) return null;
+      // The one inferrer and verb table (`core/element-kind`): a `<details>`
+      // is a `disclosure`, which toggles, like every other path reports it.
+      // `actions` is left to the registry, which re-infers it on every read.
+      const type = inferElementType(element);
+      const label = getAccessibleLabel(element);
+
+      const registered = bridge.registry.registerElement(id, element, {
+        type,
+        label,
+        // `label` is scraped from the DOM once, here. This callback never runs
+        // again for `element` (the `registeredElementsRef` guard at the top of
+        // `registerElement`), so without a re-derivation closure an `aria-label`
+        // that changes later leaves the registry serving the FIRST value
+        // forever. Same algorithm, so a refresh can only remove staleness.
+        labelSource: () => getAccessibleLabel(element),
+        origin: 'auto',
+      });
+
+      const finalId = registered.id;
+      if (writeStamp) {
+        element.setAttribute('data-ui-bridge-id', finalId);
+      }
+      registeredElementsRef.current.set(element, finalId);
+
+      // Start lazy bbox tracking. The scanner may tag hundreds of elements
+      // on a typical page (every row of a long table, every item in a
+      // sidebar); eager ResizeObserver-per-element tracking does not scale
+      // there. Lazy mode keeps active ResizeObservers bounded by the
+      // visible element count via a shared IntersectionObserver.
+      const untrack = trackElementBbox(bridge.registry, finalId, element, { lazy: true });
+      bboxUntrackersRef.current.set(finalId, untrack);
+
+      if (logLevel) {
+        bridge.registry.setElementLogLevel(finalId, logLevel);
+      }
+
+      onRegister?.(finalId, element);
+      return finalId;
+    },
+    [bridge, onRegister, logLevel]
+  );
+
+  /**
    * Register a single element with the bridge registry.
    * Elements are identified through the internal registry, not DOM attributes.
    */
@@ -868,68 +1018,87 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         }
       }
 
+      // A stamp this hook wrote as a NUMBERED id (the base id was held when
+      // the node first registered). After a registry reset the base id may be
+      // free again: take it back, as `offerAwaitedIds` would have.
+      let writeStamp = writeStableAttribute !== false && !existingStamp;
+      const numbered = numberedRef.current.get(element);
+      if (existingStamp && numbered && numbered.numbered === existingStamp) {
+        releaseIfStale(numbered.base, element);
+        const baseHolder = bridge.registry.getElement(numbered.base);
+        if (!baseHolder) {
+          numberedRef.current.delete(element);
+          if (sameNodeAs(element, numbered.holderHash)) {
+            id = numbered.base;
+            writeStamp = writeStableAttribute !== false;
+          }
+        } else if (baseHolder.element !== element) {
+          awaitId(numbered.base, element, 'interactive');
+        }
+      }
+
+      // An id held by a scanner-registered node that has left the DOM is free
+      // (ui-bridge#372): the incoming page's node must not be refused or
+      // numbered because of the outgoing page's.
+      releaseIfStale(id, element);
+
       // Check if ID already exists in registry — disambiguate with sibling index
       // (skip this when the id came from an existing stamp; collisions there
       // likely mean the element is already registered under that id).
+      let awaitedBase: { base: string; holderHash: string } | null = null;
       if (!existingStamp) {
         const existing = bridge.registry.getElement(id);
         if (existing) {
           // Find a unique suffix by counting collisions
+          const baseId = id;
           let suffix = 1;
           while (bridge.registry.getElement(`${id}-${suffix}`)) {
             suffix++;
           }
           id = `${id}-${suffix}`;
+          // The base id is held by another CONNECTED node. If that node leaves
+          // and this one is the same node re-rendered, it moves to the base id.
+          if (existing.element && existing.element !== element) {
+            awaitedBase = {
+              base: baseId,
+              holderHash: computeElementFingerprint(existing.element).hash,
+            };
+          }
         }
-      } else if (bridge.registry.getElement(id)) {
-        // The element is already registered under its stamped id — nothing
-        // for the scanner to do. Record the mapping so future mutations
-        // don't re-scan it and return early.
-        registeredElementsRef.current.set(element, id);
-        return;
+      } else if (id === existingStamp) {
+        const existing = bridge.registry.getElement(id);
+        if (existing?.element === element) {
+          // The element is already registered under its stamped id — nothing
+          // for the scanner to do. Record the mapping so future mutations
+          // don't re-scan it and return early.
+          registeredElementsRef.current.set(element, id);
+          return;
+        }
+        if (existing) {
+          // Another connected node holds the id this element is stamped with.
+          // Not registered: it takes the id when that node leaves.
+          awaitId(id, element, 'interactive');
+          return;
+        }
       }
 
-      // The one inferrer and verb table (`core/element-kind`): a `<details>`
-      // is a `disclosure`, which toggles, like every other path reports it.
-      // `actions` is left to the registry, which re-infers it on every read.
-      const type = inferElementType(element);
-      const label = getAccessibleLabel(element);
-
-      const registered = bridge.registry.registerElement(id, element, {
-        type,
-        label,
-        // `label` is scraped from the DOM once, here. This callback never runs
-        // again for `element` (the `registeredElementsRef` guard at the top of
-        // this function), so without a re-derivation closure an `aria-label`
-        // that changes later leaves the registry serving the FIRST value
-        // forever. Same algorithm, so a refresh can only remove staleness.
-        labelSource: () => getAccessibleLabel(element),
-        origin: 'auto',
-      });
-
-      const finalId = registered.id;
-      if (writeStableAttribute !== false && !existingStamp) {
-        element.setAttribute('data-ui-bridge-id', finalId);
+      const finalId = commitInteractiveRegistration(element, id, writeStamp);
+      if (awaitedBase && finalId !== null) {
+        numberedRef.current.set(element, { ...awaitedBase, numbered: finalId });
+        awaitId(awaitedBase.base, element, 'interactive');
       }
-      registeredElementsRef.current.set(element, finalId);
-
-      // Start lazy bbox tracking. The scanner may tag hundreds of elements
-      // on a typical page (every row of a long table, every item in a
-      // sidebar); eager ResizeObserver-per-element tracking does not scale
-      // there. Lazy mode keeps active ResizeObservers bounded by the
-      // visible element count via a shared IntersectionObserver.
-      const untrack = trackElementBbox(bridge.registry, finalId, element, { lazy: true });
-      bboxUntrackersRef.current.set(finalId, untrack);
-
-      if (logLevel) {
-        bridge.registry.setElementLogLevel(finalId, logLevel);
-      }
-
-      onRegister?.(finalId, element);
     },
-    [bridge, idStrategy, customGenerateId, onRegister, logLevel, writeStableAttribute]
+    [
+      bridge,
+      idStrategy,
+      customGenerateId,
+      writeStableAttribute,
+      releaseIfStale,
+      sameNodeAs,
+      awaitId,
+      commitInteractiveRegistration,
+    ]
   );
-
   /**
    * Unregister a single element from the bridge registry.
    */
@@ -1023,6 +1192,13 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       const id = registeredContentElementsRef.current.get(element);
       if (!id || !bridge?.registry) return;
 
+      // A semantic content row tracks its bbox under its id. Stop it only while
+      // the id is still this node's, so another owner's tracker survives.
+      if (bridge.registry.getElement(id)?.element === element) {
+        const untrack = bboxUntrackersRef.current.get(id);
+        untrack?.();
+        bboxUntrackersRef.current.delete(id);
+      }
       bridge.registry.unregisterElement(id, undefined, element);
       registeredContentElementsRef.current.delete(element);
     },
@@ -1054,11 +1230,18 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       const id = rawId.trim();
       if (!id) return;
 
-      // Authors chose the id — if it's already taken (e.g. identical card
-      // rendered twice in the same tree), skip the duplicate rather than
-      // silently appending a suffix that would confuse assertions.
+      // Authors chose the id. A holder that has left the DOM is replaced
+      // (ui-bridge#372: the outgoing page's header, registered during a route
+      // change, must not keep the id from the incoming page's header). A
+      // CONNECTED holder keeps it (e.g. an identical card rendered twice in
+      // the same tree): the duplicate is not numbered, which would confuse
+      // assertions, but it waits and takes the id if the holder leaves.
+      releaseIfStale(id, element);
       const existing = bridge.registry.getElement(id);
-      if (existing) return;
+      if (existing) {
+        if (existing.element !== element) awaitId(id, element, 'content');
+        return;
+      }
 
       // Single definition of the semantic-card content scrape so the initial
       // read and the `refreshScrapedText()` re-derivation cannot drift.
@@ -1094,7 +1277,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         return text ? truncateCodePoints(text, 50) : undefined;
       };
       const label = content ? truncateCodePoints(content, 50) : undefined;
-      bridge.registry.registerElement(id, element, {
+      const registered = bridge.registry.registerElement(id, element, {
         // `generic` is the closest ElementType we have for a semantic card.
         // The category='content' flag is the load-bearing signal — callers
         // filter on it (or on `kind: 'content'` in the snapshot).
@@ -1112,15 +1295,17 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         origin: 'auto',
       });
 
-      registeredContentElementsRef.current.set(element, id);
+      // `preserveIdAcrossRemount` can register it under another id.
+      const finalId = registered.id;
+      registeredContentElementsRef.current.set(element, finalId);
 
       // Track bbox so the snapshot can expose layout info alongside the
       // text — same as interactive elements. Lazy tracking since a page
       // may host dozens of semantic cards.
-      const untrack = trackElementBbox(bridge.registry, id, element, { lazy: true });
-      bboxUntrackersRef.current.set(id, untrack);
+      const untrack = trackElementBbox(bridge.registry, finalId, element, { lazy: true });
+      bboxUntrackersRef.current.set(finalId, untrack);
     },
-    [bridge]
+    [bridge, releaseIfStale, awaitId]
   );
 
   /**
@@ -1193,6 +1378,80 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   }, [bridge]);
 
   /**
+   * Hand each awaited id whose holder has left to the first waiter still in
+   * the DOM (ui-bridge#372). Runs after this hook unregisters nodes (a removal
+   * batch, a scan's prune), so a holder unregistered by its own owner — a
+   * `useUIElement` that unmounted — is caught on the next such pass. Waiters
+   * that have left, or that already hold the id, are dropped.
+   */
+  const offerAwaitedIds = useCallback((): void => {
+    const registry = bridge?.registry;
+    if (!registry || awaitingIdRef.current.size === 0) return;
+    for (const [id, waiters] of Array.from(awaitingIdRef.current)) {
+      for (const [element, kind] of Array.from(waiters)) {
+        const holds =
+          kind === 'content'
+            ? registeredContentElementsRef.current.get(element) === id
+            : registeredElementsRef.current.get(element) === id;
+        if (!element.isConnected || holds) waiters.delete(element);
+      }
+      const first = waiters.keys().next();
+      if (!first.done) releaseIfStale(id, first.value);
+      if (waiters.size === 0 || registry.getElement(id) !== undefined) {
+        // Nobody waits, or the id is still held: by a connected node, or by a
+        // `useUIElement` registration its component has not removed yet
+        // (offered again on the next pass).
+        if (waiters.size === 0) awaitingIdRef.current.delete(id);
+        continue;
+      }
+      // The id is free. Its first eligible waiter takes it; the rest keep waiting.
+      for (const [element, kind] of Array.from(waiters)) {
+        waiters.delete(element);
+        if (kind === 'content') {
+          registerSemanticContentElement(element);
+          break;
+        }
+        const numbered = registeredElementsRef.current.get(element);
+        const record = numberedRef.current.get(element);
+        if (numbered !== undefined && record?.numbered === numbered && record.base === id) {
+          // A numbered node takes the base id only when it is the departed
+          // holder re-rendered; otherwise it is a real duplicate and keeps
+          // its number.
+          numberedRef.current.delete(element);
+          if (!sameNodeAs(element, record.holderHash)) continue;
+          // Move it off `<id>-<n>`: its tracker stops before the new one
+          // starts. The stamp is rewritten only where this hook wrote it: on
+          // the numbered id, with stamping on.
+          const stamped = element.getAttribute('data-ui-bridge-id') === numbered;
+          const untrack = bboxUntrackersRef.current.get(numbered);
+          untrack?.();
+          bboxUntrackersRef.current.delete(numbered);
+          registry.unregisterElement(numbered, undefined, element);
+          registeredElementsRef.current.delete(element);
+          onUnregister?.(numbered);
+          commitInteractiveRegistration(element, id, writeStableAttribute !== false && stamped);
+          break;
+        }
+        if (numbered === undefined && element.getAttribute('data-ui-bridge-id') === id) {
+          // Stamped with `id` and never registered: register it now.
+          commitInteractiveRegistration(element, id, false);
+          break;
+        }
+        // Anything else no longer waits for this id.
+      }
+      if (waiters.size === 0) awaitingIdRef.current.delete(id);
+    }
+  }, [
+    bridge,
+    releaseIfStale,
+    sameNodeAs,
+    registerSemanticContentElement,
+    commitInteractiveRegistration,
+    onUnregister,
+    writeStableAttribute,
+  ]);
+
+  /**
    * Process pending registrations (debounced)
    */
   const processPendingRegistrations = useCallback(() => {
@@ -1202,10 +1461,12 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       }
     });
     pendingRegistrationsRef.current.clear();
+    // A holder its own component unregistered frees an id no removal batch here saw.
+    offerAwaitedIds();
     // After registering a batch of elements, refresh ARIA/HTML relationships and drag-drop
     refreshRelationships();
     refreshDragDrop();
-  }, [shouldRegister, registerElement, refreshRelationships, refreshDragDrop]);
+  }, [shouldRegister, registerElement, offerAwaitedIds, refreshRelationships, refreshDragDrop]);
 
   /**
    * Process pending content registrations (debounced, separate timer).
@@ -1236,8 +1497,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       }
     });
     pendingContentRegistrationsRef.current.clear();
+    offerAwaitedIds();
     reportContentDropped(true);
   }, [
+    offerAwaitedIds,
     contentAwaitsRegistration,
     registerContentElement,
     registerSemanticContentElement,
@@ -1409,6 +1672,8 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       pruneDisconnected(registeredElementsRef);
       pruneDisconnected(registeredContentElementsRef);
       pruneDisconnected(registeredMediaElementsRef);
+      // The prune can free ids live nodes are waiting for.
+      offerAwaitedIds();
 
       // Scan interactive elements
       const elements = queryAutoRegisterCandidates(rootElement, includeSelectors);
@@ -1498,6 +1763,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       mediaEnabled,
       mediaDiscovery,
       queueMediaRegistration,
+      offerAwaitedIds,
     ]
   );
 
@@ -1693,6 +1959,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         });
       });
 
+      // A removal can free an id a live node is waiting for (ui-bridge#372).
+      offerAwaitedIds();
+
       // A removal can free room under the content cap, and can take refused
       // elements off the page. Report now (pruning by connection only) so the
       // count does not wait on the debounced pass, and offer as many refused
@@ -1722,6 +1991,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       mediaEnabled,
       queueMediaSubtree,
       unregisterMediaElement,
+      offerAwaitedIds,
     ]
   );
 
@@ -1800,6 +2070,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       registeredContentElementsRef.current = new Map();
       registeredMediaElementsRef.current = new Map();
       droppedContentElementsRef.current = new Set();
+      awaitingIdRef.current = new Map();
       scanAndRegister(rootElement);
     };
 
