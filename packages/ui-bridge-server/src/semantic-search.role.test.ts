@@ -98,3 +98,17 @@ describe('server aiSemanticSearch type filter answers by kind family', () => {
     expect(await searchByType(FIELDS, 'button')).toEqual(['save']);
   });
 });
+
+describe('server aiSemanticSearch refuses a body with no query', () => {
+  it('answers UB-VALIDATION-ERROR, not a raw TypeError', async () => {
+    const handlers = createHandlers(registry(ROWS), executor);
+    const res = (await handlers.aiSemanticSearch!({ threshold: 0 } as never)) as {
+      success: boolean;
+      code?: string;
+      error?: string;
+    };
+    expect(res.success).toBe(false);
+    expect(res.code).toBe('UB-VALIDATION-ERROR');
+    expect(res.error).toMatch(/requires a string "query"/);
+  });
+});

@@ -68,6 +68,8 @@ import {
   AssertionExecutor,
   SemanticSnapshotManager,
   SemanticDiffManager,
+  assertSemanticSearchCriteria,
+  isSemanticSearchRequestError,
 } from '@qontinui/ui-bridge/ai';
 
 /**
@@ -1073,6 +1075,9 @@ export function createHandlers(
     ): Promise<APIResponse<SemanticSearchResponse>> => {
       const startTime = performance.now();
       try {
+        // A body with no string `query` is refused (UB-VALIDATION-ERROR) before
+        // anything is read, as the engine's own route refuses it.
+        assertSemanticSearchCriteria(criteria);
         // Refresh elements for search
         refreshElements();
 
@@ -1207,6 +1212,7 @@ export function createHandlers(
 
         return success(response);
       } catch (err) {
+        if (isSemanticSearchRequestError(err)) return error(err.message, err.code);
         return error((err as Error).message, 'AI_SEMANTIC_SEARCH_ERROR');
       }
     },

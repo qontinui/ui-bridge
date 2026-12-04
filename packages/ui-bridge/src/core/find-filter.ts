@@ -85,7 +85,7 @@ import {
 } from './element-projection';
 import { isMediaObservation, mediaFactsOf, unmeasuredMediaDimension } from './media-observation';
 import { hasNestedQuantifiers } from './param-schema';
-import { requestedRole } from './aria-role';
+import { requestedRole, roleAttrForMatching } from './aria-role';
 import { registeredRowRole } from './a11y';
 import { answersToNamedType, semanticRole } from './element-kind';
 import { readElementVisibility, withVisibilityPass } from './element-state';
@@ -198,7 +198,12 @@ export interface CanonicalFindCriteria {
   text?: string | null;
   /** Exact match (case-insensitive, trimmed) on label/text/accessibleName. */
   exact_text?: string | null;
-  /** ARIA role (or inferred type) equality, case-insensitive. */
+  /**
+   * Role equality, case-insensitive: the row's semantic role
+   * (`semanticRole(registeredRowRole(el, hint), type)`) or the role the row
+   * reports (`registeredRowRole`). A raw type name such as `input` does not
+   * match unless the kind implies that role.
+   */
   role?: string | null;
   /** Label substring match, case-insensitive. */
   label?: string | null;
@@ -908,8 +913,16 @@ function filterCanonical<T extends FindFilterableElement>(
       // overrides a tag's implicit role: an `<a href>` registered with role
       // `button` is a `link`, the role its rows report. A row with no live node
       // (a relay's cached snapshot row) reads its captured `role` the same way.
-      const rowRole = semanticRole(registeredRowRole(liveElement(el), el.role), el.type);
-      if (rowRole !== r.roleLc) return false;
+      // The role the row REPORTS (`registeredRowRole`, e.g. an unrecognised
+      // `x-h` hint on a type-`button` row) also matches, so a reported role
+      // finds its own element again when passed back as a query.
+      const reported = registeredRowRole(liveElement(el), el.role);
+      if (
+        semanticRole(reported, el.type) !== r.roleLc &&
+        roleAttrForMatching(reported) !== r.roleLc
+      ) {
+        return false;
+      }
     }
 
     if (r.labelLc !== undefined) {

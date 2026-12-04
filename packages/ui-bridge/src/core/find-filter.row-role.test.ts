@@ -80,4 +80,32 @@ describe('the find role filter follows the registered row role', () => {
     };
     expect(res.elements.map((e) => [e.id, e.role])).toEqual([['docs-link', 'link']]);
   });
+
+  it('an unrecognised reported role finds its own element again', async () => {
+    const hinted = document.createElement('div');
+    hinted.textContent = 'Hinted';
+    document.body.appendChild(hinted);
+    getGlobalRegistry().registerElement('hinted-div', hinted, {
+      type: 'button',
+      label: 'Hinted',
+      role: 'x-h',
+    });
+    const attr = document.createElement('div');
+    attr.setAttribute('role', 'x-custom');
+    attr.textContent = 'Custom';
+    document.body.appendChild(attr);
+    getGlobalRegistry().registerElement('custom-div', attr, { type: 'button', label: 'Custom' });
+
+    const all = (await executeCommand('find', {}, emptyBridge)) as {
+      elements: Array<{ id: string; role?: string }>;
+    };
+    const reported = new Map(all.elements.map((e) => [e.id, e.role]));
+    expect(reported.get('hinted-div')).toBe('x-h');
+    expect(reported.get('custom-div')).toBe('x-custom');
+
+    expect(filterIds('x-h')).toEqual(['hinted-div']);
+    expect(await findIds('x-h')).toEqual(['hinted-div']);
+    expect(filterIds('x-custom')).toEqual(['custom-div']);
+    expect(await findIds('x-custom')).toEqual(['custom-div']);
+  });
 });
