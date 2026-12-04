@@ -203,8 +203,10 @@ describe('trackElementBbox: an untracker stops only the tracker it was returned 
  * observes and the ones it stops observing, and computes entries only for
  * observed nodes — an initial entry owed but not yet computed is dropped on
  * unobserve. (The browser can still deliver an entry it queued at a rendering
- * update before the unobserve; the tracker ignores such a late entry, since
- * the node's tracker set is gone by then.)
+ * update before the unobserve; the tracker ignores such a late entry unless a
+ * new tracker has re-observed the node. That tracker's viewport state is then
+ * corrected by its own initial entry; the one measurement the late entry took
+ * stays, as any off-screen lazy tracker's last bbox does.)
  *
  * Observing a node queues an initial entry for it, as the browser does for
  * every newly observed target; `flush` delivers the queue, reading whether
@@ -220,6 +222,7 @@ class FakeIntersectionObserver {
   static inViewport = new Set<Element>();
   readonly targets = new Set<Element>();
   readonly unobserved: Element[] = [];
+  disconnects = 0;
   private readonly pending = new Set<Element>();
 
   constructor(private readonly callback: IntersectionObserverCallback) {
@@ -239,6 +242,7 @@ class FakeIntersectionObserver {
   }
 
   disconnect(): void {
+    this.disconnects += 1;
     this.targets.clear();
     this.pending.clear();
   }
@@ -342,6 +346,21 @@ describe('trackElementBbox: lazy trackers driven by the IntersectionObserver', (
     expect(registry.getElement('x')?.visible).toBe(true);
   });
 
+  it("the registry's last tracker stopping disconnects the observer, and the next tracker gets a fresh one", () => {
+    registry.registerElement('a', node, { origin: 'auto' });
+    const untrackA = trackElementBbox(registry, 'a', node, { lazy: true });
+    const first = io();
+    untrackA();
+    expect(first.disconnects).toBe(1);
+
+    placeInViewport(new DOMRect(10, 20, 50, 30));
+    untrackers.push(trackElementBbox(registry, 'a', node, { lazy: true }));
+    expect(FakeIntersectionObserver.instances).toHaveLength(2);
+    const second = FakeIntersectionObserver.instances[1];
+    expect(second.flush()).toBe(1);
+    expect(registry.getElement('a')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
+  });
+
   it('stopping one of two trackers on a node leaves the other observed and measuring', () => {
     // Two rows on one node under two ids (an interactive row and a semantic
     // content row), each with its own lazy tracker.
@@ -430,7 +449,7 @@ describe('trackElementBbox: lazy trackers driven by the IntersectionObserver', (
     expect(registry.getElement('b')?.bbox).toEqual({ x: 70, y: 80, width: 50, height: 30 });
   });
 
-  it('a node that moves into the viewport before its initial entry is reported in it', () => {
+  it('the fake computes the initial entry at delivery: a node that enters the viewport before the entry is delivered is reported in it', () => {
     registry.registerElement('a', node, { origin: 'auto' });
     untrackers.push(trackElementBbox(registry, 'a', node, { lazy: true }));
     // Off-screen at observe, in the viewport by the rendering update: the
@@ -450,16 +469,6 @@ describe('trackElementBbox: lazy trackers driven by the IntersectionObserver', (
     untrackA();
     // Only the holder's entry is left to deliver; nothing measured `a`.
     expect(io().flush()).toBe(1);
-    expect(registry.getElement('a')?.bbox).toBeUndefined();
-  });
-
-  it('the last tracker stopping leaves the observer nothing to deliver', () => {
-    registry.registerElement('a', node, { origin: 'auto' });
-    placeInViewport(new DOMRect(10, 20, 50, 30));
-    const untrackA = trackElementBbox(registry, 'a', node, { lazy: true });
-    const observer = io();
-    untrackA();
-    expect(observer.flush()).toBe(0);
     expect(registry.getElement('a')?.bbox).toBeUndefined();
   });
 
