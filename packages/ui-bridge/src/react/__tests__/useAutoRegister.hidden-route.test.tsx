@@ -56,8 +56,18 @@ function Harness({
   return null;
 }
 
-/** Past both debounces (0 ms) and the observer's microtask, with load headroom. */
+/**
+ * Past both debounces (0 ms) and the observer's microtask, with load headroom.
+ * Only a check that something STAYS PUT settles on it: a check that a
+ * registration DID happen (or that gates the next step on one) waits for it
+ * with `vi.waitFor`, so under load the wait is never the thing being tested —
+ * and a `waitFor` on a stays-put check would pass before the debounce ran.
+ */
 const flush = () => new Promise((r) => setTimeout(r, 150));
+
+/** Wait until `id` is held by `element`. */
+const waitForHolder = (registry: UIBridgeRegistry, id: string, element: HTMLElement) =>
+  vi.waitFor(() => expect(holderOf(registry, id)).toBe(element));
 
 const HEADER_ID = 'shell.header.product';
 const LINK_ID = 'shell.nav.link-products';
@@ -143,15 +153,13 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
-    expect(holderOf(registry, HEADER_ID)).toBe(outgoing);
+    await waitForHolder(registry, HEADER_ID, outgoing);
 
     hide(oldPage);
     const incoming = header();
     document.body.appendChild(page(incoming));
-    await flush();
 
-    expect(holderOf(registry, HEADER_ID)).toBe(incoming);
+    await waitForHolder(registry, HEADER_ID, incoming);
   });
 
   it('T2 semantic, overlap then hide: the waiting header takes the id once the holder is hidden', async () => {
@@ -159,7 +167,7 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
+    await waitForHolder(registry, HEADER_ID, outgoing);
 
     const incoming = header();
     document.body.appendChild(page(incoming));
@@ -168,8 +176,7 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     expect(holderOf(registry, HEADER_ID)).toBe(outgoing);
 
     hide(oldPage);
-    await flush();
-    expect(holderOf(registry, HEADER_ID)).toBe(incoming);
+    await waitForHolder(registry, HEADER_ID, incoming);
   });
 
   it('T2b the waiter the hidden holder was released for takes the id ahead of an earlier waiter that declines it', async () => {
@@ -177,7 +184,7 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
+    await waitForHolder(registry, HEADER_ID, outgoing);
 
     // Two rendered headers wait for the id, in this order. The first then
     // stops naming it, so it no longer takes it; the second still does.
@@ -191,8 +198,7 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     await flush();
 
     hide(oldPage);
-    await flush();
-    expect(holderOf(registry, HEADER_ID)).toBe(takes);
+    await waitForHolder(registry, HEADER_ID, takes);
   });
 
   it('T2c a removed holder: a waiter that no longer names the id does not leave it held by nobody', async () => {
@@ -200,7 +206,7 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
+    await waitForHolder(registry, HEADER_ID, outgoing);
 
     const declines = header();
     const takes = header();
@@ -211,8 +217,7 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     await flush();
 
     oldPage.remove();
-    await flush();
-    expect(holderOf(registry, HEADER_ID)).toBe(takes);
+    await waitForHolder(registry, HEADER_ID, takes);
   });
 
   it('T3 interactive, unstamped: the live nav link registers under the plain id, with no number', async () => {
@@ -220,15 +225,13 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
-    expect(holderOf(registry, LINK_ID)).toBe(outgoing);
+    await waitForHolder(registry, LINK_ID, outgoing);
 
     hide(oldPage);
     const incoming = navLink();
     document.body.appendChild(page(incoming));
-    await flush();
 
-    expect(holderOf(registry, LINK_ID)).toBe(incoming);
+    await waitForHolder(registry, LINK_ID, incoming);
     expect(registry.getElement(`${LINK_ID}-1`)).toBeUndefined();
   });
 
@@ -237,19 +240,17 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
+    await waitForHolder(registry, LINK_ID, outgoing);
 
     const incoming = navLink();
     document.body.appendChild(page(incoming));
-    await flush();
-    expect(holderOf(registry, `${LINK_ID}-1`)).toBe(incoming);
+    await waitForHolder(registry, `${LINK_ID}-1`, incoming);
     onRegister.mockClear();
     onUnregister.mockClear();
 
     hide(oldPage);
-    await flush();
 
-    expect(holderOf(registry, LINK_ID)).toBe(incoming);
+    await waitForHolder(registry, LINK_ID, incoming);
     expect(registry.getElement(`${LINK_ID}-1`)).toBeUndefined();
     expect(incoming.getAttribute('data-ui-bridge-id')).toBe(LINK_ID);
     expect(onUnregister).toHaveBeenCalledWith(`${LINK_ID}-1`);
@@ -261,8 +262,7 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
-    expect(holderOf(registry, LINK_ID)).toBe(outgoing);
+    await waitForHolder(registry, LINK_ID, outgoing);
 
     hide(oldPage);
     const incoming = document.createElement('button');
@@ -270,9 +270,8 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     incoming.setAttribute('data-ui-bridge-persist', 'true');
     incoming.textContent = 'Products';
     document.body.appendChild(page(incoming));
-    await flush();
 
-    expect(holderOf(registry, LINK_ID)).toBe(incoming);
+    await waitForHolder(registry, LINK_ID, incoming);
   });
 
   it('T5 route-change reset: a hidden cached route first in document order does not keep the ids', async () => {
@@ -281,7 +280,8 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const oldPage = page(oldHeader, oldLink);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
+    await waitForHolder(registry, HEADER_ID, oldHeader);
+    await waitForHolder(registry, LINK_ID, oldLink);
 
     // The cached route is hidden, the live route mounts after it, and the
     // history patch fires the reset — all in one task.
@@ -290,10 +290,9 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const newLink = navLink();
     document.body.appendChild(page(newHeader, newLink));
     window.dispatchEvent(new Event('ui-bridge-route-change'));
-    await flush();
 
-    expect(holderOf(registry, HEADER_ID)).toBe(newHeader);
-    expect(holderOf(registry, LINK_ID)).toBe(newLink);
+    await waitForHolder(registry, HEADER_ID, newHeader);
+    await waitForHolder(registry, LINK_ID, newLink);
   });
 
   it('T6 reveal: a back navigation hands the id back to the revealed header', async () => {
@@ -301,18 +300,16 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
+    await waitForHolder(registry, HEADER_ID, outgoing);
     hide(oldPage);
     const incoming = header();
     const newPage = page(incoming);
     document.body.appendChild(newPage);
-    await flush();
-    expect(holderOf(registry, HEADER_ID)).toBe(incoming);
+    await waitForHolder(registry, HEADER_ID, incoming);
 
     hide(newPage);
     reveal(oldPage);
-    await flush();
-    expect(holderOf(registry, HEADER_ID)).toBe(outgoing);
+    await waitForHolder(registry, HEADER_ID, outgoing);
   });
 
   it('T7b content discovery: the live heading takes the base id, and the revealed one takes it back', async () => {
@@ -321,23 +318,23 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const oldPage = page(oldHeading);
     document.body.appendChild(oldPage);
     render(<Harness content />);
-    await flush();
-    const id = registry.getAllElements().find((e) => e.element === oldHeading)?.id as string;
-    expect(id).toBeDefined();
+    const id = await vi.waitFor(() => {
+      const found = registry.getAllElements().find((e) => e.element === oldHeading)?.id;
+      expect(found).toBeDefined();
+      return found as string;
+    });
 
     hide(oldPage);
     const newHeading = document.createElement('h2');
     newHeading.textContent = 'Recommendations queue';
     const newPage = page(newHeading);
     document.body.appendChild(newPage);
-    await flush();
-    expect(holderOf(registry, id)).toBe(newHeading);
+    await waitForHolder(registry, id, newHeading);
     expect(registry.getElement(`${id}-2`)).toBeUndefined();
 
     hide(newPage);
     reveal(oldPage);
-    await flush();
-    expect(holderOf(registry, id)).toBe(oldHeading);
+    await waitForHolder(registry, id, oldHeading);
   });
 
   it('T10 the hidden holder gets the id back when its rival is removed', async () => {
@@ -345,16 +342,15 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
+    await waitForHolder(registry, HEADER_ID, outgoing);
     hide(oldPage);
-    const newPage = page(header());
+    const incoming = header();
+    const newPage = page(incoming);
     document.body.appendChild(newPage);
-    await flush();
-    expect(holderOf(registry, HEADER_ID)).not.toBe(outgoing);
+    await waitForHolder(registry, HEADER_ID, incoming);
 
     newPage.remove();
-    await flush();
-    expect(holderOf(registry, HEADER_ID)).toBe(outgoing);
+    await waitForHolder(registry, HEADER_ID, outgoing);
   });
 
   it('T8 real React <Activity>: the id follows the visible route on every switch', async () => {
@@ -383,18 +379,15 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
       </>
     );
     const { rerender, container } = render(<App route="a" />);
-    await act(async () => flush());
     const a = container.querySelector('[data-testid="a"]') as HTMLElement;
     const b = () => container.querySelector('[data-testid="b"]') as HTMLElement;
-    expect(holderOf(registry, HEADER_ID)).toBe(a);
+    await waitForHolder(registry, HEADER_ID, a);
 
     await act(async () => rerender(<App route="b" />));
-    await act(async () => flush());
-    expect(holderOf(registry, HEADER_ID)).toBe(b());
+    await waitForHolder(registry, HEADER_ID, b());
 
     await act(async () => rerender(<App route="a" />));
-    await act(async () => flush());
-    expect(holderOf(registry, HEADER_ID)).toBe(a);
+    await waitForHolder(registry, HEADER_ID, a);
   });
 
   it('T9 a useUIElement holder is never displaced: Activity unregisters it on hide, and it returns on reveal', async () => {
@@ -408,8 +401,7 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
       </Activity>
     );
     const { rerender } = render(<App mode="visible" />);
-    await act(async () => flush());
-    expect(registry.getElement('shell.status')).toBeDefined();
+    await vi.waitFor(() => expect(registry.getElement('shell.status')).toBeDefined());
     await act(async () => rerender(<App mode="hidden" />));
     expect(registry.getElement('shell.status')).toBeUndefined();
     await act(async () => rerender(<App mode="visible" />));
@@ -494,19 +486,19 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
         const oldPage = page(wrapper);
         document.body.appendChild(oldPage);
         render(<Harness />);
-        await flush();
-        expect(holderOf(registry, HEADER_ID)).toBe(heldHeader);
-        expect(holderOf(registry, LINK_ID)).toBe(heldLink);
+        await waitForHolder(registry, HEADER_ID, heldHeader);
+        await waitForHolder(registry, LINK_ID, heldLink);
 
         const outer = hideBy(wrapper);
         if (outer !== wrapper) oldPage.appendChild(outer);
         const newLink = navLink();
         document.body.appendChild(page(header(), newLink));
         await flush();
+        // The co-signal that the hook processed the new page: the link is numbered.
+        await waitForHolder(registry, `${LINK_ID}-1`, newLink);
 
         expect(holderOf(registry, HEADER_ID)).toBe(heldHeader);
         expect(holderOf(registry, LINK_ID)).toBe(heldLink);
-        expect(holderOf(registry, `${LINK_ID}-1`)).toBe(newLink);
       });
     }
   });
@@ -516,7 +508,7 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const oldPage = page(held);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
+    await waitForHolder(registry, HEADER_ID, held);
     hide(oldPage);
     await flush();
     expect(holderOf(registry, HEADER_ID)).toBe(held);
@@ -527,7 +519,7 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const oldPage = page(held);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
+    await waitForHolder(registry, HEADER_ID, held);
     hide(oldPage);
     const otherPage = page(header());
     hide(otherPage);
@@ -540,7 +532,7 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     const held = header();
     document.body.appendChild(page(held));
     render(<Harness />);
-    await flush();
+    await waitForHolder(registry, HEADER_ID, held);
     const otherPage = page(header());
     hide(otherPage);
     document.body.appendChild(otherPage);
@@ -589,8 +581,7 @@ describe('useAutoRegister (default includeHidden): offscreen-hidden holders and 
     const route = page(held);
     document.body.appendChild(route);
     render(<Harness includeHidden={false} />);
-    await flush();
-    expect(holderOf(registry, 'x.link')).toBe(held);
+    await waitForHolder(registry, 'x.link', held);
 
     // A shell link with the same test id and another label: a real duplicate,
     // numbered, which never takes the base id.
@@ -598,8 +589,7 @@ describe('useAutoRegister (default includeHidden): offscreen-hidden holders and 
     const dup = link('Other products');
     nav.appendChild(dup);
     document.body.appendChild(nav);
-    await flush();
-    expect(holderOf(registry, 'x.link-1')).toBe(dup);
+    await waitForHolder(registry, 'x.link-1', dup);
     onUnregister.mockClear();
 
     hide(route);
@@ -614,23 +604,23 @@ describe('useAutoRegister (default includeHidden): offscreen-hidden holders and 
     const route = page(held);
     document.body.appendChild(route);
     render(<Harness includeHidden={false} />);
-    await flush();
+    await waitForHolder(registry, 'x.link', held);
     const nav = document.createElement('nav');
     const dup = link('Other products');
     nav.appendChild(dup);
     document.body.appendChild(nav);
-    await flush();
-    expect(holderOf(registry, 'x.link-1')).toBe(dup);
+    await waitForHolder(registry, 'x.link-1', dup);
 
     hide(route);
     await flush();
     dup.remove();
-    await flush();
+    await vi.waitFor(() => expect(registry.getElement('x.link-1')).toBeUndefined());
     nav.appendChild(dup);
     await flush();
+    // The co-signal that the hook processed the re-insertion: dup is numbered again.
+    await waitForHolder(registry, 'x.link-1', dup);
 
     expect(holderOf(registry, 'x.link')).toBe(held);
-    expect(holderOf(registry, 'x.link-1')).toBe(dup);
   });
 
   it('interactive reveal: the link follows the visible route both ways', async () => {
@@ -638,21 +628,18 @@ describe('useAutoRegister (default includeHidden): offscreen-hidden holders and 
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness includeHidden={false} />);
-    await flush();
-    expect(holderOf(registry, 'x.link')).toBe(outgoing);
+    await waitForHolder(registry, 'x.link', outgoing);
 
     hide(oldPage);
     const incoming = link('Products');
     const newPage = page(incoming);
     document.body.appendChild(newPage);
-    await flush();
-    expect(holderOf(registry, 'x.link')).toBe(incoming);
+    await waitForHolder(registry, 'x.link', incoming);
     expect(registry.getElement('x.link-1')).toBeUndefined();
 
     hide(newPage);
     reveal(oldPage);
-    await flush();
-    expect(holderOf(registry, 'x.link')).toBe(outgoing);
+    await waitForHolder(registry, 'x.link', outgoing);
   });
 });
 
