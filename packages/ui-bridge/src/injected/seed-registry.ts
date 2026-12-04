@@ -183,7 +183,11 @@ export function seedRegistryFromDom(
       refused.push(el);
       continue;
     }
-    const id = registerContentInRegistry(registry, el);
+    // A seeded row React hid offscreen (a cached route) that loses its id to
+    // this element is forgotten, so a later pass registers it again on reveal.
+    const id = registerContentInRegistry(registry, el, (displaced) => {
+      tracked?.delete(displaced);
+    });
     if (id === null) continue;
     tracked?.set(el, id);
     contentCount++;
@@ -242,7 +246,9 @@ export function observeAndSeed(
   const pruneRemoved = (el: HTMLElement) => {
     const id = tracked.get(el);
     if (id && !el.isConnected) {
-      registry.unregisterElement(id);
+      // Ownership-guarded: a row this element lost to another (a hidden cached
+      // route's heading displaced by the live one) is that element's now.
+      registry.unregisterElement(id, undefined, el);
       tracked.delete(el);
     }
   };

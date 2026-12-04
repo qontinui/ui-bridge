@@ -63,6 +63,7 @@ import {
   generateBackgroundImageId,
 } from './media-discovery';
 import { IMAGE_SLOT_ATTR } from './media-capture';
+import { isOffscreenHidden } from './offscreen-hidden';
 
 /**
  * ID generation strategy
@@ -794,14 +795,19 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   const contentDebounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaDebounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // One rule for every shared id: an id belongs to a CONNECTED node
+  // One rule for every shared id: an id belongs to a node the user can see
   // (ui-bridge#372). During a client route change the outgoing page can stay
-  // mounted past a debounce (an exit animation, a view transition), so the
-  // incoming page's node can find its id held by the outgoing one. A
-  // scanner-registered holder that has left the DOM is replaced on sight
-  // (`releaseStaleHolder`). A live node refused, or registered under a numbered
-  // id, because a CONNECTED holder had its id, waits here for that id. When the
-  // holder leaves, `offerAwaitedIds` hands the id over.
+  // mounted past a debounce (an exit animation, a view transition), or stay
+  // mounted for good but hidden offscreen (React `<Activity>`, Next
+  // `cacheComponents`), so the incoming page's node can find its id held by the
+  // outgoing one. A scanner-registered holder is replaced on sight
+  // (`releaseIfDisplaced`) when it has left the DOM, or when React hid it
+  // offscreen (`isOffscreenHidden`) and the node asking is rendered. A
+  // displaced hidden holder waits here for its id, and takes it back when the
+  // rival leaves or is hidden in turn (a back navigation). A live node refused,
+  // or registered under a numbered id, because any other holder kept its id
+  // waits here too. When the holder leaves or is hidden, `offerAwaitedIds`
+  // hands the id over, to rendered waiters first.
   //
   // `content` waiters are `data-ui-bridge-content` nodes the registry refused:
   // the author chose the id, so the first waiter takes it. `interactive`
@@ -853,8 +859,8 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   );
 
   /**
-   * Remove `id`'s registration, whose node has left the DOM, so a connected
-   * node can take the id. Ownership-guarded: it removes the entry only while
+   * Remove `id`'s registration, whose node has left the DOM or is hidden
+   * offscreen behind a rendered rival, so that rival can take the id. Ownership-guarded: it removes the entry only while
    * it still points at that node. Also forgets the node in this hook's own
    * maps, so a later removal mutation does not try to unregister it again.
    * Its bbox tracker goes first, so the next owner's tracker under the same id
@@ -919,23 +925,39 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
 
   /**
    * Release `id` when its holder is a scanner registration (`origin: 'auto'`)
-   * of another node that has left the DOM. A `useUIElement` registration is
-   * its component's to remove — it carries a developer-set label and actions
-   * that a scan cannot rebuild — so it is never released here.
+   * of another node that either has left the DOM, or is hidden offscreen by
+   * React (`isOffscreenHidden`: a route kept mounted by `<Activity>` /
+   * `cacheComponents`) while `element` is connected and not so hidden. A hidden
+   * holder with no rendered rival keeps its id (a cached route nobody else
+   * claims reads `visible: false`), and a holder hidden any other way (the
+   * `hidden` attribute, a closed `<details>`, a CSS class) is never displaced.
+   * A displaced hidden holder waits for the id it lost, so it is offered it
+   * again when the rival leaves or is hidden in turn.
+   *
+   * A `useUIElement` registration is its component's to remove — it carries a
+   * developer-set label and actions that a scan cannot rebuild — so it is never
+   * released here. (React runs its layout-effect cleanup when Activity hides
+   * it, which unregisters it anyway.)
    */
-  const releaseIfStale = useCallback(
+  const releaseIfDisplaced = useCallback(
     (id: string, element: HTMLElement): void => {
       const holder = bridge?.registry?.getElement(id);
-      if (
-        holder &&
-        holder.element !== element &&
-        holder.origin === 'auto' &&
-        !holder.element?.isConnected
-      ) {
-        releaseStaleHolder(id, holder.element);
+      if (!holder || holder.element === element || holder.origin !== 'auto') return;
+      const holderEl = holder.element;
+      if (!holderEl?.isConnected) {
+        releaseStaleHolder(id, holderEl);
+        return;
       }
+      // The ancestor walks run only on a contested id, after the cheap terms.
+      if (!element.isConnected || !isOffscreenHidden(holderEl) || isOffscreenHidden(element)) {
+        return;
+      }
+      const kind =
+        registeredContentElementsRef.current.get(holderEl) === id ? 'content' : 'interactive';
+      releaseStaleHolder(id, holderEl);
+      awaitId(id, holderEl, kind);
     },
-    [bridge, releaseStaleHolder]
+    [bridge, releaseStaleHolder, awaitId]
   );
 
   /** Whether `element` reads as the node whose fingerprint was `holderHash`. */
@@ -1266,7 +1288,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       let writeStamp = writeStableAttribute !== false && !existingStamp;
       const numbered = numberedRef.current.get(element);
       if (existingStamp && numbered && numbered.numbered === existingStamp) {
-        releaseIfStale(numbered.base, element);
+        releaseIfDisplaced(numbered.base, element);
         const baseHolder = bridge.registry.getElement(numbered.base);
         if (!baseHolder) {
           numberedRef.current.delete(element);
@@ -1279,10 +1301,11 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         }
       }
 
-      // An id held by a scanner-registered node that has left the DOM is free
-      // (ui-bridge#372): the incoming page's node must not be refused or
-      // numbered because of the outgoing page's.
-      releaseIfStale(id, element);
+      // An id held by a scanner-registered node that has left the DOM, or that
+      // React hid offscreen while this node is rendered, is free (ui-bridge#372):
+      // the incoming page's node must not be refused or numbered because of the
+      // outgoing page's.
+      releaseIfDisplaced(id, element);
 
       // Check if ID already exists in registry — disambiguate with sibling index
       // (skip this when the id came from an existing stamp; collisions there
@@ -1340,7 +1363,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       idStrategy,
       customGenerateId,
       writeStableAttribute,
-      releaseIfStale,
+      releaseIfDisplaced,
       sameNodeAs,
       awaitId,
       commitInteractiveRegistration,
@@ -1398,8 +1421,12 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         return;
       }
 
-      // null: no new row (see registerContentInRegistry).
-      const id = registerContentInRegistry(bridge.registry, element);
+      // null: no new row (see registerContentInRegistry). A holder React hid
+      // offscreen that loses its id here is forgotten, so the rescan that finds
+      // it again on reveal registers it again.
+      const id = registerContentInRegistry(bridge.registry, element, (displaced) => {
+        registeredContentElementsRef.current.delete(displaced);
+      });
       if (id === null) return;
 
       registeredContentElementsRef.current.set(element, id);
@@ -1477,13 +1504,13 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       const id = rawId.trim();
       if (!id) return;
 
-      // Authors chose the id. A holder that has left the DOM is replaced
-      // (ui-bridge#372: the outgoing page's header, registered during a route
-      // change, must not keep the id from the incoming page's header). A
-      // CONNECTED holder keeps it (e.g. an identical card rendered twice in
+      // Authors chose the id. A holder that has left the DOM, or that React hid
+      // offscreen while this node is rendered, is replaced (ui-bridge#372: the
+      // outgoing or cached page's header must not keep the id from the incoming
+      // page's header). Any other holder keeps it (e.g. an identical card rendered twice in
       // the same tree): the duplicate is not numbered, which would confuse
       // assertions, but it waits and takes the id if the holder leaves.
-      releaseIfStale(id, element);
+      releaseIfDisplaced(id, element);
       const existing = bridge.registry.getElement(id);
       if (existing) {
         if (existing.element !== element) awaitId(id, element, 'content');
@@ -1552,7 +1579,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       const untrack = trackElementBbox(bridge.registry, finalId, element, { lazy: true });
       bboxUntrackersRef.current.set(finalId, untrack);
     },
-    [bridge, releaseIfStale, awaitId]
+    [bridge, releaseIfDisplaced, awaitId]
   );
 
   /**
@@ -1625,11 +1652,13 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   }, [bridge]);
 
   /**
-   * Hand each awaited id whose holder has left to the first waiter still in
-   * the DOM (ui-bridge#372). Runs after this hook unregisters nodes (a removal
-   * batch, a scan's prune), so a holder unregistered by its own owner — a
-   * `useUIElement` that unmounted — is caught on the next such pass. Waiters
-   * that have left, or that already hold the id, are dropped.
+   * Hand each awaited id whose holder has left, or was hidden offscreen, to
+   * the first eligible waiter still in the DOM (ui-bridge#372), rendered
+   * waiters before offscreen-hidden ones. Runs after this hook unregisters
+   * nodes (a removal batch, a scan's prune) and after every mutation batch (a
+   * `style` change is how React hides a route), so a holder unregistered by its
+   * own owner — a `useUIElement` that unmounted — is caught on the next such
+   * pass. Waiters that have left, or that already hold the id, are dropped.
    */
   const offerAwaitedIds = useCallback((): void => {
     const registry = bridge?.registry;
@@ -1642,17 +1671,29 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
             : registeredElementsRef.current.get(element) === id;
         if (!element.isConnected || holds) waiters.delete(element);
       }
-      const first = waiters.keys().next();
-      if (!first.done) releaseIfStale(id, first.value);
-      if (waiters.size === 0 || registry.getElement(id) !== undefined) {
-        // Nobody waits, or the id is still held: by a connected node, or by a
-        // `useUIElement` registration its component has not removed yet
-        // (offered again on the next pass).
-        if (waiters.size === 0) awaitingIdRef.current.delete(id);
+      if (waiters.size === 0) {
+        awaitingIdRef.current.delete(id);
         continue;
       }
-      // The id is free. Its first eligible waiter takes it; the rest keep waiting.
-      for (const [element, kind] of Array.from(waiters)) {
+      // Rendered waiters first: one of them displaces an offscreen-hidden
+      // holder; a hidden waiter can still replace a holder that left the DOM.
+      const ordered = Array.from(waiters.keys());
+      const rendered = ordered.filter((element) => !isOffscreenHidden(element));
+      releaseIfDisplaced(id, rendered[0] ?? ordered[0]);
+      if (registry.getElement(id) !== undefined) {
+        // The id is still held: by a rendered node, by a hidden node no rendered
+        // waiter contests, or by a `useUIElement` registration its component
+        // has not removed yet (offered again on the next pass).
+        continue;
+      }
+      // The id is free. Its first eligible waiter takes it, rendered waiters
+      // first (a displaced holder joined the waiters just now, hidden); the
+      // rest keep waiting.
+      const renderedSet = new Set(rendered);
+      const candidates = Array.from(waiters).sort(
+        ([a], [b]) => Number(!renderedSet.has(a)) - Number(!renderedSet.has(b))
+      );
+      for (const [element, kind] of candidates) {
         waiters.delete(element);
         if (kind === 'content') {
           registerSemanticContentElement(element);
@@ -1702,7 +1743,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     }
   }, [
     bridge,
-    releaseIfStale,
+    releaseIfDisplaced,
     sameNodeAs,
     shouldRegister,
     registerSemanticContentElement,

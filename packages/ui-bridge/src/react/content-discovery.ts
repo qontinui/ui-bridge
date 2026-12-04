@@ -15,6 +15,7 @@ import { isContentRedacted, textExcludingBoundaries } from '../core/redaction';
 import type { UIBridgeRegistry } from '../core/registry';
 import { explicitAriaRole, hasExplicitAriaRole } from '../core/aria-role';
 import { INTERACTIVE_ROLES, queryByNonRoleOrRole } from '../core/interactive';
+import { isOffscreenHidden } from './offscreen-hidden';
 
 // ============================================================================
 // Configuration
@@ -525,10 +526,15 @@ export function generateContentId(element: HTMLElement): string {
  * a suffix the author never wrote would confuse an assertion naming that id, so the
  * later element is left without a row. A holder that is a scanner registration of a
  * node no longer in the DOM does not count: its id is taken over (ui-bridge#372).
+ * Nor does one React hid offscreen (`isOffscreenHidden`: a route kept mounted by
+ * `<Activity>` / `cacheComponents`) while `element` is rendered: it is unregistered
+ * and `onDisplaced` is called with it, so the caller forgets it and registers it
+ * again when it is revealed.
  */
 export function registerContentInRegistry(
   registry: UIBridgeRegistry,
-  element: HTMLElement
+  element: HTMLElement,
+  onDisplaced?: (displaced: HTMLElement) => void
 ): string | null {
   const baseId = generateContentId(element);
   let id = baseId;
@@ -542,6 +548,20 @@ export function registerContentInRegistry(
     // ownership guard removes it only while it still points at that node.
     if (holder.origin === 'auto' && !holder.element?.isConnected) {
       registry.unregisterElement(id, undefined, holder.element);
+      break;
+    }
+    // A holder React hid offscreen (a cached route) loses the id to a rendered
+    // element. It stays connected, so the caller must forget it too, or it would
+    // never be registered again on reveal.
+    if (
+      holder.origin === 'auto' &&
+      element.isConnected &&
+      isOffscreenHidden(holder.element) &&
+      !isOffscreenHidden(element)
+    ) {
+      const displaced = holder.element;
+      registry.unregisterElement(id, undefined, displaced);
+      onDisplaced?.(displaced);
       break;
     }
     if (element.getAttribute('data-content-id')) return null;

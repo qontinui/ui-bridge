@@ -1,0 +1,528 @@
+/**
+ * A route kept mounted but hidden (React `<Activity mode="hidden">`, Next
+ * `cacheComponents`) does not keep a shared id from the live node
+ * (ui-bridge#372 cause 1, plan
+ * `2026-12-04-ui-bridge-hidden-route-incumbent-keeps-a-shared-id`).
+ *
+ * React hides an Activity subtree by writing
+ * `style.setProperty('display', 'none', 'important')` on its nearest host
+ * nodes; the nodes stay CONNECTED. #578 released a shared id only from a
+ * holder that had left the DOM, so a cached route's header, nav link or
+ * heading kept the id and the live route's node waited, was numbered, or was
+ * never registered. The synthetic tests below write exactly that declaration;
+ * T0 pins it against the installed react-dom, and T8 runs real `<Activity>`.
+ *
+ * The N tests pin the other half of the decision: a node hidden any other way
+ * (the `hidden` attribute, a closed `<details>`, a CSS class, inline
+ * `display:none` without `important`, `inert`, `aria-hidden`) is a legitimate
+ * owner and keeps its id, as does an offscreen-hidden node nobody rendered
+ * contests.
+ */
+
+import { Activity, act, type ReactNode } from 'react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, cleanup } from '@testing-library/react';
+import { UIBridgeRegistry } from '../../core/registry';
+import { useAutoRegister } from '../useAutoRegister';
+import { useUIElement } from '../useUIElement';
+import { generateContentId, registerContentInRegistry } from '../content-discovery';
+import type { UIBridgeContextValue } from '../UIBridgeProvider';
+
+let mockBridge: UIBridgeContextValue | null = null;
+vi.mock('../UIBridgeProvider', () => ({
+  useUIBridgeOptional: () => mockBridge,
+}));
+
+const onRegister = vi.fn();
+const onUnregister = vi.fn();
+
+function Harness({ content = false }: { content?: boolean }) {
+  useAutoRegister({
+    enabled: true,
+    debounceMs: 0,
+    includeHidden: true,
+    contentDiscovery: { enabled: content, contentDebounceMs: 0 },
+    mediaDiscovery: { enabled: false },
+    onRegister,
+    onUnregister,
+  });
+  return null;
+}
+
+/** Past both debounces (0 ms) and the observer's microtask, with load headroom. */
+const flush = () => new Promise((r) => setTimeout(r, 150));
+
+const HEADER_ID = 'shell.header.product';
+const LINK_ID = 'shell.nav.link-products';
+
+const header = (text = 'Products') => {
+  const el = document.createElement('div');
+  el.setAttribute('data-ui-bridge-content', HEADER_ID);
+  el.textContent = text;
+  return el;
+};
+
+/** A persistent shell nav link: it skips the visibility gate, as #372's do. */
+const navLink = (text = 'Products') => {
+  const a = document.createElement('a');
+  a.setAttribute('href', '/products');
+  a.setAttribute('data-ui-bridge-test-id', LINK_ID);
+  a.setAttribute('data-ui-bridge-persist', 'true');
+  a.textContent = text;
+  return a;
+};
+
+/** A route root, so outgoing and incoming nodes sit at the same structural path. */
+const page = (...children: HTMLElement[]) => {
+  const main = document.createElement('main');
+  children.forEach((c) => main.appendChild(c));
+  return main;
+};
+
+/** What react-dom `hideInstance` writes. */
+const hide = (el: HTMLElement) => el.style.setProperty('display', 'none', 'important');
+/** What react-dom `unhideInstance` leaves: no inline display, no priority. */
+const reveal = (el: HTMLElement) => el.style.removeProperty('display');
+
+const holderOf = (registry: UIBridgeRegistry, id: string) => registry.getElement(id)?.element;
+
+describe('useAutoRegister: an offscreen-hidden route does not keep a shared id', () => {
+  let registry: UIBridgeRegistry;
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    onRegister.mockReset();
+    onUnregister.mockReset();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 100, 20)
+    );
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    mockBridge = null;
+    document.body.innerHTML = '';
+  });
+
+  it('T0 mechanism pin: react-dom hides an Activity subtree with an inline display:none !important', async () => {
+    const App = ({ mode }: { mode: 'visible' | 'hidden' }) => (
+      <Activity mode={mode}>
+        <section data-testid="route">
+          <span>inside</span>
+        </section>
+      </Activity>
+    );
+    const { rerender, container } = render(<App mode="visible" />);
+    const route = () => container.querySelector('[data-testid="route"]') as HTMLElement;
+    expect(route().style.getPropertyPriority('display')).toBe('');
+
+    await act(async () => rerender(<App mode="hidden" />));
+    expect(route().isConnected).toBe(true);
+    expect(route().style.getPropertyValue('display')).toBe('none');
+    expect(route().style.getPropertyPriority('display')).toBe('important');
+    expect(route().hasAttribute('hidden')).toBe(false);
+    expect(route().hasAttribute('inert')).toBe(false);
+    expect(route().hasAttribute('aria-hidden')).toBe(false);
+
+    await act(async () => rerender(<App mode="visible" />));
+    expect(route().style.getPropertyPriority('display')).toBe('');
+    expect(route().style.getPropertyValue('display')).not.toBe('none');
+  });
+
+  it('T1 semantic, hide then mount: the live header takes the id from the hidden one', async () => {
+    const outgoing = header();
+    const oldPage = page(outgoing);
+    document.body.appendChild(oldPage);
+    render(<Harness />);
+    await flush();
+    expect(holderOf(registry, HEADER_ID)).toBe(outgoing);
+
+    hide(oldPage);
+    const incoming = header();
+    document.body.appendChild(page(incoming));
+    await flush();
+
+    expect(holderOf(registry, HEADER_ID)).toBe(incoming);
+  });
+
+  it('T2 semantic, overlap then hide: the waiting header takes the id once the holder is hidden', async () => {
+    const outgoing = header();
+    const oldPage = page(outgoing);
+    document.body.appendChild(oldPage);
+    render(<Harness />);
+    await flush();
+
+    const incoming = header();
+    document.body.appendChild(page(incoming));
+    await flush();
+    // Both rendered: the incoming header waits.
+    expect(holderOf(registry, HEADER_ID)).toBe(outgoing);
+
+    hide(oldPage);
+    await flush();
+    expect(holderOf(registry, HEADER_ID)).toBe(incoming);
+  });
+
+  it('T3 interactive, unstamped: the live nav link registers under the plain id, with no number', async () => {
+    const outgoing = navLink();
+    const oldPage = page(outgoing);
+    document.body.appendChild(oldPage);
+    render(<Harness />);
+    await flush();
+    expect(holderOf(registry, LINK_ID)).toBe(outgoing);
+
+    hide(oldPage);
+    const incoming = navLink();
+    document.body.appendChild(page(incoming));
+    await flush();
+
+    expect(holderOf(registry, LINK_ID)).toBe(incoming);
+    expect(registry.getElement(`${LINK_ID}-1`)).toBeUndefined();
+  });
+
+  it('T3b interactive, overlap order: the numbered link moves to the plain id once the holder is hidden', async () => {
+    const outgoing = navLink();
+    const oldPage = page(outgoing);
+    document.body.appendChild(oldPage);
+    render(<Harness />);
+    await flush();
+
+    const incoming = navLink();
+    document.body.appendChild(page(incoming));
+    await flush();
+    expect(holderOf(registry, `${LINK_ID}-1`)).toBe(incoming);
+    onRegister.mockClear();
+    onUnregister.mockClear();
+
+    hide(oldPage);
+    await flush();
+
+    expect(holderOf(registry, LINK_ID)).toBe(incoming);
+    expect(registry.getElement(`${LINK_ID}-1`)).toBeUndefined();
+    expect(incoming.getAttribute('data-ui-bridge-id')).toBe(LINK_ID);
+    expect(onUnregister).toHaveBeenCalledWith(`${LINK_ID}-1`);
+    expect(onRegister.mock.calls.some(([id]) => id === LINK_ID)).toBe(true);
+  });
+
+  it('T4 interactive, stamped: a node stamped with an id a hidden node holds is registered under it', async () => {
+    const outgoing = navLink();
+    const oldPage = page(outgoing);
+    document.body.appendChild(oldPage);
+    render(<Harness />);
+    await flush();
+    expect(holderOf(registry, LINK_ID)).toBe(outgoing);
+
+    hide(oldPage);
+    const incoming = document.createElement('button');
+    incoming.setAttribute('data-ui-bridge-id', LINK_ID);
+    incoming.setAttribute('data-ui-bridge-persist', 'true');
+    incoming.textContent = 'Products';
+    document.body.appendChild(page(incoming));
+    await flush();
+
+    expect(holderOf(registry, LINK_ID)).toBe(incoming);
+  });
+
+  it('T5 route-change reset: a hidden cached route first in document order does not keep the ids', async () => {
+    const oldHeader = header();
+    const oldLink = navLink();
+    const oldPage = page(oldHeader, oldLink);
+    document.body.appendChild(oldPage);
+    render(<Harness />);
+    await flush();
+
+    // The cached route is hidden, the live route mounts after it, and the
+    // history patch fires the reset — all in one task.
+    hide(oldPage);
+    const newHeader = header();
+    const newLink = navLink();
+    document.body.appendChild(page(newHeader, newLink));
+    window.dispatchEvent(new Event('ui-bridge-route-change'));
+    await flush();
+
+    expect(holderOf(registry, HEADER_ID)).toBe(newHeader);
+    expect(holderOf(registry, LINK_ID)).toBe(newLink);
+  });
+
+  it('T6 reveal: a back navigation hands the id back to the revealed header', async () => {
+    const outgoing = header();
+    const oldPage = page(outgoing);
+    document.body.appendChild(oldPage);
+    render(<Harness />);
+    await flush();
+    hide(oldPage);
+    const incoming = header();
+    const newPage = page(incoming);
+    document.body.appendChild(newPage);
+    await flush();
+    expect(holderOf(registry, HEADER_ID)).toBe(incoming);
+
+    hide(newPage);
+    reveal(oldPage);
+    await flush();
+    expect(holderOf(registry, HEADER_ID)).toBe(outgoing);
+  });
+
+  it('T7b content discovery: the live heading takes the base id, and the revealed one takes it back', async () => {
+    const oldHeading = document.createElement('h2');
+    oldHeading.textContent = 'Recommendations queue';
+    const oldPage = page(oldHeading);
+    document.body.appendChild(oldPage);
+    render(<Harness content />);
+    await flush();
+    const id = registry.getAllElements().find((e) => e.element === oldHeading)?.id as string;
+    expect(id).toBeDefined();
+
+    hide(oldPage);
+    const newHeading = document.createElement('h2');
+    newHeading.textContent = 'Recommendations queue';
+    const newPage = page(newHeading);
+    document.body.appendChild(newPage);
+    await flush();
+    expect(holderOf(registry, id)).toBe(newHeading);
+    expect(registry.getElement(`${id}-2`)).toBeUndefined();
+
+    hide(newPage);
+    reveal(oldPage);
+    await flush();
+    expect(holderOf(registry, id)).toBe(oldHeading);
+  });
+
+  it('T10 the hidden holder gets the id back when its rival is removed', async () => {
+    const outgoing = header();
+    const oldPage = page(outgoing);
+    document.body.appendChild(oldPage);
+    render(<Harness />);
+    await flush();
+    hide(oldPage);
+    const newPage = page(header());
+    document.body.appendChild(newPage);
+    await flush();
+    expect(holderOf(registry, HEADER_ID)).not.toBe(outgoing);
+
+    newPage.remove();
+    await flush();
+    expect(holderOf(registry, HEADER_ID)).toBe(outgoing);
+  });
+
+  it('T8 real React <Activity>: the id follows the visible route on every switch', async () => {
+    const Routes = ({ route }: { route: 'a' | 'b' }) => (
+      <>
+        <Activity mode={route === 'a' ? 'visible' : 'hidden'}>
+          <main>
+            <div data-ui-bridge-content={HEADER_ID} data-testid="a">
+              Products
+            </div>
+          </main>
+        </Activity>
+        <Activity mode={route === 'b' ? 'visible' : 'hidden'}>
+          <main>
+            <div data-ui-bridge-content={HEADER_ID} data-testid="b">
+              Products
+            </div>
+          </main>
+        </Activity>
+      </>
+    );
+    const App = ({ route }: { route: 'a' | 'b' }) => (
+      <>
+        <Harness />
+        <Routes route={route} />
+      </>
+    );
+    const { rerender, container } = render(<App route="a" />);
+    await act(async () => flush());
+    const a = container.querySelector('[data-testid="a"]') as HTMLElement;
+    const b = () => container.querySelector('[data-testid="b"]') as HTMLElement;
+    expect(holderOf(registry, HEADER_ID)).toBe(a);
+
+    await act(async () => rerender(<App route="b" />));
+    await act(async () => flush());
+    expect(holderOf(registry, HEADER_ID)).toBe(b());
+
+    await act(async () => rerender(<App route="a" />));
+    await act(async () => flush());
+    expect(holderOf(registry, HEADER_ID)).toBe(a);
+  });
+
+  it('T9 a useUIElement holder is never displaced: Activity unregisters it on hide, and it returns on reveal', async () => {
+    const DevRegion = () => {
+      const { ref } = useUIElement({ id: 'shell.status', type: 'custom', label: 'Status' });
+      return <div ref={ref}>All systems normal</div>;
+    };
+    const App = ({ mode }: { mode: 'visible' | 'hidden' }): ReactNode => (
+      <Activity mode={mode}>
+        <DevRegion />
+      </Activity>
+    );
+    const { rerender } = render(<App mode="visible" />);
+    await act(async () => flush());
+    expect(registry.getElement('shell.status')).toBeDefined();
+    await act(async () => rerender(<App mode="hidden" />));
+    expect(registry.getElement('shell.status')).toBeUndefined();
+    await act(async () => rerender(<App mode="visible" />));
+    expect(registry.getElement('shell.status')).toBeDefined();
+    cleanup();
+
+    // An `origin: 'hook'` holder made offscreen-hidden by hand keeps its id.
+    const held = document.createElement('div');
+    const hiddenPage = page(held);
+    document.body.appendChild(hiddenPage);
+    registry.registerElement(HEADER_ID, held, { type: 'generic', actions: [], origin: 'hook' });
+    render(<Harness />);
+    await flush();
+    hide(hiddenPage);
+    document.body.appendChild(page(header()));
+    await flush();
+    expect(holderOf(registry, HEADER_ID)).toBe(held);
+  });
+
+  describe('N1 a holder hidden any other way keeps the id from a visible competitor', () => {
+    const cases: Array<[string, (container: HTMLElement) => HTMLElement]> = [
+      [
+        'the hidden attribute',
+        (c) => {
+          c.hidden = true;
+          return c;
+        },
+      ],
+      [
+        'a closed <details>',
+        (c) => {
+          const details = document.createElement('details');
+          const summary = document.createElement('summary');
+          summary.textContent = 'More';
+          details.append(summary, c);
+          return details;
+        },
+      ],
+      [
+        'a CSS class with display:none',
+        (c) => {
+          const style = document.createElement('style');
+          style.textContent = '.collapsed { display: none; }';
+          document.head.appendChild(style);
+          c.className = 'collapsed';
+          return c;
+        },
+      ],
+      [
+        'inline display:none without important',
+        (c) => {
+          c.style.display = 'none';
+          return c;
+        },
+      ],
+      [
+        'inert',
+        (c) => {
+          c.setAttribute('inert', '');
+          return c;
+        },
+      ],
+      [
+        'aria-hidden',
+        (c) => {
+          c.setAttribute('aria-hidden', 'true');
+          return c;
+        },
+      ],
+    ];
+
+    afterEach(() => {
+      document.head.innerHTML = '';
+    });
+
+    for (const [name, hideBy] of cases) {
+      it(`semantic and interactive holders hidden by ${name}`, async () => {
+        const heldHeader = header();
+        const heldLink = navLink();
+        const wrapper = document.createElement('div');
+        wrapper.append(heldHeader, heldLink);
+        const oldPage = page(wrapper);
+        document.body.appendChild(oldPage);
+        render(<Harness />);
+        await flush();
+        expect(holderOf(registry, HEADER_ID)).toBe(heldHeader);
+        expect(holderOf(registry, LINK_ID)).toBe(heldLink);
+
+        const outer = hideBy(wrapper);
+        if (outer !== wrapper) oldPage.appendChild(outer);
+        const newLink = navLink();
+        document.body.appendChild(page(header(), newLink));
+        await flush();
+
+        expect(holderOf(registry, HEADER_ID)).toBe(heldHeader);
+        expect(holderOf(registry, LINK_ID)).toBe(heldLink);
+        expect(holderOf(registry, `${LINK_ID}-1`)).toBe(newLink);
+      });
+    }
+  });
+
+  it('N2 an offscreen-hidden holder with no rival keeps its registration', async () => {
+    const held = header();
+    const oldPage = page(held);
+    document.body.appendChild(oldPage);
+    render(<Harness />);
+    await flush();
+    hide(oldPage);
+    await flush();
+    expect(holderOf(registry, HEADER_ID)).toBe(held);
+  });
+
+  it('N3 both hidden: the first keeps the id', async () => {
+    const held = header();
+    const oldPage = page(held);
+    document.body.appendChild(oldPage);
+    render(<Harness />);
+    await flush();
+    hide(oldPage);
+    const otherPage = page(header());
+    hide(otherPage);
+    document.body.appendChild(otherPage);
+    await flush();
+    expect(holderOf(registry, HEADER_ID)).toBe(held);
+  });
+
+  it('N4 a visible holder keeps the id from an offscreen-hidden competitor', async () => {
+    const held = header();
+    document.body.appendChild(page(held));
+    render(<Harness />);
+    await flush();
+    const otherPage = page(header());
+    hide(otherPage);
+    document.body.appendChild(otherPage);
+    await flush();
+    expect(holderOf(registry, HEADER_ID)).toBe(held);
+  });
+});
+
+describe('registerContentInRegistry: an offscreen-hidden holder loses its id to a rendered element', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('T7 the live heading takes the base id, not -2, and onDisplaced names the hidden holder', () => {
+    const registry = new UIBridgeRegistry();
+    const hidden = document.createElement('h2');
+    hidden.textContent = 'Overview';
+    const hiddenPage = page(hidden);
+    document.body.appendChild(hiddenPage);
+    const baseId = generateContentId(hidden);
+    expect(registerContentInRegistry(registry, hidden)).toBe(baseId);
+    hide(hiddenPage);
+
+    const live = document.createElement('h2');
+    live.textContent = 'Overview';
+    document.body.appendChild(page(live));
+    const displaced: HTMLElement[] = [];
+    const id = registerContentInRegistry(registry, live, (el) => displaced.push(el));
+
+    expect(id).toBe(baseId);
+    expect(holderOf(registry, baseId)).toBe(live);
+    expect(registry.getElement(`${baseId}-2`)).toBeUndefined();
+    expect(displaced).toEqual([hidden]);
+  });
+});
