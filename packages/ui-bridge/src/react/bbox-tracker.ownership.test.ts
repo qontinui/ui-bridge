@@ -63,12 +63,16 @@ describe('trackElementBbox: a tracker writes only the row of the node it measure
     rects.set(tracked, new DOMRect(10, 20, 50, 30));
     rects.set(holder, new DOMRect(300, 300, 40, 40));
 
-    registry.registerElement('x', tracked, { origin: 'auto' });
-    track(registry, 'x', tracked, { lazy: true });
     registry.registerElement('ctl', control, { origin: 'auto' });
     track(registry, 'ctl', control, { lazy: true });
-    expect(registry.getElement('x')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
   });
+
+  /** Register `x` on the tracked node and start the tracker under test. */
+  const startTracking = () => {
+    registry.registerElement('x', tracked, { origin: 'auto' });
+    untrackers.push(trackElementBbox(registry, 'x', tracked, { lazy: true }));
+    expect(registry.getElement('x')?.bbox).toEqual({ x: 10, y: 20, width: 50, height: 30 });
+  };
 
   afterEach(() => {
     for (const untrack of untrackers.splice(0)) untrack();
@@ -85,6 +89,7 @@ describe('trackElementBbox: a tracker writes only the row of the node it measure
   };
 
   it("does not write its connected node's rect onto the row another node took", async () => {
+    startTracking();
     takeId();
     await measureFrame();
 
@@ -95,6 +100,7 @@ describe('trackElementBbox: a tracker writes only the row of the node it measure
   });
 
   it('does not write undefined onto the row another node took once its node leaves', async () => {
+    startTracking();
     takeId();
     tracked.remove();
     await measureFrame();
@@ -106,6 +112,7 @@ describe('trackElementBbox: a tracker writes only the row of the node it measure
   });
 
   it('control: a detached node that still holds its own row still clears its bbox', async () => {
+    startTracking();
     tracked.remove();
     await measureFrame();
 
@@ -115,6 +122,7 @@ describe('trackElementBbox: a tracker writes only the row of the node it measure
   });
 
   it('keeps measuring when the id comes back to its node (a hidden route handed it back)', async () => {
+    startTracking();
     takeId();
     await measureFrame();
     expect(registry.getElement('x')?.bbox).toEqual(SENTINEL);
