@@ -52,7 +52,8 @@ interface Tracked {
   lazy: boolean;
   /** True when the element is currently intersecting the viewport. Always
    *  true for eager trackers; set by the shared IntersectionObserver for
-   *  lazy trackers. */
+   *  lazy trackers, or, for a lazy tracker joining a node another lazy
+   *  tracker already sees in the viewport, taken from that peer. */
   inViewport: boolean;
 }
 
@@ -67,7 +68,7 @@ class BboxTrackerGroup {
    *  reaches every tracker of its target. One node can carry several (an
    *  interactive row and a semantic content row under two ids), and the
    *  node stays observed until the last of them stops. */
-  private lazyByElement = new WeakMap<Element, Set<Tracked>>();
+  private readonly lazyByElement = new WeakMap<Element, Set<Tracked>>();
   private scrollListener: (() => void) | null = null;
   private resizeListener: (() => void) | null = null;
   private intersectionObserver: IntersectionObserver | null = null;
@@ -112,8 +113,8 @@ class BboxTrackerGroup {
         this.intersectionObserver.observe(element);
         if (peerInViewport) this.enterViewport(entry);
         // Otherwise the initial measurement is deferred to the first
-        // IntersectionObserver callback (fires on the next microtask for
-        // elements that start in the viewport). We do NOT measure
+        // IntersectionObserver callback, which the browser delivers on a
+        // later task, after the next rendering update. We do NOT measure
         // synchronously here — doing so would force layout on every
         // auto-registered element at mount time, which is exactly the cost
         // lazy mode exists to avoid.
@@ -174,17 +175,6 @@ class BboxTrackerGroup {
       this.teardownGlobalListeners();
       this.teardownIntersectionObserver();
     }
-  }
-
-  /** Tear everything down (e.g. on provider unmount). */
-  clear(): void {
-    for (const entry of this.tracked.values()) {
-      entry.resizeObserver?.disconnect();
-    }
-    this.tracked.clear();
-    this.lazyByElement = new WeakMap();
-    this.teardownGlobalListeners();
-    this.teardownIntersectionObserver();
   }
 
   /** Attach a ResizeObserver to the tracked element. No-op in SSR. */
