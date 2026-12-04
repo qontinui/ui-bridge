@@ -195,6 +195,26 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
     expect(holderOf(registry, HEADER_ID)).toBe(takes);
   });
 
+  it('T2c a removed holder: a waiter that no longer names the id does not leave it held by nobody', async () => {
+    const outgoing = header();
+    const oldPage = page(outgoing);
+    document.body.appendChild(oldPage);
+    render(<Harness />);
+    await flush();
+
+    const declines = header();
+    const takes = header();
+    document.body.appendChild(page(declines));
+    document.body.appendChild(page(takes));
+    await flush();
+    declines.setAttribute('data-ui-bridge-content', 'shell.header.other');
+    await flush();
+
+    oldPage.remove();
+    await flush();
+    expect(holderOf(registry, HEADER_ID)).toBe(takes);
+  });
+
   it('T3 interactive, unstamped: the live nav link registers under the plain id, with no number', async () => {
     const outgoing = navLink();
     const oldPage = page(outgoing);
