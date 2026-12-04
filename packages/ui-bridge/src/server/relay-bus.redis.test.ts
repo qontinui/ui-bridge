@@ -75,8 +75,8 @@ interface FakeBehaviour {
  * Like a server, it applies SUBSCRIBE and UNSUBSCRIBE in command order (at call
  * time, since one connection carries both), delivers a `message` only on a
  * channel it holds a subscription for (see `confirmed`), and answers each
- * command a microtask later — so a {@link reconnect} can drop the replies still
- * in flight.
+ * command a microtask later — so a {@link reconnect} can drop, or resend, the
+ * commands still in flight.
  */
 class FakeClient {
   status: Status = 'wait';
@@ -86,8 +86,11 @@ class FakeClient {
   readonly closes: Array<'quit' | 'disconnect'> = [];
   /** Channels the server holds a subscription for: SUBSCRIBEd, not rejected, not UNSUBSCRIBEd since. */
   readonly confirmed = new Set<string>();
-  /** The replies not yet delivered; a reconnect with `dropInFlight` discards them unsettled. */
-  private readonly inFlight = new Set<() => void>();
+  /**
+   * The commands whose reply is not yet delivered: each one's name, its effect on
+   * the server (re-applied when a reconnect resends it), and its reply.
+   */
+  private readonly inFlight = new Set<{ name: string; apply: () => void; reply: () => void }>();
   disconnect?: () => void;
   private readonly listeners = new Map<string, Listener[]>();
 
@@ -118,13 +121,22 @@ class FakeClient {
   }
 
   /** Record `name` and answer it a microtask later: `OK`, or rejected with `rejection`. */
-  private send(name: string, rejection: unknown): Promise<unknown> {
+  private send(
+    name: string,
+    rejection: unknown,
+    apply: () => void = () => undefined
+  ): Promise<unknown> {
     this.writes.push(name);
+    apply();
     return new Promise((resolve, reject) => {
-      const reply = () => (rejection === undefined ? resolve('OK') : reject(rejection));
-      this.inFlight.add(reply);
+      const command = {
+        name,
+        apply,
+        reply: () => (rejection === undefined ? resolve('OK') : reject(rejection)),
+      };
+      this.inFlight.add(command);
       queueMicrotask(() => {
-        if (this.inFlight.delete(reply)) reply();
+        if (this.inFlight.delete(command)) command.reply();
       });
     });
   }
@@ -134,15 +146,34 @@ class FakeClient {
   }
 
   /**
-   * The connection drops and comes back: `close`, the server forgets every
-   * subscription, optionally every reply still in flight is lost unsettled (as
-   * ioredis does with `autoResendUnfulfilledCommands: false`), then `ready`.
+   * The connection drops and comes back: `close`, and the server forgets every
+   * subscription. `beforeReady` then runs while the client is disconnected.
+   * The commands that were in flight when it dropped are either lost unsettled (`dropInFlight`, as
+   * ioredis does with `autoResendUnfulfilledCommands: false`), resent on the new
+   * connection (`resendInFlight`, ioredis's default: recorded again in `writes`
+   * and applied again, keeping their original replies), or neither. Then `ready`.
    */
-  reconnect({ dropInFlight = false }: { dropInFlight?: boolean } = {}): void {
+  reconnect({
+    dropInFlight = false,
+    resendInFlight = false,
+    beforeReady,
+  }: { dropInFlight?: boolean; resendInFlight?: boolean; beforeReady?: () => void } = {}): void {
+    if (dropInFlight && resendInFlight)
+      throw new Error('dropInFlight and resendInFlight exclude each other');
     this.status = 'reconnecting';
     this.emit('close');
     this.confirmed.clear();
-    if (dropInFlight) this.inFlight.clear();
+    // Only what was on the wire when it dropped; a command sent while disconnected
+    // waits in ioredis's offline queue and goes out once.
+    const onTheWire = [...this.inFlight];
+    beforeReady?.();
+    for (const command of onTheWire) {
+      if (dropInFlight) this.inFlight.delete(command);
+      if (resendInFlight && this.inFlight.has(command)) {
+        this.writes.push(command.name);
+        command.apply();
+      }
+    }
     this.status = 'ready';
     this.emit('ready');
   }
@@ -153,12 +184,14 @@ class FakeClient {
   subscribe(...channels: string[]): Promise<unknown> {
     const rejection =
       this.behaviour.subscribeRejections?.shift() ?? this.behaviour.rejectWritesWith;
-    if (rejection === undefined) for (const channel of channels) this.confirmed.add(channel);
-    return this.send('subscribe', rejection);
+    return this.send('subscribe', rejection, () => {
+      if (rejection === undefined) for (const channel of channels) this.confirmed.add(channel);
+    });
   }
   unsubscribe(...channels: string[]): Promise<unknown> {
-    for (const channel of channels) this.confirmed.delete(channel);
-    return this.write('unsubscribe');
+    return this.send('unsubscribe', this.behaviour.rejectWritesWith, () => {
+      for (const channel of channels) this.confirmed.delete(channel);
+    });
   }
   zadd(_key: string, _score: number, _member: string): Promise<unknown> {
     return this.write('zadd');
@@ -940,30 +973,53 @@ describe('RedisRelayBus — a rejected SUBSCRIBE is retried and counted until co
     }
   });
 
-  it('sends at most one SUBSCRIBE per channel at a time, and retries once the outstanding one is rejected', async () => {
+  it('a registration storm while the subscriber is reconnecting leaves at most one bus SUBSCRIBE per channel outstanding, and the channel ends confirmed', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const { bus, sub } = await busWithRejectingSubscriber(['reject', 'ok', 'reject']);
-      bus.subscribeCommands('tab-1', () => undefined);
+      const received: unknown[] = [];
+      bus.subscribeCommands('tab-1', (env) => received.push(env));
       await settle();
       // The tab channel was refused, the broadcast channel confirmed.
       expect(sub.writes).toEqual(['subscribe', 'subscribe']);
 
-      // A registration storm on both channels and repeated `ready` events, all before any reply.
-      for (let i = 0; i < 5; i++) bus.subscribeCommands('tab-1', () => undefined);
-      sub.emit('ready');
-      sub.emit('ready');
+      // The connection drops; five registrations on both channels arrive before it is ready again.
+      sub.reconnect({
+        resendInFlight: true,
+        beforeReady: () => {
+          for (let i = 0; i < 5; i++) bus.subscribeCommands('tab-1', () => undefined);
+        },
+      });
+      // One retry of the refused tab channel (from the first registration), then `ready`
+      // re-issues only the broadcast channel: the tab channel's SUBSCRIBE is still outstanding.
       expect(sub.writes).toEqual(['subscribe', 'subscribe', 'subscribe', 'subscribe']);
       await settle();
-      // The outstanding tab SUBSCRIBE was rejected again: still counted.
+      // That outstanding tab SUBSCRIBE was rejected again: still counted.
       expect(bus.readiness()).toMatchObject({ state: 'not-ready', unconfirmedChannels: 1 });
 
-      sub.emit('ready');
+      sub.reconnect({ resendInFlight: true });
       await settle();
       expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
+      const env = { commandId: 'cmd-1', action: 'click', payload: null, timestamp: 1 };
+      sub.emit('message', 'uibridge:cmd:tab:tab-1', JSON.stringify(env));
+      expect(received).toEqual([env]);
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it('a channel whose SUBSCRIBE is in flight across a default reconnect (ioredis resends it) recovers', async () => {
+    const { bus, sub } = await busWithRejectingSubscriber([]);
+    const received: unknown[] = [];
+    bus.subscribeResponse('cmd-1', (env) => received.push(env));
+    sub.reconnect({ resendInFlight: true });
+    // The original, resent by ioredis, then the bus's own re-issue on `ready`.
+    expect(sub.writes).toEqual(['subscribe', 'subscribe', 'subscribe']);
+    await settle();
+
+    expect(bus.readiness()).toMatchObject({ state: 'ready', unconfirmedChannels: 0 });
+    sub.emit('message', 'uibridge:resp:cmd-1', JSON.stringify({ commandId: 'cmd-1', ok: true }));
+    expect(received).toEqual([{ commandId: 'cmd-1', ok: true }]);
   });
 
   it('a SUBSCRIBE whose reply a reconnect dropped is re-issued on the next ready, and the channel recovers', async () => {

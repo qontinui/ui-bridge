@@ -303,8 +303,11 @@ export interface RelayBusReadiness {
    * instance. The bus retries a rejected SUBSCRIBE, and one whose reply a
    * dropped connection lost (ioredis with `autoResendUnfulfilledCommands:
    * false`), on the subscriber's next `ready`, and a rejected one also on the
-   * channel's next handler registration, with at most one SUBSCRIBE per channel
-   * outstanding per connection; `state` reads `not-ready` while this is above 0.
+   * channel's next handler registration. It waits on at most one SUBSCRIBE per
+   * channel; an attempt superseded by an UNSUBSCRIBE or a connection close may
+   * still be on the wire (ioredis may resend it), and its reply is ignored — a
+   * duplicate SUBSCRIBE is a no-op on the server. `state` reads `not-ready`
+   * while this is above 0.
    */
   unconfirmedChannels: number;
   /**
@@ -613,12 +616,14 @@ export class RedisRelayBus implements RelayBus {
    */
   private readonly unconfirmed = new Set<string>();
   /**
-   * The outstanding SUBSCRIBE per channel, as an identity token, so a channel
-   * never has two in flight. An UNSUBSCRIBE drops the channel's entry, so a
-   * later registration sends a SUBSCRIBE ordered after it; the subscriber's
-   * `close` drops every entry, because a reply in flight may never come
+   * The SUBSCRIBE the bus is waiting on per channel, as an identity token: at
+   * most one per channel. An UNSUBSCRIBE drops the channel's entry, so a later
+   * registration sends a SUBSCRIBE ordered after it; the subscriber's `close`
+   * drops every entry, because a reply in flight may never come
    * (`autoResendUnfulfilledCommands: false`) and the next `ready` must re-issue.
-   * A dropped attempt's settlement is ignored.
+   * A dropped attempt may still be on the wire — ioredis resends unfulfilled
+   * commands by default — and its reply is ignored; a duplicate SUBSCRIBE is a
+   * no-op on the server.
    */
   private readonly pendingSubscribe = new Map<string, object>();
   /** This instance's member in a tab's holder set (see {@link TAB_HOLDERS_PREFIX}). */
@@ -802,7 +807,7 @@ export class RedisRelayBus implements RelayBus {
   }
 
   /**
-   * SUBSCRIBE `channel` unless one is already outstanding for it, tracking the
+   * SUBSCRIBE `channel` unless the bus is already waiting on one for it, tracking the
    * outcome in {@link unconfirmed}: confirmed, it leaves the set; rejected, it
    * joins the set to be retried. An attempt the channel's UNSUBSCRIBE superseded
    * (see {@link pendingSubscribe}) is ignored — that UNSUBSCRIBE travels on the
