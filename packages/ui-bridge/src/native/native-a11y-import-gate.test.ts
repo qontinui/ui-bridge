@@ -19,7 +19,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, relative, resolve } from 'node:path';
+import { dirname, relative, resolve, sep } from 'node:path';
 import ts from 'typescript';
 
 const SRC = resolve(process.cwd(), 'src');
@@ -85,14 +85,15 @@ function resolveSpec(fromFile: string, spec: string): string | null {
   return null;
 }
 
-/** Every source file reachable from `entry` by value imports (paths relative to `src/`). */
+/** Every source file reachable from `entry` by value imports (POSIX paths relative to `src/`). */
 function reachable(entry: string): { files: Set<string>; unresolved: string[] } {
   const files = new Set<string>();
   const unresolved: string[] = [];
   const queue = [resolve(SRC, entry)];
   while (queue.length > 0) {
     const file = queue.pop() as string;
-    const rel = relative(SRC, file);
+    // POSIX separators, so the `core/…` keys below read the same on Windows.
+    const rel = relative(SRC, file).split(sep).join('/');
     if (files.has(rel)) continue;
     files.add(rel);
     for (const spec of valueImports(readFileSync(file, 'utf8'), file)) {
