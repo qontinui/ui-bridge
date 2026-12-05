@@ -85,8 +85,9 @@ import {
 } from './element-projection';
 import { isMediaObservation, mediaFactsOf, unmeasuredMediaDimension } from './media-observation';
 import { hasNestedQuantifiers } from './param-schema';
-import { requestedRole, roleAttrForMatching, roleForMatching } from './aria-role';
-import { answersToNamedType, impliedAriaRole } from './element-kind';
+import { requestedRole, roleAttrForMatching } from './aria-role';
+import { registeredRowRole } from './a11y';
+import { answersToNamedType, semanticRole } from './element-kind';
 import { readElementVisibility, withVisibilityPass } from './element-state';
 import {
   scrubMediaMetadata,
@@ -197,7 +198,14 @@ export interface CanonicalFindCriteria {
   text?: string | null;
   /** Exact match (case-insensitive, trimmed) on label/text/accessibleName. */
   exact_text?: string | null;
-  /** ARIA role (or inferred type) equality, case-insensitive. */
+  /**
+   * Role equality, case-insensitive: the row's semantic role
+   * (`semanticRole(registeredRowRole(el, hint), type)`) or the role the row
+   * reports (`registeredRowRole`). A raw type name such as `input` does not
+   * match unless the kind implies that role or the row reports it (a row
+   * registered with an unrecognised role hint `input` reports, and so matches,
+   * `input`).
+   */
   role?: string | null;
   /** Label substring match, case-insensitive. */
   label?: string | null;
@@ -897,22 +905,28 @@ function filterCanonical<T extends FindFilterableElement>(
     }
 
     if (r.roleLc !== undefined) {
-      // The one role-query rule (`roleForMatching`) on both the live attribute
-      // and the row's captured role: `role="x-custom Button"` answers `button`,
-      // and a role with no recognised token (an implicit `legend`, an author's
-      // custom role) still matches as written, lower-cased.
-      const live = liveElement(el);
-      const domRole = live === undefined ? undefined : (roleForMatching(live) ?? undefined);
-      const elRole = roleAttrForMatching(el.role) ?? undefined;
-      const typeAsRole = el.type?.toLowerCase();
-      // The role a role-less row's kind implies: a native <input> is a
-      // `textbox`, a native <select> a `combobox`.
-      const impliedRole = el.type === undefined ? undefined : impliedAriaRole(el.type);
+      // First arm, the row rule `UIBridgeRegistry.searchElements` and semantic
+      // search match on: `semanticRole` of the registered row role
+      // (`registeredRowRole` — W3C first, the registration hint only after the
+      // tag's implicit role), against the requested role read by the one
+      // role-query rule (`requestedRole`). So `role="x-custom Button"` answers
+      // `button`, a role-less row answers by the role its kind implies (a
+      // `<div>` registered type `button` is a button), and a hint never
+      // overrides a tag's implicit role: an `<a href>` registered with role
+      // `button` is a `link`, the role its rows report. A row with no live node
+      // (a relay's cached snapshot row) reads its captured `role` the same way.
+      // find ADDS a second arm the other two surfaces do not have, because
+      // find/discover rows report the raw `registeredRowRole` while
+      // `searchElements` and semantic search report the `semanticRole` value:
+      // the role the row REPORTS (e.g. an unrecognised `x-h` hint on a
+      // type-`button` row) also matches, so a reported role finds its own
+      // element again when passed back as a query. This arm can only add
+      // matches for unrecognised roles: a recognised token yields the same
+      // value on both arms.
+      const reported = registeredRowRole(liveElement(el), el.role);
       if (
-        domRole !== r.roleLc &&
-        elRole !== r.roleLc &&
-        typeAsRole !== r.roleLc &&
-        impliedRole !== r.roleLc
+        semanticRole(reported, el.type) !== r.roleLc &&
+        roleAttrForMatching(reported) !== r.roleLc
       ) {
         return false;
       }

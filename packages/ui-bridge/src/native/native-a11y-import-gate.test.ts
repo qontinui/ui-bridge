@@ -85,7 +85,7 @@ function resolveSpec(fromFile: string, spec: string): string | null {
   return null;
 }
 
-/** Every source file reachable from `entry` by value imports (paths relative to `src/`). */
+/** Every source file reachable from `entry` by value imports (POSIX paths relative to `src/`). */
 function reachable(entry: string): { files: Set<string>; unresolved: string[] } {
   const files = new Set<string>();
   const unresolved: string[] = [];

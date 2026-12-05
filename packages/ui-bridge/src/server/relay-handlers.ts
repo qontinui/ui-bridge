@@ -67,6 +67,7 @@ import {
   normalizeAssertion,
   normalizeAssertionBatch,
 } from '../ai/nl-assertion-parser';
+import { assertSemanticSearchCriteria, isSemanticSearchRequestError } from '../ai/semantic-search';
 import type { Recency as RecencyType } from '../core/recency';
 import { Recency, isSatisfiedBy, parseRecency } from '../core/recency';
 import { findElements } from '../core/find';
@@ -2570,6 +2571,14 @@ export function createRelayHandlers(
     // ========================================================================
 
     async aiSemanticSearch(criteria, context) {
+      // Refused, typed, before anything is queued: a tab's failure crosses the
+      // relay as its message alone (see `SemanticSearchRequestError`).
+      try {
+        assertSemanticSearchCriteria(criteria);
+      } catch (err) {
+        if (isSemanticSearchRequestError(err)) return error(err.message, err.code);
+        throw err;
+      }
       return relayCommand('aiSemanticSearch', criteria, ctxOpts(context));
     },
 

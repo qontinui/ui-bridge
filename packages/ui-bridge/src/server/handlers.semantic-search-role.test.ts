@@ -185,3 +185,58 @@ describe('aiSemanticSearch finds an element by its live or implicit role', () =>
     expect(await searchIds(reported!)).toEqual(['tab']);
   });
 });
+
+// Plan 2026-12-02-ui-bridge-remaining-role-surface-divergences-after-561
+// (Phase 1, item 4): an element from another realm — an iframe's document —
+// fails this realm's `instanceof Element` while being a live element. The
+// producer reads it through the realm-safe `isDomElement`, so it reports its
+// live role (not its registration hint or kind alone) and its label is
+// scrubbed against its own redaction boundary.
+describe('aiSemanticSearch reads a cross-realm element live', () => {
+  function iframeDocument(): Document {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    return frame.contentDocument!;
+  }
+
+  it('an iframe <a href> registered as button reports its live link role', async () => {
+    const doc = iframeDocument();
+    const link = doc.createElement('a');
+    link.setAttribute('href', '#docs');
+    link.textContent = 'Frame item';
+    doc.body.appendChild(link);
+    // The precondition the test rests on: this realm's `instanceof` refuses it.
+    expect(link instanceof Element).toBe(false);
+    getGlobalRegistry().registerElement('framelink', link, {
+      type: 'button',
+      label: 'Frame item',
+    });
+
+    // W3C first: the tag's implicit role (`link`) beats the registered kind.
+    expect(await searchIds('link')).toEqual(['docs', 'framelink']);
+    expect(await searchIds('button')).toEqual(['save']);
+    expect((await searchRows('link')).find((r) => r.id === 'framelink')?.role).toBe('link');
+  });
+
+  it('an iframe element inside a redaction boundary has its label scrubbed', async () => {
+    const doc = iframeDocument();
+    const boundary = doc.createElement('div');
+    boundary.setAttribute('data-bridge-redact', 'true');
+    const button = doc.createElement('button');
+    button.textContent = 'item';
+    boundary.appendChild(button);
+    doc.body.appendChild(boundary);
+    getGlobalRegistry().registerElement('framesecret', button, {
+      type: 'button',
+      label: 'item SECRET42',
+    });
+
+    const res = (await makeHandlers().aiSemanticSearch!({ query: 'item', threshold: 0 })) as {
+      success: boolean;
+      data?: { results: Array<{ element: { id: string } }> };
+    };
+    expect(res.success).toBe(true);
+    expect(res.data!.results.some((r) => r.element.id === 'framesecret')).toBe(true);
+    expect(JSON.stringify(res.data!.results)).not.toContain('SECRET42');
+  });
+});

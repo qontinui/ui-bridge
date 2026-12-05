@@ -243,6 +243,39 @@ describe('executeCommand · waitForElementRegistered (browser-side)', () => {
   });
 });
 
+describe('executeCommand · waitForElementRegistered (browser-side) · selector row', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    resetGlobalRegistry();
+  });
+
+  it('reports an unregistered selector match as a materialized row: role and the scrubbed label', async () => {
+    // Plan 2026-12-02-ui-bridge-remaining-role-surface-divergences-after-561,
+    // Phase 3 item 7: the DOM-selector row is built by `materializeElements`,
+    // as on the engine's server path.
+    resetGlobalRegistry();
+    const boundary = document.createElement('div');
+    boundary.setAttribute('data-bridge-redact', 'true');
+    const card = document.createElement('button');
+    card.setAttribute('data-third-party', 'pay');
+    card.textContent = '4111 1111 1111 1111';
+    boundary.appendChild(card);
+    document.body.appendChild(boundary);
+
+    const result = (await executeCommand(
+      'waitForElementRegistered',
+      { predicate: { selector: '[data-third-party="pay"]' }, timeoutMs: 500 },
+      emptyBridge
+    )) as { element?: Record<string, unknown>; reason?: string };
+
+    expect(result.reason).toBeUndefined();
+    expect(result.element?.id).toBe('dom-[data-third-party="pay"]');
+    expect(result.element?.role).toBe('button');
+    expect(result.element?.label).toBe('[REDACTED]');
+    expect(JSON.stringify(result.element)).not.toContain('4111');
+  });
+});
+
 describe('executeCommand · waitForElementByCondition (browser-side)', () => {
   let container: HTMLDivElement;
 
