@@ -85,6 +85,29 @@ describe('waitForElementRegistered (server-side) · selector arm', () => {
     expect(data.element?.id).toBe('doc-row-x');
   });
 
+  it('reports an unregistered selector match as a materialized row: role and the scrubbed label', async () => {
+    // Plan 2026-12-02-ui-bridge-remaining-role-surface-divergences-after-561,
+    // Phase 3 item 7: the DOM-selector row is built by `materializeElements`.
+    const boundary = document.createElement('div');
+    boundary.setAttribute('data-bridge-redact', 'true');
+    const card = document.createElement('button');
+    card.setAttribute('data-third-party', 'pay');
+    card.textContent = '4111 1111 1111 1111';
+    boundary.appendChild(card);
+    container.appendChild(boundary);
+
+    const resp = await makeHandlers().waitForElementRegistered({
+      predicate: { selector: '[data-third-party="pay"]' },
+      timeoutMs: 500,
+    });
+
+    const element = (resp.data as { element?: Record<string, unknown> }).element;
+    expect(element?.id).toBe('dom-[data-third-party="pay"]');
+    expect(element?.role).toBe('button');
+    expect(element?.label).toBe('[REDACTED]');
+    expect(JSON.stringify(element)).not.toContain('4111');
+  });
+
   it('keeps selector as a fallback beside id: a descendant selector still resolves the registered element', async () => {
     const row = document.createElement('div');
     row.setAttribute('data-testid', 'row-1');

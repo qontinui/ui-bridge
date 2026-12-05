@@ -58,10 +58,12 @@ import { getGlobalStubRegistry, validateStubRequest, type StubRequestSpec } from
 import { NetworkRequestTracker } from '../network/tracker';
 import { isRelayOwnTraffic, __clearRelayTrafficForTest } from '../relay/relay-traffic';
 import { getGlobalBookmarkStore } from '../ai/bookmarks';
+import { isSemanticSearchRequestError, runSemanticSearch } from '../ai/semantic-search';
 import type {
   ActionDiffResult,
   ActionWithDiffRequest,
   NLActionResponse,
+  SemanticSearchCriteria,
   SemanticSnapshot,
 } from '../ai/types';
 import { stateSourceFromRegistry, type StateRegistryLike } from '../ai/timeline-recorder';
@@ -129,6 +131,7 @@ import type { AnyCapturedEvent } from '../debug/browser-capture-types';
 import { buildComponentNotFoundError } from '../server/component-not-found';
 import { componentActionRequestFromWire } from '../server/component-action-invocation';
 import { selectorTypeMatches } from '../server/selector-match';
+import { materializeSelectorMatch } from '../server/materialize-elements';
 import { diagnoseSnapshotPageHealth } from '../server/page-health';
 import {
   readValuePrimitive,
@@ -158,6 +161,7 @@ import {
   readDisabledSignals,
   readInteractionBlockers,
   readTitleAttr,
+  registeredRowRole,
 } from '../core/a11y';
 import { isRenderedForAction, readElementVisibility } from '../core/element-state';
 import { readLiveValue, readLiveText } from '../control/value-mutation';
@@ -837,8 +841,12 @@ function elementToFindResult(
     // other projection's.
     label: scrubContent(e.label, e.element),
     tagName: e.element.tagName.toLowerCase(),
-    // Echo: the attribute as captured (raw).
-    role: e.element.getAttribute('role') ?? undefined,
+    // The registered row role (`registeredRowRole`, `core/a11y`): an explicit
+    // recognised role, then the tag's implicit W3C role, then the registration
+    // hint, then an unrecognised computed role, then the raw hint — the same
+    // value `/control/elements` and `serializeRegisteredElement` report. There
+    // is no kind fallback: a role-less element with no hint reports none.
+    role: registeredRowRole(e.element, e.role),
     // §4.6: accessibleName reaches the client — scrub the scraped aria-label
     // (and the label fallback) against the element's boundary.
     accessibleName: scrubContent(readAriaLabelAttr(e.element) ?? e.label, e.element),
@@ -3599,16 +3607,19 @@ export async function executeCommand(
       return generatePageSummary(aiEls as Parameters<typeof generatePageSummary>[0]);
     }
 
-    case 'aiSemanticSearch': {
-      const { createSearchEngine } = await import('../ai');
-      const engine = createSearchEngine({ includeHidden: true });
-      engine.updateElements(elements);
-      const resp = engine.search({
-        fuzzy: true,
-        ...(payload as Parameters<typeof engine.search>[0]),
-      });
-      return { results: resp.results, total: resp.results.length, timestamp: Date.now() };
-    }
+    case 'aiSemanticSearch':
+      // The SAME producer the direct transport runs — see `runSemanticSearch`.
+      // It answers `SemanticSearchResponse` and honours `query`; this case once
+      // ran `SearchEngine.search`, which has no `query` and answered
+      // `{ results, total, timestamp }`. A request with no string `query` is
+      // refused, typed — the relay refuses it before it is queued, so this
+      // answer is for a caller that reaches the dispatcher directly.
+      try {
+        return runSemanticSearch(registry, payload as unknown as SemanticSearchCriteria);
+      } catch (err) {
+        if (!isSemanticSearchRequestError(err)) throw err;
+        return { success: false, error: err.message, code: err.code };
+      }
 
     // ======================================================================
     // Change Tracking & Buffer
@@ -3836,23 +3847,18 @@ export async function executeCommand(
           try {
             const domEl = document.querySelector(predicate.selector) as HTMLElement | null;
             if (domEl) {
-              // Internal synthetic shape for requirementMet's interface only —
-              // never emitted. Route the raw reads through the a11y choke point.
-              const syntheticEl: Record<string, unknown> = {
-                id: domEl.id || `dom-${predicate.selector}`,
-                label: readAriaLabelAttr(domEl) ?? computeVisibleText(domEl) ?? undefined,
-                type: domEl.tagName?.toLowerCase?.(),
-                ariaLabel: readAriaLabelAttr(domEl) ?? undefined,
-              };
-              // Build a minimal RegisteredElement-shaped object purely for
-              // requirementMet's interface. Visibility/layout checks fall
+              // A minimal RegisteredElement-shaped object purely for
+              // requirementMet's interface: visibility/layout checks fall
               // through to the live DOM since `visible`/`bbox` are absent.
               const reqMet = requirementMet(
                 { visible: undefined, bbox: undefined } as unknown as RegisteredElement,
                 domEl
               );
               if (!reqMet) return null;
-              return { element: syntheticEl, domEl };
+              // The row this wait REPORTS: built by the canonical materializer
+              // (the engine's server path builds the same row), so it carries
+              // `role` and the §4.6 scrub like every other row.
+              return { element: materializeSelectorMatch(domEl, predicate.selector), domEl };
             }
           } catch {
             // Invalid selector — treat as no match.

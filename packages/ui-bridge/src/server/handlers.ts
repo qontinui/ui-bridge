@@ -72,13 +72,12 @@ import {
   scanDOMForInteractiveElements,
   scanDOMForInteractiveElementsWithRefs,
 } from './dom-fallback';
+import { materializeElements, materializeSelectorMatch } from './materialize-elements';
 import {
   matchesElementSelector,
   selectorTypeMatches,
   type MatchableElement,
 } from './selector-match';
-import { answersToNamedType, semanticRole } from '../core/element-kind';
-import { requestedRole, roleAttrForMatching } from '../core/aria-role';
 import { buildComponentNotFoundError } from './component-not-found';
 import { describeInnerFailure } from './inner-failure';
 import { noCapture } from '../core/instrument-unavailable';
@@ -125,32 +124,12 @@ import {
   wantsCaptureProps,
   type ComponentCaptureResult,
 } from '../control/component-capture';
-import {
-  computeAriaLabel,
-  computeAccessibleNameSafe,
-  computeRoleSafe,
-  computeVisibleText,
-  isInteractionBlocked,
-  registeredRowRole,
-  readAriaLabelAttr,
-  readInteractionBlockers,
-  readTitleAttr,
-} from '../core/a11y';
+import { computeVisibleText, isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
 import { queryByNonRoleOrRole } from '../core/interactive';
 import { readElementVisibility } from '../core/element-state';
 import { getClickVisibilityReason } from '../control/action-executor';
-import { measureFreshBbox } from '../core/registry';
-import {
-  isContentRedacted,
-  scrubContent,
-  scrubContentByVerdict,
-  scrubMediaMetadata,
-  verdictOf,
-  verdictFromState,
-  readScrubbedText,
-} from '../core/redaction';
+import { isContentRedacted, scrubContent, readScrubbedText } from '../core/redaction';
 import type { ElementState } from '../core/types';
-import { isMediaObservation } from '../core/media-observation';
 import type { RenderLogEntry } from '../render-log';
 import type { ActionFailureDetails, FillResult } from '../core';
 import type { UiBridgeErrorCode } from '../diagnostics';
@@ -168,7 +147,6 @@ import type {
   SemanticDiff,
   SemanticSearchCriteria,
   SemanticSearchResponse,
-  SemanticSearchResult,
   AIDiscoveredElement,
   Intent,
   IntentSearchResponse,
@@ -201,6 +179,7 @@ import {
   normalizeAssertionBatch,
 } from '../ai/nl-assertion-parser';
 import { find } from '../ai/find';
+import { isSemanticSearchRequestError, runSemanticSearch } from '../ai/semantic-search';
 import { stateSourceFromRegistry, type StateRegistryLike } from '../ai/timeline-recorder';
 import { captureFormSnapshot, diffFormSnapshots } from '../ai/form-diff';
 import { discoverForms } from '../ai/form-discovery';
@@ -322,8 +301,6 @@ import {
   type ElementSnapshot,
 } from '../ai/wait-for-element';
 import type { RegisteredElement } from '../core/types';
-import { serializeElementCustomActions } from '../core/element-actions';
-import type { CustomAction } from '../core/types';
 import type { VisionAssertResponse, VisionCaptureRequest, VisionRawRequest } from '../vision/wire';
 import { evaluateVisionAssertions } from '../vision/dom-assertions';
 import { VisionAssertRequestError } from '../vision/assertion-request';
@@ -356,130 +333,9 @@ interface HeadlessLauncherModule {
   }>;
 }
 
-/**
- * Map raw registry elements to snapshot-format elements with computed state
- * (rect, visibility, text content, computed styles). Raw RegisteredElement
- * objects from registry.getAllElements() have a getState() method that must
- * be called to populate these fields — without this mapping, rects are null.
- */
-export function materializeElements(
-  rawElements: unknown[],
-  /**
-   * A state already read for a row (the find filter's `getState()` read, see
-   * `reportedState`), so the row is not read twice. `undefined` = read it here.
-   */
-  stateOf?: (raw: unknown) => unknown
-): ControlSnapshot['elements'] {
-  // One timestamp per materialization pass: synthesized `registeredAt`
-  // values must be identical across the batch (and not churn per element)
-  // so snapshot diffing doesn't see spurious per-element deltas.
-  const materializedAt = Date.now();
-  return rawElements.map((raw) => {
-    const el = raw as {
-      id: string;
-      type?: string;
-      label?: string;
-      actions?: unknown[];
-      // Narrowed from `Record<string, unknown>` on 2026-09-11: the projection
-      // now reads each entry's `label`/`description`/`effect` rather than only
-      // its key, so the cast has to admit those fields. `Partial<CustomAction>`
-      // rather than `CustomAction` because a DOM-fallback scan entry carries no
-      // handler.
-      customActions?: Record<string, Partial<CustomAction> | undefined>;
-      category?: string;
-      contentMetadata?: unknown;
-      mediaMetadata?: unknown;
-      element: HTMLElement;
-      getState?: () => unknown;
-      // Registry entries expose `getState()`; DOM-fallback scan entries carry
-      // an already-built `state` object instead (`DOMFallbackElement`). Both
-      // are accepted below — reading only `getState()` silently dropped the
-      // whole `state` block on the DOM-fallback path, which is what made the
-      // `?withDisabledOnly` predicate unmatchable there.
-      state?: unknown;
-      getIdentifier?: () => unknown;
-      bbox?: { x: number; y: number; width: number; height: number };
-      visible?: boolean;
-      registeredAt?: number;
-      mounted?: boolean;
-    };
-    // Capture title from the live DOM element for explicit attribute-level
-    // filtering (Tier 1.2). `ariaLabel`, `accessibleName`, `text`, and
-    // `role` come from the canonical a11y helpers so this fallback path
-    // emits the same Stream-A A.5 wire fields as the primary serializer.
-    // §4.6: this materializer re-derives the a11y fields STRAIGHT from the raw
-    // DOM (it does NOT read the already-scrubbed `state`), so it must scrub them
-    // too — this is the ref-BEARING half of the fix; the ref-LESS DOM-fallback
-    // half is scrubbed upstream in `scanDOMForInteractiveElementsWithRefs` (F5).
-    // Only a genuine `HTMLElement` is passed to the choke point — a malformed
-    // entry (`{}`, `null`) yields `undefined` without a verdict probe (which
-    // would throw on a non-node). CONTENT axis; `role` stays raw (structural).
-    const liveEl = el.element instanceof HTMLElement ? el.element : undefined;
-    // The §4.6 verdict for the label and media scrubs reads attributes up the
-    // ancestor chain, which an SVG media element answers as well as an HTML
-    // one — so it keys on any live `Element`, not only an `HTMLElement` (an
-    // `<svg>` row used to ship its raw alt text, being no HTMLElement).
-    const liveNode = el.element instanceof Element ? el.element : undefined;
-    const rowVerdict = liveNode
-      ? verdictOf(liveNode as HTMLElement)
-      : verdictFromState((el.state ?? {}) as Pick<ElementState, 'redaction'>);
-    const titleAttr = scrubContent((liveEl ? readTitleAttr(liveEl) : null) ?? undefined, liveEl);
-    const ariaRole = liveEl ? computeRoleSafe(liveEl) : undefined;
-    const ariaLabel = scrubContent(liveEl ? computeAriaLabel(liveEl) : undefined, liveEl);
-    // `computeAccessibleNameSafe` is boundary-safe (§4.6): a name read from a
-    // subtree, label or labelledby target holding a redaction boundary carries
-    // the sentinel in its place; `scrubContent` then applies the row's own verdict.
-    const accessibleName = scrubContent(
-      liveEl ? computeAccessibleNameSafe(liveEl) : undefined,
-      liveEl
-    );
-    const visibleText = scrubContent(liveEl ? computeVisibleText(liveEl) : undefined, liveEl);
-    // Snapshot-time bbox refresh, same contract as the primary serializer
-    // (`serializeRegisteredElement`) — cached tracker bboxes go stale on
-    // translation-only moves (qontinui-runner#186). Cache is the fallback.
-    const freshBbox = measureFreshBbox(el.element);
-    // `getState()` first: on a registry media element it re-captures the
-    // observation, so the top-level `mediaMetadata` read below is as fresh.
-    const state = (stateOf?.(raw) as typeof el.state | undefined) ?? el.getState?.() ?? el.state;
-    return {
-      id: el.id,
-      type: el.type,
-      tagName: el.element?.tagName?.toLowerCase?.(),
-      // §4.6: an auto-registered label is scraped (a media label IS its alt
-      // text or file name) — scrub it like every other projection does.
-      label: scrubContentByVerdict(el.label, rowVerdict),
-      role: ariaRole,
-      ariaLabel,
-      accessibleName,
-      text: visibleText,
-      title: titleAttr || undefined,
-      identifier: el.getIdentifier?.(),
-      state,
-      // Canonical lifecycle fields (UIBridgeElement requires both). Registry
-      // entries carry real values; DOM-fallback scans synthesize them —
-      // materialization time for `registeredAt`, and `mounted: true` since a
-      // DOM-scanned element is by definition attached.
-      registeredAt: el.registeredAt ?? materializedAt,
-      mounted: el.mounted ?? true,
-      actions: el.actions,
-      customActions: serializeElementCustomActions(el.customActions),
-      category: el.category,
-      contentMetadata: el.contentMetadata,
-      // §4.6: a redacted media element's src/srcset/altText/poster ARE the
-      // rendered secret — scrub via the choke point (structural fields survive).
-      // Only an observation envelope can be scrubbed field by field; anything
-      // else is not shipped.
-      mediaMetadata: isMediaObservation(el.mediaMetadata)
-        ? scrubMediaMetadata(el.mediaMetadata, rowVerdict)
-        : undefined,
-      // Bbox/visibility: fresh DOM measurement when available (see above),
-      // else the tracker-maintained cache for SDK-registered elements;
-      // absent entirely for detached DOM-fallback scans.
-      bbox: freshBbox?.bbox ?? el.bbox,
-      visible: freshBbox?.visible ?? el.visible,
-    };
-  }) as ControlSnapshot['elements'];
-}
+// The canonical row materializer lives in its own module so the relay
+// (`react/commandHandlers.ts`) builds rows through it without loading this file.
+export { materializeElements, materializeSelectorMatch } from './materialize-elements';
 
 /**
  * Registry interface - minimal contract for handler usage
@@ -673,7 +529,7 @@ export interface BrowserEventCaptureLike extends ConsoleCapturelike {
 
 /**
  * Structural read-view over a registry/DOM element used by the design-review
- * and semantic-search glue. All optional; covers the union of fields those
+ * glue. All optional; covers the union of fields those
  * handlers read off a `RegisteredElement` (which exposes `.element` /
  * `.getState()`) or a snapshot/DOM-fallback element. Glue-only; not a wire type.
  */
@@ -4331,166 +4187,15 @@ export function createHandlers(
     aiSemanticSearch: async (
       criteria: SemanticSearchCriteria
     ): Promise<APIResponse<SemanticSearchResponse>> => {
-      const startTime = performance.now();
       try {
         // Refresh elements for search
         refreshElements();
-
-        // Get all elements
-        const allElements = registry.getAllElements() as unknown as RegistryElementView[];
-
-        // Convert to AI discovered elements for semantic search
-        const aiElements: Array<{ element: AIDiscoveredElement; text: string }> = allElements.map(
-          (el) => {
-            // Build searchable text from element properties
-            const textParts: string[] = [];
-
-            // Prioritize description and accessible name for semantic matching
-            const state = 'getState' in el && el.getState ? el.getState() : el.state;
-            const textContent = state?.textContent || '';
-            // §4.6 CONTENT axis: `getAllElements()` hands back the registry's
-            // RAW row — the registry scrubs `label` only when it serializes —
-            // so a `data-bridge-redact` element's label (and any other
-            // descriptive field a row carries) is scrubbed here, before it can
-            // reach `element.label` / `description` / `embeddedText` or score a
-            // match. `getState()` is already scrubbed at its source.
-            // `Element`, not `HTMLElement`: a registered `<svg>` is an
-            // SVGElement, and a null element finds no boundary (as in
-            // `materializeElements`).
-            const domEl = el.element instanceof Element ? (el.element as HTMLElement) : null;
-            const label = scrubContent(el.label, domEl) || '';
-            const accessibleName = scrubContent(el.accessibleName, domEl) || '';
-            const placeholder = scrubContent(el.placeholder, domEl) || '';
-            const title = scrubContent(el.title, domEl) || '';
-
-            if (label) textParts.push(label);
-            if (accessibleName && accessibleName !== label) textParts.push(accessibleName);
-            if (textContent && textContent !== label && textContent !== accessibleName) {
-              textParts.push(textContent);
-            }
-            if (placeholder) textParts.push(`placeholder: ${placeholder}`);
-            if (title) textParts.push(title);
-
-            const combinedText = textParts.join(' ').trim() || el.id;
-
-            // The ONE semantic-search role: `semanticRole` of the row role
-            // `serializeRegisteredElement` reports (`registeredRowRole`), filtered
-            // on and reported, so a reported role passed back as a query finds
-            // its element again. Scope: `semanticRole`'s docstring.
-            const role = semanticRole(registeredRowRole(domEl, el.role), el.type);
-
-            return {
-              element: {
-                id: el.id,
-                type: el.type,
-                // The scrubbed reads above — never the raw row (§4.6).
-                label: label || undefined,
-                tagName: el.tagName || el.type,
-                role,
-                accessibleName: accessibleName || undefined,
-                actions: el.actions || [],
-                state: state || {},
-                registered: true,
-                description: label || el.id,
-                aliases: [],
-                suggestedActions: [],
-              } as unknown as AIDiscoveredElement,
-              text: combinedText,
-            };
-          }
-        );
-
-        // Apply type/role filters if specified
-        let filteredElements = aiElements;
-        if (criteria.type) {
-          // A named type answers for its family (`core/element-kind`).
-          filteredElements = filteredElements.filter(({ element }) =>
-            answersToNamedType(element.type, criteria.type!)
-          );
-        }
-        // The one role-query rule (`core/aria-role`): a blank role names no
-        // role, and both sides are read by first recognised token, ASCII-folded.
-        const wantedRole = requestedRole(criteria.role);
-        if (wantedRole !== null) {
-          filteredElements = filteredElements.filter(
-            ({ element }) => roleAttrForMatching(element.role) === wantedRole
-          );
-        }
-
-        // NOTE: Semantic search with embeddings requires server-side embedding support.
-        // This handler provides the API structure. Actual embedding computation
-        // should be delegated to the qontinui library or a separate embedding service.
-        //
-        // For now, we fall back to fuzzy text matching as a placeholder.
-        // In production, this would call the qontinui embeddings module.
-
-        const query = criteria.query.toLowerCase();
-        const threshold = criteria.threshold ?? 0.5;
-        const limit = criteria.limit ?? 10;
-
-        // Simple text similarity as fallback (to be replaced with embedding similarity)
-        const scoredResults: SemanticSearchResult[] = filteredElements.map(({ element, text }) => {
-          // Calculate basic text similarity
-          const textLower = text.toLowerCase();
-          let similarity = 0;
-
-          // Exact match
-          if (textLower.includes(query)) {
-            similarity = 0.9;
-          } else {
-            // Word overlap similarity
-            const queryWords = new Set(query.split(/\s+/).filter((w: string) => w.length > 2));
-            const textWords = new Set(textLower.split(/\s+/).filter((w: string) => w.length > 2));
-
-            if (queryWords.size > 0 && textWords.size > 0) {
-              let matchCount = 0;
-              for (const word of queryWords) {
-                for (const textWord of textWords) {
-                  if (textWord.includes(word) || word.includes(textWord)) {
-                    matchCount++;
-                    break;
-                  }
-                }
-              }
-              similarity = (matchCount / queryWords.size) * 0.7;
-            }
-          }
-
-          return {
-            element,
-            similarity,
-            rank: 0, // Will be set after sorting
-            embeddedText: text,
-          };
-        });
-
-        // Filter by threshold and sort by similarity
-        const filteredResults = scoredResults
-          .filter((r) => r.similarity >= threshold)
-          .sort((a, b) => b.similarity - a.similarity)
-          .slice(0, limit);
-
-        // Set ranks
-        filteredResults.forEach((result, index) => {
-          result.rank = index + 1;
-        });
-
-        const response: SemanticSearchResponse = {
-          results: filteredResults,
-          bestMatch: filteredResults.length > 0 ? filteredResults[0] : null,
-          scannedCount: filteredElements.length,
-          durationMs: performance.now() - startTime,
-          query: criteria.query,
-          providerInfo: {
-            provider: 'text-fallback',
-            model: 'simple-similarity',
-            dimension: 0,
-          },
-          timestamp: Date.now(),
-        };
-
-        return success(response);
+        // The ONE semantic-search producer, shared with the relay's
+        // `aiSemanticSearch` command — see `runSemanticSearch`.
+        return success(runSemanticSearch(registry, criteria));
       } catch (err) {
+        // A request with no string `query` is refused, typed.
+        if (isSemanticSearchRequestError(err)) return error(err.message, err.code);
         return error((err as Error).message, 'AI_SEMANTIC_SEARCH_ERROR');
       }
     },
@@ -7468,15 +7173,14 @@ export function createHandlers(
           try {
             const domEl = document.querySelector(predicate.selector) as HTMLElement | null;
             if (domEl) {
-              // Internal synthetic shape for requirementMet only — never emitted.
-              const syntheticEl: Record<string, unknown> = {
-                id: domEl.id || `dom-${predicate.selector}`,
-                label: readAriaLabelAttr(domEl) ?? computeVisibleText(domEl) ?? undefined,
-                type: domEl.tagName?.toLowerCase?.(),
-                ariaLabel: readAriaLabelAttr(domEl) ?? undefined,
-              };
-              if (!requirementMet(syntheticEl, domEl)) return null;
-              return { element: syntheticEl, domEl };
+              // The requirement first, against the live node alone (no row
+              // `state`, so visibility and layout read the DOM) — as the relay
+              // path does — so a node that does not yet meet it costs no row
+              // build on every poll.
+              if (!requirementMet({}, domEl)) return null;
+              // The row this wait REPORTS: built by the canonical materializer,
+              // so it carries `role` and the §4.6 scrub like every other row.
+              return { element: materializeSelectorMatch(domEl, predicate.selector), domEl };
             }
           } catch {
             // Invalid selector — treat as no match.

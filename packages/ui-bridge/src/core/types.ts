@@ -2251,15 +2251,15 @@ export interface BridgeSnapshot {
      * `role` attribute's first recognised token, otherwise the tag's implicit
      * role (e.g. `<button>` → `"button"`, `<input type="checkbox">` →
      * `"checkbox"`). Source of truth for `IrElementCriteria.role` consumed
-     * by Spec-Check's matcher. Which rows carry what: a registry-serialized
-     * row (`serializeRegisteredElement`) falls back to a recognised
+     * by Spec-Check's matcher. Every row carries the registered row role
+     * (`registeredRowRole`, `core/a11y`): it falls back to a recognised
      * registration role (the `role` option or `data-ui-bridge-role`) only
-     * when the element has no recognised W3C role, in `registeredRowRole`'s
-     * order (`core/a11y`); a row from the engine's `materializeElements`
+     * when the element has no recognised W3C role. The registry serializer
+     * (`serializeRegisteredElement`), the engine's `materializeElements`
      * (among others `/control/elements`, `/control/element/:id`, find,
      * rank, the `/ai/wait-for-element*` routes, and `/control/snapshot`'s
-     * empty-snapshot fallbacks) carries `computeRoleSafe` alone, with no
-     * hint fallback.
+     * empty-snapshot fallbacks) and the relay `find`/`discover` rows all
+     * report it.
      */
     role?: string;
     /**

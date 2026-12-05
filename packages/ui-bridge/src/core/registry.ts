@@ -53,8 +53,8 @@ import { getElementState, withVisibilityPass } from './element-state';
 import { createStableRef } from './stable-ref';
 import {
   answersToNamedType,
-  impliedAriaRole,
   inferActions,
+  semanticRole,
   inferElementType,
   mediaElementKind,
 } from './element-kind';
@@ -84,7 +84,6 @@ import {
   computeVisibleText,
   registeredRowRole,
   requestedRole,
-  roleForMatching,
 } from './a11y';
 import { serializeElementCustomActions } from './element-actions';
 
@@ -1883,12 +1882,23 @@ export class UIBridgeRegistry {
         }
       }
 
-      // Role matching
+      // Role matching. The role a hit reports (below) is this same value, so a
+      // reported role finds its element again. Computed lazily — only when a
+      // role is asked for, or when a hit is built — and at most once per row.
+      let rowSemanticRoleMemo: string | undefined | null = null;
+      const rowSemanticRole = (): string | undefined => {
+        if (rowSemanticRoleMemo === null) {
+          rowSemanticRoleMemo = semanticRole(
+            registeredRowRole(element.element, element.role),
+            element.type
+          );
+        }
+        return rowSemanticRoleMemo;
+      };
       const wantedRole = requestedRole(criteria.role);
       if (wantedRole !== null) {
-        // The one role-query rule (`roleForMatching`), then the kind's implicit role.
-        const role = roleForMatching(element.element) ?? impliedAriaRole(element.type);
-        if (role === wantedRole) {
+        // The one row rule: the registered row role, read by `semanticRole`.
+        if (rowSemanticRole() === wantedRole) {
           scores.role = 1.0;
           if (1.0 > maxScore) {
             maxScore = 1.0;
@@ -1960,8 +1970,8 @@ export class UIBridgeRegistry {
           type: element.type,
           label: scrubContentByVerdict(element.label, redactionVerdict),
           tagName: element.element.tagName.toLowerCase(),
-          // Echo: the attribute as captured (raw), not a decision on its meaning.
-          role: element.element.getAttribute('role') || undefined,
+          // The role the search matched on (`semanticRole` of the registered row role).
+          role: rowSemanticRole(),
           accessibleName: emittedAccessibleName,
           actions: element.actions,
           state,

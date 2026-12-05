@@ -25,7 +25,13 @@ import type {
   ElementHistoryOptions,
   ElementLogEntry,
 } from '@qontinui/ui-bridge/core';
-import { requestedRole, roleAttrForMatching } from '@qontinui/ui-bridge/core';
+import {
+  answersToNamedType,
+  requestedRole,
+  roleAttrForMatching,
+  serializeRegisteredElement,
+  type RegisteredElement,
+} from '@qontinui/ui-bridge/core';
 import type { UiBridgeErrorCode } from '@qontinui/ui-bridge/diagnostics';
 import {
   getRecoverySuggestions,
@@ -62,6 +68,8 @@ import {
   AssertionExecutor,
   SemanticSnapshotManager,
   SemanticDiffManager,
+  assertSemanticSearchCriteria,
+  isSemanticSearchRequestError,
 } from '@qontinui/ui-bridge/ai';
 
 /**
@@ -91,6 +99,24 @@ export interface RegistryLike {
 
   // Element event log
   getElementHistory?(elementId: string, options?: ElementHistoryOptions): ElementLogEntry[];
+}
+
+/**
+ * The wire row for one registry element: a live registry entry (a
+ * `RegisteredElement` — it carries its DOM node and `getState()`) is projected
+ * through `serializeRegisteredElement`, so its `role` is the registered row
+ * role (`registeredRowRole`: W3C role first, then the registration hint) and
+ * its content fields are scrubbed, exactly as the engine's rows. Returning the
+ * raw entry shipped its `role` as the bare registration hint. An entry that is
+ * already a plain row (a `RegistryLike` that serves rows, not live elements)
+ * is returned as it is.
+ */
+function toElementRow(entry: unknown): unknown {
+  const live = entry as Partial<RegisteredElement> | null | undefined;
+  if (live && typeof live.getState === 'function' && live.element) {
+    return serializeRegisteredElement(live as RegisteredElement);
+  }
+  return entry;
 }
 
 /**
@@ -494,7 +520,7 @@ export function createHandlers(
 
     getElements: async (): Promise<APIResponse<ControlSnapshot['elements']>> => {
       try {
-        const elements = registry.getAllElements();
+        const elements = registry.getAllElements().map(toElementRow);
         return success(elements as unknown as ControlSnapshot['elements']);
       } catch (err) {
         return error((err as Error).message, 'ELEMENTS_ERROR');
@@ -521,7 +547,7 @@ export function createHandlers(
             timestamp: Date.now(),
           };
         }
-        return success(element as unknown as ControlSnapshot['elements'][0]);
+        return success(toElementRow(element) as unknown as ControlSnapshot['elements'][0]);
       } catch (err) {
         return error((err as Error).message, 'ELEMENT_ERROR');
       }
@@ -1049,6 +1075,9 @@ export function createHandlers(
     ): Promise<APIResponse<SemanticSearchResponse>> => {
       const startTime = performance.now();
       try {
+        // A body with no string `query` is refused (UB-VALIDATION-ERROR) before
+        // anything is read, as the engine's own route refuses it.
+        assertSemanticSearchCriteria(criteria);
         // Refresh elements for search
         refreshElements();
 
@@ -1086,11 +1115,14 @@ export function createHandlers(
             return { element, text: combinedText };
           });
 
-        // Apply type/role filters if specified
+        // Apply type/role filters if specified. A named type answers for its
+        // whole kind family (`answersToNamedType`, `@qontinui/ui-bridge/core`),
+        // as the engine's own searches read it.
         let filteredElements = aiElements;
-        if (criteria.type) {
-          filteredElements = filteredElements.filter(
-            ({ element }) => element.type.toLowerCase() === criteria.type!.toLowerCase()
+        const namedType = criteria.type;
+        if (namedType) {
+          filteredElements = filteredElements.filter(({ element }) =>
+            answersToNamedType(element.type, namedType)
           );
         }
         // The one role-query rule (`@qontinui/ui-bridge/core`'s `aria-role`):
@@ -1180,6 +1212,7 @@ export function createHandlers(
 
         return success(response);
       } catch (err) {
+        if (isSemanticSearchRequestError(err)) return error(err.message, err.code);
         return error((err as Error).message, 'AI_SEMANTIC_SEARCH_ERROR');
       }
     },
