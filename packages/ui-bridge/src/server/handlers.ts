@@ -139,6 +139,7 @@ import {
   type GeometryRegisteredElement,
 } from '../core/geometry-element';
 import { geometryElementArm } from '../control/element-arms';
+import { isDomElement } from '../core/dom-node';
 import { isContentRedacted, scrubContent, readScrubbedText } from '../core/redaction';
 import type { ElementState } from '../core/types';
 import type { RenderLogEntry } from '../render-log';
@@ -691,13 +692,6 @@ export interface CreateHandlersConfig {
    * has security implications outside dev environments.
    */
   enableHeadlessSpawn?: boolean;
-}
-
-/** Whether `value` is an element node, of this realm or any other (`nodeType` 1). */
-function isElementNode(value: unknown): value is Element {
-  return (
-    typeof value === 'object' && value !== null && (value as { nodeType?: unknown }).nodeType === 1
-  );
 }
 
 /**
@@ -5952,7 +5946,7 @@ export function createHandlers(
                 // Any element node, of this realm or another (`nodeType`).
                 label: scrubContent(
                   el.label,
-                  isElementNode(el.element) ? (el.element as HTMLElement) : null
+                  isDomElement(el.element) ? (el.element as HTMLElement) : null
                 ),
                 occludedBy: state?.occludedBy,
                 occludedPct: state?.occludedPct,
