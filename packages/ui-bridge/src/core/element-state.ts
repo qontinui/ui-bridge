@@ -613,11 +613,21 @@ const OCCLUSION_SAMPLE_POINTS: ReadonlyArray<readonly [number, number]> = [
 const OCCLUSION_PERIMETER_MIN_PX = 48;
 
 /**
- * Why an element is not visible. A superset of `VisibilityReason` in control/:
- * the action pre-check never produces `clipped`, which only the sampled
- * verdict below can tell apart from `occluded`.
+ * Why an element is not visible: the `ElementState['visibilityReason']`
+ * vocabulary. A superset of `VisibilityReason` in control/: the action
+ * pre-check never produces `clipped`, which only the sampled verdict below
+ * can tell apart from `occluded`. Nothing in this module produces
+ * `unmeasured` — a DOM node is always measured; that reason belongs to a
+ * geometry-backed element whose reader returned no measurement
+ * (`./geometry-element`), and means UNKNOWN, never "not rendered".
  */
-type RegistryVisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'clipped' | 'no-layout';
+type RegistryVisibilityReason =
+  | 'hidden'
+  | 'off-screen'
+  | 'occluded'
+  | 'clipped'
+  | 'no-layout'
+  | 'unmeasured';
 
 /**
  * `document.elementFromPoint` guarded for environments that don't implement
@@ -672,8 +682,19 @@ function registryIdOf(el: Element): string | undefined {
  * unregistered child therefore still names the overlay. Falls back to a
  * DOM-shaped descriptor so an unregistered overlay is still NAMED rather than
  * reported as an anonymous "something".
+ *
+ * Exported so a hit-test outside core (a 3D scene's DOM-occlusion pass) names
+ * a DOM occluder exactly the way the registry's own visibility verdict does.
+ *
+ * @example
+ * ```ts
+ * import { describeOccluder } from '@qontinui/ui-bridge';
+ *
+ * const hit = document.elementFromPoint(120, 80);
+ * if (hit) console.log(describeOccluder(hit)); // e.g. 'toolbar' or 'div.panel'
+ * ```
  */
-function describeOccluder(hit: Element): string {
+export function describeOccluder(hit: Element): string {
   const el = hit as HTMLElement;
   let registered = el.closest(REGISTERED_ANCESTOR_SELECTOR);
   while (registered) {
@@ -689,6 +710,28 @@ function describeOccluder(hit: Element): string {
   // widget that motivated this work is an <svg>.
   const cls = classList(el)[0] ?? '';
   return cls ? `${tag}.${cls}` : tag;
+}
+
+/**
+ * Name whatever the DOM paints at viewport point (`x`, `y`) — CSS pixels, the
+ * space of `getBoundingClientRect` — the way {@link describeOccluder} names
+ * an occluder. `null` when nothing is hit, or when the environment has no
+ * hit-test (`document.elementFromPoint` is absent in jsdom): there is then no
+ * DOM measurement, which a caller must report as unmeasured, never as
+ * "nothing covers it".
+ *
+ * @example
+ * ```ts
+ * import { describeOccluderAt } from '@qontinui/ui-bridge';
+ *
+ * const name = describeOccluderAt(120, 80);
+ * if (name === null) console.log('no DOM hit-test here');
+ * ```
+ */
+export function describeOccluderAt(x: number, y: number): string | null {
+  if (typeof document === 'undefined') return null;
+  const hit = safeElementFromPoint(x, y);
+  return hit ? describeOccluder(hit) : null;
 }
 
 /**

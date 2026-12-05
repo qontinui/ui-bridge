@@ -1,0 +1,68 @@
+/**
+ * `useSceneEntity`: make a mesh or a group a UI Bridge element.
+ *
+ * Returns a ref for the object. On mount the object is registered with the
+ * nearest `<SceneBridge>` as the element `scene:<sceneId>:<id>`; on unmount
+ * the row goes. Each action's `effect` is required by the type: an action with
+ * no declared safety class would resolve to unknown.
+ */
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import type { Object3D } from 'three';
+import type { SceneEntityAction } from '../types';
+import { useSceneRuntime } from './SceneBridge';
+
+export interface UseSceneEntityOptions {
+  /** The entity id, unique in its scene. */
+  id: string;
+  /** What the entity is (`plot`, `building`, `vehicle` …). */
+  kind: string;
+  /** The name a reader knows it by. */
+  label: string;
+  actions?: readonly SceneEntityAction[];
+}
+
+export function useSceneEntity<T extends Object3D = Object3D>({
+  id,
+  kind,
+  label,
+  actions,
+}: UseSceneEntityOptions): RefObject<T | null> {
+  const ref = useRef<T | null>(null);
+  const runtime = useSceneRuntime();
+
+  // Handlers are read through a box, so a re-render with new closures does
+  // not re-register the row; the declared shape (ids, labels, effects) does.
+  const [handlers] = useState(() => ({ current: actions ?? [] }));
+  handlers.current = actions ?? [];
+  const shape = JSON.stringify(
+    (actions ?? []).map((a) => [a.id, a.label ?? null, a.description ?? null, a.effect])
+  );
+
+  useLayoutEffect(() => {
+    const object = ref.current;
+    if (!runtime || !object) return;
+    const declared = JSON.parse(shape) as Array<
+      [string, string | null, string | null, SceneEntityAction['effect']]
+    >;
+    runtime.registerEntity({
+      id,
+      kind,
+      label,
+      object,
+      actions: declared.map(([actionId, actionLabel, description, effect]) => ({
+        id: actionId,
+        label: actionLabel ?? undefined,
+        description: description ?? undefined,
+        effect,
+        handler: (params, options) => {
+          const current = handlers.current.find((a) => a.id === actionId);
+          if (!current) throw new Error(`action "${actionId}" is no longer declared on "${id}"`);
+          return current.handler(params, options);
+        },
+      })),
+    });
+    return () => runtime.unregisterEntity(id);
+  }, [runtime, id, kind, label, shape, handlers]);
+
+  return ref;
+}

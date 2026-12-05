@@ -207,6 +207,7 @@ import { parseColor, type RGBA } from '../specs/color-utils';
 import { pageCanvas } from '../core/page-canvas';
 import { computeVisibleText, isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
 import { classList } from '../core/class-name';
+import { isGeometryRow } from '../core/geometry-element';
 import {
   composedParent,
   effectiveOpacity as effectiveOpacityOf,
@@ -278,9 +279,16 @@ function producer(): ObservationProducer {
   return { id: SDK_VISION_ASSERTIONS_PRODUCER_ID, version: sdkVersion() };
 }
 
-/** A registry element's live DOM element, if it has one. */
+/**
+ * A registry element's live DOM element, if it has one OF ITS OWN. A
+ * geometry-backed element (`core/geometry-element`) has none: its `element`
+ * is the host canvas its whole scene shares, so measuring it would report the
+ * canvas's box, clip, text and colour as the entity's (and name the canvas by
+ * an entity's id).
+ */
 function elementOf(registered: unknown): Element | null {
   if (typeof registered !== 'object' || registered === null) return null;
+  if (isGeometryRow(registered)) return null;
   const el = (registered as { element?: unknown }).element;
   return typeof Element !== 'undefined' && el instanceof Element ? el : null;
 }

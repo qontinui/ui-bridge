@@ -1,0 +1,39 @@
+/**
+ * `@qontinui/ui-bridge-scene` — React Three Fiber worlds on the UI Bridge.
+ *
+ * The dev-only time control is NOT here: it is `@qontinui/ui-bridge-scene/dev`,
+ * so a production bundle that imports only this entry carries none of it.
+ */
+export { SceneBridge, useSceneRuntime } from './react/SceneBridge';
+export type { SceneBridgeProps } from './react/SceneBridge';
+export { useSceneEntity } from './react/useSceneEntity';
+export type { UseSceneEntityOptions } from './react/useSceneEntity';
+export {
+  SceneRuntime,
+  entityElementId,
+  sceneComponentId,
+  toReading,
+} from './registry/scene-runtime';
+export type {
+  EntityRegistration,
+  Frameloop,
+  SceneLoop,
+  SceneRuntimeOptions,
+  SceneView,
+} from './registry/scene-runtime';
+export { SceneActionRefusal } from './registry/refusal';
+export { SCENES_KEY } from './registry/runtimes';
+export type { SceneComponentAction } from './registry/runtimes';
+export type { PickResult } from './geometry/picking';
+export type {
+  DomOcclusion,
+  SceneActionEffect,
+  SceneCameraProvenance,
+  SceneEntityAction,
+  SceneEntityEntry,
+  SceneEntry,
+  SceneProvenance,
+  SceneVisibility,
+  SceneWorldClock,
+  ScreenRect,
+} from './types';

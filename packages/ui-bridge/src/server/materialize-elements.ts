@@ -6,7 +6,7 @@
  */
 
 import type { ControlSnapshot } from '../control';
-import type { CustomAction, ElementState } from '../core/types';
+import type { CustomAction, ElementState, RegisteredElement } from '../core/types';
 import {
   computeAriaLabel,
   computeAccessibleNameSafe,
@@ -16,6 +16,12 @@ import {
 } from '../core/a11y';
 import { isDomElement } from '../core/dom-node';
 import { measureFreshBbox } from '../core/registry';
+import {
+  GEOMETRY_TAG_NAME,
+  geometryBbox,
+  geometryName,
+  isGeometryElement,
+} from '../core/geometry-element';
 import {
   scrubContent,
   scrubContentByVerdict,
@@ -77,6 +83,16 @@ export function materializeElements(
       registeredAt?: number;
       mounted?: boolean;
     };
+    // A geometry-backed element (`core/geometry-element`) has no node of its
+    // own: `el.element` is the host canvas every entity of its scene shares.
+    // The same rules as `serializeRegisteredElement`: only the §4.6 verdict
+    // is read off the host (an entity drawn in a redacted canvas is inside
+    // that boundary); tag, role and name come from the registration, there is
+    // no title, aria-label or text, and bbox/visibility come from the row's
+    // own state — never `measureFreshBbox(canvas)`.
+    const geometry = isGeometryElement(raw as RegisteredElement)
+      ? (raw as RegisteredElement)
+      : undefined;
     // Capture title from the live DOM element for explicit attribute-level
     // filtering (Tier 1.2). `ariaLabel`, `accessibleName`, `text`, and
     // `role` come from the canonical a11y helpers so this fallback path
@@ -92,9 +108,11 @@ export function materializeElements(
     // iframe's document) fails the current realm's `instanceof` although it is
     // live, and an `<svg>` row is no `HTMLElement` — both used to lose their
     // live role, name and text here.
-    const liveNode = isDomElement(el.element) ? el.element : undefined;
-    const rowVerdict = liveNode
-      ? verdictOf(liveNode as HTMLElement)
+    const hostNode = isDomElement(el.element) ? el.element : undefined;
+    // The row's OWN node: none for a geometry row (its host is shared).
+    const liveNode = geometry ? undefined : hostNode;
+    const rowVerdict = hostNode
+      ? verdictOf(hostNode as HTMLElement)
       : verdictFromState((el.state ?? {}) as Pick<ElementState, 'redaction'>);
     const titleAttr = scrubContent(
       (liveNode ? readTitleAttr(liveNode) : null) ?? undefined,
@@ -110,22 +128,22 @@ export function materializeElements(
     // `computeAccessibleNameSafe` is boundary-safe (§4.6): a name read from a
     // subtree, label or labelledby target holding a redaction boundary carries
     // the sentinel in its place; `scrubContent` then applies the row's own verdict.
-    const accessibleName = scrubContent(
-      liveNode ? computeAccessibleNameSafe(liveNode) : undefined,
-      liveNode
-    );
+    const accessibleName = geometry
+      ? scrubContentByVerdict(geometryName(geometry), rowVerdict)
+      : scrubContent(liveNode ? computeAccessibleNameSafe(liveNode) : undefined, liveNode);
     const visibleText = scrubContent(liveNode ? computeVisibleText(liveNode) : undefined, liveNode);
     // Snapshot-time bbox refresh, same contract as the primary serializer
     // (`serializeRegisteredElement`) — cached tracker bboxes go stale on
     // translation-only moves (qontinui-runner#186). Cache is the fallback.
-    const freshBbox = measureFreshBbox(el.element);
+    const freshBbox = geometry ? null : measureFreshBbox(el.element);
     // `getState()` first: on a registry media element it re-captures the
     // observation, so the top-level `mediaMetadata` read below is as fresh.
     const state = (stateOf?.(raw) as typeof el.state | undefined) ?? el.getState?.() ?? el.state;
+    const geometryState = geometry ? (state as ElementState | undefined) : undefined;
     return {
       id: el.id,
       type: el.type,
-      tagName: el.element?.tagName?.toLowerCase?.(),
+      tagName: geometry ? GEOMETRY_TAG_NAME : el.element?.tagName?.toLowerCase?.(),
       // §4.6: an auto-registered label is scraped (a media label IS its alt
       // text or file name) — scrub it like every other projection does.
       label: scrubContentByVerdict(el.label, rowVerdict),
@@ -156,8 +174,8 @@ export function materializeElements(
       // Bbox/visibility: fresh DOM measurement when available (see above),
       // else the tracker-maintained cache for SDK-registered elements;
       // absent entirely for detached DOM-fallback scans.
-      bbox: freshBbox?.bbox ?? el.bbox,
-      visible: freshBbox?.visible ?? el.visible,
+      bbox: geometry ? geometryState && geometryBbox(geometryState) : (freshBbox?.bbox ?? el.bbox),
+      visible: geometry ? geometryState?.visible === true : (freshBbox?.visible ?? el.visible),
     };
   }) as ControlSnapshot['elements'];
 }

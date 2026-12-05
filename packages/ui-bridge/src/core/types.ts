@@ -344,8 +344,15 @@ export interface ElementState {
    * its sidebar, text past a `truncate` parent). Nothing covers it, so no
    * `occludedBy` accompanies it; `clipScrollable` says whether scrolling
    * reveals it.
+   *
+   * `unmeasured` — no measurement reached the element, so whether it is
+   * visible is UNKNOWN. It never means "not rendered": a geometry-backed
+   * element (a 3D entity drawn in a canvas, see {@link GeometryReading})
+   * reports it when no visibility ray met the entity. `visible` is `false`
+   * with this reason only because an unmeasured element must not read as
+   * visible by default.
    */
-  visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'clipped' | 'no-layout';
+  visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'clipped' | 'no-layout' | 'unmeasured';
   /**
    * Identifier of the element painting on top of this one, when the
    * hit-test found anything covering it. The UI Bridge registry id where
@@ -906,13 +913,71 @@ export interface ElementBbox {
 }
 
 /**
+ * One measurement of a geometry-backed element: an element with no DOM node
+ * of its own (a 3D entity drawn in a WebGL canvas), whose rect and
+ * visibility come from a reader instead of from a node.
+ *
+ * Passed to `registerElement(id, host, { geometry })` as the return value of
+ * the `geometry` reader, which the registry calls at every snapshot and every
+ * state read. The host node (the canvas) supplies nothing but the redaction
+ * boundary the entity is drawn inside: no rect, no visibility, no identity.
+ *
+ * The fields keep their {@link ElementState} meaning.
+ *
+ * @example
+ * ```ts
+ * import type { GeometryReading } from '@qontinui/ui-bridge';
+ *
+ * const reading: GeometryReading = {
+ *   rect: { x: 120, y: 80, width: 40, height: 30 },
+ *   visible: false,
+ *   inViewport: true,
+ *   visibilityReason: 'occluded',
+ *   occludedBy: 'occluder-wall',
+ *   occludedPct: 100,
+ * };
+ * ```
+ */
+export interface GeometryReading {
+  /**
+   * The element's screen rect in CSS pixels, in viewport coordinates (the
+   * space of `getBoundingClientRect`). `null` when it has none on screen (an
+   * entity outside the camera frustum); its row then carries no `bbox`.
+   */
+  rect: { x: number; y: number; width: number; height: number } | null;
+  /** Whether the element is visible. A `visibilityReason` forces `false`. */
+  visible: boolean;
+  /** Whether the element is within the viewport bounds. */
+  inViewport: boolean;
+  /** Why `visible` is false — see {@link ElementState.visibilityReason}. */
+  visibilityReason?: ElementState['visibilityReason'];
+  /** What covers the element — see {@link ElementState.occludedBy}. */
+  occludedBy?: string;
+  /** How much of the element is covered, 0-100 — see {@link ElementState.occludedPct}. */
+  occludedPct?: number;
+}
+
+/**
  * A UI element registered with the bridge
  */
 export interface RegisteredElement {
   /** Unique identifier for this element */
   id: string;
-  /** The DOM element reference */
+  /**
+   * The DOM element reference. For a geometry-backed element (one carrying
+   * {@link RegisteredElement.geometry}) this is the HOST node the element is
+   * drawn inside — shared by every entity drawn there — and never the
+   * element's own node: read the element's rect, state and identity through
+   * the registry, never off this node.
+   */
   element: HTMLElement;
+  /**
+   * The reader of a geometry-backed element (see {@link GeometryReading}):
+   * present only for an element with no DOM node of its own. The registry
+   * reads it at every snapshot and every state read; its rect and visibility
+   * replace every measurement of {@link RegisteredElement.element}.
+   */
+  geometry?: () => GeometryReading;
   /** Type of UI element */
   type: ElementType;
   /** Human-readable label */
@@ -1840,9 +1905,12 @@ export interface ActionFailureDetails {
    * `hidden` = display:none / visibility:hidden / zero opacity;
    * `off-screen` = laid out but entirely outside the viewport;
    * `occluded` = covered by another element at its center point;
-   * `no-layout` = no layout box (zero-size / detached from layout).
+   * `no-layout` = no layout box (zero-size / detached from layout);
+   * `unmeasured` = no measurement reached the element (a geometry-backed
+   * element no visibility ray met), so its visibility is UNKNOWN — never
+   * "not rendered".
    */
-  visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'no-layout';
+  visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'no-layout' | 'unmeasured';
   /**
    * Why the element reference was stale (set on stale-element paths).
    * `unmounted` = the owning component unmounted;

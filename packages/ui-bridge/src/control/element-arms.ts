@@ -40,6 +40,8 @@ import {
   valueControl,
 } from '../core/element-kind';
 import { sdkDispatch } from '../core/sdk-dispatch';
+import type { GeometryRegisteredElement } from '../core/geometry-element';
+import type { CustomAction } from '../core/types';
 import { isComboboxLike } from './combobox-select';
 import { applyValueMutation } from './value-mutation';
 
@@ -344,4 +346,78 @@ export function clickTargetArm(element: HTMLElement): ArmOutcome<{ target: HTMLE
     );
   }
   return { ok: true, target: element };
+}
+
+/**
+ * A geometry element's custom action was refused before dispatch: its reading
+ * says it is not rendered (`visibilityReason: 'hidden'`, a 3D object whose
+ * `visible` is off). Nothing was dispatched.
+ */
+export interface GeometryNotRenderedRefusal {
+  readonly ok: false;
+  readonly refusal: 'not-rendered';
+  readonly visibilityReason: 'hidden';
+  readonly message: string;
+}
+
+/**
+ * The refusal a drag answers with when its drop target is a geometry-backed
+ * element (a 3D entity drawn in a canvas, `core/geometry-element`): it has no
+ * DOM node to drop onto, and dropping on its host canvas would land on the
+ * canvas rather than on the entity. Refused before anything is dispatched,
+ * the same on every transport.
+ */
+export function geometryDropTargetRefusal(id: string): ElementKindRefusal {
+  return {
+    ok: false,
+    refusal: ELEMENT_KIND_REFUSAL,
+    message: `drag target ${id} is a geometry element (a 3D entity drawn in a canvas): it has no DOM node to drop onto`,
+  };
+}
+
+/**
+ * Which arm a verb takes on a GEOMETRY-BACKED element (a 3D entity drawn in a
+ * canvas, `registerElement(id, host, { geometry })`) — shared by both web
+ * dispatchers so an entity gets one answer whichever door drives it.
+ *
+ * - One of its own custom actions runs its handler, unless the entity's
+ *   reading says it is not rendered (`visibilityReason: 'hidden'`) — the same
+ *   "not rendered" refusal a DOM node's custom action meets, read from the
+ *   entity's reading and never from the host canvas. Occluded, off-screen and
+ *   unmeasured entities still dispatch, as a DOM node's custom action does.
+ * - Every built-in verb is the typed element-kind refusal: the entity has no
+ *   DOM node, and the node its `element` names is the shared host canvas, so
+ *   a `click` there would click the canvas, not the entity.
+ *
+ * An entity is never disabled (its state fixes `enabled: true`), so there is
+ * no disabled refusal.
+ */
+export function geometryElementArm(
+  entry: GeometryRegisteredElement,
+  action: string
+):
+  | { readonly ok: true; readonly handler: CustomAction['handler'] }
+  | ElementKindRefusal
+  | GeometryNotRenderedRefusal {
+  const custom = entry.customActions?.[action];
+  if (!custom) {
+    const own = Object.keys(entry.customActions ?? {});
+    return {
+      ok: false,
+      refusal: ELEMENT_KIND_REFUSAL,
+      message:
+        `${action} is not supported on a geometry element (a 3D entity drawn in a canvas) — ` +
+        `it has no DOM node; only its custom actions dispatch` +
+        (own.length > 0 ? ` (${own.join(', ')}).` : ', and it declares none.'),
+    };
+  }
+  if (entry.getState().visibilityReason === 'hidden') {
+    return {
+      ok: false,
+      refusal: 'not-rendered',
+      visibilityReason: 'hidden',
+      message: `element is not visible (hidden); ${action} was not dispatched`,
+    };
+  }
+  return { ok: true, handler: custom.handler };
 }

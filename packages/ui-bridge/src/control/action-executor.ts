@@ -28,6 +28,12 @@ import { serializeElementCustomActions } from '../core/element-actions';
 // It reads the LIVE element, not the registry's action overlay: a wait must
 // observe fields change, and the overlay freezes the ones an action wrote.
 import { getElementState, isRenderedForAction } from '../core/element-state';
+import {
+  GEOMETRY_TAG_NAME,
+  geometryName,
+  isGeometryElement,
+  type GeometryRegisteredElement,
+} from '../core/geometry-element';
 import { focusAndReadBack } from '../core/composed-tree';
 import type {
   WaitOptions,
@@ -217,6 +223,8 @@ import {
   toggleArm,
   typeArm,
   type ElementKindRefusal,
+  geometryDropTargetRefusal,
+  geometryElementArm,
 } from './element-arms';
 
 /**
@@ -235,7 +243,15 @@ function executorScan(root: ParentNode): HTMLElement[] {
 }
 
 /** A `find()` row plus the node the canonical filter's DOM predicates read. */
-type ExecutorFindCandidate = DiscoveredElement & { element: HTMLElement };
+type ExecutorFindCandidate = DiscoveredElement & {
+  element: HTMLElement;
+  /**
+   * A geometry element's reader, carried so the canonical filter knows
+   * `element` is only the host it is drawn in (no text, role, test id or
+   * selector match is read off it). Stripped before the row is returned.
+   */
+  geometry?: RegisteredElement['geometry'];
+};
 
 /**
  * Set of supported built-in action names for early validation.
@@ -563,7 +579,7 @@ class ElementDisabledError extends Error {
  * Why a click-like action's visibility pre-check refused the element.
  * Maps 1:1 onto `ActionFailureDetails.visibilityReason`.
  */
-type VisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'no-layout';
+type VisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'no-layout' | 'unmeasured';
 
 /**
  * Inspect a click-like target for the "visible enough to interact" signals.
@@ -849,6 +865,24 @@ function placeCaret(
   caret: FieldCaret
 ): void {
   if (caret.settable) field.selectionStart = field.selectionEnd = at;
+}
+
+/**
+ * Whether an action target is a geometry element (a 3D entity drawn in a
+ * canvas) rather than a DOM node.
+ */
+function isGeometryTarget(
+  target: HTMLElement | GeometryRegisteredElement
+): target is GeometryRegisteredElement {
+  return typeof (target as Partial<GeometryRegisteredElement>).geometry === 'function';
+}
+
+/**
+ * An action target's state: a geometry element's reading, else the node's
+ * live state. Never a geometry element's host node read in its place.
+ */
+function actionTargetState(target: HTMLElement | GeometryRegisteredElement): ElementState {
+  return isGeometryTarget(target) ? target.getState() : getElementState(target);
 }
 
 /**
@@ -1250,7 +1284,9 @@ export class DefaultActionExecutor implements ActionExecutor {
 
     for (const el of allElements) {
       elementIds.add(el.id);
-      if (el.element) {
+      // A geometry element's `element` is its shared host: the host's
+      // disabled / alert state is not the entity's.
+      if (el.element && !isGeometryElement(el as RegisteredElement)) {
         if (isDisabled(el.element)) {
           disabledIds.add(el.id);
         }
@@ -1350,6 +1386,12 @@ export class DefaultActionExecutor implements ActionExecutor {
     let element: HTMLElement | null = null;
 
     const registered = this.registry.getElement(elementId);
+    // A geometry element has no node to act on: its `element` is the host
+    // canvas every entity of its scene shares, so resolving to it would act
+    // on the canvas. The chain stops with no node (the later arms could only
+    // find some OTHER node under this id); `executeAction` dispatches a
+    // geometry element through its own arm instead.
+    if (isGeometryElement(registered)) return null;
     // Verify element is still in the live DOM (React re-renders can detach elements)
     if (registered?.element && registered.element.isConnected) {
       element = registered.element;
@@ -1559,6 +1601,12 @@ export class DefaultActionExecutor implements ActionExecutor {
       // gate in `performAction`. That arm runs only when nothing else
       // resolved the id, so it is always the arm that produced `element`.
       let pageSentinel = false;
+      // A geometry element (a 3D entity drawn in a canvas) is its own target:
+      // resolved by registry id to ITSELF, never to the host node it shares.
+      // `resolveActionTarget` answers no node for one, so the registry-id hit
+      // below is its only resolution. Its state comes from its reading and
+      // only its custom actions dispatch (`performGeometryAction`).
+      const geometry = isGeometryElement(registered) ? registered : undefined;
       const element = this.resolveActionTarget(elementId, {
         wantAlternates,
         action: request.action,
@@ -1567,6 +1615,8 @@ export class DefaultActionExecutor implements ActionExecutor {
           hits.push(scoreResolution(strategy, elementId));
         },
       });
+      if (geometry) hits.push(scoreResolution('registry-id', elementId));
+      const target: HTMLElement | GeometryRegisteredElement | null = geometry ?? element;
 
       // First hit wins, exactly as before — `hits[0]` is the arm that actually
       // produced `element`. Later entries exist only when the caller asked for
@@ -1575,7 +1625,7 @@ export class DefaultActionExecutor implements ActionExecutor {
         ? buildElementResolution(hits[0], wantAlternates ? hits.slice(1) : undefined)
         : undefined;
 
-      if (!element) {
+      if (!target) {
         // Build diagnostic hint for AI consumers
         const wasRegistered = this.registry.getElement(elementId);
         const wasInCache = this.discoveryCache.has(elementId);
@@ -1615,7 +1665,10 @@ export class DefaultActionExecutor implements ActionExecutor {
 
       // Wait for conditions if specified
       if (request.waitOptions) {
-        const waitResult = await this.waitForElement(element, request.waitOptions);
+        const waitResult = await this.waitForState(
+          () => actionTargetState(target),
+          request.waitOptions
+        );
         waitDurationMs = waitResult.waitedMs;
         if (!waitResult.met) {
           const message = waitResult.error || 'Wait condition not met';
@@ -1707,9 +1760,11 @@ export class DefaultActionExecutor implements ActionExecutor {
       let reachedDispatch = false;
       const dispatch = (): Promise<unknown> => {
         reachedDispatch = true;
-        return this.performAction(element, request.action, actionParams, registered, {
-          pageSentinel,
-        });
+        return isGeometryTarget(target)
+          ? this.performGeometryAction(target, request.action, actionParams)
+          : this.performAction(target, request.action, actionParams, registered, {
+              pageSentinel,
+            });
       };
       // Verify when the executor-wide flag is on OR the caller opted in for this
       // single request via `verifyEffect: true`. The per-request override lets a
@@ -1795,7 +1850,8 @@ export class DefaultActionExecutor implements ActionExecutor {
         const { showElementHighlight, HIGHLIGHT_COLORS } = await import('../debug/click-highlight');
         const highlightAction = request.action as keyof typeof HIGHLIGHT_COLORS;
         const color = HIGHLIGHT_COLORS[highlightAction] ?? HIGHLIGHT_COLORS.click;
-        showElementHighlight(element, { color, duration: 600 });
+        // A geometry element has no node to outline; its host is not it.
+        if (!isGeometryTarget(target)) showElementHighlight(target, { color, duration: 600 });
       } catch {
         // Non-fatal — highlight is purely visual feedback
       }
@@ -1849,7 +1905,7 @@ export class DefaultActionExecutor implements ActionExecutor {
         idleWaitMs = performance.now() - idleWaitStart;
       }
 
-      const elementState = getElementState(element);
+      const elementState = actionTargetState(target);
 
       // B1+M2: Push the freshly-computed post-action state into the registry
       // so subsequent `/control/element/:id` and `/control/snapshot` reads
@@ -1858,7 +1914,9 @@ export class DefaultActionExecutor implements ActionExecutor {
       // next read. Only refreshes if `elementId` resolves to a registered
       // entry — find()/discover()-cached IDs won't have one and that's fine.
       try {
-        const refreshUpdates = pickRefreshFields(request.action, elementState);
+        // Never for a geometry element: its state is read live from its
+        // reader, and an overlay pinned from this read would mask the next.
+        const refreshUpdates = geometry ? null : pickRefreshFields(request.action, elementState);
         if (refreshUpdates && this.registry.refreshElement) {
           this.registry.refreshElement(elementId, refreshUpdates);
         }
@@ -1900,9 +1958,7 @@ export class DefaultActionExecutor implements ActionExecutor {
       let failureDetails;
       if (error instanceof ElementDisabledError) {
         try {
-          const reg = this.registry.getElement(elementId);
-          const el = reg?.element ?? findElementByIdentifier(elementId);
-          if (el) elementState = getElementState(el);
+          elementState = this.failureStateOf(elementId);
         } catch {
           // Best-effort — never let snapshot failure mask the original error.
         }
@@ -1926,9 +1982,7 @@ export class DefaultActionExecutor implements ActionExecutor {
         });
       } else if (error instanceof ElementNotVisibleError) {
         try {
-          const reg = this.registry.getElement(elementId);
-          const el = reg?.element ?? findElementByIdentifier(elementId);
-          if (el) elementState = getElementState(el);
+          elementState = this.failureStateOf(elementId);
         } catch {
           // Best-effort snapshot — never mask the original error.
         }
@@ -2527,15 +2581,21 @@ export class DefaultActionExecutor implements ActionExecutor {
       // caught up: `UB-UNSUPPORTED-ACTION`, not a handler failure whose recovery
       // says "retry", and no stack, because nothing crashed.
       const unavailable = ComponentActionUnavailableError.is(error);
+      // A handler's typed throw keeps its own code, hoisted and in `context`,
+      // exactly as the element path keeps it — see `readHandlerErrorEnvelope`.
+      const handlerError = unavailable ? undefined : readHandlerErrorEnvelope(error);
       return {
         success: false,
         error: message,
+        ...(handlerError ? { code: handlerError.code } : {}),
         failureDetails: buildActionFailureDetails(
           unavailable ? 'UB-UNSUPPORTED-ACTION' : 'UB-ACTION-FAILED',
           message,
           {
             elementId: componentId,
-            context: { action: request.action },
+            context: handlerError
+              ? { action: request.action, code: handlerError.code, ...handlerError.fields }
+              : { action: request.action },
             durationMs: performance.now() - startTime,
           }
         ),
@@ -2552,6 +2612,10 @@ export class DefaultActionExecutor implements ActionExecutor {
    */
   async waitFor(elementId: string, options: WaitOptions): Promise<WaitResult> {
     const registered = this.registry.getElement(elementId);
+    // A geometry element waits on its own reading, never on its host's state.
+    if (isGeometryElement(registered)) {
+      return this.waitForState(() => registered.getState(), options);
+    }
     let element: HTMLElement | null = registered?.element ?? null;
 
     if (!element) {
@@ -2566,7 +2630,8 @@ export class DefaultActionExecutor implements ActionExecutor {
       };
     }
 
-    return this.waitForElement(element, options);
+    const node = element;
+    return this.waitForState(() => getElementState(node), options);
   }
 
   /**
@@ -2628,6 +2693,19 @@ export class DefaultActionExecutor implements ActionExecutor {
       }
     }
     for (const registered of this.registry.getAllElements()) {
+      // A geometry element is never deduplicated against its scanned host
+      // canvas (every entity of a scene shares it) and never reads its state
+      // off it: its row comes from its registration and its reading.
+      if (isGeometryElement(registered)) {
+        const keep =
+          registered.category === 'content'
+            ? keepContent
+            : registered.category === 'media'
+              ? keepMedia
+              : scanDom;
+        if (keep) candidates.push(this.geometryFindRow(registered));
+        continue;
+      }
       if (scanned.has(registered.element)) continue;
       if (registered.category === 'content') {
         if (keepContent) candidates.push(this.contentFindRow(registered));
@@ -2650,9 +2728,14 @@ export class DefaultActionExecutor implements ActionExecutor {
       candidates,
       criteria,
       filterCtx
-    ).map(({ element, ...row }) =>
+    ).map(({ element, geometry, ...row }) =>
       filterCtx.projection
-        ? { ...row, projection: projectElement(element, filterCtx.projection) }
+        ? {
+            ...row,
+            // A geometry row has no node of its own: every requested name is
+            // `unmeasured`, never read off the host it is drawn in.
+            projection: projectElement(geometry ? null : element, filterCtx.projection),
+          }
         : row
     );
 
@@ -2768,6 +2851,32 @@ export class DefaultActionExecutor implements ActionExecutor {
       className: classString(el) || undefined,
       classes: el.classList?.length > 0 ? Array.from(el.classList) : undefined,
       contentMetadata: registered?.contentMetadata,
+    };
+  }
+
+  /**
+   * A geometry element's find row: identity from its registration, state from
+   * its reading. Only the §4.6 verdict is its host's — an entity drawn inside
+   * a redacted canvas is inside that boundary.
+   */
+  private geometryFindRow(el: GeometryRegisteredElement): ExecutorFindCandidate {
+    const state = el.getState();
+    return {
+      element: el.element,
+      geometry: el.geometry,
+      id: el.id,
+      type: el.type,
+      label: scrubContent(el.label, el.element),
+      tagName: GEOMETRY_TAG_NAME,
+      role: el.role,
+      accessibleName: scrubContent(geometryName(el), el.element),
+      actions: el.actions,
+      customActions: serializeElementCustomActions(el.customActions),
+      state,
+      registered: true,
+      registeredAt: el.registeredAt,
+      category: el.category,
+      contentMetadata: el.contentMetadata,
     };
   }
 
@@ -2909,6 +3018,16 @@ export class DefaultActionExecutor implements ActionExecutor {
       try {
         // Resolve element: try registry first, then DOM query
         const registered = this.registry.getElement(fieldId);
+        // A geometry element has no form field: its `element` is a host
+        // canvas, and filling that would type into the canvas.
+        if (isGeometryElement(registered)) {
+          fields[fieldId] = {
+            success: false,
+            error: `Element ${fieldId} is a geometry element (a 3D entity drawn in a canvas) and has no form field to fill`,
+          };
+          errorCount++;
+          continue;
+        }
         let element: HTMLElement | null = registered?.element ?? null;
         if (!element) {
           element = findElementByIdentifier(fieldId);
@@ -2953,9 +3072,15 @@ export class DefaultActionExecutor implements ActionExecutor {
   }
 
   /**
-   * Wait for element conditions
+   * Wait for element conditions: poll `readState` until every condition in
+   * `options` holds or the timeout passes. The reader is the target's own: a
+   * node's live state, or a geometry element's reading — never a host node's
+   * in its place.
    */
-  private async waitForElement(element: HTMLElement, options: WaitOptions): Promise<WaitResult> {
+  private async waitForState(
+    readState: () => ElementState,
+    options: WaitOptions
+  ): Promise<WaitResult> {
     const opts = { ...DEFAULT_WAIT_OPTIONS, ...options };
     const startTime = performance.now();
     const deadline = startTime + opts.timeout;
@@ -2966,7 +3091,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     // immediately false and short-circuiting the wait — see action-executor
     // wait-precondition regression test.
     while (performance.now() < deadline) {
-      const state = getElementState(element);
+      const state = readState();
 
       // Check conditions
       let allMet = true;
@@ -2999,7 +3124,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     return {
       met: false,
       waitedMs: performance.now() - startTime,
-      state: getElementState(element),
+      state: readState(),
       error: `Timeout waiting for conditions after ${opts.timeout}ms`,
     };
   }
@@ -3027,6 +3152,39 @@ export class DefaultActionExecutor implements ActionExecutor {
       // Wait for a CSS selector to disappear
       await this.idleDetector.waitFor([waitAfter], { timeout, minStableMs });
     }
+  }
+
+  /**
+   * Dispatch `action` on a geometry element through {@link geometryElementArm}:
+   * its own custom action runs its handler; a built-in verb is the typed
+   * element-kind refusal; a custom action on an entity whose reading says
+   * `hidden` is refused as not visible. Nothing is dispatched against the
+   * host node, and the preconditions come from the reading, never the host.
+   */
+  private async performGeometryAction(
+    entry: GeometryRegisteredElement,
+    action: string,
+    params?: Record<string, unknown>
+  ): Promise<unknown> {
+    const arm = geometryElementArm(entry, action);
+    if (!arm.ok) {
+      if (arm.refusal === 'not-rendered') {
+        throw new ElementNotVisibleError(arm.message, arm.visibilityReason);
+      }
+      throw new ElementKindRefusalError(arm);
+    }
+    return arm.handler(params, { signal: inertAbortSignal() });
+  }
+
+  /**
+   * The state a failure response reports for `elementId`: a geometry
+   * element's reading, else the live state of the node the id resolves to.
+   */
+  private failureStateOf(elementId: string): ElementState | undefined {
+    const reg = this.registry.getElement(elementId);
+    if (isGeometryElement(reg)) return reg.getState();
+    const el = reg?.element ?? findElementByIdentifier(elementId);
+    return el ? getElementState(el) : undefined;
   }
 
   /**
@@ -3791,6 +3949,13 @@ export class DefaultActionExecutor implements ActionExecutor {
   private resolveTargetElement(target: NonNullable<DragAction['target']>): HTMLElement | null {
     if (target.elementId) {
       const registered = this.registry.getElement(target.elementId);
+      // A geometry element has no node to drop onto: its `element` is the
+      // host canvas, so a drop there would land on the canvas's centre. The
+      // target resolves before any event is dispatched, so this refuses the
+      // drag outright.
+      if (isGeometryElement(registered)) {
+        throw new ElementKindRefusalError(geometryDropTargetRefusal(target.elementId));
+      }
       if (registered?.element) return registered.element;
       // Fall back to DOM lookup by identifier
       return findElementByIdentifier(target.elementId);

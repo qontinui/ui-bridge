@@ -617,8 +617,8 @@ export interface NativeBridgeSnapshot {
      * Shares the web SDK's vocabulary verbatim (`@qontinui/ui-bridge`
      * `VisibilityReason`) so native and web snapshots stay comparable — see
      * `NativeVisibilityReason` in `core/registry.ts` for why it is duplicated
-     * rather than imported, and why `'occluded'` and `'clipped'` are declared
-     * but never produced here.
+     * rather than imported, and why `'occluded'`, `'clipped'` and
+     * `'unmeasured'` are declared but never produced here.
      *
      * - `"hidden"` — `state.visible === false`; not on screen at all.
      * - `"off-screen"` — measured, but entirely outside the clip region
@@ -627,11 +627,20 @@ export interface NativeBridgeSnapshot {
      *   asserted on `state.visible` vacuous.
      * - `"no-layout"` — registered but not yet measured; pairs with
      *   `visibility: "likely-visible"`.
+     * - `"unmeasured"` — declared, never produced by this SDK: the web SDK's
+     *   reason for an element no measurement reached, whose visibility is
+     *   UNKNOWN (never "not rendered").
      *
      * ADDITIVE and optional: `visibility` keeps its three values, so no
      * existing consumer of that union has to change.
      */
-    visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'clipped' | 'no-layout';
+    visibilityReason?:
+      | 'hidden'
+      | 'off-screen'
+      | 'occluded'
+      | 'clipped'
+      | 'no-layout'
+      | 'unmeasured';
     /**
      * Pixel-space bounding box, runner-native `{x, y, w, h}` shape (see
      * {@link NativeElementBbox}). Projected from `state.layout` (logical dp)

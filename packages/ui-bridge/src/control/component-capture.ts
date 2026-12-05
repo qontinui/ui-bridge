@@ -44,6 +44,7 @@ import {
   type ProjectedComputedStyles,
 } from '../core/computed-styles';
 import { isValueRedacted } from '../core/redaction';
+import { geometryNoNodeMessage, isGeometryRow } from '../core/geometry-element';
 import { extractComponentFiberProps, extractOwnerComponentProps } from './action-executor';
 import {
   FIBER_TAG,
@@ -263,6 +264,15 @@ export function captureComponent(
   if (target.kind === 'element') {
     const entry = registry.getElement(target.id) as { element?: unknown } | undefined;
     if (!entry) return refuse('not_found', `Element not found: ${target.id}`);
+    // A geometry-backed element (`core/geometry-element`) has no node of its
+    // own: rooting the capture at its host would capture the canvas (and its
+    // whole scene) as the entity.
+    if (isGeometryRow(entry)) {
+      return refuse(
+        'no_mounted_elements',
+        `${geometryNoNodeMessage(target.id)}, so there is no subtree to root a capture on`
+      );
+    }
     const el = entry.element;
     if (!isElement(el) || !el.isConnected) {
       return refuse('no_mounted_elements', `Element ${target.id} is not mounted`);
@@ -279,7 +289,17 @@ export function captureComponent(
         | { element?: unknown; mounted?: boolean }
         | undefined;
       const el = entry?.element;
-      if (entry && entry.mounted !== false && isElement(el) && el.isConnected) mounted.push(el);
+      // A geometry element's `element` is its host canvas, not a node the
+      // component rendered: it roots nothing.
+      if (
+        entry &&
+        entry.mounted !== false &&
+        !isGeometryRow(entry) &&
+        isElement(el) &&
+        el.isConnected
+      ) {
+        mounted.push(el);
+      }
     }
     if (mounted.length === 0) {
       return refuse(
@@ -902,7 +922,10 @@ function registeredIdIndex(registry: ComponentCaptureRegistry): Map<Element, str
   const index = new Map<Element, string>();
   for (const raw of registry.getAllElements?.() ?? []) {
     const entry = raw as { id?: unknown; element?: unknown };
-    if (typeof entry.id === 'string' && isElement(entry.element)) {
+    // A geometry element's `element` is the host canvas every entity of its
+    // scene shares: indexing it would name the canvas by whichever entity
+    // registered last.
+    if (typeof entry.id === 'string' && isElement(entry.element) && !isGeometryRow(entry)) {
       index.set(entry.element, entry.id);
     }
   }
@@ -917,7 +940,10 @@ function componentIdIndex(registry: ComponentCaptureRegistry): Map<Element, stri
     if (typeof comp.id !== 'string' || !Array.isArray(comp.elementIds)) continue;
     for (const elementId of comp.elementIds) {
       if (typeof elementId !== 'string') continue;
-      const el = (registry.getElement(elementId) as { element?: unknown } | undefined)?.element;
+      const entry = registry.getElement(elementId) as { element?: unknown } | undefined;
+      // A geometry element's host canvas is not a node this component lists.
+      if (isGeometryRow(entry)) continue;
+      const el = entry?.element;
       if (isElement(el) && !index.has(el)) index.set(el, comp.id);
     }
   }

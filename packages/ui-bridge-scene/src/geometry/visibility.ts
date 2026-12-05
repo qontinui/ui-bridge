@@ -1,0 +1,278 @@
+/**
+ * Visibility from raycasts.
+ *
+ * - Hidden: the object, or an ancestor, has `visible = false`.
+ * - Offscreen: the camera frustum misses the entity's world bounds, or its
+ *   projection lies wholly outside the canvas.
+ * - Sub-pixel: its projection fits inside one CSS pixel.
+ * - Offscreen too: the browser viewport is measured (the canvas has a layout)
+ *   and the projected rect does not intersect it — a canvas scrolled below the
+ *   fold. Its `projectedBounds` are kept: they were measured.
+ * - Otherwise a 5 x 5 grid of points (cell centres) is laid over the projected
+ *   rect, one ray per point. A ray that misses the entity is not counted,
+ *   whatever it hits: the ground behind a box is not an occluder. A ray that
+ *   meets another opaque surface nearer than the entity is blocked by it. A
+ *   translucent surface (every material `transparent` with `opacity < 1`,
+ *   `isTranslucent`) never blocks: an entity behind glass is visible.
+ *   Otherwise the point is visible.
+ * - When no grid ray meets the entity (a silhouette thinner than the grid
+ *   spacing), rays are cast again through the centroids of its triangles.
+ * - When none of those meets it either, the entity is `unmeasured`: nothing was
+ *   measured, so nothing is claimed. Core's DOM rule reads an unsampled
+ *   element as visible (`core/element-state.ts`); that rule is not copied.
+ *
+ * `inViewport` is true only when the browser viewport was measured and the
+ * projected rect intersects it. Without a layout (no canvas rect, no window)
+ * it is `false`: an unknown is never reported as in view.
+ *
+ * In a browser, each visible point is also hit-tested against the DOM, so a
+ * panel over the canvas occludes too. Without a layout the entry says
+ * `domOcclusion: 'not-measured'`.
+ */
+import { Matrix4, Raycaster, Vector3, type Camera, type Object3D } from 'three';
+import type { DomOcclusion, ScreenRect, SceneVisibility } from '../types';
+import { inFrustum, projectBoxToCanvas, projectPoint, toViewport, worldBounds } from './projection';
+import {
+  castThrough,
+  effectivelyVisible,
+  isSurface,
+  isTranslucent,
+  isWithin,
+  type CanvasFrame,
+} from './scene-graph';
+
+/** Grid points per axis. */
+export const GRID = 5;
+
+/** The most triangle centroids the fallback casts through, per entity. */
+export const MAX_CENTROIDS = 256;
+
+/**
+ * The DOM's answer at a viewport point: clear (the canvas is on top), covered
+ * by a named element, or `null` when the point could not be measured.
+ */
+export type DomProbe = (
+  x: number,
+  y: number
+) => { covered: false } | { covered: true; by: string } | null;
+
+export interface MeasureContext {
+  scene: Object3D;
+  camera: Camera;
+  frame: CanvasFrame;
+  /** The name a blocking object is reported by. Never ''. */
+  nameOf: (object: Object3D) => string;
+  /** The DOM hit-test, or `null` where there is no layout. */
+  domProbe: DomProbe | null;
+  /**
+   * The browser viewport in CSS px, or `null` where it cannot be measured (the
+   * canvas has no layout, or there is no window).
+   */
+  viewport: { width: number; height: number } | null;
+}
+
+export interface EntityMeasurement {
+  visibility: SceneVisibility;
+  /** Viewport CSS px, clipped to the canvas; `null` when hidden or offscreen. */
+  projectedBounds: ScreenRect | null;
+  occludedBy?: string;
+  occludedPct?: number;
+  domOcclusion: DomOcclusion;
+  /** True only when the viewport was measured and the projected rect intersects it. */
+  inViewport: boolean;
+  /** Which rays measured it: the grid, the triangle centroids, or none. Not in the snapshot. */
+  sampled: 'grid' | 'centroids' | 'none';
+}
+
+type PointResult = { kind: 'miss' } | { kind: 'visible' } | { kind: 'blocked'; by: Object3D };
+
+/**
+ * What a ray through canvas point (`sx`, `sy`) says about `root`.
+ */
+function classifyPoint(
+  ctx: MeasureContext,
+  root: Object3D,
+  sx: number,
+  sy: number,
+  raycaster: Raycaster
+): PointResult {
+  const hits = castThrough(ctx.scene, ctx.camera, ctx.frame, sx, sy, raycaster);
+  const ownHit = hits.find((hit) => isWithin(hit.object, root));
+  if (!ownHit) return { kind: 'miss' };
+  const otherHit = hits.find((hit) => !isWithin(hit.object, root) && !isTranslucent(hit.object));
+  const blocked = otherHit !== undefined && otherHit.distance < ownHit.distance; // MUTATION-SITE: occluder-filter
+  return blocked && otherHit ? { kind: 'blocked', by: otherHit.object } : { kind: 'visible' };
+}
+
+/** The grid points (cell centres) over a canvas-relative rect. */
+function gridPoints(rect: ScreenRect): Array<{ x: number; y: number }> {
+  const points: Array<{ x: number; y: number }> = [];
+  for (let row = 0; row < GRID; row++) {
+    for (let col = 0; col < GRID; col++) {
+      points.push({
+        x: rect.x + ((col + 0.5) / GRID) * rect.width,
+        y: rect.y + ((row + 0.5) / GRID) * rect.height,
+      });
+    }
+  }
+  return points;
+}
+
+interface CentroidSource {
+  isMesh?: boolean;
+  isInstancedMesh?: boolean;
+  count?: number;
+  geometry?: {
+    index: { count: number; getX(i: number): number } | null;
+    attributes: { position?: { count: number } };
+  };
+  getVertexPosition?: (index: number, target: Vector3) => Vector3;
+  getMatrixAt?: (index: number, target: Matrix4) => void;
+  matrixWorld: Matrix4;
+}
+
+/**
+ * Canvas-relative screen positions of the centroids of `root`'s visible
+ * triangles, at most {@link MAX_CENTROIDS}, sampled evenly.
+ */
+function centroidPoints(ctx: MeasureContext, root: Object3D): Array<{ x: number; y: number }> {
+  const centroids: Vector3[] = [];
+  const a = new Vector3();
+  const b = new Vector3();
+  const c = new Vector3();
+  root.traverseVisible((object) => {
+    if (!isSurface(object)) return;
+    const mesh = object as unknown as CentroidSource;
+    const position = mesh.geometry?.attributes.position;
+    if (!mesh.geometry || !position || typeof mesh.getVertexPosition !== 'function') return;
+    const index = mesh.geometry.index;
+    const vertexCount = index ? index.count : position.count;
+    const vertexAt = (i: number) => (index ? index.getX(i) : i);
+    const instances = mesh.isInstancedMesh ? (mesh.count ?? 0) : 1;
+    const instanceMatrix = new Matrix4();
+    for (let inst = 0; inst < instances; inst++) {
+      if (mesh.isInstancedMesh) mesh.getMatrixAt?.(inst, instanceMatrix);
+      for (let i = 0; i + 2 < vertexCount; i += 3) {
+        mesh.getVertexPosition(vertexAt(i), a);
+        mesh.getVertexPosition(vertexAt(i + 1), b);
+        mesh.getVertexPosition(vertexAt(i + 2), c);
+        const centroid = new Vector3().add(a).add(b).add(c).divideScalar(3);
+        if (mesh.isInstancedMesh) centroid.applyMatrix4(instanceMatrix);
+        centroids.push(centroid.applyMatrix4(mesh.matrixWorld));
+      }
+    }
+  });
+  const stride = Math.max(1, Math.ceil(centroids.length / MAX_CENTROIDS));
+  const points: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < centroids.length; i += stride) {
+    const p = projectPoint(centroids[i], ctx.camera, ctx.frame);
+    if (p) points.push(p);
+  }
+  return points;
+}
+
+/** Measure one entity, rooted at `root`. */
+export function measureEntity(ctx: MeasureContext, root: Object3D): EntityMeasurement {
+  const notMeasured = {
+    domOcclusion: 'not-measured' as const,
+    sampled: 'none' as const,
+    inViewport: false,
+  };
+  if (!effectivelyVisible(root)) {
+    return { visibility: 'hidden', projectedBounds: null, ...notMeasured };
+  }
+  const box = worldBounds(root);
+  if (!box) return { visibility: 'unmeasured', projectedBounds: null, ...notMeasured };
+  if (!inFrustum(box, ctx.camera)) {
+    return { visibility: 'offscreen', projectedBounds: null, ...notMeasured };
+  }
+  const canvasRect = projectBoxToCanvas(box, ctx.camera, ctx.frame);
+  if (!canvasRect) return { visibility: 'offscreen', projectedBounds: null, ...notMeasured };
+  const projectedBounds = toViewport(canvasRect, ctx.frame);
+  const inViewport = ctx.viewport !== null && intersects(projectedBounds, ctx.viewport);
+  if (ctx.viewport !== null && !inViewport) {
+    return { visibility: 'offscreen', projectedBounds, ...notMeasured };
+  }
+  if (canvasRect.width < 1 && canvasRect.height < 1) {
+    return { visibility: 'sub-pixel', projectedBounds, ...notMeasured, inViewport };
+  }
+
+  const raycaster = new Raycaster();
+  const classify = (points: Array<{ x: number; y: number }>) =>
+    points.map((p) => ({ point: p, result: classifyPoint(ctx, root, p.x, p.y, raycaster) }));
+  let sampled: 'grid' | 'centroids' = 'grid';
+  let samples = classify(gridPoints(canvasRect)).filter((s) => s.result.kind !== 'miss');
+  if (samples.length === 0) {
+    sampled = 'centroids';
+    samples = classify(centroidPoints(ctx, root)).filter((s) => s.result.kind !== 'miss');
+  }
+  if (samples.length === 0) {
+    return { visibility: 'unmeasured', projectedBounds, ...notMeasured, inViewport };
+  }
+
+  const blockers = new Map<string, number>();
+  let visibleCount = 0;
+  let domTested = 0;
+  for (const { point, result } of samples) {
+    if (result.kind === 'blocked') {
+      const name = ctx.nameOf(result.by);
+      blockers.set(name, (blockers.get(name) ?? 0) + 1);
+      continue;
+    }
+    const dom = ctx.domProbe?.(point.x + ctx.frame.left, point.y + ctx.frame.top) ?? null;
+    if (dom !== null) domTested++;
+    if (dom?.covered) {
+      blockers.set(dom.by, (blockers.get(dom.by) ?? 0) + 1);
+      continue;
+    }
+    visibleCount++;
+  }
+  const domOcclusion: DomOcclusion = domTested > 0 ? 'measured' : 'not-measured';
+  const counted = samples.length;
+  const blocked = counted - visibleCount;
+  if (blocked === 0) {
+    return { visibility: 'visible', projectedBounds, domOcclusion, sampled, inViewport };
+  }
+
+  let occludedBy = '';
+  let most = 0;
+  for (const [name, count] of blockers) {
+    if (count > most) {
+      most = count;
+      occludedBy = name;
+    }
+  }
+  if (visibleCount === 0) {
+    return {
+      visibility: 'occluded',
+      projectedBounds,
+      occludedBy,
+      occludedPct: 100,
+      domOcclusion,
+      sampled,
+      inViewport,
+    };
+  }
+  // Partial cover stays visible. Clamped to 1..99 so a partly covered entity
+  // never rounds to "fully covered" or "not covered".
+  const occludedPct = Math.min(99, Math.max(1, Math.round((blocked / counted) * 100)));
+  return {
+    visibility: 'visible',
+    projectedBounds,
+    occludedBy,
+    occludedPct,
+    domOcclusion,
+    sampled,
+    inViewport,
+  };
+}
+
+/** Whether a viewport rect has any area inside a `width` x `height` viewport at the origin. */
+function intersects(rect: ScreenRect, viewport: { width: number; height: number }): boolean {
+  return (
+    rect.x < viewport.width &&
+    rect.x + rect.width > 0 &&
+    rect.y < viewport.height &&
+    rect.y + rect.height > 0
+  );
+}

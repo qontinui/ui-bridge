@@ -104,6 +104,7 @@
 import { readRunningAnimations } from '../core/running-animations';
 import { composedAncestry, effectiveOpacity, shadowRootOf } from '../core/composed-tree';
 import { standardActionEffect } from '../core/action-effect';
+import { isGeometryRow } from '../core/geometry-element';
 
 // ============================================================================
 // Types
@@ -1082,6 +1083,11 @@ function registeredElements(
   const out: Array<{ id: string; element: Element }> = [];
   try {
     for (const entry of source.getAllElements()) {
+      // A geometry-backed element (`core/geometry-element`) has no node of
+      // its own: its `element` is the host canvas its whole scene shares, so
+      // a reveal of the canvas would be reported once per entity, each under
+      // the canvas's rect. The canvas is reported under its own registration.
+      if (isGeometryRow(entry)) continue;
       if (entry.element && entry.element.isConnected) {
         out.push({ id: entry.id, element: entry.element });
       }

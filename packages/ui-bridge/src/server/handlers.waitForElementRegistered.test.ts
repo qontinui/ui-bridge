@@ -162,3 +162,56 @@ describe('waitForElementRegistered (server-side) · selector arm', () => {
     }
   );
 });
+
+describe('waitForElementRegistered (server-side) · the DOM-selector fallback row', () => {
+  let boundary: HTMLDivElement;
+
+  beforeEach(() => {
+    resetGlobalRegistry();
+    boundary = document.createElement('div');
+    boundary.setAttribute('data-bridge-redact', 'true');
+    document.body.appendChild(boundary);
+  });
+
+  afterEach(() => {
+    boundary.remove();
+    resetGlobalRegistry();
+  });
+
+  it('scrubs the label and ariaLabel of an unregistered node inside a redaction boundary', async () => {
+    const card = document.createElement('span');
+    card.setAttribute('data-testid', 'card-number');
+    card.setAttribute('aria-label', 'Card 4111 1111 1111 1111');
+    boundary.appendChild(card);
+
+    const res = await makeHandlers().waitForElementRegistered({
+      predicate: { selector: '[data-testid="card-number"]' },
+      timeoutMs: 200,
+    });
+
+    const element = (res.data as { element?: Record<string, unknown> }).element;
+    expect([res.success, element?.label, element?.ariaLabel, element?.type]).toEqual([
+      true,
+      '[REDACTED]',
+      '[REDACTED]',
+      'generic', // the materializer's inferred kind (materializeSelectorMatch)
+    ]);
+  });
+
+  it('keeps the label of an unregistered node outside any boundary', async () => {
+    const plain = document.createElement('span');
+    plain.setAttribute('data-testid', 'greeting');
+    plain.setAttribute('aria-label', 'Hello');
+    document.body.appendChild(plain);
+    try {
+      const res = await makeHandlers().waitForElementRegistered({
+        predicate: { selector: '[data-testid="greeting"]' },
+        timeoutMs: 200,
+      });
+      const element = (res.data as { element?: Record<string, unknown> }).element;
+      expect([element?.label, element?.ariaLabel]).toEqual(['Hello', 'Hello']);
+    } finally {
+      plain.remove();
+    }
+  });
+});

@@ -23,6 +23,7 @@ import { INTERACTION_STATES } from './interaction-states';
 import { classString } from '../core/class-name';
 import { REDACTED_VALUE, scrubContent, scrubContentRequired, verdictOf } from '../core/redaction';
 import { withRootWidthLock } from '../core/root-width-lock';
+import { isGeometryRow } from '../core/geometry-element';
 import {
   TokenIndexBuilder,
   disposeTokenIndex,
@@ -487,7 +488,10 @@ async function captureUnderRootWidthLock(
   let index: CustomPropertyIndex | undefined;
 
   try {
-    const elements = registry.getAllElements();
+    // A geometry-backed element (`core/geometry-element`) has no node of its
+    // own — its `element` is the host canvas its whole scene shares — so it
+    // is not read as one more copy of the canvas at every width.
+    const elements = registry.getAllElements().filter((regEl) => !isGeometryRow(regEl));
     // Indexed before the root is constrained: which rules declare and
     // reference tokens does not depend on the width, and the root tokens are
     // reported as the page has them.

@@ -355,7 +355,8 @@ export interface NativePageRect {
  * Why an element is not plainly visible.
  *
  * DUPLICATE of `@qontinui/ui-bridge` `ElementState.visibilityReason`
- * (`src/core/types.ts`; not the four-valued action-failure union there — `'hidden' | 'off-screen' | 'occluded' | 'clipped' | 'no-layout'`),
+ * (`src/core/types.ts` — `'hidden' | 'off-screen' | 'occluded' | 'clipped' | 'no-layout' | 'unmeasured'`;
+ * not the action-failure union there, which has no `'clipped'`),
  * for the same reason the action types above are duplicated: `@qontinui/ui-bridge`
  * is an OPTIONAL peer of this package, so this module must not import from it.
  * KEEP IN SYNC — one vocabulary across both SDKs is the point; do not coin
@@ -368,8 +369,20 @@ export interface NativePageRect {
  * ancestor-overflow clip, computed beside the same hit-test) is declared and
  * never produced for the same reason; a native element outside its scroll
  * container keeps reporting `'off-screen'`.
+ *
+ * `'unmeasured'` is declared and never produced here either. On the web it
+ * means no measurement reached the element (a geometry-backed element whose
+ * reader returned none), so whether it is visible is UNKNOWN — never "not
+ * rendered". This SDK's own not-yet-measured case keeps its `'no-layout'`
+ * spelling paired with `visibility: 'likely-visible'`.
  */
-export type NativeVisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'clipped' | 'no-layout';
+export type NativeVisibilityReason =
+  | 'hidden'
+  | 'off-screen'
+  | 'occluded'
+  | 'clipped'
+  | 'no-layout'
+  | 'unmeasured';
 
 /** The three-value verdict carried on every snapshot element. */
 export type NativeVisibility = 'visible' | 'likely-visible' | 'hidden';

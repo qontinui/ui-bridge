@@ -111,8 +111,17 @@ import {
   textEntryArm,
   toggleArm,
   typeArm,
+  geometryDropTargetRefusal,
+  geometryElementArm,
   type ElementKindRefusal,
 } from '../control/element-arms';
+import {
+  GEOMETRY_TAG_NAME,
+  geometryName,
+  geometryNoNodeMessage,
+  isGeometryElement,
+  type GeometryRegisteredElement,
+} from '../core/geometry-element';
 import { performDragSequence } from '../control/drag-sequence';
 import { pageScrollContainer, pageViewportContext } from '../control/page-scroll-container';
 import {
@@ -207,7 +216,11 @@ import {
 import type { StyleGuideConfig } from '../specs/style-types';
 import { sdkDispatch } from '../core/sdk-dispatch';
 import { readControlBatchRequest, runControlBatch } from '../control/control-batch';
-import { extractReactState, noReactInternals } from '../control/extract-react-state';
+import {
+  extractReactState,
+  geometryNoReactInternals,
+  noReactInternals,
+} from '../control/extract-react-state';
 import { buildSdkDiagnostics } from '../core/sdk-diagnostics';
 import { elementHistoryCommand, recentEffectsCommand } from './history-commands';
 import {
@@ -702,6 +715,92 @@ function resolveElementWithFallback(id: string): RegisteredElement | undefined {
   return undefined;
 }
 
+/**
+ * The node a relay read may treat as `el`'s OWN. A geometry element (a 3D
+ * entity drawn in a canvas) has none: its `element` is a host canvas shared
+ * by every entity there, whose attributes, text, visibility and layout are
+ * not the entity's.
+ */
+function ownNodeOf(el: RegisteredElement): HTMLElement | null {
+  return isGeometryElement(el) ? null : (el.element ?? null);
+}
+
+/**
+ * The relay's `executeElementAction` arm for a geometry element, through the
+ * SAME {@link geometryElementArm} the executor uses: its own custom action
+ * runs its handler; a built-in verb is the typed element-kind refusal; a
+ * custom action on an entity whose reading says `hidden` is refused as not
+ * visible. The preconditions come from the reading — the host canvas's
+ * visibility and disabled state are never consulted, and nothing is ever
+ * dispatched against it.
+ */
+async function executeGeometryElementAction(
+  id: string,
+  el: GeometryRegisteredElement,
+  action: string,
+  params: Record<string, unknown> | undefined,
+  startTime: number,
+  snapshotFreshness: SnapshotFreshness | undefined
+) {
+  const arm = geometryElementArm(el, action);
+  if (!arm.ok) {
+    if (arm.refusal === 'not-rendered') {
+      return createActionFailure(
+        id,
+        'ELEMENT_NOT_VISIBLE',
+        `Element ${id} exists but is not visible`,
+        startTime
+      );
+    }
+    return createKindRefusalFailure(id, action, arm, startTime);
+  }
+  let heldRelease: ForcedPseudoReleaseReport | undefined;
+  try {
+    const result = await arm.handler(params, { signal: inertAbortSignal() });
+    heldRelease = await releaseHeldAfterDispatch(action);
+    return {
+      success: true,
+      action,
+      elementId: id,
+      result,
+      snapshotFreshness,
+      ...(heldRelease ? { forcedHover: { released: heldRelease } } : {}),
+      durationMs: performance.now() - startTime,
+      timestamp: Date.now(),
+    };
+  } catch (err) {
+    heldRelease = await releaseHeldAfterDispatch(action);
+    const handlerError = readHandlerErrorEnvelope(err);
+    const failure = createActionFailure(
+      id,
+      'ACTION_REJECTED',
+      `Action failed: ${(err as Error).message}`,
+      startTime
+    );
+    const released = heldRelease ? { forcedHover: { released: heldRelease } } : {};
+    if (!handlerError) return { ...failure, ...released };
+    return {
+      ...failure,
+      code: handlerError.code,
+      failureDetails: {
+        ...failure.failureDetails,
+        context: { action, code: handlerError.code, ...handlerError.fields },
+      },
+      ...released,
+    };
+  }
+}
+
+/**
+ * The scroll container `pageScroll` names by id: the registered node, else a
+ * node found by identifier. A geometry element names none — its `element` is
+ * the host canvas, which is not the container the caller meant.
+ */
+function scrollContainerOf(id: string, entry: RegisteredElement | undefined): HTMLElement | null {
+  if (isGeometryElement(entry)) return null;
+  return (entry?.element as HTMLElement | null | undefined) ?? findElementByIdentifier(id) ?? null;
+}
+
 function elementToSnapshot(e: RegisteredElement) {
   const state = e.getState();
   // §4.6 CONTENT axis: `RegisteredElement.label` is stored raw (the registry
@@ -840,16 +939,23 @@ function elementToFindResult(
     // element it IS the alt text or file name — so it is scrubbed like every
     // other projection's.
     label: scrubContent(e.label, e.element),
-    tagName: e.element.tagName.toLowerCase(),
+    // A geometry element has no node of its own: tag, role and name come from
+    // its registration, never from the host canvas (§4.6 still scrubs by the
+    // host's boundary — an entity drawn in a redacted canvas is inside it).
+    tagName: isGeometryElement(e) ? GEOMETRY_TAG_NAME : e.element.tagName.toLowerCase(),
     // The registered row role (`registeredRowRole`, `core/a11y`): an explicit
     // recognised role, then the tag's implicit W3C role, then the registration
     // hint, then an unrecognised computed role, then the raw hint — the same
     // value `/control/elements` and `serializeRegisteredElement` report. There
-    // is no kind fallback: a role-less element with no hint reports none.
-    role: registeredRowRole(e.element, e.role),
+    // is no kind fallback: a role-less element with no hint reports none. A
+    // geometry element passes no node, so its registration hint decides.
+    role: registeredRowRole(isGeometryElement(e) ? undefined : e.element, e.role),
     // §4.6: accessibleName reaches the client — scrub the scraped aria-label
     // (and the label fallback) against the element's boundary.
-    accessibleName: scrubContent(readAriaLabelAttr(e.element) ?? e.label, e.element),
+    accessibleName: scrubContent(
+      isGeometryElement(e) ? geometryName(e) : (readAriaLabelAttr(e.element) ?? e.label),
+      e.element
+    ),
     actions: e.actions,
     customActions: serializeElementCustomActions(e.customActions),
     state,
@@ -1871,7 +1977,8 @@ export async function executeCommand(
         isVisible: state.visible,
         isEnabled: state.enabled,
         text: state.textContent,
-        ...(projection ? { projection: projectElement(el.element, projection) } : {}),
+        // A geometry element has no node: every requested name is `unmeasured`.
+        ...(projection ? { projection: projectElement(ownNodeOf(el), projection) } : {}),
       };
     }
 
@@ -1969,6 +2076,9 @@ export async function executeCommand(
           startTime
         );
       }
+      // A geometry element has no node of its own, so no fiber is reachable
+      // from it — its host canvas's fiber is the scene's, not the entity's.
+      if (isGeometryElement(el)) return geometryNoReactInternals();
       return extractReactState(el.element) ?? noReactInternals();
     }
 
@@ -2073,6 +2183,18 @@ export async function executeCommand(
         const el = getElement(id);
         if (!el)
           return createActionFailure(id, 'ELEMENT_NOT_FOUND', `Element ${id} not found`, startTime);
+        // A geometry element is dispatched by its own arm: never against the
+        // host canvas, and gated on its reading rather than the canvas's.
+        if (isGeometryElement(el)) {
+          return executeGeometryElementAction(
+            id,
+            el,
+            request.action,
+            request.params,
+            startTime,
+            snapshotFreshness
+          );
+        }
         const domEl = (el.element ?? null) as HTMLElement | null;
         if (!domEl)
           return createActionFailure(
@@ -2642,6 +2764,26 @@ export async function executeCommand(
               ),
             } as DragAction & { targetId?: string };
             const { targetId, ...dragOptions } = dragParams;
+            const dragTarget =
+              dragOptions.target ?? (targetId ? { elementId: targetId } : undefined);
+            // A geometry drop target has no node to drop onto (its `element`
+            // is the host canvas): refused before anything is dispatched, as
+            // the executor refuses it. The target is resolved only when no
+            // `targetPosition` is given (`performDragSequence`).
+            if (
+              !dragOptions.targetPosition &&
+              dragTarget?.elementId &&
+              isGeometryElement(getElement(dragTarget.elementId))
+            ) {
+              return refuse(
+                createKindRefusalFailure(
+                  id,
+                  request.action,
+                  geometryDropTargetRefusal(dragTarget.elementId),
+                  startTime
+                )
+              );
+            }
             // This path used to dispatch ONLY HTML5 drag events, so a
             // pointer- or mouse-driven drag (most React drag code) silently
             // no-oped here while the HTTP executor drove it. It now runs the
@@ -2651,7 +2793,7 @@ export async function executeCommand(
               dom as HTMLElement,
               {
                 ...dragOptions,
-                target: dragOptions.target ?? (targetId ? { elementId: targetId } : undefined),
+                target: dragTarget,
                 html5: dragOptions.html5 ?? true,
               },
               (t) => {
@@ -2788,7 +2930,15 @@ export async function executeCommand(
     }
 
     case 'highlightElement': {
-      const dom = (getElement(payload.id as string)?.element ?? null) as HTMLElement | null;
+      const highlighted = getElement(payload.id as string);
+      // Outlining a geometry element's host would outline the whole canvas.
+      if (isGeometryElement(highlighted)) {
+        return {
+          success: false,
+          error: `Element ${highlighted.id} is a geometry element (a 3D entity drawn in a canvas): it has no DOM node to outline`,
+        };
+      }
+      const dom = (highlighted?.element ?? null) as HTMLElement | null;
       if (dom) {
         const origOutline = dom.style.outline;
         const origTransition = dom.style.transition;
@@ -2949,7 +3099,7 @@ export async function executeCommand(
           e,
           (reportedState(filterCtx, e) as ElementState | undefined) ?? e.getState()
         );
-        return projection ? { ...row, projection: projectElement(e.element, projection) } : row;
+        return projection ? { ...row, projection: projectElement(ownNodeOf(e), projection) } : row;
       });
       return {
         elements: findElements,
@@ -2975,12 +3125,19 @@ export async function executeCommand(
         elements: elements.length,
         tree: elements.slice(0, 50).map((e) => ({
           id: e.id,
-          tag: e.element.tagName.toLowerCase(),
+          // A geometry element's tag and text come from its registration,
+          // never from its host canvas.
+          tag: isGeometryElement(e) ? GEOMETRY_TAG_NAME : e.element.tagName.toLowerCase(),
           // §4.6: inside a boundary, both the scraped label and the textContent
           // are the boundary's secret — collapse the whole cell.
           text: isContentRedacted(e.element)
             ? REDACTED_VALUE
-            : truncateCodePoints(e.label ?? readScrubbedText(e.element) ?? '', 50),
+            : truncateCodePoints(
+                isGeometryElement(e)
+                  ? geometryName(e)
+                  : (e.label ?? readScrubbedText(e.element) ?? ''),
+                50
+              ),
         })),
       };
 
@@ -3405,7 +3562,21 @@ export async function executeCommand(
           durationMs: performance.now() - t0,
           timestamp: Date.now(),
         };
-      const dom = (getElement(best.element.id)?.element ?? null) as HTMLElement | null;
+      const bestEntry = getElement(best.element.id);
+      // A geometry element takes no built-in verb: acting on its `element`
+      // would act on the host canvas. Its custom actions go through
+      // `executeElementAction`.
+      if (isGeometryElement(bestEntry)) {
+        return {
+          success: false,
+          executedAction: instruction,
+          error: `${parsed.action} is not supported on geometry element ${bestEntry.id} (a 3D entity drawn in a canvas): it has no DOM node; invoke one of its custom actions instead`,
+          errorCode: 'UNSUPPORTED_ACTION',
+          durationMs: performance.now() - t0,
+          timestamp: Date.now(),
+        };
+      }
+      const dom = (bestEntry?.element ?? null) as HTMLElement | null;
       if (!dom)
         return {
           success: false,
@@ -3595,7 +3766,7 @@ export async function executeCommand(
           id: e.id,
           type: e.type,
           label: scrubContent(e.label, e.element),
-          tagName: e.element.tagName.toLowerCase(),
+          tagName: isGeometryElement(e) ? GEOMETRY_TAG_NAME : e.element.tagName.toLowerCase(),
           actions: e.actions as string[],
           state: e.getState(),
           registered: true,
@@ -3795,12 +3966,19 @@ export async function executeCommand(
         if (requirement === 'visible') {
           // The canonical verdict on the live node (`core/element-state`)
           // whenever there is one; the registry's tracked `visible` (a
-          // bounding-box hint) only without a node.
+          // bounding-box hint) only without a node. A geometry element's
+          // verdict is its reading's, never its host canvas's.
+          if (isGeometryElement(el)) return el.getState().visible;
           if (domEl) return readElementVisibility(domEl).visible;
           return el.visible === true;
         }
 
         if (requirement === 'has-layout') {
+          // A geometry element is laid out when its reading has a rect.
+          if (isGeometryElement(el)) {
+            const { width, height } = el.getState().rect;
+            return width > 0 && height > 0;
+          }
           const w = el.bbox?.width ?? 0;
           const h = el.bbox?.height ?? 0;
           if (w > 0 && h > 0) return true;
@@ -3827,7 +4005,7 @@ export async function executeCommand(
           // every poll pass.
           const live = registry.getAllElements();
           for (const el of live) {
-            const domEl = el.element ?? null;
+            const domEl = ownNodeOf(el);
             if (!predicateMatches(el, domEl)) continue;
             if (!requirementMet(el, domEl)) continue;
             return { element: serializeRegisteredElement(el), domEl };
@@ -3901,7 +4079,7 @@ export async function executeCommand(
           if (requirement !== 'registered') {
             try {
               for (const el of registry.getAllElements()) {
-                const domEl = el.element ?? null;
+                const domEl = ownNodeOf(el);
                 if (predicateMatches(el, domEl)) {
                   lastPartial = serializeRegisteredElement(el);
                   break;
@@ -3955,9 +4133,13 @@ export async function executeCommand(
       const POLL_MS = 100;
 
       const matchesSelector = (el: RegisteredElement): boolean => {
-        const domEl = el.element ?? null;
+        const domEl = ownNodeOf(el);
         const elType = typeof el.type === 'string' ? el.type.toLowerCase() : '';
-        const elTag = (domEl?.tagName ?? '').toLowerCase();
+        // A geometry element's tag is `geometry`, as its serialized row says
+        // (the HTTP door matches the materialized row's `tagName`).
+        const elTag = isGeometryElement(el)
+          ? GEOMETRY_TAG_NAME
+          : (domEl?.tagName ?? '').toLowerCase();
         if (selector.type && !selectorTypeMatches(selector.type, elType, elTag)) return false;
         if (selector.id && el.id !== selector.id) return false;
 
@@ -3994,7 +4176,9 @@ export async function executeCommand(
             return true;
           case 'visible': {
             // The canonical verdict (`core/element-state`): laid out, not
-            // hidden, in the viewport and not fully occluded or clipped.
+            // hidden, in the viewport and not fully occluded or clipped. A
+            // geometry element's verdict is its reading's.
+            if (isGeometryElement(el)) return el.getState().visible;
             if (!domEl) return false;
             return readElementVisibility(domEl).visible;
           }
@@ -4003,7 +4187,11 @@ export async function executeCommand(
             // the relay `executeElementAction`: its dispatch gate's render
             // check (`isRenderedForAction`), NOT the visibility verdict (a
             // below-the-fold or opacity:0 control is clicked), plus the
-            // interaction blockers.
+            // interaction blockers. A geometry element is clicked through its
+            // own `click` custom action (`geometryElementArm`, the dispatch
+            // this arm runs for it): clickable exactly when that arm would
+            // dispatch.
+            if (isGeometryElement(el)) return geometryElementArm(el, 'click').ok;
             if (!domEl) return false;
             if (!isRenderedForAction(domEl)) return false;
             // Same predicate as `ElementState.enabled` and the click-path
@@ -4043,7 +4231,7 @@ export async function executeCommand(
             // captured before the poll started).
             for (const el of registry.getAllElements()) {
               if (!matchesSelector(el)) continue;
-              const domEl = el.element ?? null;
+              const domEl = ownNodeOf(el);
               if (checkCondition(el, domEl)) {
                 done = true;
                 resolve({
@@ -4793,9 +4981,7 @@ export async function executeCommand(
       let container: HTMLElement;
       if (scrollReq?.selector || scrollReq?.elementId) {
         const named: HTMLElement | null = scrollReq.elementId
-          ? ((getElement(scrollReq.elementId)?.element as HTMLElement | null | undefined) ??
-            findElementByIdentifier(scrollReq.elementId) ??
-            null)
+          ? scrollContainerOf(scrollReq.elementId, getElement(scrollReq.elementId))
           : (() => {
               try {
                 return document.querySelector<HTMLElement>(scrollReq.selector as string);
@@ -4883,7 +5069,11 @@ export async function executeCommand(
 
     case 'mediaOverride':
       if (!devControlsEnabled()) return devControlsDisabledResponse('mediaOverride');
-      return applyMediaOverride(payload, (id) => getElement(id)?.element);
+      // A geometry element has no media node: its `element` is the host canvas.
+      return applyMediaOverride(payload, (id) => {
+        const entry = getElement(id);
+        return isGeometryElement(entry) ? undefined : entry?.element;
+      });
 
     case 'mediaOverrideRestore':
       if (!devControlsEnabled()) return devControlsDisabledResponse('mediaOverrideRestore');
@@ -5653,6 +5843,11 @@ export async function executeCommand(
       const states = requested ?? INTERACTION_STATES.filter((s) => s !== 'disabled');
       const el = getElement(id);
       if (!el) return { error: `Element ${id} not found` };
+      // A geometry element has no CSS interaction states: forcing `:hover`
+      // on its host would read the canvas's styles.
+      if (isGeometryElement(el)) {
+        return sharedRouteFailure(geometryNoNodeMessage(id), 'NO_DOM_REFERENCE');
+      }
       const dom = el.element as HTMLElement;
       // The same implementation the HTTP handler uses: `hover`/`active` are
       // forced through the in-place selector rewrite (`forced-hover.ts`) and
@@ -6102,7 +6297,9 @@ export async function executeCommand(
       }
 
       const state = el.getState();
-      const htmlEl = el.element;
+      // A geometry element has no node of its own: no text, attribute or
+      // class is read off its host canvas.
+      const htmlEl = ownNodeOf(el);
       const failures: ElementAssertionFailure[] = [];
       let checked = 0;
 
@@ -6148,7 +6345,8 @@ export async function executeCommand(
       // text (exact match)
       if (spec.text !== undefined) {
         checked++;
-        const actualText = state.textContent ?? readScrubbedText(htmlEl) ?? '';
+        const actualText =
+          state.textContent ?? (htmlEl ? readScrubbedText(htmlEl) : undefined) ?? '';
         if (actualText !== spec.text) {
           failures.push({ field: 'text', expected: spec.text, actual: actualText, kind: 'exact' });
         }
@@ -6157,7 +6355,8 @@ export async function executeCommand(
       // textContains (substring)
       if (spec.textContains !== undefined) {
         checked++;
-        const actualText = state.textContent ?? readScrubbedText(htmlEl) ?? '';
+        const actualText =
+          state.textContent ?? (htmlEl ? readScrubbedText(htmlEl) : undefined) ?? '';
         if (!actualText.includes(spec.textContains)) {
           failures.push({
             field: 'textContains',
@@ -6171,7 +6370,8 @@ export async function executeCommand(
       // textMatches (regex)
       if (spec.textMatches !== undefined) {
         checked++;
-        const actualText = state.textContent ?? readScrubbedText(htmlEl) ?? '';
+        const actualText =
+          state.textContent ?? (htmlEl ? readScrubbedText(htmlEl) : undefined) ?? '';
         // Safety: cap pattern length and check for nested quantifiers to prevent ReDoS
         const rawPattern =
           spec.textMatches.length > 500 ? spec.textMatches.slice(0, 500) : spec.textMatches;
@@ -6225,11 +6425,13 @@ export async function executeCommand(
         }
       }
 
-      // attributes
-      if (spec.attributes && htmlEl) {
+      // attributes — a geometry element has no node, so it carries no
+      // attribute: each one is compared against null and fails honestly
+      // rather than being skipped as if it had passed.
+      if (spec.attributes) {
         for (const [attrName, expectedVal] of Object.entries(spec.attributes)) {
           checked++;
-          const actualVal = htmlEl.getAttribute(attrName);
+          const actualVal = htmlEl ? htmlEl.getAttribute(attrName) : null;
           if (actualVal !== expectedVal) {
             failures.push({
               field: `attributes.${attrName}`,
@@ -6241,9 +6443,9 @@ export async function executeCommand(
         }
       }
 
-      // classList
-      if (spec.classList && htmlEl) {
-        const classes = Array.from(htmlEl.classList);
+      // classList — a geometry element has no classes (an empty list).
+      if (spec.classList) {
+        const classes = htmlEl ? Array.from(htmlEl.classList) : [];
         if (spec.classList.has) {
           for (const cls of spec.classList.has) {
             checked++;

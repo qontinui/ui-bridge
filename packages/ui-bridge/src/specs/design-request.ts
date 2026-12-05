@@ -31,6 +31,7 @@ import {
   getElementDesignData,
 } from '../ai/design-inspector';
 import { RootWidthLockError, withRootWidthLock } from '../core/root-width-lock';
+import { geometryNoNodeMessage, isGeometryRow } from '../core/geometry-element';
 import {
   collectDesignBatch,
   collectDesignData,
@@ -251,9 +252,15 @@ function viewportsOf(body: RequestBody, route: string): Record<string, number> |
 
 type LiveSource = DesignElementSource & { element: HTMLElement };
 
-/** Whether a registered element has an `HTMLElement` node, so its design data can be read. */
+/**
+ * Whether a registered element has an `HTMLElement` node OF ITS OWN, so its
+ * design data can be read. A geometry-backed element (`core/geometry-element`)
+ * has none — its `element` is the host canvas every entity of its scene
+ * shares — so it is unreadable here (`unreadableElementIds`) rather than
+ * reported as one more copy of the canvas's design data.
+ */
 function isLive(el: DesignElementSource): el is LiveSource {
-  return el.element instanceof HTMLElement;
+  return el.element instanceof HTMLElement && !isGeometryRow(el);
 }
 
 // ============================================================================
@@ -270,6 +277,9 @@ export function elementStylesOf(
   source: DesignElementSource | undefined
 ): ElementStylesResponse {
   if (!source) throw new DesignRequestError(`Element not found: ${id}`, 'ELEMENT_NOT_FOUND');
+  if (isGeometryRow(source)) {
+    throw new DesignRequestError(geometryNoNodeMessage(id), 'NO_DOM_REFERENCE');
+  }
   if (!(source.element instanceof HTMLElement)) {
     throw new DesignRequestError('Element does not have a DOM reference', 'NO_DOM_REFERENCE');
   }

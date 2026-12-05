@@ -158,17 +158,78 @@ sidecar `vision-assertions.source.json` records. ci.yml's test run holds the
 in-tab evaluator to every case of the copy, but cannot see qontinui-schemas.
 This workflow does, with no dependencies installed:
 
-| Event | qontinui-schemas tree | A mismatch |
-|---|---|---|
-| `pull_request` | the commit the sidecar records | **gating** |
-| `push` to `main` | same commit | advisory |
-| `schedule` (nightly) / `workflow_dispatch` | the default branch | advisory: a warning to re-vendor |
+| Event                                      | qontinui-schemas tree          | A mismatch                       |
+| ------------------------------------------ | ------------------------------ | -------------------------------- |
+| `pull_request`                             | the commit the sidecar records | **gating**                       |
+| `push` to `main`                           | same commit                    | advisory                         |
+| `schedule` (nightly) / `workflow_dispatch` | the default branch             | advisory: a warning to re-vendor |
 
 As in `runner-contract.yml`, "advisory" covers only what the peer can cause.
 The copy matching its own sidecar (`sync-vision-conformance.mjs --check`, no
 source) is checked first and is hard on every event. qontinui-schemas is
 public, so no secret is needed. To re-vendor after a warning, run the command
 the warning prints, then run the port's conformance test over the new cases.
+
+### `scene-bridge.yml` — Scene Bridge, the scene package's unit floor
+
+`packages/ui-bridge-scene` (the WebGL scene adapter, plan
+`2026-12-05-ui-bridge-scene-adapter-for-webgl-worlds`) has a workflow of its
+own. Its display name is spelled exactly `Scene Bridge`, because the claim
+anchor finds it by that name. Its green is a verdict on the scene suite alone:
+it is not a required check and it never attests a ui-bridge sha, which stays
+`ci.yml`'s role.
+
+One job, `unit`, runs these steps:
+
+1. `npm ci`, then `publish.yml`'s build chain (`ui-bridge-cli-args`,
+   `ui-bridge-headless`, `ui-bridge`), ending with `ui-bridge-scene`. It uses
+   the same 6 GB heap, without which the ui-bridge DTS build runs out of memory
+   on a hosted runner.
+2. `node test-support/assert-no-skipped-tests.test.mjs`, the floor counter's
+   self-test. It runs first for the reason `ci.yml`'s self-tests run before
+   their checks: a regression in the counter would turn the floor quiet, not
+   red.
+3. The scene suite, `npx vitest run`, writing a JSON report to
+   `.unit-report.json` (gitignored). Then the **floor**:
+   `assert-no-skipped-tests.mjs .unit-report.json --min-passed=30` fails unless
+   vitest's own counters show at least 30 passed and none pending, todo or
+   failed, whatever `UI_BRIDGE_REQUIRE_CHROMIUM` says. A missing counter is
+   UNKNOWN (exit 2), never a pass. vitest's exit status alone proves nothing
+   here, since it exits 0 when tests are skipped or todo.
+4. The **mutation check**, `packages/ui-bridge-scene/scripts/mutation-check.mjs`.
+   It swaps the raycast occluder filter (the line marked
+   `MUTATION-SITE: occluder-filter`) for a mutant, runs the suite, restores the
+   file and checks its sha256. It passes only when at least one test fails
+   under the mutant, which shows the visibility tests can fail.
+
+**Where it runs: the hosted `ubuntu-24.04` floor, never the pool** (plan D3).
+The choice is made for the whole workflow, not only for today's jsdom-only
+`unit` job. Hosted runners are free on this public repo. A scene rendered under
+test is rendered in software (Chromium's bundled SwiftShader), which is
+CPU-bound, so the workflow stays off the fleet's CPU lane, where agent spawns
+outrank CI. And the anchor's freshness then waits on no pool's queue. The
+workflow has no `route` job, and `scripts/check-ci-routing.py` reads only
+routed jobs, so its plain `runs-on` passes that check. It is `ubuntu-24.04`
+rather than `ubuntu-latest` for the reason given under "Where the Linux jobs
+run".
+
+**When it runs: every pull request and every `main` push, with no path
+filter**, so every `main` commit gets a run. It can also be run by hand
+(`workflow_dispatch`).
+
+**Concurrency: one run at a time per ref, and a `main` run is never cancelled
+in progress.** The group is `scene-bridge-${{ github.ref }}`, and
+`cancel-in-progress` is true only for `pull_request` runs, where the next push
+to the PR replaces the run. A cancelled newest `main` run reads Unresolved on
+the anchor, so `main` runs always finish. Only a _pending_ run is ever
+replaced: a group holds one running and one pending run, and a newly queued
+run cancels the pending one and becomes the newest itself.
+
+Like every workflow, it is a gate file to `ci-integrity.yml` (below). A PR
+that only adds a job to it needs the label `ci:gate-change=declared`. A PR that
+alters `unit`, or anything outside `jobs:`, needs `ci:gate-change=alters-a-gate`
+plus the body line `Gate-Change: scene-bridge#unit` or
+`Gate-Change: scene-bridge#workflow`.
 
 ### `ci-integrity.yml` — guard gating workflows from self-edits
 

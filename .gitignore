@@ -35,6 +35,8 @@ htmlcov/
 .vitest/
 # vitest JSON report each package's `test:smoke` writes for assert-no-skipped-tests.mjs
 .smoke-report.json
+# vitest JSON report scene-bridge.yml's `unit` job writes for the --min-passed floor
+.unit-report.json
 
 # Logs
 *.log

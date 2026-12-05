@@ -16,6 +16,21 @@ import { requestedRole, roleForMatching } from './aria-role';
 import type { UIBridgeRegistry } from './registry';
 import { answersToNamedType } from './element-kind';
 import type { RegisteredElement, ElementState, ElementType } from './types';
+import { isGeometryElement } from './geometry-element';
+
+/**
+ * Each mounted registered element keyed by its own node. A geometry-backed
+ * element (`./geometry-element`) has no node of its own — its `element` is
+ * the host canvas its whole scene shares — so it is never a key: the canvas
+ * resolves to the canvas's own registration, if it has one.
+ */
+function registeredByNode(registry: UIBridgeRegistry): Map<HTMLElement, RegisteredElement> {
+  const registered = new Map<HTMLElement, RegisteredElement>();
+  for (const reg of registry.getAllElements()) {
+    if (reg.mounted && !isGeometryElement(reg)) registered.set(reg.element, reg);
+  }
+  return registered;
+}
 
 /**
  * Result of a query — a registered element with its current state.
@@ -51,12 +66,18 @@ export class UIQuery {
 
   /**
    * Create a query starting from all mounted elements in the registry.
+   *
+   * A query walks the DOM, so it holds only elements with a node of their
+   * own: a geometry-backed element (`./geometry-element`) is left out — its
+   * `element` is the host canvas its whole scene shares, which would enter
+   * the set once per entity and resolve back to whichever entity registered
+   * last.
    */
   static from(registry: UIBridgeRegistry): UIQuery {
     return new UIQuery(registry, () =>
       registry
         .getAllElements()
-        .filter((el) => el.mounted)
+        .filter((el) => el.mounted && !isGeometryElement(el))
         .map((el) => el.element)
     );
   }
@@ -243,10 +264,7 @@ export class UIQuery {
   withType(type: ElementType): UIQuery {
     const parent = this.resolveElements;
     return new UIQuery(this.registry, () => {
-      const registered = new Map<HTMLElement, RegisteredElement>();
-      for (const reg of this.registry.getAllElements()) {
-        if (reg.mounted) registered.set(reg.element, reg);
-      }
+      const registered = registeredByNode(this.registry);
       // The named type answers for its family (`core/element-kind`).
       return parent().filter((el) => answersToNamedType(registered.get(el)?.type, type));
     });
@@ -365,10 +383,7 @@ export class UIQuery {
    */
   all(): QueryResult[] {
     const domElements = this.resolveElements();
-    const registered = new Map<HTMLElement, RegisteredElement>();
-    for (const reg of this.registry.getAllElements()) {
-      if (reg.mounted) registered.set(reg.element, reg);
-    }
+    const registered = registeredByNode(this.registry);
 
     const results: QueryResult[] = [];
     for (const el of domElements) {

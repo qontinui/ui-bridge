@@ -269,6 +269,15 @@ export interface ComponentActionResponse {
    * `UiBridgeErrorCode`; `suggestedActions` is `RecoverySuggestion[]` (D6).
    */
   failureDetails?: ActionFailureDetails;
+  /**
+   * The machine-readable `code` a component-action handler attached to the
+   * error it threw, hoisted exactly as an element custom action's is
+   * (`ActionResponse.code`; `readHandlerErrorEnvelope`). The SDK taxonomy
+   * stays in `failureDetails.errorCode`; the code and any other fields the
+   * handler attached also ride in `failureDetails.context`. Absent for an
+   * untyped error.
+   */
+  code?: string;
   /** Stack trace if failed */
   stack?: string;
   /**
@@ -980,8 +989,16 @@ export interface ControlSnapshot {
     name: string;
     stepCount: number;
   }>;
-  /** Active workflow runs */
-  activeRuns: Array<{
+  /**
+   * Active workflow runs — present only where a workflow runtime answers for
+   * them (`DefaultActionExecutor.getSnapshot`, the relay and Next.js paths).
+   * The registry's own snapshot (`UIBridgeRegistry.createSnapshot`) has no
+   * workflow engine and omits it, which is why it is optional: an absent
+   * `activeRuns` is UNKNOWN, never "no runs". Optional also lets a real
+   * `UIBridgeRegistry` satisfy `RegistryLike` (`server/handlers.ts`) without a
+   * cast.
+   */
+  activeRuns?: Array<{
     runId: string;
     workflowId: string;
     status: WorkflowRunStatus;

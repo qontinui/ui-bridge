@@ -415,12 +415,18 @@ export {
   captureMediaSnapshot,
   captureElementScreenshot,
   compareVisualRegression,
+  hashPixelRegion,
+  PixelRegionHashError,
 } from './media-snapshot';
 export type {
   MediaSnapshotData,
   ElementCaptureOptions,
   VisualRegressionOptions,
   VisualRegressionResult,
+  PixelSource,
+  PixelRegion,
+  PixelRegionHash,
+  PixelRegionHashRefusal,
 } from './media-snapshot';
 
 // Background Observer (screenpipe-inspired continuous capture)

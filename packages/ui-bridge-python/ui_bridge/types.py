@@ -1314,7 +1314,9 @@ class ControlSnapshot(BaseModel):
     elements: list[RegisteredElement]
     components: list[RegisteredComponent]
     workflows: list[RegisteredWorkflow]
-    active_runs: list[dict[str, Any]] = Field(default_factory=list, alias="activeRuns")
+    # Absent means UNKNOWN (the bridge did not report runs), never "no runs":
+    # it stays None rather than defaulting to an empty list.
+    active_runs: list[dict[str, Any]] | None = Field(None, alias="activeRuns")
     shortcuts: SnapshotShortcutContext | None = None
     modal_stack: SnapshotModalContext | None = Field(None, alias="modalStack")
     toasts: SnapshotToastContext | None = None

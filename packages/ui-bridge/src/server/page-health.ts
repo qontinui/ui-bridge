@@ -30,7 +30,7 @@
  *   - visible elements, none with geometry  → `unknown{input_missing}`
  *   - elements, but EVERY one reports
  *     `visible: false` (occluded / hidden /
- *     off-screen / no-layout)               → `unknown{input_missing}` —
+ *     off-screen / no-layout / unmeasured)  → `unknown{input_missing}` —
  *     what is on screen is not a registered element, so the producer could
  *     not see the page; it is not a blank page
  *   - the analyzer threw                    → `unknown{producer_failed}`

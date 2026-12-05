@@ -24,6 +24,7 @@ import { answersToNamedType, semanticRole } from '../core/element-kind';
 import { requestedRole, roleAttrForMatching } from '../core/aria-role';
 import { registeredRowRole } from '../core/a11y';
 import { isDomElement } from '../core/dom-node';
+import { isGeometryRow } from '../core/geometry-element';
 
 /** The registry surface the producer reads: its registered element rows. */
 export interface SemanticSearchRegistry {
@@ -143,8 +144,13 @@ export function runSemanticSearch(
       // The ONE semantic-search role: `semanticRole` of the row role
       // `serializeRegisteredElement` reports (`registeredRowRole`), filtered
       // on and reported, so a reported role passed back as a query finds
-      // its element again. Scope: `semanticRole`'s docstring.
-      const role = semanticRole(registeredRowRole(domEl, el.role), el.type);
+      // its element again. Scope: `semanticRole`'s docstring. A geometry
+      // element's role is its registered hint alone: its `element` is the
+      // host canvas its whole scene shares (`core/geometry-element`).
+      const role = semanticRole(
+        registeredRowRole(isGeometryRow(el) ? null : domEl, el.role),
+        el.type
+      );
 
       return {
         element: {

@@ -261,8 +261,8 @@ function stateDeactivatedInObserved(state: string, observed: ObservedDelta): boo
  * The registered occluder a `coveredBy` criterion names, when the element's
  * attribution on its NOT-visible side reads `visibilityReason: 'occluded'`
  * and its `occludedBy` matches a criterion's `id` (exact or glob). Every
- * other reason — `clipped`, `hidden`, `off-screen`, `no-layout`, none —
- * returns `undefined`, as does an occluder no criterion names. `occludedBy`
+ * other reason — `clipped`, `hidden`, `off-screen`, `no-layout`,
+ * `unmeasured`, none — returns `undefined`, as does an occluder no criterion names. `occludedBy`
  * is a registry id only when the occluder (or an ancestor) carries
  * `data-ui-bridge-id`; an unregistered overlay is a DOM descriptor
  * (`div.menu`), which a criterion naming registry ids does not match, so it

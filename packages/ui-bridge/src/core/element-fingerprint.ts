@@ -11,6 +11,7 @@
  */
 
 import type { UIBridgeRegistry } from './registry';
+import { isGeometryElement } from './geometry-element';
 import type { RegisteredElement } from './types';
 import { classList } from './class-name';
 import { sameTagAndClassSlot, withSiblingIndexPass } from './sibling-index';
@@ -488,6 +489,9 @@ export function computeAllFingerprints(
   withSiblingIndexPass(() => {
     for (const registered of elements) {
       if (!registered.mounted || !registered.element.isConnected) continue;
+      // A geometry element has no node of its own; its `element` is a host
+      // canvas shared by every entity, whose hash is not the entity's.
+      if (isGeometryElement(registered)) continue;
 
       const fingerprint = computeElementFingerprint(registered.element);
       // First-write wins for duplicate hashes (deduplicates repeating items)
@@ -521,6 +525,9 @@ export function computeFingerprintsWithMapping(registry: UIBridgeRegistry): {
   withSiblingIndexPass(() => {
     for (const registered of elements) {
       if (!registered.mounted || !registered.element.isConnected) continue;
+      // A geometry element has no node of its own; its `element` is a host
+      // canvas shared by every entity, whose hash is not the entity's.
+      if (isGeometryElement(registered)) continue;
 
       const fingerprint = computeElementFingerprint(registered.element);
 

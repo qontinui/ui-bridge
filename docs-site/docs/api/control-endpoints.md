@@ -490,10 +490,10 @@ and one taken in situ on the real page. It compares structure, not pixels.
 
 **Refusals** carry `error` and `reason` at the top level:
 
-| `reason`              | Status | When                                                                                                         |
-| --------------------- | ------ | ------------------------------------------------------------------------------------------------------------ |
-| `not_found`           | 404    | No registered component or element has this id.                                                              |
-| `no_mounted_elements` | 422    | The element is not mounted, or the component has no mounted element (or none sharing a common DOM ancestor). |
+| `reason`              | Status | When                                                                                                                                                                                                          |
+| --------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `not_found`           | 404    | No registered component or element has this id.                                                                                                                                                               |
+| `no_mounted_elements` | 422    | The element is not mounted, or is a geometry-backed element (a 3D entity drawn in a canvas, with no DOM subtree of its own), or the component has no mounted element (or none sharing a common DOM ancestor). |
 
 ```json
 {
@@ -570,7 +570,11 @@ reports. It accounts for the viewport and for occlusion, so a fallback button
 that is off-screen or covered reads `visible: false`. `state` carries
 `visibilityReason` (`hidden`, `off-screen`, `occluded`, `clipped` or
 `no-layout`), `occludedBy` and `occludedPct`, as a registered element's state
-does. A fallback row's `state.textContent` is the canonical text capped at 500
+does. A registered element's state has one more reason, `unmeasured`: no
+measurement reached the element (a geometry-backed element, such as a 3D
+entity drawn in a canvas, whose reader returned none), so whether it is
+visible is UNKNOWN. It reads `visible: false` but never means "not rendered",
+and a DOM-fallback row never carries it. A fallback row's `state.textContent` is the canonical text capped at 500
 code points: an element with no text (an icon-only button) reads its scrubbed
 `aria-label` or `title`, and inside a redaction boundary the redaction sentinel.
 `state.checked` is the canonical one: set for a checkbox or radio input and for

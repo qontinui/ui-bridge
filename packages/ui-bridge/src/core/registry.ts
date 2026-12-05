@@ -10,6 +10,7 @@ import type {
   RegisteredComponent,
   Workflow,
   ElementState,
+  GeometryReading,
   ElementType,
   StandardAction,
   CustomAction,
@@ -66,6 +67,7 @@ import {
 import { fuzzyMatch } from '../ai/fuzzy-matcher';
 import {
   verdictOf,
+  elementRedaction,
   scrubContentByVerdict,
   scrubContentRequired,
   scrubMediaMetadata,
@@ -84,8 +86,19 @@ import {
   computeVisibleText,
   registeredRowRole,
   requestedRole,
+  type ResolvedAccessibleName,
 } from './a11y';
 import { serializeElementCustomActions } from './element-actions';
+import {
+  GEOMETRY_TAG_NAME,
+  geometryBbox,
+  geometryElementState,
+  geometryIdentifier,
+  geometryName,
+  isGeometryElement,
+  readGeometry,
+  type GeometryRegisteredElement,
+} from './geometry-element';
 
 /**
  * The attribute that opts an element (and its subtree) out of the
@@ -109,6 +122,29 @@ export function isBridgeInvisible(el: HTMLElement): boolean {
     cursor = cursor.parentElement;
   }
   return false;
+}
+
+/**
+ * A geometry-backed element's state from one `reading` (see
+ * `./geometry-element`), plus the action overlay `refreshElement` keeps on
+ * every registration. Shared by `getState()` and the serializer so a row's
+ * `state`, `bbox` and `visible` come from the SAME reading.
+ *
+ * The §4.6 provenance is stamped from the HOST: an entity drawn inside a
+ * `data-bridge-redact` canvas is inside that boundary, and every DOM-less arm
+ * (`verdictFromState`) recovers the verdict from this stamp — an unstamped
+ * state reads as "not redacted" (see `elementRedaction`).
+ */
+function geometryStateWithOverlay(
+  el: GeometryRegisteredElement,
+  reading: ReturnType<typeof readGeometry>
+): ElementState {
+  const state = geometryElementState(reading);
+  const redaction = elementRedaction(el.element);
+  if (redaction) state.redaction = redaction;
+  const overlay = (el as { __stateOverridesRef?: { value: Partial<ElementState> | undefined } })
+    .__stateOverridesRef?.value;
+  return overlay ? ({ ...state, ...overlay } as ElementState) : state;
 }
 
 /**
@@ -180,31 +216,54 @@ export function serializeRegisteredElement(
   // wins). Echoing it as a named field saves consumers from having to
   // know that `id` IS the bridge id, and lets them filter snapshots to
   // "manually stamped" entries without DOM queries.
-  const uiBridgeId =
-    typeof el.element?.getAttribute === 'function'
+  // A geometry-backed element (`./geometry-element`) has no node of its own:
+  // `el.element` is the host canvas every entity of its scene shares. Its
+  // identity comes from its registration and its state, bbox and visibility
+  // from ONE read of its reader, so none of the node reads below runs for it.
+  // Only the §4.6 verdict is still the host's: an entity drawn inside a
+  // redacted canvas is inside that boundary.
+  const geometry = isGeometryElement(el) ? el : undefined;
+  const geometryReading = geometry ? readGeometry(geometry) : null;
+  const uiBridgeId = geometry
+    ? el.id
+    : typeof el.element?.getAttribute === 'function'
       ? (el.element.getAttribute('data-ui-bridge-id') ?? undefined)
       : undefined;
   // Structural-accessibility view (Stream-A A.5). Populated from the live
   // DOM node so Spec-Check's matcher reads these directly without rederiving.
   // The role: `registeredRowRole` (`./a11y`) — its docstring states the order.
-  const ariaRole = registeredRowRole(el.element, el.role);
+  // A geometry element has no node, so only its registered role hint counts.
+  const ariaRole = registeredRowRole(geometry ? null : el.element, el.role);
   // §4.6: these a11y projections re-derive content STRAIGHT from the raw DOM
   // (they do not read the already-scrubbed `state`), so they must scrub here
   // too or a `data-bridge-redact` subtree's secret ships on every snapshot.
   // CONTENT axis — a bare password keeps its label; a boundary redacts it.
   const serializeVerdict = verdictOf(el.element);
-  const ariaLabel = scrubContentByVerdict(computeAriaLabel(el.element), serializeVerdict);
-  const resolvedName = resolveAccessibleName(el.element);
+  const ariaLabel = geometry
+    ? undefined
+    : scrubContentByVerdict(computeAriaLabel(el.element), serializeVerdict);
+  // A geometry element's name is its registered label (else its id): a
+  // developer affordance, so its rung is `derived`, never screen-reader
+  // evidence read off the host canvas.
+  const resolvedName: ResolvedAccessibleName = geometry
+    ? { name: geometryName(el), source: 'derived' }
+    : resolveAccessibleName(el.element);
   const accessibleName = scrubContentByVerdict(resolvedName.name, serializeVerdict);
-  const visibleText = scrubContentByVerdict(computeVisibleText(el.element), serializeVerdict);
+  const visibleText = geometry
+    ? undefined
+    : scrubContentByVerdict(computeVisibleText(el.element), serializeVerdict);
   // Snapshot-time bbox refresh — see `measureFreshBbox`. Falls back to the
   // tracker's cached value when there's no fresh signal.
-  const freshBbox = measureFreshBbox(el.element);
+  const freshBbox = geometry ? undefined : measureFreshBbox(el.element);
+  // A geometry element's state, bbox and visibility all come from the same
+  // reading. A `null` rect (an entity off camera) gives no `bbox` — never the
+  // host's rect and never a cached one (`geometryBbox`).
+  const geometryState = geometry ? geometryStateWithOverlay(geometry, geometryReading) : undefined;
   return {
     id: el.id,
     ...(uiBridgeId !== undefined ? { uiBridgeId } : {}),
     type: el.type,
-    tagName: el.element.tagName.toLowerCase(),
+    tagName: geometry ? GEOMETRY_TAG_NAME : el.element.tagName.toLowerCase(),
     // §4.6: `el.label` is SCRAPED from the DOM on auto-registered elements
     // (`useAutoRegister.getAccessibleLabel`), so route it through the CONTENT
     // scrub keyed on this element's verdict — redacted inside a boundary,
@@ -212,7 +271,7 @@ export function serializeRegisteredElement(
     // the scrape at the source too; this is the defense-in-depth emission gate.
     label: scrubContentByVerdict(el.label, serializeVerdict),
     identifier: el.getIdentifier(),
-    state: el.getState(),
+    state: geometryState ?? el.getState(),
     // Lifecycle fields — required by the canonical UIBridgeElement shape
     // consumed by qontinui-spec-check's strict parse.
     registeredAt: el.registeredAt,
@@ -242,8 +301,8 @@ export function serializeRegisteredElement(
     // possible (audits need *current* geometry — qontinui-runner#186), with
     // the tracker-maintained cache as fallback for detached/hidden elements.
     // Runners use this to dispatch clicks via DOM coords without VLM grounding.
-    bbox: freshBbox?.bbox ?? el.bbox,
-    visible: freshBbox?.visible ?? el.visible,
+    bbox: geometryState ? geometryBbox(geometryState) : (freshBbox?.bbox ?? el.bbox),
+    visible: geometryState ? geometryState.visible : (freshBbox?.visible ?? el.visible),
     // `'hook'` for explicit useUIElement registrations, `'auto'` for
     // DOM-walker entries from useAutoRegister. Snapshot consumers that care
     // about developer-instrumented vs. scanner-discovered elements filter here.
@@ -1069,7 +1128,9 @@ export class UIBridgeRegistry {
    * fire on every scroll/resize and would cause `useSyncExternalStore`
    * consumers to re-render continuously (React error #185).
    *
-   * Returns `false` if the element is not registered.
+   * Returns `false` if the element is not registered, or is geometry-backed
+   * (`./geometry-element`): such a row's box and visibility are its reader's,
+   * so a tracker measuring its host canvas never writes them.
    */
   updateElementBbox(
     id: string,
@@ -1077,7 +1138,7 @@ export class UIBridgeRegistry {
     visible: boolean | undefined
   ): boolean {
     const existing = this.findElement(id);
-    if (!existing) return false;
+    if (!existing || isGeometryElement(existing)) return false;
     existing.bbox = bbox;
     existing.visible = visible;
     return true;
@@ -1236,18 +1297,37 @@ export class UIBridgeRegistry {
        * snapshot stays byte-identical to the pre-window-aware shape.
        */
       windowLabel?: string;
+      /**
+       * Register a GEOMETRY-BACKED element: one with no DOM node of its own,
+       * such as a 3D entity drawn in a WebGL canvas. `element` is then the
+       * host node it is drawn inside (the canvas), shared by every entity
+       * there, and this reader supplies the element's rect and visibility
+       * (see {@link GeometryReading}). It is read at every snapshot and every
+       * state read. Nothing about the element is read off the host except
+       * the §4.6 redaction boundary it sits in: its `tagName`, identifier,
+       * stable ref, role and accessible name come from `id`, `label` and
+       * `role`; its type defaults to `'custom'` and its verbs to none.
+       * Unregister it with `skipRemountCache: true`.
+       */
+      geometry?: () => GeometryReading;
     } = {}
   ): RegisteredElement {
     // `core/element-kind`: the ONE inferrer and verb table every producer reads,
     // so a node registered here advertises what it does on every other path.
-    const type = options.type ?? inferElementType(element);
+    // A geometry-backed element (`options.geometry`) has no node of its own:
+    // `element` is the host it is drawn inside, shared by every entity there.
+    // Nothing below may be inferred from that host — not its type, its verbs,
+    // its identifier, its state or its remount fingerprint. Its verbs default
+    // to none: a host-inferred list would advertise the canvas's DOM verbs.
+    const geometry = options.geometry;
+    const type = options.type ?? (geometry ? 'custom' : inferElementType(element));
     // A declared list is served as declared. An inferred one is re-inferred on
     // every read (the `actions` accessor below), because the verbs follow the
     // node's live structure: a `tabindex` added after mount (a roving tabindex,
     // a late-enabled widget) makes `focus` dispatch, and the runner refuses any
     // verb a row does not advertise before the SDK sees it. Frozen at
     // registration, the row would lose a verb that works.
-    let declaredActions = options.actions;
+    let declaredActions = options.actions ?? (geometry ? [] : undefined);
 
     // Resolve the owning window. Default ("main") elements leave the
     // serialized `windowLabel` undefined so single-window snapshots are
@@ -1258,7 +1338,9 @@ export class UIBridgeRegistry {
     let actualId = id;
 
     // Preserve ID across remounts: match by fingerprint against recently-removed elements
-    if (this.options.preserveIdAcrossRemount) {
+    // Never for a geometry element: every entity shares one host, so a
+    // fingerprint match would hand a new entity a removed entity's id.
+    if (this.options.preserveIdAcrossRemount && !geometry) {
       const now = Date.now();
       const cacheWindow = this.options.remountCacheWindowMs ?? DEFAULT_REMOUNT_CACHE_WINDOW_MS;
       const fp = computeElementFingerprint(element).hash;
@@ -1308,6 +1390,11 @@ export class UIBridgeRegistry {
       value: undefined,
     };
     const computeState = (): ElementState => {
+      // A geometry element's state is its reader's (one read per call) plus
+      // the action overlay — nothing is borrowed from the host node.
+      if (isGeometryElement(registered)) {
+        return geometryStateWithOverlay(registered, readGeometry(registered));
+      }
       const live = getElementState(element);
       const overlay = stateOverridesRef.value;
       if (!overlay) return live;
@@ -1331,7 +1418,10 @@ export class UIBridgeRegistry {
       },
       customActions: options.customActions,
       getState: computeState,
-      getIdentifier: () => createElementIdentifier(element),
+      getIdentifier: geometry
+        ? () => geometryIdentifier(registered.id)
+        : () => createElementIdentifier(element),
+      ...(geometry ? { geometry } : {}),
       registeredAt: Date.now(),
       mounted: true,
       category: options.category ?? 'interactive',
@@ -1681,10 +1771,14 @@ export class UIBridgeRegistry {
       return false;
     }
     if (registered && ownerLabel !== undefined && bucket) {
-      // Track recently removed for remount ID preservation
+      // Track recently removed for remount ID preservation. Never for a
+      // geometry element, whatever the caller passed: its `element` is the
+      // host every entity shares, so recording the host's fingerprint would
+      // let the host's own DOM row inherit this entity's id on re-register.
       if (
         this.options.preserveIdAcrossRemount &&
         registered.element &&
+        !isGeometryElement(registered) &&
         !options?.skipRemountCache
       ) {
         const fp = computeElementFingerprint(registered.element).hash;
@@ -1730,6 +1824,9 @@ export class UIBridgeRegistry {
    */
   findByDOMElement(element: HTMLElement): RegisteredElement | undefined {
     for (const registered of this.allElements()) {
+      // A geometry element's `element` is only its host: the node is the
+      // host's own registration's, never one of the entities drawn in it.
+      if (isGeometryElement(registered)) continue;
       if (registered.element === element) {
         return registered;
       }
@@ -1790,6 +1887,10 @@ export class UIBridgeRegistry {
       // nor have its secret EMITTED. Developer-SET `element.aliases`/`.label`
       // survive as the documented boundary.
       const redactionVerdict = verdictOf(element.element);
+      // A geometry element has no node of its own (its `element` is a shared
+      // host canvas), so no attribute, role or tag is read for it — only its
+      // registration. The verdict above stays the host's (§4.6 boundary).
+      const ownNode = isGeometryElement(element) ? null : element.element;
       // §4.6 by-construction alias gate: the GENERATED (DOM-derived) portion
       // routes through the `scrubAliases` minter (→ `[]` when content-redacted,
       // else branded), replacing the open-coded `content ? [] : generate`
@@ -1857,7 +1958,7 @@ export class UIBridgeRegistry {
         // and already-scrubbed `textContent` are safe.
         const ariaLabel =
           scrubContentByVerdict(
-            readAriaLabelAttr(element.element) || undefined,
+            (ownNode && readAriaLabelAttr(ownNode)) || undefined,
             redactionVerdict
           ) || '';
         const accessibleName = ariaLabel || label || textContent;
@@ -1889,7 +1990,8 @@ export class UIBridgeRegistry {
       const rowSemanticRole = (): string | undefined => {
         if (rowSemanticRoleMemo === null) {
           rowSemanticRoleMemo = semanticRole(
-            registeredRowRole(element.element, element.role),
+            // A geometry row reads its registration hint alone (`ownNode` is null).
+            registeredRowRole(ownNode, element.role),
             element.type
           );
         }
@@ -1952,7 +2054,7 @@ export class UIBridgeRegistry {
         // to the sentinel while a bare password field's survives. `description`
         // is derived from already-gated inputs then routed through the required
         // content scrub.
-        const domAriaLabel = readAriaLabelAttr(element.element) || undefined;
+        const domAriaLabel = (ownNode && readAriaLabelAttr(ownNode)) || undefined;
         const emittedAccessibleName = domAriaLabel
           ? scrubContentByVerdict(domAriaLabel, redactionVerdict)
           : scrubContentByVerdict(element.label, redactionVerdict);
@@ -1969,7 +2071,7 @@ export class UIBridgeRegistry {
           id: element.id,
           type: element.type,
           label: scrubContentByVerdict(element.label, redactionVerdict),
-          tagName: element.element.tagName.toLowerCase(),
+          tagName: ownNode ? ownNode.tagName.toLowerCase() : GEOMETRY_TAG_NAME,
           // The role the search matched on (`semanticRole` of the registered row role).
           role: rowSemanticRole(),
           accessibleName: emittedAccessibleName,
@@ -2033,13 +2135,16 @@ export class UIBridgeRegistry {
    */
   private generateElementAliases(element: RegisteredElement): string[] {
     const state = element.getState();
+    // A geometry element's aliases come from its registration only: its
+    // `element` is a host canvas shared with every other entity.
+    const ownNode = isGeometryElement(element) ? null : element.element;
     return generateAliases({
       textContent: state.textContent,
-      ariaLabel: readAriaLabelAttr(element.element),
-      placeholder: readPlaceholderAttr(element.element),
-      title: readTitleAttr(element.element),
+      ariaLabel: ownNode ? readAriaLabelAttr(ownNode) : undefined,
+      placeholder: ownNode ? readPlaceholderAttr(ownNode) : undefined,
+      title: ownNode ? readTitleAttr(ownNode) : undefined,
       elementType: element.type,
-      tagName: element.element.tagName.toLowerCase(),
+      tagName: ownNode ? ownNode.tagName.toLowerCase() : GEOMETRY_TAG_NAME,
       id: element.id,
       labelText: element.label,
     });
@@ -2791,7 +2896,10 @@ export class UIBridgeRegistry {
     }
     if (refused.size === 0) return 0;
     const held = new Set<HTMLElement>();
-    for (const row of this.allElements()) held.add(row.element);
+    // A geometry element holds no node: its `element` is a host it shares.
+    for (const row of this.allElements()) {
+      if (!isGeometryElement(row)) held.add(row.element);
+    }
     let dropped = 0;
     refused.forEach((el) => {
       if (el.isConnected && !held.has(el)) dropped++;
@@ -3054,7 +3162,12 @@ export class UIBridgeRegistry {
     let elementPairs: Array<{ id: string; element: Element }> | null = null;
     const getElementPairs = (): Array<{ id: string; element: Element }> => {
       if (elementPairs === null) {
-        elementPairs = this.getAllElements().map((e) => ({ id: e.id, element: e.element }));
+        // DOM pairs only: a geometry element has no node of its own, and its
+        // host paired under every entity's id would read as N copies of the
+        // canvas to the relationship and drag-drop detectors.
+        elementPairs = this.getAllElements()
+          .filter((e) => !isGeometryElement(e))
+          .map((e) => ({ id: e.id, element: e.element }));
       }
       return elementPairs;
     };

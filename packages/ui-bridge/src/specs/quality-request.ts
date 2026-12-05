@@ -42,6 +42,7 @@ import { evaluateQuality, isMetricEnabled, qualityContextProblem } from './quali
 import { BUILT_IN_CONTEXTS, getContext } from './quality-contexts';
 import { CUSTOM_PROPERTY_METRICS } from './quality-metrics';
 import { collectStructure, measuredViewport } from '../ai/design-structure';
+import { isGeometryRow } from '../core/geometry-element';
 import { createBaseline, diffSnapshots } from './quality-diff';
 import type {
   QualityContext,
@@ -291,7 +292,14 @@ export function collectDesignBatch(
   const wanted = elementIds ? new Set(elementIds) : null;
   const live: Array<QualityElementSource & { element: HTMLElement }> = [];
   for (const el of elements) {
-    if ((wanted === null || wanted.has(el.id)) && el.element instanceof HTMLElement) {
+    // A geometry-backed element's `element` is the host canvas its whole
+    // scene shares (`core/geometry-element`): it has no node of its own, so
+    // it is not measured as one more copy of the canvas.
+    if (
+      (wanted === null || wanted.has(el.id)) &&
+      el.element instanceof HTMLElement &&
+      !isGeometryRow(el)
+    ) {
       live.push(el as QualityElementSource & { element: HTMLElement });
     }
   }

@@ -275,3 +275,17 @@ export function noReactInternals(): ReactStateInfo {
     note: 'No React internals found on this element',
   };
 }
+
+/**
+ * The `getElementReactState` answer for a geometry-backed element (a 3D
+ * entity drawn in a canvas, `core/geometry-element`): it has no DOM node of
+ * its own, so no fiber is reachable from it. Its host canvas's fiber belongs
+ * to the scene, not to the entity, so it is never read. The same on every
+ * transport.
+ */
+export function geometryNoReactInternals(): ReactStateInfo {
+  return {
+    ...noReactInternals(),
+    note: 'Geometry element (a 3D entity drawn in a canvas): it has no DOM node, so no React internals are reachable from it',
+  };
+}

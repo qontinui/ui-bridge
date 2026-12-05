@@ -136,7 +136,7 @@ export interface BuiltActionFailureDetails {
   timeoutMs?: number;
   /** Typed-reason discriminators (Phase 3) — mirror `ActionFailureDetails`. */
   disabledReason?: 'native' | 'aria' | 'pointer-none';
-  visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'no-layout';
+  visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'no-layout' | 'unmeasured';
   /**
    * `'snapshot-superseded'` is the opt-in stale-*snapshot* arm — the element
    * resolves fine, the snapshot the caller reasoned from does not. See
@@ -319,7 +319,7 @@ export function buildActionFailureDetails(
     renderContext?: RecoveryRenderContext;
     /** Typed-reason discriminators (Phase 3). */
     disabledReason?: 'native' | 'aria' | 'pointer-none';
-    visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'no-layout';
+    visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'no-layout' | 'unmeasured';
     staleReason?: 'unmounted' | 'rerendered' | 'detached' | 'snapshot-superseded';
     waitCondition?: string;
     waitTimedOutAfterMs?: number;

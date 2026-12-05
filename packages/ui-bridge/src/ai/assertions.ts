@@ -28,6 +28,7 @@ import {
   type ElementProjectionRequest,
 } from '../core/element-projection';
 import { readPlaceholderAttr } from '../core/a11y';
+import { isGeometryRow } from '../core/geometry-element';
 import { resolvePageSentinel } from '../core/page-sentinel';
 import { trustDeveloperContent, verdictFromState, verdictOf } from '../core/redaction';
 
@@ -318,6 +319,11 @@ export class AssertionExecutor {
     this.searchEngine.updateElements(elements);
     this.liveNodes = new Map();
     for (const el of elements as Array<{ id?: unknown; element?: unknown }>) {
+      // A geometry-backed element (`core/geometry-element`) has no node of its
+      // own: its `element` is the host canvas its whole scene shares, so its
+      // style and attribute checks read UNMEASURED rather than the canvas's
+      // values, and its §4.6 verdict comes from its state's host stamp.
+      if (isGeometryRow(el)) continue;
       const node = liveElementOf(el.element);
       if (node && typeof el.id === 'string') this.liveNodes.set(el.id, node);
     }

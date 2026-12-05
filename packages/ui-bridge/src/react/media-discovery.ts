@@ -12,6 +12,7 @@
 
 import { readAriaLabelAttr, readAltAttr, readTitleAttr } from '../core/a11y';
 import { isContentRedacted } from '../core/redaction';
+import { isGeometryElement } from '../core/geometry-element';
 import { explicitAriaRole, hasExplicitAriaRole } from '../core/aria-role';
 import {
   INTERACTIVE_CORE_ROLES,
@@ -451,9 +452,11 @@ export function registerMediaInRegistry(
   // Every image registers: two images that derive the same base id (a shared
   // alt, two alt-less `next/image`s) are two images, so the later one takes
   // the next free numbered id rather than being dropped as a "duplicate".
+  // A geometry-backed holder (`core/geometry-element`) whose host is THIS
+  // canvas still holds its id: the canvas is its host, not its own node.
   const id = disambiguateMediaId(baseId, (candidate) => {
     const holder = registry.getElement(candidate);
-    return holder !== undefined && holder.element !== element;
+    return holder !== undefined && (holder.element !== element || isGeometryElement(holder));
   });
 
   const facts = metadata.status === 'measured' ? metadata.value : undefined;

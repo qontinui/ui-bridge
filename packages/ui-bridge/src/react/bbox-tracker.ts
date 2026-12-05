@@ -35,6 +35,7 @@
  */
 
 import type { UIBridgeRegistry } from '../core/registry';
+import { isGeometryElement } from '../core/geometry-element';
 
 /** Marker attribute the hook stamps on elements for fallback resolution. */
 export const UI_BRIDGE_ID_ATTR = 'data-ui-bridge-id';
@@ -210,7 +211,11 @@ class BboxTrackerGroup {
   private measure(id: string): void {
     const entry = this.tracked.get(id);
     if (!entry) return;
-    if (this.registry.getElement(id)?.element !== entry.element) return;
+    const row = this.registry.getElement(id);
+    // A geometry-backed row (`core/geometry-element`) keeps no tracked bbox:
+    // its `element` is the host canvas its whole scene shares, and its box is
+    // its reader's. The canvas's rect must never land on it.
+    if (row?.element !== entry.element || isGeometryElement(row)) return;
 
     if (!entry.element.isConnected) {
       this.registry.updateElementBbox(id, undefined, undefined);

@@ -175,6 +175,11 @@ function readVisibility(state: Rec): DensityVisibility | null {
     case 'hidden':
     case 'no-layout':
       return state.visibilityReason;
+    // No measurement reached the element (a geometry-backed element whose
+    // reader returned none): its visibility is UNKNOWN — recorded as a miss,
+    // never folded into `no-layout` or `hidden`, which say it is not rendered.
+    case 'unmeasured':
+      return null;
     default:
       return null;
   }

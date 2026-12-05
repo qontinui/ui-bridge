@@ -96,6 +96,7 @@ import {
   verdictOf,
 } from './redaction';
 import type { MediaFacts, MediaObservation } from './types';
+import { isGeometryRow } from './geometry-element';
 
 /**
  * Unified interactive type-set — the superset of every type-set the four
@@ -146,8 +147,19 @@ export interface FindFilterableElement {
     redaction?: { content?: true; value?: true };
   };
   identifiers?: { testId?: string };
-  /** Live DOM node when available (RegisteredElement / DiscoveredElement). */
+  /**
+   * Live DOM node when available (RegisteredElement / DiscoveredElement). For
+   * a geometry-backed registry row (one carrying {@link geometry}) this is the
+   * HOST node the element is drawn inside, shared by every entity there.
+   */
   element?: unknown;
+  /**
+   * Present on a geometry-backed `RegisteredElement` (a 3D entity drawn in a
+   * canvas). Such a row has no node of its own, so no text, role, test id or
+   * selector match is read off its `element`; only `root` containment is,
+   * because an entity drawn in a host lies wherever its host lies.
+   */
+  geometry?: unknown;
   /**
    * The registry's live state read (a `RegisteredElement`), overlay included.
    * When present, its `visible` is what the arm reports and what
@@ -373,8 +385,13 @@ export function reportedState(ctx: CanonicalFindContext, row: object): unknown {
   return ctx.stateReads?.get(row);
 }
 
-/** Resolve the live DOM node for an element, when one is attached. */
+/**
+ * Resolve the live DOM node for an element, when one is attached. A geometry
+ * row has none: its `element` is a shared host whose text and visibility are
+ * not the entity's.
+ */
 function domNode(el: FindFilterableElement): HTMLElement | undefined {
+  if (isGeometryRow(el)) return undefined;
   const node = el.element;
   if (typeof HTMLElement !== 'undefined' && node instanceof HTMLElement) {
     return node;
@@ -390,6 +407,16 @@ function liveElement(el: FindFilterableElement): Element | undefined {
   const node = el.element;
   if (typeof Element !== 'undefined' && node instanceof Element) return node;
   return undefined;
+}
+
+/**
+ * The row's OWN live node: {@link liveElement}, except a geometry row, whose
+ * `element` is a host it shares — its attributes, role and selector match are
+ * the host's, never the entity's. Containment in `root` still reads
+ * {@link liveElement}: an entity drawn in a host lies wherever the host lies.
+ */
+function ownElement(el: FindFilterableElement): Element | undefined {
+  return isGeometryRow(el) ? undefined : liveElement(el);
 }
 
 /** Best-available text content across the element shapes. */
@@ -923,7 +950,9 @@ function filterCanonical<T extends FindFilterableElement>(
       // element again when passed back as a query. This arm can only add
       // matches for unrecognised roles: a recognised token yields the same
       // value on both arms.
-      const reported = registeredRowRole(liveElement(el), el.role);
+      // A geometry row's `element` is a shared host: its role comes from the
+      // registration alone (`ownElement` is undefined for it).
+      const reported = registeredRowRole(ownElement(el), el.role);
       if (
         semanticRole(reported, el.type) !== r.roleLc &&
         roleAttrForMatching(reported) !== r.roleLc
@@ -964,13 +993,13 @@ function filterCanonical<T extends FindFilterableElement>(
       const elTestId =
         el.testId ??
         el.identifiers?.testId ??
-        liveElement(el)?.getAttribute('data-testid') ??
+        ownElement(el)?.getAttribute('data-testid') ??
         undefined;
       if (elTestId !== r.testId) return false;
     }
 
     if (rootEl && !rootEl.contains(liveElement(el) ?? null)) return false;
-    if (r.selector && !liveElement(el)?.matches(r.selector)) return false;
+    if (r.selector && !ownElement(el)?.matches(r.selector)) return false;
 
     // Visibility goes after every cheap predicate: on a live node with no
     // `state.visible` it is the canonical verdict, a multi-point hit-test, so a

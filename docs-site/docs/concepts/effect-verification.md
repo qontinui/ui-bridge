@@ -140,8 +140,10 @@ The rules `coveredBy` follows:
   goes `false → true` and its pre-state read the same.
 - Any other change on a covered element still needs its own prediction, such as
   a `textContent` or `enabled` change.
-- `clipped`, `hidden`, `off-screen` and `no-layout` are never absorbed. Nor is
-  an element that a different occluder covers.
+- `clipped`, `hidden`, `off-screen`, `no-layout` and `unmeasured` are never
+  absorbed. Nor is an element that a different occluder covers. (`unmeasured`
+  means no measurement reached the element, so whether it is visible is
+  UNKNOWN; it never means "not rendered".)
 - It asserts nothing. A `coveredBy` overlay that covers nothing still reads
   `Confirmed`, as long as everything else in the prediction holds.
 - Background observation follows the same rule. A covered element that a

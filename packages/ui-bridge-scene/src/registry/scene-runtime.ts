@@ -1,0 +1,625 @@
+/**
+ * One mounted scene: its entities, their element rows, its component and its
+ * snapshot entry. Framework-free — `<SceneBridge>` supplies a {@link SceneView}
+ * and a {@link SceneLoop} read off React Three Fiber's store.
+ *
+ * Each entity is the element `scene:<sceneId>:<entityId>`: a geometry-backed
+ * row whose host is the scene's canvas and whose rect and visibility come from
+ * the reader, never from the canvas (core `core/geometry-element.ts`).
+ */
+import {
+  REDACTED_VALUE,
+  describeOccluder,
+  verdictOf,
+  type GeometryReading,
+  type UIBridgeRegistry,
+} from '@qontinui/ui-bridge';
+import type { Camera, Object3D } from 'three';
+import { pickAt } from '../geometry/picking';
+import { updateWorld, type CanvasFrame } from '../geometry/scene-graph';
+import {
+  measureEntity,
+  type DomProbe,
+  type EntityMeasurement,
+  type MeasureContext,
+} from '../geometry/visibility';
+import {
+  cameraProvenance,
+  rendererIdentity,
+  worldClockReading,
+  worldTransform,
+} from '../provenance/provenance';
+import { READBACK_AVAILABLE, refuseReadback } from '../readback/readback';
+import type { SceneEntityAction, SceneEntityEntry, SceneEntry, SceneWorldClock } from '../types';
+import { SceneActionRefusal, finiteParam, vec3Param } from './refusal';
+import {
+  extensionsFor,
+  mountScene,
+  unmountScene,
+  type MountedScene,
+  type SceneComponentAction,
+  type SceneExtension,
+} from './runtimes';
+
+export type Frameloop = 'always' | 'demand' | 'never';
+
+/** The scene as the renderer holds it right now. */
+export interface SceneView {
+  scene: Object3D;
+  camera: Camera;
+  /** The canvas size in CSS pixels. */
+  size: { width: number; height: number };
+  dpr: number;
+  /** The renderer (`gl`), read for its identity only. */
+  gl: unknown;
+  /** R3F's default controls, when the app made some the default. */
+  controls: unknown;
+  /** The canvas element the scene draws into. */
+  canvas: HTMLElement;
+}
+
+/** The render loop, as the time control drives it. */
+export interface SceneLoop {
+  frameloop(): Frameloop;
+  setFrameloop(frameloop: Frameloop): void;
+  /** Run one frame now: every frame subscriber, then a render. `timestamp` in seconds. */
+  advance(timestamp: number): void;
+  /** The loop clock's elapsed time, in seconds. */
+  elapsed(): number;
+  /** Ask for a render in `demand` mode. */
+  invalidate(): void;
+}
+
+export interface SceneRuntimeOptions {
+  sceneId: string;
+  registry: UIBridgeRegistry;
+  /**
+   * The element every entity row is registered against (the canvas by
+   * default), and whose redaction verdict covers the scene. Its position is
+   * never read: geometry is placed by the canvas's own rect.
+   */
+  host: HTMLElement;
+  view: () => SceneView;
+  loop: SceneLoop;
+  world: () => SceneWorldClock | undefined;
+}
+
+export interface EntityRegistration {
+  id: string;
+  kind: string;
+  label: string;
+  object: Object3D;
+  actions?: readonly SceneEntityAction[];
+}
+
+interface EntityRecord extends EntityRegistration {
+  elementId: string;
+}
+
+/** The element id of entity `entityId` in scene `sceneId`. */
+export function entityElementId(sceneId: string, entityId: string): string {
+  return `scene:${sceneId}:${entityId}`;
+}
+
+/** The component id of scene `sceneId`. */
+export function sceneComponentId(sceneId: string): string {
+  return `scene:${sceneId}`;
+}
+
+/** One frame at 60 fps, the step `advance` takes, in seconds. */
+const FRAME_SECONDS = 1 / 60;
+
+/**
+ * The measurements of one read batch: the context they are measured against
+ * (fixed once per batch) and each entity's reading, filled lazily.
+ */
+interface MeasurementSet {
+  frame: CanvasFrame;
+  ctx: MeasureContext;
+  m: Map<string, EntityMeasurement>;
+}
+
+/**
+ * The browser viewport in CSS px, or `null` when it cannot be measured: the
+ * canvas has no layout (it is not in a rendered document), or there is no
+ * window.
+ */
+function browserViewport(canvas: HTMLElement): { width: number; height: number } | null {
+  if (typeof window === 'undefined') return null;
+  const layout = canvas.getBoundingClientRect();
+  if (!(layout.width > 0 && layout.height > 0)) return null;
+  const { innerWidth, innerHeight } = window;
+  if (!(innerWidth > 0 && innerHeight > 0)) return null;
+  return { width: innerWidth, height: innerHeight };
+}
+
+export class SceneRuntime implements MountedScene {
+  readonly sceneId: string;
+  readonly registry: UIBridgeRegistry;
+  readonly host: HTMLElement;
+  readonly loop: SceneLoop;
+  readonly componentId: string;
+  private readonly view: () => SceneView;
+  private readonly world: () => SceneWorldClock | undefined;
+  private readonly entities = new Map<string, EntityRecord>();
+  private readonly byObject = new WeakMap<Object3D, string>();
+  private readonly extensions = new Map<string, SceneExtension>();
+  private mounted = false;
+  private measurements: MeasurementSet | null = null;
+
+  /** Frames this bridge has seen since it mounted. */
+  frame = 0;
+  /** True while the time control holds the scene frozen. */
+  frozen = false;
+  private stepping = false;
+
+  constructor(options: SceneRuntimeOptions) {
+    this.sceneId = options.sceneId;
+    this.registry = options.registry;
+    this.host = options.host;
+    this.view = options.view;
+    this.loop = options.loop;
+    this.world = options.world;
+    this.componentId = sceneComponentId(options.sceneId);
+  }
+
+  // ---------------------------------------------------------------- lifecycle
+
+  /** Join the registry: the scene component, the `scenes` enricher and any extensions. */
+  mount(): void {
+    if (this.mounted) return;
+    mountScene(this);
+    this.mounted = true;
+    this.registry.registerComponent(this.componentId, {
+      name: `Scene ${this.sceneId}`,
+      description:
+        'A 3D scene: its entities are the elements it owns. Pick, move the camera, or read pixels back.',
+      actions: this.baseActions(),
+      elementIds: [],
+      getState: () => ({
+        sceneId: this.sceneId,
+        frame: this.frame,
+        frozen: this.frozen,
+        entityCount: this.entities.size,
+      }),
+      scope: 'route',
+    });
+    // Entities may have registered before the scene mounted (child effects
+    // run first); publish them now.
+    this.publishElementIds();
+    this.syncExtensions();
+  }
+
+  /** Leave the registry: every entity row, the component, the extensions. */
+  unmount(): void {
+    if (!this.mounted) return;
+    for (const id of [...this.entities.keys()]) this.unregisterEntity(id);
+    for (const ext of this.extensions.values()) ext.detach?.();
+    this.extensions.clear();
+    this.registry.unregisterComponent(this.componentId);
+    unmountScene(this);
+    this.mounted = false;
+  }
+
+  /** Called once per R3F frame by `<SceneBridge>`'s frame subscriber. */
+  onFrame(): void {
+    // While frozen, only the frames the time control drives itself count: a
+    // frozen loop runs no frames, and a test renderer's simulated frames must
+    // not count where a real loop would have run none.
+    if (this.frozen && !this.stepping) return;
+    this.frame++;
+  }
+
+  /**
+   * Run `n` frames now, calling `beforeEach` before each one (the time
+   * control advances its clock there). Each frame runs every frame subscriber
+   * and renders, exactly as the loop would.
+   */
+  runFrames(n: number, beforeEach: () => void): void {
+    for (let i = 0; i < n; i++) {
+      beforeEach();
+      this.stepping = true;
+      this.invalidateMeasurements();
+      try {
+        this.loop.advance(this.loop.elapsed() + FRAME_SECONDS);
+      } finally {
+        this.stepping = false;
+      }
+    }
+  }
+
+  // ----------------------------------------------------------------- entities
+
+  /** Register an entity and its element row. Re-registering an id replaces it. */
+  registerEntity(entity: EntityRegistration): string {
+    if (this.entities.has(entity.id)) this.unregisterEntity(entity.id);
+    const elementId = entityElementId(this.sceneId, entity.id);
+    const record: EntityRecord = { ...entity, elementId };
+    this.entities.set(entity.id, record);
+    this.byObject.set(entity.object, entity.id);
+    this.invalidateMeasurements();
+    const customActions = Object.fromEntries(
+      (entity.actions ?? []).map((a) => [
+        a.id,
+        {
+          id: a.id,
+          label: a.label,
+          description: a.description,
+          effect: a.effect,
+          handler: a.handler,
+        },
+      ])
+    );
+    this.registry.registerElement(elementId, this.host, {
+      type: 'custom',
+      label: entity.label,
+      actions: [],
+      customActions,
+      category: 'interactive',
+      ownedByComponent: this.componentId,
+      geometry: () => this.reading(entity.id),
+    });
+    this.publishElementIds();
+    return elementId;
+  }
+
+  /** Remove an entity and its element row. */
+  unregisterEntity(id: string): void {
+    const record = this.entities.get(id);
+    if (!record) return;
+    this.entities.delete(id);
+    if (this.byObject.get(record.object) === id) this.byObject.delete(record.object);
+    this.invalidateMeasurements();
+    this.registry.unregisterElement(record.elementId, undefined, undefined, {
+      skipRemountCache: true,
+    });
+    this.publishElementIds();
+  }
+
+  private publishElementIds(): void {
+    if (!this.mounted) return;
+    this.registry.updateComponent(this.componentId, {
+      elementIds: [...this.entities.values()].map((e) => e.elementId),
+    });
+  }
+
+  /** The registered entity `object` belongs to (itself or an ancestor), or `null`. */
+  entityOf(object: Object3D): string | null {
+    for (let o: Object3D | null = object; o; o = o.parent) {
+      const id = this.byObject.get(o);
+      if (id !== undefined && this.entities.get(id)?.object === o) return id;
+    }
+    return null;
+  }
+
+  /** How a blocking object is named: its registered id, then its `name`, then its `type`. */
+  nameOf(object: Object3D): string {
+    const id = this.entityOf(object);
+    if (id !== null) return id;
+    if (object.name) return object.name;
+    return object.type || 'Object3D';
+  }
+
+  // -------------------------------------------------------------- measurement
+
+  /**
+   * The canvas's CSS frame: R3F's size, at the CANVAS's own place in the
+   * viewport. Never the host's: a host wrapping the canvas may sit elsewhere.
+   */
+  canvasFrame(view: SceneView = this.view()): CanvasFrame {
+    const rect = view.canvas.getBoundingClientRect();
+    return { width: view.size.width, height: view.size.height, left: rect.left, top: rect.top };
+  }
+
+  private domProbe(view: SceneView): DomProbe | null {
+    if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') {
+      return null;
+    }
+    const layout = view.canvas.getBoundingClientRect();
+    if (!(layout.width > 0 && layout.height > 0)) return null;
+    const own = [view.canvas, this.host];
+    return (x, y) => {
+      // A measurement read at snapshot time, never during a React render:
+      // this class is framework-free, and the rule cannot tell.
+      // eslint-disable-next-line @eslint-react/purity
+      const hit = document.elementFromPoint(x, y);
+      if (!hit) return null;
+      if (own.some((el) => el === hit || el.contains(hit) || hit.contains(el))) {
+        return { covered: false };
+      }
+      return { covered: true, by: describeOccluder(hit) };
+    };
+  }
+
+  /** Drop the cached measurements: the next read measures again. */
+  invalidateMeasurements(): void {
+    this.measurements = null;
+  }
+
+  /**
+   * The current read batch's measurement set, opened on first use. Within one
+   * batch every read of an entity shares one reading: the element rows of a
+   * synchronous snapshot and its `scenes` entry (read last, which then drops
+   * the set) agree. The set is also dropped at the next microtask, so no read
+   * in a later task or microtask is served a stale verdict — a DOM panel
+   * opened over the canvas, or an unregistered occluder moved, is seen
+   * without waiting for a frame, which an idle `demand` loop or a frozen
+   * scene never runs. A camera move, a driven frame and an entity change drop
+   * it at once. Reads within the same synchronous tick share it.
+   */
+  private measurementSet(): MeasurementSet {
+    if (this.measurements) return this.measurements;
+    const view = this.view();
+    updateWorld(view.scene, view.camera);
+    const frame = this.canvasFrame(view);
+    const ctx: MeasureContext = {
+      scene: view.scene,
+      camera: view.camera,
+      frame,
+      nameOf: (o: Object3D) => this.nameOf(o),
+      domProbe: this.domProbe(view),
+      viewport: browserViewport(view.canvas),
+    };
+    const set: MeasurementSet = { frame, ctx, m: new Map() };
+    this.measurements = set;
+    queueMicrotask(() => {
+      if (this.measurements === set) this.measurements = null;
+    });
+    return set;
+  }
+
+  /** `record`'s reading in `set`, measuring it only when the set lacks it. */
+  private measureIn(set: MeasurementSet, id: string, record: EntityRecord): EntityMeasurement {
+    let measurement = set.m.get(id);
+    if (!measurement) {
+      measurement = measureEntity(set.ctx, record.object);
+      set.m.set(id, measurement);
+    }
+    return measurement;
+  }
+
+  /**
+   * Every entity's reading in the current batch: those already read are
+   * reused, only the missing ones are measured. A batched (async) snapshot
+   * yields between batches, so each entity row is measured once in its own
+   * batch, and the `scenes` entry measures only the entities its own batch
+   * has not read.
+   */
+  private measureAll(): { view: SceneView; frame: CanvasFrame; m: Map<string, EntityMeasurement> } {
+    const set = this.measurementSet();
+    for (const [id, record] of this.entities) this.measureIn(set, id, record);
+    return { view: this.view(), frame: set.frame, m: set.m };
+  }
+
+  /** Entity `id`'s reading; measures that entity alone (see `measurementSet`). */
+  measure(id: string): EntityMeasurement | null {
+    const record = this.entities.get(id);
+    if (!record) return null;
+    return this.measureIn(this.measurementSet(), id, record);
+  }
+
+  /** The geometry reading of entity `id`'s element row. */
+  reading(id: string): GeometryReading {
+    const m = this.measure(id);
+    if (!m)
+      return { rect: null, visible: false, inViewport: false, visibilityReason: 'unmeasured' };
+    return toReading(m);
+  }
+
+  /** The scene's snapshot entry. */
+  entry(): SceneEntry {
+    const { view, m } = this.measureAll();
+    const identity = rendererIdentity(view.gl);
+    // The entry is scrubbed by the host's verdict exactly as each element row
+    // is: inside a `data-bridge-redact` boundary no label or kind leaves.
+    const redacted = verdictOf(this.host).content;
+    const entities: SceneEntityEntry[] = [];
+    for (const [id, record] of this.entities) {
+      const measurement = m.get(id) as EntityMeasurement;
+      const row: SceneEntityEntry = {
+        id,
+        elementId: record.elementId,
+        kind: redacted ? REDACTED_VALUE : record.kind,
+        label: redacted ? REDACTED_VALUE : record.label,
+        transform: worldTransform(record.object),
+        projectedBounds: measurement.projectedBounds,
+        visibility: measurement.visibility,
+        domOcclusion: measurement.domOcclusion,
+      };
+      if (measurement.occludedBy !== undefined) row.occludedBy = measurement.occludedBy;
+      if (measurement.occludedPct !== undefined) row.occludedPct = measurement.occludedPct;
+      entities.push(row);
+    }
+    const provenance: SceneEntry['provenance'] = {
+      renderer: identity.renderer,
+      backend: identity.backend,
+      frame: this.frame,
+      camera: cameraProvenance(view.camera),
+      ...worldClockReading(this.world()),
+      capturedAt: Date.now(),
+    };
+    if (identity.rendererReason !== undefined) provenance.rendererReason = identity.rendererReason;
+    // The enricher runs last in a snapshot: the batch this set served is over.
+    this.invalidateMeasurements();
+    return {
+      sceneId: this.sceneId,
+      provenance,
+      viewport: { width: view.size.width, height: view.size.height, dpr: view.dpr },
+      capabilities: { readback: READBACK_AVAILABLE, timeControl: this.extensions.has('time') },
+      entities,
+    };
+  }
+
+  // ---------------------------------------------------------------- component
+
+  /** Re-read the registered extensions for this scene id and republish the actions. */
+  syncExtensions(): void {
+    if (!this.mounted) return;
+    const wanted = new Map(extensionsFor<SceneRuntime>(this.sceneId));
+    for (const [name, ext] of this.extensions) {
+      if (!wanted.has(name)) {
+        ext.detach?.();
+        this.extensions.delete(name);
+      }
+    }
+    for (const [name, factory] of wanted) {
+      if (!this.extensions.has(name)) this.extensions.set(name, factory(this));
+    }
+    this.registry.updateComponent(this.componentId, {
+      actions: [...this.baseActions(), ...[...this.extensions.values()].flatMap((e) => e.actions)],
+    });
+  }
+
+  private baseActions(): SceneComponentAction[] {
+    return [
+      {
+        id: 'pick',
+        label: 'Pick',
+        description:
+          'The entity drawn at a viewport CSS-pixel point: { entityId | null, distance?, point? }.',
+        effect: 'read',
+        paramSchema: {
+          type: 'object',
+          properties: { x: { type: 'number' }, y: { type: 'number' } },
+          required: ['x', 'y'],
+        },
+        handler: (params) => {
+          const x = finiteParam(params, 'x');
+          const y = finiteParam(params, 'y');
+          const view = this.view();
+          updateWorld(view.scene, view.camera);
+          return pickAt(view.scene, view.camera, this.canvasFrame(view), x, y, (o) =>
+            this.entityOf(o)
+          );
+        },
+      },
+      {
+        id: 'camera.set',
+        label: 'Set camera',
+        description:
+          'Move the camera to `position`, looking at `target`, with an optional perspective `fov`. Moves the viewport only.',
+        // It moves the viewport, as `scroll` does: a read (core action-effect.ts).
+        effect: 'read',
+        paramSchema: {
+          type: 'object',
+          properties: {
+            position: { type: 'array', items: { type: 'number' } },
+            target: { type: 'array', items: { type: 'number' } },
+            fov: { type: 'number' },
+          },
+          required: ['position', 'target'],
+        },
+        handler: (params) => this.setCamera(params),
+      },
+      {
+        id: 'readback',
+        label: 'Read back pixels',
+        description:
+          "Hash the entity's screen region against an ablation render: { sha256, backgroundSha256, differs, region, renderer, frame }.",
+        effect: 'read',
+        paramSchema: {
+          type: 'object',
+          properties: { entityId: { type: 'string' } },
+          required: ['entityId'],
+        },
+        handler: (params) => {
+          const entityId = (params as { entityId?: unknown } | undefined)?.entityId;
+          if (typeof entityId !== 'string') {
+            throw new SceneActionRefusal('invalid_params', '"entityId" must be a string', {
+              param: 'entityId',
+            });
+          }
+          const entry = this.entry();
+          return refuseReadback(
+            entityId,
+            entry.entities.find((e) => e.id === entityId),
+            this.host,
+            entry.provenance
+          );
+        },
+      },
+    ];
+  }
+
+  private setCamera(params: unknown): { camera: SceneEntry['provenance']['camera'] } {
+    const position = vec3Param(params, 'position');
+    const target = vec3Param(params, 'target');
+    const hasFov = (params as { fov?: unknown } | undefined)?.fov !== undefined;
+    const fov = hasFov ? finiteParam(params, 'fov') : undefined;
+    const view = this.view();
+    const camera = view.camera as Camera & {
+      isPerspectiveCamera?: boolean;
+      fov?: number;
+      updateProjectionMatrix?: () => void;
+    };
+    if (fov !== undefined) {
+      if (!camera.isPerspectiveCamera) {
+        throw new SceneActionRefusal(
+          'fov_requires_perspective_camera',
+          `the scene's camera is a ${camera.type}, which has no fov`,
+          { cameraType: camera.type }
+        );
+      }
+      if (!(fov > 0 && fov < 180)) {
+        throw new SceneActionRefusal('invalid_params', '"fov" must be between 0 and 180', {
+          param: 'fov',
+        });
+      }
+      camera.fov = fov;
+    }
+    camera.position.set(...position);
+    camera.lookAt(...target);
+    camera.updateProjectionMatrix?.();
+    camera.updateMatrixWorld();
+    this.invalidateMeasurements();
+    const controls = view.controls as {
+      target?: { set?: (x: number, y: number, z: number) => void };
+      update?: () => void;
+    } | null;
+    if (controls && typeof controls.target?.set === 'function') {
+      controls.target.set(...target);
+      controls.update?.();
+    }
+    this.loop.invalidate();
+    return { camera: cameraProvenance(camera) };
+  }
+}
+
+/**
+ * The element row's reading for a measurement. `inViewport` is the
+ * measurement's own: true only when the browser viewport was measured and the
+ * projected rect intersects it, so an unknown never reads as in view (this
+ * departs from the plan's mapping table, which wrote `true` for every
+ * on-canvas state).
+ */
+export function toReading(m: EntityMeasurement): GeometryReading {
+  const rect = m.projectedBounds;
+  const inViewport = m.inViewport;
+  switch (m.visibility) {
+    case 'visible': {
+      const reading: GeometryReading = { rect, visible: true, inViewport };
+      if (m.occludedBy !== undefined) reading.occludedBy = m.occludedBy;
+      if (m.occludedPct !== undefined) reading.occludedPct = m.occludedPct;
+      return reading;
+    }
+    case 'occluded':
+      return {
+        rect,
+        visible: false,
+        inViewport,
+        visibilityReason: 'occluded',
+        occludedBy: m.occludedBy,
+        occludedPct: 100,
+      };
+    case 'offscreen':
+      // `rect` is null for a frustum miss, and the measured rect for an
+      // entity whose canvas lies outside the browser viewport.
+      return { rect, visible: false, inViewport: false, visibilityReason: 'off-screen' };
+    case 'unmeasured':
+      return { rect, visible: false, inViewport, visibilityReason: 'unmeasured' };
+    case 'sub-pixel':
+      return { rect, visible: false, inViewport, visibilityReason: 'no-layout' };
+    case 'hidden':
+      return { rect: null, visible: false, inViewport: false, visibilityReason: 'hidden' };
+  }
+}

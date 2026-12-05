@@ -284,3 +284,15 @@ export {
   DEV_CONTROLS_DISABLED_CODE,
 } from './dev-controls';
 export type { DevControlsSource } from './dev-controls';
+
+// Geometry-backed elements — registry entries with no DOM node of their own
+// (a 3D entity drawn in a WebGL canvas), registered through
+// `registerElement(id, host, { geometry })`. `GeometryReading` is exported
+// with the other core types. Plan 2026-12-05-ui-bridge-scene-adapter-for-webgl-worlds, D1.
+export { isGeometryElement, GEOMETRY_TAG_NAME } from './geometry-element';
+export type { GeometryRegisteredElement } from './geometry-element';
+
+// The DOM occluder naming the registry's visibility verdict uses, exported so
+// a hit-test outside core (a 3D scene's DOM-occlusion pass) names a DOM
+// occluder exactly the way core does.
+export { describeOccluder, describeOccluderAt } from './element-state';

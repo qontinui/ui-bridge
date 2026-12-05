@@ -110,7 +110,11 @@ import {
   softNavigationPath,
 } from '../core/navigation-url';
 import { recordingActionExecutor } from '../core/element-action-events';
-import { extractReactState, noReactInternals } from '../control/extract-react-state';
+import {
+  extractReactState,
+  geometryNoReactInternals,
+  noReactInternals,
+} from '../control/extract-react-state';
 import { buildSdkDiagnostics, type SdkDiagnostics } from '../core/sdk-diagnostics';
 import {
   elementHistoryCommand,
@@ -128,6 +132,13 @@ import { computeVisibleText, isInteractionBlocked, readInteractionBlockers } fro
 import { queryByNonRoleOrRole } from '../core/interactive';
 import { readElementVisibility } from '../core/element-state';
 import { getClickVisibilityReason } from '../control/action-executor';
+import {
+  geometryNoNodeMessage,
+  isGeometryElement,
+  isGeometryRow,
+  type GeometryRegisteredElement,
+} from '../core/geometry-element';
+import { geometryElementArm } from '../control/element-arms';
 import { isContentRedacted, scrubContent, readScrubbedText } from '../core/redaction';
 import type { ElementState } from '../core/types';
 import type { RenderLogEntry } from '../render-log';
@@ -373,14 +384,22 @@ export interface RegistryLike {
   // State management
   getStates?(): UIState[];
   getState?(id: string): UIState | undefined;
-  getActiveStates?(): UIState[];
+  /**
+   * The active states, as ids (what `UIBridgeRegistry.getActiveStates`
+   * answers) or as whole states. The handlers normalize either form.
+   */
+  getActiveStates?(): ReadonlyArray<string | UIState>;
   activateState?(id: string): void;
   deactivateState?(id: string): void;
   getStateGroups?(): UIStateGroup[];
   activateStateGroup?(id: string): void;
   deactivateStateGroup?(id: string): void;
   getTransitions?(): UITransition[];
-  canExecuteTransition?(id: string): { canExecute: boolean; reason?: string };
+  /**
+   * A bare boolean (what `UIBridgeRegistry.canExecuteTransition` answers) or
+   * the verdict with its reason. The handler normalizes either form.
+   */
+  canExecuteTransition?(id: string): boolean | { canExecute: boolean; reason?: string };
   executeTransition?(id: string): Promise<TransitionResult>;
   findPath?(targetStates: string[]): PathResult;
   navigateTo?(targetStates: string[]): Promise<NavigationResult>;
@@ -672,6 +691,13 @@ export interface CreateHandlersConfig {
    * has security implications outside dev environments.
    */
   enableHeadlessSpawn?: boolean;
+}
+
+/** Whether `value` is an element node, of this realm or any other (`nodeType` 1). */
+function isElementNode(value: unknown): value is Element {
+  return (
+    typeof value === 'object' && value !== null && (value as { nodeType?: unknown }).nodeType === 1
+  );
 }
 
 /**
@@ -1795,7 +1821,14 @@ export function createHandlers(
       );
       // The live node behind each returned row, for the request-scoped
       // projection (`properties` / `attributes`) read below.
-      let nodes: unknown[] = elements.map((el) => (el as FindFilterableElement).element);
+      // A geometry row's `element` is its host canvas, shared by every entity
+      // of its scene: it has no node of its own, so it projects as
+      // `projectElement(null, …)` — every requested name unmeasured.
+      let nodes: unknown[] = elements.map((el) =>
+        isGeometryElement(el as RegisteredElement)
+          ? undefined
+          : (el as FindFilterableElement).element
+      );
       let projection: ElementProjectionRequest | undefined = filterCtx.projection;
 
       // DOM fallback: when registry returns 0 elements, scan the DOM directly.
@@ -2028,7 +2061,12 @@ export function createHandlers(
           throw err;
         }
         const element = registry.getElement(id) as
-          | { state?: ElementState; getState?: () => ElementState; element?: unknown }
+          | {
+              state?: ElementState;
+              getState?: () => ElementState;
+              element?: unknown;
+              geometry?: unknown;
+            }
           | undefined;
         if (!element) {
           // The `document` sentinel names `<html>`, which has no registration:
@@ -2044,8 +2082,17 @@ export function createHandlers(
           isVisible: state?.visible,
           isEnabled: state?.enabled,
           text: state?.textContent,
+          // A geometry element has no node of its own: nothing is projected
+          // off its host canvas, so each requested name reads unmeasured.
           ...(projection
-            ? { projection: projectElement(liveElementOf(element.element), projection) }
+            ? {
+                projection: projectElement(
+                  isGeometryElement(element as RegisteredElement)
+                    ? null
+                    : liveElementOf(element.element),
+                  projection
+                ),
+              }
             : {}),
         });
       } catch (err) {
@@ -2064,6 +2111,11 @@ export function createHandlers(
         }
         if (!element.element?.isConnected) {
           return liftInnerFailure(elementNotFound(id, `DOM element for ${id} not found`));
+        }
+        // A geometry element's host canvas fiber is the scene's, not the
+        // entity's — the same answer the relay gives.
+        if (isGeometryElement(element as RegisteredElement)) {
+          return success(geometryNoReactInternals());
         }
         return success(extractReactState(element.element) ?? noReactInternals());
       } catch (err) {
@@ -4227,7 +4279,13 @@ export function createHandlers(
 
     getActiveStates: async (): Promise<APIResponse<UIState[]>> => {
       try {
-        const states = registry.getActiveStates?.() ?? [];
+        // An id resolves through `getState`; an id the registry cannot
+        // resolve is dropped rather than answered as a half-built state.
+        const states = (registry.getActiveStates?.() ?? []).flatMap((s) => {
+          if (typeof s !== 'string') return [s];
+          const state = registry.getState?.(s);
+          return state ? [state] : [];
+        });
         return success(states);
       } catch (err) {
         return error((err as Error).message, 'ACTIVE_STATES_ERROR');
@@ -4308,7 +4366,7 @@ export function createHandlers(
           return error('Transition management not available', 'NOT_IMPLEMENTED');
         }
         const result = registry.canExecuteTransition(id);
-        return success(result);
+        return success(typeof result === 'boolean' ? { canExecute: result } : result);
       } catch (err) {
         return error((err as Error).message, 'CAN_EXECUTE_TRANSITION_ERROR');
       }
@@ -4358,7 +4416,9 @@ export function createHandlers(
           // Fallback: build from available data
           const snapshot: StateSnapshot = {
             timestamp: Date.now(),
-            activeStates: (registry.getActiveStates?.() ?? []).map((s) => s.id),
+            activeStates: (registry.getActiveStates?.() ?? []).map((s) =>
+              typeof s === 'string' ? s : s.id
+            ),
             states: registry.getStates?.() ?? [],
             groups: registry.getStateGroups?.() ?? [],
             transitions: registry.getTransitions?.() ?? [],
@@ -5288,6 +5348,11 @@ export function createHandlers(
         if (!rawElement) {
           return error(`Element not found: ${id}`, 'ELEMENT_NOT_FOUND');
         }
+        // A geometry element has no CSS interaction states: forcing `:hover`
+        // on its host would read the canvas's styles as the entity's.
+        if (isGeometryElement(rawElement as RegisteredElement)) {
+          return error(geometryNoNodeMessage(id), 'NO_DOM_REFERENCE');
+        }
         const el = rawElement as unknown as RegistryElementView;
         if (!el.element || !(el.element instanceof HTMLElement)) {
           return error('Element does not have a DOM reference', 'NO_DOM_REFERENCE');
@@ -5884,9 +5949,10 @@ export function createHandlers(
                 id: el.id,
                 // §4.6: the registry row's label is raw (scrubbed only on
                 // serialization) and the report echoes it in `occlusions[]`.
+                // Any element node, of this realm or another (`nodeType`).
                 label: scrubContent(
                   el.label,
-                  el.element instanceof Element ? (el.element as HTMLElement) : null
+                  isElementNode(el.element) ? (el.element as HTMLElement) : null
                 ),
                 occludedBy: state?.occludedBy,
                 occludedPct: state?.occludedPct,
@@ -6771,7 +6837,11 @@ export function createHandlers(
        * Evaluate the condition against a matched element.
        * Returns true when the condition is satisfied.
        */
-      function checkCondition(el: Record<string, unknown>, domEl: HTMLElement | null): boolean {
+      function checkCondition(
+        el: Record<string, unknown>,
+        domEl: HTMLElement | null,
+        geometry?: GeometryRegisteredElement
+      ): boolean {
         switch (condition) {
           case 'present':
             return true;
@@ -6803,6 +6873,10 @@ export function createHandlers(
             // to a replacement is judged on the replacement. A host executor
             // without `probeActionTarget` falls back to the registry node
             // while it is connected. Not clickable only when nothing resolves.
+            // A geometry element is clicked through its own `click` custom
+            // action (`geometryElementArm`, the dispatch the executor runs):
+            // clickable exactly when that arm would dispatch.
+            if (geometry) return geometryElementArm(geometry, 'click').ok;
             const id = typeof el.id === 'string' ? el.id : undefined;
             const target = actionExecutor.probeActionTarget
               ? id !== undefined
@@ -6856,12 +6930,18 @@ export function createHandlers(
               if (!matchesSelector(el)) continue;
 
               // Try to obtain the live DOM element for visibility/clickable checks.
+              // A geometry row has no node of its own: its host canvas is
+              // never read, so `visible` and `text-matches` decide from the
+              // row (its reading-backed `state`, its registered label).
               const rawEl = raw.find((r) => r.id === el.id) as
                 | { element?: HTMLElement }
                 | undefined;
-              const domEl: HTMLElement | null = rawEl?.element ?? null;
+              const geometry = isGeometryElement(rawEl as RegisteredElement | undefined)
+                ? (rawEl as GeometryRegisteredElement)
+                : undefined;
+              const domEl: HTMLElement | null = geometry ? null : (rawEl?.element ?? null);
 
-              if (checkCondition(el, domEl)) {
+              if (checkCondition(el, domEl, geometry)) {
                 done = true;
                 resolve(
                   success<WaitForElementByConditionResponse>({
@@ -7152,7 +7232,12 @@ export function createHandlers(
 
           for (const el of materialized) {
             const rawEl = raw.find((r) => r.id === el.id) as { element?: HTMLElement } | undefined;
-            const domEl: HTMLElement | null = rawEl?.element ?? null;
+            // A geometry row has no node of its own (its `element` is the host
+            // canvas its scene shares): its testId and selector match nothing,
+            // and `visible` / `has-layout` decide from its reading-backed state.
+            const domEl: HTMLElement | null = isGeometryRow(rawEl)
+              ? null
+              : (rawEl?.element ?? null);
             if (!predicateMatches(el, domEl)) continue;
             if (!requirementMet(el, domEl)) continue;
             return { element: el, domEl };
@@ -7237,7 +7322,9 @@ export function createHandlers(
                 const rawEl = raw.find((r) => r.id === el.id) as
                   | { element?: HTMLElement }
                   | undefined;
-                const domEl: HTMLElement | null = rawEl?.element ?? null;
+                const domEl: HTMLElement | null = isGeometryRow(rawEl)
+                  ? null
+                  : (rawEl?.element ?? null);
                 if (predicateMatches(el, domEl)) {
                   lastPartial = el;
                   break;

@@ -98,6 +98,28 @@ class TestCanonicalWire:
         assert snap.undo_redo.can_undo is False
 
 
+class TestActiveRunsAbsentIsUnknown:
+    """``activeRuns`` is optional on the wire: absent is UNKNOWN, not "no runs"."""
+
+    def test_absent_active_runs_reads_none(self) -> None:
+        snap = ControlSnapshot.model_validate(
+            {"timestamp": 1, "elements": [], "components": [], "workflows": []}
+        )
+        assert snap.active_runs is None
+
+    def test_reported_empty_active_runs_reads_empty(self) -> None:
+        snap = ControlSnapshot.model_validate(
+            {
+                "timestamp": 1,
+                "elements": [],
+                "components": [],
+                "workflows": [],
+                "activeRuns": [],
+            }
+        )
+        assert snap.active_runs == []
+
+
 class TestPre0220WireCompat:
     """Snapshots from pre-0.22.0 servers still validate."""
 

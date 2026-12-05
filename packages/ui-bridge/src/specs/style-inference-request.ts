@@ -19,6 +19,7 @@ import {
   indexCustomProperties,
 } from '../ai/design-inspector';
 import type { QualityElementSource } from './quality-request';
+import { isGeometryRow } from '../core/geometry-element';
 import {
   buildStyleInventory,
   computeTokenDrift,
@@ -254,8 +255,11 @@ function collectSamples(
     const wanted = options.elementIds ? new Set(options.elementIds) : null;
     for (const el of elements) {
       if (wanted !== null && !wanted.has(el.id)) continue;
-      if (dom && isElement(el.element)) candidates.push({ id: el.id, element: el.element });
-      else skipped++;
+      // A geometry-backed element's `element` is its host canvas, shared by
+      // its whole scene (`core/geometry-element`): not a node to sample.
+      if (dom && isElement(el.element) && !isGeometryRow(el)) {
+        candidates.push({ id: el.id, element: el.element });
+      } else skipped++;
     }
     if (wanted !== null && candidates.length + skipped === 0) {
       notes.push('elementIds matched no registered element');

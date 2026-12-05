@@ -11,6 +11,7 @@ import type { RegisteredElement } from '../core/types';
 import type { CtrEntry, CtrSelector } from './types';
 import { DEFAULT_SELECTOR_CONFIDENCE } from './types';
 import { scrubContent } from '../core/redaction';
+import { isGeometryElement } from '../core/geometry-element';
 import type { CentralTargetRegistry } from './registry';
 
 /**
@@ -91,6 +92,15 @@ function buildSelectorsFromElement(registered: RegisteredElement): CtrSelector[]
   const el = registered.element;
   if (!el) return selectors;
 
+  // A geometry-backed element (`core/geometry-element`) has no node of its
+  // own: its `element` is the host canvas its whole scene shares, whose
+  // test id, AWAS id and HTML id would resolve every entity back to the
+  // canvas. Only its registered id identifies it.
+  if (isGeometryElement(registered)) {
+    if (registered.id) selectors.push(idSearchSelector(registered.id, priority));
+    return selectors;
+  }
+
   // data-testid (highest priority)
   const testId = el.getAttribute('data-testid');
   if (testId) {
@@ -124,14 +134,17 @@ function buildSelectorsFromElement(registered: RegisteredElement): CtrSelector[]
   }
 
   // The registered element's own ID can serve as a search-based fallback
-  if (registered.id) {
-    selectors.push({
-      strategy: 'search',
-      value: { idPattern: registered.id, fuzzy: false },
-      priority: priority,
-      confidence: DEFAULT_SELECTOR_CONFIDENCE * 0.9,
-    });
-  }
+  if (registered.id) selectors.push(idSearchSelector(registered.id, priority));
 
   return selectors;
+}
+
+/** The search-based selector naming the registered id `id`, at `priority`. */
+function idSearchSelector(id: string, priority: number): CtrSelector {
+  return {
+    strategy: 'search',
+    value: { idPattern: id, fuzzy: false },
+    priority,
+    confidence: DEFAULT_SELECTOR_CONFIDENCE * 0.9,
+  };
 }

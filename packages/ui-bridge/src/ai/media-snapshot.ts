@@ -487,3 +487,202 @@ export async function compareVisualRegression(
     };
   }
 }
+
+// ============================================================================
+// Exact pixel-region hashing
+// ============================================================================
+
+/**
+ * A raw RGBA pixel buffer, as {@link hashPixelRegion} reads it: a WebGL
+ * `readPixels` readback, a WebGPU texture readback, or an `ImageData`.
+ */
+export interface PixelSource {
+  /** Width in pixels: a positive integer. */
+  width: number;
+  /** Height in pixels: a positive integer. */
+  height: number;
+  /** Exactly `width * height * 4` bytes, four (R, G, B, A) per pixel, row by row. */
+  data: Uint8Array | Uint8ClampedArray;
+  /**
+   * Which row of the image `data` stores FIRST. `'top-left'`: rows run top to
+   * bottom (`ImageData`, a WebGPU readback). `'bottom-left'`: rows run bottom
+   * to top (WebGL `readPixels`).
+   */
+  origin: 'top-left' | 'bottom-left';
+}
+
+/**
+ * A rectangle of a {@link PixelSource}, in whole source pixels. Its
+ * coordinates are image coordinates with the origin at the TOP-LEFT corner,
+ * whatever the source's `origin` (which only says how `data` stores its
+ * rows): the same region names the same pixels of either storage. A CSS rect
+ * becomes one by multiplying by the device pixel ratio and rounding.
+ */
+export interface PixelRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** What {@link hashPixelRegion} answers. */
+export interface PixelRegionHash {
+  /**
+   * Lowercase hex SHA-256 of the region's raw RGBA bytes, rows top to bottom,
+   * four bytes per pixel and nothing else: byte-comparable with any other
+   * SHA-256 of the same RGBA rows.
+   */
+  sha256: string;
+  /** The region that was hashed. */
+  region: PixelRegion;
+  /** The pixels hashed: `region.width * region.height`. */
+  pixelCount: number;
+}
+
+/** Why {@link hashPixelRegion} refused. */
+export type PixelRegionHashRefusal =
+  /** `width` / `height` are not positive integers, `data` is not RGBA bytes of that size, or `origin` is not one of the two. */
+  | 'invalid_source'
+  /** A region coordinate or size is not a whole number of pixels. */
+  | 'invalid_region'
+  /** The region has no pixels (a zero or negative width or height). */
+  | 'empty_region'
+  /** The region does not lie inside the source. It is refused, never clamped. */
+  | 'region_out_of_bounds'
+  /** No SHA-256 here (`crypto.subtle` is absent, as in an insecure context). No other hash stands in. */
+  | 'sha256_unavailable';
+
+/** The typed refusal {@link hashPixelRegion} rejects with; `code` says why. */
+export class PixelRegionHashError extends Error {
+  readonly code: PixelRegionHashRefusal;
+
+  constructor(code: PixelRegionHashRefusal, message: string) {
+    super(message);
+    this.name = 'PixelRegionHashError';
+    this.code = code;
+  }
+}
+
+/** Whether `data` is a `Uint8Array` or `Uint8ClampedArray`, from any realm. */
+function isRgbaByteArray(data: unknown): data is Uint8Array | Uint8ClampedArray {
+  const tag = Object.prototype.toString.call(data);
+  return tag === '[object Uint8Array]' || tag === '[object Uint8ClampedArray]';
+}
+
+function isPositiveInteger(n: unknown): n is number {
+  return typeof n === 'number' && Number.isInteger(n) && n > 0;
+}
+
+/**
+ * The SHA-256 of one region of a raw RGBA pixel buffer — an exact identity of
+ * those pixels, for asserting that a rendered region did or did not change.
+ *
+ * The digest covers the region's RGBA bytes, rows TOP TO BOTTOM whatever the
+ * source's `origin`, so a WebGL readback (`'bottom-left'`) and a top-down copy
+ * of the same image hash equal. It is computed with
+ * `crypto.subtle.digest('SHA-256')` and nothing else.
+ *
+ * Rejects with a {@link PixelRegionHashError} rather than guessing: a source
+ * that is not `width * height` RGBA pixels (`invalid_source`), a region that
+ * is not whole pixels (`invalid_region`), has no pixels (`empty_region`) or
+ * leaves the source (`region_out_of_bounds` — never clamped), and an
+ * environment with no SHA-256 (`sha256_unavailable` — there is no fallback
+ * hash).
+ *
+ * @example
+ * ```ts
+ * import { hashPixelRegion, PixelRegionHashError } from '@qontinui/ui-bridge';
+ *
+ * // A 2x1 image, read back bottom row first (WebGL `readPixels`).
+ * const source = {
+ *   width: 2,
+ *   height: 1,
+ *   data: new Uint8Array([0, 0, 0, 255, 255, 255, 255, 255]),
+ *   origin: 'bottom-left' as const,
+ * };
+ * try {
+ *   const { sha256, pixelCount } = await hashPixelRegion(source, {
+ *     x: 0,
+ *     y: 0,
+ *     width: 1,
+ *     height: 1,
+ *   });
+ *   console.log(sha256, pixelCount); // e3820096…, 1
+ * } catch (err) {
+ *   if (err instanceof PixelRegionHashError) console.log(err.code);
+ * }
+ * ```
+ */
+export async function hashPixelRegion(
+  source: PixelSource,
+  region: PixelRegion
+): Promise<PixelRegionHash> {
+  const { width, height, data, origin } = source;
+  if (!isPositiveInteger(width) || !isPositiveInteger(height)) {
+    throw new PixelRegionHashError(
+      'invalid_source',
+      `source width and height must be positive integers (got ${String(width)} x ${String(height)})`
+    );
+  }
+  if (!isRgbaByteArray(data)) {
+    throw new PixelRegionHashError(
+      'invalid_source',
+      'source data must be a Uint8Array or Uint8ClampedArray of RGBA bytes'
+    );
+  }
+  if (data.length !== width * height * 4) {
+    throw new PixelRegionHashError(
+      'invalid_source',
+      `source data holds ${data.length} bytes; a ${width} x ${height} RGBA image holds ${width * height * 4}`
+    );
+  }
+  if (origin !== 'top-left' && origin !== 'bottom-left') {
+    throw new PixelRegionHashError(
+      'invalid_source',
+      `source origin must be 'top-left' or 'bottom-left' (got ${String(origin)})`
+    );
+  }
+
+  const { x, y, width: w, height: h } = region;
+  if (![x, y, w, h].every((n) => typeof n === 'number' && Number.isInteger(n))) {
+    throw new PixelRegionHashError(
+      'invalid_region',
+      `region must be whole source pixels (got x=${String(x)}, y=${String(y)}, ` +
+        `width=${String(w)}, height=${String(h)})`
+    );
+  }
+  if (w <= 0 || h <= 0) {
+    throw new PixelRegionHashError('empty_region', `region ${w} x ${h} holds no pixels`);
+  }
+  if (x < 0 || y < 0 || x + w > width || y + h > height) {
+    throw new PixelRegionHashError(
+      'region_out_of_bounds',
+      `region at (${x}, ${y}) sized ${w} x ${h} does not lie inside the ${width} x ${height} ` +
+        'source; it is refused, never clamped'
+    );
+  }
+
+  const subtle = (globalThis as { crypto?: { subtle?: SubtleCrypto } }).crypto?.subtle;
+  if (!subtle || typeof subtle.digest !== 'function') {
+    throw new PixelRegionHashError(
+      'sha256_unavailable',
+      'SHA-256 is unavailable here (no crypto.subtle), so the region is not hashed; ' +
+        'no other hash stands in for it'
+    );
+  }
+
+  const rowBytes = w * 4;
+  const bytes = new Uint8Array(rowBytes * h);
+  for (let row = 0; row < h; row++) {
+    // Image row `y + row`, counted from the top; where `data` stores it.
+    const imageRow = y + row;
+    const storedRow = origin === 'top-left' ? imageRow : height - 1 - imageRow;
+    const start = (storedRow * width + x) * 4;
+    bytes.set(data.subarray(start, start + rowBytes), row * rowBytes);
+  }
+  const digest = await subtle.digest('SHA-256', bytes);
+  const sha256 = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join(
+    ''
+  );
+  return { sha256, region: { x, y, width: w, height: h }, pixelCount: w * h };
+}

@@ -1,0 +1,109 @@
+name: Scene Bridge
+
+# The scene package's own verdict: packages/ui-bridge-scene's unit suite held
+# to a floor of executed tests, and its raycast occluder filter shown able to
+# fail (plan 2026-12-05-ui-bridge-scene-adapter-for-webgl-worlds, Phase 1).
+#
+# The display name is spelled exactly `Scene Bridge` because the claim anchor
+# resolves this workflow by its display name: renaming it strands the anchor.
+#
+# A GREEN HERE IS A VERDICT ON THE SCENE SUITE ALONE. This is not a required
+# check and never attests a ui-bridge sha; ci.yml keeps that role (policy
+# a-selected-green-is-its-own-verdict).
+#
+# WHERE IT RUNS: the hosted `ubuntu-24.04` floor only, never routed to the
+# self-hosted pool (plan D3), a choice made for the whole workflow rather than
+# for today's jsdom-only `unit` job. Hosted runners cost nothing on this public
+# repo; a scene rendered under test is rendered in software (Chromium's bundled
+# SwiftShader), which is CPU-bound, so the workflow stays off the fleet's CPU
+# lane, where agent spawns outrank CI; and the anchor's freshness then waits on
+# no pool's queue. Pinned rather than `ubuntu-latest`, which became Ubuntu
+# 26.04, where Playwright's Chromium does not run (README, "Where the Linux
+# jobs run"). scripts/check-ci-routing.py reads only routed jobs, so this plain
+# `runs-on` passes it.
+#
+# WHEN IT RUNS: every pull request and every push to `main`, with NO path
+# filter, so every `main` commit gets a run; and by hand.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time per ref. The next push to a pull request cancels that PR's
+# run in progress; a `main` run is never cancelled in progress, because a
+# cancelled newest `main` run reads Unresolved on the anchor. Only a PENDING run
+# is ever replaced: a group holds one running and one pending run, and a newly
+# queued run cancels the pending one and becomes the newest itself.
+concurrency:
+  group: scene-bridge-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      # As in ci.yml's jobs, the npm cache is restored and saved only on a
+      # GitHub-hosted runner. This job never runs anywhere else (D3); the guard
+      # is kept so that stays true if it is ever routed.
+      - name: Use Node.js 22.x
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22.x
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          package-manager-cache: ${{ runner.environment == 'github-hosted' }}
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        env:
+          # The ui-bridge tsup DTS worker needs more heap than node's default
+          # on a hosted runner (publish.yml's and qontinui-ci.yml's Build steps
+          # say how that was measured); without it the build dies with
+          # ERR_WORKER_OUT_OF_MEMORY.
+          NODE_OPTIONS: --max-old-space-size=6144
+        # publish.yml's topological build chain, ending with the scene package:
+        # cli-args is the leaf, headless bundles it, ui-bridge imports
+        # headless's types, and the scene package peers on ui-bridge.
+        run: |
+          npm run build --workspace=packages/ui-bridge-cli-args --if-present
+          npm run build --workspace=packages/ui-bridge-headless --if-present
+          npm run build --workspace=packages/ui-bridge --if-present
+          npm run build --workspace=packages/ui-bridge-scene --if-present
+
+      - name: Floor counter self-test
+        # Pins test-support/assert-no-skipped-tests.mjs, including the
+        # --min-passed floor the step after next applies. It runs FIRST: a
+        # regression in that counter would not turn the floor red, it would
+        # turn it QUIET.
+        run: node test-support/assert-no-skipped-tests.test.mjs
+
+      - name: Unit tests
+        # vitest exits 0 when tests are skipped or todo, so its status alone
+        # proves nothing about how many ran; the JSON report is what the floor
+        # reads.
+        working-directory: packages/ui-bridge-scene
+        run: npx vitest run --reporter=default --reporter=json --outputFile.json=.unit-report.json
+
+      - name: Unit floor (at least 30 passed; none pending, todo or failed)
+        # Fails below 30 passed, or on any pending, todo or failed test, from
+        # vitest's own counters; a missing counter is UNKNOWN (exit 2), never a
+        # pass. The 30 is met by the plan's enumerated test matrix.
+        working-directory: packages/ui-bridge-scene
+        run: node ../../test-support/assert-no-skipped-tests.mjs .unit-report.json --min-passed=30
+
+      - name: Raycast mutation check
+        # Swaps the line marked `MUTATION-SITE: occluder-filter` for a mutant
+        # in which a nearer hit by another object no longer blocks the point,
+        # runs the suite, restores the file and checks its sha256. It passes
+        # only when at least one test fails under the mutant, and names them.
+        working-directory: packages/ui-bridge-scene
+        run: node scripts/mutation-check.mjs

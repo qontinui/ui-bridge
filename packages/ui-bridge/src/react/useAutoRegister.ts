@@ -19,6 +19,7 @@ import { trackElementBbox } from './bbox-tracker';
 import { classString } from '../core/class-name';
 import { computeElementFingerprint } from '../core/element-fingerprint';
 import { isBridgeInvisible } from '../core/registry';
+import { isGeometryElement } from '../core/geometry-element';
 import { isInspectorPanelRecord } from '../core/inspector-panel';
 import {
   hasRedactionBoundaryBelow,
@@ -1214,9 +1215,11 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           : generateBackgroundImageId(element);
         if (id === base) return true;
         // `registerMediaInRegistry` counts any other holder as taken.
+        // A geometry-backed holder whose host is this canvas holds its id
+        // (`registerMediaInRegistry` counts it as taken too).
         return isFirstFreeNumberedId(id, base, (candidate) => {
           const holder = registry.getElement(candidate);
-          return holder !== undefined && holder.element !== element;
+          return holder !== undefined && (holder.element !== element || isGeometryElement(holder));
         });
       };
       let dropped = true;

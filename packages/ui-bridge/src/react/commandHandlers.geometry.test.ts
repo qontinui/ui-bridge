@@ -1,0 +1,496 @@
+/**
+ * The relay command handlers on geometry-backed elements — plan
+ * `2026-12-05-ui-bridge-scene-adapter-for-webgl-worlds`, Phase 1 (D1).
+ *
+ * The relay (`executeCommand`, the path qontinui-web and the runner's WS route
+ * drive) is a second, separate implementation of every element read and
+ * action. A geometry element (a 3D entity drawn in a canvas) registers on the
+ * canvas every entity of its scene shares, so each relay read must take the
+ * entity's identity from its registration and its state from its reading, and
+ * no action may land on the canvas. The host fixture's own reads are
+ * distinctive (`core/__fixtures__/geometry-scene.ts`), so a read that falls
+ * through to the canvas fails a literal assertion here.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { executeCommand, type BridgeAccess } from './commandHandlers';
+import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
+import { enableDevControls, resetDevControlsForTest } from '../core/dev-controls';
+import type { CustomAction } from '../core/types';
+import { READING_STATE_RECT, makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
+
+/** What `getPageSummary` handed the summary generator, per call: id and tag. */
+const { summaryInputs } = vi.hoisted(() => ({
+  summaryInputs: [] as Array<Array<{ id: string; tagName: string }>>,
+}));
+
+// A pass-through wrapper: the summary is generated as before, and the rows it
+// was generated from are recorded, because the summary itself reads `tagName`
+// only to detect a table.
+vi.mock('../ai/summary-generator', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../ai/summary-generator')>();
+  return {
+    ...original,
+    generatePageSummary: (...args: Parameters<typeof original.generatePageSummary>) => {
+      summaryInputs.push(args[0].map((e) => ({ id: e.id, tagName: e.tagName })));
+      return original.generatePageSummary(...args);
+    },
+  };
+});
+
+const emptyBridge: BridgeAccess = {
+  elements: [],
+  getElement: () => undefined,
+  components: [],
+  workflows: [],
+};
+
+/** The no-DOM-node message every own-node read answers with (`geometryNoNodeMessage`). */
+function noNode(id: string): string {
+  return `Element ${id} is a geometry element (a 3D entity drawn in a canvas): it has no DOM node of its own to read`;
+}
+
+const UNMEASURED_ARIA_LABEL = {
+  unmeasured: [
+    {
+      kind: 'attribute',
+      name: 'aria-label',
+      code: 'capability_unavailable_in_build',
+      detail: 'this row carries no DOM node to read an attribute from',
+    },
+  ],
+  attributes: {},
+};
+
+function recordingAction(id: string, calls: unknown[], answer: unknown = { ok: id }): CustomAction {
+  return {
+    id,
+    handler: (params?: unknown) => {
+      calls.push(params);
+      return answer;
+    },
+  };
+}
+
+type Loose = Record<string, unknown> & {
+  success?: boolean;
+  error?: string;
+  code?: string;
+  failureDetails?: { errorCode?: string; context?: Record<string, unknown> };
+};
+
+async function run(action: string, payload: Record<string, unknown>): Promise<Loose> {
+  return (await executeCommand(action, payload, emptyBridge)) as Loose;
+}
+
+describe('relay executeCommand — geometry-backed elements', () => {
+  let host: HTMLCanvasElement;
+  /** Every pointer, mouse, click and focus event the host canvas received. */
+  let hostEvents: string[];
+
+  beforeEach(() => {
+    resetGlobalRegistry();
+    host = makeSceneHost();
+    hostEvents = [];
+    for (const type of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'focus']) {
+      host.addEventListener(type, () => hostEvents.push(type));
+    }
+  });
+
+  afterEach(() => {
+    resetDevControlsForTest();
+    resetGlobalRegistry();
+    document.body.innerHTML = '';
+  });
+
+  describe('executeElementAction', () => {
+    it('refuses a built-in verb with the typed element-kind refusal and never touches the canvas', async () => {
+      const calls: unknown[] = [];
+      getGlobalRegistry().registerElement('plot-1', host, {
+        geometry: () => reading(),
+        customActions: { select: recordingAction('select', calls) },
+      });
+
+      const res = await run('executeElementAction', { id: 'plot-1', request: { action: 'click' } });
+
+      expect(res.success).toBe(false);
+      expect(res.error).toBe(
+        'click is not supported on a geometry element (a 3D entity drawn in a canvas) — ' +
+          'it has no DOM node; only its custom actions dispatch (select).'
+      );
+      expect(res.failureDetails?.errorCode).toBe('UNSUPPORTED_ACTION');
+      expect(res.failureDetails?.context).toEqual({ action: 'click', refusal: 'element-kind' });
+      expect(hostEvents).toEqual([]);
+      expect(calls).toEqual([]);
+    });
+
+    it('dispatches one of its own custom actions to its handler', async () => {
+      const calls: unknown[] = [];
+      getGlobalRegistry().registerElement('plot-2', host, {
+        geometry: () => reading(),
+        customActions: { select: recordingAction('select', calls, { picked: 'plot-2' }) },
+      });
+
+      const res = await run('executeElementAction', {
+        id: 'plot-2',
+        request: { action: 'select', params: { additive: true } },
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.action).toBe('select');
+      expect(res.elementId).toBe('plot-2');
+      expect(res.result).toEqual({ picked: 'plot-2' });
+      expect(calls).toEqual([{ additive: true }]);
+      expect(hostEvents).toEqual([]);
+    });
+
+    it('refuses a custom action when the reading says hidden, though the canvas is visible', async () => {
+      const calls: unknown[] = [];
+      getGlobalRegistry().registerElement('plot-3', host, {
+        geometry: () => reading({ visible: false, visibilityReason: 'hidden' }),
+        customActions: { select: recordingAction('select', calls) },
+      });
+
+      const res = await run('executeElementAction', {
+        id: 'plot-3',
+        request: { action: 'select' },
+      });
+
+      expect(res.success).toBe(false);
+      expect(res.error).toBe('Element plot-3 exists but is not visible');
+      expect(res.failureDetails?.errorCode).toBe('ELEMENT_NOT_VISIBLE');
+      expect(calls).toEqual([]);
+    });
+
+    it('takes its preconditions from the reading: a display:none canvas does not stop it', async () => {
+      host.style.display = 'none';
+      const calls: unknown[] = [];
+      getGlobalRegistry().registerElement('plot-4', host, {
+        geometry: () => reading(),
+        customActions: { select: recordingAction('select', calls) },
+      });
+
+      const res = await run('executeElementAction', {
+        id: 'plot-4',
+        request: { action: 'select' },
+      });
+
+      expect(res.success).toBe(true);
+      expect(calls).toEqual([undefined]);
+    });
+
+    it("keeps a handler's typed error code, as the executor does", async () => {
+      getGlobalRegistry().registerElement('plot-err', host, {
+        geometry: () => reading(),
+        customActions: {
+          select: {
+            id: 'select',
+            handler: () => {
+              throw Object.assign(new Error('entity gone'), { code: 'ENTITY_GONE', entity: 7 });
+            },
+          },
+        },
+      });
+
+      const res = await run('executeElementAction', {
+        id: 'plot-err',
+        request: { action: 'select' },
+      });
+
+      expect(res.success).toBe(false);
+      expect(res.error).toBe('Action failed: entity gone');
+      expect(res.code).toBe('ENTITY_GONE');
+      expect(res.failureDetails?.context).toEqual({
+        action: 'select',
+        code: 'ENTITY_GONE',
+        entity: 7,
+      });
+    });
+
+    it('refuses a geometry drop target before anything is dispatched', async () => {
+      getGlobalRegistry().registerElement('plot-dt', host, { geometry: () => reading() });
+      const handle = document.createElement('div');
+      Object.defineProperty(handle, 'offsetParent', {
+        configurable: true,
+        get: () => document.body,
+      });
+      document.body.appendChild(handle);
+      getGlobalRegistry().registerElement('el-handle', handle, { type: 'generic' });
+      const handleEvents: string[] = [];
+      for (const type of ['pointerdown', 'mousedown']) {
+        handle.addEventListener(type, () => handleEvents.push(type));
+      }
+
+      for (const params of [
+        { target: { elementId: 'plot-dt' }, steps: 1, holdDelay: 0, releaseDelay: 0 },
+        { targetId: 'plot-dt', steps: 1, holdDelay: 0, releaseDelay: 0 },
+      ]) {
+        const res = await run('executeElementAction', {
+          id: 'el-handle',
+          request: { action: 'drag', params },
+        });
+        expect(res.success).toBe(false);
+        expect(res.error).toBe(
+          'drag target plot-dt is a geometry element (a 3D entity drawn in a canvas): it has no DOM node to drop onto'
+        );
+        expect(res.failureDetails?.context).toEqual({ action: 'drag', refusal: 'element-kind' });
+      }
+      expect(handleEvents).toEqual([]);
+      expect(hostEvents).toEqual([]);
+    });
+  });
+
+  describe('reads', () => {
+    it('getElementState answers the reading and projects nothing off the canvas', async () => {
+      getGlobalRegistry().registerElement('plot-s', host, { geometry: () => reading() });
+
+      const res = await run('getElementState', { id: 'plot-s', attributes: ['aria-label'] });
+
+      expect(res.id).toBe('plot-s');
+      expect(res.rect).toEqual(READING_STATE_RECT);
+      expect(res.isVisible).toBe(true);
+      expect(res.isEnabled).toBe(true);
+      expect(res.projection).toEqual(UNMEASURED_ARIA_LABEL);
+    });
+
+    it("getElementReactState never reads the canvas's React internals", async () => {
+      (host as unknown as Record<string, unknown>)['__reactProps$scene'] = { 'data-world': 'city' };
+      getGlobalRegistry().registerElement('plot-r', host, { geometry: () => reading() });
+
+      const res = await run('getElementReactState', { id: 'plot-r' });
+
+      expect(res).toEqual({
+        props: {},
+        fiberState: [],
+        componentName: undefined,
+        note: 'Geometry element (a 3D entity drawn in a canvas): it has no DOM node, so no React internals are reachable from it',
+      });
+    });
+
+    it('find/discover rows take tag, role and name from the registration; projections are unmeasured', async () => {
+      getGlobalRegistry().registerElement('plot-d', host, {
+        geometry: () => reading(),
+        label: 'Red cube',
+        role: 'button',
+      });
+
+      const res = await run('discover', { attributes: ['aria-label'], skipSettle: true });
+      const rows = res.elements as Array<Record<string, unknown>>;
+      const row = rows.find((e) => e.id === 'plot-d');
+
+      expect(row?.tagName).toBe('geometry');
+      expect(row?.role).toBe('button');
+      expect(row?.accessibleName).toBe('Red cube');
+      expect(row?.projection).toEqual(UNMEASURED_ARIA_LABEL);
+
+      const byRole = await run('find', { role: 'img', skipSettle: true });
+      expect((byRole.elements as Array<{ id: string }>).map((e) => e.id)).toEqual([]);
+    });
+
+    it('getElementTree takes tag and text from the registration, never the canvas', async () => {
+      host.textContent = 'fallback text';
+      getGlobalRegistry().registerElement('plot-t', host, {
+        geometry: () => reading(),
+        label: 'Red cube',
+      });
+      getGlobalRegistry().registerElement('plot-u', host, { geometry: () => reading() });
+
+      const res = await run('getElementTree', {});
+
+      expect(res.tree).toEqual([
+        { id: 'plot-t', tag: 'geometry', text: 'Red cube' },
+        { id: 'plot-u', tag: 'geometry', text: 'plot-u' },
+      ]);
+    });
+
+    it('getPageSummary hands the summary a row tagged geometry, not canvas', async () => {
+      getGlobalRegistry().registerElement('plot-sum', host, {
+        geometry: () => reading(),
+        label: 'Red cube',
+      });
+      summaryInputs.length = 0;
+
+      await run('getPageSummary', { skipSettle: true });
+
+      expect(summaryInputs).toEqual([[{ id: 'plot-sum', tagName: 'geometry' }]]);
+    });
+
+    it('getElementStyles and getElementStateStyles refuse: there is no node to read', async () => {
+      getGlobalRegistry().registerElement('plot-st', host, { geometry: () => reading() });
+
+      const styles = await run('getElementStyles', { id: 'plot-st' });
+      expect(styles).toEqual({
+        success: false,
+        error: noNode('plot-st'),
+        code: 'UB-UNKNOWN-ERROR',
+      });
+
+      const stateStyles = await run('getElementStateStyles', { id: 'plot-st' });
+      expect(stateStyles).toEqual({
+        success: false,
+        error: noNode('plot-st'),
+        code: 'UB-UNKNOWN-ERROR',
+      });
+    });
+
+    it('assert_element reads no attribute, class or text off the canvas', async () => {
+      host.textContent = 'fallback text';
+      getGlobalRegistry().registerElement('plot-as', host, { geometry: () => reading() });
+
+      const res = await run('assert_element', {
+        elementId: 'plot-as',
+        spec: {
+          visible: true,
+          text: 'fallback text',
+          attributes: { 'aria-label': 'Scene' },
+          classList: { has: ['play-area'] },
+        },
+      });
+
+      expect(res.passed).toBe(false);
+      expect(res.checked).toBe(4);
+      expect(res.failures).toEqual([
+        { field: 'text', expected: 'fallback text', actual: '', kind: 'exact' },
+        { field: 'attributes.aria-label', expected: 'Scene', actual: null, kind: 'exact' },
+        { field: 'classList.has', expected: 'play-area', actual: '', kind: 'contains' },
+      ]);
+    });
+  });
+
+  describe('commands that would act on the canvas', () => {
+    it('highlightElement refuses rather than outlining the canvas', async () => {
+      getGlobalRegistry().registerElement('plot-h', host, { geometry: () => reading() });
+
+      const res = await run('highlightElement', { id: 'plot-h' });
+
+      expect(res).toEqual({
+        success: false,
+        error:
+          'Element plot-h is a geometry element (a 3D entity drawn in a canvas): it has no DOM node to outline',
+      });
+      expect(host.style.outline).toBe('');
+    });
+
+    it('aiExecute refuses a built-in verb on a geometry best match and never clicks the canvas', async () => {
+      getGlobalRegistry().registerElement('plot-ai', host, {
+        geometry: () => reading(),
+        label: 'Red cube',
+        role: 'button',
+      });
+
+      const res = await run('aiExecute', { instruction: 'click Red cube', skipSettle: true });
+
+      expect(res.success).toBe(false);
+      expect(res.errorCode).toBe('UNSUPPORTED_ACTION');
+      expect(res.error).toBe(
+        'click is not supported on geometry element plot-ai (a 3D entity drawn in a canvas): ' +
+          'it has no DOM node; invoke one of its custom actions instead'
+      );
+      expect(hostEvents).toEqual([]);
+    });
+
+    it('pageScroll names no container for a geometry element', async () => {
+      const scrolls: unknown[] = [];
+      host.scrollBy = ((options: ScrollToOptions) => {
+        scrolls.push(options);
+      }) as typeof host.scrollBy;
+      getGlobalRegistry().registerElement('plot-sc', host, { geometry: () => reading() });
+
+      const res = await run('pageScroll', { elementId: 'plot-sc', top: 40 });
+
+      expect(res.success).toBe(false);
+      expect(res.error).toBe('pageScroll container not found: plot-sc');
+      expect(res.code).toBe('ELEMENT_NOT_FOUND');
+      expect(scrolls).toEqual([]);
+    });
+
+    it('mediaOverride finds no media node behind a geometry element', async () => {
+      enableDevControls('explicit');
+      getGlobalRegistry().registerElement('plot-m', host, { geometry: () => reading() });
+
+      const res = await run('mediaOverride', { elementId: 'plot-m', src: '/c.png' });
+
+      expect(res.success).toBe(false);
+      expect(res.code).toBe('TARGET_NOT_FOUND');
+      expect(res.error).toBe('no registered element plot-m');
+    });
+  });
+
+  describe('waits', () => {
+    it('waitForElementRegistered matches the entity, never the canvas', async () => {
+      host.style.display = 'none';
+      getGlobalRegistry().registerElement('plot-v', host, { geometry: () => reading() });
+      getGlobalRegistry().registerElement('plot-null', host, {
+        geometry: () => reading({ rect: null, visible: false, inViewport: false }),
+      });
+      const wait = (payload: Record<string, unknown>) =>
+        run('waitForElementRegistered', { pollMs: 50, timeoutMs: 100, ...payload });
+
+      // The canvas's test id and aria-label are not the entity's.
+      expect((await wait({ predicate: { testId: 'scene-canvas' } })).reason).toBe('timeout');
+      expect((await wait({ predicate: { label: 'scene' } })).reason).toBe('timeout');
+      // Nor do they make the entity the closest match of a wait that times out.
+      const byCanvas = await wait({
+        predicate: { testId: 'scene-canvas' },
+        requirement: 'visible',
+      });
+      expect([byCanvas.reason, byCanvas.closestMatch]).toEqual(['timeout', undefined]);
+      // Visible and laid out by the READING, although the canvas is display:none.
+      const visible = await wait({ predicate: { id: 'plot-v' }, requirement: 'visible' });
+      expect((visible.element as { id: string }).id).toBe('plot-v');
+      const laidOut = await wait({ predicate: { id: 'plot-v' }, requirement: 'has-layout' });
+      expect((laidOut.element as { id: string }).id).toBe('plot-v');
+      // A null reading rect has no layout, whatever the canvas's 800x600.
+      host.style.display = '';
+      const noLayout = await wait({ predicate: { id: 'plot-null' }, requirement: 'has-layout' });
+      expect(noLayout.reason).toBe('timeout');
+      expect((noLayout.closestMatch as { id: string }).id).toBe('plot-null');
+    });
+
+    it('waitForElementByCondition matches tag, title and text against the entity', async () => {
+      host.style.display = 'none';
+      getGlobalRegistry().registerElement('plot-w', host, {
+        geometry: () => reading(),
+        customActions: { click: recordingAction('click', []) },
+      });
+      getGlobalRegistry().registerElement('plot-hidden', host, {
+        geometry: () => reading({ visible: false, visibilityReason: 'hidden' }),
+        customActions: { click: recordingAction('click', []) },
+      });
+      getGlobalRegistry().registerElement('plot-noclick', host, { geometry: () => reading() });
+      const wait = (payload: Record<string, unknown>) =>
+        run('waitForElementByCondition', { timeout_ms: 100, ...payload });
+      const matchedId = (res: Loose) =>
+        res.matched === true ? (res.element as { id: string }).id : null;
+
+      expect(matchedId(await wait({ selector: { type: 'geometry', id: 'plot-w' } }))).toBe(
+        'plot-w'
+      );
+      expect(matchedId(await wait({ selector: { type: 'canvas' } }))).toBeNull();
+      expect(matchedId(await wait({ selector: { title: 'scene title' } }))).toBeNull();
+      expect(
+        matchedId(
+          await wait({ selector: { id: 'plot-w' }, condition: 'text-matches', text_match: 'scene' })
+        )
+      ).toBeNull();
+      // Visible by the reading although the canvas is display:none; hidden by
+      // the reading whatever the canvas says.
+      expect(matchedId(await wait({ selector: { id: 'plot-w' }, condition: 'visible' }))).toBe(
+        'plot-w'
+      );
+      expect(
+        matchedId(await wait({ selector: { id: 'plot-hidden' }, condition: 'visible' }))
+      ).toBeNull();
+      // Clickable exactly when its own `click` custom action would dispatch.
+      expect(matchedId(await wait({ selector: { id: 'plot-w' }, condition: 'clickable' }))).toBe(
+        'plot-w'
+      );
+      expect(
+        matchedId(await wait({ selector: { id: 'plot-hidden' }, condition: 'clickable' }))
+      ).toBeNull();
+      expect(
+        matchedId(await wait({ selector: { id: 'plot-noclick' }, condition: 'clickable' }))
+      ).toBeNull();
+    });
+  });
+});

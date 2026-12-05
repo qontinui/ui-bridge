@@ -24,6 +24,7 @@ import {
 } from './alias-generator';
 import { getGlobalAnnotationStore } from '../annotations';
 import { getGlobalRegistry } from '../core/registry';
+import { GEOMETRY_TAG_NAME, geometryName, isGeometryElement } from '../core/geometry-element';
 import { serializeElementCustomActions } from '../core/element-actions';
 import { truncateCodePoints } from '../core/text';
 import { answersToNamedType, impliedAriaRole, isElementKind } from '../core/element-kind';
@@ -558,7 +559,22 @@ export class SearchEngine {
     let value: string | undefined;
     let name: string | undefined;
 
-    if ('getState' in element && typeof element.getState === 'function') {
+    if (isGeometryElement(element as RegisteredElement)) {
+      // A geometry-backed element (`core/geometry-element`) has no node of
+      // its own: its `element` is the host canvas every entity of its scene
+      // shares, so nothing is read off it here — its tag, role and name come
+      // from its registration, as `serializeRegisteredElement` reports them.
+      // (The §4.6 verdict below still reads the host: an entity drawn inside
+      // a redacted canvas is inside that boundary.)
+      const entry = element as RegisteredElement;
+      state = getState ? getState(entry) : entry.getState();
+      textContent = state.textContent || entry.label || undefined;
+      tagName = GEOMETRY_TAG_NAME;
+      roleAttr = entry.role || undefined;
+      role = roleAttrForMatching(roleAttr) ?? undefined;
+      ariaLabel = geometryName(entry);
+      labelText = entry.label || undefined;
+    } else if ('getState' in element && typeof element.getState === 'function') {
       // RegisteredElement — prefer getState() data over direct DOM queries
       // to be resilient when DOM refs are stale or inaccessible
       state = getState ? getState(element) : element.getState();
@@ -1831,7 +1847,15 @@ export class SearchEngine {
     if (container) {
       // Try actual DOM containment
       try {
-        if ('getState' in searchable.element && 'getState' in container.element) {
+        // A geometry container has no node of its own — its `element` is the
+        // host canvas its whole scene shares — so `canvas.contains(canvas)`
+        // would make every entity of the scene its "DOM child". Its
+        // containment is decided by the spatial arm, on reader rects.
+        if (
+          'getState' in searchable.element &&
+          'getState' in container.element &&
+          !isGeometryElement(container.element as RegisteredElement)
+        ) {
           const containerEl = (container.element as RegisteredElement).element;
           const targetEl = (searchable.element as RegisteredElement).element;
           if (containerEl && targetEl && containerEl.contains(targetEl)) {
@@ -2007,7 +2031,13 @@ export class SearchEngine {
   private inferIconAliases(element: DiscoveredElement | RegisteredElement): string[] {
     try {
       let el: HTMLElement | null = null;
-      if ('getState' in element && typeof element.getState === 'function') {
+      // A geometry element's `element` is its host canvas (shared by its whole
+      // scene): the canvas's classes and icon children are not the entity's.
+      if (
+        'getState' in element &&
+        typeof element.getState === 'function' &&
+        !isGeometryElement(element as RegisteredElement)
+      ) {
         el = (element as RegisteredElement).element;
       }
       if (!el) return [];

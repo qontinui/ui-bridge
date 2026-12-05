@@ -16,6 +16,7 @@
 import type { RegisteredElement } from './types';
 import { getGlobalRegistry } from './registry';
 import { computeElementFingerprint, findNearestRegisteredElement } from './element-fingerprint';
+import { geometryFingerprint, geometryIdentifier, isGeometryElement } from './geometry-element';
 import { withSiblingIndexPass } from './sibling-index';
 import {
   buildElementResolution,
@@ -113,6 +114,21 @@ function buildSemanticPath(element: HTMLElement): string | undefined {
  * so it can be resolved later even after DOM replacement.
  */
 export function createStableRef(element: RegisteredElement): StableElementRef {
+  // A geometry-backed element has no node of its own (`element.element` is
+  // the host canvas every entity shares), so its ref is built from its id:
+  // a fingerprint no DOM hash can equal and a path that matches no node.
+  // Read off the host, every entity would carry the canvas's ref.
+  if (isGeometryElement(element)) {
+    return {
+      id: element.id,
+      idStrategy: 'geometry',
+      primaryId: element.id,
+      fingerprint: geometryFingerprint(element.id),
+      semanticPath: geometryIdentifier(element.id).selector,
+      stableId: undefined,
+      lastSeenAt: Date.now(),
+    };
+  }
   const fingerprint = computeElementFingerprint(element.element);
   const semanticPath = buildSemanticPath(element.element) ?? element.element.tagName.toLowerCase();
 
@@ -216,6 +232,9 @@ function tryFingerprint(ref: StableElementRef): RegisteredElement | null {
   return withSiblingIndexPass(() => {
     for (const el of registry.getAllElements()) {
       if (!el.mounted || !el.element.isConnected) continue;
+      // A geometry element's node is its shared host: hashing it would
+      // resolve the host's own ref to whichever entity comes first.
+      if (isGeometryElement(el)) continue;
       if (computeElementFingerprint(el.element).hash === fingerprint) return el;
     }
     return null;
