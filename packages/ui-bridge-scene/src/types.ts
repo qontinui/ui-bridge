@@ -117,3 +117,61 @@ export interface SceneEntry {
   capabilities: { readback: boolean; timeControl: boolean };
   entities: SceneEntityEntry[];
 }
+
+/**
+ * A rectangle of the readback's render target, in whole pixels, origin at the
+ * target's TOP-LEFT corner: the entity's `projectedBounds`, taken relative to
+ * the canvas and multiplied by the viewport's `dpr`, widened to whole pixels
+ * and clipped to the target.
+ */
+export interface SceneReadbackRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * The stability control: the with-entity state rendered a second time, after
+ * the ablation, and hashed again.
+ */
+export interface SceneReadbackStability {
+  /** `true` when the second with-entity render hashed exactly as the first. */
+  stable: boolean;
+  /** SHA-256 of the region in the second with-entity render. */
+  repeatSha256: string;
+}
+
+/** What every `readback` answer carries, whatever its verdict. */
+export interface SceneReadbackReading {
+  entityId: string;
+  /** SHA-256 of the region's RGBA bytes (rows top to bottom) with the entity drawn. */
+  sha256: string;
+  /** SHA-256 of the same region rendered with ONLY the entity hidden: the ablation. */
+  backgroundSha256: string;
+  region: SceneReadbackRegion;
+  /** The render target the region was read from: the drawing buffer's size. */
+  target: { width: number; height: number };
+  /** The renderer that drew the three renders, as provenance names it. */
+  renderer: string;
+  backend: 'webgl2' | 'webgpu';
+  /** The scene's frame (provenance `frame`) when the readback was taken. */
+  frame: number;
+  stability: SceneReadbackStability;
+}
+
+/**
+ * The answer of the scene component's `readback` action.
+ *
+ * - `verdict: 'differs'`, `differs: true`: the entity put pixels in its region
+ *   (its region differs from the ablation).
+ * - `verdict: 'equal'`, `differs: false`: the region is the same with and
+ *   without it, so it drew nothing there (an entity behind a wall).
+ * - `verdict: 'unknown'`, `differs: null`: the same state did not render the
+ *   same twice, so no comparison means anything. Both with-entity hashes are
+ *   reported (`sha256`, `stability.repeatSha256`). Never read as either answer.
+ */
+export type SceneReadback =
+  | (SceneReadbackReading & { verdict: 'differs'; differs: true })
+  | (SceneReadbackReading & { verdict: 'equal'; differs: false })
+  | (SceneReadbackReading & { verdict: 'unknown'; differs: null; unknownReason: 'unstable' });
