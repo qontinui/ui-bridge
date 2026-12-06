@@ -149,10 +149,12 @@ describe('injected execute("controlBatch") · runs component actions in the page
   /**
    * Boots the runtime, then registers the scene on the registry it made: the
    * bootstrap installs its own global registry, so a component registered
-   * before it is not on the page.
+   * before it is not on the page. Each test then reads the runtime off
+   * `window.__uiBridgeInjected` itself, so the `execute` it calls is the one
+   * the bootstrap published and no helper stands between the test and it.
    */
   async function bootScene() {
-    const api = await bootRuntime();
+    await bootRuntime();
     calls = [];
     let frozen = false;
     let frame = 0;
@@ -184,12 +186,12 @@ describe('injected execute("controlBatch") · runs component actions in the page
         },
       ],
     });
-    return api;
   }
 
   it('freeze, step and a snapshot run in order, as one batch of three results', async () => {
-    const api = await bootScene();
-    const batch = (await api.execute('controlBatch', {
+    await bootScene();
+    const injected = window.__uiBridgeInjected!;
+    const batch = (await injected.execute('controlBatch', {
       actions: [
         sceneStep('time.freeze', { label: 'hold' }),
         sceneStep('time.step', { params: { n: 4 } }),
@@ -217,8 +219,9 @@ describe('injected execute("controlBatch") · runs component actions in the page
   }, 30_000);
 
   it('a refused action fails its step with its own code, and the batch stops there', async () => {
-    const api = await bootScene();
-    const batch = (await api.execute('controlBatch', {
+    await bootScene();
+    const injected = window.__uiBridgeInjected!;
+    const batch = (await injected.execute('controlBatch', {
       actions: [sceneStep('time.step', { params: { n: 1 } }), sceneStep('time.freeze')],
     })) as ControlBatchResponse;
 
@@ -246,8 +249,9 @@ describe('injected execute("controlBatch") · runs component actions in the page
   }, 30_000);
 
   it('a step on an unknown component answers inside the step, and the batch fails', async () => {
-    const api = await bootScene();
-    const batch = (await api.execute('controlBatch', {
+    await bootScene();
+    const injected = window.__uiBridgeInjected!;
+    const batch = (await injected.execute('controlBatch', {
       actions: [sceneStep('time.freeze', { componentId: 'scene:nope' }), { type: 'snapshot' }],
     })) as ControlBatchResponse;
 
@@ -273,8 +277,9 @@ describe('injected execute("controlBatch") · runs component actions in the page
   ])(
     'a step with %s fails as that step, and the steps after it still run',
     async (_name, malformed, problem) => {
-      const api = await bootScene();
-      const batch = (await api.execute('controlBatch', {
+      await bootScene();
+      const injected = window.__uiBridgeInjected!;
+      const batch = (await injected.execute('controlBatch', {
         actions: [malformed, sceneStep('time.freeze')],
         stop_on_error: false,
       })) as ControlBatchResponse;
@@ -291,9 +296,34 @@ describe('injected execute("controlBatch") · runs component actions in the page
     30_000
   );
 
+  it('a step with no componentId fails as that step, and the batch stops there by default', async () => {
+    await bootScene();
+    const injected = window.__uiBridgeInjected!;
+    const batch = (await injected.execute('controlBatch', {
+      actions: [{ type: 'componentAction', actionId: 'time.freeze' }, sceneStep('time.freeze')],
+    })) as ControlBatchResponse;
+
+    expect(batch.success).toBe(false);
+    expect(batch.code).toBe('UB-VALIDATION-ERROR');
+    expect(batch.completed).toBe(1);
+    expect(batch.failedCount).toBe(1);
+    expect(batch.skippedCount).toBe(1);
+    expect(batch.results).toHaveLength(1);
+    expect(batch.results[0]).toMatchObject({
+      index: 0,
+      type: 'componentAction',
+      success: false,
+      code: 'UB-VALIDATION-ERROR',
+    });
+    expect(batch.results[0].error).toContain('"componentId" is missing');
+    // The step after the malformed one never ran, and the malformed one ran nothing.
+    expect(calls).toEqual([]);
+  }, 30_000);
+
   it('requestId, timeoutMs and verifyEffect reach the executor, which is their one validator', async () => {
-    const api = await bootScene();
-    const batch = (await api.execute('controlBatch', {
+    await bootScene();
+    const injected = window.__uiBridgeInjected!;
+    const batch = (await injected.execute('controlBatch', {
       actions: [
         sceneStep('time.freeze', { requestId: 'req-1', verifyEffect: false }),
         sceneStep('time.freeze', { timeoutMs: -1 }),
