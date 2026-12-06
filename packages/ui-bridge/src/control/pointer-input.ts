@@ -3,7 +3,11 @@
  * for every click, the secondary- and middle-button clicks, and the JS half of
  * a hover. `DefaultActionExecutor` (`action-executor.ts`), the React relay
  * (`react/commandHandlers.ts`) and the combobox trigger (`combobox-select.ts`)
- * all call it, so a click lands the same way whichever door it came through.
+ * all call it, so a click lands the same way through each of those doors. One
+ * door does NOT: the standalone server's `clickByText` / `clickBySelector`
+ * (`server/handlers.ts`) still click with a native `el.click()`, whose event
+ * carries clientX/clientY 0 and no pointer events. That is a recorded
+ * follow-up, not covered by this module.
  *
  * ## The click
  *
@@ -26,7 +30,9 @@
  * pointer event carries {@link MOUSE_POINTER_ID}. `clickCount` repeats the
  * press and release (`detail` 1..n, with a `dblclick` after the second click,
  * where a browser sends it), and `holdDuration` is the time between a press and
- * its release.
+ * its release. One action holds the button for at most
+ * {@link MAX_HOLD_DURATION_MS} in total: with `clickCount` n, each press holds
+ * at most `floor(MAX_HOLD_DURATION_MS / n)`.
  *
  * ## The sdkDispatch boundary
  *
@@ -68,7 +74,11 @@ export const MOUSE_POINTER_ID = 1;
 /** The most clicks one action dispatches; a larger `clickCount` is held to it. */
 export const MAX_CLICK_COUNT = 10;
 
-/** The longest press one click holds, in ms; a longer `holdDuration` is held to it. */
+/**
+ * The longest one action holds the button, in ms, summed over all its clicks:
+ * a longer `holdDuration` is held to it, and with `clickCount` n each press
+ * holds at most `floor(MAX_HOLD_DURATION_MS / n)` ({@link perPressHoldMs}).
+ */
 export const MAX_HOLD_DURATION_MS = 10_000;
 
 /** A viewport point, in CSS px. */
@@ -94,10 +104,16 @@ interface MouseState extends ButtonState {
  * A mouse event at `point`. Private to this module and called here only
  * directly, with a literal type: the ratchet checks both.
  *
- * No `view`: jsdom 23 refuses any `view` it did not create ("member view is not
- * of type Window", for `window` and `document.defaultView` alike), and the
- * plan's real-Chromium run fired React's `onClick` on a dispatched click built
- * without one; the plan's Phase 2 Chromium smoke is the standing proof.
+ * No `view`. Measured on jsdom 23.2.0 (2026-12-07): plain jsdom accepts as
+ * `view` its own window, its `document.defaultView`, and even another JSDOM
+ * instance's window, and refuses an object that is not a jsdom Window (Node's
+ * `globalThis`) with "member view is not of type Window". But under vitest's
+ * jsdom environment, where the unit tests run, `window`, `document.defaultView`
+ * and `globalThis` are all the Node global that vitest copied jsdom's members
+ * onto, and passing any of them throws that error, so every click would fail
+ * there. The plan's real-Chromium run fired React's `onClick` on a dispatched
+ * click built without `view`, and the plan's Phase 2 Chromium smoke is the
+ * standing proof.
  */
 function createMouseEvent(type: string, point: ClientPoint, state: MouseState): MouseEvent {
   return new MouseEvent(type, {
@@ -171,6 +187,17 @@ function holdDurationOf(value: unknown): number {
   return Math.min(Math.round(value), MAX_HOLD_DURATION_MS);
 }
 
+/**
+ * How long each press of one action holds, in whole ms: `holdDuration` as
+ * {@link holdDurationOf} reads it, but at most
+ * `floor(MAX_HOLD_DURATION_MS / clicks)`, so the action's TOTAL hold never
+ * exceeds {@link MAX_HOLD_DURATION_MS} (10 clicks of 10000 ms would otherwise
+ * hold for 100 s). `clicks` is the count {@link primaryClick} dispatches.
+ */
+export function perPressHoldMs(holdDuration: unknown, clicks: number): number {
+  return Math.min(holdDurationOf(holdDuration), Math.floor(MAX_HOLD_DURATION_MS / clicks));
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -219,15 +246,17 @@ export function primaryClickSync(element: Element, position?: MouseAction['posit
 /**
  * The primary click `options` describe, at `options.position` (the centre when
  * unset): `clickCount` press-and-release pairs, each press held for
- * `holdDuration` ms. Each press and each release is its own `sdkDispatch`
- * scope, and the hold is awaited between them, never inside one. Resolves once
+ * `holdDuration` ms, bounded so the whole action holds at most
+ * {@link MAX_HOLD_DURATION_MS} ({@link perPressHoldMs}). Each press and each
+ * release is its own `sdkDispatch` scope, and the hold is awaited between
+ * them, never inside one. Resolves once
  * the last release has been dispatched. `options.button` is not read: this is
  * the primary click; `rightClick` and `middleClick` are verbs of their own.
  */
 export async function primaryClick(element: Element, options?: MouseAction): Promise<void> {
   const point = clientPointOf(element, options?.position);
   const clicks = clickCountOf(options?.clickCount);
-  const holdMs = holdDurationOf(options?.holdDuration);
+  const holdMs = perPressHoldMs(options?.holdDuration, clicks);
   for (let detail = 1; detail <= clicks; detail++) {
     sdkDispatch(() => dispatchPrimaryPress(element, point, detail));
     if (holdMs > 0) await sleep(holdMs);
@@ -310,14 +339,16 @@ function findHoverableAncestor(element: Element): HTMLElement | null {
  * events alongside their mouse twins, so `onPointerEnter` and `onMouseEnter`
  * handlers both react. They are sent bubbling, so a listener on an
  * intermediate ancestor sees them too. They never set the CSS `:hover` flag;
- * `forced-hover.ts` does that half.
+ * `forced-hover.ts` does that half. The pointer events carry `button` -1 (no
+ * button changed state), as Chromium sends them; the mouse events carry 0.
  */
 function dispatchHoverEnter(element: Element, point: ClientPoint): void {
-  const none = { button: 0, buttons: 0 };
-  element.dispatchEvent(createPointerEvent('pointerover', point, none));
-  element.dispatchEvent(createMouseEvent('mouseover', point, none));
-  element.dispatchEvent(createPointerEvent('pointerenter', point, none));
-  element.dispatchEvent(createMouseEvent('mouseenter', point, none));
+  const pointerNone = { button: -1, buttons: 0 };
+  const mouseNone = { button: 0, buttons: 0 };
+  element.dispatchEvent(createPointerEvent('pointerover', point, pointerNone));
+  element.dispatchEvent(createMouseEvent('mouseover', point, mouseNone));
+  element.dispatchEvent(createPointerEvent('pointerenter', point, pointerNone));
+  element.dispatchEvent(createMouseEvent('mouseenter', point, mouseNone));
 }
 
 /**
