@@ -40,7 +40,7 @@ export const READBACK_SAMPLES = 4;
 interface WebGLContextLike {
   isContextLost(): boolean;
   /** `null` once the context is lost. */
-  getContextAttributes?(): { stencil?: boolean } | null;
+  getContextAttributes?(): { depth?: boolean; stencil?: boolean } | null;
 }
 
 /** What every driven renderer offers, read structurally. */
@@ -75,6 +75,8 @@ interface GPUDeviceLike {
 
 interface WebGPURendererLike extends RendererCore {
   isWebGPURenderer: true;
+  /** Whether the renderer was made with a depth buffer (three.js's `depth` parameter, Renderer.js:296). */
+  depth?: boolean;
   /** Whether the renderer was made with a stencil buffer (three.js's `stencil` parameter). */
   stencil?: boolean;
   /** three.js's own flag, set by its device-lost handler (never for `destroy()`). */
@@ -113,9 +115,11 @@ export interface ReadbackDriver {
   /** The drawing buffer, in device pixels. */
   drawingBuffer(): { width: number; height: number };
   /**
-   * A new offscreen target: RGBA8, sRGB, 4x MSAA, with depth, and with a
-   * stencil buffer exactly when the renderer has one, so an entity a stencil
-   * masks on screen is masked offscreen too.
+   * A new offscreen target: RGBA8, sRGB, 4x MSAA, with a depth buffer exactly
+   * when the renderer has one and a stencil buffer exactly when the renderer
+   * has one, so the target draws as the renderer's own framebuffer does: an app
+   * made with `depth: false` draws in painter's order offscreen as on screen,
+   * and an entity a stencil masks on screen is masked offscreen too.
    */
   target(width: number, height: number): RenderTarget;
   /** The RGBA bytes of `region` (top-left origin) of `target`, rows in {@link origin} order. */
@@ -157,20 +161,36 @@ function asRgbaBytes(view: ArrayBufferView, region: SceneReadbackRegion): Uint8A
   return bytes;
 }
 
-function targetOptions(stencilBuffer: boolean) {
+/** The renderer's own framebuffer: whether it has a depth buffer and a stencil buffer. */
+interface FramebufferBuffers {
+  depth: boolean;
+  stencil: boolean;
+}
+
+function targetOptions({ depth, stencil }: FramebufferBuffers) {
   return {
     samples: READBACK_SAMPLES,
     colorSpace: SRGBColorSpace,
     type: UnsignedByteType,
-    depthBuffer: true,
-    stencilBuffer,
+    depthBuffer: depth,
+    stencilBuffer: stencil,
   };
 }
 
-/** Whether a WebGL context was made with a stencil buffer. A lost one answers `null`: no. */
-function contextHasStencil(gl: WebGLContextLike): boolean {
-  if (typeof gl.getContextAttributes !== 'function') return false;
-  return gl.getContextAttributes()?.stencil === true;
+/**
+ * Whether a WebGL context was made with a depth buffer and with a stencil
+ * buffer (its `depth` and `stencil` attributes). A lost one answers `null`:
+ * neither.
+ */
+function contextBuffers(gl: WebGLContextLike): FramebufferBuffers {
+  const attributes =
+    typeof gl.getContextAttributes === 'function' ? gl.getContextAttributes() : null;
+  return { depth: attributes?.depth === true, stencil: attributes?.stencil === true };
+}
+
+/** Whether a WebGPURenderer was made with a depth buffer and with a stencil buffer. */
+function rendererBuffers(renderer: WebGPURendererLike): FramebufferBuffers {
+  return { depth: renderer.depth === true, stencil: renderer.stencil === true };
 }
 
 function drawingBufferOf(renderer: RendererCore): { width: number; height: number } {
@@ -196,7 +216,7 @@ function webglDriver(renderer: WebGLRendererLike): ReadbackDriver {
     settledLoss: async () => unreadable(),
     drawingBuffer: () => drawingBufferOf(renderer),
     target: (width, height) =>
-      new WebGLRenderTarget(width, height, targetOptions(contextHasStencil(renderer.getContext()))),
+      new WebGLRenderTarget(width, height, targetOptions(contextBuffers(renderer.getContext()))),
     read: async (target, region) => {
       // WebGL counts rows from the bottom.
       const y = target.height - region.y - region.height;
@@ -245,7 +265,7 @@ function webgpuDriver(renderer: WebGPURendererLike): ReadbackDriver | null {
       settledLoss: async () => unreadable(),
       drawingBuffer: () => drawingBufferOf(renderer),
       target: (width, height) =>
-        new RenderTarget(width, height, targetOptions(renderer.stencil === true)),
+        new RenderTarget(width, height, targetOptions(rendererBuffers(renderer))),
       read: async (target, region) => {
         // The WebGL2 backend reads with `readPixels`: rows counted from the bottom.
         const y = target.height - region.y - region.height;
@@ -283,7 +303,7 @@ function webgpuDriver(renderer: WebGPURendererLike): ReadbackDriver | null {
     },
     drawingBuffer: () => drawingBufferOf(renderer),
     target: (width, height) =>
-      new RenderTarget(width, height, targetOptions(renderer.stencil === true)),
+      new RenderTarget(width, height, targetOptions(rendererBuffers(renderer))),
     read: async (target, region) => {
       const view = await renderer.readRenderTargetPixelsAsync(
         target,
