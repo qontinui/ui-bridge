@@ -28,11 +28,14 @@ interface RendererLike {
 export type RendererIdentity = Pick<SceneProvenance, 'renderer' | 'rendererReason' | 'backend'>;
 
 /**
- * The identity each renderer was read under, once it could be read. A WebGL
- * context that is later lost answers `null` to every query, and the renderer
- * it named is still the one that drew the scene: provenance keeps naming it,
- * and it is the readback that refuses to read a lost context
- * (`readback_unavailable`), never the identity that goes blank.
+ * The identity each renderer was last read under, once it could be read. It
+ * answers only for a renderer whose fresh read names nothing: a WebGL context
+ * that is lost answers `null` to every query, and the renderer it named is
+ * still the one that drew the scene, so provenance keeps naming it, and it is
+ * the readback that refuses to read a lost context (`readback_unavailable`),
+ * never the identity that goes blank. A fresh read that names a renderer
+ * always wins, so a context restored on another adapter (a GPU switch, a
+ * driver reset to a software renderer) names the new one.
  */
 const identities = new WeakMap<object, RendererIdentity>();
 
@@ -93,18 +96,20 @@ function readIdentity(renderer: RendererLike): RendererIdentity {
 
 /**
  * The renderer's identity: the unmasked WebGL renderer string, or the WebGPU
- * adapter's info, with its backend. Kept once read (see `identities`).
+ * adapter's info, with its backend. Read afresh every time; the identity last
+ * read answers only when the fresh read names nothing (see `identities`).
  */
 export function rendererIdentity(gl: unknown): RendererIdentity {
   const renderer = gl as RendererLike | null | undefined;
   if (!renderer || typeof renderer !== 'object') {
     return { renderer: null, rendererReason: 'no-renderer', backend: 'none' };
   }
-  const known = identities.get(renderer);
-  if (known) return known;
   const read = readIdentity(renderer);
-  if (read.renderer !== null) identities.set(renderer, read);
-  return read;
+  if (read.renderer !== null) {
+    identities.set(renderer, read);
+    return read;
+  }
+  return identities.get(renderer) ?? read;
 }
 
 function vec(v: { x: number; y: number; z: number }): [number, number, number] {
