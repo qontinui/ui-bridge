@@ -31,12 +31,16 @@
  * `executablePath(` call) is the other half: scripts/check-browser-test-placement.mjs
  * refuses one outside a test:smoke file, in its own lint-and-test step.
  *
- * WHETHER. With no Playwright Chromium installed a gated test skips, which is
- * right on a developer box, in lint-and-test and on the .qontinui/ci.toml lane,
- * none of which install a browser. Under UI_BRIDGE_REQUIRE_CHROMIUM=1, which
- * ONLY those two jobs set, a missing Chromium THROWS instead: those runs exist
- * to execute them. `assert-no-skipped-tests.mjs` beside this file catches a test
- * that skips there for any other reason.
+ * WHETHER. With no Playwright Chromium installed a gated test skips: in
+ * lint-and-test and on the .qontinui/ci.toml lane, neither of which installs a
+ * browser, and on a developer box without one. A skip does not make every run
+ * green: a package whose `test:smoke` carries a floor fails a run in which its
+ * smokes skipped (`assert-no-skipped-tests.mjs --min-passed`). The scene
+ * package's does, so on such a box its `test:smoke`, and the root
+ * `npm run test:smoke` that runs it, fail. Under UI_BRIDGE_REQUIRE_CHROMIUM=1,
+ * which ONLY those two jobs set, a missing Chromium THROWS instead: those runs
+ * exist to execute them. `assert-no-skipped-tests.mjs` beside this file catches
+ * a test that skips there for any other reason.
  *
  * Plain .mjs with a .d.mts beside it, so a type-checked test inside a package
  * whose rootDir is `src` (ui-bridge-headless) can import it.
