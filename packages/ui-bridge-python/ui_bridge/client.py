@@ -250,6 +250,11 @@ class UIBridgeClient:
             log.completed(status=response.status_code, duration_ms=duration_ms)
             return result.get("data")
 
+        except UIBridgeError:
+            # Raised by the ``success: false`` branch above, which has already
+            # logged the answer; the generic handler below would log it again.
+            raise
+
         except httpx.HTTPStatusError as e:
             log.failed(
                 error_message=str(e),

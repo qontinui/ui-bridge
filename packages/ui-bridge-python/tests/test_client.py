@@ -1,11 +1,18 @@
 """Tests for ui_bridge client."""
 
+import json
 from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
 
 from ui_bridge.client import ActionFailedError, ElementNotFoundError, UIBridgeClient, UIBridgeError
+
+
+def _request_failures(log_file):
+    """The ``request_fail`` entries the client's logger wrote to *log_file*."""
+    entries = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+    return [entry for entry in entries if entry["event_type"] == "request_fail"]
 
 
 class TestUIBridgeClient:
@@ -462,6 +469,70 @@ class TestUIBridgeClientErrors:
                 client.click("btn-1")
 
             assert "Internal server error" in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        ("code", "raised"),
+        [(None, UIBridgeError), ("NOT_FOUND", ElementNotFoundError)],
+        ids=["generic", "not-found"],
+    )
+    def test_click_logs_a_success_false_answer_once(
+        self, client, mock_response, tmp_path, code, raised
+    ):
+        """A ``success: false`` answer is ONE failed request in the log.
+
+        ``_request`` logs the answer and then raises it; the raised error must
+        not be logged a second time on its way out (follow-up c76bd4b5).
+        """
+        log_file = tmp_path / "ui-bridge.jsonl"
+        client.enable_logging(level="debug", file_path=log_file)
+        mock_response.json.return_value = {
+            "success": False,
+            "error": "Internal server error",
+            "code": code,
+        }
+
+        with patch.object(client._client, "request", return_value=mock_response):
+            with pytest.raises(raised):
+                client.click("btn-1")
+
+        failed = _request_failures(log_file)
+        assert len(failed) == 1, failed
+        assert failed[0]["data"]["error"] == "Internal server error"
+        assert failed[0]["data"]["status"] == 200
+
+    def test_click_logs_an_http_error_status_once(self, client, mock_response, tmp_path):
+        """An HTTP error status is ONE failed request in the log, with its status."""
+        log_file = tmp_path / "ui-bridge.jsonl"
+        client.enable_logging(level="debug", file_path=log_file)
+        mock_response.status_code = 500
+        mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
+            "500 Internal Server Error",
+            request=httpx.Request("POST", "http://localhost:9876/ui-bridge/control"),
+            response=mock_response,
+        )
+
+        with patch.object(client._client, "request", return_value=mock_response):
+            with pytest.raises(httpx.HTTPStatusError):
+                client.click("btn-1")
+
+        failed = _request_failures(log_file)
+        assert len(failed) == 1, failed
+        assert failed[0]["data"]["status"] == 500
+
+    def test_click_logs_a_transport_failure_once(self, client, tmp_path):
+        """A transport failure is ONE failed request in the log."""
+        log_file = tmp_path / "ui-bridge.jsonl"
+        client.enable_logging(level="debug", file_path=log_file)
+
+        with patch.object(
+            client._client, "request", side_effect=httpx.ConnectError("connection refused")
+        ):
+            with pytest.raises(httpx.ConnectError):
+                client.click("btn-1")
+
+        failed = _request_failures(log_file)
+        assert len(failed) == 1, failed
+        assert failed[0]["data"]["error"] == "connection refused"
 
     def test_action_failed_error(self, client, mock_response):
         mock_response.json.return_value = {
