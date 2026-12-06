@@ -71,16 +71,20 @@ import { computeFingerprint, extractSourceLocation } from '../debug/error-finger
 import { hasNestedQuantifiers, getDefaultParamValidationMode } from '../core/param-schema';
 import { gateActionParams, type ParamGateRefusal } from '../core/param-gate';
 import {
-  dispatchHoverEnterChain,
   forcedHoverTiming,
   readHandlerErrorEnvelope,
   DefaultActionExecutor,
   getClickRefusal,
   refusedWhenNativelyDisabled,
   requestFormSubmit,
-  dispatchRightClick,
-  dispatchMiddleClick,
 } from '../control/action-executor';
+import {
+  dispatchHoverEnterChain,
+  dispatchMiddleClick,
+  dispatchRightClick,
+  primaryClick,
+  primaryClickSync,
+} from '../control/pointer-input';
 import {
   forcePseudoState,
   releaseHeldAfterDispatch,
@@ -1147,113 +1151,31 @@ async function awaitDOMSettledRelay(
 }
 
 /**
- * Dispatch a realistic pointer + mouse + click sequence on an element so
- * pointer-event-driven libraries (Radix UI Tabs/menus/dialogs, Reach,
- * Headless UI, etc.) respond. A bare `element.click()` fires only the
- * synthetic `click` MouseEvent — Radix triggers listen on `pointerdown`
- * (and never see `click` for their open/select logic), so the relay would
- * return success while nothing happened and the transition's `waitAfter`
- * would time out.
- *
- * Sequence (mirrors a real user tap/click):
- *   focus → pointerdown → mousedown → pointerup → mouseup → click
- *
- * Each event is `{ bubbles, cancelable, composed }` with primary-pointer /
- * left-button coordinates so capturing listeners on ancestors (Radix uses
- * capture-phase + bubbling) and `composed` shadow-DOM boundaries both see
- * it. A native `.click()` runs ONLY when the synthetic sequence could not
- * be dispatched (environments without event constructors): exactly one
- * `click` event ever reaches the element per relay click, never two.
+ * Focus a click's target first, as a real press does (its mousedown focuses
+ * the target) and as the relay always has, inside the SDK's scope: a blur this
+ * focus causes can fire a trusted `change` on the previously focused field,
+ * and that is the SDK's doing, not a human's (core/sdk-dispatch.ts).
  */
-function dispatchRealClick(el: HTMLElement): void {
-  // The whole sequence is the SDK's: the browser's trusted consequences of the
-  // dispatched click (a checkbox's `change`, a submit button's `submit`) fire
-  // synchronously inside it (core/sdk-dispatch.ts).
-  sdkDispatch(() => dispatchRealClickSequence(el));
+function focusForClick(el: Element): void {
+  sdkDispatch(() => {
+    try {
+      (el as HTMLElement).focus?.();
+    } catch {
+      /* focus can throw on detached / non-focusable nodes — ignore */
+    }
+  });
 }
 
-function dispatchRealClickSequence(el: HTMLElement): void {
-  try {
-    (el as HTMLElement).focus?.();
-  } catch {
-    /* focus can throw on detached / non-focusable nodes — ignore */
-  }
-
-  const rect = (() => {
-    try {
-      return el.getBoundingClientRect();
-    } catch {
-      return { left: 0, top: 0, width: 0, height: 0 } as DOMRect;
-    }
-  })();
-  const clientX = rect.left + rect.width / 2;
-  const clientY = rect.top + rect.height / 2;
-
-  const pointerInit = {
-    bubbles: true,
-    cancelable: true,
-    composed: true,
-    pointerId: 1,
-    button: 0,
-    buttons: 1,
-    isPrimary: true,
-    pointerType: 'mouse',
-    clientX,
-    clientY,
-  };
-  const mouseInit = {
-    bubbles: true,
-    cancelable: true,
-    composed: true,
-    button: 0,
-    buttons: 1,
-    clientX,
-    clientY,
-  };
-
-  // PointerEvent may be undefined in older jsdom — fall back to MouseEvent
-  // so the pointerdown/pointerup still bubble (Radix accepts either as long
-  // as the event type matches).
-  const makePointer = (type: string): Event => {
-    try {
-      if (typeof PointerEvent === 'function') {
-        return new PointerEvent(type, pointerInit);
-      }
-    } catch {
-      /* fall through to MouseEvent */
-    }
-    return new MouseEvent(type, mouseInit);
-  };
-  const makeMouse = (type: string): Event => new MouseEvent(type, mouseInit);
-
-  let sequenceDispatched = false;
-  try {
-    el.dispatchEvent(makePointer('pointerdown'));
-    el.dispatchEvent(makeMouse('mousedown'));
-    el.dispatchEvent(makePointer('pointerup'));
-    el.dispatchEvent(makeMouse('mouseup'));
-    el.dispatchEvent(makeMouse('click'));
-    sequenceDispatched = true;
-  } catch {
-    /* event construction unsupported — fall back to native click below */
-  }
-
-  // Native-click FALLBACK — only when the synthetic sequence could not be
-  // dispatched. Running it unconditionally delivered a SECOND `click` event
-  // on every relay click (the synthetic one above + this native one), which
-  // double-fired React onClick handlers: non-idempotent submits POSTed twice
-  // (duplicate coord policy rows ~8ms apart) and checkbox/switch controls
-  // double-toggled back to their original state, reading as "the click did
-  // nothing". A dispatched untrusted `click` runs standard activation
-  // behavior (form submit, checkbox toggle, label forwarding), so the plain
-  // controls the fallback was guarding keep working without it.
-  if (!sequenceDispatched) {
-    try {
-      el.click();
-    } catch {
-      /* native click unavailable — nothing more we can do */
-    }
-  }
+/**
+ * The relay's click for a caller that must return `void` (the page
+ * primitives' `doClick` adapter for `clickByText` / `clickBySelector`): the
+ * focus, then ONE primary click at the element's centre, delivered by the time
+ * this returns (`control/pointer-input.ts`, the sequence every executor, relay
+ * and combobox click shares).
+ */
+function relayClickSync(el: HTMLElement): void {
+  focusForClick(el);
+  primaryClickSync(el);
 }
 
 // Annotation store singleton (lazy-initialized)
@@ -2435,10 +2357,16 @@ export async function executeCommand(
 
         switch (request.action) {
           case 'click': {
-            // A `<details>` toggles only through its `<summary>`.
+            // A `<details>` toggles only through its `<summary>`. A refusal
+            // touched nothing, so it keeps a held hover, as the executor's does.
             const clickArm = clickTargetArm(dom);
-            if (!clickArm.ok) return createKindRefusalFailure(id, 'click', clickArm, startTime);
-            dispatchRealClick(clickArm.target);
+            if (!clickArm.ok)
+              return refuse(createKindRefusalFailure(id, 'click', clickArm, startTime));
+            // The shared primary-click sequence (`control/pointer-input.ts`) at
+            // `params.position` (the centre when unset), after the relay's
+            // focus — the executor's click, plus the focus a real press gives.
+            focusForClick(clickArm.target);
+            await primaryClick(clickArm.target, request.params as MouseAction | undefined);
             break;
           }
           case 'hoverClick': {
@@ -2449,19 +2377,33 @@ export async function executeCommand(
             // hovered). The same primitive as the executor's
             // `performHoverClick`: force the real CSS `:hover` state on the
             // target and its ancestors (`forced-hover.ts`), send the enter
-            // events for JS-driven reveals, wait for the transitions it started,
-            // then click. `hoverClick` is write-class, so the hold is released
-            // when it completes (the `finally` after this switch).
+            // events and the pointer move for JS-driven reveals, wait for the
+            // transitions it started, then click as `click` does — the hover
+            // and the click at one point. `hoverClick` is write-class, so the
+            // hold is released when it completes (the `finally` after this
+            // switch).
+            const mouse = request.params as MouseAction | undefined;
             const applied = await forcePseudoState(dom, 'hover', {
               ...forcedHoverTiming(request.params),
               registry: revealSource,
-              afterMark: () => dispatchHoverEnterChain(dom),
+              afterMark: () => dispatchHoverEnterChain(dom, mouse?.position),
             });
             forcedHover = { applied };
-            // `dispatchRealClick` ends with a native `dom.click()`, which a
-            // synthetic dispatch delivers regardless of `pointer-events` — the
-            // safety net for a hover rule in a sheet the page cannot read.
-            dispatchRealClick(dom);
+            // The click arm, as the executor's `performHoverClick` takes it
+            // through `performClick`: a `<details>` is clicked through its
+            // `<summary>`, and refused without one. The refusal touched
+            // nothing but the hover, which it reports and keeps.
+            const clickArm = clickTargetArm(dom);
+            if (!clickArm.ok)
+              return refuse({
+                ...createKindRefusalFailure(id, 'hoverClick', clickArm, startTime),
+                forcedHover,
+              });
+            // The click is dispatched on the element, which a dispatched event
+            // reaches whatever its `pointer-events` — the safety net for a
+            // hover rule in a sheet the page cannot read.
+            focusForClick(clickArm.target);
+            await primaryClick(clickArm.target, mouse);
             break;
           }
           case 'focus': {
@@ -2493,12 +2435,14 @@ export async function executeCommand(
           case 'hover': {
             // Force the real CSS `:hover` state and HOLD it (until `unhover`,
             // the next hover, a dispatched write-class action, or `holdMs`);
-            // the enter events cover JS-driven reveals. Same primitive as the
-            // executor's `hover`.
+            // the enter events and the pointer move, at `params.position` (the
+            // centre when unset), cover JS-driven reveals and canvas hover
+            // handlers. Same primitive as the executor's `hover`.
+            const position = (request.params as MouseAction | undefined)?.position;
             const applied = await forcePseudoState(dom, 'hover', {
               ...forcedHoverTiming(request.params),
               registry: revealSource,
-              afterMark: () => dispatchHoverEnterChain(dom),
+              afterMark: () => dispatchHoverEnterChain(dom, position),
             });
             forcedHover = { applied };
             break;
@@ -2644,9 +2588,21 @@ export async function executeCommand(
             arm.apply();
             break;
           }
-          case 'doubleClick':
-            dom.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+          case 'doubleClick': {
+            // Two clicks (`detail` 1, then 2) and the `dblclick` after the
+            // second, at `params.position`: the click sequence with a click
+            // count of 2, as the executor's `performDoubleClick`, behind the
+            // same click arm.
+            const clickArm = clickTargetArm(dom);
+            if (!clickArm.ok)
+              return refuse(createKindRefusalFailure(id, 'doubleClick', clickArm, startTime));
+            focusForClick(clickArm.target);
+            await primaryClick(clickArm.target, {
+              ...(request.params as MouseAction | undefined),
+              clickCount: 2,
+            });
             break;
+          }
           case 'rightClick':
             dispatchRightClick(dom, request.params as MouseAction | undefined);
             break;
@@ -3064,22 +3020,23 @@ export async function executeCommand(
     // their bodies with the standalone server dispatcher (`server/handlers.ts`)
     // via `server/page-primitives` (browser-safe, zero-dependency), so the
     // §4.6 redaction gates exist exactly once. This relay path supplies only
-    // its side-effect adapter (`dispatchRealClick`, `reactAwareFill`) and
-    // returns the bare data object (or `{ success: false, error }`) that
-    // `relayCommand` re-wraps.
+    // its side-effect adapter (`relayClickSync` — the shared primary-click
+    // sequence at the element's centre, after the relay's focus — and
+    // `reactAwareFill`) and returns the bare data object (or
+    // `{ success: false, error }`) that `relayCommand` re-wraps.
     case 'clickByText': {
       const { text, tag, exact } = payload as {
         text?: string;
         tag?: string;
         exact?: boolean;
       };
-      const r = clickByTextPrimitive(text, { tag, exact }, dispatchRealClick);
+      const r = clickByTextPrimitive(text, { tag, exact }, relayClickSync);
       return r.ok ? r.data : { success: false, error: r.error };
     }
 
     case 'clickBySelector': {
       const { selector, index } = payload as { selector?: string; index?: number };
-      const r = clickBySelectorPrimitive(selector, index, dispatchRealClick);
+      const r = clickBySelectorPrimitive(selector, index, relayClickSync);
       return r.ok ? r.data : { success: false, error: r.error };
     }
 
@@ -3687,7 +3644,10 @@ export async function executeCommand(
         // verb handled in the `executeElementAction` switch above.
         switch (parsed.action) {
           case 'click':
-            dispatchRealClick(dom);
+            // The shared primary-click sequence after the relay's focus, at the
+            // centre: an NL instruction names no point.
+            focusForClick(dom);
+            await primaryClick(dom);
             break;
           case 'type':
             if (dom instanceof HTMLInputElement || dom instanceof HTMLTextAreaElement) {

@@ -5,6 +5,7 @@
  */
 
 import { hasExplicitAriaRole } from '../core/aria-role';
+import { MOUSE_POINTER_ID } from './pointer-input';
 import type { DragAction } from './types';
 
 function sleep(ms: number): Promise<void> {
@@ -43,7 +44,7 @@ function createMouseEventAt(
 
 /**
  * Primary-button pointer event at absolute client coordinates — the drag
- * counterpart of `createPointerEvent` in `action-executor.ts`. Drag handlers written against
+ * counterpart of `createPointerEvent` in `pointer-input.ts`. Drag handlers written against
  * Pointer Events (`onPointerDown` / `onPointerMove`, dnd-kit, most modern
  * React drag code) never see a mouse-only sequence, so a drag must emit both,
  * pointer first, as a real browser does. Returns null where `PointerEvent`
@@ -56,7 +57,7 @@ function createPointerEventAt(
   buttons: number
 ): Event | null {
   if (typeof PointerEvent !== 'function') return null;
-  // No `view: window` — see the jsdom note in action-executor's createPointerEvent.
+  // No `view: window` — see the jsdom note at pointer-input's createMouseEvent.
   return new PointerEvent(type, {
     bubbles: true,
     cancelable: true,
@@ -68,7 +69,7 @@ function createPointerEventAt(
     pressure: buttons !== 0 ? 0.5 : 0,
     clientX,
     clientY,
-    pointerId: 1,
+    pointerId: MOUSE_POINTER_ID,
     pointerType: 'mouse',
     isPrimary: true,
   });

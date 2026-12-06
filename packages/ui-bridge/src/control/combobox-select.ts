@@ -38,6 +38,7 @@ import { queryByNonRoleOrRole } from '../core/interactive';
 import { opensListbox } from '../core/element-kind';
 import type { AutocompleteAction, SelectAction } from './types';
 import { sdkDispatch } from '../core/sdk-dispatch';
+import { primaryClick } from './pointer-input';
 import { applyValueMutation } from './value-mutation';
 
 /** Why a combobox select could not be completed. */
@@ -75,49 +76,18 @@ export function isComboboxLike(element: HTMLElement): boolean {
 }
 
 /**
- * Actuate a combobox trigger the way a real user does.
+ * Actuate a combobox trigger the way a real user does: the shared primary-click
+ * sequence at the trigger's centre (`pointer-input.ts`), the one every executor
+ * and relay click uses.
  *
- * A bare `element.click()` — which this implementation used to issue — fires
+ * A bare `element.click()` — which this implementation once issued — fires
  * only the synthetic `click` MouseEvent. Radix, Headless UI and most other
  * headless-select libraries open on `pointerdown` and never see `click` for
  * their open logic, so the trigger stayed shut and the retry loop then timed
  * out looking for a dropdown that was never asked to appear.
  */
-function actuateTrigger(element: HTMLElement): void {
-  const rect =
-    typeof element.getBoundingClientRect === 'function'
-      ? element.getBoundingClientRect()
-      : ({ left: 0, top: 0, width: 0, height: 0 } as DOMRect);
-  const clientX = rect.left + rect.width / 2;
-  const clientY = rect.top + rect.height / 2;
-
-  const make = (type: string, buttons: number): Event => {
-    const init = {
-      bubbles: true,
-      cancelable: true,
-      composed: true,
-      button: 0,
-      buttons,
-      clientX,
-      clientY,
-    };
-    // jsdom below a certain version has no PointerEvent constructor. Falling
-    // back to MouseEvent keeps the sequence dispatchable there; pointer-only
-    // handlers simply do not fire, which is a limitation of the environment
-    // rather than a silent difference in this code.
-    if (typeof PointerEvent === 'function') {
-      return new PointerEvent(type, { ...init, pointerType: 'mouse', isPrimary: true });
-    }
-    return new MouseEvent(type, init);
-  };
-
-  element.dispatchEvent(make('pointerdown', 1));
-  element.dispatchEvent(
-    new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
-  );
-  element.dispatchEvent(make('pointerup', 0));
-  element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
-  sdkDispatch(() => element.click());
+function actuateTrigger(element: HTMLElement): Promise<void> {
+  return primaryClick(element);
 }
 
 /**
@@ -251,20 +221,20 @@ export function findDropdownOption(
  * matching option. Resolves to a typed outcome — never to an unqualified
  * success.
  */
-export function comboboxSelect(
+export async function comboboxSelect(
   element: HTMLElement,
   options?: SelectAction
 ): Promise<ComboboxSelectOutcome> {
   const targetValue = Array.isArray(options?.value) ? options.value[0] : options?.value;
   if (!targetValue) {
-    return Promise.resolve({
+    return {
       ok: false,
       reason: 'no-value',
       message: "select on a combobox requires a 'value' parameter (the option to choose).",
-    });
+    };
   }
 
-  actuateTrigger(element);
+  await actuateTrigger(element);
 
   return new Promise<ComboboxSelectOutcome>((resolve) => {
     let attempts = 0;

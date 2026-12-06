@@ -201,6 +201,12 @@ import {
   type ForcedPseudoElementSource,
   type ForcedPseudoReport,
 } from './forced-hover';
+import {
+  dispatchHoverEnterChain,
+  dispatchMiddleClick,
+  dispatchRightClick,
+  primaryClick,
+} from './pointer-input';
 import { sdkDispatch } from '../core/sdk-dispatch';
 // The ONE inferrer and verb table (plan
 // `2026-11-09-an-elements-advertised-verbs-depend-on-which-path-found-it`).
@@ -359,10 +365,11 @@ const CLICK_LIKE_ACTIONS = new Set<string>([
  * UN-hovered reading, before `hoverClick` forces the hover (`forced-hover.ts`)
  * that flips such a control to `pointer-events: auto`, so refusing it there
  * would defeat its purpose. The waiver is also the safety net for a hover rule
- * the forced hover cannot reach (a cross-origin sheet): the click is a native
- * `element.click()`, which a synthetic dispatch delivers regardless of
- * `pointer-events`. A genuine `aria-disabled`/native `disabled` still blocks
- * it — only the pointer-events discriminator is waived.
+ * the forced hover cannot reach (a cross-origin sheet): the click is dispatched
+ * on the element (`pointer-input.ts`), and a dispatched event reaches its target
+ * whatever its `pointer-events`, as a native `element.click()` did. A genuine
+ * `aria-disabled`/native `disabled` still blocks it — only the pointer-events
+ * discriminator is waived.
  */
 const POINTER_EVENTS_TOLERANT_ACTIONS = new Set<string>(['hoverClick']);
 
@@ -446,34 +453,6 @@ function isForcedHoverResult(action: string, result: unknown): result is ForcedH
     result !== null &&
     'forcedHover' in result
   );
-}
-
-/**
- * Secondary-button click: the pointer pair around the mouse pair (so
- * pointer-only handlers fire first), then `contextmenu`. Exported so the React
- * IPC relay dispatches the same sequence as the HTTP executor.
- */
-export function dispatchRightClick(element: HTMLElement, options?: MouseAction): void {
-  const opts = { ...options, button: 'right' as const };
-  element.dispatchEvent(createPointerEvent('pointerdown', element, opts));
-  element.dispatchEvent(createMouseEvent('mousedown', element, opts));
-  element.dispatchEvent(createPointerEvent('pointerup', element, opts));
-  element.dispatchEvent(createMouseEvent('mouseup', element, opts));
-  element.dispatchEvent(createMouseEvent('contextmenu', element, opts));
-}
-
-/**
- * Middle-button click. Browsers fire `auxclick` (not `click`) for a
- * non-primary button, which is what React's `onAuxClick` listens for. Exported
- * for the React IPC relay, as `dispatchRightClick`.
- */
-export function dispatchMiddleClick(element: HTMLElement, options?: MouseAction): void {
-  const opts = { ...options, button: 'middle' as const };
-  element.dispatchEvent(createPointerEvent('pointerdown', element, opts));
-  element.dispatchEvent(createMouseEvent('mousedown', element, opts));
-  element.dispatchEvent(createPointerEvent('pointerup', element, opts));
-  element.dispatchEvent(createMouseEvent('mouseup', element, opts));
-  element.dispatchEvent(createMouseEvent('auxclick', element, opts));
 }
 
 type ValidatableControl = HTMLElement & { validity: ValidityState; name?: string };
@@ -944,161 +923,6 @@ function actionTargetState(target: HTMLElement | GeometryRegisteredElement): Ele
  */
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/**
- * Create a mouse event relative to an element's bounding rect
- */
-function createMouseEvent(type: string, element: HTMLElement, options?: MouseAction): MouseEvent {
-  const rect = element.getBoundingClientRect();
-  const x = options?.position?.x ?? rect.width / 2;
-  const y = options?.position?.y ?? rect.height / 2;
-
-  // NOTE: do NOT pass `view: window` here. Newer jsdom versions (>=23) reject
-  // a cross-realm `window` reference on the MouseEvent constructor with
-  // "member view is not of type Window", silently failing the dispatch chain.
-  // Real browsers don't need `view` for click delivery — this was a latent
-  // bug masked by tests that didn't assert `success` on click responses.
-  return new MouseEvent(type, {
-    bubbles: true,
-    cancelable: true,
-    button: options?.button === 'right' ? 2 : options?.button === 'middle' ? 1 : 0,
-    clientX: rect.left + x,
-    clientY: rect.top + y,
-  });
-}
-
-/**
- * Create a pointer event relative to an element's bounding rect.
- *
- * Mirrors `createMouseEvent` so the dispatch path stays symmetric. Used for the
- * Radix-style pointer-only handler fallback: components like
- * `<Tabs.Trigger>` listen for `pointerdown`/`pointerup` rather than
- * `mousedown`/`mouseup` + `click`, and a click sequence without pointer events
- * silently no-ops on them.
- *
- * In environments without a global `PointerEvent` constructor (older jsdom
- * versions), falls back to a `MouseEvent` of the same type — pointer-only
- * handlers won't fire there, but neither will they crash, which preserves the
- * existing test surface.
- */
-function createPointerEvent(type: string, element: HTMLElement, options?: MouseAction): Event {
-  const rect = element.getBoundingClientRect();
-  const x = options?.position?.x ?? rect.width / 2;
-  const y = options?.position?.y ?? rect.height / 2;
-  const button = options?.button === 'right' ? 2 : options?.button === 'middle' ? 1 : 0;
-  // `buttons` mask: 1=primary, 2=right, 4=middle. For "down" events the
-  // pressed button is set; for "up" events it's cleared. We mirror Playwright
-  // and keep it simple: down = button mask, up/other = 0.
-  const downBit = button === 2 ? 2 : button === 1 ? 4 : 1;
-  const buttons = type === 'pointerdown' ? downBit : 0;
-
-  if (typeof PointerEvent === 'function') {
-    // NOTE: do NOT pass `view: window` here. jsdom's PointerEvent constructor
-    // is stricter than its MouseEvent counterpart and rejects the cross-realm
-    // `window` reference with "member view is not of type Window". Native
-    // browsers don't need it for the event to dispatch correctly.
-    return new PointerEvent(type, {
-      bubbles: true,
-      cancelable: true,
-      composed: true,
-      button,
-      buttons,
-      clientX: rect.left + x,
-      clientY: rect.top + y,
-      pointerType: 'mouse',
-      isPrimary: true,
-    });
-  }
-  // Fallback: synthesize as a MouseEvent so environments without
-  // PointerEvent at least don't throw. Radix-style pointer handlers won't
-  // fire here, but the chain remains idempotent.
-  return new MouseEvent(type, {
-    bubbles: true,
-    cancelable: true,
-    button,
-    clientX: rect.left + x,
-    clientY: rect.top + y,
-  });
-}
-
-/**
- * Resolve the nearest hover-revealing ancestor of a control so a `hoverClick`
- * can activate the CSS rule that flips the control interactive.
- *
- * Strategy, in priority order:
- *   1. The nearest ancestor that carries the Tailwind `group` marker class
- *      (`group`, `group/<name>`) — `group-hover:` utilities are scoped to it.
- *      This is exactly the `ZoneHoverActions` pattern.
- *   2. Otherwise the nearest ancestor whose own computed style declares
- *      `pointer-events: none` (a hover-gated container that re-enables itself
- *      on `:hover`), which is the non-Tailwind equivalent.
- *
- * Walks at most `MAX_HOVER_ANCESTOR_DEPTH` levels so a deeply-nested control
- * never triggers an unbounded climb. Returns `null` when no hoverable
- * container is found (the target is then hovered directly, which still
- * activates a `:hover` rule on the element itself).
- */
-const MAX_HOVER_ANCESTOR_DEPTH = 12;
-
-export function findHoverableAncestor(element: HTMLElement): HTMLElement | null {
-  let pointerNoneCandidate: HTMLElement | null = null;
-  let current = element.parentElement;
-  let depth = 0;
-
-  while (current && depth < MAX_HOVER_ANCESTOR_DEPTH) {
-    // Tailwind `group` / `group/<name>` marker — the highest-signal match.
-    const cls = current.classList;
-    for (const token of cls) {
-      if (token === 'group' || token.startsWith('group/')) {
-        return current;
-      }
-    }
-
-    // Remember the first pointer-events:none ancestor as a fallback.
-    // `readInteractionBlockers` guards a throwing `getComputedStyle` itself
-    // (an unreadable value is never treated as `none`).
-    if (!pointerNoneCandidate && readInteractionBlockers(current).pointerEventsNone) {
-      pointerNoneCandidate = current;
-    }
-
-    current = current.parentElement;
-    depth += 1;
-  }
-
-  return pointerNoneCandidate;
-}
-
-/**
- * Fire the hover-enter event quartet on a single element. Pointer events are
- * dispatched alongside their mouse counterparts so both pointer-only
- * (`onPointerEnter`) and mouse-only (`onMouseEnter`) JS handlers react.
- * `pointerenter`/`mouseenter` do not bubble; `pointerover`/`mouseover` do —
- * dispatching both covers handlers attached either way. These events never
- * set the CSS `:hover` flag; `forced-hover.ts` does that half.
- *
- * Exported so the React IPC command-handler path
- * (`react/commandHandlers.ts`) reuses the exact hover synthesis the HTTP
- * action-executor path uses for `hover`/`hoverClick`, instead of duplicating it.
- */
-export function dispatchHoverEnter(element: HTMLElement): void {
-  element.dispatchEvent(createPointerEvent('pointerover', element));
-  element.dispatchEvent(createMouseEvent('mouseover', element));
-  element.dispatchEvent(createPointerEvent('pointerenter', element));
-  element.dispatchEvent(createMouseEvent('mouseenter', element));
-}
-
-/**
- * The JS half of a hover: enter events on the nearest hoverable ancestor, then
- * on the target — the natural pointer-enter order. Exported so the relay path
- * (`react/commandHandlers.ts`) sends exactly what the executor sends.
- */
-export function dispatchHoverEnterChain(element: HTMLElement): void {
-  const ancestor = findHoverableAncestor(element);
-  if (ancestor && ancestor !== element) {
-    dispatchHoverEnter(ancestor);
-  }
-  dispatchHoverEnter(element);
 }
 
 /**
@@ -3395,43 +3219,18 @@ export class DefaultActionExecutor implements ActionExecutor {
     }
   }
 
-  private performClick(clicked: HTMLElement, options?: MouseAction): void {
+  private async performClick(clicked: HTMLElement, options?: MouseAction): Promise<void> {
     // A `<details>` toggles only through its `<summary>`.
     const clickArm = clickTargetArm(clicked);
     if (!clickArm.ok) throw new ElementKindRefusalError(clickArm);
-    const element = clickArm.target;
-    // Pointer events fire FIRST so Radix-style pointer-only handlers
-    // (e.g. `<Tabs.Trigger>`, `<Switch>`) see them before mouse/click.
-    // They're cheap and idempotent on plain buttons that listen for `click`,
-    // so dispatching unconditionally is safe.
-    element.dispatchEvent(createPointerEvent('pointerdown', element, options));
-    element.dispatchEvent(createMouseEvent('mousedown', element, options));
-    element.dispatchEvent(createPointerEvent('pointerup', element, options));
-    element.dispatchEvent(createMouseEvent('mouseup', element, options));
-
-    // Use native click() which works with React's event delegation.
-    // dispatchEvent(new MouseEvent('click')) does NOT trigger React onClick
-    // because React 17+ delegates events at the root and doesn't intercept
-    // programmatically dispatched events. An SVG element has no click() — it
-    // is not an HTMLElement — so it gets the dispatched click, which is all a
-    // listener on it can receive; without this every click-like verb threw on
-    // a registered <svg>.
-    sdkDispatch(() => {
-      if (typeof element.click === 'function') {
-        element.click();
-      } else {
-        element.dispatchEvent(
-          new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })
-        );
-      }
-    });
-
-    // Anchor navigation fallback (native click already handles this,
-    // but keep for elements inside anchors where element !== anchor)
-    const anchor = element.closest('a');
-    if (anchor && anchor !== element && anchor.hasAttribute('href')) {
-      sdkDispatch(() => anchor.click());
-    }
+    // The shared primary-click sequence (`pointer-input.ts`), at
+    // `options.position` or the centre: pointer events first, so Radix-style
+    // pointer-only handlers (`<Tabs.Trigger>`, `<Switch>`) see them, then a
+    // dispatched click at the same point. That click bubbles, so React 19's
+    // root listener runs `onClick` for it (only a NON-bubbling dispatched click
+    // misses React), it runs activation behaviour, and it bubbles through an
+    // enclosing `<a href>`, which therefore needs no second click of its own.
+    await primaryClick(clickArm.target, options);
   }
 
   /**
@@ -3448,7 +3247,9 @@ export class DefaultActionExecutor implements ActionExecutor {
    * `hover`: force the target's real CSS `:hover` state — and its ancestors',
    * so a `group-hover:` rule keyed on a `.group` ancestor fires — through
    * `forced-hover.ts`, and send the enter events to the target and its nearest
-   * hoverable ancestor for JS-driven reveals. The hover is HELD until
+   * hoverable ancestor for JS-driven reveals, then the pointer move a canvas
+   * library acts on, all at `params.position` on the target (its centre when
+   * unset; `pointer-input.ts`). The hover is HELD until
    * `unhover`, the next `hover`/`hoverClick`, the completion of a dispatched
    * write-class action, or its TTL (`holdMs`, default 30 s, ceiling 300 s), so
    * a following `click` on a revealed control is not refused.
@@ -3459,10 +3260,11 @@ export class DefaultActionExecutor implements ActionExecutor {
     element: HTMLElement,
     params?: Record<string, unknown>
   ): Promise<ForcedHoverResult> {
+    const position = (params as MouseAction | undefined)?.position;
     const applied = await forcePseudoState(element, 'hover', {
       ...forcedHoverTiming(params),
       registry: this.revealSource(),
-      afterMark: () => dispatchHoverEnterChain(element),
+      afterMark: () => dispatchHoverEnterChain(element, position),
     });
     return { forcedHover: { applied } };
   }
@@ -3482,29 +3284,34 @@ export class DefaultActionExecutor implements ActionExecutor {
    *   1. Forces the real CSS `:hover` state on the target and its ancestors
    *      (`forced-hover.ts`: every `:hover` selector rewritten in place to `:is(:hover,[attr])`),
    *      so `group-hover:opacity-100 group-hover:pointer-events-auto` actually
-   *      apply, and sends the enter events for JS-driven reveals. Synthetic
-   *      events alone never set `:hover`; that is why this step exists.
+   *      apply, and sends the enter events and the pointer move for JS-driven
+   *      reveals. Synthetic events alone never set `:hover`; that is why this
+   *      step exists.
    *   2. Waits (bounded) for the transitions the hover started to finish.
-   *   3. Clicks.
+   *   3. Clicks, as `click` does.
+   * The hover and the click are at the same point: `params.position` on the
+   * target, or its centre when unset.
    *
    * `hoverClick` is write-class, so the forced hover is released when it
    * completes (`releaseAfter` in `executeAction`); the response carries the
    * apply and the verified release under `forcedHover`. When the hover rule
    * lives in a sheet the page cannot read (cross-origin), the control may stay
-   * `pointer-events: none`; the click still lands because it is a native
-   * `element.click()` and the pointer-events gate is waived for `hoverClick`.
+   * `pointer-events: none`; the click still lands because it is dispatched on
+   * the element, which a dispatched event reaches whatever its
+   * `pointer-events`, and the pointer-events gate is waived for `hoverClick`.
    */
   private async performHoverClick(
     element: HTMLElement,
     params?: Record<string, unknown>
   ): Promise<ForcedHoverResult> {
+    const options = params as MouseAction | undefined;
     const applied = await forcePseudoState(element, 'hover', {
       ...forcedHoverTiming(params),
       registry: this.revealSource(),
-      afterMark: () => dispatchHoverEnterChain(element),
+      afterMark: () => dispatchHoverEnterChain(element, options?.position),
     });
     try {
-      this.performClick(element, params as MouseAction | undefined);
+      await this.performClick(element, options);
     } catch (error) {
       // The hover WAS applied; the failure response must say so (see
       // `forcedHoverOnFailure`), exactly as the relay's does.
@@ -3514,10 +3321,9 @@ export class DefaultActionExecutor implements ActionExecutor {
     return { forcedHover: { applied } };
   }
 
-  private performDoubleClick(element: HTMLElement, options?: MouseAction): void {
-    this.performClick(element, options);
-    this.performClick(element, options);
-    element.dispatchEvent(createMouseEvent('dblclick', element, options));
+  /** Two clicks (`detail` 1, then 2) and the `dblclick` after the second, at one point. */
+  private performDoubleClick(element: HTMLElement, options?: MouseAction): Promise<void> {
+    return this.performClick(element, { ...options, clickCount: 2 });
   }
 
   private performRightClick(element: HTMLElement, options?: MouseAction): void {

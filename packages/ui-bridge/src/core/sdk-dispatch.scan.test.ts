@@ -67,9 +67,14 @@ const SRC = path.resolve(__dirname, '..');
 
 /**
  * Functions whose BODY is the dispatch, and which are only ever invoked
- * inside `sdkDispatch(...)` — checked below, not trusted.
+ * inside `sdkDispatch(...)` — checked below, not trusted. One may call
+ * another: a scoped-only function's body is itself inside the scope.
  */
-const SCOPED_ONLY_FUNCTIONS = new Set(['dispatchRealClickSequence']);
+const SCOPED_ONLY_FUNCTIONS = new Set([
+  'dispatchPrimaryClick',
+  'dispatchPrimaryPress',
+  'dispatchPrimaryRelease',
+]);
 
 /** Methods whose call can make the browser fire trusted events. */
 const ACTIVATION_METHODS = new Set(['click', 'requestSubmit', 'execCommand']);
@@ -86,14 +91,11 @@ const CLICK_EVENT_CLASSES = new Set(['MouseEvent', 'PointerEvent', 'DragEvent', 
  * below), so that every call to it is visible here.
  */
 const REVIEWED_BUILDERS = new Map<string, number>([
-  ['control/action-executor.ts::createMouseEvent', 0],
-  ['control/action-executor.ts::createPointerEvent', 0],
-  ['control/combobox-select.ts::make', 0],
   ['control/drag-sequence.ts::createMouseEventAt', 0],
   ['control/drag-sequence.ts::createPointerEventAt', 0],
   ['control/forced-hover.ts::make', 0],
-  ['react/commandHandlers.ts::makeMouse', 0],
-  ['react/commandHandlers.ts::makePointer', 0],
+  ['control/pointer-input.ts::createMouseEvent', 0],
+  ['control/pointer-input.ts::createPointerEvent', 0],
 ]);
 
 /**
@@ -803,7 +805,7 @@ describe('sdkDispatch ratchet', () => {
     it('a reviewed name used other than as a direct call: an export list, an alias, a callback', () => {
       const planted = emptyResult();
       scanSource(
-        'control/action-executor.ts',
+        'control/pointer-input.ts',
         [
           'function createMouseEvent(type: string, element: HTMLElement): MouseEvent {',
           '  return new MouseEvent(type);',
@@ -819,20 +821,20 @@ describe('sdkDispatch ratchet', () => {
       scanSource(
         'react/commandHandlers.ts',
         [
-          'function dispatchRealClickSequence(el: HTMLElement): void {',
+          'function dispatchPrimaryClick(el: HTMLElement): void {',
           '  el.click();',
           '}',
           'function plant(el: HTMLElement): void {',
-          '  [el].forEach(dispatchRealClickSequence);',
+          '  [el].forEach(dispatchPrimaryClick);',
           '}',
         ].join('\n'),
         planted
       );
       expect(planted.references.map((f) => f.where)).toEqual([
-        'control/action-executor.ts:4',
-        'control/action-executor.ts:5',
-        'control/action-executor.ts:6',
-        'control/action-executor.ts:7',
+        'control/pointer-input.ts:4',
+        'control/pointer-input.ts:5',
+        'control/pointer-input.ts:6',
+        'control/pointer-input.ts:7',
         'react/commandHandlers.ts:5',
       ]);
     });
@@ -840,7 +842,7 @@ describe('sdkDispatch ratchet', () => {
     it('a reviewed builder that builds from another variable, or is exported', () => {
       const planted = emptyResult();
       scanSource(
-        'control/action-executor.ts',
+        'control/pointer-input.ts',
         [
           'function createMouseEvent(type: string, element: HTMLElement): MouseEvent {',
           "  const other = 'click';",
@@ -857,11 +859,11 @@ describe('sdkDispatch ratchet', () => {
       ]);
       expect(
         builderProblems(planted, [
-          'control/action-executor.ts::createMouseEvent',
-          'control/action-executor.ts::createPointerEvent',
+          'control/pointer-input.ts::createMouseEvent',
+          'control/pointer-input.ts::createPointerEvent',
         ])
       ).toEqual([
-        'control/action-executor.ts::createPointerEvent: exported, so a call from another file goes unchecked',
+        'control/pointer-input.ts::createPointerEvent: exported, so a call from another file goes unchecked',
       ]);
     });
   });

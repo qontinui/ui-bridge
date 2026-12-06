@@ -106,6 +106,7 @@ import { composedAncestry, effectiveOpacity, shadowRootOf } from '../core/compos
 import { isHiddenVisibility } from '../core/element-state';
 import { standardActionEffect } from '../core/action-effect';
 import { isGeometryRow } from '../core/geometry-element';
+import { MOUSE_POINTER_ID } from './pointer-input';
 
 // ============================================================================
 // Types
@@ -991,7 +992,7 @@ function dispatchLeave(hold: Hold): void {
     if (type.startsWith('pointer') && typeof view.PointerEvent === 'function') {
       return new view.PointerEvent(type, {
         ...init,
-        pointerId: 1,
+        pointerId: MOUSE_POINTER_ID,
         pointerType: 'mouse',
         isPrimary: true,
       });

@@ -22,8 +22,9 @@
  * `./component-not-found`).
  *
  * The two dispatch paths differ ONLY in their side-effect adapters:
- *   - click mechanism: `el.click()` (standalone server) vs `dispatchRealClick`
- *     (React relay), and
+ *   - click mechanism: `el.click()` (standalone server) vs `relayClickSync` —
+ *     a focus, then the shared primary-click sequence of
+ *     `control/pointer-input.ts` at the element's centre (React relay), and
  *   - fill mechanism:  inline value mutation + input/change events (standalone
  *     server) vs `reactAwareFill` (React relay).
  * Each primitive takes that adapter as a callback. ALL validation, element
