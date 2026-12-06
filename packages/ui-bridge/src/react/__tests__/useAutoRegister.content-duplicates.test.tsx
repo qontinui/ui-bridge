@@ -12,6 +12,7 @@ import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import { registerContentInRegistry } from '../content-discovery';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { waitForScan } from './scan-wait';
 
 let mockBridge: UIBridgeContextValue | null = null;
 vi.mock('../UIBridgeProvider', () => ({
@@ -29,6 +30,11 @@ function Harness() {
   return null;
 }
 
+/**
+ * Past both debounces (0 ms) and the observer's microtask, with headroom. Only a
+ * STAYS-PUT check settles on it (see `./scan-wait`); a check that a row was
+ * registered polls for it with `waitForScan`.
+ */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 
 describe('useAutoRegister: one content id, several elements', () => {
@@ -60,47 +66,53 @@ describe('useAutoRegister: one content id, several elements', () => {
   it('numbers duplicates present at the first scan', async () => {
     document.body.innerHTML = '<h3>Featured</h3><h3>Featured</h3>';
     render(<Harness />);
-    await settle();
-    expect(
-      contentRows()
-        .map((e) => e.id)
-        .sort()
-    ).toEqual(['heading-3-featured', 'heading-3-featured-2']);
+    await waitForScan(() =>
+      expect(
+        contentRows()
+          .map((e) => e.id)
+          .sort()
+      ).toEqual(['heading-3-featured', 'heading-3-featured-2'])
+    );
   });
 
   it('gives a duplicate mounted after the first scan its own row', async () => {
     document.body.innerHTML = '<h3>Featured</h3>';
     render(<Harness />);
-    await settle();
-    expect(contentRows()).toHaveLength(1);
+    // The first scan has run, so the duplicate below mounts after it.
+    await waitForScan(() => expect(contentRows()).toHaveLength(1));
 
     const later = document.createElement('h3');
     later.textContent = 'Featured';
     document.body.appendChild(later);
-    await settle();
 
-    const rows = contentRows();
-    expect(rows).toHaveLength(2);
-    expect(rows.some((e) => e.element === later)).toBe(true);
+    await waitForScan(() => {
+      const rows = contentRows();
+      expect(rows).toHaveLength(2);
+      expect(rows.some((e) => e.element === later)).toBe(true);
+    });
   });
 
   it('gives a duplicate nested in a mounted subtree its own row', async () => {
     document.body.innerHTML = '<h3>Featured</h3>';
     render(<Harness />);
-    await settle();
+    // The first scan has run, so the card below mounts after it.
+    await waitForScan(() => expect(contentRows()).toHaveLength(1));
 
     const card = document.createElement('section');
     card.innerHTML = '<h3>Featured</h3>';
     document.body.appendChild(card);
-    await settle();
 
-    expect(contentRows().some((e) => e.element === card.firstElementChild)).toBe(true);
+    await waitForScan(() =>
+      expect(contentRows().some((e) => e.element === card.firstElementChild)).toBe(true)
+    );
   });
 
   it('does not number an authored id: the second element gets no row', async () => {
     document.body.innerHTML =
       '<p data-content-id="price">One</p><p data-content-id="price">Two</p>';
     render(<Harness />);
+    await waitForScan(() => expect(contentRows().map((e) => e.id)).toContain('price'));
+    // Stays put: the second element still has no row once the debounces have run.
     await settle();
     expect(contentRows().map((e) => e.id)).toEqual(['price']);
   });
@@ -116,21 +128,24 @@ describe('useAutoRegister: one content id, several elements', () => {
   it('an empty data-content-id is no authored id: the element is still numbered', async () => {
     document.body.innerHTML = '<h3>Featured</h3><h3 data-content-id="">Featured</h3>';
     render(<Harness />);
-    await settle();
-    expect(
-      contentRows()
-        .map((e) => e.id)
-        .sort()
-    ).toEqual(['heading-3-featured', 'heading-3-featured-2']);
+    await waitForScan(() =>
+      expect(
+        contentRows()
+          .map((e) => e.id)
+          .sort()
+      ).toEqual(['heading-3-featured', 'heading-3-featured-2'])
+    );
   });
 
   it('registers a surviving element once, however many scans see it', async () => {
     document.body.innerHTML = '<h3>Featured</h3>';
     render(<Harness />);
-    await settle();
+    // The first scan has run, so the rescan below sees a registered element.
+    await waitForScan(() => expect(contentRows()).toHaveLength(1));
     // An attribute change on an ancestor rescans its descendants. Several guards
     // overlap here, so this pins the whole path; `registering one element twice is one row` pins the holder check.
     document.body.setAttribute('class', 'rescan');
+    // Stays put: the count must still be one once the rescan's debounces have run.
     await settle();
     expect(contentRows()).toHaveLength(1);
   });
