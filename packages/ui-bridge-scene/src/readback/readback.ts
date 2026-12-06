@@ -28,7 +28,8 @@
  * hash:
  * - `entity_not_found`: no such entity in the scene;
  * - `entity_offscreen`: the entity has no region on screen (`offscreen`,
- *   `hidden`, or no whole render-target pixel inside its bounds);
+ *   `hidden`, or bounds that touch no render-target pixel: wholly outside the
+ *   target, or a line along pixel edges);
  * - `readback_redacted`: the scene's host is inside a `data-bridge-redact`
  *   boundary;
  * - `readback_requires_renderer`: no GPU renderer that identifies itself (L0:
@@ -204,7 +205,7 @@ export async function readback(request: ReadbackRequest): Promise<SceneReadback>
   if (region === null) {
     throw new SceneActionRefusal(
       'entity_offscreen',
-      `entity "${entityId}" covers no whole pixel of the drawing buffer`,
+      `entity "${entityId}" touches no pixel of the drawing buffer`,
       { entityId, visibility: entity.visibility }
     );
   }
