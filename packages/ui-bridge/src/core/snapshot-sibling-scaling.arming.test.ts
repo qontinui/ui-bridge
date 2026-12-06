@@ -18,9 +18,13 @@
  * N = 50 and 4N = 200 `<td>` in one `<tr>`, registered directly, it counts
  * the reads of the `<tr>`'s child list (`Element.prototype.children` with
  * `this` the `<tr>`) during one `createSnapshot`, registration excluded, and
- * requires the two counts to be EQUAL. Every sibling lookup reaches the list
- * through that getter, with the index and before it, so the count is exact
- * and no load can move it. Measured 2026-12-06 (jsdom 23.2, ui-bridge c4d413bb):
+ * requires the two counts to be EQUAL. Every sibling lookup at c4d413bb
+ * reaches the list through that getter, with the index and before it, so the
+ * count is exact and no load can move it. The sentinel guards ONLY lookups made
+ * through `.children`: a per-element rescan of one cached child list, or a
+ * `nextElementSibling` / `childNodes` walk, keeps both counts equal while the
+ * snapshot goes quadratic. A change that routes sibling lookups another way
+ * must move this sentinel to that seam. Measured 2026-12-06 (jsdom 23.2, ui-bridge c4d413bb):
  *   index on (head)                                    N=50: 3    N=200: 3
  *   index disabled (`withSiblingIndexPass` a no-op)    N=50: 200  N=200: 800
  *   index disabled (no pass around createSnapshot's    N=50: 200  N=200: 800
