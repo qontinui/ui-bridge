@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useUIRelationship, useUIRelationships } from '../useUIRelationship';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import type { RelationshipType } from '../../relationships/types';
 
 // Mock the UIBridgeProvider module to control what useUIBridgeOptional returns
 const mockUseUIBridgeOptional = vi.fn<() => UIBridgeContextValue | null>();
@@ -168,13 +169,14 @@ describe('useUIRelationship', () => {
     const bridgeContext = createMockBridgeContext(mockTracker);
     mockUseUIBridgeOptional.mockReturnValue(bridgeContext);
 
-    const { rerender } = renderHook(({ type }) => useUIRelationship('toggle-btn', 'panel', type), {
-      initialProps: { type: 'controls' as const },
-    });
+    const { rerender } = renderHook(
+      ({ type }: { type: RelationshipType }) => useUIRelationship('toggle-btn', 'panel', type),
+      { initialProps: { type: 'controls' } }
+    );
 
     expect(mockTracker.declare).toHaveBeenCalledTimes(1);
 
-    rerender({ type: 'toggles' as const });
+    rerender({ type: 'toggles' });
 
     expect(mockTracker.undeclare).toHaveBeenCalledTimes(1);
     expect(mockTracker.undeclare).toHaveBeenCalledWith('toggle-btn', 'panel', 'controls');

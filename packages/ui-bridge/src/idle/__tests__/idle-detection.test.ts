@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type { Mock } from 'vitest';
 import { NetworkIdleDetector } from '../network-idle';
 import { DOMSettlingDetector } from '../dom-settling';
 import { LoadingIndicatorDetector } from '../loading-indicators';
@@ -17,12 +18,12 @@ import { CompositeIdleDetector } from '../composite-idle';
 
 describe('NetworkIdleDetector', () => {
   let detector: NetworkIdleDetector;
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: Mock<typeof fetch>;
 
   beforeEach(() => {
     vi.useFakeTimers();
     // Install a mock fetch that returns controllable promises
-    mockFetch = vi.fn();
+    mockFetch = vi.fn<typeof fetch>();
     globalThis.fetch = mockFetch;
   });
 
@@ -31,9 +32,7 @@ describe('NetworkIdleDetector', () => {
     vi.useRealTimers();
   });
 
-  function createDetector(
-    config: Parameters<typeof NetworkIdleDetector.prototype.constructor>[0] = {}
-  ) {
+  function createDetector(config: ConstructorParameters<typeof NetworkIdleDetector>[0] = {}) {
     detector = new NetworkIdleDetector({ trackXHR: false, ...config });
     detector.install();
     return detector;
@@ -461,9 +460,7 @@ describe('DOMSettlingDetector', () => {
    * timers. We trigger mutations and flush promises to ensure callbacks fire.
    */
 
-  function createDetector(
-    config: Parameters<typeof DOMSettlingDetector.prototype.constructor>[0] = {}
-  ) {
+  function createDetector(config: ConstructorParameters<typeof DOMSettlingDetector>[0] = {}) {
     detector = new DOMSettlingDetector(config);
     detector.install();
     return detector;
@@ -749,9 +746,7 @@ describe('LoadingIndicatorDetector', () => {
     vi.useRealTimers();
   });
 
-  function createDetector(
-    config: Parameters<typeof LoadingIndicatorDetector.prototype.constructor>[0] = {}
-  ) {
+  function createDetector(config: ConstructorParameters<typeof LoadingIndicatorDetector>[0] = {}) {
     detector = new LoadingIndicatorDetector({
       checkAnimations: false,
       checkCursor: false,
@@ -1716,7 +1711,7 @@ describe('CompositeIdleDetector (integration with real signals)', () => {
   });
 
   it('should become busy when network fetch starts and idle when it completes', async () => {
-    const mockFetchFn = vi.fn();
+    const mockFetchFn = vi.fn<typeof fetch>();
     globalThis.fetch = mockFetchFn;
 
     composite = CompositeIdleDetector.create({

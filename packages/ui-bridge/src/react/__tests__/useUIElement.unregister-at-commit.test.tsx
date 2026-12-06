@@ -5,7 +5,6 @@
  * it would flush passive effects. Every expectation is a hand-written literal.
  */
 
-import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { UIBridgeRegistry } from '../../core/registry';
@@ -49,7 +48,7 @@ const until = (pred: () => boolean, what: string) =>
 
 function Btn({ id }: { id: string }) {
   const { ref } = useUIElement({ id, type: 'button', label: 'Go' });
-  return <button ref={ref as React.RefObject<HTMLButtonElement>}>Go</button>;
+  return <button ref={ref}>Go</button>;
 }
 
 function Parent({ show, id }: { show: boolean; id: string }) {

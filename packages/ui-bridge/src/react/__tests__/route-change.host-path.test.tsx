@@ -109,7 +109,8 @@ it('a host navigation keeps a useUIElement row and a registry.on subscriber', as
     </UIBridgeProvider>
   );
   await settle();
-  const registry = bridge!.registry;
+  const registry = bridge?.registry;
+  if (!registry) throw new Error('UIBridgeProvider exposed no registry to the probe');
   const status = view.getByTestId('status');
   expect(registry.getElement('shell.status')?.element).toBe(status);
   expect(registry.getElement('products.add')).toBeDefined();

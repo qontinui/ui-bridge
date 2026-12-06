@@ -14,6 +14,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Mock } from 'vitest';
 import { UIBridgeRegistry, getGlobalRegistry } from '../core/registry';
 import { requestFormSubmit } from '../control/action-executor';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
@@ -76,7 +77,7 @@ describe('passive capture', () => {
   let input: HTMLInputElement;
   let fetchMock: FetchMock;
   let handles: PassiveCaptureHandle[];
-  let warn: ReturnType<typeof vi.fn>;
+  let warn: Mock<(message: string) => void>;
   let handle: PassiveCaptureHandle;
 
   const start = (over: Partial<PassiveCaptureOptions> = {}) => {
@@ -117,7 +118,7 @@ describe('passive capture', () => {
     registry.registerElement('open-account', button);
     registry.registerElement('search-box', input);
     fetchMock = vi.fn(async () => jsonResponse(202, { recorded: true }));
-    warn = vi.fn();
+    warn = vi.fn<(message: string) => void>();
     handles = [];
   });
 

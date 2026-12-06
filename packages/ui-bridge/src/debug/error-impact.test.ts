@@ -16,6 +16,7 @@ function makeConsoleError(message: string, ts = Date.now()): AnyCapturedEvent {
     level: 'error',
     message,
     timestamp: ts,
+    url: 'http://localhost:3000/app',
     stack: `Error: ${message}\n    at App (src/App.tsx:10:5)`,
   };
 }
@@ -27,6 +28,7 @@ function makeReactError(message: string, ts = Date.now()): AnyCapturedEvent {
     stack: `Error: ${message}\n    at Component (src/Widget.tsx:5:3)`,
     componentStack: '\n    in Widget\n    in App',
     timestamp: ts,
+    url: 'http://localhost:3000/app',
   };
 }
 

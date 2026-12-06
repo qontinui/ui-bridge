@@ -16,6 +16,7 @@
 
 import { it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { getGlobalRegistry, resetGlobalRegistry, type UIBridgeRegistry } from '../core/registry';
+import type { SnapshotRegistrationMetadata } from '../core/types';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { observeAndSeed } from './seed-registry';
 
@@ -28,7 +29,7 @@ const emptyBridge: BridgeAccess = {
   workflows: [],
 };
 
-type Registration = { contentDropped?: number } & Record<string, unknown>;
+type Registration = SnapshotRegistrationMetadata;
 
 // jsdom lays nothing out, and content discovery skips an element with no box.
 beforeEach(() => {
@@ -67,7 +68,7 @@ function seed(html: string): UIBridgeRegistry {
 
 /** The `registration` block from all three emitters, in a fixed order. */
 async function registrations(registry: UIBridgeRegistry): Promise<Registration[]> {
-  const own = registry.createSnapshot().registration as Registration;
+  const own = registry.createSnapshot().registration;
   const relay = (
     (await executeCommand('getControlSnapshot', {}, emptyBridge)) as {
       registration: Registration;
@@ -147,7 +148,7 @@ it('at the cap, the snapshot states exactly how many rows were refused, and no t
   // 510 cells and a heading are 511 registrable elements against a cap of 500.
   const registry = seed(`<table><tr>${cells(510)}</tr></table><h1>Hero heading</h1>`);
   expect(contentRows(registry)).toHaveLength(500);
-  const registration = registry.createSnapshot().registration as Registration;
+  const registration = registry.createSnapshot().registration;
   expect(registration.contentDropped).toBe(11);
   // The count is a number; what the refused cells say reaches no field.
   expect(JSON.stringify(registration)).not.toMatch(/cell-509|Cell 509/i);

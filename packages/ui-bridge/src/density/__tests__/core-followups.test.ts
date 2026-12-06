@@ -733,7 +733,7 @@ describe('release-1 follow-ups: a mixed paginator in an unregistered landmark', 
 
   it('two mixed paginators in two unregistered landmarks under one section stay two pagers', () => {
     const pagers = densityAffordances(capture(page(2)), null).filter((a) => a.kind === 'pager');
-    expect(pagers.map((a) => a.members.length)).toEqual([5, 5]);
+    expect(pagers.map((a) => a.members?.length)).toEqual([5, 5]);
     expect(pagers.map((a) => a.id)).toEqual(['app.s.nav1.button-1', 'app.s.nav2.button-1']);
   });
 

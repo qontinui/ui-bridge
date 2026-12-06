@@ -15,7 +15,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { CentralTargetRegistry, createCtrEntry, resetGlobalCtr } from './ctr/registry';
-import type { CtrEntry } from './ctr/types';
+import type { CtrEntry, CtrEvent } from './ctr/types';
 import { getViableSelectors } from './ctr/self-healing';
 
 import { Recency, isSatisfiedBy, parseRecency, requiresFetch } from './core/recency';

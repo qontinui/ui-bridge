@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import type { Mock } from 'vitest';
 
 import type { AnyCapturedEvent, ConsoleCapturedEvent } from '../browser-capture-types';
 import { installConsoleCapture } from './console';
@@ -32,15 +33,16 @@ function emittedLevels(emit: ReturnType<typeof vi.fn>): ConsoleLevel[] {
 
 describe('installConsoleCapture', () => {
   let original: Snapshot;
-  let spies: Record<keyof Snapshot, ReturnType<typeof vi.fn>>;
+  type ConsoleMethod = (...data: unknown[]) => void;
+  let spies: Record<keyof Snapshot, Mock<ConsoleMethod>>;
 
   beforeEach(() => {
     spies = {
-      error: vi.fn(),
-      warn: vi.fn(),
-      debug: vi.fn(),
-      log: vi.fn(),
-      info: vi.fn(),
+      error: vi.fn<ConsoleMethod>(),
+      warn: vi.fn<ConsoleMethod>(),
+      debug: vi.fn<ConsoleMethod>(),
+      log: vi.fn<ConsoleMethod>(),
+      info: vi.fn<ConsoleMethod>(),
     };
     console.error = spies.error;
     console.warn = spies.warn;

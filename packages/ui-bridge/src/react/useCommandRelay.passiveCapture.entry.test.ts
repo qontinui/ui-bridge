@@ -51,7 +51,7 @@ describe('passive capture, entered through useCommandRelay', () => {
 
   it("a human's trusted toggle reaches the runner's observe route in its closed body shape", async () => {
     vi.useFakeTimers();
-    const fetchMock = vi.fn(async (url: string) => {
+    const fetchMock = vi.fn<typeof fetch>(async (url) => {
       const registering = url === REGISTER_URL;
       const body = registering
         ? { success: true, data: { appId: 'localhost:3000', journeyObserve: { admitted: true } } }
@@ -82,7 +82,7 @@ describe('passive capture, entered through useCommandRelay', () => {
 
     const observed = fetchMock.mock.calls
       .filter(([url]) => url === OBSERVE_URL)
-      .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>);
+      .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
     expect(observed).toEqual([
       {
         actionType: 'check',

@@ -1270,6 +1270,8 @@ describe('repeats', () => {
     const report = summarizeDensityRepeats(c, null, undefined, 1);
     expect(report.structureResolved).toBe(true);
     if (!report.structureResolved) return;
+    expect(report.repeatKeysResolved).toBe(true);
+    if (!report.repeatKeysResolved) return;
     expect([report.byBasis, report.shown, report.total, report.truncated]).toEqual([
       { path: 1, geometry: 1 },
       1,
