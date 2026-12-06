@@ -156,7 +156,13 @@ function unavailableCases(
         entityId: 'plot-0',
         renderer: leg.expect.renderer,
       });
-      expect(['context-lost', 'read-failed']).toContain(context.reason);
+      // A WebGL context reads lost the moment `loseContext()` returns, so on
+      // a WebGL2 backend the readback must name the loss. A WebGPU device's
+      // `lost` promise resolves on the content timeline, after `destroy()`
+      // returns, so a read can fail before the loss is visible: there a
+      // `read-failed` refusal is honest too. The report records which it was.
+      if (leg.expect.backend === 'webgl2') expect(context.reason).toBe('context-lost');
+      else expect(['context-lost', 'read-failed']).toContain(context.reason);
       task.meta.unavailableReason = String(context.reason);
     });
   });
