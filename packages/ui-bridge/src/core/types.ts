@@ -1680,13 +1680,62 @@ export interface WaitOptions {
 export interface ActionRequest {
   /** Action to execute */
   action: StandardAction | string;
-  /** Action parameters */
+  /**
+   * Action parameters. Each verb reads its own; a custom action's handler
+   * receives the whole object.
+   */
   params?: {
     /** Text to type */
     text?: string;
     /** Value to select */
     value?: string;
-    /** Scroll offset */
+    /**
+     * The point a pointer verb aims at, in CSS px from the element's border-box
+     * top-left (`{ x: 0, y: 0 }` is its top-left corner); the element's centre
+     * when unset, and an axis that is not a finite number falls back to the
+     * centre on its own. Every event the verb dispatches is at that one client
+     * point, so a canvas that hit-tests the event's own point (React Three
+     * Fiber raycasts from `offsetX` / `offsetY`) is hit where it was aimed. The
+     * events are dispatched on the element, not on whatever lies at the point:
+     * the point is neither hit-tested nor clamped to the element's box.
+     *
+     * Read by every pointer verb (`control/pointer-input.ts`):
+     * - `click`: per click, `pointerdown`, `mousedown`, `pointerup`, `mouseup`,
+     *   then a dispatched, bubbling `click`.
+     * - `doubleClick`: two clicks (`detail` 1, then 2), then `dblclick`.
+     * - `rightClick`: the secondary button's press and release, then
+     *   `contextmenu`.
+     * - `middleClick`: the auxiliary button's press and release, then
+     *   `auxclick`.
+     * - `hover`: the enter events (`pointerover`, `mouseover`, `pointerenter`,
+     *   `mouseenter`), then `pointermove` and `mousemove`.
+     * - `hoverClick`: the hover, then the click, at the same point.
+     *
+     * Every pointer event carries `pointerId` 1, and `buttons` is 0 from the
+     * release on. On a `<details>` the click lands on its `<summary>`, and the
+     * point is measured from the `<summary>`. `drag` reads `sourceOffset` /
+     * `targetOffset` instead, measured from the same origin.
+     */
+    position?: { x: number; y: number };
+    /**
+     * How many primary clicks `click` and `hoverClick` dispatch at `position`:
+     * a whole number from 1 to 10 (rounded, and a larger value is held to 10;
+     * absent, below 1 or not a finite number, 1). Each click is a press and a
+     * release, `detail` counts them 1..n, and a `dblclick` follows the second.
+     * `doubleClick` always clicks twice; `rightClick`, `middleClick` and
+     * `hover` do not read it.
+     */
+    clickCount?: number;
+    /**
+     * How long, in ms, each primary click holds the button between its press
+     * (`pointerdown`, `mousedown`) and its release (`pointerup`, `mouseup`,
+     * `click`): rounded, at most 10000; absent, 0, negative or not a finite
+     * number, no hold. Read by `click`, `doubleClick` and `hoverClick`, for
+     * every click; `rightClick`, `middleClick` and `hover` do not read it. Not
+     * the hover's `holdMs`, which is how long a forced hover stays held.
+     */
+    holdDuration?: number;
+    /** Scroll offset. Not a click point: no pointer verb reads it (they read `position`). */
     offset?: { x: number; y: number };
     /** Key modifiers */
     modifiers?: {

@@ -257,6 +257,49 @@ the `UB-*` family — a handler's vocabulary is not the SDK taxonomy.
 { "action": "click" }
 ```
 
+A pointer verb (`click`, `doubleClick`, `rightClick`, `middleClick`, `hover`,
+`hoverClick`) aims at one point and dispatches every event there: the
+element's centre, unless `position` aims it elsewhere.
+
+```json
+{
+  "action": "click",
+  "params": {
+    "position": { "x": 120, "y": 45 },
+    "clickCount": 1,
+    "holdDuration": 0
+  }
+}
+```
+
+| Param          | Read by                              | Meaning                                                                                                                                                                                                                                    |
+| -------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `position`     | every pointer verb                   | `{ "x", "y" }` in CSS px from the element's border-box top-left (`{ "x": 0, "y": 0 }` is its top-left corner). Unset, the element's centre; an axis that is not a finite number falls back to the centre on its own.                       |
+| `clickCount`   | `click`, `hoverClick`                | How many primary clicks: a whole number from 1 to 10 (rounded, and a larger value is held to 10; absent, below 1 or not a finite number, 1). `detail` counts them, and a `dblclick` follows the second. `doubleClick` always clicks twice. |
+| `holdDuration` | `click`, `doubleClick`, `hoverClick` | Milliseconds each click holds the button between its press and its release: rounded, at most 10000; absent, 0, negative or not a finite number, no hold. Not the hover's `holdMs`, which is how long a forced hover stays held.            |
+
+What each verb dispatches at that point:
+
+| Verb          | Events                                                                                                                                                                                                   |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `click`       | Per click: `pointerdown`, `mousedown`, `pointerup`, `mouseup`, then a dispatched, bubbling `click`                                                                                                       |
+| `doubleClick` | Two clicks (`detail` 1, then 2), then `dblclick`                                                                                                                                                         |
+| `rightClick`  | The secondary button's `pointerdown`, `mousedown`, `pointerup`, `mouseup`, then `contextmenu`                                                                                                            |
+| `middleClick` | The auxiliary button's `pointerdown`, `mousedown`, `pointerup`, `mouseup`, then `auxclick`                                                                                                               |
+| `hover`       | Forces the CSS `:hover` state; `pointerover`, `mouseover`, `pointerenter`, `mouseenter` (on the nearest hover-revealing ancestor, if there is one, then on the element), then `pointermove`, `mousemove` |
+| `hoverClick`  | The hover, then the click, at the same point                                                                                                                                                             |
+
+Every pointer event carries `pointerId: 1`, Chromium's always-active mouse id,
+which `setPointerCapture` accepts (so a handler that captures the pointer on
+`pointerdown` does not throw), and `buttons` is `0` from the release on. The
+events are dispatched on the element, not on whatever lies at the point: the
+point is neither hit-tested nor clamped to the element's box. A canvas that
+hit-tests the event's own point (React Three Fiber raycasts from `offsetX` /
+`offsetY`) is therefore hit where it was aimed. On a `<details>`, the click
+lands on its `<summary>`, and `position` is measured from the `<summary>`.
+`drag` takes `sourceOffset` / `targetOffset`, measured from the same top-left
+origin, and `params.offset` is not a click point: no pointer verb reads it.
+
 **type**
 
 ```json
