@@ -11,10 +11,10 @@
  * command fell through to `default` → `ACTION_NOT_SUPPORTED`.
  *
  * Fix: the `executeElementAction` switch now has a `case 'hoverClick'` that
- * reuses the action-executor's exported hover helpers
- * (`findHoverableAncestor` + `dispatchHoverEnter` + `nextAnimationFrame`) to
- * hover the nearest hoverable ancestor and the target, yield an animation
- * frame, then `dispatchRealClick`. These tests assert that a hover-gated
+ * hovers the nearest hoverable ancestor and the target (forced `:hover` plus
+ * the enter events and the pointer move of `control/pointer-input.ts`), waits
+ * for the reveal, then clicks with the shared primary-click sequence, as the
+ * executor's `performHoverClick` does. These tests assert that a hover-gated
  * element is successfully clicked via `hoverClick`, and that a plain `click`
  * on the same element is refused (`pointer-events:none`, the same verdict the
  * HTTP executor and `ElementState.enabled` reach) until it is interactive.
@@ -112,9 +112,10 @@ describe('relay hoverClick → reveal-then-click', () => {
 
   it('clicks a hover-gated button even when no CSS recalc flips pointer-events', async () => {
     // No `mouseenter` reveal listener here, so the button stays
-    // `pointer-events:none` the whole time (the jsdom worst case). The native
-    // `.click()` inside `dispatchRealClick` still fires — mirroring
-    // `performHoverClick` in the HTTP path — so the action does not no-op.
+    // `pointer-events:none` the whole time (the jsdom worst case). The click
+    // is dispatched on the element, which a dispatched event reaches whatever
+    // its `pointer-events` — mirroring `performHoverClick` in the HTTP path —
+    // so the action does not no-op.
     getGlobalRegistry().registerElement('el-stuck', button, { type: 'button' });
 
     let clicked = false;

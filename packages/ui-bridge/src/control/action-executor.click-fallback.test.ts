@@ -8,8 +8,7 @@
  *    (`<Tabs.Trigger>`, `<Switch>`, etc.) fire under the SDK's click action.
  * 2. Click on an `aria-disabled="true"` button or one with
  *    `pointer-events: none` fails explicitly with a structured error rather
- *    than silently no-opping. The native `element.click()` is NOT invoked
- *    in that case.
+ *    than silently no-opping. No click is dispatched in that case.
  *
  * Sibling: registry-refresh test verifies post-action state propagation;
  * this file targets the dispatch chain itself.
@@ -68,7 +67,7 @@ describe('DefaultActionExecutor — click pointer-event fallback', () => {
     expect(events.indexOf('pointerup')).toBeLessThan(events.indexOf('mouseup'));
   });
 
-  it('fires native click() so React-style onClick handlers run', async () => {
+  it('fires exactly one bubbling click so React-style onClick handlers run', async () => {
     const button = makeButton('btn');
     registry.registerElement('btn', button, { type: 'button', label: 'Btn' });
 
@@ -99,7 +98,7 @@ describe('DefaultActionExecutor — disabled-state pre-check', () => {
     document.body.removeChild(container);
   });
 
-  it('fails click on aria-disabled="true" button without dispatching native click', async () => {
+  it('fails click on aria-disabled="true" button without dispatching a click', async () => {
     const button = document.createElement('button');
     button.setAttribute('data-testid', 'disabled-btn');
     button.setAttribute('aria-disabled', 'true');
@@ -122,7 +121,7 @@ describe('DefaultActionExecutor — disabled-state pre-check', () => {
     expect(result.elementState?.enabled).toBe(false);
   });
 
-  it('fails click on a button with pointer-events:none without dispatching native click', async () => {
+  it('fails click on a button with pointer-events:none without dispatching a click', async () => {
     const button = document.createElement('button');
     button.setAttribute('data-testid', 'no-pointer-btn');
     button.style.pointerEvents = 'none';
@@ -143,7 +142,7 @@ describe('DefaultActionExecutor — disabled-state pre-check', () => {
     expect(result.elementState?.computedStyles?.pointerEvents).toBe('none');
   });
 
-  it('fails click on a natively disabled <button> without dispatching native click', async () => {
+  it('fails click on a natively disabled <button> without dispatching a click', async () => {
     const button = document.createElement('button');
     button.setAttribute('data-testid', 'native-disabled');
     button.disabled = true;

@@ -95,7 +95,7 @@ describe('DefaultActionExecutor — hoverClick (hover-revealed control)', () => 
     expect(button.style.pointerEvents).toBe('auto');
   });
 
-  it('hoverClick still fires native click() so React-style onClick handlers run', async () => {
+  it('hoverClick still fires exactly one click so React-style onClick handlers run', async () => {
     const { button } = makeHoverGatedButton();
     registry.registerElement('hover-btn', button, { type: 'button', label: 'Maximize' });
 
