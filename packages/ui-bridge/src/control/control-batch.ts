@@ -51,16 +51,18 @@
  *     instead of in the URL. That body is read by the route's own reader,
  *     `componentActionInvocation` (`server/component-action-invocation.ts`), so
  *     a step forwards the request whole: `params` (or the flat keys an action's
- *     `paramSchema` advertises), `requestId`, `timeoutMs` and `verifyEffect`
- *     reach the executor as they do over the route, and `tabId`, `targetTabId`
- *     and `__callerUserId` never become params. This module keeps no field list
- *     of its own. A param named `type`, `label`, `componentId` or `actionId`
- *     cannot be written flat, because the step reads those keys itself: it goes
- *     under `params`. The action then runs through the executor every other
- *     component-action door runs through, so its effect class, any dev-controls
- *     refusal its handler answers and `effectVerification` apply unchanged, and
- *     a refused action (`success: false`) fails the step with its own answer in
- *     `data`, as an `action` step's does.
+ *     `paramSchema` advertises) and every other field of
+ *     `COMPONENT_ACTION_REQUEST_FIELDS` reach the executor as they do over the
+ *     route, and `tabId`, `targetTabId` and `__callerUserId` never become
+ *     params. This module keeps no field list of its own: the step grammar a
+ *     refusal quotes is built from that one. A param named `type`, `label`,
+ *     `componentId` or `actionId` cannot be written flat, because the step
+ *     reads those keys itself: it goes under `params`. The action then runs
+ *     through the executor every other component-action door runs through, so
+ *     its effect class, any dev-controls refusal its handler answers and
+ *     `effectVerification` apply unchanged, and a refused action
+ *     (`success: false`) fails the step with its own answer in `data`, as an
+ *     `action` step's does.
  *
  * A malformed step never throws and never refuses the batch: it fails AS THAT
  * STEP, with an `INVALID_REQUEST` answer naming the step grammar.
@@ -90,7 +92,10 @@
  */
 
 import { mapInternalErrorCode } from '../diagnostics';
-import { componentActionInvocation } from '../server/component-action-invocation';
+import {
+  COMPONENT_ACTION_REQUEST_FIELDS,
+  componentActionInvocation,
+} from '../server/component-action-invocation';
 import { describeInnerFailure } from '../server/inner-failure';
 import {
   readElementActionPayload,
@@ -255,12 +260,30 @@ export interface ControlBatchDeps {
 // Grammar
 // ============================================================================
 
+/** Names as a sentence lists them: `"a"`, `"a" and "b"`, `"a", "b" and "c"`. */
+function quotedList(names: readonly string[]): string {
+  const quoted = names.map((name) => `"${name}"`);
+  return quoted.length < 2
+    ? quoted.join('')
+    : `${quoted.slice(0, -1).join(', ')} and ${quoted[quoted.length - 1]}`;
+}
+
+/**
+ * The request fields a `componentAction` step carries beside `params`: every
+ * field of the route's request but `action` (the step's `actionId` names it)
+ * and `params` itself. Read off the route's own field list, so a field added
+ * there is in the grammar text a refusal quotes with it.
+ */
+const COMPONENT_ACTION_STEP_FIELDS = Object.keys(COMPONENT_ACTION_REQUEST_FIELDS).filter(
+  (key) => key !== 'action' && key !== 'params'
+);
+
 /** The step grammar, as a refusal quotes it. */
 export const CONTROL_BATCH_STEP_SHAPE =
   '{"type":"action","id":"<elementId>","request":{"action":"<action>", …}} ' +
   '(also "elementId" or "element_id" in place of "id", or a flat request beside "action"), ' +
   '{"type":"componentAction","componentId":"<componentId>","actionId":"<actionId>","params":{…}} ' +
-  '(also "requestId", "timeoutMs" and "verifyEffect" beside "params", as on ' +
+  `(also ${quotedList(COMPONENT_ACTION_STEP_FIELDS)} beside "params", as on ` +
   'POST /control/component/:id/action/:actionId), ' +
   '{"type":"wait","ms":<milliseconds>} or {"type":"snapshot"}, each with an optional string "label"';
 
@@ -335,6 +358,53 @@ function idProblem(key: string, value: unknown): string | undefined {
   return `"${key}" must be a non-empty string, got ${value === '' ? 'an empty string' : describeKind(value)}`;
 }
 
+/**
+ * Read a `componentAction` step: refuse it as that step when it names no
+ * component or action, or carries a `params` that is no object; otherwise hand
+ * the route's reader what remains of the step beside its own keys, which IS the
+ * body of `POST /control/component/:id/action/:actionId`.
+ */
+function readComponentActionStep(
+  raw: Record<string, unknown>,
+  index: number,
+  label: string | undefined
+): ControlBatchParsedStep {
+  const problems = [idProblem('componentId', raw.componentId), idProblem('actionId', raw.actionId)];
+  // The route's reader drops a `params` that is not an object, and a request
+  // that lost its arguments that way would run the action without them. A JSON
+  // `null` is "no params", as it is there.
+  if (raw.params !== undefined && raw.params !== null && !isPlainObject(raw.params)) {
+    problems.push(`"params" must be an object, got ${describeKind(raw.params)}`);
+  }
+  const found = problems.filter((problem) => problem !== undefined);
+  if (found.length > 0) {
+    return invalidStep(
+      index,
+      'componentAction',
+      label,
+      found.join('; '),
+      typeof raw.componentId === 'string' ? raw.componentId : ''
+    );
+  }
+  const componentId = raw.componentId as string;
+  const actionId = raw.actionId as string;
+  const body = Object.fromEntries(
+    Object.keys(raw)
+      .filter((key) => !COMMON_STEP_KEYS.has(key) && key !== 'componentId' && key !== 'actionId')
+      .map((key) => [key, raw[key]])
+  );
+  return {
+    kind: 'componentAction',
+    type: 'componentAction',
+    ...(label !== undefined ? { label } : {}),
+    payload: {
+      componentId,
+      actionId,
+      request: componentActionInvocation(actionId, body).request,
+    },
+  };
+}
+
 function readStep(raw: unknown, index: number): ControlBatchParsedStep {
   if (!isPlainObject(raw)) {
     return invalidStep(
@@ -401,46 +471,7 @@ function readStep(raw: unknown, index: number): ControlBatchParsedStep {
     return { kind: 'snapshot', type: 'snapshot', ...withLabel };
   }
 
-  if (raw.type === 'componentAction') {
-    const problems = [
-      idProblem('componentId', raw.componentId),
-      idProblem('actionId', raw.actionId),
-    ];
-    // The route's reader drops a `params` that is not an object, and a request
-    // that lost its arguments that way would run the action without them. A
-    // JSON `null` is "no params", as it is there.
-    if (raw.params !== undefined && raw.params !== null && !isPlainObject(raw.params)) {
-      problems.push(`"params" must be an object, got ${describeKind(raw.params)}`);
-    }
-    const found = problems.filter((problem) => problem !== undefined);
-    if (found.length > 0) {
-      return invalidStep(
-        index,
-        type,
-        label,
-        found.join('; '),
-        typeof raw.componentId === 'string' ? raw.componentId : ''
-      );
-    }
-    const componentId = raw.componentId as string;
-    const actionId = raw.actionId as string;
-    // What remains once the step's own keys are set aside IS the route's body.
-    const body = Object.fromEntries(
-      Object.keys(raw)
-        .filter((key) => !COMMON_STEP_KEYS.has(key) && key !== 'componentId' && key !== 'actionId')
-        .map((key) => [key, raw[key]])
-    );
-    return {
-      kind: 'componentAction',
-      type: 'componentAction',
-      ...withLabel,
-      payload: {
-        componentId,
-        actionId,
-        request: componentActionInvocation(actionId, body).request,
-      },
-    };
-  }
+  if (raw.type === 'componentAction') return readComponentActionStep(raw, index, label);
 
   if (raw.type === 'action') {
     // Strip the step's own keys, and map the historical `element_id` to `id`,
