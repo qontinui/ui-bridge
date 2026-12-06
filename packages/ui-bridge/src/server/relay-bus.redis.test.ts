@@ -16,7 +16,7 @@
  * evaluations, and each test loads a fresh copy of the bus module, so a bus that
  * loads a Redis client of its own shows up as a count above zero.
  *
- * `npm run typecheck` compiles this file (packages/ui-bridge/tsconfig.type-tests.json),
+ * `npm run typecheck` compiles this file (packages/ui-bridge/tsconfig.test.json),
  * so the `@ts-expect-error` below is a real assertion: the typecheck fails if a
  * call without the constructor ever type-checks again.
  */
@@ -1179,7 +1179,7 @@ describe('RedisRelayBus.close — a never-connected client is disconnected, not 
 });
 
 /**
- * Type-level, enforced by `npm run typecheck` (tsconfig.type-tests.json): the real
+ * Type-level, enforced by `npm run typecheck` (tsconfig.test.json): the real
  * ioredis class must satisfy the constructor a consumer injects. A type query, so
  * the mocked `ioredis` above is never evaluated by it. `RedisLike` declares its
  * methods with method syntax, whose parameters are compared bivariantly rather

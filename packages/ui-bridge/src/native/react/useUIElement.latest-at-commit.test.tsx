@@ -32,7 +32,7 @@ import { Suspense, startTransition, use, useEffect, useLayoutEffect, useState } 
 import type { ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
-import type { NativeStandardAction } from '../core/types';
+import type { NativeCustomAction, NativeStandardAction } from '../core/types';
 import { UIBridgeNativeProvider, useUIBridgeNative } from './UIBridgeNativeProvider';
 import { useUIElement, useUIElementWithProps } from './useUIElement';
 
@@ -338,7 +338,7 @@ describe('native useUIElement publishes customActions at commit', () => {
   it('runs a changed handler and an added action in the gap, and refuses a withdrawn one', async () => {
     const ran: string[] = [];
     function Actions({ version }: { version: number }) {
-      const customActions =
+      const customActions: Record<string, NativeCustomAction> | undefined =
         version === 1
           ? {
               refresh: { id: 'refresh', handler: () => ran.push('refresh v1') },
