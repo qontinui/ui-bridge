@@ -138,12 +138,18 @@ describe('UIBridgeRegistry', () => {
       registry.registerElement('slot-3', b);
 
       const seen: string[] = [];
-      registry.on('element:unregistered', (event) => {
-        seen.push((event as { id: string }).id);
+      registry.on<{ id: string }>('element:unregistered', (event) => {
+        seen.push(event.data.id);
       });
 
       registry.unregisterElement('slot-3', undefined, a);
       expect(seen).toEqual([]);
+
+      // Positive control: the same listener does see a removal the owner
+      // makes, carrying the id on event.data.id — so the empty `seen` above
+      // is the guard refusing, not a listener that never fires.
+      expect(registry.unregisterElement('slot-3', undefined, b)).toBe(true);
+      expect(seen).toEqual(['slot-3']);
     });
 
     it('should get all elements', () => {
@@ -448,7 +454,7 @@ describe('UIBridgeRegistry', () => {
         steps: [
           {
             id: 'step-1',
-            type: 'action',
+            type: 'element-action',
             target: 'email-input',
             action: 'type',
             params: { text: 'test@example.com' },

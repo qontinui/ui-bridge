@@ -18,6 +18,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
+import { scrubValueRequired, verdictOf } from '../core/redaction';
 import { ELEMENT_RESOLUTION_RANK } from '../core/resolution-score';
 import { DefaultActionExecutor } from './action-executor';
 
@@ -250,7 +251,13 @@ describe('DefaultActionExecutor — registry refresh after mutation actions', ()
   });
 
   it('refreshElement returns false for unknown id', () => {
-    expect(registry.refreshElement('does-not-exist', { value: 'x' })).toBe(false);
+    expect(
+      registry.refreshElement('does-not-exist', {
+        // refreshElement carries post-action DOM state, minted through the
+        // value scrubber as the state builder mints it.
+        value: scrubValueRequired('x', verdictOf(document.createElement('div'))),
+      })
+    ).toBe(false);
   });
 
   it('re-registering an id resets the overlay', async () => {

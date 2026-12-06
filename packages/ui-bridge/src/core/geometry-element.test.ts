@@ -32,6 +32,7 @@ import {
   isGeometryRow,
   readGeometry,
 } from './geometry-element';
+import { scrubValueRequired, verdictOf } from './redaction';
 import type { RegisteredElement } from './types';
 import { hashPixelRegion, PixelRegionHashError } from '../ai/media-snapshot';
 import { HOST_RECT, makeSceneHost as makeHost, reading } from './__fixtures__/geometry-scene';
@@ -317,7 +318,11 @@ describe('geometry-backed elements — registry', () => {
 
   it("the action overlay applies over the reading, as on a DOM row's state", () => {
     registry.registerElement('plot-overlay', host, { geometry: () => reading() });
-    registry.refreshElement('plot-overlay', { value: 'chosen' });
+    // The overlay is post-action DOM state: minted through the value scrubber
+    // against the host's own verdict (outside any redaction boundary).
+    registry.refreshElement('plot-overlay', {
+      value: scrubValueRequired('chosen', verdictOf(host)),
+    });
     expect(registry.getElement('plot-overlay')!.getState().value).toBe('chosen');
   });
 

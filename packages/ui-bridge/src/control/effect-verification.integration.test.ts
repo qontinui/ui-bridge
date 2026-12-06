@@ -9,6 +9,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
+import { scrubContentRequired, verdictFromState, trustDeveloperContent } from '../core/redaction';
 import { DefaultActionExecutor } from './action-executor';
 import {
   getGlobalActionWindowRegistry,
@@ -19,6 +20,13 @@ import { resetGlobalEffectStore, getGlobalEffectStore } from './effect-store';
 import { EffectVerifier } from './effect-verifier';
 import { createDefaultSignatureRegistry, type SignatureLookup } from './effect-signatures';
 import type { SemanticSnapshot } from '../ai/types';
+
+// SemanticSnapshot fixture fields are minted the way convertElement
+// (ai/semantic-snapshot.ts) mints them: through the content scrubber against
+// the verdict of the element's state, which here carries no redaction stamp.
+// trustDeveloperContent stays only on the developer-written predicted
+// `expect:` values of effect signatures.
+const NOT_REDACTED = verdictFromState({});
 
 /**
  * A concurrent change on an element no action in these tests owns: a toast
@@ -434,18 +442,21 @@ describe('EffectVerifier — the settle window is anchored to the real settle', 
       elements: elementIds.map((id) => ({
         id,
         type: 'button',
-        label: id,
+        label: scrubContentRequired(id, NOT_REDACTED),
         tagName: 'button',
         actions: ['click'],
         state: {
           visible: true,
           enabled: true,
+          disabled: false,
+          ariaDisabled: false,
+          ariaBusy: false,
           focused: false,
           rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
-          textContent: id,
+          textContent: scrubContentRequired(id, NOT_REDACTED),
         },
         registered: true,
-        description: id,
+        description: scrubContentRequired(id, NOT_REDACTED),
         aliases: [],
         suggestedActions: [],
         category: 'interactive' as const,
@@ -577,18 +588,21 @@ describe('EffectVerifier — mayChange and scoped O ⊆ P', () => {
       elements: els.map((e) => ({
         id: e.id,
         type: e.type ?? 'div',
-        label: e.id,
+        label: scrubContentRequired(e.id, NOT_REDACTED),
         tagName: 'div',
         actions: [],
         state: {
           visible: true,
           enabled: true,
+          disabled: false,
+          ariaDisabled: false,
+          ariaBusy: false,
           focused: e.focused ?? false,
           rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
-          textContent: e.text ?? e.id,
+          textContent: scrubContentRequired(e.text ?? e.id, NOT_REDACTED),
         },
         registered: true,
-        description: e.id,
+        description: scrubContentRequired(e.id, NOT_REDACTED),
         aliases: [],
         suggestedActions: [],
         category: 'interactive' as const,
@@ -599,7 +613,7 @@ describe('EffectVerifier — mayChange and scoped O ⊆ P', () => {
       elementCounts: {},
       elementsTotal: els.length,
       elementsTruncated: false,
-    } as SemanticSnapshot;
+    };
   }
 
   function verifierOver(pre: SemanticSnapshot, post: SemanticSnapshot) {
@@ -631,7 +645,12 @@ describe('EffectVerifier — mayChange and scoped O ⊆ P', () => {
       { action: 'type', elementId: 'form.email' },
       {
         predicts: () => ({
-          elementsModify: [{ criteria: { id: 'form.email' }, expect: { textContent: 'a@b' } }],
+          elementsModify: [
+            {
+              criteria: { id: 'form.email' },
+              expect: { textContent: trustDeveloperContent('a@b') },
+            },
+          ],
         }),
         scope: { elementIds: ['form.*'] },
         reversibility: 'reversible',

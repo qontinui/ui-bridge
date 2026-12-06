@@ -62,17 +62,17 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import {
-  UIBridgeRegistry,
-  getGlobalRegistry,
-  serializeRegisteredElement,
-  type RegisteredElement,
-} from '../core/registry';
+import { UIBridgeRegistry, getGlobalRegistry, serializeRegisteredElement } from '../core/registry';
 import { DefaultActionExecutor } from './action-executor';
 import { materializeElements } from '../server/handlers';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { SearchEngine } from '../ai/search-engine';
-import type { CustomAction, SerializedElementAction, StandardAction } from '../core/types';
+import type {
+  CustomAction,
+  RegisteredElement,
+  SerializedElementAction,
+  StandardAction,
+} from '../core/types';
 import type { DiscoveredElement, FindResponse } from './types';
 
 /** The five app-defined actions from the live evidence above. */
