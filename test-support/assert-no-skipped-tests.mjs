@@ -12,8 +12,11 @@
  * under UI_BRIDGE_REQUIRE_CHROMIUM=1 (which only ci.yml's browser-smokes job
  * and scene-bridge.yml's `smoke` job set), any skipped, pending or todo test
  * -- or a run that executed none -- fails the step, naming each test. Without
- * it this rule only reports, so a local `npm run test:smoke` on a box without
- * Chromium still passes by skipping.
+ * it this rule only reports, so a `test:smoke` with no floor (core's,
+ * headless's, wrapper's) still passes a local run on a box without Chromium by
+ * skipping. A package whose `test:smoke` carries a floor (--min-passed, below)
+ * fails a run in which its smokes skipped. The scene package's does, so on such
+ * a box its `test:smoke`, and the root `npm run test:smoke` that runs it, fail.
  *
  * --min-passed=<n> adds a FLOOR, enforced whatever UI_BRIDGE_REQUIRE_CHROMIUM
  * says: scene-bridge.yml's `unit` job holds the scene package's suite to
