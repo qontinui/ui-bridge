@@ -227,6 +227,8 @@ class FakeWebGL extends FakeRenderer {
   readonly isWebGLRenderer = true;
   /** Whether a read writes the buffer (three.js returns without reading on an incomplete framebuffer). */
   writes = true;
+  /** The context's `depth` attribute (three.js's default). */
+  contextDepth = true;
   /** The context's `stencil` attribute. */
   contextStencil = false;
   /** Each target's multisampled buffer. */
@@ -251,7 +253,8 @@ class FakeWebGL extends FakeRenderer {
   getContext() {
     return {
       isContextLost: () => this.lost,
-      getContextAttributes: () => (this.lost ? null : { stencil: this.contextStencil }),
+      getContextAttributes: () =>
+        this.lost ? null : { depth: this.contextDepth, stencil: this.contextStencil },
       getExtension: (name: string) =>
         !this.lost && name === 'WEBGL_debug_renderer_info' ? { UNMASKED_RENDERER_WEBGL } : null,
       getParameter: (id: number) =>
@@ -279,6 +282,7 @@ class FakeWebGL extends FakeRenderer {
 /** Shaped like three.js's `WebGPURenderer` on its WebGPU backend. */
 class FakeWebGPU extends FakeRenderer {
   readonly isWebGPURenderer = true;
+  depth = true;
   stencil = false;
   _isDeviceLost = false;
   loseDevice: (info: { reason: string; message: string }) => void = () => {};
@@ -315,6 +319,7 @@ class FakeWebGPU extends FakeRenderer {
 /** Shaped like three.js's `WebGPURenderer` fallen back to its WebGL2 backend. */
 class FakeWebGPUOnWebGL extends FakeRenderer {
   readonly isWebGPURenderer = true;
+  depth = true;
   stencil = false;
   readonly backend = { isWebGLBackend: true, gl: { isContextLost: () => this.lost } };
 
@@ -467,16 +472,30 @@ describe.each(LEGS)('readback on a %s', (_name, make) => {
     expect([gl.autoClear, gl.autoClearColor]).toEqual([true, false]);
   });
 
-  it('gives the target a stencil buffer exactly when the renderer has one', async () => {
-    const stencils: boolean[] = [];
-    for (const stencil of [false, true]) {
+  it('gives the target a depth buffer and a stencil buffer, each exactly when the renderer has one', async () => {
+    // A renderer made with `depth: false` draws in painter's order on screen:
+    // a target with a depth buffer would depth-test what the screen does not.
+    const made: Array<[depth: boolean, stencil: boolean]> = [
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, true],
+    ];
+    const buffers: Array<[boolean, boolean]> = [];
+    for (const [depth, stencil] of made) {
       const gl = make(new Object3D());
-      if (gl instanceof FakeWebGL) gl.contextStencil = stencil;
-      else gl.stencil = stencil;
+      if (gl instanceof FakeWebGL) {
+        gl.contextDepth = depth;
+        gl.contextStencil = stencil;
+      } else {
+        gl.depth = depth;
+        gl.stencil = stencil;
+      }
       await readback(request(gl));
-      stencils.push((gl.renders[0].target as RenderTarget).stencilBuffer);
+      const target = gl.renders[0].target as RenderTarget;
+      buffers.push([target.depthBuffer, target.stencilBuffer]);
     }
-    expect(stencils).toEqual([false, true]);
+    expect(buffers).toEqual(made);
   });
 
   it('reads equal when the entity draws nothing in its region', async () => {
