@@ -7,7 +7,9 @@
  *
  * It runs against a COPY of the script and of the one source file the
  * `occluder-filter` mutant swaps, in a temporary tree, so it never mutates
- * this package's source while the rest of the unit suite reads it. The suite
+ * this package's source while the rest of the unit suite reads it. The copy
+ * is made un-mutated: the unit suite is also what that mutant's own check
+ * runs, and there this package's file holds the mutant. The suite
  * the script spawns is a fake `npx`, found first on the PATH this test hands
  * the script: it snapshots the mutated source, says it has started, then
  * sleeps until the signal ends it. The signal goes to the process group the
@@ -32,6 +34,7 @@ import { constants, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { MUTANTS } from '../scripts/mutants.mjs';
 
 const PACKAGE_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 /** The file the `occluder-filter` mutant swaps a line of. */
@@ -54,10 +57,13 @@ function makeTree(sleepSeconds: number): Tree {
     'scripts/mutation-check.mjs',
     'scripts/mutation-verdict.mjs',
     'scripts/mutants.mjs',
-    SOURCE,
   ]) {
     copyFileSync(join(PACKAGE_DIR, file), join(pkg, file));
   }
+  // Un-mutated, should this run be the occluder-filter mutant's own check.
+  const [site] = MUTANTS['occluder-filter'].sites;
+  const source = readFileSync(join(PACKAGE_DIR, SOURCE), 'utf8');
+  writeFileSync(join(pkg, SOURCE), source.replace(site.mutant, site.original));
   // The build the script runs before mutating, as a no-op: there is nothing to build here.
   mkdirSync(join(root, 'test-support'));
   writeFileSync(
