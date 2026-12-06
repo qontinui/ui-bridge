@@ -18,8 +18,8 @@
 
 /**
  * @typedef {object} MutantTests
- * @property {string} requiredFile the test file a kill must come from, relative to the package
- * @property {string[]} kills the full names (vitest's `fullName`) of the tests there the mutant must fail
+ * @property {string} requiredFile the test file a kill must come from, relative to the package (non-empty)
+ * @property {[string, ...string[]]} kills the full names (vitest's `fullName`) of the tests there the mutant must fail: one or more, each non-empty
  */
 
 /**

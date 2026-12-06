@@ -10,7 +10,9 @@
  * report not shaped as vitest writes one), whether or not the report
  * directory can be removed afterwards; restores every file it can when one
  * cannot be restored (exit 4); reads a mutant it cannot write UNKNOWN (exit 3),
- * leaving a file that still holds its original as it is; and refuses a failure
+ * leaving a file that still holds its original as it is; reads a run whose
+ * mutant something else removed UNKNOWN (exit 3), whatever its report says;
+ * and refuses a failure
  * to set up, before mutating anything, with exit 2 (EXIT CODES, in its
  * header): among them a module of its own that does not export a name the
  * script takes from it, or exports it as something else, and a mutant not
@@ -35,9 +37,9 @@
  *   node process that writes a file a while later unless it is ended),
  *   records the report path it was given, snapshots the mutated source, says
  *   it has started, then sleeps. Asked to, it first snapshots another
- *   source file, writes a given report, locks the report's directory (mode
- *   0555), or replaces a source file with a directory, which no restore can
- *   write;
+ *   source file, puts the original source back over the mutant, writes a
+ *   given report, locks the report's directory (mode 0555), or replaces a
+ *   source file with a directory, which no restore can write;
  * - TMPDIR is a directory inside the tree, so the script's report directory
  *   lands where the test sees it and where the test's own cleanup removes it,
  *   whatever ends the run, a SIGKILL included;
@@ -169,9 +171,11 @@ function makeTree(sleepSeconds: number, env: NodeJS.ProcessEnv = {}): Tree {
       '  sleep 0.05',
       'done',
       `cp ${SOURCE} "$FAKE_NPX_SNAPSHOT"`,
-      '# What a test asks of the run: another file snapshotted, a report, its',
-      '# directory locked, a file the restore cannot write.',
+      '# What a test asks of the run: another file snapshotted, the original put',
+      '# back over the mutant, a report, its directory locked, a file the restore',
+      '# cannot write.',
       '[ -z "$FAKE_NPX_SNAPSHOT_ALSO" ] || cp "$FAKE_NPX_SNAPSHOT_ALSO" "$FAKE_NPX_SNAPSHOT.also"',
+      `[ -z "$FAKE_NPX_REVERT" ] || cp "$FAKE_NPX_REVERT" ${SOURCE}`,
       '[ -z "$FAKE_NPX_WRITE_REPORT" ] || cp "$FAKE_NPX_WRITE_REPORT" "$out"',
       '[ -z "$FAKE_NPX_LOCK_REPORT_DIR" ] || chmod 0555 "${out%/*}"',
       '[ -z "$FAKE_NPX_BREAK" ] || { rm -f "$FAKE_NPX_BREAK" && mkdir "$FAKE_NPX_BREAK"; }',
@@ -633,6 +637,11 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
       { ...WELL_SHAPED, suite: 'e2e' },
     ],
     [
+      'whose suite is a list holding one of the two',
+      'its suite is not one of unit, smoke',
+      { ...WELL_SHAPED, suite: ['unit'] },
+    ],
+    [
       'whose sites are not a list',
       'its sites are not a list',
       { ...WELL_SHAPED, sites: 'src/a.ts' },
@@ -755,6 +764,32 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     await expectEndedAndRestored(tree, original);
   });
 
+  it('reads a run whose mutant something else removed UNKNOWN (exit 3), whatever its report says', async () => {
+    tree = makeTree(0);
+    const path = join(tree.pkg, SOURCE);
+    const original = readFileSync(path, 'utf8');
+    // The fake suite puts the original back over the mutant, as an editor or a
+    // checkout in a shared tree would, then writes a report in which the
+    // mutant survived: read as a run under the mutant, that is exit 1.
+    const copy = join(tree.root, 'original.ts');
+    writeFileSync(copy, original);
+    tree.env.FAKE_NPX_REVERT = copy;
+    giveReport(tree, occluderReport(tree, false));
+    run = start(tree);
+    const { code, output } = await exitWithin(run, 'after its mutant was removed');
+
+    expect(code, output).toBe(3);
+    expect(output).toContain(`MUTANT GONE: ${path} held its original again (sha256 `);
+    expect(output).toContain(
+      `UNKNOWN: the mutant was removed from ${path} during the run, so the suite may have run without it`
+    );
+    expect(output).toContain(MUTATED);
+    expect(output).not.toContain('occluder-filter: FAIL');
+    expect(output).not.toContain('occluder-filter: PASS');
+    expect(output).not.toContain(`unchanged ${path}`);
+    await expectEndedAndRestored(tree, original);
+  });
+
   it('reads a report not shaped as vitest writes one UNKNOWN (exit 3), never killed or survived', async () => {
     tree = makeTree(0);
     const original = readFileSync(join(tree.pkg, SOURCE), 'utf8');
@@ -802,7 +837,7 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
 
     expect(code, output).toBe(3);
     expect(output).toContain(
-      `UNKNOWN: the run failed: Error: EACCES: permission denied, open '${path}'`
+      `UNKNOWN: the run failed: writing the mutant to ${SOURCE} failed: EACCES: permission denied, open '${path}'`
     );
     expect(output).toContain(`unchanged ${path} (sha256 `);
     expect(output).not.toContain('RESTORE FAILED');
