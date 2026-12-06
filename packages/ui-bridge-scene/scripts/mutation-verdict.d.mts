@@ -1,4 +1,8 @@
-/** The tests a mutant must fail: its required file, and the full names of the tests there it must fail. */
+/**
+ * The tests a mutant must fail: its required file, and the full names of the
+ * tests there it must fail. Every string is non-empty:
+ * scripts/mutation-check.mjs refuses an empty one.
+ */
 export interface MutantTests {
   requiredFile: string;
   kills: [string, ...string[]];
