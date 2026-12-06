@@ -25,13 +25,15 @@
  *      already holds a mutant (left by an interrupted run).
  *   2. Swap in the mutant at every site.
  *   3. Run the mutant's suite with `--reporter=json`, writing the report to a
- *      fresh temp directory (never inside the package): the unit suite, or the
+ *      fresh directory under the OS temp directory (`os.tmpdir()`, so
+ *      `TMPDIR` where set), never inside the package: the unit suite, or the
  *      real-Chromium smokes (vitest.smoke.config.ts) under
  *      `UI_BRIDGE_REQUIRE_CHROMIUM=1`, so a missing browser fails, never skips.
- *      A run still going after {@link RUN_TIMEOUT_MS} is ended, and reads
- *      UNKNOWN.
- *   4. Restore every file in a `finally` block and check each restored file's
- *      sha256 against its original. Exit 4 if one differs.
+ *      A run still going after {@link RUN_TIMEOUT_MS} is ended (ENDING THE
+ *      SUITE, below) and reads UNKNOWN (exit 3).
+ *   4. Once the suite is over, restore every file in a `finally` block and
+ *      check each restored file's sha256 against its original. Exit 4 if one
+ *      differs.
  *   5. Pass (exit 0) only when a test the mutant must fail failed: one in its
  *      required file whose full name matches one of its patterns
  *      (scripts/mutation-verdict.mjs). It names the tests it counted and,
@@ -40,14 +42,42 @@
  *      them. Exit 3, UNKNOWN, when no report was written, it lacks the
  *      counter, or none of the tests the mutant must fail ran.
  *
- * SIGINT, SIGTERM and SIGHUP while the source is mutated do not end the
- * script there: each is recorded, the run ends, step 4 restores and checks
- * every file, and only then does the script exit, with 128 + the signal's
- * number. A signal sent to the process group (Ctrl-C in a terminal, a CI
- * runner cancelling the step) ends the suite at once; one sent to this
- * process alone waits for the suite to finish or time out. SIGKILL cannot be
- * caught: a run killed that way leaves the mutant in place, and the next run
- * refuses at step 1 until it is restored (`git checkout -- <file>`).
+ * ENDING THE SUITE. On POSIX the suite (`npx vitest ...` and every process it
+ * starts that stays in its process group) runs in a process group of its own,
+ * whose id this script prints when the run starts. To end it, at the timeout
+ * or on a held signal, the script sends SIGTERM to that whole group, then
+ * SIGKILL to the group if any of it is left {@link KILL_GRACE_MS} later.
+ * SIGTERM first lets vitest end its run and Playwright close its Chromium,
+ * which Playwright starts in a group of its own that this script never
+ * signals. Step 4 waits until the suite's first process (`npx`) has exited
+ * and its group is empty. When the suite ends on its own and leaves a process
+ * in its group, that process is ended the same way first. If the group still
+ * is not empty {@link KILL_GRACE_MS} after the SIGKILL, the script says so and
+ * restores anyway.
+ *
+ * SIGNALS. SIGINT, SIGTERM and SIGHUP received from the moment the source is
+ * mutated until it is restored do not end the script there: the first one
+ * ends the suite as above, step 4 restores and checks every file, and only
+ * then does the script exit, with 128 + that signal's number. This holds for
+ * a signal sent to this process alone as for one sent to its process group
+ * (Ctrl-C in a terminal, a CI runner cancelling the step). The suite, in a
+ * group and session of its own, receives neither; it receives only the
+ * SIGTERM this script sends. Once the source is restored, the three signals
+ * act as usual again.
+ *
+ * NOT GUARANTEED. SIGKILL cannot be caught: a script killed that way leaves
+ * the mutant in place, its report directory under the temp directory, and its
+ * suite running in the suite's own group until the suite ends by itself
+ * (`kill -TERM -<group>` ends it now). The next run refuses at step 1 until
+ * the source is restored (`git checkout -- <file>`). A process the suite
+ * starts in another group (Chromium) is ended by whatever started it, not by
+ * this script. On Windows there are no process groups: the timeout and a held
+ * signal end only `npx`, and what it started may outlive the script.
+ *
+ * TEST-ONLY SEAM. `UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS`, a positive whole
+ * number of milliseconds, replaces {@link RUN_TIMEOUT_MS}'s ten minutes. Only
+ * src/mutation-check.test.ts sets it, to reach the timeout in a second or
+ * two; any other value refuses (exit 2).
  *
  * Before mutating, this package and core are built from the UNMUTATED source
  * (test-support/build-if-stale.mjs), and the unit run is told
@@ -55,7 +85,7 @@
  * never reaches `dist/`. The smokes bundle their page from source, so there
  * the mutant reaches the page under test and nothing else.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
@@ -67,8 +97,20 @@ import { mutationVerdict } from './mutation-verdict.mjs';
 
 const PACKAGE_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const LOG = '[mutation-check]';
-/** How long the mutant's suite may run: the smokes take about a minute, the unit suite less. */
-const RUN_TIMEOUT_MS = 10 * 60_000;
+/**
+ * How long the mutant's suite may run: ten minutes (the smokes take about one,
+ * the unit suite less), unless the test-only seam in the header replaces it.
+ */
+const RUN_TIMEOUT_MS = runTimeoutMs(process.env.UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS);
+/**
+ * How long the suite's process group has to end after SIGTERM before it is
+ * sent SIGKILL, and then how long step 4 waits for it to empty after SIGKILL.
+ */
+const KILL_GRACE_MS = 10_000;
+/** How often the suite's process group is looked at while it ends. */
+const GROUP_POLL_MS = 50;
+/** Whether the suite runs in a process group of its own: everywhere but Windows. */
+const GROUPS = process.platform !== 'win32';
 /** The signals that, while the source is mutated, are held until it is restored. */
 const HELD_SIGNALS = /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP']);
 
@@ -100,6 +142,125 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function fail(code, message) {
   console.error(`${LOG} ${message}`);
   process.exit(code);
+}
+
+/** {@link RUN_TIMEOUT_MS} from the test-only seam's value, `undefined` when it is not set. */
+function runTimeoutMs(seam) {
+  if (seam === undefined) return 10 * 60_000;
+  if (!/^[1-9]\d*$/.test(seam)) {
+    fail(
+      2,
+      `UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS must be a positive whole number of ms, not "${seam}"`
+    );
+  }
+  return Number(seam);
+}
+
+/** Whether a process of group `pgid` is left. A zombie not yet reaped counts. */
+function groupAlive(pgid) {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (error) {
+    // ESRCH: none is left. EPERM: one is, though not this user's to signal.
+    return /** @type {NodeJS.ErrnoException} */ (error).code === 'EPERM';
+  }
+}
+
+/**
+ * Wait until group `pgid` has no process left or `deadline` (ms since the
+ * epoch) passes; whether it emptied.
+ */
+async function groupEmptied(pgid, deadline) {
+  while (groupAlive(pgid)) {
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, GROUP_POLL_MS));
+  }
+  return true;
+}
+
+/** Send `signal` to the suite: its whole process group, or on Windows `npx` alone. */
+function signalSuite(child, signal) {
+  if (child.pid === undefined) return;
+  try {
+    if (GROUPS) process.kill(-child.pid, signal);
+    else child.kill(signal);
+  } catch {
+    // The group is gone already.
+  }
+}
+
+/**
+ * Set while the suite runs: ends it (SIGTERM, then SIGKILL after the grace).
+ * @type {(() => void) | null}
+ */
+let endSuite = null;
+
+/**
+ * Run `npx <args>` as the suite and wait until it is over: `npx` exited and,
+ * on POSIX, its process group empty (ENDING THE SUITE, in the header).
+ * @param {string[]} args
+ * @param {NodeJS.ProcessEnv} env
+ */
+async function runSuite(args, env) {
+  const child = spawn('npx', args, {
+    cwd: PACKAGE_DIR,
+    stdio: ['ignore', 'ignore', 'inherit'],
+    env,
+    shell: !GROUPS,
+    // A process group (and session) of its own, so the whole suite can be ended.
+    detached: GROUPS,
+  });
+  /** @type {Error | null} */
+  let error = null;
+  // A child that could not be spawned emits 'error', then 'close'.
+  child.on('error', (e) => {
+    error = e;
+  });
+  const closed = new Promise((resolve) => {
+    child.on('close', (code, signal) => resolve({ code, signal }));
+  });
+  if (child.pid !== undefined) {
+    console.log(`${LOG} the suite runs in process group ${GROUPS ? child.pid : '(none: Windows)'}`);
+  }
+
+  let timedOut = false;
+  /** When SIGTERM was sent to the suite, in ms since the epoch, or null. */
+  let terminatedAt = null;
+  /** @type {NodeJS.Timeout | undefined} */
+  let killTimer;
+  const terminate = () => {
+    if (terminatedAt !== null) return;
+    terminatedAt = Date.now();
+    signalSuite(child, 'SIGTERM');
+    killTimer = setTimeout(() => signalSuite(child, 'SIGKILL'), KILL_GRACE_MS);
+  };
+  const timer = setTimeout(() => {
+    timedOut = true;
+    console.error(`${LOG} the suite is still running after ${RUN_TIMEOUT_MS} ms: ending it`);
+    terminate();
+  }, RUN_TIMEOUT_MS);
+  endSuite = terminate;
+
+  const { code, signal } = await closed;
+  clearTimeout(timer);
+  let leftover = false;
+  if (GROUPS && child.pid !== undefined && groupAlive(child.pid)) {
+    // `npx` is gone, but not all it started in its group: end the rest too.
+    terminate();
+    if (!(await groupEmptied(child.pid, /** @type {number} */ (terminatedAt) + KILL_GRACE_MS))) {
+      signalSuite(child, 'SIGKILL');
+      leftover = !(await groupEmptied(child.pid, Date.now() + KILL_GRACE_MS));
+    }
+  }
+  clearTimeout(killTimer);
+  endSuite = null;
+  if (leftover) {
+    console.error(
+      `${LOG} the suite's process group ${child.pid} is not empty ${KILL_GRACE_MS} ms after SIGKILL; restoring anyway`
+    );
+  }
+  return { code, signal, error, timedOut };
 }
 
 const name = process.argv[2] ?? 'occluder-filter';
@@ -139,35 +300,40 @@ for (const { file, site, original, mutant: swap } of mutant.sites) {
 // Build from the unmutated source before anything changes.
 await buildIfStale([UI_BRIDGE, SCENE]);
 
-// From here until the restore below, a signal is recorded, not obeyed: the
-// handler runs only once the event loop turns, after the restore.
+// From the mutation until the restore is done, these signals end the suite,
+// not the script (SIGNALS, in the header). The event loop runs throughout the
+// suite's run, so a handler runs as its signal arrives.
 /** @type {NodeJS.Signals | null} */
 let interrupted = null;
-for (const signal of HELD_SIGNALS) {
-  process.on(signal, () => {
-    interrupted ??= signal;
-    console.error(`${LOG} ${signal}: restoring the source before exiting`);
-  });
-}
+/** @param {NodeJS.Signals} signal */
+const hold = (signal) => {
+  interrupted ??= signal;
+  console.error(`${LOG} ${signal}: ending the suite, then restoring the source before exiting`);
+  endSuite?.();
+};
+for (const signal of HELD_SIGNALS) process.on(signal, hold);
 
 // 2-4. Mutate, run, restore.
 const reportDir = mkdtempSync(join(tmpdir(), 'ui-bridge-scene-mutation-'));
 const reportPath = join(reportDir, 'report.json');
-let run;
+/** Remove the report directory, say `message` when given, and exit with `code`. */
+function finish(code, message) {
+  rmSync(reportDir, { recursive: true, force: true });
+  if (message !== undefined) console.error(`${LOG} ${message}`);
+  process.exit(code);
+}
+let run = null;
+let thrown = null;
+let restoreFailed = false;
 try {
   for (const [file, { lines }] of files) writeFileSync(join(PACKAGE_DIR, file), lines.join('\n'));
   console.log(`${LOG} running the ${mutant.suite} suite under the ${name} mutant`);
-  run = spawnSync(
-    'npx',
+  run = await runSuite(
     ['vitest', 'run', ...suite.args, '--reporter=json', `--outputFile.json=${reportPath}`],
-    {
-      cwd: PACKAGE_DIR,
-      stdio: ['ignore', 'ignore', 'inherit'],
-      env: { ...process.env, ...suite.env },
-      shell: process.platform === 'win32',
-      timeout: RUN_TIMEOUT_MS,
-    }
+    { ...process.env, ...suite.env }
   );
+} catch (error) {
+  thrown = error;
 } finally {
   for (const [file, { original, sha }] of files) {
     const path = join(PACKAGE_DIR, file);
@@ -175,43 +341,45 @@ try {
     const restoredSha = sha256(readFileSync(path, 'utf8'));
     if (restoredSha !== sha) {
       console.error(`${LOG} RESTORE FAILED: ${path} sha256 ${restoredSha} != original ${sha}`);
-      process.exitCode = 4;
+      restoreFailed = true;
     } else {
       console.log(`${LOG} restored ${path} (sha256 ${sha})`);
     }
   }
 }
-if (process.exitCode === 4) process.exit(4);
+if (restoreFailed) finish(4);
 
-// Let a signal that arrived during the run reach its handler, then obey it.
+// A signal received during the restore runs its handler in the event loop's
+// next poll phase: let one pass (between two check phases), then stop holding.
 await new Promise((resolve) => setImmediate(resolve));
+await new Promise((resolve) => setImmediate(resolve));
+for (const signal of HELD_SIGNALS) process.off(signal, hold);
 if (interrupted !== null) {
-  rmSync(reportDir, { recursive: true, force: true });
-  console.error(`${LOG} interrupted by ${interrupted}; the source is restored`);
-  process.exit(128 + constants.signals[interrupted]);
+  finish(
+    128 + constants.signals[interrupted],
+    `interrupted by ${interrupted}; the source is restored`
+  );
 }
+if (thrown !== null) finish(3, `UNKNOWN: the run failed: ${thrown}`);
 
 // 5. The verdict, from the report only.
-if (run?.error && /** @type {NodeJS.ErrnoException} */ (run.error).code === 'ETIMEDOUT') {
-  rmSync(reportDir, { recursive: true, force: true });
-  fail(
+if (run.timedOut) {
+  finish(
     3,
-    `UNKNOWN: the ${mutant.suite} suite was still running after ${RUN_TIMEOUT_MS / 60_000} minutes`
+    `UNKNOWN: the ${mutant.suite} suite was still running after ${RUN_TIMEOUT_MS / 1000} s, and was ended`
   );
 }
 if (!existsSync(reportPath)) {
-  rmSync(reportDir, { recursive: true, force: true });
-  fail(3, `UNKNOWN: vitest wrote no report (exit ${run?.status ?? 'none'}, ${run?.error ?? ''})`);
+  const exit = run.code ?? run.signal ?? 'none';
+  finish(3, `UNKNOWN: vitest wrote no report (exit ${exit}${run.error ? `, ${run.error}` : ''})`);
 }
 let report;
 try {
   report = JSON.parse(readFileSync(reportPath, 'utf8'));
 } catch (error) {
-  rmSync(reportDir, { recursive: true, force: true });
-  fail(3, `UNKNOWN: the report is not JSON (${error})`);
-} finally {
-  rmSync(reportDir, { recursive: true, force: true });
+  finish(3, `UNKNOWN: the report is not JSON (${error})`);
 }
+rmSync(reportDir, { recursive: true, force: true });
 const verdict = mutationVerdict(report, PACKAGE_DIR, mutant);
 console.log(`${LOG} ${name}: ${verdict.message}`);
 for (const test of verdict.counted) console.log(`  - counted: ${test}`);
