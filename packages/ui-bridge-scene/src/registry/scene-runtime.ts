@@ -29,7 +29,7 @@ import {
   worldClockReading,
   worldTransform,
 } from '../provenance/provenance';
-import { READBACK_AVAILABLE, refuseReadback } from '../readback/readback';
+import { readback, readbackAvailable } from '../readback/readback';
 import type { SceneEntityAction, SceneEntityEntry, SceneEntry, SceneWorldClock } from '../types';
 import { SceneActionRefusal, finiteParam, vec3Param } from './refusal';
 import {
@@ -445,7 +445,10 @@ export class SceneRuntime implements MountedScene {
       sceneId: this.sceneId,
       provenance,
       viewport: { width: view.size.width, height: view.size.height, dpr: view.dpr },
-      capabilities: { readback: READBACK_AVAILABLE, timeControl: this.extensions.has('time') },
+      capabilities: {
+        readback: readbackAvailable(view.gl, identity),
+        timeControl: this.extensions.has('time'),
+      },
       entities,
     };
   }
@@ -515,7 +518,7 @@ export class SceneRuntime implements MountedScene {
         id: 'readback',
         label: 'Read back pixels',
         description:
-          "Hash the entity's screen region against an ablation render: { sha256, backgroundSha256, differs, region, renderer, frame }.",
+          "Hash the entity's screen region against an ablation render: { sha256, backgroundSha256, differs, verdict, region, renderer, frame, stability }. `differs` is null (verdict `unknown`) when the same state did not render the same twice.",
         effect: 'read',
         paramSchema: {
           type: 'object',
@@ -530,12 +533,19 @@ export class SceneRuntime implements MountedScene {
             });
           }
           const entry = this.entry();
-          return refuseReadback(
+          const view = this.view();
+          return readback({
             entityId,
-            entry.entities.find((e) => e.id === entityId),
-            this.host,
-            entry.provenance
-          );
+            entity: entry.entities.find((e) => e.id === entityId),
+            object: this.entities.get(entityId)?.object,
+            host: this.host,
+            provenance: entry.provenance,
+            scene: view.scene,
+            camera: view.camera,
+            gl: view.gl,
+            dpr: entry.viewport.dpr,
+            canvas: this.canvasFrame(view),
+          });
         },
       },
     ];

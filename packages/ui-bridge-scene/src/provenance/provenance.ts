@@ -27,6 +27,15 @@ interface RendererLike {
 
 export type RendererIdentity = Pick<SceneProvenance, 'renderer' | 'rendererReason' | 'backend'>;
 
+/**
+ * The identity each renderer was read under, once it could be read. A WebGL
+ * context that is later lost answers `null` to every query, and the renderer
+ * it named is still the one that drew the scene: provenance keeps naming it,
+ * and it is the readback that refuses to read a lost context
+ * (`readback_unavailable`), never the identity that goes blank.
+ */
+const identities = new WeakMap<object, RendererIdentity>();
+
 function webglRenderer(context: unknown): RendererIdentity {
   const ctx = context as WebGLLike | null | undefined;
   if (!ctx || typeof ctx.getExtension !== 'function') {
@@ -50,26 +59,52 @@ function webglRenderer(context: unknown): RendererIdentity {
   }
 }
 
-/** The renderer's identity: the unmasked WebGL renderer string, or the WebGPU adapter's info. */
+/**
+ * The WebGPU adapter's identity, spelled as spike S1 recorded it (and as the
+ * smoke lanes' `render-lane.json` pins it):
+ * `WebGPU: vendor=…; architecture=…; device=…; description=…`.
+ */
+function webgpuRenderer(info: Record<string, unknown> | undefined): RendererIdentity {
+  const [vendor, architecture, device, description] = [
+    'vendor',
+    'architecture',
+    'device',
+    'description',
+  ].map((k) => (typeof info?.[k] === 'string' ? (info[k] as string) : ''));
+  if (!vendor && !architecture && !device && !description) {
+    return { renderer: null, rendererReason: 'webgpu-adapter-info-unavailable', backend: 'webgpu' };
+  }
+  return {
+    renderer: `WebGPU: vendor=${vendor}; architecture=${architecture}; device=${device}; description=${description}`,
+    backend: 'webgpu',
+  };
+}
+
+function readIdentity(renderer: RendererLike): RendererIdentity {
+  if (renderer.isWebGPURenderer) {
+    // A WebGPURenderer that fell back to its WebGL2 backend is a WebGL2
+    // renderer, and says so: the backend is part of the identity.
+    if (renderer.backend?.isWebGLBackend) return webglRenderer(renderer.backend.gl);
+    return webgpuRenderer(renderer.backend?.device?.adapterInfo ?? renderer.backend?.adapter?.info);
+  }
+  if (typeof renderer.getContext === 'function') return webglRenderer(renderer.getContext());
+  return { renderer: null, rendererReason: 'unrecognised-renderer', backend: 'none' };
+}
+
+/**
+ * The renderer's identity: the unmasked WebGL renderer string, or the WebGPU
+ * adapter's info, with its backend. Kept once read (see `identities`).
+ */
 export function rendererIdentity(gl: unknown): RendererIdentity {
   const renderer = gl as RendererLike | null | undefined;
   if (!renderer || typeof renderer !== 'object') {
     return { renderer: null, rendererReason: 'no-renderer', backend: 'none' };
   }
-  if (renderer.isWebGPURenderer) {
-    if (renderer.backend?.isWebGLBackend) return webglRenderer(renderer.backend.gl);
-    const info = renderer.backend?.device?.adapterInfo ?? renderer.backend?.adapter?.info;
-    const parts = info
-      ? ['vendor', 'architecture', 'device', 'description']
-          .map((k) => info[k])
-          .filter((v): v is string => typeof v === 'string' && v.length > 0)
-      : [];
-    return parts.length > 0
-      ? { renderer: parts.join(' '), backend: 'webgpu' }
-      : { renderer: null, rendererReason: 'webgpu-adapter-info-unavailable', backend: 'webgpu' };
-  }
-  if (typeof renderer.getContext === 'function') return webglRenderer(renderer.getContext());
-  return { renderer: null, rendererReason: 'unrecognised-renderer', backend: 'none' };
+  const known = identities.get(renderer);
+  if (known) return known;
+  const read = readIdentity(renderer);
+  if (read.renderer !== null) identities.set(renderer, read);
+  return read;
 }
 
 function vec(v: { x: number; y: number; z: number }): [number, number, number] {
