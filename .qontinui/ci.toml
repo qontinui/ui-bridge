@@ -362,8 +362,9 @@ name = "browser-test-placement"
 # ci.yml "Real-browser test placement" → `browser-tests:check-placement` =
 # `node scripts/check-browser-test-placement.mjs`. Refuses a tracked test file
 # that reaches a real browser where its package's test:smoke does not select it:
-# such a test skips on this lane as in lint-and-test, and ci.yml's browser-smokes
-# job, the one place it would run, runs only test:smoke. Like the documentation
+# such a test skips on this lane as in lint-and-test, and the only jobs where it
+# would run, ci.yml's browser-smokes and scene-bridge.yml's `smoke`, run only
+# test:smoke. Like the documentation
 # ratchet it reads `git ls-files`, so it needs `git` on PATH and a real work tree;
 # its only installed dependency is the `typescript` the root `npm ci` provides.
 command = ["npm", "run", "browser-tests:check-placement"]

@@ -7,9 +7,9 @@
  *
  * WHERE. The gate THROWS, flag or no flag, unless the test file vitest is
  * collecting is one its package's `test:smoke` script selects
- * (smoke-selection.mjs). ci.yml's browser-smokes job is the only place a
- * Chromium is installed, and it runs nothing but `test:smoke`, so a gated test
- * anywhere else would skip in lint-and-test and run nowhere. The throw fails its
+ * (smoke-selection.mjs). The only jobs that install a Chromium, ci.yml's
+ * browser-smokes and scene-bridge.yml's `smoke`, run nothing but `test:smoke`,
+ * so a gated test anywhere else would skip in lint-and-test and run nowhere. The throw fails its
  * suite in lint-and-test instead, on the PR that put it there.
  *
  * The file comes from vitest's runtime (`expect.getState().testPath`), never
@@ -34,7 +34,7 @@
  * WHETHER. With no Playwright Chromium installed a gated test skips, which is
  * right on a developer box, in lint-and-test and on the .qontinui/ci.toml lane,
  * none of which install a browser. Under UI_BRIDGE_REQUIRE_CHROMIUM=1, which
- * ONLY browser-smokes sets, a missing Chromium THROWS instead: that run exists
+ * ONLY those two jobs set, a missing Chromium THROWS instead: those runs exist
  * to execute them. `assert-no-skipped-tests.mjs` beside this file catches a test
  * that skips there for any other reason.
  *
@@ -48,7 +48,7 @@ import { chromium } from 'playwright';
 import { expect } from 'vitest';
 import { smokeSelection } from './smoke-selection.mjs';
 
-/** The flag browser-smokes sets. */
+/** The flag the two jobs that install a Chromium set (ci.yml's browser-smokes, scene-bridge.yml's smoke). */
 export const REQUIRE_CHROMIUM_ENV = 'UI_BRIDGE_REQUIRE_CHROMIUM';
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -101,8 +101,9 @@ export function chromiumAvailable(...args) {
       fix = "Give its package a test:smoke script like packages/ui-bridge-wrapper's.";
     }
     throw new Error(
-      `${shown(testFile)} runs a real-Chromium test, but ${reason}, and ci.yml's browser-smokes ` +
-        `job runs nothing else: it would skip in lint-and-test and run nowhere. ${fix}`
+      `${shown(testFile)} runs a real-Chromium test, but ${reason}, and the only jobs that ` +
+        `install a Chromium (ci.yml's browser-smokes, scene-bridge.yml's smoke) run nothing ` +
+        `else: it would skip in lint-and-test and run nowhere. ${fix}`
     );
   }
 

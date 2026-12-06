@@ -104,8 +104,8 @@
     {
       "s1Path": "d",
       "name": "WebGPU on lavapipe",
-      "reason": "Not a lane here. It needs a lavapipe Vulkan ICD the hosted runner does not carry (plan D3 runs these smokes on the hosted ubuntu-24.04 floor), and on S1's hosts the headless shell lost (d)'s WebGPU device after its first presentation to a canvas (S1 finding 3; the device was LOST after presenting on nawa and on nilan).",
-      "rule": "Any future (d) lane captures by render-target readback only and never presents a frame before the readback: a readback must never depend on a presented frame. This adapter's readback renders into offscreen targets and never reads the canvas, so it already holds to that."
+      "reason": "Not a lane here. It needs a lavapipe Vulkan ICD the hosted runner does not carry (plan D3 runs Scene Bridge's copy of these smokes on the hosted ubuntu-24.04 floor; ci.yml's browser-smokes, the second place they run, is routed, to the self-hosted pool on a first attempt, inside ci.yml's own verdict), and in some of S1's runs the headless shell lost (d)'s WebGPU device after its first presentation to a canvas (S1 finding 3: whether (d) kept its device varied between runs, and between hosts in one run; where it was LOST, on nawa and on nilan, it was lost after presenting).",
+      "rule": "Any future (d) lane captures by render-target readback only and never presents a frame before the readback: a readback must never depend on a presented frame. This adapter's readback renders into one offscreen target and never reads the canvas, so it already holds to that."
     }
   ]
 }
