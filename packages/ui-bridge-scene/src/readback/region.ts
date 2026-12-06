@@ -50,10 +50,16 @@ export function bufferScale(
 }
 
 /**
- * The render-target region of `bounds`: the smallest whole-pixel rectangle that
- * holds them, so a partly covered pixel is in (a sliver inside one pixel is that
- * pixel), clipped to the target. `null` when that leaves no pixel: the bounds
- * lie wholly outside the target, or are a line along pixel edges.
+ * The render-target region of `bounds`: their left and top edges rounded down
+ * to whole pixels and their right and bottom edges rounded up, so a partly
+ * covered pixel is in, then clipped to the target. Before rounding, an edge
+ * within {@link SNAP} device px of a pixel edge is moved onto it when that
+ * shrinks the region, so float noise never widens one: a sliver inside one
+ * pixel is that pixel, unless it lies within {@link SNAP} of one of that
+ * pixel's edges. `null` when no pixel is left: no part of the bounds lies
+ * inside the target, or the part that does lies, on either axis, within
+ * {@link SNAP} of one line along pixel edges; or `scale` is not a positive
+ * number on both axes.
  */
 export function targetRegion(
   bounds: ScreenRect,

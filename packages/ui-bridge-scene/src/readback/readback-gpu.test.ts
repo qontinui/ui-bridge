@@ -595,7 +595,7 @@ describe.each(LEGS)('readback on a %s', (_name, make) => {
     });
   });
 
-  it('refuses entity_offscreen when the bounds touch no pixel of the buffer', async () => {
+  it('refuses entity_offscreen when the bounds lie wholly outside the buffer', async () => {
     const gl = make(new Object3D());
     const req = request(gl);
     (req.entity as SceneEntityEntry).projectedBounds = { x: 500, y: 20, width: 5, height: 5 };
