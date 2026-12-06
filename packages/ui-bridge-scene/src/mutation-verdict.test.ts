@@ -1,11 +1,19 @@
+// @vitest-environment node
 /**
  * The mutation check's verdict rule (scripts/mutation-verdict.mjs): only a
- * failure of a test the mutant must fail — one in its required file whose name
- * matches one of its patterns (scripts/mutants.mjs) — kills it, and a mutant
- * none of whose tests ran is UNKNOWN, never a survivor. Exit codes: 0 killed,
+ * failure of a test the mutant must fail — one in its required file whose full
+ * name is one of its kills (scripts/mutants.mjs) — kills it, and a mutant none
+ * of whose tests ran is UNKNOWN, never a survivor. Exit codes: 0 killed,
  * 1 survived, 3 UNKNOWN.
+ *
+ * Then each mutant's kills, held to the names its suite really declares, as
+ * vitest collects them (scripts/test-names.mjs): were every test in its
+ * required file to fail, the verdict would count exactly its kills.
  */
-import { describe, expect, it } from 'vitest';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { MUTANTS } from '../scripts/mutants.mjs';
 import { mutationVerdict } from '../scripts/mutation-verdict.mjs';
 
@@ -38,9 +46,14 @@ const OCCLUDED: Result = [
   'visibility pose A: plot-7 is occluded by occluder-wall at 100%',
   'passed',
 ];
-const FLICKER = (leg: string, status: Result[2]): Result => [
+const LANES = {
+  webgl: 'lane a (WebGL2 on SwiftShader)',
+  webgpu: 'lane c (WebGPU on SwiftShader-Vulkan)',
+  'webgpu-gl': 'lane c (WebGPU on SwiftShader-Vulkan)',
+} as const;
+const FLICKER = (leg: keyof typeof LANES, status: Result[2]): Result => [
   SMOKE,
-  `lane a (WebGL2 on SwiftShader) leg ${leg} S-6 ${leg}: a scene that never renders the same twice reads UNKNOWN, with both hashes`,
+  `${LANES[leg]} leg ${leg} S-6 ${leg}: a scene that never renders the same twice reads UNKNOWN, with both hashes`,
   status,
 ];
 
@@ -63,12 +76,20 @@ describe('mutation verdict', () => {
     // flicker case can catch.
     const flake: Result = [
       SMOKE,
-      'lane a (WebGL2 on SwiftShader) leg webgl S-2 webgl: pose A, plot-0 drew in its region',
+      `${LANES.webgl} leg webgl S-2 webgl: pose A, plot-0 drew in its region`,
       'failed',
     ];
     const v = mutationVerdict(report([FLICKER('webgl', 'passed'), flake]), PKG, STABILITY);
     expect([v.code, v.counted, v.other]).toEqual([1, [], [`${SMOKE} > ${flake[1]}`]]);
-    expect(v.message).toMatch(/^FAIL: the mutant survived — 1 of the tests in /);
+    expect(v.message).toBe(
+      `FAIL: the mutant survived — 1 of the 3 tests in ${SMOKE} it must fail ran and none failed (1 other failure(s), not counted; 2 tests ran)`
+    );
+  });
+
+  it('matches a name exactly: a test whose name only contains a kill is not counted', () => {
+    const longer: Result = [VISIBILITY, `${OCCLUDED[1]}, and another thing`, 'failed'];
+    const v = mutationVerdict(report([OCCLUDED, longer]), PKG, OCCLUDER);
+    expect([v.code, v.counted, v.other]).toEqual([1, [], [`${VISIBILITY} > ${longer[1]}`]]);
   });
 
   it('passes on a failure of a test the mutant must fail, and names what it counted', () => {
@@ -83,9 +104,12 @@ describe('mutation verdict', () => {
       [`${VISIBILITY} > ${OCCLUDED[1]}`],
       ['src/journey.l0.test.tsx > journey'],
     ]);
+    expect(v.message).toBe(
+      `PASS: the mutant failed 1 of the 6 tests in ${VISIBILITY} it must fail`
+    );
   });
 
-  it('counts only the tests the patterns name, on every leg', () => {
+  it('counts each named test that failed, on every leg, and lists each that did not', () => {
     const v = mutationVerdict(
       report([
         FLICKER('webgl', 'failed'),
@@ -95,7 +119,15 @@ describe('mutation verdict', () => {
       PKG,
       STABILITY
     );
-    expect([v.code, v.counted.length, v.other]).toEqual([0, 2, []]);
+    expect([v.code, v.counted, v.missed, v.other]).toEqual([
+      0,
+      [
+        `${SMOKE} > ${FLICKER('webgl', 'failed')[1]}`,
+        `${SMOKE} > ${FLICKER('webgpu', 'failed')[1]}`,
+      ],
+      [FLICKER('webgpu-gl', 'passed')[1]],
+      [],
+    ]);
   });
 
   it('answers UNKNOWN, not survived, when none of the tests the mutant must fail ran', () => {
@@ -104,9 +136,10 @@ describe('mutation verdict', () => {
       PKG,
       OCCLUDER
     );
-    expect([missing.code, missing.message]).toEqual([
+    expect([missing.code, missing.message, missing.missed]).toEqual([
       3,
-      `UNKNOWN: none of the tests in ${VISIBILITY} it must fail (/occlud/) ran (the file is missing from the report, failed to load, or no test name matches)`,
+      `UNKNOWN: none of the 6 tests in ${VISIBILITY} it must fail ran (the file is missing from the report, failed to load, or none of its tests has a name the mutant names)`,
+      OCCLUDER.kills,
     ]);
     // A file that failed to load is in the report with no assertion results.
     const unloaded = {
@@ -115,11 +148,11 @@ describe('mutation verdict', () => {
       testResults: [{ name: `${PKG}/${VISIBILITY}`, assertionResults: [] }],
     };
     expect(mutationVerdict(unloaded, PKG, OCCLUDER).code).toBe(3);
-    // A required file that ran, but no test of which the patterns name: a
+    // A required file that ran, but no test of which the kills name: a
     // renamed test, say. A skipped one did not run either.
     const unnamed = report([
       [VISIBILITY, 'visibility gives zero entities an empty list and no element rows', 'failed'],
-      [VISIBILITY, 'visibility pose A: plot-7 is occluded by occluder-wall at 100%', 'skipped'],
+      [VISIBILITY, OCCLUDED[1], 'skipped'],
     ]);
     expect(mutationVerdict(unnamed, PKG, OCCLUDER).code).toBe(3);
   });
@@ -129,73 +162,62 @@ describe('mutation verdict', () => {
   });
 });
 
-/** A smoke case's full name, as vitest reports it, on the WebGL2 leg. */
-const smoke = (name: string) => `lane a (WebGL2 on SwiftShader) leg webgl ${name}`;
+const PACKAGE_DIR = fileURLToPath(new URL('..', import.meta.url));
+/** Each suite's config: the one that collects a mutant's required file. */
+const CONFIGS = { unit: 'vitest.config.ts', smoke: 'vitest.smoke.config.ts' } as const;
 
 /**
- * Each mutant's patterns against full test names its kills were measured on
- * (the names of the tests that failed under it), and names they must not
- * reach: a pattern that stopped matching would make the mutant UNKNOWN, and
- * one that reached too far would let an unrelated failure kill it.
+ * The full name of every test `file` declares, as vitest collects it under
+ * `suite`'s config (scripts/test-names.mjs), in a process of its own. Its env
+ * drops this worker's VITEST_* variables, since that vitest is not a worker of
+ * this one, and UI_BRIDGE_REQUIRE_CHROMIUM: a missing Chromium skips a smoke,
+ * never renames one.
  */
-const PATTERNS: Array<[keyof typeof MUTANTS, string[], string[]]> = [
-  [
-    'occluder-filter',
-    [
-      'visibility pose A: plot-7 is occluded by occluder-wall at 100%',
-      'visibility pose A: plot-0 to plot-6 visible, with no occluder (the ground behind them is none)',
-      'visibility reads a half-covered entity visible, with occludedPct strictly between 0 and 100',
-      'visibility names an unregistered occluder by its three.js name',
-      "visibility names an unregistered occluder whose name is '' by its type",
-      'visibility still lets a transparent material at full opacity occlude',
-    ],
-    ['visibility gives zero entities an empty list and no element rows'],
-  ],
-  [
-    'readback-ablation',
-    [
-      smoke('S-2 webgl: pose A, plot-0 drew in its region'),
-      smoke('S-3 webgl: pose B, occluder-wall drew in its region'),
-      smoke('S-6 webgl: a scene that never renders the same twice reads UNKNOWN, with both hashes'),
-      smoke(
-        'S-7 webgl: a DOM panel over plot-3 occludes it by name, and the readback still sees it drawn'
-      ),
-    ],
-    [smoke('readback_unavailable webgl: the GPU lost before the request is refused, with no hash')],
-  ],
-  [
-    'readback-loss',
-    [
-      smoke('readback_unavailable webgl: the GPU lost before the request is refused, with no hash'),
-      smoke(
-        "readback_unavailable webgl: the GPU lost inside the readback's own render is refused, with no hash"
-      ),
-    ],
-    [smoke('S-2 webgl: pose A, plot-0 drew in its region')],
-  ],
-  [
-    'readback-stability',
-    [smoke('S-6 webgl: a scene that never renders the same twice reads UNKNOWN, with both hashes')],
-    [smoke('S-2 webgl: pose A, plot-0 drew in its region')],
-  ],
-  [
-    'readback-read-order',
-    [
-      smoke('S-2 webgl: pose A, plot-3 drew in its region'),
-      'lane c (WebGPU on SwiftShader-Vulkan) leg webgpu-gl S-3 webgpu-gl: pose B, plot-9 drew in its region',
-    ],
-    [smoke('S-6 webgl: a scene that never renders the same twice reads UNKNOWN, with both hashes')],
-  ],
-];
+async function declaredNames(suite: keyof typeof CONFIGS, file: string): Promise<string[]> {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) if (key.startsWith('VITEST')) delete env[key];
+  delete env.UI_BRIDGE_REQUIRE_CHROMIUM;
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ['scripts/test-names.mjs', CONFIGS[suite], file],
+    { cwd: PACKAGE_DIR, env, maxBuffer: 16 * 1024 * 1024, timeout: 120_000 }
+  );
+  return JSON.parse(stdout) as string[];
+}
 
-describe("each mutant's patterns", () => {
-  it.each(PATTERNS)(
-    '%s names the tests it was measured to fail, and no others',
-    (name, hits, misses) => {
-      const { kills } = MUTANTS[name];
-      const matched = (fullName: string) => kills.some((kill) => kill.test(fullName));
-      expect(hits.filter((fullName) => !matched(fullName))).toEqual([]);
-      expect(misses.filter(matched)).toEqual([]);
+describe("each mutant's kills, against the names its suite declares", () => {
+  const declared = new Map<string, string[]>();
+  beforeAll(async () => {
+    const files = new Map(Object.values(MUTANTS).map((m) => [m.requiredFile, m.suite]));
+    await Promise.all(
+      [...files].map(async ([file, suite]) => {
+        declared.set(file, await declaredNames(suite, file));
+      })
+    );
+  }, 300_000);
+
+  it.each(Object.keys(MUTANTS) as Array<keyof typeof MUTANTS>)(
+    '%s: were every declared test to fail, the verdict would count exactly its kills',
+    (name) => {
+      const mutant = MUTANTS[name];
+      const names = declared.get(mutant.requiredFile) ?? [];
+      expect(names.length).toBeGreaterThan(0);
+      const allFailed = mutationVerdict(
+        report(names.map((fullName): Result => [mutant.requiredFile, fullName, 'failed'])),
+        PKG,
+        mutant
+      );
+      const counted = allFailed.counted.map((entry) =>
+        entry.slice(`${mutant.requiredFile} > `.length)
+      );
+      // Every declared test it would count is one it was measured to fail...
+      expect(counted.filter((fullName) => !mutant.kills.includes(fullName))).toEqual([]);
+      // ...and every test it was measured to fail is declared, exactly once.
+      expect(allFailed.missed).toEqual([]);
+      expect([counted.length, new Set(mutant.kills).size]).toEqual([
+        mutant.kills.length,
+        mutant.kills.length,
+      ]);
     }
   );
 });

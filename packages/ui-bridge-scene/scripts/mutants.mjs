@@ -2,18 +2,84 @@
  * The mutants scripts/mutation-check.mjs runs. Each names the sites it swaps
  * (a file, its `MUTATION-SITE` name, and the original and mutant expressions
  * on that line), the suite it runs, and the tests it must fail: its required
- * file and the patterns a killing test's full name matches there
+ * file, and `kills`, the full names (vitest's JSON-reporter `fullName`) of the
+ * tests in that file it must fail, matched exactly
  * (scripts/mutation-verdict.mjs). Apart from the script, which runs on import,
- * so the unit suite can pin the patterns (src/mutation-verdict.test.ts).
+ * so the unit suite can check the names (src/mutation-verdict.test.ts).
  *
- * Each pattern names tests the mutant was measured to fail, on every leg the
- * smokes run.
+ * Each mutant's `kills` are exactly the tests it was measured to fail, on
+ * every leg the smokes run: on 2026-12-06, under each mutant, every test named
+ * here failed and no other test of its required file did
+ * (`node scripts/mutation-check.mjs <mutant>` lists each counted kill, each
+ * named test that did not fail, and every other failure). Between
+ * measurements, src/mutation-verdict.test.ts holds every name to the tests
+ * vitest collects from the required file, in both directions: the names a
+ * mutant's `kills` reach there are exactly its `kills`, so a renamed or
+ * removed test fails there, not at the next mutation run.
  */
 
+/** Every leg the smokes run, as each of its tests' full names begins: lane, then leg. */
+const LEGS = [
+  ['lane a (WebGL2 on SwiftShader)', 'webgl'],
+  ['lane c (WebGPU on SwiftShader-Vulkan)', 'webgpu'],
+  ['lane c (WebGPU on SwiftShader-Vulkan)', 'webgpu-gl'],
+];
+
+/** One smoke case's full name on every leg: `title(leg)` after the lane and leg. */
+const onEveryLeg = (title) => LEGS.map(([lane, leg]) => `${lane} leg ${leg} ${title(leg)}`);
+
+/**
+ * The entities S-2 (pose A) and S-3 (pose B) check drew in their regions:
+ * src/fixtures/poses.ts's `expected.visible` for each pose.
+ */
+const POSE_A_VISIBLE = [
+  'occluder-wall',
+  'plot-0',
+  'plot-1',
+  'plot-2',
+  'plot-3',
+  'plot-4',
+  'plot-5',
+  'plot-6',
+];
+const POSE_B_VISIBLE = [
+  'occluder-wall',
+  'plot-4',
+  'plot-5',
+  'plot-6',
+  'plot-7',
+  'plot-8',
+  'plot-9',
+];
+
 /** S-2 and S-3: every entity the snapshot calls visible drew in its region. */
-const DREW_IN_ITS_REGION = / S-[23] [\w-]+: pose [AB], [\w-]+ drew in its region$/;
+const DREW_IN_ITS_REGION = [
+  ...POSE_A_VISIBLE.flatMap((id) =>
+    onEveryLeg((leg) => `S-2 ${leg}: pose A, ${id} drew in its region`)
+  ),
+  ...POSE_B_VISIBLE.flatMap((id) =>
+    onEveryLeg((leg) => `S-3 ${leg}: pose B, ${id} drew in its region`)
+  ),
+];
 /** S-6's flicker case: a scene that never renders the same twice reads UNKNOWN. */
-const FLICKER = / S-6 [\w-]+: a scene that never renders the same twice /;
+const FLICKER = onEveryLeg(
+  (leg) => `S-6 ${leg}: a scene that never renders the same twice reads UNKNOWN, with both hashes`
+);
+/** S-7: a DOM panel over plot-3 occludes it, and the readback still sees it drawn. */
+const DOM_PANEL = onEveryLeg(
+  (leg) =>
+    `S-7 ${leg}: a DOM panel over plot-3 occludes it by name, and the readback still sees it drawn`
+);
+/** The readback_unavailable cases: the GPU lost before the request, and inside its render. */
+const GPU_LOST = [
+  ...onEveryLeg(
+    (leg) => `readback_unavailable ${leg}: the GPU lost before the request is refused, with no hash`
+  ),
+  ...onEveryLeg(
+    (leg) =>
+      `readback_unavailable ${leg}: the GPU lost inside the readback's own render is refused, with no hash`
+  ),
+];
 
 export const MUTANTS = {
   'occluder-filter': {
@@ -27,9 +93,18 @@ export const MUTANTS = {
     ],
     suite: 'unit',
     requiredFile: 'src/geometry/visibility.test.tsx',
-    // The visibility cases that read an occluder: plot-7 behind the wall, the
-    // half-covered entity, the occluder named, and the visible list beside it.
-    kills: [/occlud/],
+    // The visibility cases that read an occluder: the visible list beside the
+    // wall, plot-7 behind it, the half-covered entity, the occluder named, and
+    // an opaque transparent material. Not the translucent pane, which must
+    // never occlude: with no occluder at all it still passes.
+    kills: [
+      'visibility pose A: plot-0 to plot-6 visible, with no occluder (the ground behind them is none)',
+      'visibility pose A: plot-7 is occluded by occluder-wall at 100%',
+      'visibility reads a half-covered entity visible, with occludedPct strictly between 0 and 100',
+      'visibility names an unregistered occluder by its three.js name',
+      "visibility names an unregistered occluder whose name is '' by its type",
+      'visibility still lets a transparent material at full opacity occlude',
+    ],
   },
   'readback-ablation': {
     sites: [
@@ -42,11 +117,7 @@ export const MUTANTS = {
     ],
     suite: 'smoke',
     requiredFile: 'src/readback.smoke.test.ts',
-    kills: [
-      DREW_IN_ITS_REGION,
-      FLICKER,
-      / S-7 [\w-]+: a DOM panel over plot-3 occludes it by name/,
-    ],
+    kills: [...DREW_IN_ITS_REGION, ...FLICKER, ...DOM_PANEL],
   },
   'readback-loss': {
     sites: [
@@ -65,7 +136,7 @@ export const MUTANTS = {
     ],
     suite: 'smoke',
     requiredFile: 'src/readback.smoke.test.ts',
-    kills: [/ readback_unavailable [\w-]+: the GPU lost /],
+    kills: GPU_LOST,
   },
   'readback-stability': {
     sites: [
@@ -78,11 +149,13 @@ export const MUTANTS = {
     ],
     suite: 'smoke',
     requiredFile: 'src/readback.smoke.test.ts',
-    kills: [FLICKER],
+    kills: FLICKER,
   },
   'readback-read-order': {
     // Each read deferred to a microtask, so all three run after the block has
-    // restored the renderer, and read the one target's LAST render.
+    // restored the renderer, and read the one target's LAST render: the
+    // repeat. So every region reads as its repeat: S-2 and S-3 see no entity
+    // drawn, S-6's flicker case reads stable, and S-7 sees plot-3 undrawn.
     sites: [
       {
         file: 'src/readback/gpu.ts',
@@ -94,6 +167,6 @@ export const MUTANTS = {
     ],
     suite: 'smoke',
     requiredFile: 'src/readback.smoke.test.ts',
-    kills: [DREW_IN_ITS_REGION],
+    kills: [...DREW_IN_ITS_REGION, ...FLICKER, ...DOM_PANEL],
   },
 };
