@@ -30,7 +30,7 @@ declare module 'vitest' {
     captures?: CaptureRecord[];
     /** The browser and renderer a leg ran under. */
     identity?: { lane: string; leg: string; browser: string; renderer: string; backend: string };
-    /** The `reason` a GPU lost inside the readback's own render was refused under. */
+    /** The `reason` a GPU lost before or inside the readback was refused under. */
     unavailableReason?: string;
   }
 }
