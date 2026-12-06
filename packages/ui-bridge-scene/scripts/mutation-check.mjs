@@ -50,12 +50,19 @@
  *   0        killed: a test the mutant must fail failed.
  *   1        survived: at least one test the mutant must fail ran, and none
  *            of them failed.
- *   2        refused, with nothing mutated: no such mutant; a bad
+ *   2        refused, with nothing mutated: a bad
  *            `UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS`; the script's own modules
- *            cannot be loaded; a site's file cannot be read; a site's line is
- *            missing, not unique, already holds a mutant, or does not hold
- *            its original expression exactly once; the build fails; or the
- *            report directory cannot be made.
+ *            cannot be loaded, or one of the four names it takes from them
+ *            is missing or of another kind (`UI_BRIDGE` and `MUTANTS` are
+ *            objects, `buildIfStale` and `mutationVerdict` functions); no
+ *            such mutant; the mutant is not shaped as scripts/mutants.mjs
+ *            defines one (an object with a known suite, at least one site,
+ *            each with its file, site, original and mutant, a required file,
+ *            and at least one test name in `kills`); a site's file
+ *            cannot be read; a site's line is missing, not unique, already
+ *            holds a mutant, or does not hold its original expression
+ *            exactly once; the build fails; or the report directory cannot
+ *            be made.
  *   3        UNKNOWN: writing the mutant or starting the suite threw; the
  *            suite was still running at the timeout; vitest wrote no report;
  *            the report cannot be read as JSON, or is not shaped as vitest
@@ -178,9 +185,9 @@ function fail(code, message) {
   process.exit(code);
 }
 
-// The check's own modules, loaded here rather than imported, so that a missing
-// or broken one is refused like any other failure to set up (exit 2), never
-// ended by Node's own exit 1, the survivor's code.
+// The check's own modules, loaded here rather than imported, so that one that
+// is missing or throws while it loads is refused like any other failure to set
+// up (exit 2), never ended by Node's own exit 1, the survivor's code.
 const [{ UI_BRIDGE, buildIfStale }, { MUTANTS }, { mutationVerdict }] = await Promise.all([
   import('../../../test-support/build-if-stale.mjs'),
   import('./mutants.mjs'),
@@ -188,6 +195,22 @@ const [{ UI_BRIDGE, buildIfStale }, { MUTANTS }, { mutationVerdict }] = await Pr
 ]).catch((error) =>
   fail(2, `cannot load the check's own modules, so nothing was mutated: ${reason(error)}`)
 );
+// import() never checks that a module exports a name, as a static import does
+// when it links: a missing export would be `undefined` here. Refuse one that is
+// missing, or not of the kind this script uses, before anything is read.
+const EXPORTS = /** @type {const} */ ([
+  ['UI_BRIDGE', UI_BRIDGE, 'object'],
+  ['buildIfStale', buildIfStale, 'function'],
+  ['MUTANTS', MUTANTS, 'object'],
+  ['mutationVerdict', mutationVerdict, 'function'],
+]);
+const unusable = EXPORTS.filter(([, value, kind]) => typeof value !== kind || value === null);
+if (unusable.length > 0) {
+  const names = unusable.map(
+    ([key, , kind]) => `${key} (${kind === 'object' ? 'an' : 'a'} ${kind})`
+  );
+  fail(2, `the check's own modules do not export ${names.join(', ')}, so nothing was mutated`);
+}
 
 /** {@link RUN_TIMEOUT_MS} from the test-only seam's value, `undefined` when it is not set. */
 function runTimeoutMs(seam) {
@@ -308,10 +331,40 @@ async function runSuite(args, env) {
   return { code, signal, error, timedOut };
 }
 
+/**
+ * Why `mutant` is not shaped as scripts/mutants.mjs defines one (mutants.d.mts),
+ * or null when it is: everything this script and mutationVerdict read of it.
+ */
+function shapeProblem(mutant) {
+  const text = (value) => typeof value === 'string' && value !== '';
+  if (typeof mutant !== 'object' || mutant === null) return 'it is not an object';
+  if (!Object.hasOwn(SUITES, mutant.suite)) {
+    return `its suite is not one of ${Object.keys(SUITES).join(', ')}`;
+  }
+  if (!Array.isArray(mutant.sites) || mutant.sites.length === 0) return 'it has no sites';
+  for (const [i, site] of mutant.sites.entries()) {
+    for (const key of ['file', 'site', 'original', 'mutant']) {
+      if (!text(site?.[key])) return `its site ${i + 1} has no ${key}`;
+    }
+  }
+  if (!text(mutant.requiredFile)) return 'it has no requiredFile';
+  if (!Array.isArray(mutant.kills) || mutant.kills.length === 0 || !mutant.kills.every(text)) {
+    return 'its kills are not a list of test names';
+  }
+  return null;
+}
+
 const name = process.argv[2] ?? 'occluder-filter';
 const mutant = Object.hasOwn(MUTANTS, name) ? MUTANTS[name] : undefined;
-if (!mutant) {
+if (mutant === undefined) {
   fail(2, `no mutant "${name}"; one of: ${Object.keys(MUTANTS).join(', ')}`);
+}
+const problem = shapeProblem(mutant);
+if (problem !== null) {
+  fail(
+    2,
+    `mutant "${name}" is not shaped as scripts/mutants.mjs defines one, so nothing was mutated: ${problem}`
+  );
 }
 const suite = SUITES[mutant.suite];
 
