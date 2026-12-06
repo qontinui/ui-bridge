@@ -1836,6 +1836,7 @@ export interface WaitForElementSuccessResponse {
 // definition, shared by the in-page dispatcher and the in-process handler.
 export type {
   ControlBatchActionStep,
+  ControlBatchComponentActionStep,
   ControlBatchRequest,
   ControlBatchResponse,
   ControlBatchSnapshotStep,

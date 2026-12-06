@@ -2041,6 +2041,10 @@ export async function executeCommand(
       // batch is a RETURNED `success: false` carrying every step result.
       return runControlBatch(readControlBatchRequest(payload), {
         runAction: (step) => executeCommand('executeElementAction', { ...step }, bridge),
+        // A component action takes this dispatcher's `executeComponentAction` arm, as the
+        // single command does; its request was read by the route's own reader.
+        runComponentAction: ({ componentId, request }) =>
+          executeCommand('executeComponentAction', { id: componentId, request }, bridge),
         snapshot: () => executeCommand('getControlSnapshot', {}, bridge),
         now: () => performance.now(),
       });

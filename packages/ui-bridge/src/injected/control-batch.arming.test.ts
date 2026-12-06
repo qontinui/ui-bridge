@@ -11,12 +11,17 @@
  * every call threw `Unknown command action: controlBatch`. Now the page runs
  * the batch through `../control/control-batch.ts` and answers its verdict.
  *
+ * Plan 2026-12-06-scene-actions-have-no-batch-step-mcp-tool-or-runner-door,
+ * Phase 1 adds the `componentAction` step to that batch; the second suite below
+ * arms it the same way, through `execute` over a component registered on the
+ * page.
+ *
  * Each case boots a fresh runtime: `import('./bootstrap')` is cached per test
  * file, so `vi.resetModules()` runs before every re-import.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
+import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import type { ControlBatchResponse } from '../control/control-batch';
 
 const GO = 'dom-go';
@@ -120,5 +125,185 @@ describe('injected execute("controlBatch") · runs the batch in the page', () =>
     expect(answer.success).toBe(false);
     expect(answer.failureDetails.errorCode).toBe('ELEMENT_NOT_FOUND');
     expect(clicks).toBe(0);
+  }, 30_000);
+});
+
+/**
+ * The `componentAction` step, entered where a relayed batch enters. The
+ * component stands in for the scene time control (`scene:city`): `time.step`
+ * refuses with a typed `time_not_frozen` until `time.freeze` has run, so the
+ * three components of the plan's check — a write, a refusal, and the order
+ * between them — are all observable from the batch's answer alone.
+ */
+describe('injected execute("controlBatch") · runs component actions in the page', () => {
+  const SCENE = 'scene:city';
+  let calls: Array<{ action: string; params: unknown }> = [];
+
+  const sceneStep = (actionId: string, fields: Record<string, unknown> = {}) => ({
+    type: 'componentAction',
+    componentId: SCENE,
+    actionId,
+    ...fields,
+  });
+
+  /**
+   * Boots the runtime, then registers the scene on the registry it made: the
+   * bootstrap installs its own global registry, so a component registered
+   * before it is not on the page.
+   */
+  async function bootScene() {
+    const api = await bootRuntime();
+    calls = [];
+    let frozen = false;
+    let frame = 0;
+    getGlobalRegistry().registerComponent(SCENE, {
+      name: 'City scene',
+      actions: [
+        {
+          id: 'time.freeze',
+          effect: 'write',
+          handler: (params) => {
+            calls.push({ action: 'time.freeze', params });
+            frozen = true;
+            return { frozen };
+          },
+        },
+        {
+          id: 'time.step',
+          effect: 'write',
+          handler: (params) => {
+            calls.push({ action: 'time.step', params });
+            if (!frozen) {
+              throw Object.assign(new Error('freeze the scene before stepping it'), {
+                code: 'time_not_frozen',
+              });
+            }
+            frame += (params as { n?: number }).n ?? 1;
+            return { frame };
+          },
+        },
+      ],
+    });
+    return api;
+  }
+
+  it('freeze, step and a snapshot run in order, as one batch of three results', async () => {
+    const api = await bootScene();
+    const batch = (await api.execute('controlBatch', {
+      actions: [
+        sceneStep('time.freeze', { label: 'hold' }),
+        sceneStep('time.step', { params: { n: 4 } }),
+        { type: 'snapshot' },
+      ],
+    })) as ControlBatchResponse;
+
+    expect(batch.success).toBe(true);
+    expect(batch.total).toBe(3);
+    expect(batch.completed).toBe(3);
+    expect(batch.succeededCount).toBe(3);
+    expect(batch.results.map((r) => [r.index, r.type, r.success])).toEqual([
+      [0, 'componentAction', true],
+      [1, 'componentAction', true],
+      [2, 'snapshot', true],
+    ]);
+    expect(batch.results[0].label).toBe('hold');
+    // The step's data is the component action's own response, result included.
+    expect(batch.results[0].data).toMatchObject({ success: true, result: { frozen: true } });
+    expect(batch.results[1].data).toMatchObject({ success: true, result: { frame: 4 } });
+    expect(calls).toEqual([
+      { action: 'time.freeze', params: {} },
+      { action: 'time.step', params: { n: 4 } },
+    ]);
+  }, 30_000);
+
+  it('a refused action fails its step with its own code, and the batch stops there', async () => {
+    const api = await bootScene();
+    const batch = (await api.execute('controlBatch', {
+      actions: [sceneStep('time.step', { params: { n: 1 } }), sceneStep('time.freeze')],
+    })) as ControlBatchResponse;
+
+    expect(batch.success).toBe(false);
+    expect(batch.completed).toBe(1);
+    expect(batch.skippedCount).toBe(1);
+    expect(batch.failedCount).toBe(1);
+    expect(batch.code).toBe('time_not_frozen');
+    const [step] = batch.results;
+    expect(step).toMatchObject({
+      index: 0,
+      type: 'componentAction',
+      success: false,
+      error: 'freeze the scene before stepping it',
+      code: 'time_not_frozen',
+    });
+    // The step's data is the refusal itself: the SDK taxonomy beside the code.
+    expect(step.data).toMatchObject({
+      success: false,
+      code: 'time_not_frozen',
+      failureDetails: { errorCode: 'UB-ACTION-FAILED' },
+    });
+    // The step after the refusal never ran.
+    expect(calls).toEqual([{ action: 'time.step', params: { n: 1 } }]);
+  }, 30_000);
+
+  it('a step on an unknown component answers inside the step, and the batch fails', async () => {
+    const api = await bootScene();
+    const batch = (await api.execute('controlBatch', {
+      actions: [sceneStep('time.freeze', { componentId: 'scene:nope' }), { type: 'snapshot' }],
+    })) as ControlBatchResponse;
+
+    expect(batch.success).toBe(false);
+    expect(batch.failedCount).toBe(1);
+    expect(batch.skippedCount).toBe(1);
+    expect(batch.code).toBe('UB-ELEM-NOT-FOUND');
+    expect(batch.results[0]).toMatchObject({
+      type: 'componentAction',
+      success: false,
+      code: 'UB-ELEM-NOT-FOUND',
+    });
+    expect(calls).toEqual([]);
+  }, 30_000);
+
+  it.each([
+    [
+      'no componentId',
+      { type: 'componentAction', actionId: 'time.freeze' },
+      '"componentId" is missing',
+    ],
+    ['no actionId', { type: 'componentAction', componentId: SCENE }, '"actionId" is missing'],
+  ])(
+    'a step with %s fails as that step, and the steps after it still run',
+    async (_name, malformed, problem) => {
+      const api = await bootScene();
+      const batch = (await api.execute('controlBatch', {
+        actions: [malformed, sceneStep('time.freeze')],
+        stop_on_error: false,
+      })) as ControlBatchResponse;
+
+      expect(batch.success).toBe(false);
+      expect(batch.code).toBe('UB-VALIDATION-ERROR');
+      expect(batch.results.map((r) => [r.type, r.success, r.code])).toEqual([
+        ['componentAction', false, 'UB-VALIDATION-ERROR'],
+        ['componentAction', true, undefined],
+      ]);
+      expect(batch.results[0].error).toContain(problem);
+      expect(calls).toEqual([{ action: 'time.freeze', params: {} }]);
+    },
+    30_000
+  );
+
+  it('requestId, timeoutMs and verifyEffect reach the executor, which is their one validator', async () => {
+    const api = await bootScene();
+    const batch = (await api.execute('controlBatch', {
+      actions: [
+        sceneStep('time.freeze', { requestId: 'req-1', verifyEffect: false }),
+        sceneStep('time.freeze', { timeoutMs: -1 }),
+      ],
+      stop_on_error: false,
+    })) as ControlBatchResponse;
+
+    expect(batch.results[0]).toMatchObject({ success: true, data: { requestId: 'req-1' } });
+    // A negative timeout is the executor's refusal: it ran nothing.
+    expect(batch.results[1]).toMatchObject({ success: false, code: 'UB-VALIDATION-ERROR' });
+    expect(calls).toEqual([{ action: 'time.freeze', params: {} }]);
   }, 30_000);
 });
