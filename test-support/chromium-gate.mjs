@@ -38,7 +38,8 @@
  * smokes skipped (`assert-no-skipped-tests.mjs --min-passed`). The scene
  * package's does, so on such a box its `test:smoke`, and the root
  * `npm run test:smoke` that runs it, fail. Under UI_BRIDGE_REQUIRE_CHROMIUM=1,
- * which ONLY those two jobs set, a missing Chromium THROWS instead: those runs
+ * which ONLY the two jobs that install a Chromium set (ci.yml's browser-smokes,
+ * scene-bridge.yml's `smoke`), a missing Chromium THROWS instead: those runs
  * exist to execute them. `assert-no-skipped-tests.mjs` beside this file catches
  * a test that skips there for any other reason.
  *
