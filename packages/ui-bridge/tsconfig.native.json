@@ -7,5 +7,5 @@
     "sourceMap": false
   },
   "include": ["src/native/**/*", "src/**/*.d.ts"],
-  "exclude": ["node_modules", "dist", "**/*.test.ts", "**/*.test.tsx"]
+  "exclude": ["node_modules", "dist"]
 }

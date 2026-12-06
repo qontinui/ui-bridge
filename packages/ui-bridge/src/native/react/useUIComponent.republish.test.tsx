@@ -462,11 +462,11 @@ describe('UIBridgeNativeProvider (parent /native) — context identity', () => {
       // Fresh literals every render — the provider's own documented usage.
       // `<Probe />` is built inside this render, so it genuinely re-renders
       // whether or not the context value changed.
-      return React.createElement(
-        UIBridgeNativeProvider,
-        { features: { debug: false }, config: { verbose: false } },
-        React.createElement(Probe)
-      );
+      return React.createElement(UIBridgeNativeProvider, {
+        features: { debug: false },
+        config: { verbose: false },
+        children: React.createElement(Probe),
+      });
     }
 
     const { unmount } = render(React.createElement(Host));
