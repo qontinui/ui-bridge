@@ -21,7 +21,10 @@ import {
   type ControlBatchDeps,
 } from './control-batch';
 import type { ElementActionCommandPayload } from '../react/element-command-payload';
-import { componentActionInvocation } from '../server/component-action-invocation';
+import {
+  COMPONENT_ACTION_REQUEST_FIELDS,
+  componentActionInvocation,
+} from '../server/component-action-invocation';
 
 const SNAPSHOT = { elements: [{ id: 'dom-go' }], timestamp: 1 };
 
@@ -431,6 +434,36 @@ describe('controlBatch step grammar', () => {
       success: false,
       failureDetails: { errorCode: 'INVALID_REQUEST', elementId: 'scene:city' },
     });
+  });
+});
+
+describe('controlBatch step shape text', () => {
+  /** The names the shape's componentAction sentence lists beside "params". */
+  function namedRequestFields(): string[] {
+    const listed = /\(also ((?:"[^"]+"(?:, | and )?)+) beside "params"/.exec(
+      CONTROL_BATCH_STEP_SHAPE
+    );
+    if (!listed) throw new Error(`no request-field sentence in: ${CONTROL_BATCH_STEP_SHAPE}`);
+    return [...listed[1].matchAll(/"([^"]+)"/g)].map((name) => name[1]);
+  }
+
+  it("names the route's request fields beside params, as written", () => {
+    expect(CONTROL_BATCH_STEP_SHAPE).toContain(
+      '(also "requestId", "timeoutMs" and "verifyEffect" beside "params", as on ' +
+        'POST /control/component/:id/action/:actionId)'
+    );
+  });
+
+  it('lists every field COMPONENT_ACTION_REQUEST_FIELDS holds but action and params, and no other', () => {
+    // A key added to that list reaches the text with it; a key the list does not
+    // hold cannot be in the text. A step names `action` by `actionId`, and shows
+    // `params` in the grammar itself.
+    expect(namedRequestFields()).toEqual(
+      Object.keys(COMPONENT_ACTION_REQUEST_FIELDS).filter(
+        (key) => key !== 'action' && key !== 'params'
+      )
+    );
+    expect(namedRequestFields()).toEqual(['requestId', 'timeoutMs', 'verifyEffect']);
   });
 });
 
