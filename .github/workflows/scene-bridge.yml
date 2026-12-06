@@ -22,7 +22,11 @@ name: Scene Bridge
 # the anchor's freshness then waits on no pool's queue. Pinned rather than
 # `ubuntu-latest`, which became Ubuntu 26.04, where Playwright's Chromium does
 # not run (README, "Where the Linux jobs run"). scripts/check-ci-routing.py
-# reads only routed jobs, so this plain `runs-on` passes it.
+# reads only routed jobs, so this plain `runs-on` passes it. The smokes also run
+# a second time, in ci.yml's `browser-smokes` (the root `test:smoke` reaches
+# this package's), which is routed (to the self-hosted pool on a first attempt)
+# and counts inside ci.yml's verdict, not this one: D3 decides where this
+# workflow's copy runs, not that one.
 #
 # WHEN IT RUNS: every pull request and every push to `main`, with NO path
 # filter, so every `main` commit gets a run; and by hand.
@@ -106,7 +110,9 @@ jobs:
         # Swaps the line marked `MUTATION-SITE: occluder-filter` for a mutant
         # in which a nearer hit by another object no longer blocks the point,
         # runs the suite, restores the file and checks its sha256. It passes
-        # only when at least one test fails under the mutant, and names them.
+        # only when a test the mutant must fail fails (the occluder cases in
+        # src/geometry/visibility.test.tsx, scripts/mutants.mjs), and names
+        # them; any other failure is listed and does not count.
         working-directory: packages/ui-bridge-scene
         run: node scripts/mutation-check.mjs
 
@@ -158,7 +164,8 @@ jobs:
         # Under UI_BRIDGE_REQUIRE_CHROMIUM=1 a missing Chromium is a failure:
         # test-support/chromium-gate.mjs throws instead of skipping. The
         # package's test:smoke writes .smoke-report.json (gitignored) and ends
-        # with assert-no-skipped-tests.mjs, which fails on any skipped test.
+        # with assert-no-skipped-tests.mjs --min-passed=81, which fails on any
+        # skipped test and below the floor, wherever test:smoke runs.
         env:
           UI_BRIDGE_REQUIRE_CHROMIUM: '1'
         run: npm run test:smoke -w packages/ui-bridge-scene
@@ -166,14 +173,17 @@ jobs:
       - name: Smoke floor (at least 81 passed; none pending, todo or failed)
         # 81 = 27 cases (S-1 to S-8 and two readback_unavailable cases) on each
         # of three legs, the plan's enumerated matrix; the plan's own minimum is
-        # 26 with WebGPU. The unit job self-tests this counter.
+        # 26 with WebGPU. The unit job self-tests this counter. test:smoke
+        # applies the same floor itself; this step names it in this verdict.
         working-directory: packages/ui-bridge-scene
         run: node ../../test-support/assert-no-skipped-tests.mjs .smoke-report.json --min-passed=81
 
       - name: Readback ablation mutation check
         # Swaps the line marked `MUTATION-SITE: readback-ablation` for a mutant
         # whose ablation render no longer hides the entity, runs the smokes,
-        # restores the file and checks its sha256. It passes only when at least
-        # one test in src/readback.smoke.test.ts fails under the mutant.
+        # restores the file and checks its sha256. It passes only when a smoke
+        # the mutant must fail fails (S-2 and S-3's "drew in its region", S-6's
+        # flicker case or S-7, scripts/mutants.mjs); any other failure is
+        # listed and does not count.
         working-directory: packages/ui-bridge-scene
         run: node scripts/mutation-check.mjs readback-ablation

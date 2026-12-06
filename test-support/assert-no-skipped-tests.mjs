@@ -10,14 +10,16 @@
  * chromium-gate.mjs makes a missing Chromium fail loudly, but a smoke that
  * skips on some OTHER condition would still pass silently. This closes that:
  * under UI_BRIDGE_REQUIRE_CHROMIUM=1 (which only ci.yml's browser-smokes job
- * sets), any skipped, pending or todo test -- or a run that executed none --
- * fails the step, naming each test. Without it this rule only reports, so a
- * local `npm run test:smoke` on a box without Chromium still passes by skipping.
+ * and scene-bridge.yml's `smoke` job set), any skipped, pending or todo test
+ * -- or a run that executed none -- fails the step, naming each test. Without
+ * it this rule only reports, so a local `npm run test:smoke` on a box without
+ * Chromium still passes by skipping.
  *
  * --min-passed=<n> adds a FLOOR, enforced whatever UI_BRIDGE_REQUIRE_CHROMIUM
  * says: scene-bridge.yml's `unit` job holds the scene package's suite to
  * --min-passed=30 (plan 2026-12-05-ui-bridge-scene-adapter-for-webgl-worlds,
- * "Test layout"). The floor reads the four counters vitest's JSON reporter
+ * "Test layout"), and the scene package's own `test:smoke` holds its smokes to
+ * --min-passed=81, wherever it runs. The floor reads the four counters vitest's JSON reporter
  * writes at the top level -- numPassedTests, numPendingTests (which counts the
  * skipped tests), numTodoTests and numFailedTests -- and passes only when at
  * least n passed and the other three are 0. It also refuses a test whose own
