@@ -37,6 +37,7 @@ export type {
   SceneReadbackReading,
   SceneReadbackRegion,
   SceneReadbackStability,
+  SceneReadbackUnavailableReason,
   SceneVisibility,
   SceneWorldClock,
   ScreenRect,

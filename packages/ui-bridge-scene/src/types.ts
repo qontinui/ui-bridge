@@ -3,6 +3,7 @@
  * world clock, its entities' actions) and what the `scenes` snapshot key
  * carries out.
  */
+import type { PixelRegionHashRefusal } from '@qontinui/ui-bridge';
 
 /** A screen rectangle in CSS pixels. */
 export interface ScreenRect {
@@ -121,8 +122,9 @@ export interface SceneEntry {
 /**
  * A rectangle of the readback's render target, in whole pixels, origin at the
  * target's TOP-LEFT corner: the entity's `projectedBounds`, taken relative to
- * the canvas and multiplied by the viewport's `dpr`, widened to whole pixels
- * and clipped to the target.
+ * the canvas and multiplied by the drawing buffer's device pixels per CSS
+ * pixel on each axis (its size over the canvas's CSS size, not the viewport's
+ * reported `dpr`), widened to whole pixels and clipped to the target.
  */
 export interface SceneReadbackRegion {
   x: number;
@@ -159,6 +161,29 @@ export interface SceneReadbackReading {
   frame: number;
   stability: SceneReadbackStability;
 }
+
+/**
+ * Why the scene component's `readback` action refused `readback_unavailable`:
+ * its `reason` field.
+ *
+ * - `context-lost`: a lost WebGL context, or a lost or destroyed WebGPU
+ *   device, before or during the readback. A lost context reads back zeros,
+ *   which would hash as `differs: false`.
+ * - `render-failed`: the renderer threw drawing the readback's target.
+ * - `read-failed`: a read rejected, came back the wrong size, or read nothing.
+ * - `no-drawing-buffer`: the drawing buffer has no pixels.
+ * - `scale-mismatch`: no one pixel ratio sizes the drawing buffer from the
+ *   canvas's CSS size, so where the entity's bounds fall in it is not known.
+ * - a {@link PixelRegionHashRefusal} code: the hash's own refusal
+ *   (`sha256_unavailable` where there is no `crypto.subtle`).
+ */
+export type SceneReadbackUnavailableReason =
+  | 'context-lost'
+  | 'render-failed'
+  | 'read-failed'
+  | 'no-drawing-buffer'
+  | 'scale-mismatch'
+  | PixelRegionHashRefusal;
 
 /**
  * The answer of the scene component's `readback` action.
