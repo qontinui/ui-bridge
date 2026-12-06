@@ -134,11 +134,16 @@ function mountPage(): { button: HTMLElement; content: HTMLElement } {
   return { button, content };
 }
 
+// An intersection, not `Extract<TimelineEvent, { type: T }>`: members whose
+// `type` is itself a union (ElementsTimelineEvent, StateTimelineEvent) do not
+// extend `{ type: T }` for a single T, so Extract dropped them to `never`.
+type EventOfType<T extends TimelineEvent['type']> = TimelineEvent & { type: T };
+
 function ofType<T extends TimelineEvent['type']>(
   timeline: ChangeTimeline,
   type: T
-): Array<Extract<TimelineEvent, { type: T }>> {
-  return timeline.events.filter((e): e is Extract<TimelineEvent, { type: T }> => e.type === type);
+): Array<EventOfType<T>> {
+  return timeline.events.filter((e): e is EventOfType<T> => e.type === type);
 }
 
 beforeEach(() => {

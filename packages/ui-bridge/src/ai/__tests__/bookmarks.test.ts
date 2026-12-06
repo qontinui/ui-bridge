@@ -19,6 +19,7 @@ import { ChangeTracker } from '../change-tracker';
 import type { ChangeTrackerDeps } from '../change-tracker';
 import type { SemanticSnapshot } from '../types';
 import type { ControlSnapshot } from '../../control/types';
+import { trustDeveloperContent } from '../../core/redaction';
 
 // ============================================================================
 // Helpers
@@ -35,18 +36,21 @@ function makeSnapshot(elementIds: string[]): SemanticSnapshot {
     elements: elementIds.map((id) => ({
       id,
       type: 'button',
-      label: id,
+      label: trustDeveloperContent(id),
       tagName: 'button',
       actions: ['click'],
       state: {
         visible: true,
         enabled: true,
+        disabled: false,
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: false,
         rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
-        textContent: id,
+        textContent: trustDeveloperContent(id),
       },
       registered: true,
-      description: id,
+      description: trustDeveloperContent(id),
       aliases: [],
       suggestedActions: [],
       category: 'interactive' as const,

@@ -360,7 +360,7 @@ describe('SearchEngine — AI search projection honors §4.6', () => {
 
   it('still EMITS a developer-SET alias on a redacted element (documented boundary)', () => {
     registerSecretInput();
-    const reg = registry.findElement('secret-input')!;
+    const reg = registry.getElement('secret-input')!;
     reg.aliases = ['rotate credentials'];
     refresh();
 

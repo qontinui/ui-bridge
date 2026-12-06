@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { AssertionExecutor, createAssertionExecutor, DEFAULT_ASSERTION_CONFIG } from './assertions';
 import type { AIDiscoveredElement } from './types';
+import { trustDeveloperContent } from '../core/redaction';
 
 // Helper to create mock AI discovered elements
 function createMockAIElement(
@@ -37,24 +38,27 @@ function createMockAIElement(
     title,
   } = options;
 
+  // Every text field below stands for state that was already scrubbed upstream.
   return {
     id,
     type,
-    label: id,
+    label: trustDeveloperContent(id),
     tagName: type === 'button' ? 'button' : type === 'input' ? 'input' : 'div',
-    description,
-    aliases,
+    description: trustDeveloperContent(description),
+    aliases: aliases.map((alias) => trustDeveloperContent(alias)),
     suggestedActions: ['click'],
     actions: ['click'],
     state: {
       visible,
       enabled,
+      disabled: !enabled,
+      ariaDisabled: false,
+      ariaBusy: false,
       focused,
       checked,
-      value,
-      textContent,
-      rect: { x: 0, y: 0, width: 100, height: 30 },
-      attributes: {},
+      value: trustDeveloperContent(value),
+      textContent: trustDeveloperContent(textContent),
+      rect: { x: 0, y: 0, width: 100, height: 30, top: 0, right: 100, bottom: 30, left: 0 },
     },
     registered: false,
     placeholder,
@@ -824,9 +828,12 @@ describe('AssertionExecutor', () => {
       node.className = 'btn btn-primary';
       document.body.append(node);
       try {
-        executor.updateElements([
-          { ...createMockAIElement('btn-1', { textContent: 'Submit' }), element: node },
-        ] as AIDiscoveredElement[]);
+        // A registry element carries its live node; updateElements reads it at runtime.
+        const withNode: AIDiscoveredElement & { element: Element } = {
+          ...createMockAIElement('btn-1', { textContent: 'Submit' }),
+          element: node,
+        };
+        executor.updateElements([withNode]);
         expect(
           await executor.assert({ target: 'btn-1', type: 'hasClass', expected: 'btn-primary' })
         ).toMatchObject({ outcome: 'passed', passed: true, actual: 'btn btn-primary' });

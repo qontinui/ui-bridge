@@ -12,6 +12,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { BackgroundObserver, type TimelineCapturePayload } from '../background-observer';
 import type { SemanticSnapshotManager } from '../semantic-snapshot';
 import type { ControlSnapshot } from '../../control/types';
+import { trustDeveloperContent } from '../../core/redaction';
 import type { AIDiscoveredElement, SemanticSnapshot } from '../types';
 import {
   getGlobalActionWindowRegistry,
@@ -31,22 +32,25 @@ function element(spec: ElementSpec): AIDiscoveredElement {
   return {
     id: spec.id,
     type: 'button',
-    label: spec.id,
+    label: trustDeveloperContent(spec.id),
     tagName: 'button',
     actions: ['click'],
     state: {
       visible: true,
       enabled: spec.enabled ?? true,
+      disabled: !(spec.enabled ?? true),
+      ariaDisabled: false,
+      ariaBusy: false,
       focused: false,
       rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
-      textContent: spec.text ?? spec.id,
+      textContent: trustDeveloperContent(spec.text ?? spec.id),
     },
     registered: true,
-    description: spec.id,
+    description: trustDeveloperContent(spec.id),
     aliases: [],
     suggestedActions: [],
     category: spec.category ?? 'interactive',
-  } as AIDiscoveredElement;
+  };
 }
 
 function snapshot(elements: ElementSpec[], url = 'http://localhost/a'): SemanticSnapshot {

@@ -1051,12 +1051,18 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     const page = await openPage();
     const read = await page.evaluate(async () => {
       const native = Element.prototype.matches;
-      Element.prototype.matches = function (this: Element, selector: string): boolean {
-        if (selector.includes(':focus-visible')) {
-          throw new DOMException(`'${selector}' is not a valid selector.`, 'SyntaxError');
-        }
-        return native.call(this, selector);
-      };
+      // defineProperty, not assignment: `matches` is declared with type-predicate
+      // overloads a plain (selector) => boolean cannot satisfy, and the stub only
+      // needs the runtime slot replaced (the existing descriptor's writable and
+      // configurable bits are kept, so the `finally` below restores it).
+      Object.defineProperty(Element.prototype, 'matches', {
+        value: function (this: Element, selector: string): boolean {
+          if (selector.includes(':focus-visible')) {
+            throw new DOMException(`'${selector}' is not a valid selector.`, 'SyntaxError');
+          }
+          return native.call(this, selector);
+        },
+      });
       try {
         const el = document.getElementById('t')!;
         const states = await window.FV.captureStateVariations(el, ['focus']);
