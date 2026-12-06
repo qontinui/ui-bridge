@@ -12,6 +12,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { scrubContentRequired, verdictFromState } from '../../core/redaction';
 import { computeDiff } from '../../ai/semantic-diff';
 import { BackgroundObserver } from '../../ai/background-observer';
 import type { SemanticSnapshotManager } from '../../ai/semantic-snapshot';
@@ -25,6 +26,11 @@ import { buildComponentActionPrediction } from '../effect-predict';
 import { resetGlobalActionWindowRegistry } from '../action-window-registry';
 import type { SignatureLookup } from '../effect-signatures';
 import type { EffectSignature, ObservedDelta, PredictedDelta } from '../effect-types';
+
+// SemanticSnapshot fixture fields are minted the way convertElement
+// (ai/semantic-snapshot.ts) mints them: through the content scrubber against
+// the verdict of the element's state, which here carries no redaction stamp.
+const NOT_REDACTED = verdictFromState({});
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -41,23 +47,26 @@ function element({ id, state }: Spec): AIDiscoveredElement {
   return {
     id,
     type: 'button',
-    label: id,
+    label: scrubContentRequired(id, NOT_REDACTED),
     tagName: 'button',
     actions: ['click'],
     state: {
       visible: true,
       enabled: true,
+      disabled: false,
+      ariaDisabled: false,
+      ariaBusy: false,
       focused: false,
       rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
-      textContent: id,
+      textContent: scrubContentRequired(id, NOT_REDACTED),
       ...state,
     },
     registered: true,
-    description: id,
+    description: scrubContentRequired(id, NOT_REDACTED),
     aliases: [],
     suggestedActions: [],
     category: 'interactive',
-  } as AIDiscoveredElement;
+  };
 }
 
 function snapshot(specs: Spec[]): SemanticSnapshot {
@@ -184,7 +193,11 @@ describe('coveredBy — containment', () => {
   it('a textContent change on a covered element is NOT absorbed', () => {
     const pre = snapshot(closedPage());
     const post = snapshot(
-      openPage((id) => (id === 'page.item-5' ? { textContent: 'changed underneath' } : {}))
+      openPage((id) =>
+        id === 'page.item-5'
+          ? { textContent: scrubContentRequired('changed underneath', NOT_REDACTED) }
+          : {}
+      )
     );
 
     const v = verify(OPEN, pre, post);
@@ -298,7 +311,10 @@ describe('coveredBy — workflow composition', () => {
           : action === 'open-menu'
             ? sig(OPEN)
             : undefined,
-    } as SignatureLookup;
+      // This fixture has no component actions, so the Phase 5 arm honestly
+      // answers `undefined`.
+      resolveComponentSignature: () => undefined,
+    };
     const steps: CompositionStep[] = [{ action: 'focus-search' }, { action: 'open-menu' }];
     const pre = snapshot(closedPage());
     const post = snapshot(openPage((id) => (id === 'page.item-0' ? { focused: true } : {})));

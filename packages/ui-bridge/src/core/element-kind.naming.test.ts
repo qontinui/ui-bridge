@@ -234,7 +234,9 @@ describe('natural-language find', () => {
     engine.updateElements(rows);
     const result = find(query, engine, { confidenceThreshold: 0.3 });
     if (!result.found) return [];
-    const candidates = [result, ...(result.alternatives ?? [])];
+    // An ambiguous find carries its matches as `candidates`; a single match
+    // carries the runners-up as `alternatives`.
+    const candidates = result.ambiguous ? result.candidates : [result, ...result.alternatives];
     return candidates
       .filter((c) => c.matchReasons.some((reason) => reason.startsWith('type: ')))
       .map((c) => c.elementId)
@@ -263,7 +265,10 @@ describe('natural-language find', () => {
     document.body.innerHTML = '';
     const engine = new SearchEngine({ fuzzyThreshold: 0.5 });
     const rows = [registered('btn', 'button', 'Save'), registered('lnk', 'link', 'Save')];
-    const response = engine.search({ text: 'Save', type: 'pressable' }, rows);
+    // 'pressable' is not an `ElementType` member (`SearchCriteria.type` is the
+    // web union): a native caller's criteria arrive untyped over the wire, and
+    // this test proves the scorer reads that native word as the button family.
+    const response = engine.search({ text: 'Save', type: 'pressable' as ElementType }, rows);
     const typed = response.results
       .filter((r) => r.matchReasons.includes('type: pressable'))
       .map((r) => r.element.id);

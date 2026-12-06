@@ -16,6 +16,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
+import { scrubContentRequired, verdictFromState } from '../core/redaction';
 import { DefaultActionExecutor } from './action-executor';
 import { DefaultWorkflowEngine } from './workflow-engine';
 import {
@@ -31,6 +32,11 @@ import type { AIDiscoveredElement, SemanticSnapshot } from '../ai/types';
 import type { EffectSignature, PredictedDelta } from './effect-types';
 import type { SignatureLookup } from './effect-signatures';
 import type { Workflow } from '../core/types';
+
+// SemanticSnapshot fixture fields are minted the way convertElement
+// (ai/semantic-snapshot.ts) mints them: through the content scrubber against
+// the verdict of the element's state, which here carries no redaction stamp.
+const NOT_REDACTED = verdictFromState({});
 
 describe('effect containment is uncapped', () => {
   let registry: UIBridgeRegistry;
@@ -162,9 +168,11 @@ describe('effect containment is uncapped', () => {
         steps: [{ id: 's1', type: 'element-action', target: 'trigger', action: 'click' }],
       };
       registry.registerWorkflow(workflow);
-      const lookup = {
+      const lookup: SignatureLookup = {
         resolve: (action: string) => (action === 'click' ? signature(predicted) : undefined),
-      } as SignatureLookup;
+        // No component actions here, so the Phase 5 arm honestly answers `undefined`.
+        resolveComponentSignature: () => undefined,
+      };
       const executor = new DefaultActionExecutor(registry);
       const engine = new DefaultWorkflowEngine(registry, executor, {
         enableEffectComposition: true,
@@ -252,22 +260,25 @@ describe('the background observer records every change past the display cap', ()
     return {
       id,
       type: 'button',
-      label: id,
+      label: scrubContentRequired(id, NOT_REDACTED),
       tagName: 'button',
       actions: ['click'],
       state: {
         visible: true,
         enabled,
+        disabled: false,
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: false,
         rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
-        textContent: id,
+        textContent: scrubContentRequired(id, NOT_REDACTED),
       },
       registered: true,
-      description: id,
+      description: scrubContentRequired(id, NOT_REDACTED),
       aliases: [],
       suggestedActions: [],
       category: 'interactive',
-    } as AIDiscoveredElement;
+    };
   }
 
   function page(enabled: boolean): SemanticSnapshot {
@@ -283,7 +294,7 @@ describe('the background observer records every change past the display cap', ()
       activeModals: [],
       summary: 's',
       elementCounts: {},
-    } as unknown as SemanticSnapshot;
+    };
   }
 
   beforeEach(async () => {
