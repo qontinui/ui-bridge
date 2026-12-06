@@ -38,8 +38,10 @@
  *      {@link RUN_TIMEOUT_MS} is ended (ENDING THE SUITE, below).
  *   4. Once the suite is over, in a `finally` block, restore every file that
  *      no longer holds its original and check each restored file's sha256
- *      against its original's. A file that still holds its original, such as
- *      one the run never wrote, is left as it is.
+ *      against its original's. A file that holds its original is left as it
+ *      is: one the run never wrote, because writing the mutant failed, or one
+ *      the run wrote whose mutant something else removed during the run (an
+ *      editor, a checkout in a shared tree), which makes the run UNKNOWN.
  *   5. Pass only when a test the mutant must fail failed: one in its required
  *      file whose full name is one of its `kills`
  *      (scripts/mutation-verdict.mjs). It names the tests it counted, each
@@ -69,8 +71,11 @@
  *            holds a mutant, or does not hold its original expression
  *            exactly once; the build fails; or the report directory cannot
  *            be made.
- *   3        UNKNOWN: writing the mutant or starting the suite threw; the
- *            suite was still running at the timeout; vitest wrote no report;
+ *   3        UNKNOWN: writing the mutant or starting the suite threw (a
+ *            failed write names its file); a mutant the run wrote was gone
+ *            before the restore, its file holding its original again, so the
+ *            suite may have run without it; the suite was still running at
+ *            the timeout; vitest wrote no report;
  *            the report cannot be read as JSON, or is not shaped as vitest
  *            writes one; it has no `numFailedTests` counter or no
  *            `testResults`; or none of the tests the mutant must fail ran.
@@ -80,7 +85,8 @@
  *            such as one the run never wrote, is left as it is. When the run
  *            had failed first, that failure is said too.
  *   128 + n  signal n arrived while the source was mutated (SIGNALS, below);
- *            the source is restored.
+ *            the source is restored. When the run had failed first, that
+ *            failure is said too.
  *
  * Once the report directory is made, the script removes it before every exit
  * it makes itself; one it cannot remove is named on stderr, and the exit code
@@ -111,15 +117,18 @@
  * this script sends. Once the source is restored, the three signals act as
  * usual again.
  *
- * NOT GUARANTEED. SIGKILL cannot be caught: a script killed that way leaves
- * the mutant in place, its report directory under the temp directory, and its
- * suite running in the suite's own group until the suite ends by itself
+ * NOT GUARANTEED. SIGKILL cannot be caught: a script killed that way leaves the
+ * mutant in place, its report directory under the temp directory, and its suite
+ * running in the suite's own group until the suite ends by itself
  * (`kill -TERM -<group>` ends it now). The next run refuses at step 1, which
  * finds the mutant's `MUTANT` marker, until the source is restored
- * (`git checkout -- <file>`). A process the suite
- * starts in another group (Chromium) is ended by whatever started it, not by
- * this script. On Windows there are no process groups: the timeout and a held
- * signal end only `npx`, and what it started may outlive the script.
+ * (`git checkout -- <file>`). Nothing stops another writer from editing a
+ * mutated file during the run: an edit that puts its original back makes the
+ * run UNKNOWN (exit 3), and any other edit is overwritten by the restore. A
+ * process the suite starts in another group (Chromium) is ended by whatever
+ * started it, not by this script. On Windows there are no process groups: the
+ * timeout and a held signal end only `npx`, and what it started may outlive the
+ * script.
  *
  * TEST-ONLY SEAM. `UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS`, a positive whole
  * number of milliseconds, replaces {@link RUN_TIMEOUT_MS}'s ten minutes. Only
@@ -225,7 +234,8 @@ const withArticle = (word) => `${/^[aeiou]/.test(word) ? 'an' : 'a'} ${word}`;
 const kindOf = (value) =>
   value === null || value === undefined ? String(value) : withArticle(typeof value);
 const problems = EXPORTS.flatMap(([module, path, key, kind]) => {
-  // A module namespace has an own property for each name it exports, and no other.
+  // A module namespace has an own string-keyed property for each name it
+  // exports, and no other.
   if (!Object.hasOwn(module, key)) return [`${path} does not export ${key}`];
   const value = module[key];
   if (typeof value === kind && value !== null) return [];
@@ -374,7 +384,8 @@ function shapeProblem(mutant) {
     return typeof value === 'string' && value !== '' ? null : 'is not a non-empty string';
   };
   if (typeof mutant !== 'object' || mutant === null) return 'it is not an object';
-  if (!Object.hasOwn(SUITES, mutant.suite)) {
+  // hasOwn turns its key into a string, so ['unit'] would pass it alone.
+  if (typeof mutant.suite !== 'string' || !Object.hasOwn(SUITES, mutant.suite)) {
     return `its suite is not one of ${Object.keys(SUITES).join(', ')}`;
   }
   if (!Array.isArray(mutant.sites)) return 'its sites are not a list';
@@ -507,9 +518,20 @@ function finish(code, message) {
 let run = null;
 let thrown = null;
 let restoreFailed = false;
+/** The files the mutant was written to. */
+const written = new Set();
+/** The written files that held their original again before the restore. */
+const removed = [];
 try {
   for (const [file, { lines }] of files) {
-    writeFileSync(join(PACKAGE_DIR, file), lines.join('\n'));
+    try {
+      writeFileSync(join(PACKAGE_DIR, file), lines.join('\n'));
+    } catch (error) {
+      // Node names the path only when the open fails, not a write that fails
+      // part-way (EFBIG, ENOSPC), so name the file here.
+      throw new Error(`writing the mutant to ${file} failed: ${reason(error)}`, { cause: error });
+    }
+    written.add(file);
     for (const site of mutated) {
       if (site.file === file) console.log(`${LOG} mutated ${file}:${site.line}: ${site.text}`);
     }
@@ -524,9 +546,11 @@ try {
 } finally {
   for (const [file, { original, sha }] of files) {
     const path = join(PACKAGE_DIR, file);
-    // A file that still holds its original, such as one the run never wrote
-    // because writing the mutant failed, is left as it is: rewriting it could
-    // only fail, as that write did, and hide why the run failed.
+    // A file that holds its original is left as it is (step 4). One the run
+    // never wrote, because writing the mutant failed, could only fail to be
+    // rewritten as that write did, and hide why the run failed. One the run
+    // wrote lost its mutant to another writer during the run, so the suite
+    // may have run without it: the run is UNKNOWN, whatever the report says.
     /** @type {string | null} */
     let held = null;
     try {
@@ -535,7 +559,12 @@ try {
       // Rewritten below, which says why it cannot be.
     }
     if (held === sha) {
-      console.log(`${LOG} unchanged ${path} (sha256 ${sha})`);
+      if (written.has(file)) {
+        console.error(`${LOG} MUTANT GONE: ${path} held its original again (sha256 ${sha})`);
+        removed.push(path);
+      } else {
+        console.log(`${LOG} unchanged ${path} (sha256 ${sha})`);
+      }
       continue;
     }
     // One file that cannot be written or read back must not keep the others
@@ -561,7 +590,10 @@ try {
   }
 }
 if (restoreFailed) {
-  finish(4, thrown === null ? undefined : `before the restore, the run had failed: ${thrown}`);
+  finish(
+    4,
+    thrown === null ? undefined : `before the restore, the run had failed: ${reason(thrown)}`
+  );
 }
 
 // A signal received during the restore runs its handler in the event loop's
@@ -570,12 +602,19 @@ await new Promise((resolve) => setImmediate(resolve));
 await new Promise((resolve) => setImmediate(resolve));
 for (const signal of HELD_SIGNALS) process.off(signal, hold);
 if (interrupted !== null) {
+  const failed = thrown === null ? '' : `; before that, the run had failed: ${reason(thrown)}`;
   finish(
     128 + constants.signals[interrupted],
-    `interrupted by ${interrupted}; the source is restored`
+    `interrupted by ${interrupted}; the source is restored${failed}`
   );
 }
-if (thrown !== null) finish(3, `UNKNOWN: the run failed: ${thrown}`);
+if (thrown !== null) finish(3, `UNKNOWN: the run failed: ${reason(thrown)}`);
+if (removed.length > 0) {
+  finish(
+    3,
+    `UNKNOWN: the mutant was removed from ${removed.join(', ')} during the run, so the suite may have run without it`
+  );
+}
 
 // 5. The verdict, from the report only.
 if (run.timedOut) {
