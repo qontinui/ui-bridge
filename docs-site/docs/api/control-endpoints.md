@@ -272,11 +272,11 @@ element's centre, unless `position` aims it elsewhere.
 }
 ```
 
-| Param          | Read by                              | Meaning                                                                                                                                                                                                                                    |
-| -------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `position`     | every pointer verb                   | `{ "x", "y" }` in CSS px from the element's border-box top-left (`{ "x": 0, "y": 0 }` is its top-left corner). Unset, the element's centre; an axis that is not a finite number falls back to the centre on its own.                       |
-| `clickCount`   | `click`, `hoverClick`                | How many primary clicks: a whole number from 1 to 10 (rounded, and a larger value is held to 10; absent, below 1 or not a finite number, 1). `detail` counts them, and a `dblclick` follows the second. `doubleClick` always clicks twice. |
-| `holdDuration` | `click`, `doubleClick`, `hoverClick` | Milliseconds each click holds the button between its press and its release: rounded, at most 10000; absent, 0, negative or not a finite number, no hold. Not the hover's `holdMs`, which is how long a forced hover stays held.            |
+| Param          | Read by                              | Meaning                                                                                                                                                                                                                                                                                                                                                |
+| -------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `position`     | every pointer verb                   | `{ "x", "y" }` in CSS px from the element's border-box top-left (`{ "x": 0, "y": 0 }` is its top-left corner). Unset, the element's centre; an axis that is not a finite number falls back to the centre on its own.                                                                                                                                   |
+| `clickCount`   | `click`, `hoverClick`                | How many primary clicks: a whole number from 1 to 10 (rounded, and a larger value is held to 10; absent, below 1 or not a finite number, 1). `detail` counts them, and a `dblclick` follows the second. `doubleClick` always clicks twice.                                                                                                             |
+| `holdDuration` | `click`, `doubleClick`, `hoverClick` | Milliseconds each click holds the button between its press and its release: rounded, at most 10000; absent, 0, negative or not a finite number, no hold. The whole action holds at most 10000 ms in total: with `clickCount` n, each press holds at most `floor(10000 / n)` ms. Not the hover's `holdMs`, which is how long a forced hover stays held. |
 
 What each verb dispatches at that point:
 
@@ -299,6 +299,14 @@ hit-tests the event's own point (React Three Fiber raycasts from `offsetX` /
 lands on its `<summary>`, and `position` is measured from the `<summary>`.
 `drag` takes `sourceOffset` / `targetOffset`, measured from the same top-left
 origin, and `params.offset` is not a click point: no pointer verb reads it.
+
+`scroll` also reads `params.position`, with an unrelated meaning: it is not an
+aim point and not measured from the element's top-left. Over the HTTP executor
+it is an absolute scroll target, `scrollTo` with `left: x, top: y` on the
+nearest scroll container (the element itself included), in that container's
+scroll coordinates; it wins over `deltaX` / `deltaY` and `direction` /
+`amount`, and yields to `toElement`. The React relay's `scroll` does not read
+it. See **scroll** below.
 
 **type**
 
@@ -337,6 +345,10 @@ origin, and `params.offset` is not a click point: no pointer verb reads it.
   }
 }
 ```
+
+`params.position` (`{ "x", "y" }`) scrolls the nearest scroll container to that
+absolute scroll offset over the HTTP executor, as described under **click**;
+the React relay ignores it.
 
 ## Components
 
