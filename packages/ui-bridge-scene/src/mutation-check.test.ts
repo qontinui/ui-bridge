@@ -45,7 +45,7 @@ import {
 import { constants, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MUTANTS } from '../scripts/mutants.mjs';
 
 const PACKAGE_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -55,6 +55,8 @@ const SOURCE = 'src/geometry/visibility.ts';
 const TIMEOUT_SEAM = 'UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS';
 /** How long after it starts the fake suite's grandchild writes, unless it is ended. */
 const LATE_MS = 2500;
+/** The signals that end a vitest worker mid-test, before its afterEach can run. */
+const ENDING_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
 interface Tree {
   root: string;
@@ -274,14 +276,12 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
   let tree: Tree | null = null;
   let run: Run | null = null;
 
-  beforeEach(() => {
-    tree = null;
-    run = null;
-  });
-
-  afterEach(() => {
-    // Only the groups this test started: the script's, while it still runs,
-    // and the fake suite's, led by the `npx` stand-in, should it be left.
+  /**
+   * End what the current test started, and remove its tree. Only the groups
+   * it started: the script's, while it still runs, and the fake suite's, led
+   * by the `npx` stand-in, should it be left.
+   */
+  function cleanUp(): void {
     if (run && !run.done) {
       try {
         process.kill(-run.pid, 'SIGKILL');
@@ -300,7 +300,36 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
       }
       rmSync(tree.root, { recursive: true, force: true });
     }
+  }
+
+  // The mutation check ends a suite with a SIGTERM to its whole process group,
+  // and the occluder-filter mutant's suite runs this file: when that run is
+  // ended, this worker is ended mid-test and afterEach never runs. So would a
+  // Ctrl-C be. On those signals, clean up first, then let the signal end the
+  // worker as it would have: with this listener gone, it acts as usual.
+  const ending = (signal: NodeJS.Signals): void => {
+    try {
+      cleanUp();
+    } finally {
+      for (const s of ENDING_SIGNALS) process.off(s, ending);
+      process.kill(process.pid, signal);
+    }
+  };
+
+  beforeAll(() => {
+    for (const signal of ENDING_SIGNALS) process.on(signal, ending);
   });
+
+  afterAll(() => {
+    for (const signal of ENDING_SIGNALS) process.off(signal, ending);
+  });
+
+  beforeEach(() => {
+    tree = null;
+    run = null;
+  });
+
+  afterEach(cleanUp);
 
   it.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)(
     'on %s to its process group during the run, ends the suite, restores the source, then exits 128 + its number',
