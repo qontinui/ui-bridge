@@ -12,15 +12,27 @@
  * pass-scoped sibling index (`withSiblingIndexPass`, core/sibling-index.ts)
  * indexes each parent once per snapshot.
  *
- * The sentinel times `createSnapshot` alone (registration is outside the timed
- * region) over N `<td>` siblings in one `<tr>`, registered directly so N can
- * exceed the seeder's 500-row cap. t(1000)/t(250), each the minimum of up to
- * 3 interleaved runs, is about 4 when the cost is linear and measured 50-54
- * with the index disabled; the bound is 8. It imports only modules that exist without the
- * index, so with the index reverted it fails on the ratio, never on an import.
+ * The sentinel counts operations, not time (plan
+ * 2026-12-06-ui-bridge-wall-clock-tests-fail-under-machine-load: its
+ * t(1000)/t(250) < 8 wall-clock ratio read 10.86 on a saturated box). Over
+ * N = 50 and 4N = 200 `<td>` in one `<tr>`, registered directly, it counts
+ * the reads of the `<tr>`'s child list (`Element.prototype.children` with
+ * `this` the `<tr>`) during one `createSnapshot`, registration excluded, and
+ * requires the two counts to be EQUAL. Every sibling lookup reaches the list
+ * through that getter, with the index and before it, so the count is exact
+ * and no load can move it. Measured 2026-12-06 (jsdom 23.2, ui-bridge c4d413bb):
+ *   index on (head)                                    N=50: 3    N=200: 3
+ *   index disabled (`withSiblingIndexPass` a no-op)    N=50: 200  N=200: 800
+ *   index disabled (no pass around createSnapshot's    N=50: 200  N=200: 800
+ *   serialization)
+ * With the index on, the three families (position, by tag, by tag and class)
+ * each scan the row once; disabled, each element scans it four times. The test
+ * imports only modules that exist without the index, so with the index
+ * reverted it fails on the count, never on an import.
  *
- * `UIB_MEASURE_SNAPSHOT_SCALING=1` additionally prints the per-shape table the
- * plan's before/after numbers come from:
+ * `UIB_MEASURE_SNAPSHOT_SCALING=1` additionally prints the per-shape timing
+ * table the 2026-12-01 plan's before/after numbers come from. It is a
+ * measurement, never an assertion:
  *   UIB_MEASURE_SNAPSHOT_SCALING=1 npx vitest run src/core/snapshot-sibling-scaling.arming.test.ts
  */
 
@@ -28,8 +40,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UIBridgeRegistry } from './registry';
 
 const MEASURE = process.env.UIB_MEASURE_SNAPSHOT_SCALING === '1';
+/** Minimum over this many runs, in the opt-in measurement table only. */
 const RUNS = 3;
-const MAX_RATIO = 8;
+/** Fan-out of the sentinel's smaller fixture; the larger is 4N. */
+const N = 50;
 
 /** One fixture shape: build N registrable elements, return them in order. */
 type Shape = (n: number) => HTMLElement[];
@@ -117,53 +131,52 @@ afterEach(() => {
 });
 
 /**
- * Stop sampling once one N=1000 snapshot has taken this long. The linear arm's
- * N=1000 snapshot measured 0.25-1.5 s, the slowest being the first, un-warmed
- * one under a loaded full-suite run (whose ratio alone, 19, would have failed
- * the bound: so a cold first sample must get the later runs to recover, and the
- * stop is on elapsed time, not ratio). The quadratic arm's takes about a minute,
- * so it is already decisively over the bound after one sample.
+ * How many times one `createSnapshot` reads `parent.children` (the
+ * `Element.prototype.children` getter) with `this === parent`. Every sibling
+ * lookup in the snapshot path reaches the list through that getter: the
+ * index's three families (`core/sibling-index.ts`), and before the index
+ * `computeRepeatPattern`, `generateXPath` and `generateCSSSelector` directly.
  */
-const STOP_AFTER_MS = 15_000;
+function childListReads(registry: UIBridgeRegistry, parent: Element, n: number): number {
+  const reads = vi.spyOn(Element.prototype, 'children', 'get');
+  try {
+    // Not vacuous: every element was serialized.
+    expect(registry.createSnapshot().elements).toHaveLength(n);
+    return reads.mock.contexts.filter((self) => self === parent).length;
+  } finally {
+    reads.mockRestore();
+  }
+}
+
+/** The one `<tr>` a {@link tdsInOneRow} registry's cells share. */
+function sharedRow(registry: UIBridgeRegistry): Element {
+  const rows = new Set(registry.getAllElements().map((el) => el.element.parentElement));
+  expect(rows.size).toBe(1);
+  return [...rows][0] as Element;
+}
 
 /**
- * A quadratic (RED) arm runs ONE N=1000 snapshot (about 70 s on a loaded box)
- * before {@link STOP_AFTER_MS} ends it, plus a few seconds at N=250; the bound
- * leaves room for that to report its ratio rather than time out.
- */
-const SENTINEL_TIMEOUT_MS = 300_000;
-
-/**
- * The sentinel: t(1000)/t(250) over N <td> in one <tr> stays under MAX_RATIO.
- * Only the N=250 registry is warmed up and checked by a snapshot; the two
- * sizes are then timed interleaved (250, 1000, 250, 1000, ...) and each keeps
- * its minimum, so a burst of contention on the box lands on both sizes rather
- * than inflating only one of them.
+ * The sentinel: over N and 4N `<td>` in one `<tr>`, one `createSnapshot`
+ * reads the row's child list the same number of times. Linear cost means a
+ * constant number of scans per parent; a scan per element makes the count
+ * grow with N, and with it the snapshot quadratic.
  */
 function sentinel(): void {
-  document.body.innerHTML = '';
-  const small = registryOver(tdsInOneRow, 250);
-  const large = registryOver(tdsInOneRow, 1000);
-  expect(small.createSnapshot().elements).toHaveLength(250); // warm-up and sanity
-  let t250 = Infinity;
-  let t1000 = Infinity;
-  let runs = 0;
-  while (runs < RUNS) {
-    runs++;
-    t250 = Math.min(t250, snapshotOnce(small));
-    t1000 = Math.min(t1000, snapshotOnce(large));
-    if (t1000 > STOP_AFTER_MS) break;
-  }
-  const ratio = t1000 / t250;
+  const counts = [N, 4 * N].map((n) => {
+    document.body.innerHTML = '';
+    const registry = registryOver(tdsInOneRow, n);
+    return childListReads(registry, sharedRow(registry), n);
+  });
   process.stdout.write(
-    `[snapshot-sibling-scaling] t(250)=${t250.toFixed(1)}ms t(1000)=${t1000.toFixed(1)}ms ` +
-      `ratio=${ratio.toFixed(2)} runs=${runs}\n`
+    `[snapshot-sibling-scaling] <tr> child-list reads: N=${N} ${counts[0]} | N=${4 * N} ${counts[1]}\n`
   );
-  expect(ratio).toBeLessThan(MAX_RATIO);
+  // Not vacuous: the count is taken at a seam the snapshot does read.
+  expect(counts[0]).toBeGreaterThan(0);
+  expect(counts[1]).toBe(counts[0]);
 }
 
 // A plain literal on the `it(` line, so tooling that names this test finds it.
-it('createSnapshot is linear in sibling fan-out', sentinel, SENTINEL_TIMEOUT_MS);
+it('createSnapshot is linear in sibling fan-out', sentinel);
 
 describe.skipIf(!MEASURE)('createSnapshot cost by shape (measurement only)', () => {
   const shapes: Array<[string, Shape]> = [
