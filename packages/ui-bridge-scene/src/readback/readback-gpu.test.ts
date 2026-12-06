@@ -5,10 +5,16 @@
  * like `WebGPURenderer` fallen back to WebGL2. Each fake stores what each
  * render drew in the target it drew into, rows in the order its real
  * counterpart reads them back, so a region read from the wrong rows, or hashed
- * in the wrong order, hashes differently from the region drawn.
+ * in the wrong order, hashes differently from the region drawn. A read copies
+ * the target's pixels when it is ISSUED, as three.js r187's reads put their
+ * copy on the GPU's command stream before their first await (`gpu.ts`,
+ * `renderAblation`), so a read issued after a later render reads that render.
  */
 import { describe, expect, it } from 'vitest';
 import {
+  BoxGeometry,
+  Mesh,
+  MeshBasicMaterial,
   Object3D,
   PerspectiveCamera,
   Scene,
@@ -16,16 +22,20 @@ import {
   type RenderTarget,
   type Vector2,
 } from 'three';
-import { hashPixelRegion } from '@qontinui/ui-bridge';
-import type { SceneEntityEntry, SceneProvenance } from '../types';
+import { UIBridgeRegistry, createActionExecutor, hashPixelRegion } from '@qontinui/ui-bridge';
+import { createHandlers } from '@qontinui/ui-bridge/server/handlers';
+import { SceneRuntime } from '../registry/scene-runtime';
+import type { SceneEntityEntry, SceneProvenance, SceneReadback, ScreenRect } from '../types';
 import { readbackDriver } from './gpu';
 import { readback, readbackAvailable, type ReadbackRequest } from './readback';
 
 /** The drawing buffer, in device pixels. */
 const W = 40;
 const H = 30;
+/** The device pixels per CSS pixel the fakes' drawing buffer is sized at. */
 const DPR = 2;
-const CANVAS = { left: 10, top: 20 };
+/** The canvas: its top-left corner in viewport CSS pixels, and its CSS size. */
+const CANVAS = { left: 10, top: 20, width: W / DPR, height: H / DPR };
 /** Where the entity draws, in device pixels from the top-left corner. */
 const BOX = { x: 8, y: 6, width: 10, height: 8 };
 /** The entity's projected bounds, in viewport CSS pixels. */
@@ -37,6 +47,7 @@ const BOUNDS = {
 };
 const BACKGROUND = [20, 40, 60, 255];
 const RED = [200, 10, 10, 255];
+const UNMASKED_RENDERER_WEBGL = 0x9246;
 
 /**
  * A W x H image, rows top to bottom: the background, and `box` filled with
@@ -70,6 +81,16 @@ function crop(img: Uint8Array, region: { x: number; y: number; width: number; he
   return out;
 }
 
+/** `top` drawn over `under` without clearing: every pixel `top` drew, over what was there. */
+function overlay(under: Uint8Array, top: Uint8Array): Uint8Array {
+  const out = under.slice();
+  for (let i = 0; i < top.length; i += 4) {
+    const drawn = BACKGROUND.some((v, c) => top[i + c] !== v);
+    if (drawn) out.set(top.subarray(i, i + 4), i);
+  }
+  return out;
+}
+
 async function sha(img: Uint8Array, region = BOX): Promise<string> {
   const data = crop(img, region);
   const { sha256 } = await hashPixelRegion(
@@ -86,16 +107,30 @@ const drawsInItsBox: Painter = (visible) => image(visible ? RED : null);
 interface RenderRecord {
   target: RenderTarget | null;
   entityVisible: boolean;
-  autoClear: boolean;
+  /** `autoClear`, `autoClearColor`, `autoClearDepth`, `autoClearStencil`. */
+  clears: [boolean, boolean, boolean, boolean];
 }
 
-/** What every fake shares: render-target bookkeeping and the painter. */
+/** What every fake shares: render-target bookkeeping, the painter and an event log. */
 class FakeRenderer {
+  // The app's own settings, every one off, so that the readback forcing them
+  // on and restoring them both show.
   autoClear = false;
+  autoClearColor = false;
+  autoClearDepth = false;
+  autoClearStencil = false;
   lost = false;
   current: RenderTarget | null = null;
   readonly drawn = new Map<RenderTarget, Uint8Array>();
   readonly renders: RenderRecord[] = [];
+  /**
+   * What happened, in order: `set <target>`, `render <i>`, `read <i>` (a read
+   * of render i's pixels, issued) and `settled <i>` (that read's answer
+   * settling: a task later for the asynchronous reads; for the synchronous
+   * WebGL read, a microtask queued when it was issued, so it too can only
+   * come after the synchronous block).
+   */
+  readonly log: string[] = [];
   /** Called inside each render, before it draws (the place a GPU can be lost). */
   onRender?: (index: number) => void;
   /** Throw from render `index`. */
@@ -111,6 +146,7 @@ class FakeRenderer {
   }
 
   setRenderTarget(target: RenderTarget | null): void {
+    this.log.push(`set ${target === null ? 'null' : target.isRenderTarget ? 'offscreen' : 'page'}`);
     this.current = target;
   }
 
@@ -123,12 +159,45 @@ class FakeRenderer {
     this.renders.push({
       target: this.current,
       entityVisible: this.entity.visible,
-      autoClear: this.autoClear,
+      clears: [this.autoClear, this.autoClearColor, this.autoClearDepth, this.autoClearStencil],
     });
+    this.log.push(`render ${index}`);
     this.onRender?.(index);
     if (this.throwOnRender === index) throw new Error(`render ${index} failed`);
     if (this.lost || this.current === null) return;
-    this.drawn.set(this.current, this.paint(this.entity.visible, index));
+    // Without a colour clear, a render draws over what the target held.
+    this.draw(
+      this.current,
+      this.paint(this.entity.visible, index),
+      this.autoClear && this.autoClearColor
+    );
+  }
+
+  /** Draw `painted` into `target`, over what it held unless the colour is cleared. */
+  protected draw(target: RenderTarget, painted: Uint8Array, clearsColor: boolean): void {
+    const before = this.drawn.get(target);
+    this.drawn.set(target, clearsColor || !before ? painted : overlay(before, painted));
+  }
+
+  /** Log a read of the latest render's pixels, issued now; its index. */
+  protected issued(): number {
+    const index = this.renders.length - 1;
+    this.log.push(`read ${index}`);
+    return index;
+  }
+
+  /**
+   * An asynchronous read's answer, settled a task after it was issued, as a
+   * GPU read's is. `answer` was copied when the read was issued.
+   */
+  protected settleLater(index: number, answer: ArrayBufferView | Error): Promise<ArrayBufferView> {
+    return new Promise((resolve, reject) => {
+      setTimeout(() => {
+        this.log.push(`settled ${index}`);
+        if (answer instanceof Error) reject(answer);
+        else resolve(answer);
+      }, 0);
+    });
   }
 
   /** The drawn rows of `region` in GL order: bottom to top, `y` counted from the bottom. */
@@ -144,14 +213,50 @@ class FakeRenderer {
   }
 }
 
-/** Shaped like three.js's `WebGLRenderer`. */
+/**
+ * Shaped like three.js's `WebGLRenderer`, naming its GPU `Fake GPU`, and
+ * multisampled as r187 draws a target with `samples`: a render draws into the
+ * target's multisampled buffer, and ends by resolving (blitting) that buffer
+ * into the texture a read reads (`drawn`). A read leaves the current target's
+ * resolve framebuffer bound, not its multisampled one
+ * (WebGLRenderer.js:3220), so a render after a read, with no
+ * `setRenderTarget` between, draws into the texture and then has the
+ * multisampled buffer, still holding the render before, resolved over it.
+ */
 class FakeWebGL extends FakeRenderer {
   readonly isWebGLRenderer = true;
   /** Whether a read writes the buffer (three.js returns without reading on an incomplete framebuffer). */
   writes = true;
+  /** The context's `stencil` attribute. */
+  contextStencil = false;
+  /** Each target's multisampled buffer. */
+  private readonly multisampled = new Map<RenderTarget, Uint8Array>();
+  /** Whether the current target's resolve framebuffer is bound, as a read leaves it. */
+  private resolveBound = false;
+
+  override setRenderTarget(target: RenderTarget | null): void {
+    super.setRenderTarget(target);
+    this.resolveBound = false;
+  }
+
+  protected override draw(target: RenderTarget, painted: Uint8Array, clearsColor: boolean): void {
+    if (!this.resolveBound) {
+      const before = this.multisampled.get(target);
+      this.multisampled.set(target, clearsColor || !before ? painted : overlay(before, painted));
+    }
+    const resolved = this.multisampled.get(target);
+    if (resolved) this.drawn.set(target, resolved);
+  }
 
   getContext() {
-    return { isContextLost: () => this.lost };
+    return {
+      isContextLost: () => this.lost,
+      getContextAttributes: () => (this.lost ? null : { stencil: this.contextStencil }),
+      getExtension: (name: string) =>
+        !this.lost && name === 'WEBGL_debug_renderer_info' ? { UNMASKED_RENDERER_WEBGL } : null,
+      getParameter: (id: number) =>
+        !this.lost && id === UNMASKED_RENDERER_WEBGL ? 'Fake GPU' : null,
+    };
   }
 
   readRenderTargetPixels(
@@ -162,6 +267,9 @@ class FakeWebGL extends FakeRenderer {
     h: number,
     buffer: Uint8Array
   ): void {
+    const index = this.issued();
+    queueMicrotask(() => this.log.push(`settled ${index}`));
+    this.resolveBound = this.current !== null;
     if (this.lost || !this.writes) return;
     const rows = this.glRows(target, x, y, w, h);
     if (rows) buffer.set(rows);
@@ -171,6 +279,7 @@ class FakeWebGL extends FakeRenderer {
 /** Shaped like three.js's `WebGPURenderer` on its WebGPU backend. */
 class FakeWebGPU extends FakeRenderer {
   readonly isWebGPURenderer = true;
+  stencil = false;
   _isDeviceLost = false;
   loseDevice: (info: { reason: string; message: string }) => void = () => {};
   readonly device = {
@@ -182,34 +291,43 @@ class FakeWebGPU extends FakeRenderer {
   /** What a read answers: the region, nothing (zeros), a wrong length, or a rejection. */
   reads: 'region' | 'zeros' | 'short' | 'reject' = 'region';
 
-  async readRenderTargetPixelsAsync(
+  // The pixels are copied when the read is issued, as r187's
+  // `copyTextureToBuffer` submits its copy before its first await.
+  readRenderTargetPixelsAsync(
     target: RenderTarget,
     x: number,
     y: number,
     w: number,
     h: number
   ): Promise<ArrayBufferView> {
-    if (this.reads === 'reject') throw new Error('mapAsync: the device is lost');
-    if (this.reads === 'zeros') return new Uint8Array(w * h * 4);
-    if (this.reads === 'short') return new Uint8Array(w * h * 4 - 4);
+    const index = this.issued();
     const img = this.drawn.get(target) ?? new Uint8Array(W * H * 4);
-    return crop(img, { x, y, width: w, height: h });
+    const answers = {
+      region: () => crop(img, { x, y, width: w, height: h }),
+      zeros: () => new Uint8Array(w * h * 4),
+      short: () => new Uint8Array(w * h * 4 - 4),
+      reject: () => new Error('mapAsync: the device is lost'),
+    };
+    return this.settleLater(index, answers[this.reads]());
   }
 }
 
 /** Shaped like three.js's `WebGPURenderer` fallen back to its WebGL2 backend. */
 class FakeWebGPUOnWebGL extends FakeRenderer {
   readonly isWebGPURenderer = true;
+  stencil = false;
   readonly backend = { isWebGLBackend: true, gl: { isContextLost: () => this.lost } };
 
-  async readRenderTargetPixelsAsync(
+  // Copied when issued, as the WebGL2 backend's pixel-pack `readPixels` is.
+  readRenderTargetPixelsAsync(
     target: RenderTarget,
     x: number,
     y: number,
     w: number,
     h: number
   ): Promise<ArrayBufferView> {
-    return this.glRows(target, x, y, w, h) ?? new Uint8Array(w * h * 4);
+    const index = this.issued();
+    return this.settleLater(index, this.glRows(target, x, y, w, h) ?? new Uint8Array(w * h * 4));
   }
 }
 
@@ -253,10 +371,20 @@ function request(gl: FakeRenderer, overrides: Partial<ReadbackRequest> = {}): Re
     scene: new Scene(),
     camera: new PerspectiveCamera(),
     gl,
-    dpr: DPR,
-    canvas: CANVAS,
+    canvas: { ...CANVAS },
     ...overrides,
   };
+}
+
+/** Lose `gl`'s context or device now. */
+function lose(gl: FakeRenderer): void {
+  if (gl instanceof FakeWebGPU) gl.loseDevice({ reason: 'unknown', message: 'gone' });
+  else gl.lost = true;
+}
+
+/** `log` with each run of equal entries kept once (a WebGL read reads twice). */
+function runs(log: readonly string[]): string[] {
+  return log.filter((entry, i) => entry !== log[i - 1]);
 }
 
 const LEGS = [
@@ -284,18 +412,71 @@ describe.each(LEGS)('readback on a %s', (_name, make) => {
     expect(reading.stability.repeatSha256).toBe(reading.sha256);
   });
 
-  it('hides the entity in the second render only, and restores the renderer and the entity', async () => {
+  it('renders three times into ONE target, hiding the entity in the second only, and restores the renderer and the entity', async () => {
     const entity = new Object3D();
     const gl = make(entity);
-    const pageTarget = { isRenderTarget: true } as unknown as RenderTarget;
+    const pageTarget = { isRenderTarget: false } as unknown as RenderTarget;
     gl.setRenderTarget(pageTarget);
     await readback(request(gl));
     expect(gl.renders.map((r) => r.entityVisible)).toEqual([true, false, true]);
-    expect(gl.renders.map((r) => r.autoClear)).toEqual([true, true, true]);
+    // Every clear forced on for each render, the app's own flags all off.
+    expect(gl.renders.map((r) => r.clears)).toEqual([
+      [true, true, true, true],
+      [true, true, true, true],
+      [true, true, true, true],
+    ]);
     const targets = gl.renders.map((r) => r.target);
-    expect(new Set(targets).size).toBe(3);
-    expect(targets).not.toContain(pageTarget);
-    expect([entity.visible, gl.getRenderTarget(), gl.autoClear]).toEqual([true, pageTarget, false]);
+    expect(new Set(targets).size).toBe(1);
+    expect(targets[0]).not.toBe(pageTarget);
+    expect([entity.visible, gl.getRenderTarget()]).toEqual([true, pageTarget]);
+    expect([gl.autoClear, gl.autoClearColor, gl.autoClearDepth, gl.autoClearStencil]).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it('sets the target before each render, issues each read right after it, and nothing settles before the restore', async () => {
+    const gl = make(new Object3D());
+    await readback(request(gl));
+    expect(runs(gl.log)).toEqual([
+      'set offscreen',
+      'render 0',
+      'read 0',
+      'set offscreen',
+      'render 1',
+      'read 1',
+      'set offscreen',
+      'render 2',
+      'read 2',
+      'set null',
+      'settled 0',
+      'settled 1',
+      'settled 2',
+    ]);
+  });
+
+  it('starts each render from a cleared target, so an app with autoClearColor off still reads the entity', async () => {
+    // A fake that, like three.js, draws over the target when colour clearing is off.
+    const gl = make(new Object3D());
+    gl.autoClear = true;
+    const reading = await readback(request(gl));
+    expect([reading.verdict, reading.differs]).toEqual(['differs', true]);
+    expect(reading.backgroundSha256).toBe(await sha(image(null)));
+    expect([gl.autoClear, gl.autoClearColor]).toEqual([true, false]);
+  });
+
+  it('gives the target a stencil buffer exactly when the renderer has one', async () => {
+    const stencils: boolean[] = [];
+    for (const stencil of [false, true]) {
+      const gl = make(new Object3D());
+      if (gl instanceof FakeWebGL) gl.contextStencil = stencil;
+      else gl.stencil = stencil;
+      await readback(request(gl));
+      stencils.push((gl.renders[0].target as RenderTarget).stencilBuffer);
+    }
+    expect(stencils).toEqual([false, true]);
   });
 
   it('reads equal when the entity draws nothing in its region', async () => {
@@ -333,17 +514,12 @@ describe.each(LEGS)('readback on a %s', (_name, make) => {
       reason: 'render-failed',
       message: "the readback's render failed: render 1 failed",
     });
-    expect([entity.visible, gl.getRenderTarget(), gl.autoClear]).toEqual([true, null, false]);
-  });
-
-  it('disposes every offscreen target it made', async () => {
-    const gl = make(new Object3D());
-    const disposed: unknown[] = [];
-    gl.onRender = () => {
-      gl.current?.addEventListener('dispose', (e) => disposed.push(e.target));
-    };
-    await readback(request(gl));
-    expect(disposed).toHaveLength(3);
+    expect([entity.visible, gl.getRenderTarget(), gl.autoClear, gl.autoClearColor]).toEqual([
+      true,
+      null,
+      false,
+      false,
+    ]);
   });
 
   it('refuses readback_unavailable for a GPU lost before the request, and renders nothing', async () => {
@@ -387,6 +563,102 @@ describe.each(LEGS)('readback on a %s', (_name, make) => {
     await expect(readback(req)).rejects.toMatchObject({ code: 'entity_offscreen' });
     expect(gl.renders).toHaveLength(0);
   });
+
+  it('refuses scale-mismatch when no one pixel ratio sizes the buffer from the canvas, and renders nothing', async () => {
+    const gl = make(new Object3D());
+    // A 40 x 30 buffer is a 20 x 15 CSS canvas at ratio 2, never a 20 x 20 one.
+    const req = request(gl, { canvas: { ...CANVAS, height: 20 } });
+    await expect(readback(req)).rejects.toMatchObject({
+      code: 'readback_unavailable',
+      entityId: 'box',
+      renderer: 'Fake GPU',
+      reason: 'scale-mismatch',
+      message:
+        'the drawing buffer (40 x 30 device px) is not the canvas (20 x 20 CSS px) at any one pixel ratio, so where the entity falls in it is not known',
+    });
+    expect(gl.renders).toHaveLength(0);
+  });
+});
+
+/** One way a readback ends: on which renderer, set up how, refused with which reason. */
+type Ending = [
+  name: string,
+  make: (e: Object3D) => FakeRenderer,
+  arrange: (gl: FakeRenderer) => void,
+  reason: 'none' | 'render-failed' | 'context-lost' | 'read-failed',
+];
+
+/** Every way a readback ends, each on the renderers it applies to. */
+const ENDINGS: Ending[] = [
+  ...LEGS.flatMap(([leg, make]): Ending[] => [
+    [`${leg}, a reading`, make, () => {}, 'none'],
+    [
+      `${leg}, render-failed`,
+      make,
+      (gl) => {
+        gl.throwOnRender = 1;
+      },
+      'render-failed',
+    ],
+    [
+      `${leg}, context-lost after the reads were issued`,
+      make,
+      (gl) => {
+        // Lost once the synchronous block has issued every read.
+        gl.onRender = (index) => {
+          if (index === 2) queueMicrotask(() => lose(gl));
+        };
+      },
+      'context-lost',
+    ],
+  ]),
+  [
+    'WebGLRenderer, read-failed: a read three.js returned from without writing',
+    (e) => new FakeWebGL(e),
+    (gl) => {
+      (gl as FakeWebGL).writes = false;
+    },
+    'read-failed',
+  ],
+  [
+    'WebGPURenderer (WebGPU), read-failed: a read that rejects',
+    (e) => new FakeWebGPU(e),
+    (gl) => {
+      (gl as FakeWebGPU).reads = 'reject';
+    },
+    'read-failed',
+  ],
+];
+
+describe('the offscreen target', () => {
+  it.each(ENDINGS)(
+    'is disposed exactly once, after every read issued settled: %s',
+    async (_name, make, arrange, reason) => {
+      const gl = make(new Object3D());
+      arrange(gl);
+      const disposals = new Map<RenderTarget, boolean[]>();
+      const onRender = gl.onRender;
+      gl.onRender = (index) => {
+        const target = gl.current as RenderTarget;
+        if (!disposals.has(target)) {
+          const seen: boolean[] = [];
+          disposals.set(target, seen);
+          // Whether every read issued so far had settled when it was disposed:
+          // each `read <i>` has its `settled <i>`.
+          target.addEventListener('dispose', () => {
+            const issued = gl.log.filter((e) => e.startsWith('read ')).length;
+            const settled = gl.log.filter((e) => e.startsWith('settled ')).length;
+            seen.push(issued === settled);
+          });
+        }
+        onRender?.(index);
+      };
+      const outcome = readback(request(gl));
+      if (reason === 'none') await expect(outcome).resolves.toMatchObject({ differs: true });
+      else await expect(outcome).rejects.toMatchObject({ code: 'readback_unavailable', reason });
+      expect([...disposals.values()]).toEqual([[true]]);
+    }
+  );
 });
 
 describe('readback refusals before any GPU work', () => {
@@ -464,6 +736,72 @@ describe('reads that come back empty or wrong', () => {
       reason: 'context-lost',
     });
     expect([gl._isDeviceLost, gl.renders.length]).toEqual([false, 0]);
+  });
+});
+
+describe("the scene's readback action", () => {
+  it("reads the region off the drawing buffer when the app set the pixel ratio itself and the framework's dpr is stale", async () => {
+    // A 20 x 15 CSS canvas whose renderer the app set to pixel ratio 2 (the
+    // fakes' 40 x 30 buffer) while the framework still reports dpr 1.
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(50, CANVAS.width / CANVAS.height, 0.1, 100);
+    camera.position.set(0, 0, 5);
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+    const box = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    scene.add(box);
+    const canvas = document.createElement('canvas');
+    document.body.appendChild(canvas);
+    const registry = new UIBridgeRegistry();
+    /** Where the box really is in the buffer: its CSS bounds at ratio 2. */
+    let real: { x: number; y: number; width: number; height: number } | null = null;
+    const gl = new FakeWebGL(box, (visible) => image(visible ? RED : null, real ?? BOX));
+    const runtime = new SceneRuntime({
+      sceneId: 'stale',
+      registry,
+      host: canvas,
+      view: () => ({
+        scene,
+        camera,
+        size: { width: CANVAS.width, height: CANVAS.height },
+        dpr: 1,
+        gl,
+        controls: null,
+        canvas,
+      }),
+      loop: {
+        frameloop: () => 'always',
+        setFrameloop: () => {},
+        advance: () => {},
+        elapsed: () => 0,
+        invalidate: () => {},
+      },
+      world: () => undefined,
+    });
+    runtime.mount();
+    runtime.registerEntity({ id: 'box', kind: 'box', label: 'Box', object: box });
+    try {
+      const bounds = runtime.measure('box')?.projectedBounds as ScreenRect;
+      const x0 = Math.floor(bounds.x * DPR);
+      const y0 = Math.floor(bounds.y * DPR);
+      real = {
+        x: x0,
+        y: y0,
+        width: Math.ceil((bounds.x + bounds.width) * DPR) - x0,
+        height: Math.ceil((bounds.y + bounds.height) * DPR) - y0,
+      };
+      // Read at the stale dpr, the region would not reach the box at all.
+      expect(Math.ceil(bounds.x + bounds.width)).toBeLessThanOrEqual(real.x);
+      const handlers = createHandlers(registry, createActionExecutor(registry));
+      const response = (await handlers.invokeComponentAction('scene:stale', 'readback', {
+        entityId: 'box',
+      })) as { success: boolean; data?: { success: boolean; result?: SceneReadback } };
+      expect(response.data?.success).toBe(true);
+      const reading = response.data?.result as SceneReadback;
+      expect([reading.verdict, reading.differs, reading.region]).toEqual(['differs', true, real]);
+    } finally {
+      runtime.unmount();
+    }
   });
 });
 

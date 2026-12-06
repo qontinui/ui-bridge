@@ -1,6 +1,6 @@
 /**
  * The GPU half of the readback: which renderers it can drive, the offscreen
- * render targets it draws into, how it reads a region of one back, and how it
+ * render target it draws into, how it reads a region of it back, and how it
  * knows that a context or device can no longer be read.
  *
  * Three three.js r187 renderers are driven:
@@ -34,16 +34,21 @@ import {
 } from 'three';
 import type { SceneReadbackRegion } from '../types';
 
-/** Samples per pixel of each offscreen target: S1 measured exact hashes at 4x MSAA. */
+/** Samples per pixel of the offscreen target: S1 measured exact hashes at 4x MSAA. */
 export const READBACK_SAMPLES = 4;
 
 interface WebGLContextLike {
   isContextLost(): boolean;
+  /** `null` once the context is lost. */
+  getContextAttributes?(): { stencil?: boolean } | null;
 }
 
 /** What every driven renderer offers, read structurally. */
 interface RendererCore {
   autoClear: boolean;
+  autoClearColor: boolean;
+  autoClearDepth: boolean;
+  autoClearStencil: boolean;
   getRenderTarget(): unknown;
   setRenderTarget(target: RenderTarget | null): void;
   render(scene: Object3D, camera: Camera): unknown;
@@ -70,6 +75,8 @@ interface GPUDeviceLike {
 
 interface WebGPURendererLike extends RendererCore {
   isWebGPURenderer: true;
+  /** Whether the renderer was made with a stencil buffer (three.js's `stencil` parameter). */
+  stencil?: boolean;
   /** three.js's own flag, set by its device-lost handler (never for `destroy()`). */
   _isDeviceLost?: boolean;
   backend: {
@@ -105,7 +112,11 @@ export interface ReadbackDriver {
   settledLoss(): Promise<string | null>;
   /** The drawing buffer, in device pixels. */
   drawingBuffer(): { width: number; height: number };
-  /** A new offscreen target: RGBA8, sRGB, 4x MSAA, with depth. */
+  /**
+   * A new offscreen target: RGBA8, sRGB, 4x MSAA, with depth, and with a
+   * stencil buffer exactly when the renderer has one, so an entity a stencil
+   * masks on screen is masked offscreen too.
+   */
   target(width: number, height: number): RenderTarget;
   /** The RGBA bytes of `region` (top-left origin) of `target`, rows in {@link origin} order. */
   read(target: RenderTarget, region: SceneReadbackRegion): Promise<Uint8Array>;
@@ -146,13 +157,20 @@ function asRgbaBytes(view: ArrayBufferView, region: SceneReadbackRegion): Uint8A
   return bytes;
 }
 
-function targetOptions() {
+function targetOptions(stencilBuffer: boolean) {
   return {
     samples: READBACK_SAMPLES,
     colorSpace: SRGBColorSpace,
     type: UnsignedByteType,
     depthBuffer: true,
+    stencilBuffer,
   };
+}
+
+/** Whether a WebGL context was made with a stencil buffer. A lost one answers `null`: no. */
+function contextHasStencil(gl: WebGLContextLike): boolean {
+  if (typeof gl.getContextAttributes !== 'function') return false;
+  return gl.getContextAttributes()?.stencil === true;
 }
 
 function drawingBufferOf(renderer: RendererCore): { width: number; height: number } {
@@ -177,7 +195,8 @@ function webglDriver(renderer: WebGLRendererLike): ReadbackDriver {
     unreadable,
     settledLoss: async () => unreadable(),
     drawingBuffer: () => drawingBufferOf(renderer),
-    target: (width, height) => new WebGLRenderTarget(width, height, targetOptions()),
+    target: (width, height) =>
+      new WebGLRenderTarget(width, height, targetOptions(contextHasStencil(renderer.getContext()))),
     read: async (target, region) => {
       // WebGL counts rows from the bottom.
       const y = target.height - region.y - region.height;
@@ -225,7 +244,8 @@ function webgpuDriver(renderer: WebGPURendererLike): ReadbackDriver | null {
       unreadable,
       settledLoss: async () => unreadable(),
       drawingBuffer: () => drawingBufferOf(renderer),
-      target: (width, height) => new RenderTarget(width, height, targetOptions()),
+      target: (width, height) =>
+        new RenderTarget(width, height, targetOptions(renderer.stencil === true)),
       read: async (target, region) => {
         // The WebGL2 backend reads with `readPixels`: rows counted from the bottom.
         const y = target.height - region.y - region.height;
@@ -262,7 +282,8 @@ function webgpuDriver(renderer: WebGPURendererLike): ReadbackDriver | null {
       return unreadable();
     },
     drawingBuffer: () => drawingBufferOf(renderer),
-    target: (width, height) => new RenderTarget(width, height, targetOptions()),
+    target: (width, height) =>
+      new RenderTarget(width, height, targetOptions(renderer.stencil === true)),
     read: async (target, region) => {
       const view = await renderer.readRenderTargetPixelsAsync(
         target,
@@ -297,39 +318,98 @@ export function readbackDriver(gl: unknown): ReadbackDriver | null {
   return null;
 }
 
+/** What {@link renderAblation} hands back. */
+export interface AblationReads {
+  /**
+   * One read per render that completed, in render order: with the entity, the
+   * ablation, then the repeat. Each was issued right after its own render.
+   */
+  reads: Promise<Uint8Array>[];
+  /** What a render threw, or `null` when all three completed. */
+  failure: { error: unknown } | null;
+}
+
 /**
- * The three renders, in ONE synchronous block: the scene with the entity, the
- * scene with only the entity hidden (the ablation), and the scene with the
- * entity again (the stability control). The entity is restored before this
- * returns, and nothing here awaits, so no frame the page displays ever lacks
- * it. The renderer's own target and `autoClear` are restored too.
+ * The three renders and their reads, in ONE synchronous block and into ONE
+ * reused target: the scene with the entity, the scene with only the entity
+ * hidden (the ablation), and the scene with the entity again (the stability
+ * control). Each read is ISSUED right after its render, before the next render
+ * draws over the target; the caller awaits the reads only after this returns.
+ * The entity, the renderer's own target and its clear flags are restored
+ * before this returns, and nothing here awaits, so no frame the page displays
+ * ever lacks the entity. A render that throws ends the block: the reads issued
+ * before it are returned with the error, for the caller to settle.
+ *
+ * Every clear flag is forced on, so each render starts from a cleared target:
+ * an app that turned `autoClearColor` off would otherwise leave one render's
+ * pixels under the next.
  */
 export function renderAblation(
   driver: ReadbackDriver,
-  targets: readonly [RenderTarget, RenderTarget, RenderTarget],
+  target: RenderTarget,
   scene: Object3D,
   camera: Camera,
-  entity: Object3D
-): void {
+  entity: Object3D,
+  region: SceneReadbackRegion
+): AblationReads {
   const renderer = driver.renderer;
   const previousTarget = renderer.getRenderTarget() as RenderTarget | null;
-  const previousAutoClear = renderer.autoClear;
+  const { autoClear, autoClearColor, autoClearDepth, autoClearStencil } = renderer;
   const wasVisible = entity.visible;
-  renderer.autoClear = true;
-  try {
-    renderer.setRenderTarget(targets[0]);
+  const reads: Promise<Uint8Array>[] = [];
+  let failure: AblationReads['failure'] = null;
+  // An issued read holds its own render's pixels although the next render
+  // draws over the same target: every three.js r187 read path puts its copy on
+  // the GPU's command stream synchronously, before its first await, and the
+  // GPU runs that stream in order.
+  // - WebGLRenderer: `readRenderTargetPixels` (WebGLRenderer.js:3158) is
+  //   synchronous; its `readPixels` returns with the bytes.
+  // - WebGPURenderer on WebGPU: `readRenderTargetPixelsAsync` (Renderer.js:3576)
+  //   calls `WebGPUBackend.copyTextureToBuffer` (WebGPUBackend.js:2609), and
+  //   `WebGPUTextureUtils.copyTextureToBuffer` submits the copy
+  //   (WebGPUTextureUtils.js:855) before its first await, `mapAsync` (:857).
+  // - WebGPURenderer on WebGL2: `WebGLBackend.copyTextureToBuffer`
+  //   (WebGLBackend.js:1486) reads into a pixel-pack buffer (`readPixels`,
+  //   WebGLTextureUtils.js:1336) before its first await, the fence (:1339).
+  // The smokes are what catch a three.js upgrade that breaks this ordering: a
+  // read that ran after the next render would hash that render, and a visible
+  // entity would read `differs: false` (S-2, S-3; the readback-read-order
+  // mutant, scripts/mutation-check.mjs, shows they do).
+  //
+  // The target is set before EVERY render, not once. WebGLRenderer's read
+  // leaves the target's single-sample (resolve) framebuffer bound when it
+  // returns (WebGLRenderer.js:3220), not the multisampled one
+  // `setRenderTarget` binds (:3051). A render after it would draw into the
+  // resolve texture, and the resolve that ends the render (:1811) would then
+  // blit the multisampled buffer, still holding the render before, over it:
+  // every read would hash the first render, and S-2 and S-3 read `equal` on
+  // the WebGL leg.
+  const renderAndRead = () => {
+    renderer.setRenderTarget(target);
     renderer.render(scene, camera);
+    reads.push(driver.read(target, region)); // MUTATION-SITE: readback-read-order
+  };
+  renderer.autoClear = true;
+  renderer.autoClearColor = true;
+  renderer.autoClearDepth = true;
+  renderer.autoClearStencil = true;
+  try {
+    renderAndRead();
     entity.visible = false; // MUTATION-SITE: readback-ablation
     try {
-      renderer.setRenderTarget(targets[1]);
-      renderer.render(scene, camera);
+      renderAndRead();
     } finally {
       entity.visible = wasVisible;
     }
-    renderer.setRenderTarget(targets[2]);
-    renderer.render(scene, camera);
+    renderAndRead();
+  } catch (error) {
+    failure = { error };
   } finally {
     renderer.setRenderTarget(previousTarget);
-    renderer.autoClear = previousAutoClear;
+    renderer.autoClear = autoClear;
+    renderer.autoClearColor = autoClearColor;
+    renderer.autoClearDepth = autoClearDepth;
+    renderer.autoClearStencil = autoClearStencil;
   }
+  return { reads, failure };
 }

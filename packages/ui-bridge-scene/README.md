@@ -113,15 +113,19 @@ with `Unknown step type: componentAction`.
 ### Readback
 
 `readback` answers whether an entity put pixels on screen, from the GPU
-itself. It draws the scene three times into offscreen render targets the size
-of the drawing buffer, with the scene's own camera: with the entity, with only
-the entity hidden (the ablation), and with the entity again (the stability
-control). All three are drawn in one synchronous block, so no frame the page
-shows ever lacks the entity. It then reads the entity's region back from each
-target and hashes it with core's `hashPixelRegion` (SHA-256 of the RGBA rows,
-top to bottom). The region is the entity's projected bounds relative to the
-canvas, times the device pixel ratio, widened to whole pixels and clipped to
-the target.
+itself. It draws the scene three times into one offscreen render target the
+size of the drawing buffer, with the scene's own camera: with the entity, with
+only the entity hidden (the ablation), and with the entity again (the
+stability control). Each render starts from a cleared target, and the entity's
+region is read back right after it, before the next render; all three renders
+and reads are issued in one synchronous block, so no frame the page shows ever
+lacks the entity. It then hashes each region with core's `hashPixelRegion`
+(SHA-256 of the RGBA rows, top to bottom). The region is the entity's
+projected bounds relative to the canvas, scaled by the drawing buffer itself
+(its width over the canvas's CSS width, and its height over the canvas's CSS
+height) rather than by a pixel ratio a framework reports, which an app that
+sets the renderer's pixel ratio itself leaves stale; then widened to whole
+pixels and clipped to the target.
 
 ```json
 {
@@ -171,9 +175,11 @@ them; a refusal never carries a hash:
 lost or destroyed WebGPU device, before or during the readback; a lost context
 reads back zeros, which would hash as `differs: false`), `render-failed` (the
 renderer threw drawing a target), `read-failed` (a read rejected, came back the
-wrong size, or read nothing), `no-drawing-buffer`, or the hash's own refusal
-(`sha256_unavailable` where there is no `crypto.subtle`). Its fields also name
-the `entityId` and the `renderer`.
+wrong size, or read nothing), `no-drawing-buffer`, `scale-mismatch` (the
+drawing buffer is not the canvas at any one pixel ratio, so where the entity
+falls in it is not known), or the hash's own refusal (`sha256_unavailable`
+where there is no `crypto.subtle`). Its fields also name the `entityId` and
+the `renderer`.
 
 ## Time control (development only)
 
