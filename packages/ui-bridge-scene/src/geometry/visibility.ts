@@ -73,7 +73,11 @@ export interface MeasureContext {
 
 export interface EntityMeasurement {
   visibility: SceneVisibility;
-  /** Viewport CSS px, clipped to the canvas; `null` when hidden or offscreen. */
+  /**
+   * Viewport CSS px, clipped to the canvas. `null` when `hidden`, `unmeasured`
+   * with no box, or `offscreen` outside the frustum or with no rect on the
+   * canvas; `offscreen` only by the viewport keeps its bounds.
+   */
   projectedBounds: ScreenRect | null;
   occludedBy?: string;
   occludedPct?: number;

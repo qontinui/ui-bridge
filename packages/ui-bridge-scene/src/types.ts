@@ -74,7 +74,13 @@ export interface SceneEntityEntry {
     quaternion: [number, number, number, number];
     scale: [number, number, number];
   };
-  /** Screen rect of the world bounds, clipped to the canvas, viewport CSS px; `null` when offscreen or hidden. */
+  /**
+   * Screen rect of the world bounds, clipped to the canvas, viewport CSS px.
+   * `null` when the entity is `hidden`, `unmeasured` with no box, or
+   * `offscreen` outside the camera's frustum or with no rect on the canvas. An
+   * entity `offscreen` only because its rect lies outside the viewport keeps
+   * its bounds.
+   */
   projectedBounds: ScreenRect | null;
   visibility: SceneVisibility;
   occludedBy?: string;

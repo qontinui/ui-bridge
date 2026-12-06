@@ -711,6 +711,16 @@ describe('readback refusals before any GPU work', () => {
       (req.entity as SceneEntityEntry).visibility = visibility;
       await expect(readback(req)).rejects.toMatchObject({ code: 'entity_offscreen', visibility });
     }
+    // An `unmeasured` entity with no box has no projected bounds (visibility.ts).
+    const unmeasured = request(gl);
+    Object.assign(unmeasured.entity as SceneEntityEntry, {
+      visibility: 'unmeasured',
+      projectedBounds: null,
+    });
+    await expect(readback(unmeasured)).rejects.toMatchObject({
+      code: 'entity_offscreen',
+      visibility: 'unmeasured',
+    });
 
     const redacted = request(gl);
     redacted.host.setAttribute('data-bridge-redact', 'true');
