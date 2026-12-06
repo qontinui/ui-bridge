@@ -170,7 +170,7 @@ source) is checked first and is hard on every event. qontinui-schemas is
 public, so no secret is needed. To re-vendor after a warning, run the command
 the warning prints, then run the port's conformance test over the new cases.
 
-### `scene-bridge.yml` — Scene Bridge, the scene package's unit floor
+### `scene-bridge.yml` — Scene Bridge, the scene package's unit and smoke floors
 
 `packages/ui-bridge-scene` (the WebGL scene adapter, plan
 `2026-12-05-ui-bridge-scene-adapter-for-webgl-worlds`) has a workflow of its
@@ -179,7 +179,7 @@ anchor finds it by that name. Its green is a verdict on the scene suite alone:
 it is not a required check and it never attests a ui-bridge sha, which stays
 `ci.yml`'s role.
 
-One job, `unit`, runs these steps:
+Two jobs. `unit` runs these steps:
 
 1. `npm ci`, then `publish.yml`'s build chain (`ui-bridge-cli-args`,
    `ui-bridge-headless`, `ui-bridge`), ending with `ui-bridge-scene`. It uses
@@ -202,12 +202,33 @@ One job, `unit`, runs these steps:
    file and checks its sha256. It passes only when at least one test fails
    under the mutant, which shows the visibility tests can fail.
 
+`smoke` runs the real-Chromium smokes (Phase 2): the ten-boxes fixture in React
+Three Fiber's `<Canvas>`, opened in Playwright's Chromium under every render
+lane of `packages/ui-bridge-scene/test-support/render-lane.json`, which pins
+each lane's Chromium flags and the renderer string and backend every capture
+must report. Its steps:
+
+1. `npm ci` and the same build chain as `unit`.
+2. `npx playwright install --with-deps chromium`. The job runs on a hosted
+   runner only, where `--with-deps` may use `sudo apt-get`.
+3. `npm run test:smoke -w packages/ui-bridge-scene` under
+   `UI_BRIDGE_REQUIRE_CHROMIUM=1`, so a missing Chromium fails instead of
+   skipping. The package's `test:smoke` writes `.smoke-report.json`
+   (gitignored) and ends with `assert-no-skipped-tests.mjs`.
+4. The **smoke floor**: `assert-no-skipped-tests.mjs .smoke-report.json
+   --min-passed=81`, 27 cases on each of three legs (WebGL2 on SwiftShader;
+   WebGPU on SwiftShader-Vulkan; the same WebGPU renderer forced onto WebGL2).
+5. The **readback mutation check**, `mutation-check.mjs readback-ablation`. It
+   swaps the line marked `MUTATION-SITE: readback-ablation` for a mutant whose
+   ablation render no longer hides the entity, runs the smokes, restores the
+   file and checks its sha256. It passes only when at least one test in
+   `src/readback.smoke.test.ts` fails under the mutant.
+
 **Where it runs: the hosted `ubuntu-24.04` floor, never the pool** (plan D3).
-The choice is made for the whole workflow, not only for today's jsdom-only
-`unit` job. Hosted runners are free on this public repo. A scene rendered under
-test is rendered in software (Chromium's bundled SwiftShader), which is
-CPU-bound, so the workflow stays off the fleet's CPU lane, where agent spawns
-outrank CI. And the anchor's freshness then waits on no pool's queue. The
+The choice is made for the whole workflow. Hosted runners are free on this
+public repo. The `smoke` job's scene is rendered in software (Chromium's
+bundled SwiftShader), which is CPU-bound, so the workflow stays off the fleet's
+CPU lane, where agent spawns outrank CI. And the anchor's freshness then waits on no pool's queue. The
 workflow has no `route` job, and `scripts/check-ci-routing.py` reads only
 routed jobs, so its plain `runs-on` passes that check. It is `ubuntu-24.04`
 rather than `ubuntu-latest` for the reason given under "Where the Linux jobs
@@ -227,8 +248,9 @@ run cancels the pending one and becomes the newest itself.
 
 Like every workflow, it is a gate file to `ci-integrity.yml` (below). A PR
 that only adds a job to it needs the label `ci:gate-change=declared`. A PR that
-alters `unit`, or anything outside `jobs:`, needs `ci:gate-change=alters-a-gate`
-plus the body line `Gate-Change: scene-bridge#unit` or
+alters `unit` or `smoke`, or anything outside `jobs:`, needs
+`ci:gate-change=alters-a-gate` plus the body line naming it:
+`Gate-Change: scene-bridge#unit`, `Gate-Change: scene-bridge#smoke` or
 `Gate-Change: scene-bridge#workflow`.
 
 ### `ci-integrity.yml` — guard gating workflows from self-edits

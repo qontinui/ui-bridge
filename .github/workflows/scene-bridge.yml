@@ -1,8 +1,11 @@
 name: Scene Bridge
 
-# The scene package's own verdict: packages/ui-bridge-scene's unit suite held
-# to a floor of executed tests, and its raycast occluder filter shown able to
-# fail (plan 2026-12-05-ui-bridge-scene-adapter-for-webgl-worlds, Phase 1).
+# The scene package's own verdict (plan
+# 2026-12-05-ui-bridge-scene-adapter-for-webgl-worlds): packages/ui-bridge-scene's
+# unit suite held to a floor of executed tests, with its raycast occluder filter
+# shown able to fail (`unit`, Phase 1); and its real-Chromium smokes held to a
+# floor of their own, with the readback's ablation shown able to fail (`smoke`,
+# Phase 2).
 #
 # The display name is spelled exactly `Scene Bridge` because the claim anchor
 # resolves this workflow by its display name: renaming it strands the anchor.
@@ -12,15 +15,14 @@ name: Scene Bridge
 # a-selected-green-is-its-own-verdict).
 #
 # WHERE IT RUNS: the hosted `ubuntu-24.04` floor only, never routed to the
-# self-hosted pool (plan D3), a choice made for the whole workflow rather than
-# for today's jsdom-only `unit` job. Hosted runners cost nothing on this public
-# repo; a scene rendered under test is rendered in software (Chromium's bundled
-# SwiftShader), which is CPU-bound, so the workflow stays off the fleet's CPU
-# lane, where agent spawns outrank CI; and the anchor's freshness then waits on
-# no pool's queue. Pinned rather than `ubuntu-latest`, which became Ubuntu
-# 26.04, where Playwright's Chromium does not run (README, "Where the Linux
-# jobs run"). scripts/check-ci-routing.py reads only routed jobs, so this plain
-# `runs-on` passes it.
+# self-hosted pool (plan D3), a choice made for the whole workflow. Hosted
+# runners cost nothing on this public repo; the `smoke` job's scene is rendered
+# in software (Chromium's bundled SwiftShader), which is CPU-bound, so the
+# workflow stays off the fleet's CPU lane, where agent spawns outrank CI; and
+# the anchor's freshness then waits on no pool's queue. Pinned rather than
+# `ubuntu-latest`, which became Ubuntu 26.04, where Playwright's Chromium does
+# not run (README, "Where the Linux jobs run"). scripts/check-ci-routing.py
+# reads only routed jobs, so this plain `runs-on` passes it.
 #
 # WHEN IT RUNS: every pull request and every push to `main`, with NO path
 # filter, so every `main` commit gets a run; and by hand.
@@ -107,3 +109,71 @@ jobs:
         # only when at least one test fails under the mutant, and names them.
         working-directory: packages/ui-bridge-scene
         run: node scripts/mutation-check.mjs
+
+  smoke:
+    # The real-Chromium smokes: the ten-boxes fixture in React Three Fiber's
+    # <Canvas>, opened in Playwright's Chromium under every render lane of
+    # packages/ui-bridge-scene/test-support/render-lane.json (WebGL2 on
+    # SwiftShader; WebGPU on SwiftShader-Vulkan, on WebGPU and forced onto
+    # WebGL2). Every capture asserts the renderer string and backend that file
+    # pins, so a lane that came up on another renderer fails, never passes.
+    runs-on: ubuntu-24.04
+    # Backstop for a hung job: a build, two smoke runs (the suite and the
+    # mutant), and Chromium's install.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Use Node.js 22.x
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22.x
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          package-manager-cache: ${{ runner.environment == 'github-hosted' }}
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        env:
+          # As in `unit`: the ui-bridge tsup DTS worker needs the larger heap.
+          NODE_OPTIONS: --max-old-space-size=6144
+        # The same chain as `unit`. The smokes bundle their page from source,
+        # but the mutation check builds before it mutates, and finds it built.
+        run: |
+          npm run build --workspace=packages/ui-bridge-cli-args --if-present
+          npm run build --workspace=packages/ui-bridge-headless --if-present
+          npm run build --workspace=packages/ui-bridge --if-present
+          npm run build --workspace=packages/ui-bridge-scene --if-present
+
+      - name: Install Playwright Chromium
+        # `npx` resolves the workspace's own playwright, so the browser build
+        # is the one render-lane.json's renderer strings were read under. This
+        # job runs on a hosted runner only (D3), where `--with-deps` may run
+        # `sudo apt-get` for Chromium's system libraries.
+        run: npx playwright install --with-deps chromium
+
+      - name: Real-Chromium smokes
+        # Under UI_BRIDGE_REQUIRE_CHROMIUM=1 a missing Chromium is a failure:
+        # test-support/chromium-gate.mjs throws instead of skipping. The
+        # package's test:smoke writes .smoke-report.json (gitignored) and ends
+        # with assert-no-skipped-tests.mjs, which fails on any skipped test.
+        env:
+          UI_BRIDGE_REQUIRE_CHROMIUM: '1'
+        run: npm run test:smoke -w packages/ui-bridge-scene
+
+      - name: Smoke floor (at least 81 passed; none pending, todo or failed)
+        # 81 = 27 cases (S-1 to S-8 and two readback_unavailable cases) on each
+        # of three legs, the plan's enumerated matrix; the plan's own minimum is
+        # 26 with WebGPU. The unit job self-tests this counter.
+        working-directory: packages/ui-bridge-scene
+        run: node ../../test-support/assert-no-skipped-tests.mjs .smoke-report.json --min-passed=81
+
+      - name: Readback ablation mutation check
+        # Swaps the line marked `MUTATION-SITE: readback-ablation` for a mutant
+        # whose ablation render no longer hides the entity, runs the smokes,
+        # restores the file and checks its sha256. It passes only when at least
+        # one test in src/readback.smoke.test.ts fails under the mutant.
+        working-directory: packages/ui-bridge-scene
+        run: node scripts/mutation-check.mjs readback-ablation
