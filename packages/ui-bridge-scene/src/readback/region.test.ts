@@ -58,7 +58,21 @@ describe('targetRegion', () => {
     });
   });
 
-  it('answers null when no whole pixel of the target lies inside the bounds', () => {
+  it('widens a sliver inside one pixel to that pixel, never null', () => {
+    // 0.2 x 0.2 css px -> device 0.2..0.6 on each axis: inside pixel (0, 0).
+    expect(
+      targetRegion({ x: 24.1, y: 16.1, width: 0.2, height: 0.2 }, CANVAS, TWICE, TARGET)
+    ).toEqual({ x: 0, y: 0, width: 1, height: 1 });
+    // No width, at device x 0.5: inside pixel column 0, so one pixel wide.
+    expect(targetRegion({ x: 24.25, y: 16, width: 0, height: 1 }, CANVAS, TWICE, TARGET)).toEqual({
+      x: 0,
+      y: 0,
+      width: 1,
+      height: 2,
+    });
+  });
+
+  it('answers null when the bounds touch no pixel: wholly outside the target, or a line along pixel edges', () => {
     expect(
       targetRegion({ x: 700, y: 20, width: 10, height: 10 }, CANVAS, TWICE, TARGET)
     ).toBeNull();
