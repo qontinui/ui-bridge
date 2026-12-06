@@ -1129,9 +1129,17 @@ export interface DragAction {
   };
   /** Target coordinates (absolute client position, alternative to target element) */
   targetPosition?: { x: number; y: number };
-  /** Source offset from element center in pixels (default: element center) */
+  /**
+   * Where the drag starts on the source element, in CSS px from the element's
+   * top-left (its border-box corner, the origin of `MouseAction.position`); the
+   * centre when unset.
+   */
   sourceOffset?: { x: number; y: number };
-  /** Target offset from target element center in pixels (default: element center) */
+  /**
+   * Where the drag ends on the target element, in CSS px from the element's
+   * top-left (its border-box corner); the centre when unset. Not read when
+   * `targetPosition` is given.
+   */
   targetOffset?: { x: number; y: number };
   /** Number of intermediate move steps — each is a pointermove + mousemove pair (default: 10) */
   steps?: number;
@@ -1150,16 +1158,37 @@ export interface DragAction {
 }
 
 /**
- * Action types for mouse input
+ * Action types for mouse input: the parameters of the pointer verbs (`click`,
+ * `doubleClick`, `rightClick`, `middleClick`, `hover`, `hoverClick`), which
+ * `control/pointer-input.ts` dispatches. `ActionRequest.params` (`core/types`)
+ * says, verb by verb, which of them each reads.
  */
 export interface MouseAction {
-  /** Mouse button */
+  /**
+   * Not read: the verb names the button. `click`, `doubleClick` and
+   * `hoverClick` press the primary, `rightClick` the secondary and
+   * `middleClick` the auxiliary.
+   */
   button?: 'left' | 'right' | 'middle';
-  /** Click count */
+  /**
+   * How many primary clicks `click` and `hoverClick` dispatch: a whole number
+   * from 1 to 10 (rounded, and a larger value is held to 10; absent, below 1 or
+   * not a finite number, 1), `detail` 1..n, with a `dblclick` after the second.
+   * `doubleClick` always clicks twice.
+   */
   clickCount?: number;
-  /** Coordinates relative to element */
+  /**
+   * The point aimed at, in CSS px from the element's border-box top-left; the
+   * element's centre when unset (an axis that is not a finite number falls
+   * back to the centre on its own). Every event of the action is dispatched at
+   * that point. Read by every pointer verb.
+   */
   position?: { x: number; y: number };
-  /** Hold duration for click */
+  /**
+   * How long, in ms, each primary click holds the button between its press and
+   * its release: rounded, at most 10000; absent, 0, negative or not a finite
+   * number, no hold. Read by `click`, `doubleClick` and `hoverClick`.
+   */
   holdDuration?: number;
 }
 
