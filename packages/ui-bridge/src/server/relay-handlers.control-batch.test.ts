@@ -24,12 +24,12 @@ function freshRelay(): CommandRelay {
 }
 
 /** A tab answering every command with `answer`, recording what it was sent. */
-function tab(relay: CommandRelay, answer: unknown) {
+function tab(relay: CommandRelay, answer: unknown, tabId = 'tab-a') {
   const seen: Array<{ action: string; payload: unknown }> = [];
   relay.subscribeToCommands((cmd) => {
     seen.push({ action: cmd.action, payload: cmd.payload });
-    setTimeout(() => relay.resolveCommand(cmd.commandId, answer, 'tab-a'), 0);
-  }, 'tab-a');
+    setTimeout(() => relay.resolveCommand(cmd.commandId, answer, tabId), 0);
+  }, tabId);
   return seen;
 }
 
@@ -119,4 +119,33 @@ describe('relay controlBatch', () => {
     expect(result.data).toEqual(FAILED);
     expect((result.data as ControlBatchResponse).results).toEqual(FAILED.results);
   });
+
+  // A tab is picked for the whole batch, by the request; the steps ride inside it.
+  it.each([['tabId'], ['targetTabId']])(
+    'queues the batch to the tab its request names with %s, whatever tab a step names',
+    async (key) => {
+      const relay = freshRelay();
+      const seenA = tab(relay, SUCCEEDED, 'tab-a');
+      // Registered last, so it is the relay's primary tab: a command that is not
+      // pinned, or is pinned by the step, lands here.
+      const seenB = tab(relay, SUCCEEDED, 'tab-b');
+      const actions = [
+        {
+          type: 'componentAction',
+          componentId: 'scene:city',
+          actionId: 'time.freeze',
+          tabId: 'tab-b',
+        },
+      ];
+      await createRelayHandlers(relay).controlBatch({
+        actions,
+        [key]: 'tab-a',
+      } as ControlBatchRequest);
+
+      expect(seenB).toEqual([]);
+      // The request's own routing key is lifted off; the step reaches the tab as
+      // sent, its tab key unread.
+      expect(seenA).toEqual([{ action: 'controlBatch', payload: { actions } }]);
+    }
+  );
 });

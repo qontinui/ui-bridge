@@ -449,19 +449,26 @@ result:
   beside it instead of in the URL: `params`, or the flat keys the action's
   `paramSchema` advertises (an explicit `params` wins), and the request fields
   `requestId`, `timeoutMs` and `verifyEffect`, which reach the executor as they
-  do over the route. `tabId`, `targetTabId` and `__callerUserId` never become
-  params. A param named `type`, `label`, `componentId` or `actionId` goes under
-  `params`, since the step reads those keys itself. A refused action fails the
-  step with its own answer in `data` and its own code, so a scene's
-  `time.step` before `time.freeze` stops the batch with `time_not_frozen`.
+  do over the route. `__callerUserId` never becomes a param, and neither do
+  `tabId` or `targetTabId` inside `params`. A step has no tab of its own: a
+  batch runs in one tab (on the relay, the one its request names with a
+  top-level `tabId` or `targetTabId`, or `?tabId=` / `X-UI-Bridge-Tab-Id`;
+  in-process and in `--exec` there is no tab to pick), so a step that carries
+  `tabId` or `targetTabId` itself, with any value, fails as that step and runs
+  nothing. Put the tab on the batch request. A param named `type`, `label`,
+  `componentId` or `actionId` goes under `params`, since the step reads those
+  keys itself. A refused action fails the step with its own answer in `data`
+  and its own code, so a scene's `time.step` before `time.freeze` stops the
+  batch with `time_not_frozen`.
 - `wait` — `{ type:"wait", ms }`. Plain `setTimeout`.
 - `snapshot` — `{ type:"snapshot" }`. Captures the current registry snapshot
   and returns it as that step's `data`.
 
 A malformed step fails as that step (`INVALID_REQUEST` in its `data`, code
 `UB-VALIDATION-ERROR`) — for a `componentAction` step, one with no
-`componentId` or `actionId`, or a `params` that is not an object; it never
-fails the request. A body with neither `actions` nor `steps` is refused.
+`componentId` or `actionId`, a `params` that is not an object, or a `tabId` or
+`targetTabId` of its own; it never fails the request. A body with neither
+`actions` nor `steps` is refused.
 
 Component actions batch with the reads around them. This freezes a scene,
 moves its camera, advances it three frames and reads it back, in one request:

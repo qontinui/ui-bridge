@@ -75,6 +75,10 @@ async function run(
 
 const CLICK = { type: 'action', id: 'dom-go', request: { action: 'click' } };
 
+/** The refusal a componentAction step fails with for a tab key of its own. */
+const TAB_KEY_REFUSAL = (key: string) =>
+  `"${key}" is not accepted on a componentAction step: a step runs in the tab its batch was sent to`;
+
 describe('controlBatch request grammar', () => {
   it('"actions" carries the steps', async () => {
     const { response, ran } = await run({ actions: [CLICK] });
@@ -422,6 +426,18 @@ describe('controlBatch step grammar', () => {
       '"params" must be an object, got a string',
     ],
     [{ componentId: 'c', actionId: 'a', params: [3] }, '"params" must be an object, got an array'],
+    [{ componentId: 'c', actionId: 'a', tabId: 'tab-1' }, TAB_KEY_REFUSAL('tabId')],
+    [{ componentId: 'c', actionId: 'a', targetTabId: 'tab-2' }, TAB_KEY_REFUSAL('targetTabId')],
+    [
+      // Listed the other way round, refused in the order tabId, targetTabId.
+      { componentId: 'c', actionId: 'a', targetTabId: 'tab-2', tabId: 'tab-1' },
+      `${TAB_KEY_REFUSAL('tabId')}; ${TAB_KEY_REFUSAL('targetTabId')}`,
+    ],
+    [
+      { actionId: 'a', params: 'n=3', tabId: 'tab-1', targetTabId: 'tab-2' },
+      `"componentId" is missing; "params" must be an object, got a string; ` +
+        `${TAB_KEY_REFUSAL('tabId')}; ${TAB_KEY_REFUSAL('targetTabId')}`,
+    ],
   ])('a componentAction step %j fails as that step: %s', (ids, problem) =>
     refusedStep({ type: 'componentAction', ...ids }, problem, 'componentAction')
   );
@@ -434,6 +450,120 @@ describe('controlBatch step grammar', () => {
       success: false,
       failureDetails: { errorCode: 'INVALID_REQUEST', elementId: 'scene:city' },
     });
+  });
+
+  it('a tab key on a componentAction step is refused in exactly these words, after every other problem', () => {
+    const reading = readControlBatchRequest({
+      actions: [
+        { type: 'componentAction', actionId: 'a', params: 7, targetTabId: null, tabId: 'tab-1' },
+      ],
+    });
+    expect(reading).toEqual({
+      ok: true,
+      stopOnError: true,
+      steps: [
+        {
+          kind: 'invalid',
+          type: 'componentAction',
+          message:
+            'controlBatch step 0 refused: "componentId" is missing; ' +
+            '"params" must be an object, got a number; ' +
+            '"tabId" is not accepted on a componentAction step: a step runs in the tab its batch was sent to; ' +
+            '"targetTabId" is not accepted on a componentAction step: a step runs in the tab its batch was sent to. ' +
+            `Expected ${CONTROL_BATCH_STEP_SHAPE}.`,
+          elementId: '',
+        },
+      ],
+    });
+  });
+
+  describe.each([['tabId'], ['targetTabId']])(
+    'a %s of its own on a componentAction step',
+    (key) => {
+      const REFUSAL = TAB_KEY_REFUSAL(key);
+
+      it.each([
+        ['a string', 'tab-1'],
+        ['an empty string', ''],
+        ['null', null],
+        ['a number', 7],
+        ['false', false],
+        ['an object', {}],
+        ['an array', ['tab-1']],
+        // JSON cannot carry it, an in-process caller can: the key is the step's own.
+        ['undefined', undefined],
+      ])(
+        'is refused whatever its value (%s), runs nothing and stops the batch',
+        async (_kind, value) => {
+          const { response, ran, ranComponent } = await run({
+            actions: [
+              {
+                type: 'componentAction',
+                componentId: 'scene:city',
+                actionId: 'time.step',
+                [key]: value,
+              },
+              { type: 'snapshot' },
+            ],
+          });
+          expect(ran).toEqual([]);
+          expect(ranComponent).toEqual([]);
+          expect(response.results).toHaveLength(1);
+          expect(response.results[0]).toMatchObject({
+            index: 0,
+            type: 'componentAction',
+            success: false,
+            code: 'UB-VALIDATION-ERROR',
+            error: expect.stringContaining(REFUSAL),
+            data: { failureDetails: { errorCode: 'INVALID_REQUEST', elementId: 'scene:city' } },
+          });
+          expect(response).toMatchObject({
+            success: false,
+            completed: 1,
+            total: 2,
+            failedCount: 1,
+            skippedCount: 1,
+            code: 'UB-VALIDATION-ERROR',
+          });
+        }
+      );
+
+      it('under stop_on_error: false the steps after it still run', async () => {
+        const { response, ranComponent } = await run({
+          actions: [
+            {
+              type: 'componentAction',
+              componentId: 'scene:city',
+              actionId: 'time.step',
+              [key]: 'tab-1',
+            },
+            { type: 'snapshot' },
+            { type: 'componentAction', componentId: 'scene:city', actionId: 'time.freeze' },
+          ],
+          stop_on_error: false,
+        });
+        expect(response.results.map((r) => [r.type, r.success, r.code])).toEqual([
+          ['componentAction', false, 'UB-VALIDATION-ERROR'],
+          ['snapshot', true, undefined],
+          ['componentAction', true, undefined],
+        ]);
+        // The refused step ran nothing; the one after the snapshot did.
+        expect(ranComponent.map((p) => p.actionId)).toEqual(['time.freeze']);
+        expect(response.skippedCount).toBe(0);
+      });
+    }
+  );
+
+  it('a tab key the step only inherits is not its own, and is not refused', async () => {
+    const inherited = Object.assign(Object.create({ tabId: 'tab-1', targetTabId: 'tab-2' }), {
+      type: 'componentAction',
+      componentId: 'scene:city',
+      actionId: 'time.step',
+    });
+    const { response, ranComponent } = await run({ actions: [inherited] });
+    expect(response.success).toBe(true);
+    expect(ranComponent).toHaveLength(1);
+    expect(ranComponent[0].request).toEqual({ action: 'time.step', params: {} });
   });
 });
 
@@ -531,15 +661,18 @@ describe('controlBatch componentAction step', () => {
     expect(ranComponent[0].request.params).toEqual({ n: 9, m: 2 });
   });
 
-  it('strips tabId, targetTabId and __callerUserId, so none reaches the action as a param', async () => {
+  it('strips __callerUserId from the step and params, and tabId and targetTabId from params, as the route does', async () => {
     const { ranComponent } = await run({
       actions: [
         {
           ...STEP,
-          tabId: 'tab-1',
-          targetTabId: 'tab-2',
           __callerUserId: 'user-1',
-          params: { n: 3, tabId: 'tab-3', nested: { __callerUserId: 'user-2', keep: 1 } },
+          params: {
+            n: 3,
+            tabId: 'tab-3',
+            targetTabId: 'tab-4',
+            nested: { __callerUserId: 'user-2', keep: 1 },
+          },
         },
       ],
     });

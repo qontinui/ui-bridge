@@ -53,14 +53,22 @@
  *     a step forwards the request whole: `params` (or the flat keys an action's
  *     `paramSchema` advertises) and every other field of
  *     `COMPONENT_ACTION_REQUEST_FIELDS` reach the executor as they do over the
- *     route, and `tabId`, `targetTabId` and `__callerUserId` never become
- *     params. This module keeps no field list of its own: the step grammar a
- *     refusal quotes is built from that one. A param named `type`, `label`,
- *     `componentId` or `actionId` cannot be written flat, because the step
- *     reads those keys itself: it goes under `params`. The action then runs
- *     through the executor every other component-action door runs through, so
- *     its effect class, any dev-controls refusal its handler answers and
- *     `effectVerification` apply unchanged, and a refused action
+ *     route, and `__callerUserId` never becomes a param. This module keeps no
+ *     field list of its own: the step grammar a refusal quotes is built from
+ *     that one. A param named `type`, `label`, `componentId` or `actionId`
+ *     cannot be written flat, because the step reads those keys itself: it goes
+ *     under `params`;
+ *   - a tab is picked for a whole batch, never for a step. The relay queues a
+ *     batch to the one tab its REQUEST names with a top-level `tabId` or
+ *     `targetTabId` (or `?tabId=` / `X-UI-Bridge-Tab-Id` on the route), and the
+ *     steps ride inside it unread; in-process there is no tab. So a
+ *     `componentAction` step carrying `tabId` or `targetTabId` of its own, with
+ *     any value, is refused as that step and runs nothing, where the route
+ *     would have routed on it. Inside its `params` they are stripped, as on the
+ *     route;
+ *   - the action runs through the executor every other component-action door
+ *     runs through, so its effect class, any dev-controls refusal its handler
+ *     answers and `effectVerification` apply unchanged, and a refused action
  *     (`success: false`) fails the step with its own answer in `data`, as an
  *     `action` step's does.
  *
@@ -214,7 +222,8 @@ export interface ControlBatchResponse {
  * What a transport runs for one `componentAction` step: the component, the
  * action, and the request exactly as the route's own reader
  * (`componentActionInvocation`) made it from the step's body, so
- * `request.action === actionId` and the routing keys are already gone.
+ * `request.action === actionId`. It carries no routing: a tab key on the step
+ * was refused when the step was read, and `__callerUserId` is stripped.
  */
 export interface ControlBatchComponentActionPayload {
   componentId: string;
@@ -359,10 +368,18 @@ function idProblem(key: string, value: unknown): string | undefined {
 }
 
 /**
+ * The keys that name a tab. A tab is picked for the whole batch, never for a
+ * step: the relay reads them off the top of the batch REQUEST and queues the
+ * batch to that one tab, and the steps ride inside it unread. In-process and in
+ * exec mode there is no tab to pick.
+ */
+const TAB_KEYS = ['tabId', 'targetTabId'] as const;
+
+/**
  * Read a `componentAction` step: refuse it as that step when it names no
- * component or action, or carries a `params` that is no object; otherwise hand
- * the route's reader what remains of the step beside its own keys, which IS the
- * body of `POST /control/component/:id/action/:actionId`.
+ * component or action, carries a `params` that is no object, or names a tab;
+ * otherwise hand the route's reader what remains of the step beside its own
+ * keys, which IS the body of `POST /control/component/:id/action/:actionId`.
  */
 function readComponentActionStep(
   raw: Record<string, unknown>,
@@ -375,6 +392,16 @@ function readComponentActionStep(
   // `null` is "no params", as it is there.
   if (raw.params !== undefined && raw.params !== null && !isPlainObject(raw.params)) {
     problems.push(`"params" must be an object, got ${describeKind(raw.params)}`);
+  }
+  // The route's reader keeps a tab key out of the request and hands it back as
+  // routing, which a step has nowhere to send: left alone it would run in the
+  // batch's own tab and report success. Any value names one, `null` included.
+  for (const key of TAB_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(raw, key)) {
+      problems.push(
+        `"${key}" is not accepted on a componentAction step: a step runs in the tab its batch was sent to`
+      );
+    }
   }
   const found = problems.filter((problem) => problem !== undefined);
   if (found.length > 0) {
