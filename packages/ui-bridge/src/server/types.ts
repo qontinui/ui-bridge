@@ -1530,10 +1530,11 @@ export interface UIBridgeServerHandlers {
   >;
 
   /**
-   * Tier 3.2 — Execute a heterogeneous sequence of actions, waits, and
-   * snapshots in one round-trip (`../control/control-batch.ts`). A batch with
-   * a failed or skipped step answers `success: false`, its full
-   * {@link ControlBatchResponse} kept under `data`.
+   * Tier 3.2 — Execute a heterogeneous sequence of element actions, component
+   * actions, waits, and snapshots in one round-trip
+   * (`../control/control-batch.ts`). A batch with a failed or skipped step
+   * answers `success: false`, its full {@link ControlBatchResponse} kept under
+   * `data`.
    */
   controlBatch: (
     request: ControlBatchRequest,
@@ -2707,7 +2708,7 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     bodyRequired: true,
   },
 
-  // Tier 3.2 — mixed action/wait/snapshot batch
+  // Tier 3.2 — mixed action/componentAction/wait/snapshot batch
   {
     method: 'POST',
     path: '/control/batch-execute',

@@ -7506,7 +7506,7 @@ export function createHandlers(
     },
 
     // =========================================================================
-    // Tier 3.2 — Mixed action/wait/snapshot batch execution
+    // Tier 3.2 — Mixed action/componentAction/wait/snapshot batch execution
     // =========================================================================
 
     controlBatch: async (
