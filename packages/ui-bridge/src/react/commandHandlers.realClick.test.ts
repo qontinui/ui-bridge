@@ -7,12 +7,14 @@
  * the relay returned success while the Radix control never opened/selected,
  * and the Spec-CI transition's `waitAfter` timed out.
  *
- * Fix: `dispatchRealClick` dispatches the full
- * `pointerdown → mousedown → pointerup → mouseup → click` sequence (native
- * `.click()` runs only when the synthetic dispatch is unavailable — an
- * unconditional fallback delivered TWO click events per relay click, which
- * double-fired React onClick handlers: duplicate non-idempotent submits and
- * switches that double-toggled back to their original state). These tests
+ * Fix: the relay dispatches the full
+ * `pointerdown → mousedown → pointerup → mouseup → click` sequence — since plan
+ * 2026-12-06-ui-bridge-positioned-click-never-reaches-a-canvas-handler, the
+ * shared primary-click sequence of `control/pointer-input.ts`, with no native
+ * `.click()` tail (an unconditional native fallback once delivered TWO click
+ * events per relay click, which double-fired React onClick handlers:
+ * duplicate non-idempotent submits and switches that double-toggled back to
+ * their original state). These tests
  * assert that the relay `executeElementAction`/`clickByText`/`clickBySelector`
  * cases dispatch that sequence so a pointer-event listener fires, and that
  * exactly ONE `click` event reaches the element.

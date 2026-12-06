@@ -1,0 +1,343 @@
+/**
+ * The pointer input the SDK synthesizes: ONE positioned primary-click sequence
+ * for every click, the secondary- and middle-button clicks, and the JS half of
+ * a hover. `DefaultActionExecutor` (`action-executor.ts`), the React relay
+ * (`react/commandHandlers.ts`) and the combobox trigger (`combobox-select.ts`)
+ * all call it, so a click lands the same way whichever door it came through.
+ *
+ * ## The click
+ *
+ * pointerdown, mousedown, pointerup, mouseup, then a DISPATCHED `click`, all at
+ * one client point: the element's border-box top-left plus `position`, or the
+ * element's centre when `position` is unset. The `click` bubbles, so React's
+ * root listener runs `onClick` for it, and it runs activation behaviour as any
+ * untrusted click does (form submit, checkbox toggle, label forwarding,
+ * `<details>` through its `<summary>`).
+ *
+ * There is deliberately no native `element.click()`: the event it fires carries
+ * clientX/clientY 0, so a canvas that raycasts from the event's point (React
+ * Three Fiber) hit its top-left corner rather than the point aimed at, and the
+ * action still answered success. And there is no anchor fallback: the
+ * dispatched click already bubbles through an enclosing `<a>`, so a second
+ * `anchor.click()` activated it twice.
+ *
+ * `detail` is the click count, as on trusted input. `buttons` carries the
+ * primary bit while the button is down and is 0 from the release on. Every
+ * pointer event carries {@link MOUSE_POINTER_ID}. `clickCount` repeats the
+ * press and release (`detail` 1..n, with a `dblclick` after the second click,
+ * where a browser sends it), and `holdDuration` is the time between a press and
+ * its release.
+ *
+ * ## The sdkDispatch boundary
+ *
+ * Passive capture tells the SDK's events from a human's by the synchronous
+ * `sdkDispatch` scope (`core/sdk-dispatch.ts`), and code after an `await` runs
+ * outside it. So the functions that dispatch are synchronous and run only
+ * inside the scope: {@link dispatchPrimaryPress}, {@link dispatchPrimaryRelease}
+ * and {@link dispatchPrimaryClick}, named in the ratchet's
+ * `SCOPED_ONLY_FUNCTIONS` (`core/sdk-dispatch.scan.test.ts`), which checks it.
+ * The two entries own the scopes:
+ *
+ * - {@link primaryClickSync}: one click, no hold, in ONE scope. It returns
+ *   `void` with the whole sequence delivered, for a caller that must itself
+ *   return `void` (the relay's `clickByText` / `clickBySelector` adapters).
+ * - {@link primaryClick}: any `clickCount` and `holdDuration`. Every press and
+ *   every release is its own scope, and the hold is awaited BETWEEN them, never
+ *   inside one. Callers await it.
+ *
+ * Positions are CSS px from the element's border-box top-left, the same origin
+ * as the drag offsets (`drag-sequence.ts`) and as the `offsetX` / `offsetY` a
+ * canvas library raycasts from.
+ *
+ * Plan: 2026-12-06-ui-bridge-positioned-click-never-reaches-a-canvas-handler
+ */
+
+import { readInteractionBlockers } from '../core/a11y';
+import { sdkDispatch } from '../core/sdk-dispatch';
+import type { MouseAction } from './types';
+
+/**
+ * The `pointerId` of every PointerEvent the SDK builds. Chromium's mouse
+ * pointer is id 1 and always active: `setPointerCapture` accepts 1 and throws
+ * `NotFoundError` for 0, 2 and 99 (the plan's probe E0), and R3F's drag pattern
+ * and three's `OrbitControls` call it on pointerdown. Firefox and WebKit are
+ * unmeasured.
+ */
+export const MOUSE_POINTER_ID = 1;
+
+/** The most clicks one action dispatches; a larger `clickCount` is held to it. */
+export const MAX_CLICK_COUNT = 10;
+
+/** The longest press one click holds, in ms; a longer `holdDuration` is held to it. */
+export const MAX_HOLD_DURATION_MS = 10_000;
+
+/** A viewport point, in CSS px. */
+interface ClientPoint {
+  readonly clientX: number;
+  readonly clientY: number;
+}
+
+/** Which button an event is about, and which buttons are held once it has happened. */
+interface ButtonState {
+  /** `MouseEvent.button`: 0 primary, 1 auxiliary, 2 secondary; -1 when no button changed (a pointer move). */
+  readonly button: number;
+  /** `MouseEvent.buttons`: the bitmask held after the event (1 primary, 2 secondary, 4 auxiliary). */
+  readonly buttons: number;
+}
+
+/** A mouse event's button state plus its click count (`UIEvent.detail`). */
+interface MouseState extends ButtonState {
+  readonly detail?: number;
+}
+
+/**
+ * A mouse event at `point`. Private to this module and called here only
+ * directly, with a literal type: the ratchet checks both.
+ *
+ * No `view`: jsdom 23 refuses any `view` it did not create ("member view is not
+ * of type Window", for `window` and `document.defaultView` alike), and the
+ * plan's real-Chromium run fired React's `onClick` on a dispatched click built
+ * without one; the plan's Phase 2 Chromium smoke is the standing proof.
+ */
+function createMouseEvent(type: string, point: ClientPoint, state: MouseState): MouseEvent {
+  return new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    button: state.button,
+    buttons: state.buttons,
+    detail: state.detail ?? 0,
+    clientX: point.clientX,
+    clientY: point.clientY,
+  });
+}
+
+/**
+ * A pointer event at `point`, from the mouse: {@link MOUSE_POINTER_ID}, primary,
+ * `detail` 0. Pointer-only handlers (Radix triggers, R3F) listen for these
+ * rather than the mouse events. Where there is no `PointerEvent` constructor
+ * (jsdom) it is a `MouseEvent` of the same type, so a listener keyed on the type
+ * still fires. Private, like {@link createMouseEvent}.
+ */
+function createPointerEvent(type: string, point: ClientPoint, state: ButtonState): Event {
+  const init = {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    button: state.button,
+    buttons: state.buttons,
+    clientX: point.clientX,
+    clientY: point.clientY,
+  };
+  if (typeof PointerEvent === 'function') {
+    return new PointerEvent(type, {
+      ...init,
+      pointerId: MOUSE_POINTER_ID,
+      pointerType: 'mouse',
+      isPrimary: true,
+    });
+  }
+  return new MouseEvent(type, init);
+}
+
+/** `value` when it is a finite number, else `fallback`. */
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * The client point an action aims at: the element's border-box top-left plus
+ * `position`, or its centre when `position` is unset. Each axis falls back to
+ * the centre on its own when its coordinate is not a finite number.
+ */
+function clientPointOf(element: Element, position: MouseAction['position']): ClientPoint {
+  const rect = element.getBoundingClientRect();
+  return {
+    clientX: rect.left + finiteOr(position?.x, rect.width / 2),
+    clientY: rect.top + finiteOr(position?.y, rect.height / 2),
+  };
+}
+
+/** `clickCount` as dispatched: a whole number from 1 to {@link MAX_CLICK_COUNT}; 1 when absent or not finite. */
+function clickCountOf(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  const count = Math.round(value);
+  return count < 1 ? 1 : Math.min(count, MAX_CLICK_COUNT);
+}
+
+/** `holdDuration` as held, in whole ms up to {@link MAX_HOLD_DURATION_MS}; 0 (no hold) unless a positive finite number. */
+function holdDurationOf(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0;
+  return Math.min(Math.round(value), MAX_HOLD_DURATION_MS);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * The press: the primary button goes down at `point`. `detail` is this click's
+ * number. Runs only inside `sdkDispatch` (SCOPED_ONLY_FUNCTIONS).
+ */
+function dispatchPrimaryPress(element: Element, point: ClientPoint, detail: number): void {
+  element.dispatchEvent(createPointerEvent('pointerdown', point, { button: 0, buttons: 1 }));
+  element.dispatchEvent(createMouseEvent('mousedown', point, { button: 0, buttons: 1, detail }));
+}
+
+/**
+ * The release at `point`, the `click` it completes and, after the second click,
+ * the `dblclick` a browser sends there. No button is held from here on. Runs
+ * only inside `sdkDispatch` (SCOPED_ONLY_FUNCTIONS): the dispatched `click` runs
+ * activation behaviour, and its trusted consequences (a checkbox's `change`, a
+ * form's `submit`) are the SDK's.
+ */
+function dispatchPrimaryRelease(element: Element, point: ClientPoint, detail: number): void {
+  const released = { button: 0, buttons: 0, detail };
+  element.dispatchEvent(createPointerEvent('pointerup', point, released));
+  element.dispatchEvent(createMouseEvent('mouseup', point, released));
+  element.dispatchEvent(createMouseEvent('click', point, released));
+  if (detail === 2) element.dispatchEvent(createMouseEvent('dblclick', point, released));
+}
+
+/** One click with no hold: the press and the release, back to back. Runs only inside `sdkDispatch`. */
+function dispatchPrimaryClick(element: Element, point: ClientPoint): void {
+  dispatchPrimaryPress(element, point, 1);
+  dispatchPrimaryRelease(element, point, 1);
+}
+
+/**
+ * ONE primary click at `position` (the centre when unset), with no hold, in one
+ * `sdkDispatch` scope. When it returns, every event of the sequence has been
+ * dispatched. For a caller that must return `void`; every other caller uses
+ * {@link primaryClick}.
+ */
+export function primaryClickSync(element: Element, position?: MouseAction['position']): void {
+  const point = clientPointOf(element, position);
+  sdkDispatch(() => dispatchPrimaryClick(element, point));
+}
+
+/**
+ * The primary click `options` describe, at `options.position` (the centre when
+ * unset): `clickCount` press-and-release pairs, each press held for
+ * `holdDuration` ms. Each press and each release is its own `sdkDispatch`
+ * scope, and the hold is awaited between them, never inside one. Resolves once
+ * the last release has been dispatched. `options.button` is not read: this is
+ * the primary click; `rightClick` and `middleClick` are verbs of their own.
+ */
+export async function primaryClick(element: Element, options?: MouseAction): Promise<void> {
+  const point = clientPointOf(element, options?.position);
+  const clicks = clickCountOf(options?.clickCount);
+  const holdMs = holdDurationOf(options?.holdDuration);
+  for (let detail = 1; detail <= clicks; detail++) {
+    sdkDispatch(() => dispatchPrimaryPress(element, point, detail));
+    if (holdMs > 0) await sleep(holdMs);
+    sdkDispatch(() => dispatchPrimaryRelease(element, point, detail));
+  }
+}
+
+/**
+ * Secondary-button click at `options.position` (the centre when unset): the
+ * pointer pair around the mouse pair, so pointer-only handlers fire first, then
+ * `contextmenu`. No `click`, so no activation behaviour and no scope needed.
+ */
+export function dispatchRightClick(element: Element, options?: MouseAction): void {
+  const point = clientPointOf(element, options?.position);
+  const down = { button: 2, buttons: 2 };
+  const up = { button: 2, buttons: 0 };
+  element.dispatchEvent(createPointerEvent('pointerdown', point, down));
+  element.dispatchEvent(createMouseEvent('mousedown', point, down));
+  element.dispatchEvent(createPointerEvent('pointerup', point, up));
+  element.dispatchEvent(createMouseEvent('mouseup', point, up));
+  element.dispatchEvent(createMouseEvent('contextmenu', point, up));
+}
+
+/**
+ * Middle-button click at `options.position` (the centre when unset). Browsers
+ * fire `auxclick`, not `click`, for a non-primary button, which is what React's
+ * `onAuxClick` listens for.
+ */
+export function dispatchMiddleClick(element: Element, options?: MouseAction): void {
+  const point = clientPointOf(element, options?.position);
+  const down = { button: 1, buttons: 4 };
+  const up = { button: 1, buttons: 0 };
+  element.dispatchEvent(createPointerEvent('pointerdown', point, down));
+  element.dispatchEvent(createMouseEvent('mousedown', point, down));
+  element.dispatchEvent(createPointerEvent('pointerup', point, up));
+  element.dispatchEvent(createMouseEvent('mouseup', point, up));
+  element.dispatchEvent(createMouseEvent('auxclick', point, up));
+}
+
+/** How far {@link findHoverableAncestor} climbs. */
+const MAX_HOVER_ANCESTOR_DEPTH = 12;
+
+/**
+ * The nearest hover-revealing ancestor of a control, so a hover sends it the
+ * enter events too. In priority order:
+ *   1. the nearest ancestor carrying the Tailwind `group` marker class
+ *      (`group`, `group/<name>`) — `group-hover:` utilities are scoped to it,
+ *      the runner's `ZoneHoverActions` pattern;
+ *   2. else the nearest ancestor whose own computed style is
+ *      `pointer-events: none` (a hover-gated container that re-enables itself
+ *      on `:hover`), the non-Tailwind equivalent.
+ * Climbs at most {@link MAX_HOVER_ANCESTOR_DEPTH} levels; `null` when none is
+ * found (the target alone is then hovered).
+ */
+function findHoverableAncestor(element: Element): HTMLElement | null {
+  let pointerNoneCandidate: HTMLElement | null = null;
+  let current = element.parentElement;
+  let depth = 0;
+
+  while (current && depth < MAX_HOVER_ANCESTOR_DEPTH) {
+    for (const token of current.classList) {
+      if (token === 'group' || token.startsWith('group/')) {
+        return current;
+      }
+    }
+    // `readInteractionBlockers` guards a throwing `getComputedStyle` itself
+    // (an unreadable value is never treated as `none`).
+    if (!pointerNoneCandidate && readInteractionBlockers(current).pointerEventsNone) {
+      pointerNoneCandidate = current;
+    }
+    current = current.parentElement;
+    depth += 1;
+  }
+
+  return pointerNoneCandidate;
+}
+
+/**
+ * The boundary events of a pointer entering `element` at `point`: pointer
+ * events alongside their mouse twins, so `onPointerEnter` and `onMouseEnter`
+ * handlers both react. They are sent bubbling, so a listener on an
+ * intermediate ancestor sees them too. They never set the CSS `:hover` flag;
+ * `forced-hover.ts` does that half.
+ */
+function dispatchHoverEnter(element: Element, point: ClientPoint): void {
+  const none = { button: 0, buttons: 0 };
+  element.dispatchEvent(createPointerEvent('pointerover', point, none));
+  element.dispatchEvent(createMouseEvent('mouseover', point, none));
+  element.dispatchEvent(createPointerEvent('pointerenter', point, none));
+  element.dispatchEvent(createMouseEvent('mouseenter', point, none));
+}
+
+/**
+ * The JS half of a hover at `position` on `element` (its centre when unset):
+ * the boundary events on its nearest hoverable ancestor, then on the element —
+ * the order a pointer entering produces — and then `pointermove` and
+ * `mousemove` on the element, the move that caused them, which is what a
+ * canvas library (R3F's pointer-move handlers) acts on. ONE point serves the
+ * ancestor and the element alike: a pointer is in one place.
+ */
+export function dispatchHoverEnterChain(
+  element: Element,
+  position?: MouseAction['position']
+): void {
+  const point = clientPointOf(element, position);
+  const ancestor = findHoverableAncestor(element);
+  if (ancestor && ancestor !== element) {
+    dispatchHoverEnter(ancestor, point);
+  }
+  dispatchHoverEnter(element, point);
+  element.dispatchEvent(createPointerEvent('pointermove', point, { button: -1, buttons: 0 }));
+  element.dispatchEvent(createMouseEvent('mousemove', point, { button: 0, buttons: 0 }));
+}
