@@ -80,14 +80,21 @@ function normalize(p: string): string {
   return resolve(p).replace(/\\/g, '/');
 }
 
-/** Every non-test `.ts`/`.tsx` file under `src/native`, as absolute paths. */
+/**
+ * Every `.ts`/`.tsx` file under `src/native` — source AND test files — as
+ * absolute paths. Tests are included: native tests are type-checked by this
+ * program (plan `2026-12-06-ui-bridge-every-test-file-type-checks` Phase 1),
+ * and the web test program excludes `src/native/**`, so this walk is the
+ * native half of test coverage (`src/test-type-gate.coverage.test.ts` is the
+ * web half).
+ */
 function nativeSourceFiles(dir: string): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       out.push(...nativeSourceFiles(full));
-    } else if (/\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+    } else if (/\.tsx?$/.test(entry.name)) {
       out.push(full);
     }
   }
@@ -181,7 +188,7 @@ describe('the native type gate can see the files it is meant to gate', () => {
     expect(parsed.fileNames.map(normalize)).toContain(normalize(mirrorFixture));
   });
 
-  it('admits every non-test source file under src/native', () => {
+  it('admits every source and test file under src/native', () => {
     const parsed = parseConfig(join(PACKAGE_DIR, GATE_CONFIG));
     const included = new Set(parsed.fileNames.map(normalize));
     const nativeFiles = nativeSourceFiles(join(PACKAGE_DIR, 'src', 'native')).map(normalize);

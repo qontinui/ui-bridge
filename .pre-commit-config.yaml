@@ -4,11 +4,6 @@ repos:
     hooks:
       - id: check-yaml
       - id: check-json
-        # This one file is JSONC: its comments document why each test file is
-        # listed, and a strict JSON decoder refuses them. `npm run typecheck`
-        # (tsc -p tsconfig.type-tests.json) parses it instead. Every other JSON
-        # file, every other tsconfig included, keeps this check.
-        exclude: '^packages/ui-bridge/tsconfig\.type-tests\.json$'
       - id: check-toml
       - id: check-added-large-files
         args: ['--maxkb=1000']
