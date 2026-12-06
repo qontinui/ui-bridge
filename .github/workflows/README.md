@@ -199,8 +199,11 @@ Two jobs. `unit` runs these steps:
 4. The **mutation check**, `packages/ui-bridge-scene/scripts/mutation-check.mjs`.
    It swaps the raycast occluder filter (the line marked
    `MUTATION-SITE: occluder-filter`) for a mutant, runs the suite, restores the
-   file and checks its sha256. It passes only when at least one test fails
-   under the mutant, which shows the visibility tests can fail.
+   file and checks its sha256. It passes only when a test the mutant must fail
+   fails (the occluder cases of `src/geometry/visibility.test.tsx`, named by
+   their patterns in `scripts/mutants.mjs`), which shows the visibility tests
+   can fail. Any other failure is listed and does not count, and a run in
+   which none of those tests ran is UNKNOWN (exit 3), never a pass.
 
 `smoke` runs the real-Chromium smokes (Phase 2): the ten-boxes fixture in React
 Three Fiber's `<Canvas>`, opened in Playwright's Chromium under every render
@@ -214,15 +217,19 @@ must report. Its steps:
 3. `npm run test:smoke -w packages/ui-bridge-scene` under
    `UI_BRIDGE_REQUIRE_CHROMIUM=1`, so a missing Chromium fails instead of
    skipping. The package's `test:smoke` writes `.smoke-report.json`
-   (gitignored) and ends with `assert-no-skipped-tests.mjs`.
+   (gitignored) and ends with `assert-no-skipped-tests.mjs --min-passed=81`,
+   so the floor below holds wherever `test:smoke` runs.
 4. The **smoke floor**: `assert-no-skipped-tests.mjs .smoke-report.json
    --min-passed=81`, 27 cases on each of three legs (WebGL2 on SwiftShader;
    WebGPU on SwiftShader-Vulkan; the same WebGPU renderer forced onto WebGL2).
+   `test:smoke` applies the same floor; this step names it in this workflow's
+   verdict.
 5. The **readback mutation check**, `mutation-check.mjs readback-ablation`. It
    swaps the line marked `MUTATION-SITE: readback-ablation` for a mutant whose
    ablation render no longer hides the entity, runs the smokes, restores the
-   file and checks its sha256. It passes only when at least one test in
-   `src/readback.smoke.test.ts` fails under the mutant.
+   file and checks its sha256. It passes only when a smoke the mutant must
+   fail fails: S-2 and S-3's "drew in its region" cases, S-6's flicker case or
+   S-7 (`scripts/mutants.mjs`).
 
 **Where it runs: the hosted `ubuntu-24.04` floor, never the pool** (plan D3).
 The choice is made for the whole workflow. Hosted runners are free on this
@@ -232,7 +239,10 @@ CPU lane, where agent spawns outrank CI. And the anchor's freshness then waits o
 workflow has no `route` job, and `scripts/check-ci-routing.py` reads only
 routed jobs, so its plain `runs-on` passes that check. It is `ubuntu-24.04`
 rather than `ubuntu-latest` for the reason given under "Where the Linux jobs
-run".
+run". The smokes also run a second time, in `ci.yml`'s `browser-smokes` (the
+root `test:smoke` reaches this package's): that copy is routed (to the
+self-hosted pool on a first attempt) and counts inside `ci.yml`'s verdict, not
+this one. D3 decides where this workflow's copy runs, not that one.
 
 **When it runs: every pull request and every `main` push, with no path
 filter**, so every `main` commit gets a run. It can also be run by hand
