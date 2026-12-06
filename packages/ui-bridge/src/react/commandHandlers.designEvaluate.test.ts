@@ -217,7 +217,9 @@ describe('/design/evaluate family · relay and server answer with one model', ()
     const broken: QualityContext = {
       name: 'broken',
       description: 'A declared context whose threshold is out of range',
-      metrics: { contentOverflow: { thresholds: { good: 150, warning: 50 } } },
+      metrics: {
+        contentOverflow: { enabled: true, weight: 1, thresholds: { good: 150, warning: 50 } },
+      },
     };
     const guide = {
       version: '1',

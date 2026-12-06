@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import type { Mock } from 'vitest';
 import { NetworkRequestTracker } from '../tracker';
 import type { NetworkEvent, NetworkTrackerConfig } from '../types';
 
@@ -14,7 +15,7 @@ import type { NetworkEvent, NetworkTrackerConfig } from '../types';
 // Helpers
 // ============================================================================
 
-let mockFetch: ReturnType<typeof vi.fn>;
+let mockFetch: Mock<typeof fetch>;
 let savedFetch: typeof fetch;
 
 /**
@@ -70,7 +71,7 @@ describe('NetworkRequestTracker', () => {
     vi.useFakeTimers();
     // Save original fetch and install a controllable mock as the "original"
     savedFetch = globalThis.fetch;
-    mockFetch = vi.fn().mockResolvedValue(okResponse());
+    mockFetch = vi.fn<typeof fetch>().mockResolvedValue(okResponse());
     globalThis.fetch = mockFetch;
   });
 

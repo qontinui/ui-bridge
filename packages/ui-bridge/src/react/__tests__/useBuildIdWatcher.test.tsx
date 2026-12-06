@@ -332,12 +332,14 @@ describe('useBuildIdWatcher', () => {
     it('aborts in-flight fetch on unmount and does not invoke callback', async () => {
       setMetaBuildId('build-A');
       let capturedSignal: AbortSignal | undefined;
-      let resolveFetch: ((value: Response) => void) | null = null;
+      // A holder, not a `let`: a `let` assigned only inside the fetch closure narrows to
+      // `null` at the call below, since TS does not see the closure run.
+      const pending: { resolveFetch?: (value: Response) => void } = {};
       const fetchMock = vi.fn(
         (_url: string, init?: RequestInit) =>
           new Promise<Response>((resolve, reject) => {
             capturedSignal = init?.signal ?? undefined;
-            resolveFetch = resolve;
+            pending.resolveFetch = resolve;
             // Reject when aborted, mirroring the real fetch contract.
             if (capturedSignal) {
               capturedSignal.addEventListener('abort', () => {
@@ -365,7 +367,7 @@ describe('useBuildIdWatcher', () => {
       expect(capturedSignal?.aborted).toBe(true);
 
       // Even if the upstream resolves anyway, the callback must NOT fire.
-      resolveFetch?.({
+      pending.resolveFetch?.({
         ok: true,
         json: () => Promise.resolve({ buildId: 'build-B' }),
       } as unknown as Response);
@@ -401,11 +403,11 @@ describe('useBuildIdWatcher', () => {
       setMetaBuildId('build-A');
       // Defer the fetch resolution until after the rerender so the latest cb
       // is what compare() sees.
-      let resolveFetch: ((value: Response) => void) | null = null;
+      const pending: { resolveFetch?: (value: Response) => void } = {};
       const fetchMock = vi.fn(
         () =>
           new Promise<Response>((resolve) => {
-            resolveFetch = resolve;
+            pending.resolveFetch = resolve;
           })
       );
       globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -419,7 +421,7 @@ describe('useBuildIdWatcher', () => {
       );
       // Swap callback before fetch resolves.
       rerender({ cb: second });
-      resolveFetch?.({
+      pending.resolveFetch?.({
         ok: true,
         json: () => Promise.resolve({ buildId: 'build-B' }),
       } as unknown as Response);

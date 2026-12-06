@@ -2352,7 +2352,8 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       <div id="pop" popover="manual"><span data-id="inside" style="color:#000">A popover</span></div>
     `;
     const outcomes: Array<Array<[string, string | null]>> = [];
-    const details: string[][] = [];
+    // A result's `detail` is optional; the toContain checks below fail on an absent one.
+    const details: Array<Array<string | undefined>> = [];
     for (const backdrop of [
       'background: rgba(0, 0, 0, 0.6)',
       '',
@@ -2493,7 +2494,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
 
     // A popover's ::backdrop lies beneath it, out of its opacity: a popover
     // at opacity: 0, or one whose block is, still dims the page.
-    const dims: string[] = [];
+    const dims: Array<string | undefined> = []; // `detail` is optional; toContain fails on undefined
     for (const [where, holder] of [
       ['#dim { opacity: 0 }', '<div id="dim" popover="manual">A popover</div>'],
       ['', '<div style="opacity:0"><div id="dim" popover="manual">A popover</div></div>'],

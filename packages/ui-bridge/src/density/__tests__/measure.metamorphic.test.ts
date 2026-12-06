@@ -41,6 +41,12 @@ function ask(r: DensityMeasureReport, id: string) {
 
 const at = (r: DensityMeasureReport, k: number) => r.role!.answeredAt.find((x) => x.k === k)!;
 
+/** An `answeredAt` bound the relation compares: null (unmeasured) fails the test outright. */
+const known = (v: number | null): number => {
+  if (v === null) throw new Error('answeredAt bound is null (unmeasured)');
+  return v;
+};
+
 const bound = (v: unknown): { min: number; p10: number } => {
   const b = v as { min?: number; p10?: number };
   if (b.min === undefined || b.p10 === undefined) throw new Error(`no bound: ${JSON.stringify(v)}`);
@@ -55,8 +61,8 @@ describe('density measure: metamorphic relations', () => {
     // The relation.
     expect(ask(after, 'B1').all!.foreignPx!).toBeGreaterThan(ask(before, 'B1').all!.foreignPx!);
     expect(ask(after, 'B2').first!.foreignPx!).toBeGreaterThan(ask(before, 'B2').first!.foreignPx!);
-    expect(at(after, 0).lo).toBeLessThanOrEqual(at(before, 0).lo);
-    expect(at(after, 0).hi).toBeLessThanOrEqual(at(before, 0).hi);
+    expect(known(at(after, 0).lo)).toBeLessThanOrEqual(known(at(before, 0).lo));
+    expect(known(at(after, 0).hi)).toBeLessThanOrEqual(known(at(before, 0).hi));
 
     // The literal twin. Before: the header (64 px) is all that sits above
     // either answer; the rows are on the first screen and the help paragraph's
@@ -114,7 +120,7 @@ describe('density measure: metamorphic relations', () => {
   it('hoisting an answer block raises answeredAt[0] and moves no bound', () => {
     const before = measure({ blocks: ['promo', 'orders'] });
     const after = measure({ blocks: ['orders', 'promo'] });
-    expect(at(after, 0).lo).toBeGreaterThan(at(before, 0).lo);
+    expect(known(at(after, 0).lo)).toBeGreaterThan(known(at(before, 0).lo));
     expect(after.bounds.fontPx).toEqual(before.bounds.fontPx);
     expect(after.bounds.lineHeightRatio).toEqual(before.bounds.lineHeightRatio);
     expect(after.bounds.textLeaves).toEqual(before.bounds.textLeaves);

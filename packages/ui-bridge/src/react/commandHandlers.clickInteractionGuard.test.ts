@@ -235,6 +235,7 @@ describe('relay click-like pre-check agrees with ElementState.enabled', () => {
     let handlerRuns = 0;
     const customActions = {
       toggle: {
+        id: 'toggle',
         handler: () => {
           handlerRuns += 1;
         },

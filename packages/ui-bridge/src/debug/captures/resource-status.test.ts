@@ -1464,6 +1464,7 @@ describe('resource-status classification', () => {
   const entry = (responseStatus: number | null) => ({
     ...base,
     kind: 'status' as const,
+    failureId: 'doc-nonce:0',
     resourceUrl: 'https://app.example.com/api/v1/x',
     hasQuery: false,
     initiatorType: 'fetch',

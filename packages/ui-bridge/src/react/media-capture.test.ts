@@ -402,8 +402,11 @@ describe('a broken image', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('has no resolution, format or weight — the bytes were an error page, not an image', () => {
+    // An error page's resource entry: only the field the capture reads is set.
+    const errorPage: Partial<PerformanceResourceTiming> = { encodedBodySize: 335 };
     vi.spyOn(performance, 'getEntriesByName').mockImplementation((() => [
-      { encodedBodySize: 335 } as PerformanceEntry,
+      // As in stubResourceEntries: getEntriesByName is declared to return PerformanceEntry[].
+      errorPage as PerformanceEntry,
     ]) as never);
     const obs = captureMediaMetadata(makeImage({ alt: 'gone', src: '/gone.png', natural: [0, 0] }));
     const facts = measured(obs);

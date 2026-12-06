@@ -185,8 +185,8 @@ describe('executeCommand · §4.6 inline-channel redaction', () => {
 
     const registry = getGlobalRegistry();
     registry.clear();
-    registry.registerElement('secret-1', secretEl, { type: 'text', label: BOUNDARY_LABEL });
-    registry.registerElement('public-1', pubMain, { type: 'text', label: PUBLIC_LABEL });
+    registry.registerElement('secret-1', secretEl, { type: 'generic', label: BOUNDARY_LABEL });
+    registry.registerElement('public-1', pubMain, { type: 'generic', label: PUBLIC_LABEL });
 
     const result = (await executeCommand('getElementTree', {}, emptyBridge)) as {
       tree: Array<{ id: string; tag: string; text: string }>;

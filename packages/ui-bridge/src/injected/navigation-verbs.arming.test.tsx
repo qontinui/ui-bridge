@@ -219,7 +219,9 @@ describe('injected execute("navigateByAdapter")', () => {
       proactiveSnapshot: false,
     });
     const seen: string[] = [];
-    relay.subscribeToCommands((cmd) => seen.push(cmd.action), 'tab-a');
+    relay.subscribeToCommands((cmd) => {
+      seen.push(cmd.action);
+    }, 'tab-a');
     try {
       expect(
         await createRelayHandlers(relay).navigateByAdapter({ page: 'javascript:alert(1)' })

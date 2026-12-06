@@ -3,25 +3,27 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import type { Mock } from 'vitest';
 import { validateContractConfig } from './validator';
 import { CONTRACT_CONFIG_VERSION } from './types';
 import type { VerificationContract, ContractCondition } from './types';
 import { getGlobalSpecStore, resetGlobalSpecStore } from '../specs/store';
-import type { SpecConfig, SpecAssertion } from '../specs/types';
+import type { SpecConfig, SpecAssertion, SpecAssertionResult } from '../specs/types';
+import type { SpecExecutor } from '../specs/executor';
 
 // We need a mock that behaves like a class with configurable assertion results.
 // Store the mock executeAssertion/executeGroup functions so tests can override them.
-let mockExecuteAssertion: ReturnType<typeof vi.fn>;
-let mockExecuteGroup: ReturnType<typeof vi.fn>;
+let mockExecuteAssertion: Mock<SpecExecutor['executeAssertion']>;
+let mockExecuteGroup: Mock<SpecExecutor['executeGroup']>;
 
 vi.mock('../specs/executor', () => {
   // Use a real class so `new SpecExecutor()` works
   const MockSpecExecutor = class {
     updateElements = vi.fn();
-    executeAssertion(...args: unknown[]) {
+    executeAssertion(...args: Parameters<SpecExecutor['executeAssertion']>) {
       return mockExecuteAssertion(...args);
     }
-    executeGroup(...args: unknown[]) {
+    executeGroup(...args: Parameters<SpecExecutor['executeGroup']>) {
       return mockExecuteGroup(...args);
     }
   };
@@ -38,26 +40,34 @@ import { ContractExecutor } from './executor';
 describe('ContractExecutor', () => {
   let executor: ContractExecutor;
 
-  const passingResult = {
+  /** A spec result whose underlying assertion passed or failed; the executor reads only `passed`. */
+  const specResult = (passed: boolean): SpecAssertionResult => ({
     assertionId: 'mock',
     severity: 'info',
     category: 'element-presence',
     skipped: false,
-    result: { passed: true, message: 'OK' },
-  };
+    result: {
+      passed,
+      outcome: passed ? 'passed' : 'failed',
+      target: 'mock',
+      targetDescription: 'mock element',
+      expected: true,
+      actual: passed,
+      ...(passed ? {} : { failureReason: 'Failed' }),
+      durationMs: 0,
+      timestamp: 0,
+    },
+  });
 
-  const failingResult = {
-    assertionId: 'mock',
-    severity: 'info',
-    category: 'element-presence',
-    skipped: false,
-    result: { passed: false, message: 'Failed' },
-  };
+  const passingResult = specResult(true);
+  const failingResult = specResult(false);
 
   beforeEach(() => {
     resetGlobalSpecStore();
-    mockExecuteAssertion = vi.fn().mockResolvedValue(passingResult);
-    mockExecuteGroup = vi.fn().mockResolvedValue({
+    mockExecuteAssertion = vi
+      .fn<SpecExecutor['executeAssertion']>()
+      .mockResolvedValue(passingResult);
+    mockExecuteGroup = vi.fn<SpecExecutor['executeGroup']>().mockResolvedValue({
       groupId: 'g1',
       groupName: 'Test Group',
       assertionResults: [passingResult],
