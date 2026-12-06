@@ -631,6 +631,7 @@ describe('controlBatch componentAction step', () => {
   it('forwards the request whole: params, requestId, timeoutMs and verifyEffect', async () => {
     const body = { params: { n: 3 }, requestId: 'r-1', timeoutMs: 500, verifyEffect: false };
     const { ranComponent } = await run({ actions: [{ ...STEP, ...body }] });
+    expect(ranComponent).toHaveLength(1);
     expect(ranComponent[0].request).toEqual({
       action: 'time.step',
       params: { n: 3 },
@@ -647,6 +648,7 @@ describe('controlBatch componentAction step', () => {
     const { ranComponent } = await run({
       actions: [{ ...STEP, actionId: 'layout.set', layoutId: 'single', timeoutMs: 40 }],
     });
+    expect(ranComponent).toHaveLength(1);
     expect(ranComponent[0].request).toEqual({
       action: 'layout.set',
       params: { layoutId: 'single' },
@@ -658,6 +660,7 @@ describe('controlBatch componentAction step', () => {
     const { ranComponent } = await run({
       actions: [{ ...STEP, n: 1, m: 2, params: { n: 9 } }],
     });
+    expect(ranComponent).toHaveLength(1);
     expect(ranComponent[0].request.params).toEqual({ n: 9, m: 2 });
   });
 
@@ -676,6 +679,7 @@ describe('controlBatch componentAction step', () => {
         },
       ],
     });
+    expect(ranComponent).toHaveLength(1);
     expect(ranComponent[0].request).toEqual({
       action: 'time.step',
       params: { n: 3, nested: { keep: 1 } },
@@ -686,6 +690,7 @@ describe('controlBatch componentAction step', () => {
     const { ranComponent } = await run({
       actions: [{ ...STEP, params: { type: 'a', label: 'b', componentId: 'c', actionId: 'd' } }],
     });
+    expect(ranComponent).toHaveLength(1);
     expect(ranComponent[0].request.params).toEqual({
       type: 'a',
       label: 'b',
@@ -694,9 +699,39 @@ describe('controlBatch componentAction step', () => {
     });
   });
 
+  it.each([
+    ['on the step', '"n":3,"__proto__":{"polluted":"yes"}'],
+    ['inside params', '"params":{"n":3,"__proto__":{"polluted":"yes"}}'],
+  ])(
+    'a "__proto__" key %s is a param like any other, never a prototype',
+    async (_where, fields) => {
+      // JSON.parse defines "__proto__" as an OWN key, as a step off the wire has
+      // it; an object literal would set the prototype instead.
+      const step = JSON.parse(
+        `{"type":"componentAction","componentId":"scene:city","actionId":"time.step",${fields}}`
+      );
+      const { response, ranComponent } = await run({ actions: [step] });
+      expect(response.success).toBe(true);
+      expect(ranComponent).toHaveLength(1);
+      const { request } = ranComponent[0];
+      const params = request.params as Record<string, unknown>;
+      expect(Object.getPrototypeOf(request)).toBe(Object.prototype);
+      expect(Object.getPrototypeOf(params)).toBe(Object.prototype);
+      // The key is carried as the own key it came as, beside the other param.
+      expect(Object.keys(params)).toEqual(['n', '__proto__']);
+      expect(Object.getOwnPropertyDescriptor(params, '__proto__')?.value).toEqual({
+        polluted: 'yes',
+      });
+      // Nothing the "__proto__" object holds reads as a param, or reached Object.prototype.
+      expect(params.polluted).toBeUndefined();
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    }
+  );
+
   it('a JSON null params is no params, as on the route', async () => {
     const { response, ranComponent } = await run({ actions: [{ ...STEP, params: null }] });
     expect(response.success).toBe(true);
+    expect(ranComponent).toHaveLength(1);
     expect(ranComponent[0].request).toEqual({ action: 'time.step', params: {} });
   });
 

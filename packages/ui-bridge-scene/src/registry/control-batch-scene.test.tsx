@@ -21,7 +21,7 @@
  *     the scene is registered on the registry that bundle installed, as an app's
  *     scene is on a page the bundle is injected into.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInThisContext } from 'node:vm';
@@ -33,6 +33,7 @@ import type { SceneTimeControl } from '../dev/types';
 import { POSE_A, POSE_B, TenBoxes, createFixtureClock } from '../fixtures/ten-boxes';
 import { mount, type Mounted } from '../test-support/mount';
 import type { SceneEntry } from '../types';
+import { missingOutputMessage } from '../../../../test-support/build-if-stale.mjs';
 
 let mounted: Mounted | null = null;
 let control: SceneTimeControl | null = null;
@@ -73,6 +74,8 @@ const INJECTED_BUNDLE = resolve(
 function injectedRuntime(): InjectedRuntime {
   const page = window as unknown as { __uiBridgeInjected?: InjectedRuntime };
   if (!page.__uiBridgeInjected) {
+    // A bundle that was not built says so, and what builds it, rather than ENOENT.
+    expect(existsSync(INJECTED_BUNDLE), missingOutputMessage(INJECTED_BUNDLE)).toBe(true);
     runInThisContext(readFileSync(INJECTED_BUNDLE, 'utf8'), { filename: INJECTED_BUNDLE });
   }
   const runtime = page.__uiBridgeInjected;

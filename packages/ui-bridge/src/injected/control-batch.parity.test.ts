@@ -27,6 +27,7 @@ import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/
 import { DefaultActionExecutor } from '../control/action-executor';
 import { createHandlers, type RegistryLike } from '../server/handlers';
 import type { ControlBatchResponse } from '../control/control-batch';
+import type { EffectSignature, PredictedDelta } from '../control/effect-types';
 
 const GO = 'dom-go';
 const BOX = { x: 10, y: 20, width: 96, height: 32 };
@@ -314,6 +315,54 @@ const worldStep = (actionId: string, fields: Record<string, unknown> = {}) => ({
   ...fields,
 });
 
+/**
+ * A drawer whose actions each reveal a panel and DECLARE that they do. The
+ * executor verifies a declared effect with no switch flipped, so
+ * `effectVerification` answers unless the call declines it with
+ * `verifyEffect: false`: the one way to observe that field from a batch's answer
+ * (`time.freeze` declares no effect, so it never reads it). `reset()` takes the
+ * revealed panels away again, so one request runs from the same page on each
+ * transport.
+ */
+function registerDrawer() {
+  const panels = ['panel-a', 'panel-b', 'panel-c'];
+  const appears = (id: string): EffectSignature => ({
+    predicts: (): PredictedDelta => ({ elementsAppear: [{ id }] }),
+    scope: { elementIds: [id] },
+    reversibility: 'reversible',
+    settleMs: 0,
+  });
+  getGlobalRegistry().registerComponent('drawer', {
+    name: 'Drawer',
+    actions: panels.map((panel) => ({
+      id: `open.${panel.slice(-1)}`,
+      signature: appears(panel),
+      handler: () => {
+        const el = document.createElement('div');
+        el.setAttribute('data-testid', panel);
+        document.body.append(el);
+        getGlobalRegistry().registerElement(panel, el, { type: 'menu', label: panel });
+        return 'done';
+      },
+    })),
+  });
+  return {
+    reset: () => {
+      for (const panel of panels) {
+        getGlobalRegistry().unregisterElement(panel);
+        document.querySelector(`[data-testid="${panel}"]`)?.remove();
+      }
+    },
+  };
+}
+
+const drawerStep = (actionId: string, fields: Record<string, unknown> = {}) => ({
+  type: 'componentAction',
+  componentId: 'drawer',
+  actionId,
+  ...fields,
+});
+
 const COMPONENT_CASES: Array<[string, unknown, ReturnType<typeof contract>, HandlerCall[]]> = [
   [
     'freeze, step with params, step with flat params, snapshot',
@@ -557,6 +606,30 @@ describe('controlBatch componentAction step · one contract on the page and in-p
       ]);
     }
     expect(world.calls).toEqual([]);
+  });
+
+  it('verifyEffect true, false and unset answer effectVerification the same way on both transports', async () => {
+    const drawer = registerDrawer();
+    const request = {
+      actions: [
+        drawerStep('open.a', { verifyEffect: true }),
+        drawerStep('open.b', { verifyEffect: false }),
+        drawerStep('open.c'),
+      ],
+    };
+    const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
+    drawer.reset();
+    const envelope = await handlers.controlBatch(request as never);
+    for (const batch of [page, envelope.data as ControlBatchResponse]) {
+      expect(batch.success).toBe(true);
+      // Asked for, declined, and left to the declared signature: one verdict per step.
+      expect(
+        batch.results.map(
+          (r) =>
+            (r.data as { effectVerification?: { outcome: string } }).effectVerification?.outcome
+        )
+      ).toEqual(['Confirmed', undefined, 'Confirmed']);
+    }
   });
 
   it('a requestId on the step is echoed by the answer on both transports', async () => {

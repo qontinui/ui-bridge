@@ -23,6 +23,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import type { ControlBatchResponse } from '../control/control-batch';
+import type { EffectSignature, PredictedDelta } from '../control/effect-types';
 
 const GO = 'dom-go';
 const BOX = { x: 10, y: 20, width: 96, height: 32 };
@@ -158,6 +159,11 @@ describe('injected execute("controlBatch") · runs component actions in the page
     calls = [];
     let frozen = false;
     let frame = 0;
+    // A mounted scene reports itself through the `scenes` snapshot enricher; so
+    // does this one, so a snapshot step shows the frame the steps before it set.
+    getGlobalRegistry().registerSnapshotEnricher('scenes', () => ({
+      scenes: [{ sceneId: 'city', provenance: { frame } }],
+    }));
     getGlobalRegistry().registerComponent(SCENE, {
       name: 'City scene',
       actions: [
@@ -216,6 +222,11 @@ describe('injected execute("controlBatch") · runs component actions in the page
       { action: 'time.freeze', params: {} },
       { action: 'time.step', params: { n: 4 } },
     ]);
+    // The snapshot step read the world AFTER the step before it: the scene's frame
+    // advanced by exactly the stepped count, from 0 to 4.
+    expect(batch.results[2].data).toMatchObject({
+      scenes: [{ sceneId: 'city', provenance: { frame: 4 } }],
+    });
   }, 30_000);
 
   it('a refused action fails its step with its own code, and the batch stops there', async () => {
@@ -320,12 +331,12 @@ describe('injected execute("controlBatch") · runs component actions in the page
     expect(calls).toEqual([]);
   }, 30_000);
 
-  it('requestId, timeoutMs and verifyEffect reach the executor, which is their one validator', async () => {
+  it('requestId and timeoutMs reach the executor, which is their one validator', async () => {
     await bootScene();
     const injected = window.__uiBridgeInjected!;
     const batch = (await injected.execute('controlBatch', {
       actions: [
-        sceneStep('time.freeze', { requestId: 'req-1', verifyEffect: false }),
+        sceneStep('time.freeze', { requestId: 'req-1' }),
         sceneStep('time.freeze', { timeoutMs: -1 }),
       ],
       stop_on_error: false,
@@ -335,5 +346,69 @@ describe('injected execute("controlBatch") · runs component actions in the page
     // A negative timeout is the executor's refusal: it ran nothing.
     expect(batch.results[1]).toMatchObject({ success: false, code: 'UB-VALIDATION-ERROR' });
     expect(calls).toEqual([{ action: 'time.freeze', params: {} }]);
+  }, 30_000);
+
+  /**
+   * A drawer whose actions each reveal a panel and DECLARE that they do. The
+   * executor verifies a declared effect with no switch flipped, so
+   * `effectVerification` answers unless the call declines it with
+   * `verifyEffect: false`. That is the one way to observe `verifyEffect` from a
+   * batch's answer: `time.freeze` declares no effect, so it never reads the field.
+   */
+  async function bootDrawer() {
+    await bootRuntime();
+    const appears = (id: string): EffectSignature => ({
+      predicts: (): PredictedDelta => ({ elementsAppear: [{ id }] }),
+      scope: { elementIds: [id] },
+      reversibility: 'reversible',
+      settleMs: 0,
+    });
+    const open = (panel: string) => ({
+      id: `open.${panel}`,
+      signature: appears(`panel-${panel}`),
+      handler: () => {
+        const el = document.createElement('div');
+        el.setAttribute('data-testid', `panel-${panel}`);
+        document.body.append(el);
+        getGlobalRegistry().registerElement(`panel-${panel}`, el, {
+          type: 'menu',
+          label: `panel-${panel}`,
+        });
+        return 'done';
+      },
+    });
+    getGlobalRegistry().registerComponent('drawer', {
+      name: 'Drawer',
+      actions: [open('a'), open('b'), open('c')],
+    });
+  }
+
+  it('verifyEffect reaches the executor: a declared effect is verified, and false declines it', async () => {
+    await bootDrawer();
+    const injected = window.__uiBridgeInjected!;
+    const drawerStep = (actionId: string, fields: Record<string, unknown> = {}) => ({
+      type: 'componentAction',
+      componentId: 'drawer',
+      actionId,
+      ...fields,
+    });
+    const batch = (await injected.execute('controlBatch', {
+      actions: [
+        drawerStep('open.a', { verifyEffect: true }),
+        drawerStep('open.b', { verifyEffect: false }),
+        drawerStep('open.c'),
+      ],
+    })) as ControlBatchResponse;
+
+    expect(batch.success).toBe(true);
+    const verified = (index: number) =>
+      (batch.results[index].data as { effectVerification?: { outcome: string } }).effectVerification
+        ?.outcome;
+    expect(verified(0)).toBe('Confirmed');
+    // Declined for this one call: the action still ran and revealed its panel.
+    expect(verified(1)).toBeUndefined();
+    expect(document.querySelector('[data-testid="panel-b"]')).not.toBeNull();
+    // Unset, a declared effect verifies by itself.
+    expect(verified(2)).toBe('Confirmed');
   }, 30_000);
 });
