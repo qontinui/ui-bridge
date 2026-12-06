@@ -200,8 +200,8 @@ Two jobs. `unit` runs these steps:
    It swaps the raycast occluder filter (the line marked
    `MUTATION-SITE: occluder-filter`) for a mutant, runs the suite, restores the
    file and checks its sha256. It passes only when a test the mutant must fail
-   fails (the occluder cases of `src/geometry/visibility.test.tsx`, named by
-   their patterns in `scripts/mutants.mjs`), which shows the visibility tests
+   fails (the six occluder cases of `src/geometry/visibility.test.tsx`, each
+   named in `scripts/mutants.mjs`), which shows the visibility tests
    can fail. Any other failure is listed and does not count, and a run in
    which none of those tests ran is UNKNOWN (exit 3), never a pass.
 
