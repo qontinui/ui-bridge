@@ -29,7 +29,7 @@
   "scripts": {
     "build": "tsup && tsc -p tsconfig.build.json",
     "test": "vitest run",
-    "test:smoke": "vitest run --config=vitest.smoke.config.ts smoke --reporter=default --reporter=json --outputFile.json=.smoke-report.json && node ../../test-support/assert-no-skipped-tests.mjs .smoke-report.json",
+    "test:smoke": "vitest run --config=vitest.smoke.config.ts smoke --reporter=default --reporter=json --outputFile.json=.smoke-report.json && node ../../test-support/assert-no-skipped-tests.mjs .smoke-report.json --min-passed=81",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "node ../../scripts/check-clean-tree.cjs && npm run build"
   },

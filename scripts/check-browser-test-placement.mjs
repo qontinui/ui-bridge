@@ -4,9 +4,11 @@
 //
 // WHY THIS EXISTS
 //
-// A real-Chromium test is only ever EXECUTED in ci.yml's browser-smokes job,
-// the one place a Chromium is installed, and that job runs nothing but each
-// package's `test:smoke`. Everywhere else such a test skips, in lint-and-test
+// A real-Chromium test is only ever EXECUTED where a Chromium is installed:
+// ci.yml's browser-smokes job, which runs nothing but each package's
+// `test:smoke`, and scene-bridge.yml's `smoke` job, which runs nothing but the
+// scene package's (and its mutation check, over the same files). Everywhere
+// else such a test skips, in lint-and-test
 // and on the .qontinui/ci.toml lane alike. So a test file that test:smoke does
 // not select runs nowhere, and every run stays green.
 // test-support/chromium-gate.mjs refuses that at run time for a test that calls
@@ -471,9 +473,9 @@ function describeViolation({ file, uses, unreadable, packageDir, filters }) {
       ? `loads code this check cannot read (${unreadable.map(describeFinding).join('; ')})`
       : '';
   return (
-    `${rel(file)} ${[reaches, cannot].filter(Boolean).join(' and ')}, but ${why}. ci.yml's ` +
-    `browser-smokes job, the only place a Chromium is installed, runs nothing but test:smoke, ` +
-    `so a real-browser test here skips everywhere else and runs nowhere. ` +
+    `${rel(file)} ${[reaches, cannot].filter(Boolean).join(' and ')}, but ${why}. The only ` +
+    `jobs that install a Chromium, ci.yml's browser-smokes and scene-bridge.yml's smoke, run ` +
+    `nothing but test:smoke, so a real-browser test here skips everywhere else and runs nowhere. ` +
     (uses.length > 0
       ? 'Move it into a file test:smoke selects (a *-smoke.test.ts file), and gate it with ' +
         'test-support/chromium-gate.mjs.'

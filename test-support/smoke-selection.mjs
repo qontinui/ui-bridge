@@ -2,8 +2,9 @@
  * Which test files `npm run test:smoke` runs: the one answer both placement
  * checks share. chromium-gate.mjs asks it at run time about the test file vitest
  * is collecting; scripts/check-browser-test-placement.mjs asks it about every
- * tracked test file that reaches a real browser. ci.yml's browser-smokes job,
- * the only place a Chromium is installed, runs nothing but test:smoke.
+ * tracked test file that reaches a real browser. The only jobs that install a
+ * Chromium, ci.yml's browser-smokes and scene-bridge.yml's `smoke`, run nothing
+ * but test:smoke.
  *
  * Imports nothing but node built-ins, so the CI check can load it without
  * loading Playwright.

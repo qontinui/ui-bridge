@@ -229,16 +229,24 @@ environment, and the renderer string and backend every capture must report:
   WebGPU, and `WebGPURenderer` forced onto WebGL2.
 
 Spike S1's path `d`, WebGPU on lavapipe, is not a lane: it needs a lavapipe
-Vulkan driver the hosted CI runner does not have, and under the headless shell
-its WebGPU device was lost after the first presented frame. A future `d` lane
-captures by render-target readback only, and never presents a frame first.
+Vulkan driver the hosted CI runner does not have, and in some of S1's runs,
+under the headless shell, its WebGPU device was lost after the first presented
+frame (whether it kept the device varied between runs, and between hosts in
+one run). A future `d` lane captures by render-target readback only, and never
+presents a frame first.
 
 A smoke skips when no Playwright Chromium is installed
 (`npx playwright install chromium`), unless `UI_BRIDGE_REQUIRE_CHROMIUM=1`,
-which makes the missing browser a failure. CI's `Scene Bridge` workflow sets
-it, holds the smokes to a floor of passed tests, and runs
-`scripts/mutation-check.mjs readback-ablation`, which shows they fail when the
-readback stops hiding the entity.
+which makes the missing browser a failure. `npm run test:smoke` fails on any
+skipped test and below 81 passed (27 cases on each of the three legs), so a
+run that reached fewer legs or cases is never green. CI's `Scene Bridge`
+workflow sets the variable on the hosted runner (plan D3), holds the smokes to
+that floor, and runs `scripts/mutation-check.mjs readback-ablation`, which
+shows they fail when the readback stops hiding the entity: a mutant counts as
+killed only when a test it names in `scripts/mutants.mjs` fails, never on
+another failure. ci.yml's `browser-smokes` job is the second place the smokes
+run, under the same variable and floor: routed (to the self-hosted pool on a
+first attempt), inside ci.yml's own verdict.
 
 ## License
 
