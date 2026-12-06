@@ -451,6 +451,39 @@ const COMPONENT_CASES: Array<[string, unknown, ReturnType<typeof contract>, Hand
     },
     [{ action: 'time.freeze', params: {} }],
   ],
+  [
+    'a tabId on a step is refused as that step, runs nothing and stops the batch',
+    { actions: [worldStep('time.freeze', { tabId: 'tab-2' }), worldStep('time.freeze')] },
+    {
+      success: false,
+      total: 2,
+      completed: 1,
+      succeededCount: 0,
+      failedCount: 1,
+      skippedCount: 1,
+      code: 'UB-VALIDATION-ERROR',
+      steps: [failed(0, 'componentAction', 'UB-VALIDATION-ERROR')],
+    },
+    [],
+  ],
+  [
+    'a targetTabId on a step is refused as that step, runs nothing, and stopOnError false runs on',
+    {
+      actions: [worldStep('time.freeze', { targetTabId: 'tab-2' }), worldStep('time.freeze')],
+      stopOnError: false,
+    },
+    {
+      success: false,
+      total: 2,
+      completed: 2,
+      succeededCount: 1,
+      failedCount: 1,
+      skippedCount: 0,
+      code: 'UB-VALIDATION-ERROR',
+      steps: [failed(0, 'componentAction', 'UB-VALIDATION-ERROR'), ok(1, 'componentAction')],
+    },
+    [{ action: 'time.freeze', params: {} }],
+  ],
 ];
 
 describe('controlBatch componentAction step · one contract on the page and in-process', () => {
@@ -537,14 +570,54 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     }
   });
 
-  it('tabId, targetTabId and __callerUserId never reach the action as params', async () => {
+  it('a tab key on a step is refused in the same words on both transports, and runs nothing', async () => {
+    const request = {
+      actions: [
+        worldStep('time.freeze', { tabId: 'tab-1' }),
+        worldStep('time.freeze', { targetTabId: null }),
+        worldStep('time.freeze', { targetTabId: 'tab-2', tabId: 'tab-1' }),
+      ],
+      stop_on_error: false,
+    };
+    const tabRefusal = (key: string) =>
+      `"${key}" is not accepted on a componentAction step: a step runs in the tab its batch was sent to`;
+    const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
+    const envelope = await handlers.controlBatch(request as never);
+    const inProcess = envelope.data as ControlBatchResponse;
+    for (const batch of [page, inProcess]) {
+      expect(batch.results.map((r) => [r.type, r.success, r.code])).toEqual([
+        ['componentAction', false, 'UB-VALIDATION-ERROR'],
+        ['componentAction', false, 'UB-VALIDATION-ERROR'],
+        ['componentAction', false, 'UB-VALIDATION-ERROR'],
+      ]);
+      expect(batch.results.map((r) => r.error)).toEqual([
+        expect.stringContaining(`refused: ${tabRefusal('tabId')}. Expected `),
+        expect.stringContaining(`refused: ${tabRefusal('targetTabId')}. Expected `),
+        expect.stringContaining(
+          `refused: ${tabRefusal('tabId')}; ${tabRefusal('targetTabId')}. Expected `
+        ),
+      ]);
+      expect(batch.results[0].data).toMatchObject({
+        success: false,
+        failureDetails: { errorCode: 'INVALID_REQUEST', elementId: WORLD },
+      });
+    }
+    // One reader makes both answers, so the page and the server word them alike.
+    expect(page.results.map((r) => r.error)).toEqual(inProcess.results.map((r) => r.error));
+    expect(world.calls).toEqual([]);
+  });
+
+  it('__callerUserId, and tabId and targetTabId inside params, never reach the action as params', async () => {
     const request = {
       actions: [
         worldStep('time.step', {
-          tabId: 'tab-1',
-          targetTabId: 'tab-2',
           __callerUserId: 'user-1',
-          params: { n: 4, tabId: 'tab-3', nested: { __callerUserId: 'user-2', keep: 1 } },
+          params: {
+            n: 4,
+            tabId: 'tab-3',
+            targetTabId: 'tab-4',
+            nested: { __callerUserId: 'user-2', keep: 1 },
+          },
         }),
       ],
     };
