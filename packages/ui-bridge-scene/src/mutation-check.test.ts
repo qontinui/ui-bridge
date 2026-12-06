@@ -171,11 +171,15 @@ function makeTree(sleepSeconds: number, env: NodeJS.ProcessEnv = {}): Tree {
       'done',
       `cp ${SOURCE} "$FAKE_NPX_SNAPSHOT"`,
       '# What a test asks of the run: another file snapshotted, the mutated source',
-      '# overwritten or deleted, a report, its directory locked, a file the restore',
-      '# cannot write.',
+      '# overwritten, appended to or deleted, the name the script keeps an edit under',
+      "# taken (its pid is this process's parent's), the source's directory locked, a",
+      '# report, its directory locked, a file the restore cannot write.',
       '[ -z "$FAKE_NPX_SNAPSHOT_ALSO" ] || cp "$FAKE_NPX_SNAPSHOT_ALSO" "$FAKE_NPX_SNAPSHOT.also"',
       `[ -z "$FAKE_NPX_OVERWRITE" ] || cp "$FAKE_NPX_OVERWRITE" ${SOURCE}`,
       `[ -z "$FAKE_NPX_DELETE" ] || rm ${SOURCE}`,
+      `[ -z "$FAKE_NPX_APPEND" ] || printf '%s' "$FAKE_NPX_APPEND" >> ${SOURCE}`,
+      `[ -z "$FAKE_NPX_TAKE_KEPT" ] || : > ${SOURCE}.mutation-check-$PPID.edited`,
+      `[ -z "$FAKE_NPX_LOCK_SOURCE_DIR" ] || chmod 0555 ${dirname(SOURCE)}`,
       '[ -z "$FAKE_NPX_WRITE_REPORT" ] || cp "$FAKE_NPX_WRITE_REPORT" "$out"',
       '[ -z "$FAKE_NPX_LOCK_REPORT_DIR" ] || chmod 0555 "${out%/*}"',
       '[ -z "$FAKE_NPX_BREAK" ] || { rm -f "$FAKE_NPX_BREAK" && mkdir "$FAKE_NPX_BREAK"; }',
@@ -395,11 +399,17 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
           // Already gone.
         }
       }
-      // A test that locked its report directory leaves it locked on a failure.
+      // A test that locked its report directory, or its source's, leaves it
+      // locked on a failure.
       try {
         for (const entry of readdirSync(tree.tmp)) chmodSync(join(tree.tmp, entry), 0o755);
       } catch {
         // No TMPDIR left.
+      }
+      try {
+        chmodSync(join(tree.pkg, dirname(SOURCE)), 0o755);
+      } catch {
+        // No source directory left.
       }
       rmSync(tree.root, { recursive: true, force: true });
     }
@@ -771,18 +781,42 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
   const EDIT = '// edited during the run\n';
 
   /** Has the fake suite copy `content` over the mutated source. */
-  function overwriteWith(tree: Tree, content: string): void {
+  function overwriteWith(tree: Tree, content: string | Buffer): void {
     const path = join(tree.root, 'changed.ts');
     writeFileSync(path, content);
     tree.env.FAKE_NPX_OVERWRITE = path;
   }
 
+  /**
+   * What a row expects of the copy the script keeps of another writer's edit:
+   * none, none because it could not be made, or one, whose name and bytes it
+   * checks, with the other files under its prefix the fake suite made first.
+   */
+  type Kept =
+    | null
+    | 'refused'
+    | {
+        name: (pid: number) => string;
+        bytes: (original: string) => Buffer | null;
+        others: (pid: number) => string[];
+        mutated: boolean;
+      };
+  /** The copy kept under the script's first choice of name. */
+  const keptAs = (bytes: (original: string) => Buffer | null, mutated = false): Kept => ({
+    name: (pid) => `${basename(SOURCE)}.mutation-check-${pid}.edited`,
+    bytes,
+    others: () => [],
+    mutated,
+  });
+  /** Bytes that are not UTF-8: decoded and encoded again, they would change. */
+  const NOT_UTF8 = Buffer.from([0xff, 0xfe, 0x0a]);
+
   // Each row: how another writer changes the mutated source during the run;
   // what the script then says the file held, after `MUTANT GONE: <path> `;
   // whether the restore rewrites the file, which it does not to one holding
-  // its original; the change, which the fake suite makes; and the edit the
-  // script keeps beside the file before restoring it, if any.
-  it.each<[string, string, boolean, (tree: Tree, original: string) => void, string | null]>([
+  // its original; the change, which the fake suite makes; and the copy the
+  // script keeps of the edit before restoring the file (Kept).
+  it.each<[string, string, boolean, (tree: Tree, original: string) => void, Kept]>([
     [
       'puts its original back',
       'held its original again (sha256 ',
@@ -795,7 +829,50 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
       'held neither its mutant nor its original (sha256 ',
       true,
       (tree, original) => overwriteWith(tree, `${original}${EDIT}`),
-      EDIT,
+      keptAs((original) => Buffer.from(`${original}${EDIT}`)),
+    ],
+    [
+      'edits it with bytes that are not UTF-8',
+      'held neither its mutant nor its original (sha256 ',
+      true,
+      (tree, original) => overwriteWith(tree, Buffer.concat([Buffer.from(original), NOT_UTF8])),
+      keptAs((original) => Buffer.concat([Buffer.from(original), NOT_UTF8])),
+    ],
+    [
+      'edits it on top of the mutant',
+      'held neither its mutant nor its original (sha256 ',
+      true,
+      (tree) => {
+        tree.env.FAKE_NPX_APPEND = EDIT;
+      },
+      // What the mutant made of the file is the snapshot's, read below.
+      keptAs(() => null, true),
+    ],
+    [
+      'edits it where the name the edit is kept under is taken',
+      'held neither its mutant nor its original (sha256 ',
+      true,
+      (tree, original) => {
+        overwriteWith(tree, `${original}${EDIT}`);
+        tree.env.FAKE_NPX_TAKE_KEPT = '1';
+      },
+      {
+        name: (pid) => `${basename(SOURCE)}.mutation-check-${pid}-1.edited`,
+        bytes: (original) => Buffer.from(`${original}${EDIT}`),
+        others: (pid) => [`${basename(SOURCE)}.mutation-check-${pid}.edited`],
+        mutated: false,
+      },
+    ],
+    [
+      'edits it where no copy of the edit can be made',
+      'held neither its mutant nor its original (sha256 ',
+      true,
+      (tree, original) => {
+        expect(process.getuid?.(), 'root ignores the mode this case needs').not.toBe(0);
+        overwriteWith(tree, `${original}${EDIT}`);
+        tree.env.FAKE_NPX_LOCK_SOURCE_DIR = '1';
+      },
+      'refused',
     ],
     [
       'deletes it',
@@ -808,17 +885,21 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     ],
   ])(
     'reads a run in which something else %s UNKNOWN (exit 3), whatever its report says',
-    async (_change, gone, rewritten, change, keptEdit) => {
+    async (_change, gone, rewritten, change, keep) => {
       tree = makeTree(0);
-      const path = join(tree.pkg, SOURCE);
+      const t = tree;
+      const path = join(t.pkg, SOURCE);
       const original = readFileSync(path, 'utf8');
       // The fake suite changes the mutated source, as an editor, a formatter or
       // a checkout in a shared tree would, then writes a report in which the
       // mutant survived: read as a run under the mutant, that is exit 1.
-      change(tree, original);
-      giveReport(tree, occluderReport(tree, false));
-      run = start(tree);
+      change(t, original);
+      giveReport(t, occluderReport(t, false));
+      run = start(t);
+      const pid = run.pid;
       const { code, output } = await exitWithin(run, 'after its mutated source was changed');
+      // A locked source directory is opened again before anything is read.
+      if (keep === 'refused') chmodSync(dirname(path), 0o755);
 
       expect(code, output).toBe(3);
       expect(output).toContain(`MUTANT GONE: ${path} ${gone}`);
@@ -832,16 +913,33 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
       expect(output.includes(`restored ${path} (sha256 `), output).toBe(rewritten);
       const kept = readdirSync(dirname(path))
         .filter((name) => name.startsWith(`${basename(path)}.mutation-check-`))
-        .map((name) => join(dirname(path), name));
-      if (keptEdit === null) {
+        .sort();
+      if (keep === null) {
         expect(kept).toEqual([]);
+        expect(output).not.toContain('; kept it as');
+        expect(output).not.toContain('could not be kept');
+      } else if (keep === 'refused') {
+        expect(kept).toEqual([]);
+        expect(output).toContain(
+          `; it could not be kept, so the restore writes over it: EACCES: permission denied, open '${path}.mutation-check-${pid}.edited'`
+        );
+        expect(output).not.toContain('; kept it as');
       } else {
-        expect(kept).toHaveLength(1);
-        expect(kept[0]).toMatch(/\.mutation-check-\d+\.edited$/);
-        expect(output).toContain(`; kept it as ${kept[0]}`);
-        expect(readFileSync(kept[0], 'utf8').endsWith(keptEdit)).toBe(true);
+        const name = keep.name(pid);
+        expect(kept).toEqual([...keep.others(pid), name].sort());
+        const at = join(dirname(path), name);
+        expect(output).toContain(
+          `; kept it as ${at}${keep.mutated ? ' (it still holds a mutated line)' : ''}`
+        );
+        if (!keep.mutated) expect(output).not.toContain('(it still holds a mutated line)');
+        const expected =
+          keep.bytes(original) ?? Buffer.concat([readFileSync(t.snapshot), Buffer.from(EDIT)]);
+        expect(readFileSync(at).equals(expected), readFileSync(at, 'latin1')).toBe(true);
+        for (const other of keep.others(pid)) {
+          expect(readFileSync(join(dirname(path), other)).length, other).toBe(0);
+        }
       }
-      await expectEndedAndRestored(tree, original);
+      await expectEndedAndRestored(t, original);
     }
   );
 
