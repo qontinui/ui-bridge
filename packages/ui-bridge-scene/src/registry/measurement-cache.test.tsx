@@ -1,7 +1,8 @@
 /**
  * One measurement per entity per snapshot: within one snapshot the element
  * rows and the `scenes` entry share a reading, and every later read (another
- * snapshot, a read after a camera move or a frame) measures again.
+ * snapshot, a read after a camera move or a frame) measures again. A readback
+ * measures the one entity it reads back, never the whole scene.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POSE_A, POSE_B, TenBoxes } from '../fixtures/ten-boxes';
@@ -70,6 +71,14 @@ describe('measurement cache', () => {
     await m.renderer.advanceFrames(1, 1 / 60);
     m.scene();
     expect(measured.mock.calls.length).toBe(22);
+  });
+
+  it('measures only the entity a readback asks about', async () => {
+    const m = mounted as Mounted;
+    const answer = await invoke(m, 'scene:city', 'readback', { entityId: 'plot-3' });
+    // At L0 the readback refuses after measuring: the test renderer names no GPU.
+    expect([answer.success, answer.code]).toEqual([false, 'readback_requires_renderer']);
+    expect(measured.mock.calls.map(([, root]) => root.name)).toEqual(['plot-mesh-3']);
   });
 
   it('measures 121 entities 221 times for one async snapshot of three 50-row batches', async () => {

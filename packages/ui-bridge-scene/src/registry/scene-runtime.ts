@@ -50,7 +50,7 @@ export interface SceneView {
   /** The canvas size in CSS pixels. */
   size: { width: number; height: number };
   dpr: number;
-  /** The renderer (`gl`), read for its identity only. */
+  /** The renderer (`gl`): read for its identity, and rendered with by the readback. */
   gl: unknown;
   /** R3F's default controls, when the app made some the default. */
   controls: unknown;
@@ -532,18 +532,19 @@ export class SceneRuntime implements MountedScene {
               param: 'entityId',
             });
           }
-          const entry = this.entry();
+          // The one entity asked about is measured, never the whole scene, and
+          // the region is scaled by the drawing buffer itself (`region.ts`),
+          // never by the view's dpr.
           const view = this.view();
           return readback({
             entityId,
-            entity: entry.entities.find((e) => e.id === entityId),
+            entity: this.measure(entityId) ?? undefined,
             object: this.entities.get(entityId)?.object,
             host: this.host,
-            provenance: entry.provenance,
+            provenance: { ...rendererIdentity(view.gl), frame: this.frame },
             scene: view.scene,
             camera: view.camera,
             gl: view.gl,
-            dpr: entry.viewport.dpr,
             canvas: this.canvasFrame(view),
           });
         },
