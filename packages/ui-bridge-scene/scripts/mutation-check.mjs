@@ -5,20 +5,24 @@
  * mutant is one of scripts/mutants.mjs's and defaults to `occluder-filter`:
  *
  * - `occluder-filter` (Scene Bridge `unit`): a nearer hit by another object no
- *   longer blocks the point. Must fail src/geometry/visibility.test.tsx's
+ *   longer blocks the point. Must fail src/geometry/visibility.test.tsx's six
  *   occluder cases.
  * - `readback-ablation` (Scene Bridge `smoke`): the readback's ablation render
  *   no longer hides the entity. Must fail src/readback.smoke.test.ts's S-2 and
- *   S-3 "drew in its region" cases, S-6's flicker case or S-7.
+ *   S-3 "drew in its region" cases, S-6's flicker case and S-7, on every leg.
  * - `readback-loss` (by hand): the readback no longer asks whether the context
- *   or device is lost, before its renders or after its reads. Must fail
- *   src/readback.smoke.test.ts's `readback_unavailable` cases.
+ *   or device is lost, before its renders or after its reads (nor waits for a
+ *   WebGPU device's loss after a failure). Must fail
+ *   src/readback.smoke.test.ts's six `readback_unavailable` cases, two a leg.
  * - `readback-stability` (by hand): the readback's stability control always
- *   passes. Must fail src/readback.smoke.test.ts's S-6 flicker case.
+ *   passes. Must fail src/readback.smoke.test.ts's S-6 flicker case, on every
+ *   leg.
  * - `readback-read-order` (by hand): each read is issued a microtask after its
  *   render instead of right after it, so all three read the one target's last
- *   render. Must fail src/readback.smoke.test.ts's S-2 and S-3 "drew in its
- *   region" cases.
+ *   render. Must fail the same cases as `readback-ablation`, on every leg.
+ *
+ * Each mutant's must-fail tests are listed by full name in scripts/mutants.mjs
+ * (`kills`), exactly the tests it was measured to fail.
  *
  *   1. Find exactly one `MUTATION-SITE: <site>` line for each of the mutant's
  *      sites. Exit 2 when there is none, more than one, or when the line
@@ -35,12 +39,13 @@
  *      check each restored file's sha256 against its original. Exit 4 if one
  *      differs.
  *   5. Pass (exit 0) only when a test the mutant must fail failed: one in its
- *      required file whose full name matches one of its patterns
- *      (scripts/mutation-verdict.mjs). It names the tests it counted and,
- *      separately, every other failure, which does not count: a flaky test the
- *      mutant never touches does not pass it. Exit 1 when the mutant survived
- *      them. Exit 3, UNKNOWN, when no report was written, it lacks the
- *      counter, or none of the tests the mutant must fail ran.
+ *      required file whose full name is one of its `kills`
+ *      (scripts/mutation-verdict.mjs). It names the tests it counted, each
+ *      must-fail test that did not fail, and, separately, every other
+ *      failure, which does not count: a flaky test the mutant never touches
+ *      does not pass it. Exit 1 when the mutant survived them. Exit 3,
+ *      UNKNOWN, when no report was written, it lacks the counter, or none of
+ *      the tests the mutant must fail ran.
  *
  * ENDING THE SUITE. On POSIX the suite (`npx vitest ...` and every process it
  * starts that stays in its process group) runs in a process group of its own,
@@ -383,6 +388,7 @@ rmSync(reportDir, { recursive: true, force: true });
 const verdict = mutationVerdict(report, PACKAGE_DIR, mutant);
 console.log(`${LOG} ${name}: ${verdict.message}`);
 for (const test of verdict.counted) console.log(`  - counted: ${test}`);
+for (const test of verdict.missed) console.log(`  - must fail, did not: ${test}`);
 for (const test of verdict.other)
   console.log(`  - not counted (not a test this mutant must fail): ${test}`);
 process.exit(verdict.code);
