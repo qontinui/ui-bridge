@@ -18,6 +18,7 @@ import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import { useUIElement } from '../useUIElement';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { waitForScan } from './scan-wait';
 
 let mockBridge: UIBridgeContextValue | null = null;
 vi.mock('../UIBridgeProvider', () => ({
@@ -115,7 +116,11 @@ function App({ adopt }: { adopt?: { node: HTMLElement; id: string } }) {
   );
 }
 
-/** Past both debounces (0 ms) and the observer's microtask, with headroom. */
+/**
+ * Past both debounces (0 ms) and the observer's microtask, with headroom. Only a
+ * STAYS-PUT check settles on it (see `./scan-wait`); a positive one polls with
+ * `waitForScan`.
+ */
 const flush = () => act(() => new Promise<void>((r) => setTimeout(r, 150)));
 
 const routeChange = () => window.dispatchEvent(new Event('ui-bridge-route-change'));
@@ -141,13 +146,13 @@ describe('useAutoRegister: a forgotten node leaves no bbox tracker writing anoth
     frame += 1;
     rects.set(control, new DOMRect(frame, 0, 10, 10));
     window.dispatchEvent(new Event('scroll'));
-    await vi.waitFor(() => expect(registry.getElement('page.ctl')?.bbox?.x).toBe(frame));
+    await waitForScan(() => expect(registry.getElement('page.ctl')?.bbox?.x).toBe(frame));
   };
 
   /** Mount the scanner over `node` and the control, and wait for both rows. */
   const mount = async (id: string) => {
     const view = render(<App />);
-    await vi.waitFor(() => {
+    await waitForScan(() => {
       expect(registry.getElement(id)?.element).toBe(node);
       expect(registry.getElement('page.ctl')?.element).toBe(control);
     });
@@ -230,7 +235,7 @@ describe('useAutoRegister: a forgotten node leaves no bbox tracker writing anoth
     expectHolderUntouched('page.e');
 
     node.remove();
-    await vi.waitFor(() => expect(scannerUntrackerOf('page.e', node)).toHaveBeenCalled());
+    await waitForScan(() => expect(scannerUntrackerOf('page.e', node)).toHaveBeenCalled());
     expectTrackerStopped(node);
     await measureFrame();
     expectHolderUntouched('page.e');
@@ -245,7 +250,7 @@ describe('useAutoRegister: a forgotten node leaves no bbox tracker writing anoth
     expectHolderUntouched('card.e');
 
     node.remove();
-    await vi.waitFor(() => expect(scannerUntrackerOf('card.e', node)).toHaveBeenCalled());
+    await waitForScan(() => expect(scannerUntrackerOf('card.e', node)).toHaveBeenCalled());
     expectTrackerStopped(node);
     await measureFrame();
     expectHolderUntouched('card.e');
@@ -308,13 +313,15 @@ describe('useAutoRegister: a forgotten node leaves no bbox tracker writing anoth
     // A developer registration takes the row on this same node and starts its
     // own (eager) tracker, replacing the scanner's under the id.
     view.rerender(<App adopt={{ node, id: 'page.e' }} />);
-    await vi.waitFor(() => expect(registry.getElement('page.e')?.origin).toBe('hook'));
+    await waitForScan(() => expect(registry.getElement('page.e')?.origin).toBe('hook'));
 
     // A fresh scan would no longer register the node: the route-change sweep
     // forgets it, calling the scanner's untracker.
     node.classList.add('excluded');
     routeChange();
     expect(scannerUntrackerOf('page.e', node)).toHaveBeenCalled();
+    // Stays put: the developer's row must still be there once the debounced
+    // passes the reset and the class change queued have run.
     await flush();
     expect(registry.getElement('page.e')?.element).toBe(node);
     expect(registry.getElement('page.e')?.origin).toBe('hook');
