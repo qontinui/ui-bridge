@@ -59,7 +59,7 @@ export const MUTANTS = {
       {
         file: 'src/readback/readback.ts',
         site: 'readback-loss-after',
-        original: 'await driver.settledLoss()',
+        original: 'await driver.settledLoss(afterFailure)',
         mutant: 'null /* MUTANT: readback-loss */',
       },
     ],

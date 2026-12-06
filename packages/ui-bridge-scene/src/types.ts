@@ -168,9 +168,14 @@ export interface SceneReadbackReading {
  *
  * - `context-lost`: a lost WebGL context, or a lost or destroyed WebGPU
  *   device, before or during the readback. A lost context reads back zeros,
- *   which would hash as `differs: false`.
- * - `render-failed`: the renderer threw drawing the readback's target.
- * - `read-failed`: a read rejected, came back the wrong size, or read nothing.
+ *   which would hash as `differs: false`. A read on a WebGPU device being
+ *   lost can fail before the device reads lost, so after a render or read
+ *   failed the readback waits for the device's loss, up to one second; a
+ *   loss inside that bound reads `context-lost`.
+ * - `render-failed`: the renderer threw drawing the readback's target, and no
+ *   loss was seen inside that bound.
+ * - `read-failed`: a read rejected, came back the wrong size, or read nothing,
+ *   and no loss was seen inside that bound.
  * - `no-drawing-buffer`: the drawing buffer has no pixels.
  * - `scale-mismatch`: no one pixel ratio sizes the drawing buffer from the
  *   canvas's CSS size, so where the entity's bounds fall in it is not known.

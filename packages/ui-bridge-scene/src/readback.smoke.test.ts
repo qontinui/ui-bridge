@@ -123,7 +123,9 @@ function unavailableCases(
     }
   }
 
-  it(`readback_unavailable ${leg.id}: the GPU lost before the request is refused, with no hash`, async () => {
+  it(`readback_unavailable ${leg.id}: the GPU lost before the request is refused, with no hash`, async ({
+    task,
+  }) => {
     await withFreshPage(async (page) => {
       const lost = await page.loseGpu();
       expect(lost).toMatch(leg.expect.backend === 'webgpu' ? /destroyed/ : /isContextLost: true/);
@@ -136,6 +138,7 @@ function unavailableCases(
         renderer: leg.expect.renderer,
         reason: 'context-lost',
       });
+      task.meta.unavailableReason = String(answer.failureDetails?.context?.reason);
     });
   });
 
@@ -156,13 +159,13 @@ function unavailableCases(
         entityId: 'plot-0',
         renderer: leg.expect.renderer,
       });
-      // A WebGL context reads lost the moment `loseContext()` returns, so on
-      // a WebGL2 backend the readback must name the loss. A WebGPU device's
-      // `lost` promise resolves on the content timeline, after `destroy()`
-      // returns, so a read can fail before the loss is visible: there a
-      // `read-failed` refusal is honest too. The report records which it was.
-      if (leg.expect.backend === 'webgl2') expect(context.reason).toBe('context-lost');
-      else expect(['context-lost', 'read-failed']).toContain(context.reason);
+      // Every leg names the loss. A WebGL context reads lost the moment
+      // `loseContext()` returns. A WebGPU device's `lost` promise resolves on
+      // the content timeline, after `destroy()` returns, so a read can fail
+      // before the loss is visible; after a failure the readback waits for the
+      // loss, up to LOSS_SETTLE_MS (`readback/gpu.ts`). The report records the
+      // reason each leg answered.
+      expect(context.reason).toBe('context-lost');
       task.meta.unavailableReason = String(context.reason);
     });
   });

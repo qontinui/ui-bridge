@@ -36,13 +36,17 @@
  * - `readback_unavailable`: an identified renderer whose context or device
  *   cannot be read. Its `reason` (`SceneReadbackUnavailableReason`) says
  *   why: `context-lost` (a lost WebGL context, a lost or destroyed WebGPU
- *   device, before or during the readback), `render-failed` (the renderer
- *   threw drawing the target), `read-failed` (a read rejected, came back the
- *   wrong size, or read nothing), `no-drawing-buffer`, `scale-mismatch` (no
- *   one pixel ratio sizes the drawing buffer from the canvas's CSS size, so
- *   where the bounds fall in it is not known), or the hash's own refusal
- *   (`sha256_unavailable` where there is no `crypto.subtle`). A lost context
- *   reads back zeros, and zeros would read as `differs: false`.
+ *   device, before or during the readback; after a render or read failed, a
+ *   WebGPU device's loss is waited for up to `LOSS_SETTLE_MS`, one second,
+ *   because a read can fail before the device reads lost), `render-failed`
+ *   (the renderer threw drawing the target, with no loss inside that bound),
+ *   `read-failed` (a read rejected, came back the wrong size, or read
+ *   nothing, with no loss inside that bound), `no-drawing-buffer`,
+ *   `scale-mismatch` (no one pixel ratio sizes the drawing buffer from the
+ *   canvas's CSS size, so where the bounds fall in it is not known), or the
+ *   hash's own refusal (`sha256_unavailable` where there is no
+ *   `crypto.subtle`). A lost context reads back zeros, and zeros would read as
+ *   `differs: false`.
  *
  * `capabilities.readback` (`readbackAvailable`) is `true` wherever a WebGL2 or
  * WebGPU renderer that identifies itself is present.
@@ -218,16 +222,18 @@ export async function readback(request: ReadbackRequest): Promise<SceneReadback>
     // Every read issued settles before the target is disposed in `finally`,
     // the reads a failed render left behind included.
     const settled = await Promise.allSettled(reads);
+    const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    // A context lost before or during the renders is named as such, whatever
+    // else failed with it: a render that threw drew nothing more to read, and
+    // a read on a lost device fails. After a failure the driver waits for a
+    // WebGPU loss, up to LOSS_SETTLE_MS (`gpu.ts`), since a read can reject
+    // before its device reads lost.
+    const afterFailure = failure !== null || failed !== undefined;
+    const lost = await driver.settledLoss(afterFailure); // MUTATION-SITE: readback-loss-after
+    if (lost !== null) refuse('context-lost', `${lost}: its pixels cannot be read`);
     if (failure) {
-      // A render that threw drew nothing more to read. A context lost on the
-      // way is named as such.
-      const lost = await driver.settledLoss();
-      if (lost !== null) refuse('context-lost', `${lost}: its pixels cannot be read`);
       refuse('render-failed', `the readback's render failed: ${messageOf(failure.error)}`);
     }
-    const lostAfter = await driver.settledLoss(); // MUTATION-SITE: readback-loss-after
-    if (lostAfter !== null) refuse('context-lost', `${lostAfter}: its pixels cannot be read`);
-    const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed) refuse('read-failed', `the pixel read failed: ${messageOf(failed.reason)}`);
     const pixels = (settled as PromiseFulfilledResult<Uint8Array>[]).map((r) => r.value);
     let hashes: string[];
