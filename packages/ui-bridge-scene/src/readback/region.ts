@@ -50,8 +50,10 @@ export function bufferScale(
 }
 
 /**
- * The render-target region of `bounds`, or `null` when no whole pixel of the
- * target lies inside it.
+ * The render-target region of `bounds`: the smallest whole-pixel rectangle that
+ * holds them, so a partly covered pixel is in (a sliver inside one pixel is that
+ * pixel), clipped to the target. `null` when that leaves no pixel: the bounds
+ * lie wholly outside the target, or are a line along pixel edges.
  */
 export function targetRegion(
   bounds: ScreenRect,
