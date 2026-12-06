@@ -26,7 +26,8 @@
  *
  *   1. Find exactly one `MUTATION-SITE: <site>` line for each of the mutant's
  *      sites, holding the site's original expression exactly once and no
- *      mutant (a mutant there was left by an interrupted run).
+ *      mutant: no `MUTANT` marker, which every mutant's text carries (a
+ *      mutant there was left by an interrupted run).
  *   2. Build (below); make the report directory, a fresh one under the OS
  *      temp directory (`os.tmpdir()`, so `TMPDIR` where set), never inside
  *      the package; then swap in the mutant at every site, and say so.
@@ -35,8 +36,10 @@
  *      (vitest.smoke.config.ts) under `UI_BRIDGE_REQUIRE_CHROMIUM=1`, so a
  *      missing browser fails, never skips. A run still going after
  *      {@link RUN_TIMEOUT_MS} is ended (ENDING THE SUITE, below).
- *   4. Once the suite is over, restore every file in a `finally` block and
- *      check each restored file's sha256 against its original.
+ *   4. Once the suite is over, in a `finally` block, restore every file that
+ *      no longer holds its original and check each restored file's sha256
+ *      against its original's. A file that still holds its original, such as
+ *      one the run never wrote, is left as it is.
  *   5. Pass only when a test the mutant must fail failed: one in its required
  *      file whose full name is one of its `kills`
  *      (scripts/mutation-verdict.mjs). It names the tests it counted, each
@@ -53,12 +56,15 @@
  *   2        refused, with nothing mutated: a bad
  *            `UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS`; the script's own modules
  *            cannot be loaded, or one of the four names it takes from them
- *            is missing or of another kind (`UI_BRIDGE` and `MUTANTS` are
- *            objects, `buildIfStale` and `mutationVerdict` functions); no
+ *            is not exported, or is exported as another kind (`UI_BRIDGE`
+ *            and `MUTANTS` are objects, `buildIfStale` and `mutationVerdict`
+ *            functions); no
  *            such mutant; the mutant is not shaped as scripts/mutants.mjs
- *            defines one (an object with a known suite, at least one site,
- *            each with its file, site, original and mutant, a required file,
- *            and at least one test name in `kills`); a site's file
+ *            defines one (an object with a known `suite`; a `sites` list of
+ *            one or more sites, each with a non-empty `file`, `site`,
+ *            `original` and `mutant`, whose mutant holds the `MUTANT` marker
+ *            step 1 looks for; a non-empty `requiredFile`; and a `kills` list
+ *            of one or more non-empty test names); a site's file
  *            cannot be read; a site's line is missing, not unique, already
  *            holds a mutant, or does not hold its original expression
  *            exactly once; the build fails; or the report directory cannot
@@ -70,7 +76,9 @@
  *            `testResults`; or none of the tests the mutant must fail ran.
  *   4        a file could not be restored: it could not be written or read
  *            back, or its sha256 differs from its original's. Every other
- *            file is still restored.
+ *            file is still restored; a file that still holds its original,
+ *            such as one the run never wrote, is left as it is. When the run
+ *            had failed first, that failure is said too.
  *   128 + n  signal n arrived while the source was mutated (SIGNALS, below);
  *            the source is restored.
  *
@@ -94,20 +102,21 @@
  * restores anyway.
  *
  * SIGNALS. SIGINT, SIGTERM and SIGHUP received from the moment the source is
- * mutated until it is restored do not end the script there: the first one
- * ends the suite as above, step 4 restores and checks every file, and only
- * then does the script exit, with 128 + that signal's number. This holds for
- * a signal sent to this process alone as for one sent to its process group
+ * mutated until it is restored do not end the script there: the first one ends
+ * the suite as above, step 4 restores and checks every mutated file, and only
+ * then does the script exit, with 128 + that signal's number. This holds for a
+ * signal sent to this process alone as for one sent to its process group
  * (Ctrl-C in a terminal, a CI runner cancelling the step). The suite, in a
- * group and session of its own, receives neither; it receives only the
- * SIGTERM this script sends. Once the source is restored, the three signals
- * act as usual again.
+ * group and session of its own, receives neither; it receives only the SIGTERM
+ * this script sends. Once the source is restored, the three signals act as
+ * usual again.
  *
  * NOT GUARANTEED. SIGKILL cannot be caught: a script killed that way leaves
  * the mutant in place, its report directory under the temp directory, and its
  * suite running in the suite's own group until the suite ends by itself
- * (`kill -TERM -<group>` ends it now). The next run refuses at step 1 until
- * the source is restored (`git checkout -- <file>`). A process the suite
+ * (`kill -TERM -<group>` ends it now). The next run refuses at step 1, which
+ * finds the mutant's `MUTANT` marker, until the source is restored
+ * (`git checkout -- <file>`). A process the suite
  * starts in another group (Chromium) is ended by whatever started it, not by
  * this script. On Windows there are no process groups: the timeout and a held
  * signal end only `npx`, and what it started may outlive the script.
@@ -188,7 +197,7 @@ function fail(code, message) {
 // The check's own modules, loaded here rather than imported, so that one that
 // is missing or throws while it loads is refused like any other failure to set
 // up (exit 2), never ended by Node's own exit 1, the survivor's code.
-const [{ UI_BRIDGE, buildIfStale }, { MUTANTS }, { mutationVerdict }] = await Promise.all([
+const [buildModule, mutantsModule, verdictModule] = await Promise.all([
   import('../../../test-support/build-if-stale.mjs'),
   import('./mutants.mjs'),
   import('./mutation-verdict.mjs'),
@@ -196,21 +205,38 @@ const [{ UI_BRIDGE, buildIfStale }, { MUTANTS }, { mutationVerdict }] = await Pr
   fail(2, `cannot load the check's own modules, so nothing was mutated: ${reason(error)}`)
 );
 // import() never checks that a module exports a name, as a static import does
-// when it links: a missing export would be `undefined` here. Refuse one that is
-// missing, or not of the kind this script uses, before anything is read.
+// when it links: a missing export would read `undefined`. Refuse a name its
+// module does not export, or exports as another kind than this script uses,
+// before anything is read. Each module is named from the repository's root.
 const EXPORTS = /** @type {const} */ ([
-  ['UI_BRIDGE', UI_BRIDGE, 'object'],
-  ['buildIfStale', buildIfStale, 'function'],
-  ['MUTANTS', MUTANTS, 'object'],
-  ['mutationVerdict', mutationVerdict, 'function'],
+  [buildModule, 'test-support/build-if-stale.mjs', 'UI_BRIDGE', 'object'],
+  [buildModule, 'test-support/build-if-stale.mjs', 'buildIfStale', 'function'],
+  [mutantsModule, 'packages/ui-bridge-scene/scripts/mutants.mjs', 'MUTANTS', 'object'],
+  [
+    verdictModule,
+    'packages/ui-bridge-scene/scripts/mutation-verdict.mjs',
+    'mutationVerdict',
+    'function',
+  ],
 ]);
-const unusable = EXPORTS.filter(([, value, kind]) => typeof value !== kind || value === null);
-if (unusable.length > 0) {
-  const names = unusable.map(
-    ([key, , kind]) => `${key} (${kind === 'object' ? 'an' : 'a'} ${kind})`
-  );
-  fail(2, `the check's own modules do not export ${names.join(', ')}, so nothing was mutated`);
+/** `word` with its indefinite article. */
+const withArticle = (word) => `${/^[aeiou]/.test(word) ? 'an' : 'a'} ${word}`;
+/** What `value` is, as a refusal names it: `null`, `undefined`, or its type with its article. */
+const kindOf = (value) =>
+  value === null || value === undefined ? String(value) : withArticle(typeof value);
+const problems = EXPORTS.flatMap(([module, path, key, kind]) => {
+  // A module namespace has an own property for each name it exports, and no other.
+  if (!Object.hasOwn(module, key)) return [`${path} does not export ${key}`];
+  const value = module[key];
+  if (typeof value === kind && value !== null) return [];
+  return [`${path} exports ${key} as ${kindOf(value)}, not ${withArticle(kind)}`];
+});
+if (problems.length > 0) {
+  fail(2, `the check's own modules cannot be used, so nothing was mutated: ${problems.join('; ')}`);
 }
+const { UI_BRIDGE, buildIfStale } = buildModule;
+const { MUTANTS } = mutantsModule;
+const { mutationVerdict } = verdictModule;
 
 /** {@link RUN_TIMEOUT_MS} from the test-only seam's value, `undefined` when it is not set. */
 function runTimeoutMs(seam) {
@@ -332,33 +358,53 @@ async function runSuite(args, env) {
 }
 
 /**
+ * The marker every mutant's text carries. Step 1 refuses a site whose line holds
+ * it: a mutant left there by a run that was killed.
+ */
+const MUTANT_MARK = 'MUTANT';
+
+/**
  * Why `mutant` is not shaped as scripts/mutants.mjs defines one (mutants.d.mts),
  * or null when it is: everything this script and mutationVerdict read of it.
  */
 function shapeProblem(mutant) {
-  const text = (value) => typeof value === 'string' && value !== '';
+  /** Why `value` is not a non-empty string, or null when it is one. */
+  const notText = (value) => {
+    if (value === undefined) return 'is missing';
+    return typeof value === 'string' && value !== '' ? null : 'is not a non-empty string';
+  };
   if (typeof mutant !== 'object' || mutant === null) return 'it is not an object';
   if (!Object.hasOwn(SUITES, mutant.suite)) {
     return `its suite is not one of ${Object.keys(SUITES).join(', ')}`;
   }
-  if (!Array.isArray(mutant.sites) || mutant.sites.length === 0) return 'it has no sites';
+  if (!Array.isArray(mutant.sites)) return 'its sites are not a list';
+  if (mutant.sites.length === 0) return 'its sites list is empty';
   for (const [i, site] of mutant.sites.entries()) {
+    if (typeof site !== 'object' || site === null) return `its site ${i + 1} is not an object`;
     for (const key of ['file', 'site', 'original', 'mutant']) {
-      if (!text(site?.[key])) return `its site ${i + 1} has no ${key}`;
+      const why = notText(site[key]);
+      if (why !== null) return `its site ${i + 1}'s ${key} ${why}`;
+    }
+    if (!site.mutant.includes(MUTANT_MARK)) {
+      return `its site ${i + 1}'s mutant does not hold the ${MUTANT_MARK} marker step 1 looks for`;
     }
   }
-  if (!text(mutant.requiredFile)) return 'it has no requiredFile';
-  if (!Array.isArray(mutant.kills) || mutant.kills.length === 0 || !mutant.kills.every(text)) {
-    return 'its kills are not a list of test names';
+  const required = notText(mutant.requiredFile);
+  if (required !== null) return `its requiredFile ${required}`;
+  if (!Array.isArray(mutant.kills)) return 'its kills are not a list';
+  if (mutant.kills.length === 0) return 'its kills list is empty';
+  for (const [i, kill] of mutant.kills.entries()) {
+    const why = notText(kill);
+    if (why !== null) return `its kill ${i + 1} ${why}`;
   }
   return null;
 }
 
 const name = process.argv[2] ?? 'occluder-filter';
-const mutant = Object.hasOwn(MUTANTS, name) ? MUTANTS[name] : undefined;
-if (mutant === undefined) {
+if (!Object.hasOwn(MUTANTS, name)) {
   fail(2, `no mutant "${name}"; one of: ${Object.keys(MUTANTS).join(', ')}`);
 }
+const mutant = MUTANTS[name];
 const problem = shapeProblem(mutant);
 if (problem !== null) {
   fail(
@@ -396,7 +442,7 @@ for (const { file, site, original, mutant: swap } of mutant.sites) {
     fail(2, `expected exactly one "MUTATION-SITE: ${site}" line in ${file}, found ${found.length}`);
   }
   const at = found[0];
-  if (lines[at].includes('MUTANT')) {
+  if (lines[at].includes(MUTANT_MARK)) {
     fail(2, `${file}:${at + 1} already holds a mutant (an interrupted run?); restore it first`);
   }
   if (lines[at].split(original).length !== 2) {
@@ -478,6 +524,20 @@ try {
 } finally {
   for (const [file, { original, sha }] of files) {
     const path = join(PACKAGE_DIR, file);
+    // A file that still holds its original, such as one the run never wrote
+    // because writing the mutant failed, is left as it is: rewriting it could
+    // only fail, as that write did, and hide why the run failed.
+    /** @type {string | null} */
+    let held = null;
+    try {
+      held = sha256(readFileSync(path, 'utf8'));
+    } catch {
+      // Rewritten below, which says why it cannot be.
+    }
+    if (held === sha) {
+      console.log(`${LOG} unchanged ${path} (sha256 ${sha})`);
+      continue;
+    }
     // One file that cannot be written or read back must not keep the others
     // from being restored, nor end the script with a code of its own.
     /** @type {string | null} */
@@ -500,7 +560,9 @@ try {
     }
   }
 }
-if (restoreFailed) finish(4);
+if (restoreFailed) {
+  finish(4, thrown === null ? undefined : `before the restore, the run had failed: ${thrown}`);
+}
 
 // A signal received during the restore runs its handler in the event loop's
 // next poll phase: let one pass (between two check phases), then stop holding.

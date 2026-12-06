@@ -5,11 +5,12 @@ export interface MutationSite {
   file: string;
   site: string;
   original: string;
-  mutant: string;
+  /** Holds the `MUTANT` marker, by which the next run finds a mutant that a killed run left. */
+  mutant: `${string}MUTANT${string}`;
 }
 
 export interface Mutant extends MutantTests {
-  sites: MutationSite[];
+  sites: [MutationSite, ...MutationSite[]];
   suite: 'unit' | 'smoke';
 }
 
