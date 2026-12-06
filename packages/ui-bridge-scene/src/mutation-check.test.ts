@@ -16,8 +16,9 @@
  * In the tree:
  * - the build the script runs before mutating is a stub that, as
  *   test-support/build-if-stale.mjs does, runs a child process and resolves
- *   from its 'exit' event. A signal that arrived after a build resolved that
- *   way once went unseen: the run exited 3, not 130;
+ *   from its 'exit' event (or, under FAKE_BUILD_FAIL, rejects from it). A
+ *   signal that arrived after a build resolved that way once went unseen: the
+ *   run exited 3, not 130;
  * - the suite is a fake `npx`, first on the PATH the test hands the script.
  *   It records its pid, starts a grandchild in its own process group (one
  *   node process that writes a file a while later unless it is ended),
@@ -104,7 +105,9 @@ function makeTree(sleepSeconds: number, env: NodeJS.ProcessEnv = {}): Tree {
       '  return new Promise((resolve, reject) => {',
       "    const child = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });",
       "    child.on('error', reject);",
-      "    child.on('exit', () => resolve());",
+      "    child.on('exit', () =>",
+      "      process.env.FAKE_BUILD_FAIL ? reject(new Error('the fake build failed')) : resolve()",
+      '    );',
       '  });',
       '}',
       '',
@@ -131,7 +134,14 @@ function makeTree(sleepSeconds: number, env: NodeJS.ProcessEnv = {}): Tree {
       '# A grandchild in this process group, which writes late unless it is ended.',
       `"$FAKE_NODE" -e "${grandchild}" &`,
       'echo $! >> "$FAKE_NPX_PIDS"',
-      'while [ ! -e "$FAKE_NPX_UP" ]; do sleep 0.05; done',
+      '# Bounded: a cleanup that removes the tree before this pid is recorded leaves',
+      '# the grandchild nothing to write into, so stop then, and after 20 s at most.',
+      'n=0',
+      'while [ ! -e "$FAKE_NPX_UP" ]; do',
+      '  [ -d "${FAKE_NPX_UP%/*}" ] && [ "$n" -lt 400 ] || exit 1',
+      '  n=$((n + 1))',
+      '  sleep 0.05',
+      'done',
       `cp ${SOURCE} "$FAKE_NPX_SNAPSHOT"`,
       ': > "$FAKE_NPX_STARTED"',
       `exec sleep ${sleepSeconds}`,
@@ -399,6 +409,33 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     expect(code, output).toBe(3);
     expect(output).toContain('UNKNOWN: vitest wrote no report');
     await expectEndedAndRestored(tree, original);
+  });
+
+  it('exits 2 before mutating when the build fails, and starts no suite', async () => {
+    tree = makeTree(30, { FAKE_BUILD_FAIL: '1' });
+    const original = readFileSync(join(tree.pkg, SOURCE), 'utf8');
+    run = start(tree);
+    const { code, output } = await exitWithin(run, 'after its build failed');
+
+    expect(code, output).toBe(2);
+    expect(output).toContain(
+      'the build before the mutation failed, so nothing was mutated: the fake build failed'
+    );
+    expect(readFileSync(join(tree.pkg, SOURCE), 'utf8') === original).toBe(true);
+    expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
+    expect(readdirSync(tree.tmp)).toEqual([]);
+  });
+
+  it("exits 2 before mutating when a site's file cannot be read, and starts no suite", async () => {
+    tree = makeTree(30);
+    rmSync(join(tree.pkg, SOURCE));
+    run = start(tree);
+    const { code, output } = await exitWithin(run, 'with its site file gone');
+
+    expect(code, output).toBe(2);
+    expect(output).toContain(`cannot read ${SOURCE}, so nothing was mutated: ENOENT`);
+    expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
+    expect(readdirSync(tree.tmp)).toEqual([]);
   });
 
   it('SIGKILLed during the run, leaves its report directory inside TMPDIR, where the cleanup removes it', async () => {
