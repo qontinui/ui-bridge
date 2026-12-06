@@ -2,23 +2,22 @@
 /**
  * The mutation check ends the suite it runs, and restores the source it
  * mutated, whatever ends the run (scripts/mutation-check.mjs, its header's
- * ENDING THE SUITE and SIGNALS): a signal to its process group or to it
- * alone, its timeout, or the suite ending by itself. The source is restored
- * and sha-checked only once the suite's whole process group is gone, and the
- * script exits 128 + the signal's number, or 3 (UNKNOWN) when no report came.
- * It reads the verdict from the report alone (0 killed, 1 survived, 3 for a
- * report not shaped as vitest writes one), whether or not the report
- * directory can be removed afterwards; restores every file it can when one
- * cannot be restored (exit 4); reads a mutant it cannot write UNKNOWN (exit 3),
- * leaving a file that still holds its original as it is; reads a run whose
- * mutant something else removed UNKNOWN (exit 3), whatever its report says;
- * and refuses a failure
- * to set up, before mutating anything, with exit 2 (EXIT CODES, in its
- * header): among them a module of its own that does not export a name the
- * script takes from it, or exports it as something else, and a mutant not
- * shaped as scripts/mutants.mjs defines one, one without the `MUTANT` marker
- * included. A mutated line is said only once its file holds the mutant, so no
- * refusal (exit 2) names one.
+ * ENDING THE SUITE and SIGNALS): a signal to its process group or to it alone,
+ * its timeout, or the suite ending by itself. The source is restored and
+ * sha-checked only once the suite's whole process group is gone, and the script
+ * exits 128 + the signal's number, or 3 (UNKNOWN) when no report came. It reads
+ * the verdict from the report alone (0 killed, 1 survived, 3 for a report not
+ * shaped as vitest writes one), whether or not the report directory can be
+ * removed afterwards; restores every file it can when one cannot be restored
+ * (exit 4); reads a mutant it cannot write UNKNOWN (exit 3), leaving a file
+ * that still holds its original as it is; reads a run in which something else
+ * changed a mutated file UNKNOWN (exit 3), whatever its report says; and
+ * refuses a failure to set up, before mutating anything, with exit 2 (EXIT
+ * CODES, in its header): among them a module of its own that does not export a
+ * name the script takes from it, or exports it as something else, and a mutant
+ * not shaped as scripts/mutants.mjs defines one, one without the `MUTANT`
+ * marker included. A mutated line is said only once its file holds the mutant,
+ * so no refusal (exit 2) names one.
  *
  * It runs against a COPY of the script and of the one source file the
  * `occluder-filter` mutant swaps, in a temporary tree, so it never mutates
@@ -37,9 +36,9 @@
  *   node process that writes a file a while later unless it is ended),
  *   records the report path it was given, snapshots the mutated source, says
  *   it has started, then sleeps. Asked to, it first snapshots another
- *   source file, puts the original source back over the mutant, writes a
- *   given report, locks the report's directory (mode 0555), or replaces a
- *   source file with a directory, which no restore can write;
+ *   source file, overwrites or deletes the mutated source, writes a given
+ *   report, locks the report's directory (mode 0555), or replaces a source
+ *   file with a directory, which no restore can write;
  * - TMPDIR is a directory inside the tree, so the script's report directory
  *   lands where the test sees it and where the test's own cleanup removes it,
  *   whatever ends the run, a SIGKILL included;
@@ -171,11 +170,12 @@ function makeTree(sleepSeconds: number, env: NodeJS.ProcessEnv = {}): Tree {
       '  sleep 0.05',
       'done',
       `cp ${SOURCE} "$FAKE_NPX_SNAPSHOT"`,
-      '# What a test asks of the run: another file snapshotted, the original put',
-      '# back over the mutant, a report, its directory locked, a file the restore',
+      '# What a test asks of the run: another file snapshotted, the mutated source',
+      '# overwritten or deleted, a report, its directory locked, a file the restore',
       '# cannot write.',
       '[ -z "$FAKE_NPX_SNAPSHOT_ALSO" ] || cp "$FAKE_NPX_SNAPSHOT_ALSO" "$FAKE_NPX_SNAPSHOT.also"',
-      `[ -z "$FAKE_NPX_REVERT" ] || cp "$FAKE_NPX_REVERT" ${SOURCE}`,
+      `[ -z "$FAKE_NPX_OVERWRITE" ] || cp "$FAKE_NPX_OVERWRITE" ${SOURCE}`,
+      `[ -z "$FAKE_NPX_DELETE" ] || rm ${SOURCE}`,
       '[ -z "$FAKE_NPX_WRITE_REPORT" ] || cp "$FAKE_NPX_WRITE_REPORT" "$out"',
       '[ -z "$FAKE_NPX_LOCK_REPORT_DIR" ] || chmod 0555 "${out%/*}"',
       '[ -z "$FAKE_NPX_BREAK" ] || { rm -f "$FAKE_NPX_BREAK" && mkdir "$FAKE_NPX_BREAK"; }',
@@ -764,31 +764,65 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     await expectEndedAndRestored(tree, original);
   });
 
-  it('reads a run whose mutant something else removed UNKNOWN (exit 3), whatever its report says', async () => {
-    tree = makeTree(0);
-    const path = join(tree.pkg, SOURCE);
-    const original = readFileSync(path, 'utf8');
-    // The fake suite puts the original back over the mutant, as an editor or a
-    // checkout in a shared tree would, then writes a report in which the
-    // mutant survived: read as a run under the mutant, that is exit 1.
-    const copy = join(tree.root, 'original.ts');
-    writeFileSync(copy, original);
-    tree.env.FAKE_NPX_REVERT = copy;
-    giveReport(tree, occluderReport(tree, false));
-    run = start(tree);
-    const { code, output } = await exitWithin(run, 'after its mutant was removed');
+  /** Has the fake suite copy `content` over the mutated source. */
+  function overwriteWith(tree: Tree, content: string): void {
+    const path = join(tree.root, 'changed.ts');
+    writeFileSync(path, content);
+    tree.env.FAKE_NPX_OVERWRITE = path;
+  }
 
-    expect(code, output).toBe(3);
-    expect(output).toContain(`MUTANT GONE: ${path} held its original again (sha256 `);
-    expect(output).toContain(
-      `UNKNOWN: the mutant was removed from ${path} during the run, so the suite may have run without it`
-    );
-    expect(output).toContain(MUTATED);
-    expect(output).not.toContain('occluder-filter: FAIL');
-    expect(output).not.toContain('occluder-filter: PASS');
-    expect(output).not.toContain(`unchanged ${path}`);
-    await expectEndedAndRestored(tree, original);
-  });
+  // Each row: how another writer changes the mutated source during the run;
+  // what the script then says the file held, after `MUTANT GONE: <path> `;
+  // whether the restore rewrites the file, which it does not to one holding
+  // its original; and the change, which the fake suite makes.
+  it.each<[string, string, boolean, (tree: Tree, original: string) => void]>([
+    [
+      'puts its original back',
+      'held its original again (sha256 ',
+      false,
+      (tree, original) => overwriteWith(tree, original),
+    ],
+    [
+      'edits it',
+      'held neither its mutant nor its original (sha256 ',
+      true,
+      (tree, original) => overwriteWith(tree, `${original}// edited during the run\n`),
+    ],
+    [
+      'deletes it',
+      'could not be read',
+      true,
+      (tree) => {
+        tree.env.FAKE_NPX_DELETE = '1';
+      },
+    ],
+  ])(
+    'reads a run in which something else %s UNKNOWN (exit 3), whatever its report says',
+    async (_change, gone, rewritten, change) => {
+      tree = makeTree(0);
+      const path = join(tree.pkg, SOURCE);
+      const original = readFileSync(path, 'utf8');
+      // The fake suite changes the mutated source, as an editor, a formatter or
+      // a checkout in a shared tree would, then writes a report in which the
+      // mutant survived: read as a run under the mutant, that is exit 1.
+      change(tree, original);
+      giveReport(tree, occluderReport(tree, false));
+      run = start(tree);
+      const { code, output } = await exitWithin(run, 'after its mutated source was changed');
+
+      expect(code, output).toBe(3);
+      expect(output).toContain(`MUTANT GONE: ${path} ${gone}`);
+      expect(output).toContain(
+        `UNKNOWN: ${path} no longer held the mutant when the suite was over, so the suite may have run without it`
+      );
+      expect(output).toContain(MUTATED);
+      expect(output).not.toContain('occluder-filter: FAIL');
+      expect(output).not.toContain('occluder-filter: PASS');
+      expect(output).not.toContain(`unchanged ${path}`);
+      expect(output.includes(`restored ${path} (sha256 `), output).toBe(rewritten);
+      await expectEndedAndRestored(tree, original);
+    }
+  );
 
   it('reads a report not shaped as vitest writes one UNKNOWN (exit 3), never killed or survived', async () => {
     tree = makeTree(0);

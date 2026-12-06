@@ -36,12 +36,14 @@
  *      (vitest.smoke.config.ts) under `UI_BRIDGE_REQUIRE_CHROMIUM=1`, so a
  *      missing browser fails, never skips. A run still going after
  *      {@link RUN_TIMEOUT_MS} is ended (ENDING THE SUITE, below).
- *   4. Once the suite is over, in a `finally` block, restore every file that
- *      no longer holds its original and check each restored file's sha256
- *      against its original's. A file that holds its original is left as it
- *      is: one the run never wrote, because writing the mutant failed, or one
- *      the run wrote whose mutant something else removed during the run (an
- *      editor, a checkout in a shared tree), which makes the run UNKNOWN.
+ *   4. Once the suite is over, in a `finally` block, check that every file
+ *      the run wrote still holds its mutant. One that does not was changed
+ *      by another writer during the run (an editor, a formatter, a checkout
+ *      in a shared tree), so the suite may have run without the mutant, and
+ *      the run is UNKNOWN. Then restore every file that no longer holds its
+ *      original and check each restored file's sha256 against its
+ *      original's. A file that holds its original, such as one the run never
+ *      wrote because writing the mutant failed, is left as it is.
  *   5. Pass only when a test the mutant must fail failed: one in its required
  *      file whose full name is one of its `kills`
  *      (scripts/mutation-verdict.mjs). It names the tests it counted, each
@@ -72,10 +74,10 @@
  *            exactly once; the build fails; or the report directory cannot
  *            be made.
  *   3        UNKNOWN: writing the mutant or starting the suite threw (a
- *            failed write names its file); a mutant the run wrote was gone
- *            before the restore, its file holding its original again, so the
- *            suite may have run without it; the suite was still running at
- *            the timeout; vitest wrote no report;
+ *            failed write names its file); a file the run wrote no longer
+ *            held its mutant when the suite was over, so the suite may have
+ *            run without it; the suite was still running at the timeout;
+ *            vitest wrote no report;
  *            the report cannot be read as JSON, or is not shaped as vitest
  *            writes one; it has no `numFailedTests` counter or no
  *            `testResults`; or none of the tests the mutant must fail ran.
@@ -123,12 +125,13 @@
  * (`kill -TERM -<group>` ends it now). The next run refuses at step 1, which
  * finds the mutant's `MUTANT` marker, until the source is restored
  * (`git checkout -- <file>`). Nothing stops another writer from editing a
- * mutated file during the run: an edit that puts its original back makes the
- * run UNKNOWN (exit 3), and any other edit is overwritten by the restore. A
- * process the suite starts in another group (Chromium) is ended by whatever
- * started it, not by this script. On Windows there are no process groups: the
- * timeout and a held signal end only `npx`, and what it started may outlive the
- * script.
+ * mutated file during the run. An edit still in place when the suite is over
+ * makes the run UNKNOWN (exit 3): the restore leaves a file holding its
+ * original as it is, and overwrites any other edit. An edit undone before the
+ * suite is over goes unseen. A process the suite starts in another group
+ * (Chromium) is ended by whatever started it, not by this script. On Windows
+ * there are no process groups: the timeout and a held signal end only `npx`,
+ * and what it started may outlive the script.
  *
  * TEST-ONLY SEAM. `UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS`, a positive whole
  * number of milliseconds, replaces {@link RUN_TIMEOUT_MS}'s ten minutes. Only
@@ -518,20 +521,21 @@ function finish(code, message) {
 let run = null;
 let thrown = null;
 let restoreFailed = false;
-/** The files the mutant was written to. */
-const written = new Set();
-/** The written files that held their original again before the restore. */
-const removed = [];
+/** The sha256 of the mutant written to each file, by file. */
+const written = new Map();
+/** The written files that no longer held their mutant when the suite was over. */
+const lost = [];
 try {
   for (const [file, { lines }] of files) {
+    const content = lines.join('\n');
     try {
-      writeFileSync(join(PACKAGE_DIR, file), lines.join('\n'));
+      writeFileSync(join(PACKAGE_DIR, file), content);
     } catch (error) {
       // Node names the path only when the open fails, not a write that fails
       // part-way (EFBIG, ENOSPC), so name the file here.
       throw new Error(`writing the mutant to ${file} failed: ${reason(error)}`, { cause: error });
     }
-    written.add(file);
+    written.set(file, sha256(content));
     for (const site of mutated) {
       if (site.file === file) console.log(`${LOG} mutated ${file}:${site.line}: ${site.text}`);
     }
@@ -546,11 +550,6 @@ try {
 } finally {
   for (const [file, { original, sha }] of files) {
     const path = join(PACKAGE_DIR, file);
-    // A file that holds its original is left as it is (step 4). One the run
-    // never wrote, because writing the mutant failed, could only fail to be
-    // rewritten as that write did, and hide why the run failed. One the run
-    // wrote lost its mutant to another writer during the run, so the suite
-    // may have run without it: the run is UNKNOWN, whatever the report says.
     /** @type {string | null} */
     let held = null;
     try {
@@ -558,13 +557,22 @@ try {
     } catch {
       // Rewritten below, which says why it cannot be.
     }
+    // A file the run wrote that no longer holds its mutant was changed by
+    // another writer during the run, so the suite may have run without the
+    // mutant: the run is UNKNOWN, whatever the report says (step 4).
+    const mutantSha = written.get(file);
+    if (mutantSha !== undefined && held !== mutantSha) {
+      let now = `held neither its mutant nor its original (sha256 ${held})`;
+      if (held === sha) now = `held its original again (sha256 ${sha})`;
+      if (held === null) now = 'could not be read';
+      console.error(`${LOG} MUTANT GONE: ${path} ${now}`);
+      lost.push(path);
+    }
+    // A file that holds its original is left as it is. One the run never
+    // wrote, because writing the mutant failed, could only fail to be
+    // rewritten as that write did, and hide why the run failed.
     if (held === sha) {
-      if (written.has(file)) {
-        console.error(`${LOG} MUTANT GONE: ${path} held its original again (sha256 ${sha})`);
-        removed.push(path);
-      } else {
-        console.log(`${LOG} unchanged ${path} (sha256 ${sha})`);
-      }
+      if (mutantSha === undefined) console.log(`${LOG} unchanged ${path} (sha256 ${sha})`);
       continue;
     }
     // One file that cannot be written or read back must not keep the others
@@ -609,10 +617,10 @@ if (interrupted !== null) {
   );
 }
 if (thrown !== null) finish(3, `UNKNOWN: the run failed: ${reason(thrown)}`);
-if (removed.length > 0) {
+if (lost.length > 0) {
   finish(
     3,
-    `UNKNOWN: the mutant was removed from ${removed.join(', ')} during the run, so the suite may have run without it`
+    `UNKNOWN: ${lost.join(', ')} no longer held the mutant when the suite was over, so the suite may have run without it`
   );
 }
 
