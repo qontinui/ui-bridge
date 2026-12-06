@@ -6,6 +6,11 @@
  * alone, its timeout, or the suite ending by itself. The source is restored
  * and sha-checked only once the suite's whole process group is gone, and the
  * script exits 128 + the signal's number, or 3 (UNKNOWN) when no report came.
+ * It reads the verdict from the report alone (0 killed, 1 survived, 3 for a
+ * report not shaped as vitest writes one), whether or not the report
+ * directory can be removed afterwards; restores every file it can when one
+ * cannot be restored (exit 4); and refuses a failure to set up, before
+ * mutating anything, with exit 2 (EXIT CODES, in its header).
  *
  * It runs against a COPY of the script and of the one source file the
  * `occluder-filter` mutant swaps, in a temporary tree, so it never mutates
@@ -23,13 +28,18 @@
  *   It records its pid, starts a grandchild in its own process group (one
  *   node process that writes a file a while later unless it is ended),
  *   records the report path it was given, snapshots the mutated source, says
- *   it has started, then sleeps;
+ *   it has started, then sleeps. Asked to, it first writes a given report,
+ *   locks the report's directory (mode 0555), or replaces a source file with
+ *   a directory, which no restore can write;
  * - TMPDIR is a directory inside the tree, so the script's report directory
  *   lands where the test sees it and where the test's own cleanup removes it,
  *   whatever ends the run, a SIGKILL included.
  *
  * POSIX only: Windows has neither process groups nor these signals. The unit
- * floor runs on Linux (scene-bridge.yml), where this never skips.
+ * floor runs on Linux (scene-bridge.yml), where this never skips. The case
+ * that locks the report directory needs a user that a directory's mode binds:
+ * root ignores it, and there that case fails rather than passing without what
+ * it pins. Every CI lane runs as an ordinary user.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -129,13 +139,14 @@ function makeTree(sleepSeconds: number, env: NodeJS.ProcessEnv = {}): Tree {
       '# Its pid first: `exec` below keeps it for the sleep.',
       'echo $$ >> "$FAKE_NPX_PIDS"',
       'for arg in "$@"; do',
-      '  case "$arg" in --outputFile.json=*) echo "${arg#--outputFile.json=}" > "$FAKE_NPX_REPORT" ;; esac',
+      '  case "$arg" in --outputFile.json=*) out="${arg#--outputFile.json=}"; echo "$out" > "$FAKE_NPX_REPORT" ;; esac',
       'done',
       '# A grandchild in this process group, which writes late unless it is ended.',
       `"$FAKE_NODE" -e "${grandchild}" &`,
       'echo $! >> "$FAKE_NPX_PIDS"',
       '# Bounded: a cleanup that removes the tree before this pid is recorded leaves',
-      '# the grandchild nothing to write into, so stop then, and after 20 s at most.',
+      '# the grandchild nothing to write into, so stop then, or after 400 polls',
+      '# (20 s at the least: each poll forks a sleep).',
       'n=0',
       'while [ ! -e "$FAKE_NPX_UP" ]; do',
       '  [ -d "${FAKE_NPX_UP%/*}" ] && [ "$n" -lt 400 ] || exit 1',
@@ -143,6 +154,11 @@ function makeTree(sleepSeconds: number, env: NodeJS.ProcessEnv = {}): Tree {
       '  sleep 0.05',
       'done',
       `cp ${SOURCE} "$FAKE_NPX_SNAPSHOT"`,
+      '# What a test asks of the run: a report, its directory locked, a file the',
+      '# restore cannot write.',
+      '[ -z "$FAKE_NPX_WRITE_REPORT" ] || cp "$FAKE_NPX_WRITE_REPORT" "$out"',
+      '[ -z "$FAKE_NPX_LOCK_REPORT_DIR" ] || chmod 0555 "${out%/*}"',
+      '[ -z "$FAKE_NPX_BREAK" ] || { rm -f "$FAKE_NPX_BREAK" && mkdir "$FAKE_NPX_BREAK"; }',
       ': > "$FAKE_NPX_STARTED"',
       `exec sleep ${sleepSeconds}`,
       '',
@@ -193,13 +209,14 @@ interface Run {
   done: boolean;
 }
 
-/** Start the script on `occluder-filter`, in a process group of its own. */
-function start(tree: Tree): Run {
-  const child = spawn(
-    process.execPath,
-    [join(tree.pkg, 'scripts/mutation-check.mjs'), 'occluder-filter'],
-    { cwd: tree.pkg, env: tree.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }
-  );
+/** Start the script on `mutant`, in a process group of its own. */
+function start(tree: Tree, mutant = 'occluder-filter'): Run {
+  const child = spawn(process.execPath, [join(tree.pkg, 'scripts/mutation-check.mjs'), mutant], {
+    cwd: tree.pkg,
+    env: tree.env,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   let output = '';
   child.stdout.on('data', (chunk) => (output += chunk));
   child.stderr.on('data', (chunk) => (output += chunk));
@@ -258,6 +275,56 @@ function alive(pid: number): boolean {
   return state !== '' && !state.startsWith('Z');
 }
 
+/**
+ * A vitest JSON report of the occluder-filter mutant's required file, every
+ * test it must fail passed, or the first of them failed.
+ */
+function occluderReport(tree: Tree, killed: boolean): unknown {
+  const { requiredFile, kills } = MUTANTS['occluder-filter'];
+  return {
+    numTotalTests: kills.length,
+    numFailedTests: killed ? 1 : 0,
+    testResults: [
+      {
+        name: join(tree.pkg, requiredFile),
+        assertionResults: kills.map((fullName, i) => ({
+          fullName,
+          status: killed && i === 0 ? 'failed' : 'passed',
+        })),
+      },
+    ],
+  };
+}
+
+/** Have the fake suite write `report` as its run's report. */
+function giveReport(tree: Tree, report: unknown): void {
+  const path = join(tree.root, 'report-to-write.json');
+  writeFileSync(path, JSON.stringify(report));
+  tree.env.FAKE_NPX_WRITE_REPORT = path;
+}
+
+/** The occluder-filter mutant's verdict line, as the script prints it. */
+function verdictLine(verdict: string): string {
+  const { requiredFile, kills } = MUTANTS['occluder-filter'];
+  return `occluder-filter: ${verdict} ${kills.length} tests in ${requiredFile} it must fail`;
+}
+
+/** A mutant with a site in each of two files, for the restore that fails on one. */
+const TWO_FILES = [
+  'export const MUTANTS = {',
+  "  'two-files': {",
+  '    sites: [',
+  `      { file: 'src/a.ts', site: 'a', original: "'A'", mutant: "'A' /* MUTANT: a */" },`,
+  `      { file: 'src/b.ts', site: 'b', original: "'B'", mutant: "'B' /* MUTANT: b */" },`,
+  '    ],',
+  "    suite: 'unit',",
+  "    requiredFile: 'src/a.test.ts',",
+  "    kills: ['a'],",
+  '  },',
+  '};',
+  '',
+].join('\n');
+
 /** The report path the script gave the suite: one directory, inside the tree's TMPDIR. */
 function reportDirOf(tree: Tree): string {
   const reportDir = dirname(readFileSync(tree.report, 'utf8').trim());
@@ -307,6 +374,12 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
         } catch {
           // Already gone.
         }
+      }
+      // A test that locked its report directory leaves it locked on a failure.
+      try {
+        for (const entry of readdirSync(tree.tmp)) chmodSync(join(tree.tmp, entry), 0o755);
+      } catch {
+        // No TMPDIR left.
       }
       rmSync(tree.root, { recursive: true, force: true });
     }
@@ -436,6 +509,120 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     expect(output).toContain(`cannot read ${SOURCE}, so nothing was mutated: ENOENT`);
     expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
     expect(readdirSync(tree.tmp)).toEqual([]);
+  });
+
+  it('exits 2 before mutating when its own modules cannot be loaded, and starts no suite', async () => {
+    tree = makeTree(30);
+    const original = readFileSync(join(tree.pkg, SOURCE), 'utf8');
+    rmSync(join(tree.pkg, 'scripts/mutation-verdict.mjs'));
+    run = start(tree);
+    const { code, output } = await exitWithin(run, 'with a module of its own gone');
+
+    expect(code, output).toBe(2);
+    expect(output).toContain(
+      "cannot load the check's own modules, so nothing was mutated: Cannot find module"
+    );
+    expect(readFileSync(join(tree.pkg, SOURCE), 'utf8') === original).toBe(true);
+    expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
+    expect(readdirSync(tree.tmp)).toEqual([]);
+  });
+
+  it('exits 2 before mutating when the report directory cannot be made, and starts no suite', async () => {
+    tree = makeTree(30);
+    const original = readFileSync(join(tree.pkg, SOURCE), 'utf8');
+    const missing = join(tree.root, 'no-such-dir');
+    tree.env.TMPDIR = missing;
+    run = start(tree);
+    const { code, output } = await exitWithin(run, 'with its TMPDIR missing');
+
+    expect(code, output).toBe(2);
+    expect(output).toContain(
+      `cannot make the report directory under ${missing}, so nothing was mutated: ENOENT`
+    );
+    expect(readFileSync(join(tree.pkg, SOURCE), 'utf8') === original).toBe(true);
+    expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
+  });
+
+  it('reads a report in which a test the mutant must fail failed as killed (exit 0)', async () => {
+    tree = makeTree(0);
+    const original = readFileSync(join(tree.pkg, SOURCE), 'utf8');
+    giveReport(tree, occluderReport(tree, true));
+    run = start(tree);
+    const { code, output } = await exitWithin(run, 'after reading a kill');
+
+    expect(code, output).toBe(0);
+    expect(output).toContain(verdictLine('PASS: the mutant failed 1 of the'));
+    await expectEndedAndRestored(tree, original);
+  });
+
+  it('reads a report in which every test the mutant must fail passed as survived (exit 1)', async () => {
+    tree = makeTree(0);
+    const original = readFileSync(join(tree.pkg, SOURCE), 'utf8');
+    giveReport(tree, occluderReport(tree, false));
+    run = start(tree);
+    const { code, output } = await exitWithin(run, 'after reading a survivor');
+
+    expect(code, output).toBe(1);
+    expect(output).toContain('occluder-filter: FAIL: the mutant survived');
+    await expectEndedAndRestored(tree, original);
+  });
+
+  it('reads a report not shaped as vitest writes one UNKNOWN (exit 3), never killed or survived', async () => {
+    tree = makeTree(0);
+    const original = readFileSync(join(tree.pkg, SOURCE), 'utf8');
+    // A test file with no name: reading it throws.
+    giveReport(tree, {
+      numTotalTests: 1,
+      numFailedTests: 1,
+      testResults: [{ assertionResults: [] }],
+    });
+    run = start(tree);
+    const { code, output } = await exitWithin(run, 'after reading a malformed report');
+
+    expect(code, output).toBe(3);
+    expect(output).toContain('UNKNOWN: the report is not shaped as vitest writes one');
+    await expectEndedAndRestored(tree, original);
+  });
+
+  it('keeps its verdict when the report directory cannot be removed, and names the directory', async () => {
+    expect(process.getuid?.(), 'root ignores the lock this case needs').not.toBe(0);
+    tree = makeTree(0);
+    const t = tree;
+    giveReport(t, occluderReport(t, true));
+    t.env.FAKE_NPX_LOCK_REPORT_DIR = '1';
+    run = start(t);
+    const { code, output } = await exitWithin(run, 'with its report directory locked');
+    const reportDir = reportDirOf(t);
+
+    expect(code, output).toBe(0);
+    expect(output).toContain(verdictLine('PASS: the mutant failed 1 of the'));
+    expect(output).toContain(`could not remove the report directory ${reportDir}: `);
+    expect(existsSync(join(reportDir, 'report.json'))).toBe(true);
+    expect(suitePids(t).filter(alive), 'a process of the fake suite outlived the script').toEqual(
+      []
+    );
+  });
+
+  it('restores every other file when one cannot be restored, then exits 4 naming it', async () => {
+    tree = makeTree(0);
+    const t = tree;
+    const b = "export const b = 'B'; // MUTATION-SITE: b\n";
+    writeFileSync(join(t.pkg, 'scripts/mutants.mjs'), TWO_FILES);
+    writeFileSync(join(t.pkg, 'src/a.ts'), "export const a = 'A'; // MUTATION-SITE: a\n");
+    writeFileSync(join(t.pkg, 'src/b.ts'), b);
+    // The first file restored becomes a directory while the suite runs.
+    t.env.FAKE_NPX_BREAK = 'src/a.ts';
+    run = start(t, 'two-files');
+    const { code, output } = await exitWithin(run, 'with a file it cannot restore');
+
+    expect(code, output).toBe(4);
+    expect(output).toContain(`RESTORE FAILED: ${join(t.pkg, 'src/a.ts')} EISDIR`);
+    expect(output).toContain(`restored ${join(t.pkg, 'src/b.ts')}`);
+    expect(readFileSync(join(t.pkg, 'src/b.ts'), 'utf8')).toBe(b);
+    expect(suitePids(t).filter(alive), 'a process of the fake suite outlived the script').toEqual(
+      []
+    );
+    expect(readdirSync(t.tmp)).toEqual([]);
   });
 
   it('SIGKILLed during the run, leaves its report directory inside TMPDIR, where the cleanup removes it', async () => {
