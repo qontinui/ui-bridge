@@ -1,6 +1,9 @@
 import type { MutantTests } from './mutation-verdict.mjs';
 
-/** One line a mutant swaps: the original expression for the mutant one. */
+/**
+ * One line a mutant swaps: the original expression for the mutant one. Every
+ * string is non-empty: scripts/mutation-check.mjs refuses an empty one.
+ */
 export interface MutationSite {
   file: string;
   site: string;
