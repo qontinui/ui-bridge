@@ -25,29 +25,53 @@
  * (`kills`), exactly the tests it was measured to fail.
  *
  *   1. Find exactly one `MUTATION-SITE: <site>` line for each of the mutant's
- *      sites. Exit 2 when a site's file cannot be read, when there is no such
- *      line or more than one, or when the line already holds a mutant (left by
- *      an interrupted run).
- *   2. Swap in the mutant at every site.
- *   3. Run the mutant's suite with `--reporter=json`, writing the report to a
- *      fresh directory under the OS temp directory (`os.tmpdir()`, so
- *      `TMPDIR` where set; exit 2, before anything is mutated, when it cannot
- *      be made), never inside the package: the unit suite, or the
- *      real-Chromium smokes (vitest.smoke.config.ts) under
- *      `UI_BRIDGE_REQUIRE_CHROMIUM=1`, so a missing browser fails, never skips.
- *      A run still going after {@link RUN_TIMEOUT_MS} is ended (ENDING THE
- *      SUITE, below) and reads UNKNOWN (exit 3).
+ *      sites, holding the site's original expression exactly once and no
+ *      mutant (a mutant there was left by an interrupted run).
+ *   2. Build (below); make the report directory, a fresh one under the OS
+ *      temp directory (`os.tmpdir()`, so `TMPDIR` where set), never inside
+ *      the package; then swap in the mutant at every site, and say so.
+ *   3. Run the mutant's suite with `--reporter=json`, writing its report to
+ *      that directory: the unit suite, or the real-Chromium smokes
+ *      (vitest.smoke.config.ts) under `UI_BRIDGE_REQUIRE_CHROMIUM=1`, so a
+ *      missing browser fails, never skips. A run still going after
+ *      {@link RUN_TIMEOUT_MS} is ended (ENDING THE SUITE, below).
  *   4. Once the suite is over, restore every file in a `finally` block and
- *      check each restored file's sha256 against its original. Exit 4 if one
- *      differs, or cannot be written or read back.
- *   5. Pass (exit 0) only when a test the mutant must fail failed: one in its
- *      required file whose full name is one of its `kills`
+ *      check each restored file's sha256 against its original.
+ *   5. Pass only when a test the mutant must fail failed: one in its required
+ *      file whose full name is one of its `kills`
  *      (scripts/mutation-verdict.mjs). It names the tests it counted, each
  *      must-fail test that did not fail, and, separately, every other
  *      failure, which does not count: a flaky test the mutant never touches
- *      does not pass it. Exit 1 when the mutant survived them. Exit 3,
- *      UNKNOWN, when no report was written, it lacks the counter, or none of
- *      the tests the mutant must fail ran.
+ *      does not pass it.
+ *
+ * EXIT CODES. Every failure the script foresees exits with a code of its own
+ * and says why in one line. Exit 1 is kept for a mutant that survived.
+ *
+ *   0        killed: a test the mutant must fail failed.
+ *   1        survived: at least one test the mutant must fail ran, and none
+ *            of them failed.
+ *   2        refused, with nothing mutated: no such mutant; a bad
+ *            `UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS`; the script's own modules
+ *            cannot be loaded; a site's file cannot be read; a site's line is
+ *            missing, not unique, already holds a mutant, or does not hold
+ *            its original expression exactly once; the build fails; or the
+ *            report directory cannot be made.
+ *   3        UNKNOWN: writing the mutant or starting the suite threw; the
+ *            suite was still running at the timeout; vitest wrote no report;
+ *            the report cannot be read as JSON, or is not shaped as vitest
+ *            writes one; it has no `numFailedTests` counter or no
+ *            `testResults`; or none of the tests the mutant must fail ran.
+ *   4        a file could not be restored: it could not be written or read
+ *            back, or its sha256 differs from its original's. Every other
+ *            file is still restored.
+ *   128 + n  signal n arrived while the source was mutated (SIGNALS, below);
+ *            the source is restored.
+ *
+ * Once the report directory is made, the script removes it before every exit
+ * it makes itself; one it cannot remove is named on stderr, and the exit code
+ * is still the one above. A signal that ends the script after the restore
+ * (SIGNALS, below), or SIGKILL (NOT GUARANTEED, below), leaves it under the
+ * temp directory.
  *
  * ENDING THE SUITE. On POSIX the suite (`npx vitest ...` and every process it
  * starts that stays in its process group) runs in a process group of its own,
@@ -90,12 +114,7 @@
  * (test-support/build-if-stale.mjs), and the unit run is told
  * (`UI_BRIDGE_SCENE_MUTANT_RUN=1`) not to rebuild this package, so the mutant
  * never reaches `dist/`. The smokes bundle their page from source, so there
- * the mutant reaches the page under test and nothing else. A build that fails
- * exits 2, with nothing mutated.
- *
- * Exit 1 is kept for a mutant that survived: every failure the script foresees
- * exits with a code of its own and says why in one line, and every failure to
- * set the check up (exit 2) happens before anything is mutated.
+ * the mutant reaches the page under test and nothing else.
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -103,9 +122,6 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { constants, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { UI_BRIDGE, buildIfStale } from '../../../test-support/build-if-stale.mjs';
-import { MUTANTS } from './mutants.mjs';
-import { mutationVerdict } from './mutation-verdict.mjs';
 
 const PACKAGE_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const LOG = '[mutation-check]';
@@ -161,6 +177,17 @@ function fail(code, message) {
   console.error(`${LOG} ${message}`);
   process.exit(code);
 }
+
+// The check's own modules, loaded here rather than imported, so that a missing
+// or broken one is refused like any other failure to set up (exit 2), never
+// ended by Node's own exit 1, the survivor's code.
+const [{ UI_BRIDGE, buildIfStale }, { MUTANTS }, { mutationVerdict }] = await Promise.all([
+  import('../../../test-support/build-if-stale.mjs'),
+  import('./mutants.mjs'),
+  import('./mutation-verdict.mjs'),
+]).catch((error) =>
+  fail(2, `cannot load the check's own modules, so nothing was mutated: ${reason(error)}`)
+);
 
 /** {@link RUN_TIMEOUT_MS} from the test-only seam's value, `undefined` when it is not set. */
 function runTimeoutMs(seam) {
@@ -291,6 +318,11 @@ const suite = SUITES[mutant.suite];
 // 1. The sites, all found before anything changes.
 /** @type {Map<string, { original: string, sha: string, lines: string[] }>} */
 const files = new Map();
+/**
+ * Each site's mutated line, said once its file is written.
+ * @type {{ file: string, line: number, text: string }[]}
+ */
+const mutated = [];
 for (const { file } of mutant.sites) {
   if (files.has(file)) continue;
   /** @type {string} */
@@ -318,7 +350,7 @@ for (const { file, site, original, mutant: swap } of mutant.sites) {
     fail(2, `${file}:${at + 1} does not hold the original expression "${original}" exactly once`);
   }
   lines[at] = lines[at].replace(original, swap);
-  console.log(`${LOG} mutant at ${file}:${at + 1}: ${lines[at].trim()}`);
+  mutated.push({ file, line: at + 1, text: lines[at].trim() });
 }
 
 // Build from the unmutated source before anything changes.
@@ -353,17 +385,36 @@ try {
   );
 }
 const reportPath = join(reportDir, 'report.json');
-/** Remove the report directory, say `message` when given, and exit with `code`. */
+/**
+ * Remove the report directory. One that cannot be removed is named, and never
+ * changes the exit code.
+ */
+function removeReportDir() {
+  try {
+    rmSync(reportDir, { recursive: true, force: true, maxRetries: 3 });
+  } catch (error) {
+    console.error(`${LOG} could not remove the report directory ${reportDir}: ${reason(error)}`);
+  }
+}
+/**
+ * Say `message` when given, remove the report directory, and exit with `code`.
+ * @returns {never}
+ */
 function finish(code, message) {
-  rmSync(reportDir, { recursive: true, force: true });
   if (message !== undefined) console.error(`${LOG} ${message}`);
+  removeReportDir();
   process.exit(code);
 }
 let run = null;
 let thrown = null;
 let restoreFailed = false;
 try {
-  for (const [file, { lines }] of files) writeFileSync(join(PACKAGE_DIR, file), lines.join('\n'));
+  for (const [file, { lines }] of files) {
+    writeFileSync(join(PACKAGE_DIR, file), lines.join('\n'));
+    for (const site of mutated) {
+      if (site.file === file) console.log(`${LOG} mutated ${file}:${site.line}: ${site.text}`);
+    }
+  }
   console.log(`${LOG} running the ${mutant.suite} suite under the ${name} mutant`);
   run = await runSuite(
     ['vitest', 'run', ...suite.args, '--reporter=json', `--outputFile.json=${reportPath}`],
@@ -426,9 +477,8 @@ let report;
 try {
   report = JSON.parse(readFileSync(reportPath, 'utf8'));
 } catch (error) {
-  finish(3, `UNKNOWN: the report is not JSON (${error})`);
+  finish(3, `UNKNOWN: the report cannot be read as JSON (${reason(error)})`);
 }
-rmSync(reportDir, { recursive: true, force: true });
 /** @type {ReturnType<typeof mutationVerdict>} */
 let verdict;
 try {
@@ -441,4 +491,4 @@ for (const test of verdict.counted) console.log(`  - counted: ${test}`);
 for (const test of verdict.missed) console.log(`  - must fail, did not: ${test}`);
 for (const test of verdict.other)
   console.log(`  - not counted (not a test this mutant must fail): ${test}`);
-process.exit(verdict.code);
+finish(verdict.code);
