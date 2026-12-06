@@ -10,6 +10,10 @@
  * - Pose A: `plot-0` to `plot-6` visible, `plot-7` fully behind the wall,
  *   `plot-8` and `plot-9` outside the frustum. All three states in one frame.
  * - Pose B: `plot-7` visible.
+ *
+ * Every surface has its own unlit colour (`COLORS`, in `poses.ts`), so hiding
+ * any one of them changes the pixels of its region in a real renderer: the
+ * readback's drawn truth compares an entity's region with and without it.
  */
 import { useLayoutEffect, type ReactNode } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
@@ -19,46 +23,11 @@ import { SceneBridge } from '../react/SceneBridge';
 import { useSceneEntity } from '../react/useSceneEntity';
 import type { SceneEntityAction } from '../types';
 import type { SceneTimeClock } from '../dev/types';
+import { COLORS, POSE_A, type CameraPose } from './poses';
 
-/** The test renderer's canvas, in CSS pixels. */
-export const CANVAS = { width: 1280, height: 800 } as const;
-
-export interface CameraPose {
-  position: [number, number, number];
-  target: [number, number, number];
-  fov: number;
-}
-
-export const POSE_A = {
-  position: [6, 3, 12],
-  target: [6, 0.5, 0],
-  fov: 45,
-  expected: {
-    visible: [
-      'occluder-wall',
-      'plot-0',
-      'plot-1',
-      'plot-2',
-      'plot-3',
-      'plot-4',
-      'plot-5',
-      'plot-6',
-    ],
-    occluded: ['plot-7'],
-    offscreen: ['plot-8', 'plot-9'],
-  },
-} as const satisfies CameraPose & { expected: Record<string, readonly string[]> };
-
-export const POSE_B = {
-  position: [14, 3, 8],
-  target: [14, 0.5, 0],
-  fov: 50,
-  expected: {
-    visible: ['occluder-wall', 'plot-4', 'plot-5', 'plot-6', 'plot-7', 'plot-8', 'plot-9'],
-    occluded: [],
-    offscreen: ['plot-0', 'plot-1', 'plot-2', 'plot-3'],
-  },
-} as const satisfies CameraPose & { expected: Record<string, readonly string[]> };
+// The literals live in `poses.ts`, which imports nothing, so a test outside
+// the page reads the very lists this fixture mounts against.
+export { CANVAS, COLORS, POSE_A, POSE_B, type CameraPose } from './poses';
 
 /** A scripted world clock: a tick counter that advances once per frame unless frozen. */
 export interface FixtureClock extends SceneTimeClock {
@@ -120,7 +89,7 @@ export function Plot({ index, actions }: { index: number; actions?: SceneEntityA
   return (
     <mesh ref={ref} position={[index * 2, 0.5, 0]} name={`plot-mesh-${index}`}>
       <boxGeometry args={[1, 1, 1]} />
-      <meshBasicMaterial />
+      <meshBasicMaterial color={COLORS.plots[index % COLORS.plots.length]} />
     </mesh>
   );
 }
@@ -130,7 +99,7 @@ export function Wall() {
   return (
     <mesh ref={ref} position={[12.1, 1.5, 3]}>
       <boxGeometry args={[1.6, 3, 0.2]} />
-      <meshBasicMaterial />
+      <meshBasicMaterial color={COLORS.wall} />
     </mesh>
   );
 }
@@ -139,7 +108,7 @@ export function Ground() {
   return (
     <mesh name="ground" position={[9, -0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
       <planeGeometry args={[60, 60]} />
-      <meshBasicMaterial />
+      <meshBasicMaterial color={COLORS.ground} />
     </mesh>
   );
 }

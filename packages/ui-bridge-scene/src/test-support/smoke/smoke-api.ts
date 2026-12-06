@@ -1,0 +1,76 @@
+/**
+ * The page's smoke API, `window.SceneSmoke`: what the in-page fixture app
+ * (`app.tsx`) exposes and the node-side helpers (`page.ts`) call. Types only,
+ * so both sides share one shape and neither loads the other.
+ */
+import type { SceneEntry, ScreenRect } from '../../types';
+
+/**
+ * Which three.js renderer draws the fixture: `webgl` is `WebGLRenderer`, React
+ * Three Fiber's default; `webgpu` is `WebGPURenderer` on its WebGPU backend;
+ * `webgpu-gl` is `WebGPURenderer` forced onto its WebGL2 backend.
+ */
+export type LegId = 'webgl' | 'webgpu' | 'webgpu-gl';
+
+/** The executor's answer to a component action (core hoists a refusal's `code`). */
+export interface ActionAnswer {
+  success: boolean;
+  result?: unknown;
+  error?: string;
+  code?: string;
+  failureDetails?: { errorCode?: string; context?: Record<string, unknown> };
+}
+
+/** The element-state route's answer for one element. */
+export interface ElementStateAnswer {
+  success: boolean;
+  error?: string;
+  data?: { visible: boolean; visibilityReason?: string; occludedBy?: string };
+}
+
+export type MountResult = { ok: true; leg: LegId } | { ok: false; error: string };
+
+export interface SceneSmokeApi {
+  /** Mount the fixture on `leg`'s renderer and wait until its first frame is measured. */
+  mount(leg: LegId): Promise<MountResult>;
+  /** The snapshot route's `scenes` key (`getControlSnapshot`). */
+  scenes(): Promise<SceneEntry[]>;
+  /** The element-state route (`getElementState`). */
+  elementState(id: string): Promise<ElementStateAnswer>;
+  /** The component-action route (`invokeComponentAction`), unwrapped to the executor's answer. */
+  invoke(
+    componentId: string,
+    actionId: string,
+    params?: Record<string, unknown>
+  ): Promise<ActionAnswer>;
+  /** Put an opaque DOM panel, `data-ui-bridge-id="info-panel"`, over `rect` (viewport CSS px). */
+  openPanel(rect: ScreenRect): void;
+  closePanel(): void;
+  /**
+   * Make the mesh named `meshName` change colour at every render of the scene
+   * (`null` restores it): a scene that never renders the same twice.
+   */
+  flicker(meshName: string | null): void;
+  /**
+   * Make the renderer's GPU unreadable the way the leg can lose it: a WebGL
+   * context lost through `WEBGL_lose_context`, or the WebGPU device destroyed.
+   * Answers what was done.
+   */
+  loseGpu(): string;
+  /**
+   * A `readback` of `entityId` that loses the GPU ({@link loseGpu}) inside the
+   * readback's own first render, from `scene.onBeforeRender`: the context or
+   * device is readable when the readback starts and is not by the time it
+   * reads. `during` is where the loss happened: `render-target` when the
+   * renderer was drawing into an offscreen target, as the readback does.
+   */
+  loseGpuDuringReadback(
+    entityId: string
+  ): Promise<{ lost: string; during: 'render-target' | 'canvas' | 'never'; answer: ActionAnswer }>;
+}
+
+declare global {
+  interface Window {
+    SceneSmoke: SceneSmokeApi;
+  }
+}

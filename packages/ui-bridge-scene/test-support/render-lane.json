@@ -1,0 +1,111 @@
+{
+  "$comment": "The render lanes the scene smokes run in (src/*.smoke.test.ts, plan 2026-12-05-ui-bridge-scene-adapter-for-webgl-worlds Phase 2). Each lane is one of spike S1's render paths, copied from S1's verdict (source below): its Chrome switches, the Playwright defaults it strips, its environment, and the renderer identity each leg must report. The identities were RE-READ under ui-bridge's own Playwright (readUnder), not copied from S1, which measured under playwright-core 1.65.1. Every smoke capture asserts its renderer string AND backend against its leg's `expect` (S1 finding 2: a WebGPURenderer that falls back to WebGL2 says so only on the console). Only the lanes the smokes use are listed; path (d) is excluded (see `excluded`).",
+  "comparison": {
+    "method": "exact-sha256",
+    "threshold": null,
+    "$comment": "S1 classed every path and leg `exact` (0 differing pixels across runs and hosts), so readback compares SHA-256 digests of the RGBA rows and declares no differing-pixel threshold."
+  },
+  "source": {
+    "repo": "qontinui/qontinui-dev-notes",
+    "path": "spikes/archipolis/s1-render-lane/README.md",
+    "blob": "8d88eab27186a312432d225120add65527aa5268",
+    "readAtCommit": "f8b4caa31fbfc32f3aff4714b8691c72e69f735d",
+    "chosenPath": "c",
+    "measuredUnder": {
+      "playwrightCore": "1.65.1",
+      "headlessShellRevision": "1255",
+      "browserVersion": "159.0.8154.6"
+    }
+  },
+  "readUnder": {
+    "playwright": "1.65.0",
+    "playwrightCore": "1.65.0",
+    "headlessShellRevision": "1254",
+    "browserVersion": "158.0.8127.18",
+    "headless": true,
+    "readOn": "2026-12-06",
+    "host": "nawa: AMD EPYC 7713, Debian 13, user space",
+    "$comment": "ui-bridge's package-lock.json pins playwright 1.65.0, which installs chromium_headless_shell-1254 (Chrome 158.0.8127.18), not S1's 1255. Both lanes report the same renderer strings S1 recorded."
+  },
+  "session": {
+    "envPassThrough": ["PATH", "HOME"],
+    "env": { "TZ": "UTC", "LANG": "C.UTF-8" },
+    "fontconfig": "none",
+    "$comment": "As S1's harness (host-run.mjs baseEnv): the browser gets PATH and HOME, these variables, FONTCONFIG_FILE pointing at a fontconfig with no font directory (S1: 0 fonts), and XDG_CACHE_HOME pointing at a per-run scratch directory, and nothing else from the caller's environment."
+  },
+  "lanes": [
+    {
+      "id": "a",
+      "name": "WebGL2 on SwiftShader",
+      "s1Path": "a",
+      "args": [
+        "--ignore-gpu-blocklist",
+        "--disable-gpu-watchdog",
+        "--disable-gpu-driver-bug-workarounds",
+        "--use-angle=swiftshader",
+        "--enable-unsafe-swiftshader"
+      ],
+      "ignoreDefaultArgs": [],
+      "legs": [
+        {
+          "id": "webgl",
+          "renderer": "three.js WebGLRenderer (React Three Fiber's default)",
+          "expect": {
+            "backend": "webgl2",
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "s1Renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+        }
+      ]
+    },
+    {
+      "id": "c",
+      "name": "WebGPU on SwiftShader-Vulkan",
+      "s1Path": "c",
+      "args": [
+        "--ignore-gpu-blocklist",
+        "--disable-gpu-watchdog",
+        "--disable-gpu-driver-bug-workarounds",
+        "--enable-unsafe-webgpu",
+        "--enable-webgpu-developer-features",
+        "--use-webgpu-adapter=swiftshader",
+        "--use-angle=swiftshader",
+        "--enable-unsafe-swiftshader",
+        "--use-vulkan=swiftshader",
+        "--disable-vulkan-surface",
+        "--enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies,Vulkan"
+      ],
+      "ignoreDefaultArgs": [
+        "--enable-features=CDPScreenshotNewSurface,SkipListAccountsWithoutGaiaCookies"
+      ],
+      "legs": [
+        {
+          "id": "webgpu",
+          "renderer": "three.js WebGPURenderer on its WebGPU backend",
+          "expect": {
+            "backend": "webgpu",
+            "renderer": "WebGPU: vendor=google; architecture=swiftshader; device=0xc0de; description=SwiftShader Device (Subzero)"
+          },
+          "s1Renderer": "WebGPU: vendor=google; architecture=swiftshader; device=0xc0de; description=SwiftShader Device (Subzero)"
+        },
+        {
+          "id": "webgpu-gl",
+          "renderer": "three.js WebGPURenderer forced onto its WebGL2 backend (forceWebGL), the fallback a WebGPURenderer app ships",
+          "expect": {
+            "backend": "webgl2",
+            "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+          },
+          "s1Renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+        }
+      ]
+    }
+  ],
+  "excluded": [
+    {
+      "s1Path": "d",
+      "name": "WebGPU on lavapipe",
+      "reason": "Not a lane here. It needs a lavapipe Vulkan ICD the hosted runner does not carry (plan D3 runs these smokes on the hosted ubuntu-24.04 floor), and on S1's hosts the headless shell lost (d)'s WebGPU device after its first presentation to a canvas (S1 finding 3; the device was LOST after presenting on nawa and on nilan).",
+      "rule": "Any future (d) lane captures by render-target readback only and never presents a frame before the readback: a readback must never depend on a presented frame. This adapter's readback renders into offscreen targets and never reads the canvas, so it already holds to that."
+    }
+  ]
+}
