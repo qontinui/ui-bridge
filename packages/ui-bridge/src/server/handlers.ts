@@ -872,6 +872,20 @@ function recoveryPayloadProblem(request: unknown): string | null {
 }
 
 /**
+ * Whether a recovery suggestion carries a command to run: a string with
+ * non-whitespace content. The payload check only requires `command` to be a
+ * string, so a blank one reaches the handler, and a blank string is truthy.
+ * It is no command: the suggestion then reads exactly as a commandless one,
+ * running the original instruction (at most once) and sorting with the advice
+ * that has nothing to execute. The instruction choice and the strategy order
+ * both ask this one question, so they cannot disagree. A command with content
+ * is sent as written, untrimmed.
+ */
+function hasCommand(s: { command?: string | null }): s is { command: string } {
+  return typeof s.command === 'string' && s.command.trim() !== '';
+}
+
+/**
  * Whether two instructions name the SAME action, for the recovery's
  * at-most-once guard. Running one after the other would run the original
  * action twice.
@@ -4703,8 +4717,8 @@ export function createHandlers(
         const suggestions = [...(request.failure.suggestedActions ?? [])]
           .map((s, idx) => ({ s, idx }))
           .sort((a, b) => {
-            const aExec = a.s.retryable && !!a.s.command ? 1 : 0;
-            const bExec = b.s.retryable && !!b.s.command ? 1 : 0;
+            const aExec = a.s.retryable && hasCommand(a.s) ? 1 : 0;
+            const bExec = b.s.retryable && hasCommand(b.s) ? 1 : 0;
             if (aExec !== bExec) return bExec - aExec;
             const aConf = a.s.confidence ?? 0;
             const bConf = b.s.confidence ?? 0;
@@ -4743,7 +4757,7 @@ export function createHandlers(
         for (let i = 0; i < suggestions.length && executions < request.maxRetries; i++) {
           suggestionsConsidered = i + 1;
           const suggestion = suggestions[i];
-          const instruction = suggestion.command || request.instruction;
+          const instruction = hasCommand(suggestion) ? suggestion.command : request.instruction;
           const isOriginal = sameAction(instruction, request.instruction);
           if (isOriginal && ranOriginal) {
             skippedAsOriginal += 1;
