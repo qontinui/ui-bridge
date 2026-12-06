@@ -9,11 +9,14 @@
  * It reads the verdict from the report alone (0 killed, 1 survived, 3 for a
  * report not shaped as vitest writes one), whether or not the report
  * directory can be removed afterwards; restores every file it can when one
- * cannot be restored (exit 4); and refuses a failure to set up, before
- * mutating anything, with exit 2 (EXIT CODES, in its header): among them a
- * module of its own that lacks a name the script takes from it, and a mutant
- * not shaped as scripts/mutants.mjs defines one. A mutated line is said only
- * once its file holds the mutant, so no refusal (exit 2) names one.
+ * cannot be restored (exit 4); reads a mutant it cannot write UNKNOWN (exit 3),
+ * leaving a file that still holds its original as it is; and refuses a failure
+ * to set up, before mutating anything, with exit 2 (EXIT CODES, in its
+ * header): among them a module of its own that does not export a name the
+ * script takes from it, or exports it as something else, and a mutant not
+ * shaped as scripts/mutants.mjs defines one, one without the `MUTANT` marker
+ * included. A mutated line is said only once its file holds the mutant, so no
+ * refusal (exit 2) names one.
  *
  * It runs against a COPY of the script and of the one source file the
  * `occluder-filter` mutant swaps, in a temporary tree, so it never mutates
@@ -44,10 +47,10 @@
  *   the test and the script two different names for one file.
  *
  * POSIX only: Windows has neither process groups nor these signals. The unit
- * floor runs on Linux (scene-bridge.yml), where this never skips. The case
- * that locks the report directory needs a user that a directory's mode binds:
- * root ignores it, and there that case fails rather than passing without what
- * it pins. Every CI lane runs as an ordinary user.
+ * floor runs on Linux (scene-bridge.yml), where this never skips. The cases
+ * that lock the report directory and make a source file read-only need a user
+ * that a mode binds: root ignores it, and there those cases fail rather than
+ * passing without what they pin. Every CI lane runs as an ordinary user.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -544,30 +547,19 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
   });
 
   // Each name the script takes from its own modules, its module (from the
-  // tree's root), the declaration that exports it there, and its kind.
+  // tree's root), and the declaration that exports it there.
   it.each([
-    ['UI_BRIDGE', 'test-support/build-if-stale.mjs', 'export const UI_BRIDGE =', 'an object'],
-    [
-      'buildIfStale',
-      'test-support/build-if-stale.mjs',
-      'export function buildIfStale(',
-      'a function',
-    ],
-    [
-      'MUTANTS',
-      'packages/ui-bridge-scene/scripts/mutants.mjs',
-      'export const MUTANTS =',
-      'an object',
-    ],
+    ['UI_BRIDGE', 'test-support/build-if-stale.mjs', 'export const UI_BRIDGE ='],
+    ['buildIfStale', 'test-support/build-if-stale.mjs', 'export function buildIfStale('],
+    ['MUTANTS', 'packages/ui-bridge-scene/scripts/mutants.mjs', 'export const MUTANTS ='],
     [
       'mutationVerdict',
       'packages/ui-bridge-scene/scripts/mutation-verdict.mjs',
       'export function mutationVerdict(',
-      'a function',
     ],
   ])(
     'exits 2 before mutating when its module no longer exports %s, and starts no suite',
-    async (exported, module, declaration, kind) => {
+    async (exported, module, declaration) => {
       tree = makeTree(30);
       const original = readFileSync(join(tree.pkg, SOURCE), 'utf8');
       const path = join(tree.root, module);
@@ -582,7 +574,39 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
 
       expect(code, output).toBe(2);
       expect(output).toContain(
-        `the check's own modules do not export ${exported} (${kind}), so nothing was mutated`
+        `the check's own modules cannot be used, so nothing was mutated: ${module} does not export ${exported}`
+      );
+      expect(output).not.toContain(MUTATED);
+      expect(readFileSync(join(tree.pkg, SOURCE), 'utf8') === original).toBe(true);
+      expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
+      expect(readdirSync(tree.tmp)).toEqual([]);
+    }
+  );
+
+  // What the stub exports as UI_BRIDGE in place of an object, and how the
+  // refusal names it. An export whose value is undefined is still exported.
+  it.each([
+    ["'x'", 'a string'],
+    ['null', 'null'],
+    ['undefined', 'undefined'],
+  ])(
+    'exits 2 before mutating when its module exports UI_BRIDGE as %s, naming what it is, and starts no suite',
+    async (value, named) => {
+      tree = makeTree(30);
+      const original = readFileSync(join(tree.pkg, SOURCE), 'utf8');
+      const path = join(tree.root, 'test-support/build-if-stale.mjs');
+      const text = readFileSync(path, 'utf8');
+      expect(text.split('export const UI_BRIDGE = {};')).toHaveLength(2);
+      writeFileSync(
+        path,
+        text.replace('export const UI_BRIDGE = {};', `export const UI_BRIDGE = ${value};`)
+      );
+      run = start(tree);
+      const { code, output } = await exitWithin(run, `with UI_BRIDGE ${value}`);
+
+      expect(code, output).toBe(2);
+      expect(output).toContain(
+        `the check's own modules cannot be used, so nothing was mutated: test-support/build-if-stale.mjs exports UI_BRIDGE as ${named}, not an object`
       );
       expect(output).not.toContain(MUTATED);
       expect(readFileSync(join(tree.pkg, SOURCE), 'utf8') === original).toBe(true);
@@ -599,36 +623,61 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     requiredFile: 'src/a.test.ts',
     kills: ['a'],
   };
+  const [WELL_SHAPED_SITE] = WELL_SHAPED.sites;
   it.each([
     ['that is not an object', 'it is not an object', 'a mutant'],
+    ['that is undefined', 'it is not an object', undefined],
     [
       'whose suite is not one of the two',
       'its suite is not one of unit, smoke',
       { ...WELL_SHAPED, suite: 'e2e' },
     ],
-    ['with no sites', 'it has no sites', { ...WELL_SHAPED, sites: [] }],
+    [
+      'whose sites are not a list',
+      'its sites are not a list',
+      { ...WELL_SHAPED, sites: 'src/a.ts' },
+    ],
+    ['with an empty sites list', 'its sites list is empty', { ...WELL_SHAPED, sites: [] }],
+    [
+      'with a site that is not an object',
+      'its site 1 is not an object',
+      { ...WELL_SHAPED, sites: ['src/a.ts'] },
+    ],
     [
       'with a site that has no original',
-      'its site 1 has no original',
-      { ...WELL_SHAPED, sites: [{ file: 'src/a.ts', site: 'a', mutant: "'A' /* MUTANT: a */" }] },
+      "its site 1's original is missing",
+      { ...WELL_SHAPED, sites: [{ ...WELL_SHAPED_SITE, original: undefined }] },
+    ],
+    [
+      'with a site whose original is not a string',
+      "its site 1's original is not a non-empty string",
+      { ...WELL_SHAPED, sites: [{ ...WELL_SHAPED_SITE, original: 42 }] },
+    ],
+    [
+      'whose mutant has no MUTANT marker',
+      "its site 1's mutant does not hold the MUTANT marker step 1 looks for",
+      { ...WELL_SHAPED, sites: [{ ...WELL_SHAPED_SITE, mutant: "'A' || true" }] },
     ],
     [
       'with no required file',
-      'it has no requiredFile',
+      'its requiredFile is missing',
       { ...WELL_SHAPED, requiredFile: undefined },
     ],
-    ['with no kills', 'its kills are not a list of test names', { ...WELL_SHAPED, kills: [] }],
+    ['whose kills are not a list', 'its kills are not a list', { ...WELL_SHAPED, kills: 'a' }],
+    ['with an empty kills list', 'its kills list is empty', { ...WELL_SHAPED, kills: [] }],
     [
       'with a kill that has no name',
-      'its kills are not a list of test names',
+      'its kill 2 is not a non-empty string',
       { ...WELL_SHAPED, kills: ['a', ''] },
     ],
   ])('exits 2 before mutating a mutant %s, and starts no suite', async (_case, why, shape) => {
     tree = makeTree(30);
     const original = readFileSync(join(tree.pkg, SOURCE), 'utf8');
+    // `undefined` as a value: JSON would drop the key, and with it the mutant.
+    const value = shape === undefined ? 'undefined' : JSON.stringify(shape);
     writeFileSync(
       join(tree.pkg, 'scripts/mutants.mjs'),
-      `export const MUTANTS = ${JSON.stringify({ misshapen: shape })};\n`
+      `export const MUTANTS = { misshapen: ${value} };\n`
     );
     run = start(tree, 'misshapen');
     const { code, output } = await exitWithin(run, 'on a misshapen mutant');
@@ -740,6 +789,27 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     expect(suitePids(t).filter(alive), 'a process of the fake suite outlived the script').toEqual(
       []
     );
+  });
+
+  it("reads a mutant it cannot write UNKNOWN (exit 3), names the write's error, and leaves the unwritten file as it is", async () => {
+    expect(process.getuid?.(), 'root ignores the mode this case needs').not.toBe(0);
+    tree = makeTree(30);
+    const path = join(tree.pkg, SOURCE);
+    const original = readFileSync(path, 'utf8');
+    chmodSync(path, 0o444);
+    run = start(tree);
+    const { code, output } = await exitWithin(run, 'on a source it cannot write');
+
+    expect(code, output).toBe(3);
+    expect(output).toContain(
+      `UNKNOWN: the run failed: Error: EACCES: permission denied, open '${path}'`
+    );
+    expect(output).toContain(`unchanged ${path} (sha256 `);
+    expect(output).not.toContain('RESTORE FAILED');
+    expect(output).not.toContain(MUTATED);
+    expect(readFileSync(path, 'utf8') === original).toBe(true);
+    expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
+    expect(readdirSync(tree.tmp)).toEqual([]);
   });
 
   it('restores every other file when one cannot be restored, then exits 4 naming it', async () => {
