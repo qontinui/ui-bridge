@@ -130,10 +130,13 @@
  * mutated file during the run. An edit still in place when the suite is over
  * makes the run UNKNOWN (exit 3, unless a file cannot be restored or a held
  * signal ended the run first). The restore leaves a file holding its original
- * as it is. It keeps any other edit beside the file, as
- * `<file>.mutation-check-<pid>.edited`, which it names, before writing the
- * original over it; a file it cannot restore is named in a RESTORE FAILED line
- * (exit 4). An edit undone before the suite is over goes unseen. A process the
+ * as it is. Before writing the original over any other edit, it copies the
+ * edit's bytes beside the file, as `<file>.mutation-check-<pid>.edited` (or
+ * `<file>.mutation-check-<pid>-<n>.edited` when that name is taken), and names
+ * the copy, saying too when the copy still holds a mutated line: moving such a
+ * copy back reinstalls the mutant. When no copy can be made, the MUTANT GONE
+ * line says why, and the restore writes over the edit all the same. A file it
+ * cannot restore is named in a RESTORE FAILED line (exit 4). An edit undone before the suite is over goes unseen. A process the
  * suite starts in another group (Chromium) is ended by whatever started it, not
  * by this script. On Windows there are no process groups: the timeout and a
  * held signal end only `npx`, and what it started may outlive the script.
@@ -523,6 +526,34 @@ function finish(code, message) {
   removeReportDir();
   process.exit(code);
 }
+/** How many names `keepEdit` tries before it gives up on keeping an edit. */
+const KEEP_TRIES = 100;
+/**
+ * Copy another writer's edit of a mutated file beside it, never over an
+ * existing file, since the restore writes the original over the edit.
+ * @param {string} path the mutated file
+ * @param {string} file its path in the package, as the sites name it
+ * @param {Buffer} bytes what the file held
+ * @returns {string} the clause the MUTANT GONE line ends with
+ */
+function keepEdit(path, file, bytes) {
+  const text = bytes.toString('utf8');
+  const mutant = mutated.some((site) => site.file === file && text.includes(site.text))
+    ? ' (it still holds a mutated line)'
+    : '';
+  let last = null;
+  for (let n = 0; n < KEEP_TRIES; n += 1) {
+    const kept = `${path}.mutation-check-${process.pid}${n === 0 ? '' : `-${n}`}.edited`;
+    try {
+      writeFileSync(kept, bytes, { flag: 'wx' });
+      return `kept it as ${kept}${mutant}`;
+    } catch (error) {
+      last = error;
+      if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'EEXIST') break;
+    }
+  }
+  return `it could not be kept, so the restore writes over it: ${reason(last)}`;
+}
 let run = null;
 let thrown = null;
 let restoreFailed = false;
@@ -557,11 +588,12 @@ try {
     const path = join(PACKAGE_DIR, file);
     /** @type {string | null} */
     let held = null;
-    /** @type {string | null} */
-    let text = null;
+    /** @type {Buffer | null} */
+    let bytes = null;
     try {
-      text = readFileSync(path, 'utf8');
-      held = sha256(text);
+      // Bytes, not text: an edit that is not valid UTF-8 is kept as it is.
+      bytes = readFileSync(path);
+      held = sha256(bytes);
     } catch {
       // Rewritten below, which says why it cannot be.
     }
@@ -572,16 +604,8 @@ try {
     if (mutantSha !== undefined && held !== mutantSha) {
       let now = `held its original again (sha256 ${sha})`;
       if (held === null) now = 'could not be read';
-      if (text !== null && held !== sha) {
-        // Another writer's edit: keep it, since the restore writes over it.
-        const kept = `${path}.mutation-check-${process.pid}.edited`;
-        now = `held neither its mutant nor its original (sha256 ${held})`;
-        try {
-          writeFileSync(kept, text, { flag: 'wx' });
-          now += `; kept it as ${kept}`;
-        } catch (error) {
-          now += `; it could not be kept: ${reason(error)}`;
-        }
+      if (bytes !== null && held !== sha) {
+        now = `held neither its mutant nor its original (sha256 ${held}); ${keepEdit(path, file, bytes)}`;
       }
       console.error(`${LOG} MUTANT GONE: ${path} ${now}`);
       lost.push(path);
