@@ -248,8 +248,10 @@ that floor, and runs `scripts/mutation-check.mjs readback-ablation`, which
 shows they fail when the readback stops hiding the entity: a mutant counts as
 killed only when a test it names in `scripts/mutants.mjs` fails, never on
 another failure. ci.yml's `browser-smokes` job is the second place the smokes
-run, under the same variable and floor: routed (to the self-hosted pool on a
-first attempt), inside ci.yml's own verdict.
+run, under the same variable and floor and inside ci.yml's own verdict. It is
+routed: to the self-hosted pool only on a first attempt of a push, dispatch or
+same-repo PR run when `UIBRIDGE_CI_LINUX_LANE` (or its `auto` router) says so,
+else to the hosted floor.
 
 ## License
 
