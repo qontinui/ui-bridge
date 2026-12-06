@@ -25,19 +25,21 @@
  * (`kills`), exactly the tests it was measured to fail.
  *
  *   1. Find exactly one `MUTATION-SITE: <site>` line for each of the mutant's
- *      sites. Exit 2 when there is none, more than one, or when the line
- *      already holds a mutant (left by an interrupted run).
+ *      sites. Exit 2 when a site's file cannot be read, when there is no such
+ *      line or more than one, or when the line already holds a mutant (left by
+ *      an interrupted run).
  *   2. Swap in the mutant at every site.
  *   3. Run the mutant's suite with `--reporter=json`, writing the report to a
  *      fresh directory under the OS temp directory (`os.tmpdir()`, so
- *      `TMPDIR` where set), never inside the package: the unit suite, or the
+ *      `TMPDIR` where set; exit 2, before anything is mutated, when it cannot
+ *      be made), never inside the package: the unit suite, or the
  *      real-Chromium smokes (vitest.smoke.config.ts) under
  *      `UI_BRIDGE_REQUIRE_CHROMIUM=1`, so a missing browser fails, never skips.
  *      A run still going after {@link RUN_TIMEOUT_MS} is ended (ENDING THE
  *      SUITE, below) and reads UNKNOWN (exit 3).
  *   4. Once the suite is over, restore every file in a `finally` block and
  *      check each restored file's sha256 against its original. Exit 4 if one
- *      differs.
+ *      differs, or cannot be written or read back.
  *   5. Pass (exit 0) only when a test the mutant must fail failed: one in its
  *      required file whose full name is one of its `kills`
  *      (scripts/mutation-verdict.mjs). It names the tests it counted, each
@@ -88,7 +90,12 @@
  * (test-support/build-if-stale.mjs), and the unit run is told
  * (`UI_BRIDGE_SCENE_MUTANT_RUN=1`) not to rebuild this package, so the mutant
  * never reaches `dist/`. The smokes bundle their page from source, so there
- * the mutant reaches the page under test and nothing else.
+ * the mutant reaches the page under test and nothing else. A build that fails
+ * exits 2, with nothing mutated.
+ *
+ * Exit 1 is kept for a mutant that survived: every failure the script foresees
+ * exits with a code of its own and says why in one line, and every failure to
+ * set the check up (exit 2) happens before anything is mutated.
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -142,8 +149,14 @@ const SCENE = {
 };
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+/** @param {unknown} error */
+const reason = (error) => (error instanceof Error ? error.message : String(error));
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/**
+ * Say `message` and exit with `code`.
+ * @returns {never}
+ */
 function fail(code, message) {
   console.error(`${LOG} ${message}`);
   process.exit(code);
@@ -280,7 +293,13 @@ const suite = SUITES[mutant.suite];
 const files = new Map();
 for (const { file } of mutant.sites) {
   if (files.has(file)) continue;
-  const original = readFileSync(join(PACKAGE_DIR, file), 'utf8');
+  /** @type {string} */
+  let original;
+  try {
+    original = readFileSync(join(PACKAGE_DIR, file), 'utf8');
+  } catch (error) {
+    fail(2, `cannot read ${file}, so nothing was mutated: ${reason(error)}`);
+  }
   files.set(file, { original, sha: sha256(original), lines: original.split('\n') });
 }
 for (const { file, site, original, mutant: swap } of mutant.sites) {
@@ -303,7 +322,11 @@ for (const { file, site, original, mutant: swap } of mutant.sites) {
 }
 
 // Build from the unmutated source before anything changes.
-await buildIfStale([UI_BRIDGE, SCENE]);
+try {
+  await buildIfStale([UI_BRIDGE, SCENE]);
+} catch (error) {
+  fail(2, `the build before the mutation failed, so nothing was mutated: ${reason(error)}`);
+}
 
 // From the mutation until the restore is done, these signals end the suite,
 // not the script (SIGNALS, in the header). The event loop runs throughout the
@@ -319,7 +342,16 @@ const hold = (signal) => {
 for (const signal of HELD_SIGNALS) process.on(signal, hold);
 
 // 2-4. Mutate, run, restore.
-const reportDir = mkdtempSync(join(tmpdir(), 'ui-bridge-scene-mutation-'));
+/** @type {string} */
+let reportDir;
+try {
+  reportDir = mkdtempSync(join(tmpdir(), 'ui-bridge-scene-mutation-'));
+} catch (error) {
+  fail(
+    2,
+    `cannot make the report directory under ${tmpdir()}, so nothing was mutated: ${reason(error)}`
+  );
+}
 const reportPath = join(reportDir, 'report.json');
 /** Remove the report directory, say `message` when given, and exit with `code`. */
 function finish(code, message) {
@@ -342,10 +374,22 @@ try {
 } finally {
   for (const [file, { original, sha }] of files) {
     const path = join(PACKAGE_DIR, file);
-    writeFileSync(path, original);
-    const restoredSha = sha256(readFileSync(path, 'utf8'));
+    // One file that cannot be written or read back must not keep the others
+    // from being restored, nor end the script with a code of its own.
+    /** @type {string | null} */
+    let restoredSha = null;
+    /** @type {string | null} */
+    let failure = null;
+    try {
+      writeFileSync(path, original);
+      restoredSha = sha256(readFileSync(path, 'utf8'));
+    } catch (error) {
+      failure = reason(error);
+    }
     if (restoredSha !== sha) {
-      console.error(`${LOG} RESTORE FAILED: ${path} sha256 ${restoredSha} != original ${sha}`);
+      console.error(
+        `${LOG} RESTORE FAILED: ${path} ${failure ?? `sha256 ${restoredSha} != original ${sha}`}`
+      );
       restoreFailed = true;
     } else {
       console.log(`${LOG} restored ${path} (sha256 ${sha})`);
@@ -385,7 +429,13 @@ try {
   finish(3, `UNKNOWN: the report is not JSON (${error})`);
 }
 rmSync(reportDir, { recursive: true, force: true });
-const verdict = mutationVerdict(report, PACKAGE_DIR, mutant);
+/** @type {ReturnType<typeof mutationVerdict>} */
+let verdict;
+try {
+  verdict = mutationVerdict(report, PACKAGE_DIR, mutant);
+} catch (error) {
+  finish(3, `UNKNOWN: the report is not shaped as vitest writes one (${reason(error)})`);
+}
 console.log(`${LOG} ${name}: ${verdict.message}`);
 for (const test of verdict.counted) console.log(`  - counted: ${test}`);
 for (const test of verdict.missed) console.log(`  - must fail, did not: ${test}`);
