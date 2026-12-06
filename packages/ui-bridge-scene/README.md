@@ -68,7 +68,10 @@ Each entity is the element `scene:<sceneId>:<entityId>`. Every action's
 A refusal is a failed action carrying its typed code at the top level of the
 answer (`code: 'point_outside_canvas'`), with the code and its fields in
 `failureDetails.context` and a readable `error` message. Match the `code`,
-never the message.
+never the message. That holds for the scene's own refusals. An action id the
+scene does not have is not one of them, and its code differs by transport
+today: the page answers `UB-ELEM-NOT-FOUND` and the in-process handlers
+`UB-UNSUPPORTED-ACTION`, so match `success: false` there.
 
 ### Batching scene actions
 
@@ -101,6 +104,10 @@ actions beside the reads around them, in one request and in order, through its
 The snapshot step reads the scene after the three steps before it. A refusal
 fails its step with its own typed code and, under the default `stop_on_error`,
 stops the batch: `time.step` before `time.freeze` ends it with `time_not_frozen`.
+
+The runner's own `/ui-bridge/control/batch-execute` serves the step only on a
+runner build that carries it; an older build fails it with `Unknown step type:
+componentAction`.
 
 ## Time control (development only)
 

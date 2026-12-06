@@ -435,7 +435,11 @@ curl -s -X POST "$BASE/control/batch-execute" \
 The step array is `actions` (alias `steps`); the stop flag is
 `stop_on_error` (also `stopOnError` / `stopOnFailure`), default `true`. The
 same body is served by the page (relay, `ui-bridge-inject --exec`) and
-in-process, through one implementation (`src/control/control-batch.ts`).
+in-process, through one implementation (`src/control/control-batch.ts`). The
+runner's own `/ui-bridge/control/batch-execute` is a separate implementation of
+the same grammar: it serves the `componentAction` step only on a runner build
+that carries it, and an older build fails that step with `Unknown step type:
+componentAction`.
 
 Supported step types, each with an optional string `label` echoed on its
 result:
@@ -459,7 +463,12 @@ result:
   `componentId` or `actionId` goes under `params`, since the step reads those
   keys itself. A refused action fails the step with its own answer in `data`
   and its own code, so a scene's `time.step` before `time.freeze` stops the
-  batch with `time_not_frozen`.
+  batch with `time_not_frozen`. An action id the component does not have fails
+  its step too, but its code differs by transport today: the page answers
+  `UB-ELEM-NOT-FOUND` (the message lists the component's actions) and the
+  in-process handlers `UB-UNSUPPORTED-ACTION`, so match `success: false` there,
+  not the code. A component that is not registered reads `UB-ELEM-NOT-FOUND` on
+  both.
 - `wait` — `{ type:"wait", ms }`. Plain `setTimeout`.
 - `snapshot` — `{ type:"snapshot" }`. Captures the current registry snapshot
   and returns it as that step's `data`.
@@ -470,26 +479,8 @@ A malformed step fails as that step (`INVALID_REQUEST` in its `data`, code
 `targetTabId` of its own; it never fails the request. A body with neither
 `actions` nor `steps` is refused.
 
-Component actions batch with the reads around them. This freezes a scene,
-moves its camera, advances it three frames and reads it back, in one request:
-
-```bash
-curl -s -X POST "$BASE/control/batch-execute" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "actions": [
-      { "type": "componentAction", "componentId": "scene:city", "actionId": "time.freeze" },
-      { "type": "componentAction", "componentId": "scene:city", "actionId": "camera.set",
-        "params": {"position": [14, 3, 8], "target": [14, 0.5, 0], "fov": 50} },
-      { "type": "componentAction", "componentId": "scene:city", "actionId": "time.step",
-        "params": {"n": 3} },
-      { "type": "snapshot" }
-    ]
-  }'
-```
-
-Response — a batch with a failed or skipped step is a FAILURE envelope, the
-full batch kept under `data`:
+Response to the request above when `login-submit` is disabled — a batch with a
+failed or skipped step is a FAILURE envelope, the full batch kept under `data`:
 
 ```json
 {
@@ -520,6 +511,66 @@ default) the loop halts on the first failure and the rest count in
 `skippedCount` (`completed + skippedCount === total`). Set it to `false` to
 power through and get a full per-step report; the batch is still a failure
 if any step failed.
+
+Component actions batch with the reads around them. This freezes a scene,
+moves its camera, advances it three frames and reads it back, in one request.
+On the runner's own route it needs a runner build that carries the
+`componentAction` step; an older build fails the first step with `Unknown step
+type: componentAction` and, by default, stops there.
+
+```bash
+curl -s -X POST "$BASE/control/batch-execute" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "actions": [
+      { "type": "componentAction", "componentId": "scene:city", "actionId": "time.freeze" },
+      { "type": "componentAction", "componentId": "scene:city", "actionId": "camera.set",
+        "params": {"position": [14, 3, 8], "target": [14, 0.5, 0], "fov": 50} },
+      { "type": "componentAction", "componentId": "scene:city", "actionId": "time.step",
+        "params": {"n": 3} },
+      { "type": "snapshot" }
+    ]
+  }'
+```
+
+Its response, copied from a run against the in-process handlers (the durations
+and timestamps are that run's, and the snapshot step's `data` is cut down to the
+scene's frame). A batch whose steps all succeed is a SUCCESS envelope with the
+batch under `data`:
+
+```json
+{
+  "success": true,
+  "data": {
+    "success": true,
+    "results": [
+      { "index": 0, "type": "componentAction", "success": true, "durationMs": 1.6154000000005908,
+        "data": { "success": true, "result": { "frozen": true, "frame": 0, "worldTick": 0, "sunPosition": [0, 50, 0] },
+                  "durationMs": 0.7101999999995314, "timestamp": 1796600807988 } },
+      { "index": 1, "type": "componentAction", "success": true, "durationMs": 1.060099999999693,
+        "data": { "success": true,
+                  "result": { "camera": { "type": "PerspectiveCamera", "position": [14, 3, 8], "quaternion": [-0.150864, 0, 0, 0.988554],
+                                          "near": 0.1, "far": 100, "zoom": 1, "fov": 50 } },
+                  "durationMs": 1.042699999999968, "timestamp": 1796600807990 } },
+      { "index": 2, "type": "componentAction", "success": true, "durationMs": 10.52179999999953,
+        "data": { "success": true, "result": { "frozen": true, "frame": 3, "worldTick": 3, "sunPosition": [3, 50, -3] },
+                  "durationMs": 10.500999999999294, "timestamp": 1796600808000 } },
+      { "index": 3, "type": "snapshot", "success": true, "durationMs": 12.54989999999998,
+        "data": { "scenes": [ { "sceneId": "city", "provenance": { "frame": 3, "...": "..." }, "...": "..." } ], "...": "..." } }
+    ],
+    "completed": 4,
+    "total": 4,
+    "succeededCount": 4,
+    "failedCount": 0,
+    "skippedCount": 0,
+    "durationMs": 25.793800000000374
+  },
+  "timestamp": 1796600808013
+}
+```
+
+The snapshot step read the scene after the three steps before it: its `frame`
+is the 3 that `time.step` reported.
 
 ---
 
