@@ -8,10 +8,10 @@
 import { describe, expect, it } from 'vitest';
 import { SemanticSnapshotManager } from './semantic-snapshot';
 import type { PageContext } from './types';
-import type { ControlSnapshot } from '../core/types';
+import type { ControlSnapshot } from '../control/types';
 
 function emptyControlSnapshot(): ControlSnapshot {
-  return { timestamp: Date.now(), elements: [], components: [], workflows: [] } as ControlSnapshot;
+  return { timestamp: Date.now(), elements: [], components: [], workflows: [] };
 }
 
 describe('SemanticSnapshotManager page context', () => {

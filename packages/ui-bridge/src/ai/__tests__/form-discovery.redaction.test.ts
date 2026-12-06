@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { discoverForms, type FormDiscoveryElement } from '../form-discovery';
 import { captureFormSnapshot } from '../form-diff';
 import type { ElementState } from '../../core/types';
+import { scrubValue } from '../../core/redaction';
 
 const SECRET = 'ACC-998877';
 
@@ -24,9 +25,14 @@ function input(id: string, el: HTMLElement): FormDiscoveryElement {
     getState: (): ElementState => ({
       visible: true,
       enabled: true,
+      disabled: false,
+      ariaDisabled: false,
+      ariaBusy: false,
       focused: false,
       rect: { x: 0, y: 0, width: 100, height: 30, top: 0, right: 100, bottom: 30, left: 0 },
-      value: (el as HTMLInputElement).value,
+      // Mint the way the registry's state builder does: scrub against the field's own verdict.
+      // `as HTMLInputElement`: `el` is always the fixture's <input id="f">.
+      value: scrubValue((el as HTMLInputElement).value, el),
     }),
   };
 }

@@ -18,6 +18,15 @@ import {
   type DesignRegistryLike,
 } from '../design-inspector';
 
+/**
+ * The contrast functions answer `null` when a colour cannot be resolved; every
+ * pair below is resolvable, so a null here is a failure, not a branch to skip.
+ */
+function resolvedRatio(ratio: number | null): number {
+  if (ratio === null) throw new Error('expected a resolved contrast ratio, got null');
+  return ratio;
+}
+
 // ============================================================================
 // computeContrastRatio - Pure Math Tests
 // ============================================================================
@@ -88,7 +97,7 @@ describe('computeContrastRatio', () => {
   it('should be symmetric (order of fg/bg should not matter)', () => {
     const ratio1 = computeContrastRatio('rgb(50, 100, 150)', 'rgb(200, 220, 240)');
     const ratio2 = computeContrastRatio('rgb(200, 220, 240)', 'rgb(50, 100, 150)');
-    expect(ratio1).toBeCloseTo(ratio2, 5);
+    expect(ratio1).toBeCloseTo(resolvedRatio(ratio2), 5);
   });
 
   it('should handle named colors via DOM parsing', () => {
@@ -162,7 +171,7 @@ describe('checkContrastCompliance', () => {
         fontWeight
       );
       // Should be very close to 4.5
-      if (result.ratio >= 4.5) {
+      if (resolvedRatio(result.ratio) >= 4.5) {
         expect(result.passesAA).toBe(true);
       } else {
         expect(result.passesAA).toBe(false);
@@ -195,7 +204,7 @@ describe('checkContrastCompliance', () => {
         fontWeight
       );
       // Should be around 3+ but less than 4.5
-      if (result.ratio >= 3) {
+      if (resolvedRatio(result.ratio) >= 3) {
         expect(result.passesAA).toBe(true);
       }
     });
@@ -248,7 +257,7 @@ describe('checkContrastCompliance', () => {
         fontSize,
         fontWeight
       );
-      if (result.ratio >= 3 && result.ratio < 4.5) {
+      if (resolvedRatio(result.ratio) >= 3 && resolvedRatio(result.ratio) < 4.5) {
         expect(result.passesAA).toBe(true);
         // passesAAA requires 4.5:1 for large text
         expect(result.passesAAA).toBe(false);
@@ -269,7 +278,7 @@ describe('checkContrastCompliance', () => {
       );
       // 14px bold is NOT large text (need >= 18.66px for bold threshold)
       // So AA requires 4.5:1, and this should fail
-      if (result.ratio < 4.5) {
+      if (resolvedRatio(result.ratio) < 4.5) {
         expect(result.passesAA).toBe(false);
       }
     });

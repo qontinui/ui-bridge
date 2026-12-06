@@ -32,16 +32,19 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { find } from './find';
 import { SearchEngine } from './search-engine';
 import type { RegisteredElement, ElementState } from '../core/types';
+import { trustDeveloperContent } from '../core/redaction';
 
 function defaultState(): ElementState {
   return {
     visible: true,
     enabled: true,
+    disabled: false,
+    ariaDisabled: false,
+    ariaBusy: false,
     focused: false,
     checked: false,
-    textContent: '',
-    rect: { x: 0, y: 0, width: 200, height: 30 },
-    attributes: {},
+    textContent: trustDeveloperContent(''),
+    rect: { x: 0, y: 0, width: 200, height: 30, top: 0, right: 200, bottom: 30, left: 0 },
   };
 }
 
