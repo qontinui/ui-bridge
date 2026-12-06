@@ -58,7 +58,7 @@ describe('targetRegion', () => {
     });
   });
 
-  it('widens a sliver inside one pixel to that pixel, never null', () => {
+  it('widens a sliver inside one pixel to that pixel', () => {
     // 0.2 x 0.2 css px -> device 0.2..0.6 on each axis: inside pixel (0, 0).
     expect(
       targetRegion({ x: 24.1, y: 16.1, width: 0.2, height: 0.2 }, CANVAS, TWICE, TARGET)
@@ -72,11 +72,27 @@ describe('targetRegion', () => {
     });
   });
 
-  it('answers null when the bounds touch no pixel: wholly outside the target, or a line along pixel edges', () => {
+  it('answers null when the bounds overlap no pixel: wholly outside the target, or a line along pixel edges', () => {
     expect(
       targetRegion({ x: 700, y: 20, width: 10, height: 10 }, CANVAS, TWICE, TARGET)
     ).toBeNull();
     expect(targetRegion({ x: 30, y: 20, width: 0, height: 10 }, CANVAS, TWICE, TARGET)).toBeNull();
+  });
+
+  it('moves an edge within 1e-6 device px of a pixel edge onto it, never outward', () => {
+    // Device x is (css x - 24) * 2. A sliver at device x 0.9999995..0.9999999,
+    // inside pixel 0, lies within 1e-6 of its right edge: no pixel.
+    expect(
+      targetRegion({ x: 24.49999975, y: 16, width: 0.0000002, height: 1 }, CANVAS, TWICE, TARGET)
+    ).toBeNull();
+    // So does one at device x 0.0000001..0.0000005, within 1e-6 of its left edge.
+    expect(
+      targetRegion({ x: 24.00000005, y: 16, width: 0.0000002, height: 1 }, CANVAS, TWICE, TARGET)
+    ).toBeNull();
+    // Bounds from device x 0.9999995 to 3 cover pixel 0 by 5e-7 only: it is out.
+    expect(
+      targetRegion({ x: 24.49999975, y: 16, width: 1.00000025, height: 1 }, CANVAS, TWICE, TARGET)
+    ).toEqual({ x: 1, y: 0, width: 2, height: 2 });
   });
 
   it('answers null for a scale that is not a positive number', () => {
