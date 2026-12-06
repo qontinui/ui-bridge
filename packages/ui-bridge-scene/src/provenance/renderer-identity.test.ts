@@ -1,21 +1,25 @@
 /**
  * Renderer identity (`rendererIdentity`): the unmasked WebGL renderer string,
- * or the WebGPU adapter's info in spike S1's spelling, with the backend; kept
- * once read, so a context lost later still names the renderer that drew.
+ * or the WebGPU adapter's info in spike S1's spelling, with the backend. Read
+ * afresh each time, so a context restored on another adapter names the new
+ * one; the last identity read answers only for a read that names nothing, so
+ * a context lost later still names the renderer that drew.
  */
 import { describe, expect, it } from 'vitest';
 import { rendererIdentity } from './provenance';
 
 const UNMASKED_RENDERER_WEBGL = 0x9246;
 
-/** A WebGL context that names `renderer` until it is lost. */
+/** A WebGL context that names `renderer` (which a restore may change) until it is lost. */
 function webglContext(renderer: string) {
   const ctx = {
     lost: false,
+    renderer,
     isContextLost: () => ctx.lost,
     getExtension: (name: string) =>
       !ctx.lost && name === 'WEBGL_debug_renderer_info' ? { UNMASKED_RENDERER_WEBGL } : null,
-    getParameter: (id: number) => (!ctx.lost && id === UNMASKED_RENDERER_WEBGL ? renderer : null),
+    getParameter: (id: number) =>
+      !ctx.lost && id === UNMASKED_RENDERER_WEBGL ? ctx.renderer : null,
   };
   return ctx;
 }
@@ -71,6 +75,34 @@ describe('rendererIdentity', () => {
     expect(rendererIdentity(gl).renderer).toBe('Fake GPU');
     ctx.lost = true;
     expect(rendererIdentity(gl)).toEqual({ renderer: 'Fake GPU', backend: 'webgl2' });
+  });
+
+  it('names the adapter a context was restored on, not the one it was lost on', () => {
+    const ctx = webglContext('ANGLE (NVIDIA GeForce)');
+    const gl = { isWebGLRenderer: true, getContext: () => ctx };
+    expect(rendererIdentity(gl).renderer).toBe('ANGLE (NVIDIA GeForce)');
+    ctx.lost = true;
+    expect(rendererIdentity(gl).renderer).toBe('ANGLE (NVIDIA GeForce)');
+    // Restored on a software renderer after a driver reset.
+    ctx.renderer = 'ANGLE (Google, SwiftShader driver)';
+    ctx.lost = false;
+    expect(rendererIdentity(gl)).toEqual({
+      renderer: 'ANGLE (Google, SwiftShader driver)',
+      backend: 'webgl2',
+    });
+  });
+
+  it("names the adapter a WebGPURenderer's new device reports", () => {
+    const backend: { device: { adapterInfo: Record<string, string> } } = {
+      device: { adapterInfo: { ...ADAPTER } },
+    };
+    const gl = { isWebGPURenderer: true, backend };
+    expect(rendererIdentity(gl)).toEqual({ renderer: S1_WEBGPU, backend: 'webgpu' });
+    backend.device = { adapterInfo: { vendor: 'nvidia', architecture: 'ampere' } };
+    expect(rendererIdentity(gl)).toEqual({
+      renderer: 'WebGPU: vendor=nvidia; architecture=ampere; device=; description=',
+      backend: 'webgpu',
+    });
   });
 
   it('does not keep an unreadable identity: a later read can still name the renderer', () => {
