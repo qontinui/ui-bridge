@@ -14,6 +14,7 @@ import { render, cleanup } from '@testing-library/react';
 import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { waitForScan } from './scan-wait';
 
 let mockBridge: UIBridgeContextValue | null = null;
 vi.mock('../UIBridgeProvider', () => ({
@@ -45,6 +46,11 @@ function SlowHarness({ option }: { option: number }) {
   return null;
 }
 
+/**
+ * Past both debounces (0 ms) and the observer's microtask, with headroom. Only a
+ * STAYS-PUT check settles on it (see `./scan-wait`); a check that a pass ran
+ * polls for what it produced with `waitForScan`.
+ */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
 
 describe('useAutoRegister: content rows a cap refused', () => {
@@ -82,9 +88,10 @@ describe('useAutoRegister: content rows a cap refused', () => {
     render(<Harness />);
     // Mounted, content queued, no pass yet: UNKNOWN, not 0.
     expect(dropped()).toBeUndefined();
-    await settle();
-    expect(contentRows()).toHaveLength(2);
-    expect(dropped()).toBe(0);
+    await waitForScan(() => {
+      expect(contentRows()).toHaveLength(2);
+      expect(dropped()).toBe(0);
+    });
   });
 
   it('a page with no content to queue is measured at once', () => {
@@ -110,8 +117,7 @@ describe('useAutoRegister: content rows a cap refused', () => {
   it('an unmounted hook withdraws its count', async () => {
     document.body.innerHTML = '<p>One</p><p>Two</p><p>Three</p><p>Four</p><p>Five</p>';
     const view = render(<Harness />);
-    await settle();
-    expect(dropped()).toBe(2);
+    await waitForScan(() => expect(dropped()).toBe(2));
     view.unmount();
     expect(dropped()).toBe(0);
   });
@@ -119,8 +125,7 @@ describe('useAutoRegister: content rows a cap refused', () => {
   it('a disabled hook withdraws its count', async () => {
     document.body.innerHTML = '<p>One</p><p>Two</p><p>Three</p><p>Four</p><p>Five</p>';
     const view = render(<Harness />);
-    await settle();
-    expect(dropped()).toBe(2);
+    await waitForScan(() => expect(dropped()).toBe(2));
     view.rerender(<Harness enabled={false} />);
     expect(dropped()).toBe(0);
   });
@@ -133,36 +138,39 @@ describe('useAutoRegister: content rows a cap refused', () => {
         <Harness />
       </>
     );
-    await settle();
     // Between them the two caps (3 + 3) hold all five, so nothing is dropped,
     // though the first hook refused two the second then registered.
-    expect(contentRows()).toHaveLength(5);
-    expect(dropped()).toBe(0);
+    await waitForScan(() => {
+      expect(contentRows()).toHaveLength(5);
+      expect(dropped()).toBe(0);
+    });
   });
 
   it('after auth-complete clears the registry, the count is UNKNOWN until re-measured', async () => {
     document.body.innerHTML = '<p>One</p><p>Two</p><p>Three</p><p>Four</p><p>Five</p>';
     render(<Harness />);
-    await settle();
-    expect(dropped()).toBe(2);
+    await waitForScan(() => expect(dropped()).toBe(2));
     window.dispatchEvent(new Event('ui-bridge-auth-complete'));
     expect(dropped()).toBeUndefined();
-    await settle();
     // The reset kept the hook's three rows and re-queued the two it refused, so
     // the content pass it armed measures them again.
-    expect(contentRows()).toHaveLength(3);
-    expect(dropped()).toBe(2);
+    await waitForScan(() => {
+      expect(contentRows()).toHaveLength(3);
+      expect(dropped()).toBe(2);
+    });
   });
 
   it('at the cap, the snapshot states exactly how many registrable rows were refused', async () => {
     document.body.innerHTML = '<p>One</p><p>Two</p><p>Three</p><p>Four</p><p>Five</p>';
     render(<Harness />);
-    await settle();
-    expect(contentRows()).toHaveLength(3);
-    expect(dropped()).toBe(2);
+    await waitForScan(() => {
+      expect(contentRows()).toHaveLength(3);
+      expect(dropped()).toBe(2);
+    });
 
     // A rescan that changes nothing counts the same two again, not four.
     document.body.setAttribute('class', 'rescan');
+    // Stays put: the count is still two once the rescan's pass has run.
     await settle();
     expect(dropped()).toBe(2);
 
@@ -170,29 +178,30 @@ describe('useAutoRegister: content rows a cap refused', () => {
     const late = document.createElement('p');
     late.textContent = 'Six';
     document.body.appendChild(late);
+    await waitForScan(() => expect(dropped()).toBe(3));
+    // Stays put: the refused element still has no row once the passes have run.
     await settle();
     expect(hasRow(late)).toBe(false);
-    expect(dropped()).toBe(3);
   });
 
   it('when the cap frees up, a refused row gets a row and leaves the count', async () => {
     document.body.innerHTML = '<p>One</p><p>Two</p><p>Three</p><p>Four</p><p>Five</p>';
     render(<Harness />);
-    await settle();
+    await waitForScan(() => expect(dropped()).toBe(2));
     const refused = paragraphs().filter((el) => !hasRow(el));
     expect(refused).toHaveLength(2);
     expect(dropped()).toBe(2);
 
     // Removing a held row frees one place; a refused element takes it.
     paragraphs().find(hasRow)!.remove();
-    await settle();
-    expect(contentRows()).toHaveLength(3);
-    expect(refused.filter(hasRow)).toHaveLength(1);
-    expect(dropped()).toBe(1);
+    await waitForScan(() => {
+      expect(contentRows()).toHaveLength(3);
+      expect(refused.filter(hasRow)).toHaveLength(1);
+      expect(dropped()).toBe(1);
+    });
 
     // A refused element that leaves the page leaves the count.
     refused.find((el) => !hasRow(el))!.remove();
-    await settle();
-    expect(dropped()).toBe(0);
+    await waitForScan(() => expect(dropped()).toBe(0));
   });
 });
