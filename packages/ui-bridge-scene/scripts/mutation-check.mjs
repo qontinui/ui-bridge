@@ -52,7 +52,9 @@
  *      does not pass it.
  *
  * EXIT CODES. Every failure the script foresees exits with a code of its own
- * and says why in one line. Exit 1 is kept for a mutant that survived.
+ * and says why in one line. Exit 1 is kept for a mutant that survived. When
+ * several of the causes below hold, the first that applies decides: 4, then
+ * 128 + n, then 3, and only then a verdict from the report.
  *
  *   0        killed: a test the mutant must fail failed.
  *   1        survived: at least one test the mutant must fail ran, and none
@@ -109,15 +111,15 @@
  * is not empty {@link KILL_GRACE_MS} after the SIGKILL, the script says so and
  * restores anyway.
  *
- * SIGNALS. SIGINT, SIGTERM and SIGHUP received from the moment the source is
- * mutated until it is restored do not end the script there: the first one ends
- * the suite as above, step 4 restores and checks every mutated file, and only
- * then does the script exit, with 128 + that signal's number. This holds for a
- * signal sent to this process alone as for one sent to its process group
- * (Ctrl-C in a terminal, a CI runner cancelling the step). The suite, in a
- * group and session of its own, receives neither; it receives only the SIGTERM
- * this script sends. Once the source is restored, the three signals act as
- * usual again.
+ * SIGNALS. SIGINT, SIGTERM, SIGHUP and SIGQUIT received from the moment the
+ * source is mutated until it is restored do not end the script there: the first
+ * one ends the suite as above, step 4 restores and checks every mutated file,
+ * and only then does the script exit, with 128 + that signal's number, unless a
+ * file could not be restored (exit 4). This holds for a signal sent to this
+ * process alone as for one sent to its process group (Ctrl-C in a terminal, a
+ * CI runner cancelling the step). The suite, in a group and session of its own,
+ * receives neither; it receives only the SIGTERM this script sends. Once the
+ * source is restored, the four signals act as usual again.
  *
  * NOT GUARANTEED. SIGKILL cannot be caught: a script killed that way leaves the
  * mutant in place, its report directory under the temp directory, and its suite
@@ -126,12 +128,15 @@
  * finds the mutant's `MUTANT` marker, until the source is restored
  * (`git checkout -- <file>`). Nothing stops another writer from editing a
  * mutated file during the run. An edit still in place when the suite is over
- * makes the run UNKNOWN (exit 3): the restore leaves a file holding its
- * original as it is, and overwrites any other edit. An edit undone before the
- * suite is over goes unseen. A process the suite starts in another group
- * (Chromium) is ended by whatever started it, not by this script. On Windows
- * there are no process groups: the timeout and a held signal end only `npx`,
- * and what it started may outlive the script.
+ * makes the run UNKNOWN (exit 3, unless a file cannot be restored or a held
+ * signal ended the run first). The restore leaves a file holding its original
+ * as it is. It keeps any other edit beside the file, as
+ * `<file>.mutation-check-<pid>.edited`, which it names, before writing the
+ * original over it; a file it cannot restore is named in a RESTORE FAILED line
+ * (exit 4). An edit undone before the suite is over goes unseen. A process the
+ * suite starts in another group (Chromium) is ended by whatever started it, not
+ * by this script. On Windows there are no process groups: the timeout and a
+ * held signal end only `npx`, and what it started may outlive the script.
  *
  * TEST-ONLY SEAM. `UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS`, a positive whole
  * number of milliseconds, replaces {@link RUN_TIMEOUT_MS}'s ten minutes. Only
@@ -168,7 +173,7 @@ const GROUP_POLL_MS = 50;
 /** Whether the suite runs in a process group of its own: everywhere but Windows. */
 const GROUPS = process.platform !== 'win32';
 /** The signals that, while the source is mutated, are held until it is restored. */
-const HELD_SIGNALS = /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP']);
+const HELD_SIGNALS = /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']);
 
 /** The vitest arguments and environment of each suite. */
 const SUITES = {
@@ -552,8 +557,11 @@ try {
     const path = join(PACKAGE_DIR, file);
     /** @type {string | null} */
     let held = null;
+    /** @type {string | null} */
+    let text = null;
     try {
-      held = sha256(readFileSync(path, 'utf8'));
+      text = readFileSync(path, 'utf8');
+      held = sha256(text);
     } catch {
       // Rewritten below, which says why it cannot be.
     }
@@ -562,9 +570,19 @@ try {
     // mutant: the run is UNKNOWN, whatever the report says (step 4).
     const mutantSha = written.get(file);
     if (mutantSha !== undefined && held !== mutantSha) {
-      let now = `held neither its mutant nor its original (sha256 ${held})`;
-      if (held === sha) now = `held its original again (sha256 ${sha})`;
+      let now = `held its original again (sha256 ${sha})`;
       if (held === null) now = 'could not be read';
+      if (text !== null && held !== sha) {
+        // Another writer's edit: keep it, since the restore writes over it.
+        const kept = `${path}.mutation-check-${process.pid}.edited`;
+        now = `held neither its mutant nor its original (sha256 ${held})`;
+        try {
+          writeFileSync(kept, text, { flag: 'wx' });
+          now += `; kept it as ${kept}`;
+        } catch (error) {
+          now += `; it could not be kept: ${reason(error)}`;
+        }
+      }
       console.error(`${LOG} MUTANT GONE: ${path} ${now}`);
       lost.push(path);
     }
