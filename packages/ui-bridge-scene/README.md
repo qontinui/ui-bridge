@@ -70,6 +70,38 @@ answer (`code: 'point_outside_canvas'`), with the code and its fields in
 `failureDetails.context` and a readable `error` message. Match the `code`,
 never the message.
 
+### Batching scene actions
+
+The control batch (`POST /control/batch-execute`) runs a scene's component
+actions beside the reads around them, in one request and in order, through its
+`componentAction` step. A step is the body of `POST
+/control/component/:id/action/:actionId` with the two ids beside it:
+
+```json
+{
+  "actions": [
+    { "type": "componentAction", "componentId": "scene:city", "actionId": "time.freeze" },
+    {
+      "type": "componentAction",
+      "componentId": "scene:city",
+      "actionId": "camera.set",
+      "params": { "position": [14, 3, 8], "target": [14, 0.5, 0], "fov": 50 }
+    },
+    {
+      "type": "componentAction",
+      "componentId": "scene:city",
+      "actionId": "time.step",
+      "params": { "n": 3 }
+    },
+    { "type": "snapshot" }
+  ]
+}
+```
+
+The snapshot step reads the scene after the three steps before it. A refusal
+fails its step with its own typed code and, under the default `stop_on_error`,
+stops the batch: `time.step` before `time.freeze` ends it with `time_not_frozen`.
+
 ## Time control (development only)
 
 ```ts

@@ -4237,8 +4237,8 @@ export const MAX_BATCH_SIZE = 50;
  * server-side batch endpoint (`POST /ui-bridge/batch`).
  *
  * This is distinct from the SDK's `controlBatch` command
- * (`./control-batch.ts`), which runs action / wait / snapshot steps in the
- * page. This function sends operations to the Rust relay server, which dispatches each operation through its
+ * (`./control-batch.ts`), which runs action / componentAction / wait / snapshot
+ * steps in the page. This function sends operations to the Rust relay server, which dispatches each operation through its
  * standard IPC path (including circuit breaker, concurrency, and timeout logic).
  *
  * @param baseUrl - Base URL of the UI Bridge server (e.g., "http://localhost:1420")

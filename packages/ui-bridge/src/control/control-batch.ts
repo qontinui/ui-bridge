@@ -1,18 +1,22 @@
 /**
  * `controlBatch` — the ONE batch contract, run the same way on every transport.
  *
- * A batch is an ordered list of `action` / `wait` / `snapshot` steps sent as a
- * single command. Two transports serve it and both compose this module:
+ * A batch is an ordered list of `action` / `componentAction` / `wait` /
+ * `snapshot` steps sent as a single command. Two transports serve it and both
+ * compose this module:
  *
  *   - the in-page dispatcher (`react/commandHandlers.ts`, `case 'controlBatch'`),
  *     which every relayed command and the injected runtime's exec mode reach.
- *     Its `runAction` / `snapshot` are the dispatcher's own
- *     `executeElementAction` / `getControlSnapshot`, so every per-action rule of
- *     the browser path (settling, the payload grammar, redaction, hover
- *     auto-release) applies to a batched step unchanged;
+ *     Its `runAction` / `runComponentAction` / `snapshot` are the dispatcher's
+ *     own `executeElementAction` / `executeComponentAction` /
+ *     `getControlSnapshot`, so every per-action rule of the browser path
+ *     (settling, the payload grammar, redaction, hover auto-release, the
+ *     component action's effect verification) applies to a batched step
+ *     unchanged;
  *   - the in-process handler (`server/handlers.ts`, `controlBatch`), whose
- *     `runAction` is its `executeElementAction` handler and whose `snapshot` is
- *     `registry.createSnapshot()`.
+ *     `runAction` is its `executeElementAction` handler, whose
+ *     `runComponentAction` is its `executeComponentAction` handler and whose
+ *     `snapshot` is `registry.createSnapshot()`.
  *
  * Until this module existed the relay sent `controlBatch` to browser tabs that
  * had no case for it (`Unknown command action: controlBatch`), and a second
@@ -31,15 +35,32 @@
  *     `total: 0`;
  *   - the stop flag is the first BOOLEAN among `stop_on_error`, `stopOnError`
  *     and `stopOnFailure`; default `true`;
- *   - a step is `{"type":"wait","ms":<n>}`, `{"type":"snapshot"}` or
- *     `{"type":"action", …element-action payload}`, each with an optional
- *     string `label` that is echoed on its result. The action payload is read
- *     by the dispatcher's own grammar (`readElementActionPayload`,
- *     `react/element-command-payload.ts`): the canonical `{id, request}`, the
- *     `elementId` spelling, or a flat request. The SDK's historical
- *     `element_id` is accepted here as a further id spelling, by mapping it to
- *     `id` before that grammar runs — the grammar's own id keys are NOT
- *     widened, so every other transport reads exactly what it read before.
+ *   - a step is `{"type":"wait","ms":<n>}`, `{"type":"snapshot"}`,
+ *     `{"type":"action", …element-action payload}` or
+ *     `{"type":"componentAction","componentId":"<id>","actionId":"<actionId>",
+ *     …component-action request}`, each with an optional string `label` that is
+ *     echoed on its result. The action payload is read by the dispatcher's own
+ *     grammar (`readElementActionPayload`, `react/element-command-payload.ts`):
+ *     the canonical `{id, request}`, the `elementId` spelling, or a flat
+ *     request. The SDK's historical `element_id` is accepted here as a further
+ *     id spelling, by mapping it to `id` before that grammar runs — the
+ *     grammar's own id keys are NOT widened, so every other transport reads
+ *     exactly what it read before;
+ *   - a `componentAction` step IS the body of `POST
+ *     /control/component/:id/action/:actionId`, with the two ids beside it
+ *     instead of in the URL. That body is read by the route's own reader,
+ *     `componentActionInvocation` (`server/component-action-invocation.ts`), so
+ *     a step forwards the request whole: `params` (or the flat keys an action's
+ *     `paramSchema` advertises), `requestId`, `timeoutMs` and `verifyEffect`
+ *     reach the executor as they do over the route, and `tabId`, `targetTabId`
+ *     and `__callerUserId` never become params. This module keeps no field list
+ *     of its own. A param named `type`, `label`, `componentId` or `actionId`
+ *     cannot be written flat, because the step reads those keys itself: it goes
+ *     under `params`. The action then runs through the executor every other
+ *     component-action door runs through, so its effect class, any dev-controls
+ *     refusal its handler answers and `effectVerification` apply unchanged, and
+ *     a refused action (`success: false`) fails the step with its own answer in
+ *     `data`, as an `action` step's does.
  *
  * A malformed step never throws and never refuses the batch: it fails AS THAT
  * STEP, with an `INVALID_REQUEST` answer naming the step grammar.
@@ -69,12 +90,14 @@
  */
 
 import { mapInternalErrorCode } from '../diagnostics';
+import { componentActionInvocation } from '../server/component-action-invocation';
 import { describeInnerFailure } from '../server/inner-failure';
 import {
   readElementActionPayload,
   type ElementActionCommandPayload,
   type ElementActionRequest,
 } from '../react/element-command-payload';
+import type { ComponentActionRequest } from './types';
 
 // ============================================================================
 // Types
@@ -97,6 +120,23 @@ export interface ControlBatchActionStep {
   [field: string]: unknown;
 }
 
+/**
+ * A component action step. Beside `type` / `label` / `componentId` / `actionId`
+ * it IS the body of `POST /control/component/:id/action/:actionId`: the fields
+ * of `ComponentActionRequest` but `action` (which `actionId` names), and any
+ * flat key an action's `paramSchema` advertises.
+ */
+export interface ControlBatchComponentActionStep extends Omit<ComponentActionRequest, 'action'> {
+  type: 'componentAction';
+  /** Echoed on the step's result. */
+  label?: string;
+  /** The component the action is registered on (`scene:city`). */
+  componentId: string;
+  /** The component action to run (`time.freeze`). */
+  actionId: string;
+  [field: string]: unknown;
+}
+
 export interface ControlBatchWaitStep {
   type: 'wait';
   /** Milliseconds to sleep: a finite, non-negative number. */
@@ -112,6 +152,7 @@ export interface ControlBatchSnapshotStep {
 /** One step of a `controlBatch` request. */
 export type ControlBatchStep =
   | ControlBatchActionStep
+  | ControlBatchComponentActionStep
   | ControlBatchWaitStep
   | ControlBatchSnapshotStep;
 
@@ -164,9 +205,27 @@ export interface ControlBatchResponse {
   code?: string;
 }
 
+/**
+ * What a transport runs for one `componentAction` step: the component, the
+ * action, and the request exactly as the route's own reader
+ * (`componentActionInvocation`) made it from the step's body, so
+ * `request.action === actionId` and the routing keys are already gone.
+ */
+export interface ControlBatchComponentActionPayload {
+  componentId: string;
+  actionId: string;
+  request: ComponentActionRequest;
+}
+
 /** A step as read: runnable, or a refusal that fails as that step. */
 export type ControlBatchParsedStep =
   | { kind: 'action'; type: 'action'; label?: string; payload: ElementActionCommandPayload }
+  | {
+      kind: 'componentAction';
+      type: 'componentAction';
+      label?: string;
+      payload: ControlBatchComponentActionPayload;
+    }
   | { kind: 'wait'; type: 'wait'; label?: string; ms: number }
   | { kind: 'snapshot'; type: 'snapshot'; label?: string }
   | { kind: 'invalid'; type: string; label?: string; message: string; elementId: string };
@@ -180,6 +239,12 @@ export type ControlBatchReading =
 export interface ControlBatchDeps {
   /** Run one element action; resolves with its answer (a `success: false` answer is a failed step). */
   runAction: (payload: ElementActionCommandPayload) => Promise<unknown>;
+  /**
+   * Run one component action; resolves with its answer (a `success: false`
+   * answer is a failed step). The request is whole: a transport hands it to
+   * its component-action executor as it is, and never reads it by field name.
+   */
+  runComponentAction: (payload: ControlBatchComponentActionPayload) => Promise<unknown>;
   /** Take a snapshot; its value is the step's `data`. */
   snapshot: () => unknown;
   /** A monotonic clock in milliseconds, for `durationMs`. */
@@ -194,6 +259,9 @@ export interface ControlBatchDeps {
 export const CONTROL_BATCH_STEP_SHAPE =
   '{"type":"action","id":"<elementId>","request":{"action":"<action>", …}} ' +
   '(also "elementId" or "element_id" in place of "id", or a flat request beside "action"), ' +
+  '{"type":"componentAction","componentId":"<componentId>","actionId":"<actionId>","params":{…}} ' +
+  '(also "requestId", "timeoutMs" and "verifyEffect" beside "params", as on ' +
+  'POST /control/component/:id/action/:actionId), ' +
   '{"type":"wait","ms":<milliseconds>} or {"type":"snapshot"}, each with an optional string "label"';
 
 /**
@@ -215,7 +283,8 @@ export const MAX_BATCH_TOTAL_WAIT_MS = 60_000;
 
 /** The request grammar, as a refusal quotes it. */
 export const CONTROL_BATCH_REQUEST_SHAPE =
-  '{"actions":[<step>, …]} (alias "steps"), with an optional boolean ' +
+  '{"actions":[<step>, …]} (alias "steps"), each step an "action", "componentAction", ' +
+  '"wait" or "snapshot" step, with an optional boolean ' +
   '"stop_on_error" (also "stopOnError" / "stopOnFailure"; default true)';
 
 const STEP_ARRAY_KEYS = ['actions', 'steps'] as const;
@@ -257,6 +326,13 @@ function unreadKeys(step: Record<string, unknown>, own: readonly string[]): stri
   return Object.keys(step).filter(
     (key) => !COMMON_STEP_KEYS.has(key) && !own.includes(key) && step[key] !== undefined
   );
+}
+
+/** Why `value` cannot name a component or an action: missing, or not a non-empty string. */
+function idProblem(key: string, value: unknown): string | undefined {
+  if (typeof value === 'string' && value.length > 0) return undefined;
+  if (value === undefined) return `"${key}" is missing`;
+  return `"${key}" must be a non-empty string, got ${value === '' ? 'an empty string' : describeKind(value)}`;
 }
 
 function readStep(raw: unknown, index: number): ControlBatchParsedStep {
@@ -323,6 +399,47 @@ function readStep(raw: unknown, index: number): ControlBatchParsedStep {
       );
     }
     return { kind: 'snapshot', type: 'snapshot', ...withLabel };
+  }
+
+  if (raw.type === 'componentAction') {
+    const problems = [
+      idProblem('componentId', raw.componentId),
+      idProblem('actionId', raw.actionId),
+    ];
+    // The route's reader drops a `params` that is not an object, and a request
+    // that lost its arguments that way would run the action without them. A
+    // JSON `null` is "no params", as it is there.
+    if (raw.params !== undefined && raw.params !== null && !isPlainObject(raw.params)) {
+      problems.push(`"params" must be an object, got ${describeKind(raw.params)}`);
+    }
+    const found = problems.filter((problem) => problem !== undefined);
+    if (found.length > 0) {
+      return invalidStep(
+        index,
+        type,
+        label,
+        found.join('; '),
+        typeof raw.componentId === 'string' ? raw.componentId : ''
+      );
+    }
+    const componentId = raw.componentId as string;
+    const actionId = raw.actionId as string;
+    // What remains once the step's own keys are set aside IS the route's body.
+    const body = Object.fromEntries(
+      Object.keys(raw)
+        .filter((key) => !COMMON_STEP_KEYS.has(key) && key !== 'componentId' && key !== 'actionId')
+        .map((key) => [key, raw[key]])
+    );
+    return {
+      kind: 'componentAction',
+      type: 'componentAction',
+      ...withLabel,
+      payload: {
+        componentId,
+        actionId,
+        request: componentActionInvocation(actionId, body).request,
+      },
+    };
   }
 
   if (raw.type === 'action') {
@@ -458,6 +575,8 @@ async function answerStep(step: ControlBatchParsedStep, deps: ControlBatchDeps):
       return await deps.snapshot();
     case 'action':
       return await deps.runAction(step.payload);
+    case 'componentAction':
+      return await deps.runComponentAction(step.payload);
   }
 }
 

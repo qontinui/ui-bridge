@@ -444,13 +444,42 @@ result:
   or `elementId` / the historical `element_id` in place of `id`, or a flat
   `{ type:"action", element_id, action, params? }`. Dispatched through the same
   path as `POST /control/element/:id/action`.
+- `componentAction` — `{ type:"componentAction", componentId, actionId, params? }`.
+  The body of `POST /control/component/:id/action/:actionId`, with the two ids
+  beside it instead of in the URL: `params`, or the flat keys the action's
+  `paramSchema` advertises (an explicit `params` wins), and the request fields
+  `requestId`, `timeoutMs` and `verifyEffect`, which reach the executor as they
+  do over the route. `tabId`, `targetTabId` and `__callerUserId` never become
+  params. A param named `type`, `label`, `componentId` or `actionId` goes under
+  `params`, since the step reads those keys itself. A refused action fails the
+  step with its own answer in `data` and its own code, so a scene's
+  `time.step` before `time.freeze` stops the batch with `time_not_frozen`.
 - `wait` — `{ type:"wait", ms }`. Plain `setTimeout`.
 - `snapshot` — `{ type:"snapshot" }`. Captures the current registry snapshot
   and returns it as that step's `data`.
 
 A malformed step fails as that step (`INVALID_REQUEST` in its `data`, code
-`UB-VALIDATION-ERROR`); it never fails the request. A body with neither
-`actions` nor `steps` is refused.
+`UB-VALIDATION-ERROR`) — for a `componentAction` step, one with no
+`componentId` or `actionId`, or a `params` that is not an object; it never
+fails the request. A body with neither `actions` nor `steps` is refused.
+
+Component actions batch with the reads around them. This freezes a scene,
+moves its camera, advances it three frames and reads it back, in one request:
+
+```bash
+curl -s -X POST "$BASE/control/batch-execute" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "actions": [
+      { "type": "componentAction", "componentId": "scene:city", "actionId": "time.freeze" },
+      { "type": "componentAction", "componentId": "scene:city", "actionId": "camera.set",
+        "params": {"position": [14, 3, 8], "target": [14, 0.5, 0], "fov": 50} },
+      { "type": "componentAction", "componentId": "scene:city", "actionId": "time.step",
+        "params": {"n": 3} },
+      { "type": "snapshot" }
+    ]
+  }'
+```
 
 Response — a batch with a failed or skipped step is a FAILURE envelope, the
 full batch kept under `data`:

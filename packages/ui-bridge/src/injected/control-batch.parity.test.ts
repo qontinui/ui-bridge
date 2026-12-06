@@ -14,6 +14,12 @@
  * Each row asserts the same literals on both. What is compared is the
  * contract — verdict, counts, codes, per-step index / type / label / success —
  * not each step's raw answer, which is each transport's own action response.
+ *
+ * The `componentAction` step has a second table below the first, over a
+ * component registered on the page's own registry. Its rows also compare what
+ * REACHED the action's handler, in order and with its params, on each
+ * transport: one reader (`componentActionInvocation`) makes the request, and
+ * each transport runs it through the executor.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -238,4 +244,318 @@ describe('controlBatch · one contract on the page and in-process', () => {
     },
     30_000
   );
+});
+
+// ----------------------------------------------------------------------------
+// componentAction steps — the same table, over a registered component
+// ----------------------------------------------------------------------------
+
+const WORLD = 'scene:world';
+
+/** What a registered action's handler was called with. */
+interface HandlerCall {
+  action: string;
+  params: unknown;
+}
+
+/**
+ * A component that behaves like the scene time control: `time.step` refuses
+ * with a typed `time_not_frozen` until `time.freeze` has run. Registered on the
+ * page's own registry, so the page and the in-process server both reach it.
+ * `reset()` returns it to its first state, so one case runs from the same
+ * world on each transport.
+ */
+function registerWorld() {
+  const calls: HandlerCall[] = [];
+  let frozen = false;
+  let frame = 0;
+  getGlobalRegistry().registerComponent(WORLD, {
+    name: 'World',
+    actions: [
+      {
+        id: 'time.freeze',
+        effect: 'write',
+        handler: (params) => {
+          calls.push({ action: 'time.freeze', params });
+          frozen = true;
+          return { frozen };
+        },
+      },
+      {
+        id: 'time.step',
+        effect: 'write',
+        handler: (params) => {
+          calls.push({ action: 'time.step', params });
+          if (!frozen) {
+            throw Object.assign(new Error('freeze the world before stepping it'), {
+              code: 'time_not_frozen',
+            });
+          }
+          frame += (params as { n?: number }).n ?? 1;
+          return { frame };
+        },
+      },
+    ],
+  });
+  return {
+    calls,
+    reset: () => {
+      calls.length = 0;
+      frozen = false;
+      frame = 0;
+    },
+  };
+}
+
+const worldStep = (actionId: string, fields: Record<string, unknown> = {}) => ({
+  type: 'componentAction',
+  componentId: WORLD,
+  actionId,
+  ...fields,
+});
+
+const COMPONENT_CASES: Array<[string, unknown, ReturnType<typeof contract>, HandlerCall[]]> = [
+  [
+    'freeze, step with params, step with flat params, snapshot',
+    {
+      actions: [
+        worldStep('time.freeze', { label: 'hold' }),
+        worldStep('time.step', { params: { n: 3 } }),
+        worldStep('time.step', { n: 2 }),
+        { type: 'snapshot' },
+      ],
+    },
+    {
+      success: true,
+      total: 4,
+      completed: 4,
+      succeededCount: 4,
+      failedCount: 0,
+      skippedCount: 0,
+      code: undefined,
+      steps: [
+        ok(0, 'componentAction', 'hold'),
+        ok(1, 'componentAction'),
+        ok(2, 'componentAction'),
+        ok(3, 'snapshot'),
+      ],
+    },
+    [
+      { action: 'time.freeze', params: {} },
+      { action: 'time.step', params: { n: 3 } },
+      { action: 'time.step', params: { n: 2 } },
+    ],
+  ],
+  [
+    'a refused action fails its step with its own code and stops the batch',
+    { actions: [worldStep('time.step', { params: { n: 2 } }), { type: 'snapshot' }] },
+    {
+      success: false,
+      total: 2,
+      completed: 1,
+      succeededCount: 0,
+      failedCount: 1,
+      skippedCount: 1,
+      code: 'time_not_frozen',
+      steps: [failed(0, 'componentAction', 'time_not_frozen')],
+    },
+    [{ action: 'time.step', params: { n: 2 } }],
+  ],
+  [
+    'stopOnError false runs on past a refused action',
+    {
+      actions: [worldStep('time.step'), worldStep('time.freeze'), worldStep('time.step')],
+      stopOnError: false,
+    },
+    {
+      success: false,
+      total: 3,
+      completed: 3,
+      succeededCount: 2,
+      failedCount: 1,
+      skippedCount: 0,
+      code: 'time_not_frozen',
+      steps: [
+        failed(0, 'componentAction', 'time_not_frozen'),
+        ok(1, 'componentAction'),
+        ok(2, 'componentAction'),
+      ],
+    },
+    [
+      { action: 'time.step', params: {} },
+      { action: 'time.freeze', params: {} },
+      { action: 'time.step', params: {} },
+    ],
+  ],
+  [
+    'a malformed step fails as itself, and a well-formed one beside it still runs',
+    {
+      actions: [
+        { type: 'componentAction', actionId: 'time.freeze' },
+        { type: 'componentAction', componentId: WORLD },
+        { type: 'componentAction', componentId: WORLD, actionId: 'time.freeze', params: 'n=3' },
+        worldStep('time.freeze'),
+      ],
+      stop_on_error: false,
+    },
+    {
+      success: false,
+      total: 4,
+      completed: 4,
+      succeededCount: 1,
+      failedCount: 3,
+      skippedCount: 0,
+      code: 'UB-VALIDATION-ERROR',
+      steps: [
+        failed(0, 'componentAction', 'UB-VALIDATION-ERROR'),
+        failed(1, 'componentAction', 'UB-VALIDATION-ERROR'),
+        failed(2, 'componentAction', 'UB-VALIDATION-ERROR'),
+        ok(3, 'componentAction'),
+      ],
+    },
+    [{ action: 'time.freeze', params: {} }],
+  ],
+  [
+    'an unknown component stops the batch',
+    { actions: [worldStep('time.freeze', { componentId: 'scene:nope' }), { type: 'snapshot' }] },
+    {
+      success: false,
+      total: 2,
+      completed: 1,
+      succeededCount: 0,
+      failedCount: 1,
+      skippedCount: 1,
+      code: 'UB-ELEM-NOT-FOUND',
+      steps: [failed(0, 'componentAction', 'UB-ELEM-NOT-FOUND')],
+    },
+    [],
+  ],
+  [
+    'a timeoutMs on the step reaches the executor, which refuses it and runs nothing',
+    {
+      actions: [
+        worldStep('time.freeze', { timeoutMs: -5 }),
+        worldStep('time.freeze', { timeoutMs: 5000 }),
+      ],
+      stopOnFailure: false,
+    },
+    {
+      success: false,
+      total: 2,
+      completed: 2,
+      succeededCount: 1,
+      failedCount: 1,
+      skippedCount: 0,
+      code: 'UB-VALIDATION-ERROR',
+      steps: [failed(0, 'componentAction', 'UB-VALIDATION-ERROR'), ok(1, 'componentAction')],
+    },
+    [{ action: 'time.freeze', params: {} }],
+  ],
+];
+
+describe('controlBatch componentAction step · one contract on the page and in-process', () => {
+  let world: ReturnType<typeof registerWorld>;
+
+  beforeEach(() => {
+    world = registerWorld();
+  });
+
+  it.each(COMPONENT_CASES)(
+    '%s',
+    async (_name, request, expected, expectedCalls) => {
+      const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
+      expect(contract(page)).toEqual(expected);
+      expect(world.calls).toEqual(expectedCalls);
+
+      world.reset();
+      const envelope = await handlers.controlBatch(request as never);
+      expect(envelope.success).toBe(expected.success);
+      expect(envelope.code).toBe(expected.code);
+      const inProcess = envelope.data as ControlBatchResponse;
+      expect(contract(inProcess)).toEqual(expected);
+      if (!expected.success) expect(envelope.error).toBe(inProcess.error);
+      expect(world.calls).toEqual(expectedCalls);
+    },
+    30_000
+  );
+
+  it('an unknown action on a known component fails its step and stops the batch', async () => {
+    // Each transport names the cause in its own code today (the in-page
+    // `executeComponentAction` answers a bare failure, the executor a
+    // `failureDetails`), so the contract pinned here is the verdict, not a code.
+    const request = { actions: [worldStep('time.warp'), { type: 'snapshot' }] };
+    const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
+    const envelope = await handlers.controlBatch(request as never);
+    const inProcess = envelope.data as ControlBatchResponse;
+    for (const batch of [page, inProcess]) {
+      expect(batch).toMatchObject({
+        success: false,
+        total: 2,
+        completed: 1,
+        failedCount: 1,
+        skippedCount: 1,
+      });
+      expect(batch.results[0]).toMatchObject({
+        index: 0,
+        type: 'componentAction',
+        success: false,
+        error: expect.stringContaining('time.warp'),
+      });
+    }
+    expect(world.calls).toEqual([]);
+  });
+
+  it('a malformed step names what is wrong with it, on both transports', async () => {
+    const request = {
+      actions: [
+        { type: 'componentAction', actionId: 'time.freeze' },
+        { type: 'componentAction', componentId: WORLD },
+        { type: 'componentAction', componentId: WORLD, actionId: 'time.freeze', params: 'n=3' },
+      ],
+      stop_on_error: false,
+    };
+    const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
+    const envelope = await handlers.controlBatch(request as never);
+    for (const batch of [page, envelope.data as ControlBatchResponse]) {
+      expect(batch.results.map((r) => r.error)).toEqual([
+        expect.stringContaining('"componentId" is missing'),
+        expect.stringContaining('"actionId" is missing'),
+        expect.stringContaining('"params" must be an object, got a string'),
+      ]);
+    }
+    expect(world.calls).toEqual([]);
+  });
+
+  it('a requestId on the step is echoed by the answer on both transports', async () => {
+    const request = { actions: [worldStep('time.freeze', { requestId: 'req-7' })] };
+    const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
+    world.reset();
+    const envelope = await handlers.controlBatch(request as never);
+    for (const batch of [page, envelope.data as ControlBatchResponse]) {
+      expect(batch.success).toBe(true);
+      expect(batch.results[0].data).toMatchObject({ success: true, requestId: 'req-7' });
+    }
+  });
+
+  it('tabId, targetTabId and __callerUserId never reach the action as params', async () => {
+    const request = {
+      actions: [
+        worldStep('time.step', {
+          tabId: 'tab-1',
+          targetTabId: 'tab-2',
+          __callerUserId: 'user-1',
+          params: { n: 4, tabId: 'tab-3', nested: { __callerUserId: 'user-2', keep: 1 } },
+        }),
+      ],
+    };
+    const expectedCalls = [{ action: 'time.step', params: { n: 4, nested: { keep: 1 } } }];
+    await api.execute('controlBatch', { actions: [worldStep('time.freeze')] });
+    world.calls.length = 0;
+    await api.execute('controlBatch', request);
+    expect(world.calls).toEqual(expectedCalls);
+
+    world.calls.length = 0;
+    await handlers.controlBatch(request as never);
+    expect(world.calls).toEqual(expectedCalls);
+  });
 });

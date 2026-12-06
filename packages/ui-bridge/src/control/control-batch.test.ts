@@ -17,9 +17,11 @@ import {
   MAX_BATCH_WAIT_MS,
   readControlBatchRequest,
   runControlBatch,
+  type ControlBatchComponentActionPayload,
   type ControlBatchDeps,
 } from './control-batch';
 import type { ElementActionCommandPayload } from '../react/element-command-payload';
+import { componentActionInvocation } from '../server/component-action-invocation';
 
 const SNAPSHOT = { elements: [{ id: 'dom-go' }], timestamp: 1 };
 
@@ -32,25 +34,40 @@ function notFound(id: string) {
   };
 }
 
-/** Deps whose clock advances by 1 per read; `runAction` records what it ran. */
-function fakeDeps(answer: (p: ElementActionCommandPayload) => unknown = () => ({ success: true })) {
+/**
+ * Deps whose clock advances by 1 per read; `runAction` and `runComponentAction`
+ * record what they ran.
+ */
+function fakeDeps(
+  answer: (p: ElementActionCommandPayload) => unknown = () => ({ success: true }),
+  answerComponent: (p: ControlBatchComponentActionPayload) => unknown = () => ({ success: true })
+) {
   const ran: ElementActionCommandPayload[] = [];
+  const ranComponent: ControlBatchComponentActionPayload[] = [];
   let t = 0;
   const deps: ControlBatchDeps = {
     runAction: async (p) => {
       ran.push(p);
       return answer(p);
     },
+    runComponentAction: async (p) => {
+      ranComponent.push(p);
+      return answerComponent(p);
+    },
     snapshot: () => SNAPSHOT,
     now: () => t++,
   };
-  return { deps, ran };
+  return { deps, ran, ranComponent };
 }
 
-async function run(payload: unknown, answer?: (p: ElementActionCommandPayload) => unknown) {
-  const { deps, ran } = fakeDeps(answer);
+async function run(
+  payload: unknown,
+  answer?: (p: ElementActionCommandPayload) => unknown,
+  answerComponent?: (p: ControlBatchComponentActionPayload) => unknown
+) {
+  const { deps, ran, ranComponent } = fakeDeps(answer, answerComponent);
   const response = await runControlBatch(readControlBatchRequest(payload), deps);
-  return { response, ran };
+  return { response, ran, ranComponent };
 }
 
 const CLICK = { type: 'action', id: 'dom-go', request: { action: 'click' } };
@@ -217,7 +234,7 @@ describe('controlBatch step grammar', () => {
 
   /** Run one malformed step beside a valid one; assert it failed as itself. */
   async function refusedStep(step: unknown, problem: string, type: string) {
-    const { response, ran } = await run({
+    const { response, ran, ranComponent } = await run({
       actions: [step, { type: 'snapshot' }],
       stop_on_error: false,
     });
@@ -245,6 +262,7 @@ describe('controlBatch step grammar', () => {
     // The batch ran on: a malformed step is a failed step, never a thrown batch.
     expect(good).toMatchObject({ index: 1, type: 'snapshot', success: true });
     expect(ran).toEqual([]);
+    expect(ranComponent).toEqual([]);
     expect(response.success).toBe(false);
     expect(response.failedCount).toBe(1);
   }
@@ -375,6 +393,254 @@ describe('controlBatch step grammar', () => {
       '"label" must be a string, got a number',
       'snapshot'
     ));
+
+  it.each([
+    [{ actionId: 'time.freeze' }, '"componentId" is missing'],
+    [{ componentId: 'scene:city' }, '"actionId" is missing'],
+    [{}, '"componentId" is missing; "actionId" is missing'],
+    [
+      { componentId: 7, actionId: 'time.freeze' },
+      '"componentId" must be a non-empty string, got a number',
+    ],
+    [
+      { componentId: 'scene:city', actionId: ['x'] },
+      '"actionId" must be a non-empty string, got an array',
+    ],
+    [
+      { componentId: '', actionId: 'time.freeze' },
+      '"componentId" must be a non-empty string, got an empty string',
+    ],
+    [
+      { componentId: 'scene:city', actionId: null },
+      '"actionId" must be a non-empty string, got null',
+    ],
+    [
+      { componentId: 'c', actionId: 'a', params: 'n=3' },
+      '"params" must be an object, got a string',
+    ],
+    [{ componentId: 'c', actionId: 'a', params: [3] }, '"params" must be an object, got an array'],
+  ])('a componentAction step %j fails as that step: %s', (ids, problem) =>
+    refusedStep({ type: 'componentAction', ...ids }, problem, 'componentAction')
+  );
+
+  it('a malformed componentAction step names the component it did name', async () => {
+    const { response } = await run({
+      actions: [{ type: 'componentAction', componentId: 'scene:city' }],
+    });
+    expect(response.results[0].data).toMatchObject({
+      success: false,
+      failureDetails: { errorCode: 'INVALID_REQUEST', elementId: 'scene:city' },
+    });
+  });
+});
+
+describe('controlBatch componentAction step', () => {
+  const STEP = {
+    type: 'componentAction',
+    componentId: 'scene:city',
+    actionId: 'time.step',
+  };
+
+  it('runs {componentId, actionId, request} and echoes its label', async () => {
+    const { response, ran, ranComponent } = await run({
+      actions: [{ ...STEP, params: { n: 3 }, label: 'advance' }],
+    });
+    expect(ran).toEqual([]);
+    expect(ranComponent).toEqual([
+      {
+        componentId: 'scene:city',
+        actionId: 'time.step',
+        request: { action: 'time.step', params: { n: 3 } },
+      },
+    ]);
+    expect(response.results).toEqual([
+      {
+        index: 0,
+        type: 'componentAction',
+        label: 'advance',
+        success: true,
+        durationMs: 1,
+        data: { success: true },
+      },
+    ]);
+  });
+
+  it('forwards the request whole: params, requestId, timeoutMs and verifyEffect', async () => {
+    const body = { params: { n: 3 }, requestId: 'r-1', timeoutMs: 500, verifyEffect: false };
+    const { ranComponent } = await run({ actions: [{ ...STEP, ...body }] });
+    expect(ranComponent[0].request).toEqual({
+      action: 'time.step',
+      params: { n: 3 },
+      requestId: 'r-1',
+      timeoutMs: 500,
+      verifyEffect: false,
+    });
+    // The request IS what the route's own reader makes of the body, not a copy
+    // of its field list: a field it lists reaches the executor from a step too.
+    expect(ranComponent[0].request).toEqual(componentActionInvocation('time.step', body).request);
+  });
+
+  it('reads the flat spelling as the route does: params, with the request fields hoisted', async () => {
+    const { ranComponent } = await run({
+      actions: [{ ...STEP, actionId: 'layout.set', layoutId: 'single', timeoutMs: 40 }],
+    });
+    expect(ranComponent[0].request).toEqual({
+      action: 'layout.set',
+      params: { layoutId: 'single' },
+      timeoutMs: 40,
+    });
+  });
+
+  it('an explicit params wins over a flat key of the same name, as on the route', async () => {
+    const { ranComponent } = await run({
+      actions: [{ ...STEP, n: 1, m: 2, params: { n: 9 } }],
+    });
+    expect(ranComponent[0].request.params).toEqual({ n: 9, m: 2 });
+  });
+
+  it('strips tabId, targetTabId and __callerUserId, so none reaches the action as a param', async () => {
+    const { ranComponent } = await run({
+      actions: [
+        {
+          ...STEP,
+          tabId: 'tab-1',
+          targetTabId: 'tab-2',
+          __callerUserId: 'user-1',
+          params: { n: 3, tabId: 'tab-3', nested: { __callerUserId: 'user-2', keep: 1 } },
+        },
+      ],
+    });
+    expect(ranComponent[0].request).toEqual({
+      action: 'time.step',
+      params: { n: 3, nested: { keep: 1 } },
+    });
+  });
+
+  it("a param named like one of the step's own keys is written under params", async () => {
+    const { ranComponent } = await run({
+      actions: [{ ...STEP, params: { type: 'a', label: 'b', componentId: 'c', actionId: 'd' } }],
+    });
+    expect(ranComponent[0].request.params).toEqual({
+      type: 'a',
+      label: 'b',
+      componentId: 'c',
+      actionId: 'd',
+    });
+  });
+
+  it('a JSON null params is no params, as on the route', async () => {
+    const { response, ranComponent } = await run({ actions: [{ ...STEP, params: null }] });
+    expect(response.success).toBe(true);
+    expect(ranComponent[0].request).toEqual({ action: 'time.step', params: {} });
+  });
+
+  it('runs freeze, camera.set, step and a snapshot in order, as one batch of four results', async () => {
+    const { response, ranComponent } = await run({
+      actions: [
+        { type: 'componentAction', componentId: 'scene:city', actionId: 'time.freeze' },
+        {
+          type: 'componentAction',
+          componentId: 'scene:city',
+          actionId: 'camera.set',
+          params: { position: [6, 3, 12], target: [6, 0.5, 0] },
+        },
+        {
+          type: 'componentAction',
+          componentId: 'scene:city',
+          actionId: 'time.step',
+          params: { n: 5 },
+        },
+        { type: 'snapshot' },
+      ],
+    });
+    expect(ranComponent.map((p) => p.actionId)).toEqual(['time.freeze', 'camera.set', 'time.step']);
+    expect(response.success).toBe(true);
+    expect(response.results.map((r) => [r.index, r.type, r.success])).toEqual([
+      [0, 'componentAction', true],
+      [1, 'componentAction', true],
+      [2, 'componentAction', true],
+      [3, 'snapshot', true],
+    ]);
+    expect(response.results[3].data).toEqual(SNAPSHOT);
+  });
+
+  const REFUSED = {
+    success: false,
+    error: 'freeze the scene before stepping it',
+    code: 'time_not_frozen',
+    failureDetails: { errorCode: 'UB-ACTION-FAILED', context: { code: 'time_not_frozen' } },
+  };
+  const refuseStep = (p: ControlBatchComponentActionPayload) =>
+    p.actionId === 'time.step' ? REFUSED : { success: true };
+  const REFUSED_BATCH = [
+    { type: 'componentAction', componentId: 'scene:city', actionId: 'time.step', params: { n: 2 } },
+    { type: 'snapshot' },
+  ];
+
+  it('a refused action fails the step with its own answer in data, and stops the batch', async () => {
+    const { response, ranComponent } = await run({ actions: REFUSED_BATCH }, undefined, refuseStep);
+    expect(ranComponent).toHaveLength(1);
+    expect(response.results).toEqual([
+      {
+        index: 0,
+        type: 'componentAction',
+        success: false,
+        durationMs: 1,
+        data: REFUSED,
+        error: 'freeze the scene before stepping it',
+        code: 'time_not_frozen',
+      },
+    ]);
+    expect(response).toMatchObject({
+      success: false,
+      completed: 1,
+      total: 2,
+      succeededCount: 0,
+      failedCount: 1,
+      skippedCount: 1,
+      code: 'time_not_frozen',
+      error:
+        'controlBatch: 1 of 2 steps failed (first: step 0 (componentAction): freeze the scene before stepping it); 1 skipped after it (stop_on_error)',
+    });
+  });
+
+  it('stop_on_error: false runs the steps after a refused action', async () => {
+    const { response, ranComponent } = await run(
+      { actions: REFUSED_BATCH, stop_on_error: false },
+      undefined,
+      refuseStep
+    );
+    // The action ran and refused (its own code, not a grammar refusal), and the
+    // snapshot after it still ran.
+    expect(ranComponent).toHaveLength(1);
+    expect(response.results.map((r) => [r.type, r.success, r.code])).toEqual([
+      ['componentAction', false, 'time_not_frozen'],
+      ['snapshot', true, undefined],
+    ]);
+    expect(response.skippedCount).toBe(0);
+    expect(response.success).toBe(false);
+    expect(response.code).toBe('time_not_frozen');
+  });
+
+  it('a throwing component action fails as that step, keeping a typed code', async () => {
+    const { response } = await run({ actions: [STEP] }, undefined, () => {
+      throw Object.assign(new Error('boom'), { code: 'KABOOM' });
+    });
+    expect(response.results[0]).toEqual({
+      index: 0,
+      type: 'componentAction',
+      success: false,
+      durationMs: 1,
+      data: { success: false, error: 'boom', code: 'KABOOM' },
+      error: 'boom',
+      code: 'KABOOM',
+    });
+  });
+
+  it('a component action answering no verdict is a success, as an action step is', async () => {
+    const { response } = await run({ actions: [STEP] }, undefined, () => ({ result: 'ok' }));
+    expect(response.results[0]).toMatchObject({ success: true, data: { result: 'ok' } });
+  });
 });
 
 describe('controlBatch outcomes', () => {
