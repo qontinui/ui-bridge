@@ -63,12 +63,77 @@ Each entity is the element `scene:<sceneId>:<entityId>`. Every action's
 | ------------ | ------ | ---------------------------- | ------------------------------------------------------------------------- |
 | `pick`       | `read` | `{ x, y }` viewport CSS px   | `{ entityId \| null, distance?, point? }`; refuses `point_outside_canvas` |
 | `camera.set` | `read` | `{ position, target, fov? }` | `{ camera }`; also moves R3F's default controls' target                   |
-| `readback`   | `read` | `{ entityId }`               | refuses `readback_requires_renderer` without a GPU renderer               |
+| `readback`   | `read` | `{ entityId }`               | `{ sha256, backgroundSha256, differs, … }`; see [Readback](#readback)     |
 
 A refusal is a failed action carrying its typed code at the top level of the
 answer (`code: 'point_outside_canvas'`), with the code and its fields in
 `failureDetails.context` and a readable `error` message. Match the `code`,
 never the message.
+
+### Readback
+
+`readback` answers whether an entity put pixels on screen, from the GPU
+itself. It draws the scene three times into offscreen render targets the size
+of the drawing buffer, with the scene's own camera: with the entity, with only
+the entity hidden (the ablation), and with the entity again (the stability
+control). All three are drawn in one synchronous block, so no frame the page
+shows ever lacks the entity. It then reads the entity's region back from each
+target and hashes it with core's `hashPixelRegion` (SHA-256 of the RGBA rows,
+top to bottom). The region is the entity's projected bounds relative to the
+canvas, times the device pixel ratio, widened to whole pixels and clipped to
+the target.
+
+```json
+{
+  "entityId": "plot-3",
+  "verdict": "differs",
+  "differs": true,
+  "sha256": "9f2c…",
+  "backgroundSha256": "41d0…",
+  "region": { "x": 590, "y": 352, "width": 128, "height": 96 },
+  "target": { "width": 1280, "height": 800 },
+  "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "backend": "webgl2",
+  "frame": 42,
+  "stability": { "stable": true, "repeatSha256": "9f2c…" }
+}
+```
+
+- `verdict: 'differs'`, `differs: true`: the entity drew in its region.
+- `verdict: 'equal'`, `differs: false`: the region is the same with and without
+  it, so it drew nothing there (an entity behind a wall).
+- `verdict: 'unknown'`, `differs: null`, `unknownReason: 'unstable'`: the two
+  renders with the entity differ, so the scene does not render the same state
+  the same way twice (an animation, a shader on the clock) and no comparison
+  means anything. Both with-entity hashes are answered. Freeze the world clock
+  first (see [Time control](#time-control-development-only)).
+
+The readback never asks the renderer for `preserveDrawingBuffer` and never
+reads the canvas: what it reads is the scene, not the page. So a DOM element
+over the canvas occludes the entity in the snapshot (`occluded`, naming the
+element, with `domOcclusion: 'measured'`) while its readback still answers
+`differs`.
+
+`capabilities.readback` in the scene's snapshot entry is `true` where a three.js
+`WebGLRenderer` or `WebGPURenderer` (on WebGPU, or fallen back to WebGL2) that
+identifies itself is present. The refusals, in the order a caller can act on
+them; a refusal never carries a hash:
+
+| Code                         | When                                                                     |
+| ---------------------------- | ------------------------------------------------------------------------ |
+| `entity_not_found`           | no such entity in the scene                                              |
+| `entity_offscreen`           | the entity has no region on screen (`offscreen`, `hidden`, no pixel)     |
+| `readback_redacted`          | the scene's host is inside a `data-bridge-redact` boundary               |
+| `readback_requires_renderer` | no GPU renderer that identifies itself, or one the readback cannot drive |
+| `readback_unavailable`       | the renderer cannot be read now; its `reason` says why (below)           |
+
+`readback_unavailable`'s `reason` is `context-lost` (a lost WebGL context, or a
+lost or destroyed WebGPU device, before or during the readback; a lost context
+reads back zeros, which would hash as `differs: false`), `render-failed` (the
+renderer threw drawing a target), `read-failed` (a read rejected, came back the
+wrong size, or read nothing), `no-drawing-buffer`, or the hash's own refusal
+(`sha256_unavailable` where there is no `crypto.subtle`). Its fields also name
+the `entityId` and the `renderer`.
 
 ## Time control (development only)
 
@@ -103,6 +168,31 @@ It adds `time.freeze`, `time.step({ n })`, `time.setWorldTime({ t })` and
 `time.resume` to `scene:city`, each `effect: 'write'`. Without the dev-controls
 opt-in it registers nothing and answers `capability_unavailable_in_build`; in a
 production build its body is removed by your bundler.
+
+## Tests
+
+`npm test` runs the unit suite: React Three Fiber's test renderer, and fake
+GPU renderers for the readback. `npm run test:smoke` runs the real-browser
+smokes: the ten-boxes fixture in R3F's `<Canvas>`, bundled from source and
+opened in Playwright's Chromium under each render lane of
+`test-support/render-lane.json`. That file holds each lane's Chromium flags and
+environment, and the renderer string and backend every capture must report:
+
+- lane `a`, WebGL2 on SwiftShader;
+- lane `c`, WebGPU on SwiftShader-Vulkan, as two legs: `WebGPURenderer` on
+  WebGPU, and `WebGPURenderer` forced onto WebGL2.
+
+Spike S1's path `d`, WebGPU on lavapipe, is not a lane: it needs a lavapipe
+Vulkan driver the hosted CI runner does not have, and under the headless shell
+its WebGPU device was lost after the first presented frame. A future `d` lane
+captures by render-target readback only, and never presents a frame first.
+
+A smoke skips when no Playwright Chromium is installed
+(`npx playwright install chromium`), unless `UI_BRIDGE_REQUIRE_CHROMIUM=1`,
+which makes the missing browser a failure. CI's `Scene Bridge` workflow sets
+it, holds the smokes to a floor of passed tests, and runs
+`scripts/mutation-check.mjs readback-ablation`, which shows they fail when the
+readback stops hiding the entity.
 
 ## License
 
