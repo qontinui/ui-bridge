@@ -189,7 +189,7 @@ describe('serializeRegisteredElement — a11y projection honors §4.6', () => {
 
   it('collapses ariaLabel / accessibleName / text to the sentinel', () => {
     buildSecretButton('secret-btn');
-    const el = registry.findElement('secret-btn')!;
+    const el = registry.getElement('secret-btn')!;
     const serialized = serializeRegisteredElement(el);
 
     expect(serialized.ariaLabel).toBe(REDACTED_VALUE);
@@ -223,7 +223,7 @@ describe('serializeRegisteredElement — a11y projection honors §4.6', () => {
     container.appendChild(input);
     registry.registerElement('pw', input, { type: 'input' });
 
-    const serialized = serializeRegisteredElement(registry.findElement('pw')!);
+    const serialized = serializeRegisteredElement(registry.getElement('pw')!);
     expect(serialized.ariaLabel).toBe('Password');
     expect(serialized.accessibleName).toBe('Password');
   });
@@ -238,7 +238,7 @@ describe('serializeRegisteredElement — a11y projection honors §4.6', () => {
     container.appendChild(boundary);
     registry.registerElement('pw', input, { type: 'input' });
 
-    const serialized = serializeRegisteredElement(registry.findElement('pw')!);
+    const serialized = serializeRegisteredElement(registry.getElement('pw')!);
     expect(serialized.ariaLabel).toBe(REDACTED_VALUE);
     expect(serialized.accessibleName).toBe(REDACTED_VALUE);
     expect(JSON.stringify(serialized)).not.toContain(SECRET);
@@ -272,7 +272,7 @@ describe('serializeRegisteredElement — a11y projection honors §4.6', () => {
     container.appendChild(boundary);
     registry.registerElement('bare', bare, { type: 'generic' });
 
-    const serialized = serializeRegisteredElement(registry.findElement('bare')!);
+    const serialized = serializeRegisteredElement(registry.getElement('bare')!);
     expect(serialized.ariaLabel).toBeUndefined();
     expect(serialized.accessibleName).toBeUndefined();
     expect(serialized.text).toBeUndefined();
@@ -287,7 +287,7 @@ describe('serializeRegisteredElement — a11y projection honors §4.6', () => {
     container.appendChild(boundary);
     registry.registerElement('rolecheck', btn, { type: 'button' });
 
-    const serialized = serializeRegisteredElement(registry.findElement('rolecheck')!);
+    const serialized = serializeRegisteredElement(registry.getElement('rolecheck')!);
     expect(serialized.role).toBe('button');
     expect(serialized.id).toBe('rolecheck');
     expect(serialized.tagName).toBe('button');
@@ -311,7 +311,7 @@ describe('serializeRegisteredElement — a11y projection honors §4.6', () => {
     registry.registerElement('secret', secret, { type: 'button' });
     registry.registerElement('public', publicBtn, { type: 'button' });
 
-    const pub = serializeRegisteredElement(registry.findElement('public')!);
+    const pub = serializeRegisteredElement(registry.getElement('public')!);
     expect(pub.ariaLabel).toBe('public');
     expect(pub.accessibleName).toBe('public');
     expect(pub.text).toBe('public button');

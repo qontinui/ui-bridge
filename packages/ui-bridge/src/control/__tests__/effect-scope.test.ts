@@ -7,9 +7,21 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import {
+  scrubContentRequired,
+  verdictFromState,
+  trustDeveloperContent,
+} from '../../core/redaction';
 import { attributeConcurrentChanges, computeVerification } from '../effect-containment';
 import type { ObservabilityScope, ObservedDelta, PredictedDelta } from '../effect-types';
 import type { SemanticSnapshot, ElementChange, ElementModification } from '../../ai/types';
+
+// SemanticSnapshot fixture fields are minted the way convertElement
+// (ai/semantic-snapshot.ts) mints them: through the content scrubber against
+// the verdict of the element's state, which here carries no redaction stamp.
+// trustDeveloperContent stays only on the developer-written predicted
+// `expect:` values of effect signatures.
+const NOT_REDACTED = verdictFromState({});
 
 let snapId = 0;
 
@@ -22,18 +34,21 @@ function makeSnapshot(ids: string[]): SemanticSnapshot {
     elements: ids.map((id) => ({
       id,
       type: 'div',
-      label: id,
+      label: scrubContentRequired(id, NOT_REDACTED),
       tagName: 'div',
       actions: [],
       state: {
         visible: true,
         enabled: true,
+        disabled: false,
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: false,
         rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
-        textContent: id,
+        textContent: scrubContentRequired(id, NOT_REDACTED),
       },
       registered: true,
-      description: id,
+      description: scrubContentRequired(id, NOT_REDACTED),
       aliases: [],
       suggestedActions: [],
       category: 'interactive' as const,
@@ -44,7 +59,7 @@ function makeSnapshot(ids: string[]): SemanticSnapshot {
     elementCounts: {},
     elementsTotal: ids.length,
     elementsTruncated: false,
-  } as SemanticSnapshot;
+  };
 }
 
 function change(id: string, extra: Partial<ElementChange> = {}): ElementChange {
@@ -66,7 +81,11 @@ describe('scope narrows O ⊆ P', () => {
   it('S1: an unpredicted change outside the scope is reported, not a Surprise', () => {
     const clock = modification('shell.clock', 'textContent');
     const v = computeVerification(
-      { elementsModify: [{ criteria: { id: 'form.email' }, expect: { value: 'a@b' } }] },
+      {
+        elementsModify: [
+          { criteria: { id: 'form.email' }, expect: { value: trustDeveloperContent('a@b') } },
+        ],
+      },
       observed({ modified: [modification('form.email', 'value'), clock] }),
       SNAP,
       SNAP,
@@ -82,7 +101,11 @@ describe('scope narrows O ⊆ P', () => {
 
   it('an unpredicted change inside the scope is still a Surprise', () => {
     const v = computeVerification(
-      { elementsModify: [{ criteria: { id: 'form.email' }, expect: { value: 'a@b' } }] },
+      {
+        elementsModify: [
+          { criteria: { id: 'form.email' }, expect: { value: trustDeveloperContent('a@b') } },
+        ],
+      },
       observed({
         modified: [modification('form.email', 'value'), modification('form.name', 'value')],
       }),
@@ -98,7 +121,11 @@ describe('scope narrows O ⊆ P', () => {
 
   it('D1t: narrowToScope false reads the whole observation and reports no outOfScope', () => {
     const v = computeVerification(
-      { elementsModify: [{ criteria: { id: 'form.email' }, expect: { value: 'a@b' } }] },
+      {
+        elementsModify: [
+          { criteria: { id: 'form.email' }, expect: { value: trustDeveloperContent('a@b') } },
+        ],
+      },
       observed({
         modified: [modification('form.email', 'value'), modification('shell.clock', 'textContent')],
       }),

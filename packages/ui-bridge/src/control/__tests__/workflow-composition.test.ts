@@ -17,7 +17,7 @@ import { DefaultActionExecutor } from '../action-executor';
 import { DefaultWorkflowEngine } from '../workflow-engine';
 import { resetGlobalActionWindowRegistry } from '../action-window-registry';
 import { resetGlobalEffectStore } from '../effect-store';
-import type { Workflow } from '../../core/types';
+import type { ElementType, Workflow } from '../../core/types';
 
 describe('DefaultWorkflowEngine — D3 workflow composition', () => {
   let registry: UIBridgeRegistry;
@@ -123,7 +123,11 @@ describe('DefaultWorkflowEngine — D3 workflow composition', () => {
             el.setAttribute('data-testid', 'surprise-toast');
             container.appendChild(el);
             registry.registerElement('surprise-toast', el, {
-              type: 'alert',
+              // The composition error heuristic (`isErrorChange` in workflow-engine.ts)
+              // counts an appeared 'alert', which is not an `ElementType` member: only
+              // an untyped caller (an injected script) registers one, and this drift
+              // test feeds it on purpose to drive that arm.
+              type: 'alert' as ElementType,
               label: 'Surprise',
             });
             return { injected: true };
@@ -179,7 +183,7 @@ describe('DefaultWorkflowEngine — D3 workflow composition', () => {
             const el = document.createElement('div');
             el.setAttribute('data-testid', 'drift-div');
             container.appendChild(el);
-            registry.registerElement('drift-div', el, { type: 'div', label: 'Drift' });
+            registry.registerElement('drift-div', el, { type: 'generic', label: 'Drift' });
             return { injected: true };
           },
         },

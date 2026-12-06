@@ -6,10 +6,22 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import {
+  scrubContentRequired,
+  verdictFromState,
+  trustDeveloperContent,
+} from '../../core/redaction';
 import { attributeConcurrentChanges, computeVerification } from '../effect-containment';
 import type { ConcurrentChange, ConcurrentObservations } from '../action-window-registry';
 import type { PredictedDelta, ObservedDelta, ObservabilityScope } from '../effect-types';
 import type { SemanticSnapshot, ElementChange, ElementModification } from '../../ai/types';
+
+// SemanticSnapshot fixture fields are minted the way convertElement
+// (ai/semantic-snapshot.ts) mints them: through the content scrubber against
+// the verdict of the element's state, which here carries no redaction stamp.
+// trustDeveloperContent stays only on the developer-written predicted
+// `expect:` values of effect signatures.
+const NOT_REDACTED = verdictFromState({});
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -27,18 +39,21 @@ function makeSnapshot(elementIds: string[]): SemanticSnapshot {
     elements: elementIds.map((id) => ({
       id,
       type: 'button',
-      label: id,
+      label: scrubContentRequired(id, NOT_REDACTED),
       tagName: 'button',
       actions: ['click'],
       state: {
         visible: true,
         enabled: true,
+        disabled: false,
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: false,
         rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
-        textContent: id,
+        textContent: scrubContentRequired(id, NOT_REDACTED),
       },
       registered: true,
-      description: id,
+      description: scrubContentRequired(id, NOT_REDACTED),
       aliases: [],
       suggestedActions: [],
       category: 'interactive' as const,
@@ -320,14 +335,8 @@ describe('computeVerification — role criteria use the one role rule', () => {
   function roleMatches(role: string, change: ElementChange, id?: string): boolean {
     const predicted: PredictedDelta = { elementsAppear: [{ ...(id ? { id } : {}), role }] };
     const observed = emptyObserved({ appeared: [change] });
-    const v = computeVerification(
-      predicted,
-      observed,
-      makeSnapshot(['btn']),
-      WHOLE_PAGE,
-      'causal',
-      5
-    );
+    const pre = makeSnapshot(['btn']);
+    const v = computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
     return v.containment.predictedSubsetObserved;
   }
 
@@ -359,8 +368,9 @@ describe('computeVerification — role criteria use the one role rule', () => {
     const observed = emptyObserved({
       disappeared: [appeared('spinner', { type: 'status', semanticType: 'loading' })],
     });
+    const pre = makeSnapshot(['btn']);
     const verify = (predicted: PredictedDelta) =>
-      computeVerification(predicted, observed, makeSnapshot(['btn']), WHOLE_PAGE, 'causal', 5);
+      computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     const blank = verify({ elementsAppear: [{ role }] });
     const none = verify({ elementsAppear: [{}] });
@@ -389,8 +399,9 @@ describe('computeVerification — role criteria use the one role rule', () => {
     const observed = emptyObserved({
       appeared: [appeared('toast-1', { type: 'status', semanticType: 'toast' })],
     });
+    const pre = makeSnapshot(['btn']);
     const verify = (predicted: PredictedDelta) =>
-      computeVerification(predicted, observed, makeSnapshot(['btn']), WHOLE_PAGE, 'causal', 5);
+      computeVerification(predicted, observed, pre, pre, WHOLE_PAGE, 'causal', 5);
 
     const blank = verify({ elementsAppear: [{ role }] });
     const none = verify({ elementsAppear: [{}] });
@@ -404,7 +415,9 @@ describe('computeVerification — role criteria use the one role rule', () => {
 describe('computeVerification — elementsModify', () => {
   it('Confirmed when predicted value modification observed on target', () => {
     const predicted: PredictedDelta = {
-      elementsModify: [{ criteria: { id: 'input-1' }, expect: { value: '' } }],
+      elementsModify: [
+        { criteria: { id: 'input-1' }, expect: { value: trustDeveloperContent('') } },
+      ],
     };
     const observed = emptyObserved({ modified: [modification('input-1', 'value')] });
     const pre = makeSnapshot(['input-1']);
@@ -423,7 +436,9 @@ describe('computeVerification — elementsModify', () => {
 
   it('Failure when predicted modification touches a different property', () => {
     const predicted: PredictedDelta = {
-      elementsModify: [{ criteria: { id: 'input-1' }, expect: { value: '' } }],
+      elementsModify: [
+        { criteria: { id: 'input-1' }, expect: { value: trustDeveloperContent('') } },
+      ],
     };
     const observed = emptyObserved({ modified: [modification('input-1', 'focused')] });
     const pre = makeSnapshot(['input-1']);

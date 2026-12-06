@@ -65,6 +65,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { UIBridgeRegistry, REDACTED_VALUE } from '../core/registry';
+import { scrubContentRequired, verdictFromState } from '../core/redaction';
 import { DefaultActionExecutor } from './action-executor';
 import { extractReactState } from './extract-react-state';
 import { SearchEngine } from '../ai/search-engine';
@@ -807,28 +808,36 @@ describe('SearchEngine §4.6 — DiscoveredElement arm', () => {
     // values. Keying redaction on `state.textContent === REDACTED_VALUE`
     // made such an element lose all its search aliases. The fix keys on the
     // `state.redaction.content` DATA flag instead.
+    //
+    // The wire strings are minted through the scrub with the verdict this
+    // element carries: no `redaction` stamp, so "not redacted" on both axes,
+    // and the scrub passes even the literal sentinel through verbatim.
+    const notRedacted = verdictFromState({});
     const masked: DiscoveredElement = {
       id: 'masked-btn',
       type: 'button',
       tagName: 'button',
-      accessibleName: 'Reveal secret',
-      label: 'Reveal secret',
+      accessibleName: scrubContentRequired('Reveal secret', notRedacted),
+      label: scrubContentRequired('Reveal secret', notRedacted),
       actions: ['click'],
       registered: true,
       state: {
         visible: true,
         enabled: true,
+        disabled: false,
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: false,
         rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
         // The element legitimately DISPLAYS the sentinel string — but it is
         // NOT redacted (no boundary), so `redaction.content` is unset.
-        textContent: REDACTED_VALUE,
+        textContent: scrubContentRequired(REDACTED_VALUE, notRedacted),
       },
     };
     const twin: DiscoveredElement = {
       ...masked,
       id: 'twin-btn',
-      state: { ...masked.state, textContent: 'Reveal value' },
+      state: { ...masked.state, textContent: scrubContentRequired('Reveal value', notRedacted) },
     };
 
     const maskedRes = engine.search({ accessibleName: 'Reveal secret' }, [masked]);
@@ -853,20 +862,26 @@ describe('SearchEngine §4.6 — DiscoveredElement arm', () => {
   });
 
   it('DOES treat a DiscoveredElement carrying `state.redaction.content` as redacted (data-keyed)', () => {
+    // The content strings are what the scrub mints for the content-redacted
+    // verdict this element's own `redaction` stamp carries: the sentinel.
+    const contentRedacted = verdictFromState({ redaction: { content: true } });
     const redacted: DiscoveredElement = {
       id: 'flagged',
       type: 'input',
       tagName: 'input',
-      accessibleName: REDACTED_VALUE,
+      accessibleName: scrubContentRequired('Reveal secret', contentRedacted),
       actions: [],
       registered: true,
       state: {
         visible: true,
         enabled: true,
+        disabled: false,
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: false,
         rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
-        accessibleName: REDACTED_VALUE,
-        textContent: REDACTED_VALUE,
+        accessibleName: scrubContentRequired('Reveal secret', contentRedacted),
+        textContent: scrubContentRequired('s3cr3t', contentRedacted),
         redaction: { content: true },
       },
     };

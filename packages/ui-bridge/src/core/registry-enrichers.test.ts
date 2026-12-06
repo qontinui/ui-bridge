@@ -10,7 +10,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { UIBridgeRegistry } from './registry';
-import type { BridgeSnapshot, SnapshotEnrichers } from './types';
+import type { BridgeSnapshot, SnapshotEnricher, SnapshotEnrichers } from './types';
 import type { SnapshotPageContext } from '../navigation/types';
 import type { SnapshotModalContext } from '../modal/types';
 import type { SnapshotToastContext } from '../toast/types';
@@ -49,6 +49,13 @@ function makeToastContext(): SnapshotToastContext {
     totalCaptured: 7,
   };
 }
+
+type RelationshipContextFn = NonNullable<
+  SnapshotEnrichers['relationshipTracker']
+>['getSnapshotRelationshipContext'];
+type DragDropContextFn = NonNullable<
+  SnapshotEnrichers['dragDropDetector']
+>['getSnapshotDragDropContext'];
 
 function makeRelationshipContext(): SnapshotRelationshipContext {
   return {
@@ -247,8 +254,8 @@ describe.each([['createSnapshot', 'sync'] as const, ['createSnapshotAsync', 'asy
       document.body.appendChild(btn);
       registry.registerElement('a', btn);
 
-      const relSpy = vi.fn(() => makeRelationshipContext());
-      const ddSpy = vi.fn(() => makeDragDropContext());
+      const relSpy = vi.fn<RelationshipContextFn>(() => makeRelationshipContext());
+      const ddSpy = vi.fn<DragDropContextFn>(() => makeDragDropContext());
       registry.setEnrichers({
         relationshipTracker: { getSnapshotRelationshipContext: relSpy },
         dragDropDetector: { getSnapshotDragDropContext: ddSpy },
@@ -308,7 +315,7 @@ describe.each([['createSnapshot', 'sync'] as const, ['createSnapshotAsync', 'asy
       document.body.appendChild(btn);
       registry.registerElement('a', btn);
 
-      const fn = vi.fn(() => ({ runnerTabs: { ok: true } }));
+      const fn = vi.fn<SnapshotEnricher>(() => ({ runnerTabs: { ok: true } }));
       registry.registerSnapshotEnricher('runner-tabs', fn);
 
       const getActiveTab = () => 'tab-1';

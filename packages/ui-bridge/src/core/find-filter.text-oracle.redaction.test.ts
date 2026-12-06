@@ -34,7 +34,7 @@ describe('find text predicate does not read through a redaction boundary', () =>
   beforeEach(() => {
     document.body.innerHTML = `<div id="card">Order <span data-bridge-redact="true">${SECRET}</span></div>`;
     getGlobalRegistry().registerElement('card', document.getElementById('card') as HTMLElement, {
-      type: 'container',
+      type: 'generic',
     });
   });
 

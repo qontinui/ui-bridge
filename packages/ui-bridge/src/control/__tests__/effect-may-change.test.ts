@@ -8,6 +8,11 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import {
+  scrubContentRequired,
+  verdictFromState,
+  trustDeveloperContent,
+} from '../../core/redaction';
 import { attributeConcurrentChanges, computeVerification } from '../effect-containment';
 import {
   assertComponentActionEffectConsistency,
@@ -21,6 +26,13 @@ import type {
   PredictedDelta,
 } from '../effect-types';
 import type { SemanticSnapshot, ElementChange, ElementModification } from '../../ai/types';
+
+// SemanticSnapshot fixture fields are minted the way convertElement
+// (ai/semantic-snapshot.ts) mints them: through the content scrubber against
+// the verdict of the element's state, which here carries no redaction stamp.
+// trustDeveloperContent stays only on the developer-written predicted
+// `expect:` values of effect signatures.
+const NOT_REDACTED = verdictFromState({});
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -39,18 +51,21 @@ function makeSnapshot(elements: (string | { id: string; type: string })[]): Sema
     elements: list.map(({ id, type }) => ({
       id,
       type,
-      label: id,
+      label: scrubContentRequired(id, NOT_REDACTED),
       tagName: 'div',
       actions: [],
       state: {
         visible: true,
         enabled: true,
+        disabled: false,
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: false,
         rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
-        textContent: id,
+        textContent: scrubContentRequired(id, NOT_REDACTED),
       },
       registered: true,
-      description: id,
+      description: scrubContentRequired(id, NOT_REDACTED),
       aliases: [],
       suggestedActions: [],
       category: 'interactive' as const,
@@ -61,7 +76,7 @@ function makeSnapshot(elements: (string | { id: string; type: string })[]): Sema
     elementCounts: {},
     elementsTotal: list.length,
     elementsTruncated: false,
-  } as SemanticSnapshot;
+  };
 }
 
 function change(id: string, extra: Partial<ElementChange> = {}): ElementChange {
@@ -370,7 +385,11 @@ describe('errors are never permitted or scoped away (review A1/A2)', () => {
   it('a modification of an alert region outside the scope is not dropped', () => {
     const snap = makeSnapshot([{ id: 'live.alert', type: 'alert' }, 'form.email']);
     const v = verify(
-      { elementsModify: [{ criteria: { id: 'form.email' }, expect: { value: 'x' } }] },
+      {
+        elementsModify: [
+          { criteria: { id: 'form.email' }, expect: { value: trustDeveloperContent('x') } },
+        ],
+      },
       observed({
         modified: [modification('form.email', 'value'), modification('live.alert', 'textContent')],
       }),

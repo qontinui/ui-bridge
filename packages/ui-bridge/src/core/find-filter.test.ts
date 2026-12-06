@@ -25,6 +25,7 @@ import {
   INTERACTIVE_ELEMENT_TYPES,
   reportedState,
   type CanonicalFindContext,
+  type FindFilterableElement,
 } from './find-filter';
 import { createHandlers, type RegistryLike } from '../server/handlers';
 import { createActionExecutor } from '../control/action-executor';
@@ -304,7 +305,7 @@ describe('include_hidden:false reads the canonical visibility verdict', () => {
     return place(el, 0, 0, 200, 60);
   }
 
-  const keptIds = (rows: Array<{ id: string }>) =>
+  const keptIds = (rows: Array<FindFilterableElement & { id: string }>) =>
     applyCanonicalFindFilter(rows, { include_hidden: false }).map((r) => r.id);
 
   beforeEach(() => {

@@ -6,11 +6,23 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import {
+  scrubContentRequired,
+  verdictFromState,
+  trustDeveloperContent,
+} from '../../core/redaction';
 import { composeSignatures } from '../effect-composition';
 import type { CompositionStep } from '../effect-composition';
 import type { SignatureLookup, SignatureLookupElement } from '../effect-signatures';
 import type { SemanticSnapshot } from '../../ai/types';
 import type { EffectSignature, PredictedDelta } from '../effect-types';
+
+// SemanticSnapshot fixture fields are minted the way convertElement
+// (ai/semantic-snapshot.ts) mints them: through the content scrubber against
+// the verdict of the element's state, which here carries no redaction stamp.
+// trustDeveloperContent stays only on the developer-written predicted
+// `expect:` values of effect signatures.
+const NOT_REDACTED = verdictFromState({});
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -27,18 +39,21 @@ function makeSnapshot(elementIds: string[] = []): SemanticSnapshot {
     elements: elementIds.map((id) => ({
       id,
       type: 'button',
-      label: id,
+      label: scrubContentRequired(id, NOT_REDACTED),
       tagName: 'button',
       actions: ['click'],
       state: {
         visible: true,
         enabled: true,
+        disabled: false,
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: false,
         rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
-        textContent: id,
+        textContent: scrubContentRequired(id, NOT_REDACTED),
       },
       registered: true,
-      description: id,
+      description: scrubContentRequired(id, NOT_REDACTED),
       aliases: [],
       suggestedActions: [],
       category: 'interactive' as const,
@@ -165,7 +180,14 @@ describe('composeSignatures', () => {
   it('unions stateActivates/stateDeactivates and elementsModify', () => {
     const registry = fixedRegistry({
       s: sig({ stateActivates: ['modal'], stateDeactivates: ['list'] }, ['modal']),
-      m: sig({ elementsModify: [{ criteria: { id: 'field' }, expect: { value: '' } }] }, ['field']),
+      m: sig(
+        {
+          elementsModify: [
+            { criteria: { id: 'field' }, expect: { value: trustDeveloperContent('') } },
+          ],
+        },
+        ['field']
+      ),
     });
 
     const composed = composeSignatures([STEP('s'), STEP('m')], makeSnapshot(), registry);

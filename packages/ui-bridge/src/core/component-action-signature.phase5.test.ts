@@ -134,7 +134,7 @@ describe('Phase 5 — signature is runtime-only and never projected', () => {
     // (or a structured-clone transport) actually receives. `JSON.stringify`
     // would drop a function key and hide the widening; this does not.
     const projected = serializeRegisteredComponent(registry.getComponent('invoice-row')!);
-    const action = projected.actions[0] as Record<string, unknown>;
+    const action = projected.actions[0];
 
     expect(Object.keys(action).sort()).toEqual(['description', 'effect', 'id', 'label']);
     expect('signature' in action).toBe(false);
@@ -153,7 +153,8 @@ describe('Phase 5 — signature is runtime-only and never projected', () => {
 
     const snapshot = getGlobalRegistry().createSnapshot();
     const comp = snapshot.components.find((c) => c.id === 'invoice-row');
-    const action = comp?.actions[0] as Record<string, unknown>;
+    const action = comp?.actions[0];
+    if (!action) throw new Error('invoice-row carries no projected action');
 
     expect(Object.keys(action).sort()).toEqual(['description', 'effect', 'id', 'label']);
     expect('signature' in action).toBe(false);
