@@ -139,7 +139,10 @@ wrong size, or read nothing), `no-drawing-buffer`, `scale-mismatch` (the
 drawing buffer is not the canvas at any one pixel ratio, so where the entity
 falls in it is not known), or the hash's own refusal (`sha256_unavailable`
 where there is no `crypto.subtle`). Its fields also name the `entityId` and
-the `renderer`.
+the `renderer`. A read on a WebGPU device being lost can fail before the device
+reads lost, so after a render or read failed the readback waits for the loss,
+up to one second: a loss inside that bound reads `context-lost`, and
+`render-failed` or `read-failed` means no loss was seen by then.
 
 ## Time control (development only)
 
