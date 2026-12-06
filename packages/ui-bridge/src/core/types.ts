@@ -1715,6 +1715,14 @@ export interface ActionRequest {
      * release on. On a `<details>` the click lands on its `<summary>`, and the
      * point is measured from the `<summary>`. `drag` reads `sourceOffset` /
      * `targetOffset` instead, measured from the same origin.
+     *
+     * `scroll` reads `position` too, with an unrelated meaning: over the HTTP
+     * executor (`DefaultActionExecutor.performScroll`) it is an ABSOLUTE
+     * scroll target, `scrollTo({ left: x, top: y })` on the nearest scroll
+     * container (the element itself included), in that container's scroll
+     * coordinates, not an offset from the element's top-left and not an aim
+     * point. It wins over `deltaX` / `deltaY` and `direction` / `amount`, and
+     * yields to `toElement`. The React relay's `scroll` does not read it.
      */
     position?: { x: number; y: number };
     /**
@@ -1722,6 +1730,7 @@ export interface ActionRequest {
      * a whole number from 1 to 10 (rounded, and a larger value is held to 10;
      * absent, below 1 or not a finite number, 1). Each click is a press and a
      * release, `detail` counts them 1..n, and a `dblclick` follows the second.
+     * With `holdDuration`, the action's total hold is bounded (see there).
      * `doubleClick` always clicks twice; `rightClick`, `middleClick` and
      * `hover` do not read it.
      */
@@ -1733,6 +1742,10 @@ export interface ActionRequest {
      * number, no hold. Read by `click`, `doubleClick` and `hoverClick`, for
      * every click; `rightClick`, `middleClick` and `hover` do not read it. Not
      * the hover's `holdMs`, which is how long a forced hover stays held.
+     *
+     * The whole action holds at most 10000 ms in total: with `clickCount` n,
+     * each press holds at most `floor(10000 / n)` ms (so 10 clicks hold at
+     * most 1000 ms each, not 10000).
      */
     holdDuration?: number;
     /** Scroll offset. Not a click point: no pointer verb reads it (they read `position`). */

@@ -1192,7 +1192,8 @@ export interface MouseAction {
    * How many primary clicks `click` and `hoverClick` dispatch: a whole number
    * from 1 to 10 (rounded, and a larger value is held to 10; absent, below 1 or
    * not a finite number, 1), `detail` 1..n, with a `dblclick` after the second.
-   * `doubleClick` always clicks twice.
+   * `doubleClick` always clicks twice. With `holdDuration`, the action's total
+   * hold is bounded (see there).
    */
   clickCount?: number;
   /**
@@ -1205,7 +1206,9 @@ export interface MouseAction {
   /**
    * How long, in ms, each primary click holds the button between its press and
    * its release: rounded, at most 10000; absent, 0, negative or not a finite
-   * number, no hold. Read by `click`, `doubleClick` and `hoverClick`.
+   * number, no hold. Read by `click`, `doubleClick` and `hoverClick`. The whole
+   * action holds at most 10000 ms in total: with `clickCount` n, each press
+   * holds at most `floor(10000 / n)` ms.
    */
   holdDuration?: number;
 }

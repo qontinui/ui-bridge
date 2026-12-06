@@ -165,14 +165,35 @@ function dblclickAt(at: Point): Seen {
   return { type: 'dblclick', x: at.x, y: at.y, button: 0, buttons: 0, detail: 2 };
 }
 
-/** The boundary events, at one point. Their `button` is not this plan's contract. */
+/**
+ * The boundary events, at one point: the pointer events carry `button` -1 (no
+ * button changed state), as Chromium sends them; the mouse events carry 0.
+ */
 function enterAt(at: Point): Seen[] {
-  const button = expect.any(Number) as unknown as number;
   return [
-    { type: 'pointerover', x: at.x, y: at.y, button, buttons: 0, detail: 0, pointerId: 1 },
-    { type: 'mouseover', x: at.x, y: at.y, button, buttons: 0, detail: 0 },
-    { type: 'pointerenter', x: at.x, y: at.y, button, buttons: 0, detail: 0, pointerId: 1 },
-    { type: 'mouseenter', x: at.x, y: at.y, button, buttons: 0, detail: 0 },
+    { type: 'pointerover', x: at.x, y: at.y, button: -1, buttons: 0, detail: 0, pointerId: 1 },
+    { type: 'mouseover', x: at.x, y: at.y, button: 0, buttons: 0, detail: 0 },
+    { type: 'pointerenter', x: at.x, y: at.y, button: -1, buttons: 0, detail: 0, pointerId: 1 },
+    { type: 'mouseenter', x: at.x, y: at.y, button: 0, buttons: 0, detail: 0 },
+  ];
+}
+
+const AUX_TYPES = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'contextmenu', 'auxclick'];
+
+/**
+ * A non-primary button's press and release at `at`, then the event it ends
+ * with: `contextmenu` for the secondary (button 2, buttons bit 2), `auxclick`
+ * for the auxiliary (button 1, buttons bit 4).
+ */
+function auxClickAt(at: Point, button: 1 | 2): Seen[] {
+  const held = button === 2 ? 2 : 4;
+  const last = button === 2 ? 'contextmenu' : 'auxclick';
+  return [
+    { type: 'pointerdown', x: at.x, y: at.y, button, buttons: held, detail: 0, pointerId: 1 },
+    { type: 'mousedown', x: at.x, y: at.y, button, buttons: held, detail: 0 },
+    { type: 'pointerup', x: at.x, y: at.y, button, buttons: 0, detail: 0, pointerId: 1 },
+    { type: 'mouseup', x: at.x, y: at.y, button, buttons: 0, detail: 0 },
+    { type: last, x: at.x, y: at.y, button, buttons: 0, detail: 0 },
   ];
 }
 
@@ -278,6 +299,24 @@ describe('relay executeElementAction — a click lands where it was aimed', () =
     expect(result.success, String(result.error)).toBe(true);
     expect(atGroup).toEqual(enterAt(AIMED));
     expect(atCanvas).toEqual([...enterAt(AIMED), ...moveAt(AIMED)]);
+  });
+
+  it('a positioned rightClick delivers the secondary press, release and contextmenu at rect plus position with pointerId 1', async () => {
+    const seen = record(canvas, AUX_TYPES);
+
+    const result = await relay('scene', 'rightClick', { position: AIM });
+
+    expect(result.success, String(result.error)).toBe(true);
+    expect(seen).toEqual(auxClickAt(AIMED, 2));
+  });
+
+  it('a positioned middleClick delivers the auxiliary press, release and auxclick at rect plus position with pointerId 1', async () => {
+    const seen = record(canvas, AUX_TYPES);
+
+    const result = await relay('scene', 'middleClick', { position: AIM });
+
+    expect(result.success, String(result.error)).toBe(true);
+    expect(seen).toEqual(auxClickAt(AIMED, 1));
   });
 
   it('clickCount 3 delivers three clicks (detail 1, 2, 3), with the dblclick after the second', async () => {
