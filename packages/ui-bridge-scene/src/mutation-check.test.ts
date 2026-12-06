@@ -67,7 +67,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MUTANTS } from '../scripts/mutants.mjs';
@@ -80,7 +80,7 @@ const TIMEOUT_SEAM = 'UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS';
 /** How long after it starts the fake suite's grandchild writes, unless it is ended. */
 const LATE_MS = 2500;
 /** The signals that end a vitest worker mid-test, before its afterEach can run. */
-const ENDING_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+const ENDING_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const;
 /** How the script begins the line that says a site's file now holds the mutant. */
 const MUTATED = '[mutation-check] mutated ';
 
@@ -434,7 +434,7 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
 
   afterEach(cleanUp);
 
-  it.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)(
+  it.each(['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const)(
     'on %s to its process group during the run, ends the suite, restores the source, then exits 128 + its number',
     async (signal) => {
       tree = makeTree(30);
@@ -451,7 +451,10 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
         code: 128 + constants.signals[signal],
         killedBy: null,
       });
-      expect(output).toContain(`interrupted by ${signal}; the source is restored`);
+      expect(output).toContain(`interrupted by ${signal}; the source is restored\n`);
+      // That the earlier failure is said when the run failed first is probed
+      // by hand: a test cannot time a signal into a failing write.
+      expect(output).not.toContain('the run had failed');
       await expectEndedAndRestored(t, original);
     }
   );
@@ -764,6 +767,9 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     await expectEndedAndRestored(tree, original);
   });
 
+  /** What the fake suite appends to the source when it edits it. */
+  const EDIT = '// edited during the run\n';
+
   /** Has the fake suite copy `content` over the mutated source. */
   function overwriteWith(tree: Tree, content: string): void {
     const path = join(tree.root, 'changed.ts');
@@ -774,19 +780,22 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
   // Each row: how another writer changes the mutated source during the run;
   // what the script then says the file held, after `MUTANT GONE: <path> `;
   // whether the restore rewrites the file, which it does not to one holding
-  // its original; and the change, which the fake suite makes.
-  it.each<[string, string, boolean, (tree: Tree, original: string) => void]>([
+  // its original; the change, which the fake suite makes; and the edit the
+  // script keeps beside the file before restoring it, if any.
+  it.each<[string, string, boolean, (tree: Tree, original: string) => void, string | null]>([
     [
       'puts its original back',
       'held its original again (sha256 ',
       false,
       (tree, original) => overwriteWith(tree, original),
+      null,
     ],
     [
       'edits it',
       'held neither its mutant nor its original (sha256 ',
       true,
-      (tree, original) => overwriteWith(tree, `${original}// edited during the run\n`),
+      (tree, original) => overwriteWith(tree, `${original}${EDIT}`),
+      EDIT,
     ],
     [
       'deletes it',
@@ -795,10 +804,11 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
       (tree) => {
         tree.env.FAKE_NPX_DELETE = '1';
       },
+      null,
     ],
   ])(
     'reads a run in which something else %s UNKNOWN (exit 3), whatever its report says',
-    async (_change, gone, rewritten, change) => {
+    async (_change, gone, rewritten, change, keptEdit) => {
       tree = makeTree(0);
       const path = join(tree.pkg, SOURCE);
       const original = readFileSync(path, 'utf8');
@@ -820,6 +830,17 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
       expect(output).not.toContain('occluder-filter: PASS');
       expect(output).not.toContain(`unchanged ${path}`);
       expect(output.includes(`restored ${path} (sha256 `), output).toBe(rewritten);
+      const kept = readdirSync(dirname(path))
+        .filter((name) => name.startsWith(`${basename(path)}.mutation-check-`))
+        .map((name) => join(dirname(path), name));
+      if (keptEdit === null) {
+        expect(kept).toEqual([]);
+      } else {
+        expect(kept).toHaveLength(1);
+        expect(kept[0]).toMatch(/\.mutation-check-\d+\.edited$/);
+        expect(output).toContain(`; kept it as ${kept[0]}`);
+        expect(readFileSync(kept[0], 'utf8').endsWith(keptEdit)).toBe(true);
+      }
       await expectEndedAndRestored(tree, original);
     }
   );
@@ -875,6 +896,7 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     );
     expect(output).toContain(`unchanged ${path} (sha256 `);
     expect(output).not.toContain('RESTORE FAILED');
+    expect(output).not.toContain('MUTANT GONE');
     expect(output).not.toContain(MUTATED);
     expect(readFileSync(path, 'utf8') === original).toBe(true);
     expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
@@ -897,6 +919,7 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
 
     expect(code, output).toBe(4);
     expect(output).toContain(`RESTORE FAILED: ${join(t.pkg, 'src/a.ts')} EISDIR`);
+    expect(output).not.toContain('the run had failed');
     expect(output).toContain(
       `${MUTATED}src/b.ts:1: export const b = 'B' /* MUTANT: b */; // MUTATION-SITE: b`
     );
