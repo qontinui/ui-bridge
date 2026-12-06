@@ -27,10 +27,11 @@
  * Refusals, in the order a caller can act on them; a refusal never carries a
  * hash:
  * - `entity_not_found`: no such entity in the scene;
- * - `entity_offscreen`: the entity has no region on screen (`offscreen`,
- *   `hidden`, or bounds with no render-target region (`targetRegion`): none
- *   of them inside the target, or the part inside within 1e-6 device px of
- *   one line along pixel edges);
+ * - `entity_offscreen`: the entity has no region on screen. It is
+ *   `offscreen` or `hidden`; it has no projected bounds, as an `unmeasured`
+ *   entity with no box has none; or its bounds have no render-target region
+ *   (`targetRegion`): none of them inside the target, or the part inside
+ *   within 1e-6 device px of one line along pixel edges;
  * - `readback_redacted`: the scene's host is inside a `data-bridge-redact`
  *   boundary;
  * - `readback_requires_renderer`: no GPU renderer that identifies itself (L0:

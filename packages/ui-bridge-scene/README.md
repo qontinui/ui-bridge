@@ -166,7 +166,7 @@ them; a refusal never carries a hash:
 | Code                         | When                                                                     |
 | ---------------------------- | ------------------------------------------------------------------------ |
 | `entity_not_found`           | no such entity in the scene                                              |
-| `entity_offscreen`           | the entity has no region on screen (`offscreen`, `hidden`, no pixel)     |
+| `entity_offscreen`           | no screen region: no projected bounds, `offscreen`, `hidden`, no pixel   |
 | `readback_redacted`          | the scene's host is inside a `data-bridge-redact` boundary               |
 | `readback_requires_renderer` | no GPU renderer that identifies itself, or one the readback cannot drive |
 | `readback_unavailable`       | the renderer cannot be read now; its `reason` says why (below)           |
