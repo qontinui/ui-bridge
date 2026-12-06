@@ -1484,7 +1484,10 @@ describe('collectStructure: the backdrop painted behind each element', () => {
       </div>`;
     const pop = byId('bd-pop');
     const matches = pop.matches.bind(pop);
-    pop.matches = (selector: string) => selector === ':popover-open' || matches(selector);
+    // defineProperty: `matches` has type-predicate overloads a plain stub cannot satisfy.
+    Object.defineProperty(pop, 'matches', {
+      value: (selector: string) => selector === ':popover-open' || matches(selector),
+    });
     const resolve = backdropResolver(document);
     expect(resolve(byId('bd-p'))).toEqual({ kind: 'unmeasured', reason: 'escapes' });
     expect(resolve(pop)).toEqual({ kind: 'unmeasured', reason: 'escapes' });

@@ -9,6 +9,7 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { ElementState } from '../core/types';
+import { trustDeveloperContent } from '../core/redaction';
 import type {
   DiscoveredElement,
   ActionExecutor,
@@ -43,6 +44,9 @@ function createMockState(overrides: Partial<ElementState> = {}): ElementState {
   return {
     visible: true,
     enabled: true,
+    disabled: false,
+    ariaDisabled: false,
+    ariaBusy: false,
     focused: false,
     rect: { x: 100, y: 100, width: 100, height: 40, top: 100, right: 200, bottom: 140, left: 100 },
     ...overrides,
@@ -58,16 +62,17 @@ function createMockElement(
   label: string,
   stateOverrides: Partial<ElementState> = {}
 ): DiscoveredElement {
+  // Text fields stand for state that was already scrubbed upstream.
   return {
     id,
     type,
-    label,
+    label: trustDeveloperContent(label),
     tagName: type === 'button' ? 'button' : type === 'input' ? 'input' : 'div',
     role: type,
-    accessibleName: label,
+    accessibleName: trustDeveloperContent(label),
     actions: type === 'button' ? ['click'] : type === 'input' ? ['type', 'clear', 'focus'] : [],
     state: createMockState({
-      textContent: label,
+      textContent: trustDeveloperContent(label),
       ...stateOverrides,
     }),
     registered: true,
@@ -117,6 +122,13 @@ function createMockActionExecutor(
       workflows: [],
       activeRuns: [],
     } as ControlSnapshot),
+    // Not reached by the NL flows these tests drive; a call would reject loudly.
+    predictComponentAction: vi
+      .fn<ActionExecutor['predictComponentAction']>()
+      .mockRejectedValue(new Error('predictComponentAction is not mocked')),
+    fillForm: vi
+      .fn<ActionExecutor['fillForm']>()
+      .mockRejectedValue(new Error('fillForm is not mocked')),
   };
 }
 
@@ -132,6 +144,8 @@ function createControlSnapshot(elements: DiscoveredElement[]): ControlSnapshot {
       label: el.label,
       actions: el.actions,
       state: el.state,
+      registeredAt: 0,
+      mounted: true,
     })),
     components: [],
     workflows: [],
@@ -1003,11 +1017,15 @@ describe('AI Module Integration: Semantic Diff', () => {
     });
 
     it('should detect value changes in inputs', () => {
-      const elements1 = [createMockElement('input', 'input', 'Email', { value: '' })];
+      const elements1 = [
+        createMockElement('input', 'input', 'Email', { value: trustDeveloperContent('') }),
+      ];
       const snapshot1 = snapshotManager.createSnapshot(createControlSnapshot(elements1));
 
       const elements2 = [
-        createMockElement('input', 'input', 'Email', { value: 'test@example.com' }),
+        createMockElement('input', 'input', 'Email', {
+          value: trustDeveloperContent('test@example.com'),
+        }),
       ];
       const snapshot2 = snapshotManager.createSnapshot(createControlSnapshot(elements2));
 
@@ -1021,12 +1039,16 @@ describe('AI Module Integration: Semantic Diff', () => {
 
     it('should detect text content changes', () => {
       const elements1 = [
-        createMockElement('status', 'button', 'Loading', { textContent: 'Loading...' }),
+        createMockElement('status', 'button', 'Loading', {
+          textContent: trustDeveloperContent('Loading...'),
+        }),
       ];
       const snapshot1 = snapshotManager.createSnapshot(createControlSnapshot(elements1));
 
       const elements2 = [
-        createMockElement('status', 'button', 'Complete', { textContent: 'Complete!' }),
+        createMockElement('status', 'button', 'Complete', {
+          textContent: trustDeveloperContent('Complete!'),
+        }),
       ];
       const snapshot2 = snapshotManager.createSnapshot(createControlSnapshot(elements2));
 

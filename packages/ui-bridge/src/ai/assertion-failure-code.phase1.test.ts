@@ -12,6 +12,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { AssertionExecutor, resolveAssertionFailureCode } from './assertions';
 import type { AIDiscoveredElement, AssertionType } from './types';
 import { UI_BRIDGE_ERROR_CODES } from '../diagnostics';
+import { trustDeveloperContent } from '../core/redaction';
 
 const VALID_CODES = new Set<string>(UI_BRIDGE_ERROR_CODES);
 
@@ -36,27 +37,30 @@ function mockElement(
     checked,
     value = '',
   } = options;
+  // Every text field below stands for state that was already scrubbed upstream.
   return {
     id,
     type,
-    label: id,
+    label: trustDeveloperContent(id),
     tagName: 'button',
-    description: `Mock ${type}`,
-    aliases: [id],
+    description: trustDeveloperContent(`Mock ${type}`),
+    aliases: [trustDeveloperContent(id)],
     suggestedActions: ['click'],
     actions: ['click'],
     state: {
       visible,
       enabled,
+      disabled: !enabled,
+      ariaDisabled: false,
+      ariaBusy: false,
       focused,
       checked,
-      value,
-      textContent,
-      rect: { x: 0, y: 0, width: 100, height: 30 },
-      attributes: {},
+      value: trustDeveloperContent(value),
+      textContent: trustDeveloperContent(textContent),
+      rect: { x: 0, y: 0, width: 100, height: 30, top: 0, right: 100, bottom: 30, left: 0 },
     },
     registered: false,
-  } as AIDiscoveredElement;
+  };
 }
 
 describe('Phase 1 — AssertionResult.failureCode', () => {

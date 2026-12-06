@@ -10,6 +10,7 @@ import {
   isFindDebugEnabled,
 } from './search-engine';
 import type { DiscoveredElement } from '../control/types';
+import { trustDeveloperContent } from '../core/redaction';
 
 // Helper to create mock discovered elements
 function createMockElement(
@@ -40,22 +41,31 @@ function createMockElement(
     label,
   } = options;
 
+  // Text fields stand for state that was already scrubbed upstream.
   return {
     id,
     type,
-    label: label || id,
+    label: trustDeveloperContent(label || id),
     tagName,
     role,
-    accessibleName,
+    accessibleName: trustDeveloperContent(accessibleName),
     actions: ['click'],
     state: {
       visible,
       enabled,
+      disabled: !enabled,
+      ariaDisabled: false,
+      ariaBusy: false,
       focused,
       checked: false,
-      textContent,
-      rect,
-      attributes: {},
+      textContent: trustDeveloperContent(textContent),
+      rect: {
+        ...rect,
+        top: rect.y,
+        right: rect.x + rect.width,
+        bottom: rect.y + rect.height,
+        left: rect.x,
+      },
     },
     registered: false,
   };
@@ -592,7 +602,7 @@ describe('SearchEngine — B2 source-side max guard', () => {
     const element: DiscoveredElement = {
       id: 'lonely-btn',
       type: 'button',
-      label: 'foo',
+      label: trustDeveloperContent('foo'),
       tagName: 'button',
       role: 'button',
       accessibleName: undefined,
@@ -600,11 +610,13 @@ describe('SearchEngine — B2 source-side max guard', () => {
       state: {
         visible: true,
         enabled: true,
+        disabled: false,
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: false,
         checked: false,
-        textContent: 'foo',
-        rect: { x: 0, y: 0, width: 100, height: 30 },
-        attributes: {},
+        textContent: trustDeveloperContent('foo'),
+        rect: { x: 0, y: 0, width: 100, height: 30, top: 0, right: 100, bottom: 30, left: 0 },
       },
       registered: false,
     };
@@ -631,17 +643,19 @@ describe('SearchEngine — B2 source-side max guard', () => {
     const longDisclosure: DiscoveredElement = {
       id: 'long-disclosure',
       type: 'disclosure',
-      label: 'Advanced: per-stage controls — pick specific pages',
+      label: trustDeveloperContent('Advanced: per-stage controls — pick specific pages'),
       tagName: 'button',
       actions: ['click'],
       state: {
         visible: true,
         enabled: true,
+        disabled: false,
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: false,
         checked: false,
-        textContent: 'Advanced: per-stage controls — pick specific pages',
-        rect: { x: 0, y: 0, width: 200, height: 30 },
-        attributes: {},
+        textContent: trustDeveloperContent('Advanced: per-stage controls — pick specific pages'),
+        rect: { x: 0, y: 0, width: 200, height: 30, top: 0, right: 200, bottom: 30, left: 0 },
       },
       registered: false,
     };
@@ -650,17 +664,19 @@ describe('SearchEngine — B2 source-side max guard', () => {
     const distractor: DiscoveredElement = {
       id: 'cost-control',
       type: 'button',
-      label: 'Cost Control',
+      label: trustDeveloperContent('Cost Control'),
       tagName: 'button',
       actions: ['click'],
       state: {
         visible: true,
         enabled: true,
+        disabled: false,
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: false,
         checked: false,
-        textContent: 'Cost Control',
-        rect: { x: 0, y: 100, width: 100, height: 30 },
-        attributes: {},
+        textContent: trustDeveloperContent('Cost Control'),
+        rect: { x: 0, y: 100, width: 100, height: 30, top: 100, right: 100, bottom: 130, left: 0 },
       },
       registered: false,
     };
@@ -739,17 +755,19 @@ describe('SearchEngine — B3 token alignment scoring', () => {
     const element: DiscoveredElement = {
       id: 'long-disclosure',
       type: 'disclosure',
-      label: 'Advanced: per-stage controls',
+      label: trustDeveloperContent('Advanced: per-stage controls'),
       tagName: 'button',
       actions: ['click'],
       state: {
         visible: true,
         enabled: true,
+        disabled: false,
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: false,
         checked: false,
-        textContent: 'Advanced: per-stage controls',
-        rect: { x: 0, y: 0, width: 200, height: 30 },
-        attributes: {},
+        textContent: trustDeveloperContent('Advanced: per-stage controls'),
+        rect: { x: 0, y: 0, width: 200, height: 30, top: 0, right: 200, bottom: 30, left: 0 },
       },
       registered: false,
     };

@@ -10,6 +10,7 @@ import type { ControlSnapshot } from '../control/types';
 import type { SemanticSnapshotManager } from './semantic-snapshot';
 import type { CompositeIdleDetector } from '../idle';
 import { __resetGlobalBookmarkStoreForTest } from './bookmarks';
+import { trustDeveloperContent } from '../core/redaction';
 
 // ============================================================================
 // Tauri event mock (Phase 2a) — shared state captured across hoisted vi.mock
@@ -37,6 +38,15 @@ vi.mock('@tauri-apps/api/event', () => ({
 // Helpers
 // ============================================================================
 
+/** The push-subscription dependency, and the listener it is handed. */
+type SubscribeChanges = NonNullable<ChangeTrackerDeps['subscribeChanges']>;
+type ChangeListener = Parameters<SubscribeChanges>[0];
+
+/** A push event as the dependency delivers it. */
+function pushEvent(): Parameters<ChangeListener>[0] {
+  return { type: 'mutation', timestamp: Date.now() };
+}
+
 let snapshotCounter = 0;
 
 function createMockSnapshot(
@@ -58,21 +68,25 @@ function createMockSnapshot(
       title: 'Test Page',
       activeModals: [],
     },
+    // Text fields stand for state that was already scrubbed upstream.
     elements: elements.map((el) => ({
       id: el.id,
       type: el.type ?? 'button',
-      label: el.id,
+      label: trustDeveloperContent(el.id),
       tagName: 'button',
       actions: ['click'],
       state: {
         visible: el.visible ?? true,
         enabled: el.enabled ?? true,
+        disabled: !(el.enabled ?? true),
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: false,
         rect: { x: 0, y: 0, width: 100, height: 30, top: 0, right: 100, bottom: 30, left: 0 },
-        textContent: el.textContent ?? '',
+        textContent: trustDeveloperContent(el.textContent ?? ''),
       },
       registered: true,
-      description: el.description ?? el.id,
+      description: trustDeveloperContent(el.description ?? el.id),
       aliases: [],
       suggestedActions: [],
       category: 'interactive' as const,
@@ -131,6 +145,8 @@ describe('ChangeTracker', () => {
         fromSnapshotId: 'a',
         toSnapshotId: 'b',
         changes: { appeared: [], disappeared: [], modified: [] },
+        modifiedTotal: 0,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -153,6 +169,8 @@ describe('ChangeTracker', () => {
           modified: [],
         },
         pageChanges: { urlChanged: true, titleChanged: true, newUrl: '/new', newTitle: 'New' },
+        modifiedTotal: 0,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -171,6 +189,8 @@ describe('ChangeTracker', () => {
           modified: [],
         },
         probableTrigger: 'Form validation',
+        modifiedTotal: 0,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -200,6 +220,8 @@ describe('ChangeTracker', () => {
           statusChanges: [],
           summary: '1 metric changed',
         },
+        modifiedTotal: 0,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -227,6 +249,8 @@ describe('ChangeTracker', () => {
           ],
         },
         probableTrigger: 'UI expansion/collapse',
+        modifiedTotal: 1,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -245,6 +269,8 @@ describe('ChangeTracker', () => {
           modified: [],
         },
         probableTrigger: 'Loading state change',
+        modifiedTotal: 0,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -289,6 +315,8 @@ describe('ChangeTracker', () => {
           statusChanges: [],
           summary: '1 metric changed',
         },
+        modifiedTotal: 1,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -576,14 +604,16 @@ describe('ChangeTracker', () => {
         // hand-signalled release. This lets us inject `disableBuffer()`
         // into the gap between listen() awaits inside subscribeTauriEvents.
         const originalImpl = mockListen.getMockImplementation();
-        let releaseFirstListen: (() => void) | null = null;
+        // A holder, not a `let`: TS would narrow a `let` to its initializer here,
+        // since the only assignment happens inside a callback.
+        const firstListen: { release?: () => void } = {};
         const firstListenAwaiting = new Promise<void>((resolve) => {
           mockListen.mockImplementationOnce(
             async (name: string, handler: (e: { event: string; payload: unknown }) => void) => {
               registeredTauriHandlers[name] = handler;
               resolve(); // signal: subscribe loop has reached its first await
               await new Promise<void>((r) => {
-                releaseFirstListen = r;
+                firstListen.release = r;
               });
               return mockUnlisten;
             }
@@ -598,7 +628,7 @@ describe('ChangeTracker', () => {
         // is still in flight — this is the race the guard must handle.
         await firstListenAwaiting;
         tracker.disableBuffer();
-        releaseFirstListen?.();
+        firstListen.release?.();
         await enablePromise;
 
         // Race guard: the resolved unlisten must have been torn down
@@ -881,6 +911,8 @@ describe('ChangeTracker', () => {
         fromSnapshotId: 'a',
         toSnapshotId: 'b',
         changes: { appeared: [], disappeared: [], modified: [] },
+        modifiedTotal: 0,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -894,6 +926,8 @@ describe('ChangeTracker', () => {
         fromSnapshotId: 'a',
         toSnapshotId: 'b',
         changes: { appeared: [], disappeared: [], modified: [] },
+        modifiedTotal: 0,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -919,6 +953,8 @@ describe('ChangeTracker', () => {
           })),
           modified: [],
         },
+        modifiedTotal: 0,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -937,6 +973,8 @@ describe('ChangeTracker', () => {
           modified: [],
         },
         pageChanges: { urlChanged: true, titleChanged: false, newUrl: '/dashboard' },
+        modifiedTotal: 0,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -976,6 +1014,8 @@ describe('ChangeTracker', () => {
           ],
           summary: 'Metrics updated',
         },
+        modifiedTotal: 0,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -994,6 +1034,8 @@ describe('ChangeTracker', () => {
           disappeared: [],
           modified: [],
         },
+        modifiedTotal: 0,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -1071,6 +1113,8 @@ describe('ChangeTracker', () => {
         toSnapshotId: 'b',
         changes: { appeared: [], disappeared: [], modified: [] },
         pageChanges: { urlChanged: true, titleChanged: false, newUrl: '/dashboard' },
+        modifiedTotal: 0,
+        modifiedTruncated: false,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -1199,12 +1243,12 @@ describe('ChangeTracker', () => {
 
   describe('push-based waitForChange', () => {
     it('should use push path when subscribeChanges is provided', async () => {
-      let subscriberCallback: (() => void) | null = null;
+      let subscriberCallback: ChangeListener | null = null;
       const unsubscribe = vi.fn();
-      const subscribeChanges = vi.fn((cb: () => void) => {
+      const subscribeChanges = vi.fn<SubscribeChanges>((cb) => {
         subscriberCallback = cb;
         // Simulate a push event arriving shortly after subscription
-        setTimeout(() => cb(), 5);
+        setTimeout(() => cb(pushEvent()), 5);
         return unsubscribe;
       });
 
@@ -1275,7 +1319,7 @@ describe('ChangeTracker', () => {
     });
 
     it('should timeout in push mode and throw', async () => {
-      const subscribeChanges = vi.fn((_cb: () => void) => {
+      const subscribeChanges = vi.fn<SubscribeChanges>(() => {
         return vi.fn(); // unsubscribe
       });
 
@@ -1299,9 +1343,9 @@ describe('ChangeTracker', () => {
 
     it('should clean up push subscription on successful match', async () => {
       const unsubscribe = vi.fn();
-      const subscribeChanges = vi.fn((cb: () => void) => {
+      const subscribeChanges = vi.fn<SubscribeChanges>((cb) => {
         // Immediately signal a change
-        setTimeout(() => cb(), 1);
+        setTimeout(() => cb(pushEvent()), 1);
         return unsubscribe;
       });
 
@@ -1334,7 +1378,7 @@ describe('ChangeTracker', () => {
   describe('executeWithDiff push subscription', () => {
     it('should subscribe to changes during action execution', async () => {
       const unsubscribe = vi.fn();
-      const subscribeChanges = vi.fn((_cb: () => void) => unsubscribe);
+      const subscribeChanges = vi.fn<SubscribeChanges>(() => unsubscribe);
 
       const mockControl: ControlSnapshot = {
         timestamp: Date.now(),
@@ -1342,7 +1386,7 @@ describe('ChangeTracker', () => {
           {
             id: 'btn-1',
             type: 'button',
-            label: 'Save',
+            label: trustDeveloperContent('Save'),
             actions: ['click'],
             state: {
               visible: true,
@@ -1353,6 +1397,8 @@ describe('ChangeTracker', () => {
               focused: false,
               rect: { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 },
             },
+            registeredAt: 0,
+            mounted: true,
           },
         ],
         components: [],

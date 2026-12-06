@@ -22,6 +22,12 @@ import type { FormsResponse } from '../types';
 import { createSnapshotManager } from '../semantic-snapshot';
 import type { ControlSnapshot } from '../../control/types';
 import type { ElementState } from '../../core/types';
+import {
+  scrubValue,
+  scrubValueRequired,
+  trustDeveloperContent,
+  verdictOf,
+} from '../../core/redaction';
 
 // ============================================================================
 // Helpers
@@ -147,19 +153,29 @@ function toDiscoveryElement(
       const validity = (element as HTMLInputElement).validity;
       const validState = validity ? validity.valid : true;
       const validationMessage = (element as HTMLInputElement).validationMessage || undefined;
+      const verdict = verdictOf(element);
+      // `as HTMLInputElement`: every fixture element is a form control, and
+      // `disabled` is read the same way the `enabled` line always read it.
+      const disabled = (element as HTMLInputElement).disabled ?? false;
 
       return {
         visible: true,
-        enabled: !((element as HTMLInputElement).disabled ?? false),
+        enabled: !disabled,
+        disabled,
+        ariaDisabled: false,
+        ariaBusy: false,
         focused: document.activeElement === element,
         rect: { x: 0, y: 0, width: 100, height: 30, top: 0, right: 100, bottom: 30, left: 0 },
-        value,
+        // Mint the way the registry's state builder does: scrub each value-bearing
+        // field against the element's own verdict (none of these fixtures is
+        // inside a boundary, so the values pass through unchanged).
+        value: scrubValue(value, element),
         checked,
-        selectedOptions,
+        selectedOptions: selectedOptions?.map((o) => scrubValueRequired(o, verdict)),
         required: element.hasAttribute('required'),
         validationState: {
           valid: validState,
-          validationMessage: validationMessage || '',
+          validationMessage: scrubValueRequired(validationMessage || '', verdict),
         },
       };
     },
@@ -534,9 +550,10 @@ describe('Adapter registry', () => {
           fields: [
             {
               id: 'mock-field',
-              label: 'Mock Field',
+              // Adapter output is already scrubbed by the adapter itself.
+              label: trustDeveloperContent('Mock Field'),
               type: 'text',
-              value: 'test',
+              value: trustDeveloperContent('test'),
               valid: true,
               required: false,
               touched: false,
@@ -636,6 +653,8 @@ describe('Semantic snapshot with includeForms', () => {
     // Build a minimal ControlSnapshot
     const controlSnapshot: ControlSnapshot = {
       elements: [],
+      components: [],
+      workflows: [],
       timestamp: Date.now(),
     };
 
@@ -648,9 +667,9 @@ describe('Semantic snapshot with includeForms', () => {
           fields: [
             {
               id: 'name',
-              label: 'Name',
+              label: trustDeveloperContent('Name'),
               type: 'text',
-              value: 'Alice',
+              value: trustDeveloperContent('Alice'),
               valid: true,
               required: true,
               touched: true,
@@ -677,6 +696,8 @@ describe('Semantic snapshot with includeForms', () => {
 
     const controlSnapshot: ControlSnapshot = {
       elements: [],
+      components: [],
+      workflows: [],
       timestamp: Date.now(),
     };
 
@@ -713,6 +734,8 @@ describe('Semantic snapshot with includeForms', () => {
     const manager = createSnapshotManager({ includeForms: true });
     const controlSnapshot: ControlSnapshot = {
       elements: [],
+      components: [],
+      workflows: [],
       timestamp: Date.now(),
     };
 

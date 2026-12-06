@@ -17,11 +17,14 @@ import {
   type ElementSnapshot,
   type WaitForElementState,
 } from '../wait-for-element';
+import { trustDeveloperContent } from '../../core/redaction';
 
 // ---------------------------------------------------------------------------
 // Predicate evaluator — pure logic
 // ---------------------------------------------------------------------------
 
+// State values below stand for wire state that was already scrubbed upstream,
+// so they are branded with trustDeveloperContent rather than re-scrubbed.
 function snap(partial: Partial<ElementSnapshot>): ElementSnapshot {
   return { registered: false, state: null, ...partial };
 }
@@ -89,7 +92,7 @@ describe('evaluateElementPredicate', () => {
 
   describe('value-not-empty / value-empty', () => {
     it('value-not-empty: true for non-empty string value', () => {
-      const s = snap({ registered: true, state: { value: 'hello' } });
+      const s = snap({ registered: true, state: { value: trustDeveloperContent('hello') } });
       expect(evaluateElementPredicate(s, 'value-not-empty')).toBe(true);
     });
     it('value-not-empty: true for checked === true even without value', () => {
@@ -97,7 +100,7 @@ describe('evaluateElementPredicate', () => {
       expect(evaluateElementPredicate(s, 'value-not-empty')).toBe(true);
     });
     it('value-not-empty: false for empty string', () => {
-      const s = snap({ registered: true, state: { value: '' } });
+      const s = snap({ registered: true, state: { value: trustDeveloperContent('') } });
       expect(evaluateElementPredicate(s, 'value-not-empty')).toBe(false);
     });
     it('value-empty: true when value missing', () => {
@@ -105,11 +108,11 @@ describe('evaluateElementPredicate', () => {
       expect(evaluateElementPredicate(s, 'value-empty')).toBe(true);
     });
     it('value-empty: true when value is empty string', () => {
-      const s = snap({ registered: true, state: { value: '' } });
+      const s = snap({ registered: true, state: { value: trustDeveloperContent('') } });
       expect(evaluateElementPredicate(s, 'value-empty')).toBe(true);
     });
     it('value-empty: false when value present', () => {
-      const s = snap({ registered: true, state: { value: 'x' } });
+      const s = snap({ registered: true, state: { value: trustDeveloperContent('x') } });
       expect(evaluateElementPredicate(s, 'value-empty')).toBe(false);
     });
   });
@@ -186,7 +189,8 @@ describe('pollWaitForElement', () => {
   it('value-not-empty: synchronous hit when input already has a value', async () => {
     const clock = makeClock();
     const promise = pollWaitForElement({
-      takeSnapshot: () => snap({ registered: true, state: { value: 'hello' } }),
+      takeSnapshot: () =>
+        snap({ registered: true, state: { value: trustDeveloperContent('hello') } }),
       predicate: 'value-not-empty',
       timeoutMs: 5000,
       pollMs: 50,
@@ -258,7 +262,7 @@ describe('pollWaitForElement', () => {
     const promise = pollWaitForElement({
       takeSnapshot: (): ElementSnapshot => ({
         registered: true,
-        state: { value: '' },
+        state: { value: trustDeveloperContent('') },
       }),
       predicate: 'value-not-empty',
       timeoutMs: 200,
