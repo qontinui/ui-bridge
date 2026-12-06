@@ -2,13 +2,16 @@
  * Readback (plan D2): did this entity put pixels in its screen region? Read
  * from the GPU, never from the canvas.
  *
- * The scene is drawn three times into offscreen render targets the size of
+ * The scene is drawn three times into one offscreen render target the size of
  * the drawing buffer, with the scene's own camera (`gpu.ts`,
  * `renderAblation`): with the entity, with ONLY the entity hidden (the
- * ablation), and with the entity again (the stability control). The region —
- * the entity's projected bounds relative to the canvas, times the `dpr`
- * (`region.ts`) — is read back from each and hashed with core's
- * `hashPixelRegion` (SHA-256 of the RGBA rows, top to bottom).
+ * ablation), and with the entity again (the stability control), the region
+ * read back right after each render. The region is the entity's projected
+ * bounds relative to the canvas, times the drawing buffer's own device pixels
+ * per CSS pixel (`region.ts`), never the dpr the app's framework reports, which
+ * an app that sets its renderer's pixel ratio itself leaves stale. Each read is
+ * hashed with core's `hashPixelRegion` (SHA-256 of the RGBA rows, top to
+ * bottom).
  *
  * - The two with-entity hashes differ: the same state did not render the same
  *   twice. The reading is UNKNOWN (`differs: null`) and carries both hashes.
@@ -17,7 +20,7 @@
  *   did not (an entity fully behind a wall).
  *
  * Nothing the page displays changes: the entity is hidden and restored inside
- * one synchronous block, the asynchronous reads are awaited only after it, the
+ * one synchronous block, the reads issued there are awaited only after it, the
  * app's renderer is never asked for `preserveDrawingBuffer`, and the canvas is
  * never read (`toDataURL` and core's media snapshot are not used).
  *
@@ -31,11 +34,13 @@
  * - `readback_requires_renderer`: no GPU renderer that identifies itself (L0:
  *   the test renderer's mock context, jsdom), or one the readback cannot drive;
  * - `readback_unavailable`: an identified renderer whose context or device
- *   cannot be read. Its `reason` says why: `context-lost` (a lost WebGL
- *   context, a lost or destroyed WebGPU device, before or during the
- *   readback), `render-failed` (the renderer threw drawing a target),
- *   `read-failed` (a read rejected, came back the wrong size, or read
- *   nothing), `no-drawing-buffer`, or the hash's own refusal
+ *   cannot be read. Its `reason` (`SceneReadbackUnavailableReason`) says
+ *   why: `context-lost` (a lost WebGL context, a lost or destroyed WebGPU
+ *   device, before or during the readback), `render-failed` (the renderer
+ *   threw drawing the target), `read-failed` (a read rejected, came back the
+ *   wrong size, or read nothing), `no-drawing-buffer`, `scale-mismatch` (no
+ *   one pixel ratio sizes the drawing buffer from the canvas's CSS size, so
+ *   where the bounds fall in it is not known), or the hash's own refusal
  *   (`sha256_unavailable` where there is no `crypto.subtle`). A lost context
  *   reads back zeros, and zeros would read as `differs: false`.
  *
@@ -43,7 +48,7 @@
  * WebGPU renderer that identifies itself is present.
  */
 import { PixelRegionHashError, hashPixelRegion, verdictOf } from '@qontinui/ui-bridge';
-import type { Camera, Object3D, RenderTarget } from 'three';
+import type { Camera, Object3D } from 'three';
 import type { RendererIdentity } from '../provenance/provenance';
 import { SceneActionRefusal } from '../registry/refusal';
 import type {
@@ -52,9 +57,10 @@ import type {
   SceneReadback,
   SceneReadbackReading,
   SceneReadbackRegion,
+  SceneReadbackUnavailableReason,
 } from '../types';
 import { readbackDriver, renderAblation, type ReadbackDriver } from './gpu';
-import { targetRegion } from './region';
+import { bufferScale, targetRegion } from './region';
 
 /** Whether readback can run on `gl`: a WebGL2 or WebGPU renderer that identifies itself. */
 export function readbackAvailable(gl: unknown, identity: RendererIdentity): boolean {
@@ -64,21 +70,23 @@ export function readbackAvailable(gl: unknown, identity: RendererIdentity): bool
 /** What one readback reads: the entity, its scene, and where the canvas sits. */
 export interface ReadbackRequest {
   entityId: string;
-  /** The entity's row in this read's scene entry. */
-  entity: SceneEntityEntry | undefined;
+  /**
+   * Where the entity is on screen, as this read measured it (its scene-entry
+   * row carries the same two fields); `undefined` when there is no such entity.
+   */
+  entity: Pick<SceneEntityEntry, 'projectedBounds' | 'visibility'> | undefined;
   /** The entity's three.js object: the one the ablation hides. */
   object: Object3D | undefined;
   /** The element whose redaction verdict covers the scene. */
   host: HTMLElement;
-  provenance: SceneProvenance;
+  /** The renderer's identity and the scene's frame, as provenance reports them. */
+  provenance: RendererIdentity & Pick<SceneProvenance, 'frame'>;
   scene: Object3D;
   camera: Camera;
   /** The renderer. */
   gl: unknown;
-  /** The viewport's device pixel ratio, as the scene entry reports it. */
-  dpr: number;
-  /** The canvas's top-left corner, in viewport CSS pixels. */
-  canvas: { left: number; top: number };
+  /** The canvas: its top-left corner in viewport CSS pixels, and its CSS size. */
+  canvas: { left: number; top: number; width: number; height: number };
 }
 
 /**
@@ -86,7 +94,12 @@ export interface ReadbackRequest {
  * `cause`: core keeps an error's `cause` as plumbing and drops it from the
  * refusal's fields.
  */
-function unavailable(entityId: string, renderer: string, reason: string, message: string): never {
+function unavailable(
+  entityId: string,
+  renderer: string,
+  reason: SceneReadbackUnavailableReason,
+  message: string
+): never {
   throw new SceneActionRefusal('readback_unavailable', message, { entityId, renderer, reason });
 }
 
@@ -96,7 +109,7 @@ function unavailable(entityId: string, renderer: string, reason: string, message
  * renderer. Returns the renderer's driver when nothing is refused.
  */
 function admit(request: ReadbackRequest): {
-  entity: SceneEntityEntry;
+  entity: NonNullable<ReadbackRequest['entity']>;
   object: Object3D;
   driver: ReadbackDriver;
   renderer: string;
@@ -160,9 +173,9 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 /** Read entity `request.entityId` back: see the module note. */
 export async function readback(request: ReadbackRequest): Promise<SceneReadback> {
-  const { entityId, provenance } = request;
+  const { entityId, provenance, canvas } = request;
   const { entity, object, driver, renderer } = admit(request);
-  const refuse = (reason: string, message: string): never =>
+  const refuse = (reason: SceneReadbackUnavailableReason, message: string): never =>
     unavailable(entityId, renderer, reason, message);
 
   const lostBefore = driver.unreadable(); // MUTATION-SITE: readback-loss-before
@@ -171,10 +184,17 @@ export async function readback(request: ReadbackRequest): Promise<SceneReadback>
   if (!(buffer.width > 0 && buffer.height > 0)) {
     refuse('no-drawing-buffer', 'the drawing buffer has no pixels');
   }
+  const scale = bufferScale(canvas, buffer);
+  if (scale === null) {
+    refuse(
+      'scale-mismatch',
+      `the drawing buffer (${buffer.width} x ${buffer.height} device px) is not the canvas (${canvas.width} x ${canvas.height} CSS px) at any one pixel ratio, so where the entity falls in it is not known`
+    );
+  }
   const region = targetRegion(
     entity.projectedBounds as NonNullable<SceneEntityEntry['projectedBounds']>,
-    request.canvas,
-    request.dpr,
+    canvas,
+    scale as NonNullable<typeof scale>,
     buffer
   );
   if (region === null) {
@@ -185,28 +205,31 @@ export async function readback(request: ReadbackRequest): Promise<SceneReadback>
     );
   }
 
-  const targets: [RenderTarget, RenderTarget, RenderTarget] = [
-    driver.target(buffer.width, buffer.height),
-    driver.target(buffer.width, buffer.height),
-    driver.target(buffer.width, buffer.height),
-  ];
+  const target = driver.target(buffer.width, buffer.height);
   try {
-    try {
-      renderAblation(driver, targets, request.scene, request.camera, object);
-    } catch (error) {
-      // A render that threw drew nothing to read. A context lost on the way
-      // is named as such.
-      const lost = driver.unreadable();
+    const { reads, failure } = renderAblation(
+      driver,
+      target,
+      request.scene,
+      request.camera,
+      object,
+      region
+    );
+    // Every read issued settles before the target is disposed in `finally`,
+    // the reads a failed render left behind included.
+    const settled = await Promise.allSettled(reads);
+    if (failure) {
+      // A render that threw drew nothing more to read. A context lost on the
+      // way is named as such.
+      const lost = await driver.settledLoss();
       if (lost !== null) refuse('context-lost', `${lost}: its pixels cannot be read`);
-      refuse('render-failed', `the readback's render failed: ${messageOf(error)}`);
+      refuse('render-failed', `the readback's render failed: ${messageOf(failure.error)}`);
     }
-    // Every read settles before the targets are disposed in `finally`.
-    const reads = await Promise.allSettled(targets.map((t) => driver.read(t, region)));
     const lostAfter = await driver.settledLoss(); // MUTATION-SITE: readback-loss-after
     if (lostAfter !== null) refuse('context-lost', `${lostAfter}: its pixels cannot be read`);
-    const failed = reads.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed) refuse('read-failed', `the pixel read failed: ${messageOf(failed.reason)}`);
-    const pixels = (reads as PromiseFulfilledResult<Uint8Array>[]).map((r) => r.value);
+    const pixels = (settled as PromiseFulfilledResult<Uint8Array>[]).map((r) => r.value);
     let hashes: string[];
     try {
       hashes = await Promise.all(pixels.map((data) => hashRegion(data, region, driver.origin)));
@@ -235,6 +258,6 @@ export async function readback(request: ReadbackRequest): Promise<SceneReadback>
       ? { ...reading, verdict: 'differs', differs: true }
       : { ...reading, verdict: 'equal', differs: false };
   } finally {
-    for (const target of targets) target.dispose();
+    target.dispose();
   }
 }

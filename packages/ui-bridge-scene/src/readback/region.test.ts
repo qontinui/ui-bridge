@@ -1,17 +1,19 @@
 /**
  * The readback region (`region.ts`): an entity's projected bounds, taken
- * relative to the canvas, times the dpr, widened to whole pixels and clipped
- * to the render target.
+ * relative to the canvas, times the drawing buffer's own device pixels per CSS
+ * pixel on each axis, widened to whole pixels and clipped to the render target;
+ * and that scale, read off the buffer, refused when no one pixel ratio gives it.
  */
 import { describe, expect, it } from 'vitest';
-import { targetRegion } from './region';
+import { bufferScale, targetRegion } from './region';
 
 const TARGET = { width: 1280, height: 800 };
 const CANVAS = { left: 24, top: 16 };
+const TWICE = { x: 2, y: 2 };
 
 describe('targetRegion', () => {
-  it('takes the bounds relative to the canvas and scales them by the dpr', () => {
-    expect(targetRegion({ x: 34, y: 26, width: 10, height: 5 }, CANVAS, 2, TARGET)).toEqual({
+  it('takes the bounds relative to the canvas and scales them by the buffer scale', () => {
+    expect(targetRegion({ x: 34, y: 26, width: 10, height: 5 }, CANVAS, TWICE, TARGET)).toEqual({
       x: 20,
       y: 20,
       width: 20,
@@ -19,9 +21,15 @@ describe('targetRegion', () => {
     });
   });
 
+  it('scales each axis by its own scale', () => {
+    expect(
+      targetRegion({ x: 34, y: 26, width: 10, height: 5 }, CANVAS, { x: 2, y: 1.5 }, TARGET)
+    ).toEqual({ x: 20, y: 15, width: 20, height: 8 });
+  });
+
   it('widens a fractional edge outward to the whole pixel it touches', () => {
     // Left 0.3 css px -> 0.6 device px -> pixel 0; right 1.4 -> 2.8 -> 3.
-    expect(targetRegion({ x: 24.3, y: 16, width: 1.1, height: 1 }, CANVAS, 2, TARGET)).toEqual({
+    expect(targetRegion({ x: 24.3, y: 16, width: 1.1, height: 1 }, CANVAS, TWICE, TARGET)).toEqual({
       x: 0,
       y: 0,
       width: 3,
@@ -35,14 +43,14 @@ describe('targetRegion', () => {
       targetRegion(
         { x: 34 - noise, y: 26 + noise, width: 10 + 2 * noise, height: 5 - 2 * noise },
         CANVAS,
-        2,
+        TWICE,
         TARGET
       )
     ).toEqual({ x: 20, y: 20, width: 20, height: 10 });
   });
 
   it('clips to the target', () => {
-    expect(targetRegion({ x: 0, y: 400, width: 700, height: 100 }, CANVAS, 2, TARGET)).toEqual({
+    expect(targetRegion({ x: 0, y: 400, width: 700, height: 100 }, CANVAS, TWICE, TARGET)).toEqual({
       x: 0,
       y: 768,
       width: 1280,
@@ -51,13 +59,45 @@ describe('targetRegion', () => {
   });
 
   it('answers null when no whole pixel of the target lies inside the bounds', () => {
-    expect(targetRegion({ x: 700, y: 20, width: 10, height: 10 }, CANVAS, 2, TARGET)).toBeNull();
-    expect(targetRegion({ x: 30, y: 20, width: 0, height: 10 }, CANVAS, 2, TARGET)).toBeNull();
+    expect(
+      targetRegion({ x: 700, y: 20, width: 10, height: 10 }, CANVAS, TWICE, TARGET)
+    ).toBeNull();
+    expect(targetRegion({ x: 30, y: 20, width: 0, height: 10 }, CANVAS, TWICE, TARGET)).toBeNull();
   });
 
-  it('answers null for a dpr that is not a positive number', () => {
+  it('answers null for a scale that is not a positive number', () => {
     const bounds = { x: 34, y: 26, width: 10, height: 5 };
-    expect(targetRegion(bounds, CANVAS, 0, TARGET)).toBeNull();
-    expect(targetRegion(bounds, CANVAS, Number.NaN, TARGET)).toBeNull();
+    expect(targetRegion(bounds, CANVAS, { x: 0, y: 2 }, TARGET)).toBeNull();
+    expect(targetRegion(bounds, CANVAS, { x: 2, y: Number.NaN }, TARGET)).toBeNull();
+  });
+});
+
+describe('bufferScale', () => {
+  it("reads the scale off the buffer: an app's own pixel ratio, whatever the framework reports", () => {
+    expect(bufferScale({ width: 640, height: 400 }, TARGET)).toEqual(TWICE);
+    expect(bufferScale({ width: 1280, height: 800 }, TARGET)).toEqual({ x: 1, y: 1 });
+  });
+
+  it('keeps the two axes apart where three.js floored the buffer', () => {
+    // 301 x 600 CSS px at ratio 1.5: floor(451.5) = 451 by 900.
+    const scale = bufferScale({ width: 301, height: 600 }, { width: 451, height: 900 });
+    expect(scale).toEqual({ x: 451 / 301, y: 1.5 });
+    // A fractional CSS size, as a measured canvas can have.
+    expect(bufferScale({ width: 640.5, height: 400.25 }, { width: 1281, height: 800 })).toEqual({
+      x: 2,
+      y: 800 / 400.25,
+    });
+  });
+
+  it('answers null when no one pixel ratio sizes the buffer from the canvas', () => {
+    // A canvas resized since its buffer was sized, or a renderer sized apart from it.
+    expect(bufferScale({ width: 640, height: 640 }, TARGET)).toBeNull();
+    expect(bufferScale({ width: 640, height: 401 }, TARGET)).toBeNull();
+  });
+
+  it('answers null when either size has no pixels', () => {
+    expect(bufferScale({ width: 0, height: 400 }, TARGET)).toBeNull();
+    expect(bufferScale({ width: 640, height: 400 }, { width: 1280, height: 0 })).toBeNull();
+    expect(bufferScale({ width: Number.NaN, height: 400 }, TARGET)).toBeNull();
   });
 });
