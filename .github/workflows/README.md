@@ -240,9 +240,12 @@ workflow has no `route` job, and `scripts/check-ci-routing.py` reads only
 routed jobs, so its plain `runs-on` passes that check. It is `ubuntu-24.04`
 rather than `ubuntu-latest` for the reason given under "Where the Linux jobs
 run". The smokes also run a second time, in `ci.yml`'s `browser-smokes` (the
-root `test:smoke` reaches this package's): that copy is routed (to the
-self-hosted pool on a first attempt) and counts inside `ci.yml`'s verdict, not
-this one. D3 decides where this workflow's copy runs, not that one.
+root `test:smoke` reaches this package's). That copy is routed like the other
+Linux jobs ("Where the Linux jobs run"): to the self-hosted pool only on a
+first attempt of a push, dispatch or same-repo PR run when
+`UIBRIDGE_CI_LINUX_LANE` (or its `auto` router) says so, else to the hosted
+floor. It counts inside `ci.yml`'s verdict, not this one. D3 decides where this
+workflow's copy runs, not that one.
 
 **When it runs: every pull request and every `main` push, with no path
 filter**, so every `main` commit gets a run. It can also be run by hand
