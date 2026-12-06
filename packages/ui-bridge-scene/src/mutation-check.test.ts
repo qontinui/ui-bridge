@@ -10,7 +10,10 @@
  * report not shaped as vitest writes one), whether or not the report
  * directory can be removed afterwards; restores every file it can when one
  * cannot be restored (exit 4); and refuses a failure to set up, before
- * mutating anything, with exit 2 (EXIT CODES, in its header).
+ * mutating anything, with exit 2 (EXIT CODES, in its header): among them a
+ * module of its own that lacks a name the script takes from it, and a mutant
+ * not shaped as scripts/mutants.mjs defines one. A mutated line is said only
+ * once its file holds the mutant, so no refusal (exit 2) names one.
  *
  * It runs against a COPY of the script and of the one source file the
  * `occluder-filter` mutant swaps, in a temporary tree, so it never mutates
@@ -28,12 +31,17 @@
  *   It records its pid, starts a grandchild in its own process group (one
  *   node process that writes a file a while later unless it is ended),
  *   records the report path it was given, snapshots the mutated source, says
- *   it has started, then sleeps. Asked to, it first writes a given report,
- *   locks the report's directory (mode 0555), or replaces a source file with
- *   a directory, which no restore can write;
+ *   it has started, then sleeps. Asked to, it first snapshots another
+ *   source file, writes a given report, locks the report's directory (mode
+ *   0555), or replaces a source file with a directory, which no restore can
+ *   write;
  * - TMPDIR is a directory inside the tree, so the script's report directory
  *   lands where the test sees it and where the test's own cleanup removes it,
- *   whatever ends the run, a SIGKILL included.
+ *   whatever ends the run, a SIGKILL included;
+ * - the tree's root is its real path. Node runs the script from its real
+ *   path, and the script reads every path from where it finds itself, so a
+ *   temporary directory reached through a symlink (macOS's /var) would give
+ *   the test and the script two different names for one file.
  *
  * POSIX only: Windows has neither process groups nor these signals. The unit
  * floor runs on Linux (scene-bridge.yml), where this never skips. The case
@@ -50,6 +58,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -68,6 +77,8 @@ const TIMEOUT_SEAM = 'UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS';
 const LATE_MS = 2500;
 /** The signals that end a vitest worker mid-test, before its afterEach can run. */
 const ENDING_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+/** How the script begins the line that says a site's file now holds the mutant. */
+const MUTATED = '[mutation-check] mutated ';
 
 interface Tree {
   root: string;
@@ -87,7 +98,8 @@ interface Tree {
 
 /** A temporary tree holding the script, its two modules, the source, a stub build and the fake `npx`. */
 function makeTree(sleepSeconds: number, env: NodeJS.ProcessEnv = {}): Tree {
-  const root = mkdtempSync(join(tmpdir(), 'ui-bridge-scene-mutation-signal-'));
+  // Real, as the script's own path is (the header).
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'ui-bridge-scene-mutation-signal-')));
   const pkg = join(root, 'packages/ui-bridge-scene');
   const tmp = join(root, 'tmp');
   mkdirSync(tmp);
@@ -154,8 +166,9 @@ function makeTree(sleepSeconds: number, env: NodeJS.ProcessEnv = {}): Tree {
       '  sleep 0.05',
       'done',
       `cp ${SOURCE} "$FAKE_NPX_SNAPSHOT"`,
-      '# What a test asks of the run: a report, its directory locked, a file the',
-      '# restore cannot write.',
+      '# What a test asks of the run: another file snapshotted, a report, its',
+      '# directory locked, a file the restore cannot write.',
+      '[ -z "$FAKE_NPX_SNAPSHOT_ALSO" ] || cp "$FAKE_NPX_SNAPSHOT_ALSO" "$FAKE_NPX_SNAPSHOT.also"',
       '[ -z "$FAKE_NPX_WRITE_REPORT" ] || cp "$FAKE_NPX_WRITE_REPORT" "$out"',
       '[ -z "$FAKE_NPX_LOCK_REPORT_DIR" ] || chmod 0555 "${out%/*}"',
       '[ -z "$FAKE_NPX_BREAK" ] || { rm -f "$FAKE_NPX_BREAK" && mkdir "$FAKE_NPX_BREAK"; }',
@@ -494,6 +507,7 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     expect(output).toContain(
       'the build before the mutation failed, so nothing was mutated: the fake build failed'
     );
+    expect(output).not.toContain(MUTATED);
     expect(readFileSync(join(tree.pkg, SOURCE), 'utf8') === original).toBe(true);
     expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
     expect(readdirSync(tree.tmp)).toEqual([]);
@@ -507,6 +521,7 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
 
     expect(code, output).toBe(2);
     expect(output).toContain(`cannot read ${SOURCE}, so nothing was mutated: ENOENT`);
+    expect(output).not.toContain(MUTATED);
     expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
     expect(readdirSync(tree.tmp)).toEqual([]);
   });
@@ -522,10 +537,130 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     expect(output).toContain(
       "cannot load the check's own modules, so nothing was mutated: Cannot find module"
     );
+    expect(output).not.toContain(MUTATED);
     expect(readFileSync(join(tree.pkg, SOURCE), 'utf8') === original).toBe(true);
     expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
     expect(readdirSync(tree.tmp)).toEqual([]);
   });
+
+  // Each name the script takes from its own modules, its module (from the
+  // tree's root), the declaration that exports it there, and its kind.
+  it.each([
+    ['UI_BRIDGE', 'test-support/build-if-stale.mjs', 'export const UI_BRIDGE =', 'an object'],
+    [
+      'buildIfStale',
+      'test-support/build-if-stale.mjs',
+      'export function buildIfStale(',
+      'a function',
+    ],
+    [
+      'MUTANTS',
+      'packages/ui-bridge-scene/scripts/mutants.mjs',
+      'export const MUTANTS =',
+      'an object',
+    ],
+    [
+      'mutationVerdict',
+      'packages/ui-bridge-scene/scripts/mutation-verdict.mjs',
+      'export function mutationVerdict(',
+      'a function',
+    ],
+  ])(
+    'exits 2 before mutating when its module no longer exports %s, and starts no suite',
+    async (exported, module, declaration, kind) => {
+      tree = makeTree(30);
+      const original = readFileSync(join(tree.pkg, SOURCE), 'utf8');
+      const path = join(tree.root, module);
+      const text = readFileSync(path, 'utf8');
+      expect(text.split(declaration)).toHaveLength(2);
+      writeFileSync(
+        path,
+        text.replace(declaration, declaration.replace(exported, `${exported}Renamed`))
+      );
+      run = start(tree);
+      const { code, output } = await exitWithin(run, `with ${exported} renamed`);
+
+      expect(code, output).toBe(2);
+      expect(output).toContain(
+        `the check's own modules do not export ${exported} (${kind}), so nothing was mutated`
+      );
+      expect(output).not.toContain(MUTATED);
+      expect(readFileSync(join(tree.pkg, SOURCE), 'utf8') === original).toBe(true);
+      expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
+      expect(readdirSync(tree.tmp)).toEqual([]);
+    }
+  );
+
+  // A mutant every check below passes, and the ways one can be misshapen:
+  // what each case is, why the script refuses it, and the mutant.
+  const WELL_SHAPED = {
+    sites: [{ file: 'src/a.ts', site: 'a', original: "'A'", mutant: "'A' /* MUTANT: a */" }],
+    suite: 'unit',
+    requiredFile: 'src/a.test.ts',
+    kills: ['a'],
+  };
+  it.each([
+    ['that is not an object', 'it is not an object', 'a mutant'],
+    [
+      'whose suite is not one of the two',
+      'its suite is not one of unit, smoke',
+      { ...WELL_SHAPED, suite: 'e2e' },
+    ],
+    ['with no sites', 'it has no sites', { ...WELL_SHAPED, sites: [] }],
+    [
+      'with a site that has no original',
+      'its site 1 has no original',
+      { ...WELL_SHAPED, sites: [{ file: 'src/a.ts', site: 'a', mutant: "'A' /* MUTANT: a */" }] },
+    ],
+    [
+      'with no required file',
+      'it has no requiredFile',
+      { ...WELL_SHAPED, requiredFile: undefined },
+    ],
+    ['with no kills', 'its kills are not a list of test names', { ...WELL_SHAPED, kills: [] }],
+    [
+      'with a kill that has no name',
+      'its kills are not a list of test names',
+      { ...WELL_SHAPED, kills: ['a', ''] },
+    ],
+  ])('exits 2 before mutating a mutant %s, and starts no suite', async (_case, why, shape) => {
+    tree = makeTree(30);
+    const original = readFileSync(join(tree.pkg, SOURCE), 'utf8');
+    writeFileSync(
+      join(tree.pkg, 'scripts/mutants.mjs'),
+      `export const MUTANTS = ${JSON.stringify({ misshapen: shape })};\n`
+    );
+    run = start(tree, 'misshapen');
+    const { code, output } = await exitWithin(run, 'on a misshapen mutant');
+
+    expect(code, output).toBe(2);
+    expect(output).toContain(
+      `mutant "misshapen" is not shaped as scripts/mutants.mjs defines one, so nothing was mutated: ${why}`
+    );
+    expect(output).not.toContain(MUTATED);
+    expect(readFileSync(join(tree.pkg, SOURCE), 'utf8') === original).toBe(true);
+    expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
+    expect(readdirSync(tree.tmp)).toEqual([]);
+  });
+
+  it.each(Object.keys(MUTANTS))(
+    'reads the mutant %s as shaped as scripts/mutants.mjs defines one',
+    async (mutant) => {
+      // Past the shape check, the script stops at the first site file this
+      // tree lacks or, for the one mutant whose file it holds, at the build.
+      tree = makeTree(30, { FAKE_BUILD_FAIL: '1' });
+      run = start(tree, mutant);
+      const { code, output } = await exitWithin(run, `on the mutant ${mutant}`);
+
+      expect(code, output).toBe(2);
+      expect(output).not.toContain('is not shaped');
+      expect(output).toMatch(
+        /cannot read src\/\S+, so nothing was mutated|the build before the mutation failed/
+      );
+      expect(output).not.toContain(MUTATED);
+      expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
+    }
+  );
 
   it('exits 2 before mutating when the report directory cannot be made, and starts no suite', async () => {
     tree = makeTree(30);
@@ -539,6 +674,7 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     expect(output).toContain(
       `cannot make the report directory under ${missing}, so nothing was mutated: ENOENT`
     );
+    expect(output).not.toContain(MUTATED);
     expect(readFileSync(join(tree.pkg, SOURCE), 'utf8') === original).toBe(true);
     expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
   });
@@ -552,6 +688,9 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
 
     expect(code, output).toBe(0);
     expect(output).toContain(verdictLine('PASS: the mutant failed 1 of the'));
+    expect(output).toMatch(
+      /\[mutation-check\] mutated src\/geometry\/visibility\.ts:\d+: .*\/\* MUTANT: occluder-filter \*\//
+    );
     await expectEndedAndRestored(tree, original);
   });
 
@@ -610,13 +749,19 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     writeFileSync(join(t.pkg, 'scripts/mutants.mjs'), TWO_FILES);
     writeFileSync(join(t.pkg, 'src/a.ts'), "export const a = 'A'; // MUTATION-SITE: a\n");
     writeFileSync(join(t.pkg, 'src/b.ts'), b);
-    // The first file restored becomes a directory while the suite runs.
+    // The first file restored becomes a directory while the suite runs, once
+    // the second, which held its mutant, is snapshotted.
+    t.env.FAKE_NPX_SNAPSHOT_ALSO = 'src/b.ts';
     t.env.FAKE_NPX_BREAK = 'src/a.ts';
     run = start(t, 'two-files');
     const { code, output } = await exitWithin(run, 'with a file it cannot restore');
 
     expect(code, output).toBe(4);
     expect(output).toContain(`RESTORE FAILED: ${join(t.pkg, 'src/a.ts')} EISDIR`);
+    expect(output).toContain(
+      `${MUTATED}src/b.ts:1: export const b = 'B' /* MUTANT: b */; // MUTATION-SITE: b`
+    );
+    expect(readFileSync(`${t.snapshot}.also`, 'utf8')).toContain('/* MUTANT: b */');
     expect(output).toContain(`restored ${join(t.pkg, 'src/b.ts')}`);
     expect(readFileSync(join(t.pkg, 'src/b.ts'), 'utf8')).toBe(b);
     expect(suitePids(t).filter(alive), 'a process of the fake suite outlived the script').toEqual(
