@@ -666,8 +666,11 @@ class UIBridgeClient:
             target_element_id: Target element data-ui-id
             target_selector: Target CSS selector (alternative to target_element_id)
             target_position: Target coordinates (x, y) as alternative to element target
-            source_offset: Offset from source element center (x, y)
-            target_offset: Offset from target element center (x, y)
+            source_offset: Where the drag starts, (x, y) in CSS px from the
+                source element's top-left; the centre when unset
+            target_offset: Where the drag ends, (x, y) in CSS px from the
+                target element's top-left; the centre when unset (not read
+                with target_position)
             steps: Number of intermediate mousemove steps (default: 10)
             hold_delay: Delay in ms between mousedown and first move (default: 100)
             release_delay: Delay in ms after mouseup (default: 50)
