@@ -75,6 +75,44 @@ describe('injected case fence', () => {
     expect(settled).toBe(true);
   });
 
+  it('a runtime whose boot outlived its case refuses the late case body, and never acts', async () => {
+    const acted: string[] = [];
+    let finishBoot!: () => void;
+    const booting = bootInjected(async () => {
+      await new Promise<void>((r) => (finishBoot = r));
+      await fakeRuntime(acted, Promise.resolve())();
+    });
+    const settling = settleInjectedCase(); // the case timed out mid-import
+    finishBoot();
+    await booting; // the timed-out body resumes here and reads window
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await expect(window.__uiBridgeInjected!.execute('controlBatch', {})).rejects.toThrow(
+      /after the case/
+    );
+    warn.mockRestore();
+    await settling;
+    expect(acted).toEqual([]);
+  });
+
+  it('a fire-and-forget call that rejects in its own case is still an unhandled rejection', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await bootInjected(async () => {
+        window.__uiBridgeInjected = {
+          execute: () => Promise.reject(new Error('boom')),
+        } as unknown as InjectedRuntimeApi;
+      });
+      void window.__uiBridgeInjected!.execute('controlBatch', {});
+      await new Promise((r) => setTimeout(r, 0));
+      expect(unhandled).toHaveLength(1);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('a call that never settles is waited on only up to the bound, so teardown still runs', async () => {
     vi.useFakeTimers();
     try {
