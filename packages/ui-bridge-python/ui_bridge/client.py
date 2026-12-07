@@ -63,11 +63,16 @@ def pointer_params(
     Build the pointer ``params`` of a click-family action.
 
     ``position`` is CSS px from the element's border-box top-left (the centre
-    when unset); ``click_count`` (1..10) is read by ``click`` and
-    ``hover_click``; ``hold_duration`` (0..10000 ms) is how long each press is
-    held before its release. The server clamps and ignores what a verb does
-    not read, so nothing is validated here. ``modifiers`` names the keys held
-    for every event of the action (see :func:`ui_bridge.types.modifier_params`).
+    when unset); it is neither hit-tested nor clamped to the box, so the events
+    go to the element itself even for a point outside it. ``click_count``
+    (1..10) is read by ``click`` and ``hover_click``. ``hold_duration`` is how
+    long each press is held before its release, in ms; the whole action holds
+    at most 10 000 ms, so each press holds at most ``10000 // n``, where n is
+    the number of clicks actually dispatched (``click_count`` after the
+    server's clamp; 2 for ``double_click``). The server clamps and ignores what
+    a verb does not read, so nothing is validated here. ``modifiers`` names the
+    keys held for every event of the action (see
+    :func:`ui_bridge.types.modifier_params`).
     """
     params: dict[str, Any] = {}
     if position is not None:
