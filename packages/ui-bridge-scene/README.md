@@ -7,7 +7,9 @@ projected screen bounds and a raycast visibility verdict (`visible`,
 could be measured). The scene itself gets a component, `scene:<id>`, with
 `pick`, `camera.set`, `camera.frame`, `readback` and `expect` actions, and an entry under the snapshot's
 `scenes` key carrying provenance: the frame, the camera, the world clock and
-the renderer's identity.
+the renderer's identity, plus a freshness token an action can be made
+conditional on. `GET /ai/snapshot` and `GET /ai/diff` carry a digest of the
+scene (see [Freshness and the AI digest](#freshness-and-the-ai-digest)).
 
 A dev-only time control (`@qontinui/ui-bridge-scene/dev`) freezes, steps and
 sets the world clock. It is compiled out of production builds.
@@ -155,10 +157,53 @@ content (for archipolis, its world client's CP2 convention).
 | `readback`     | `read` | `{ entityId }`                                 | `{ sha256, backgroundSha256, differs, … }`; see [Readback](#readback)                                |
 | `expect`       | `read` | `{ entityId, …predicates, timeout?, pollMs? }` | `{ passed: true, frame }`; refuses `expectation_failed`; see [Expect and frame](#expect-and-frame)   |
 
+Every scene component action, the time control's and any extension's
+included, also takes an optional `ifToken` (see
+[Freshness and the AI digest](#freshness-and-the-ai-digest)), declared in its
+`paramSchema`.
+
 A refusal is a failed action carrying its typed code at the top level of the
 answer (`code: 'point_outside_canvas'`), with the code and its fields in
 `failureDetails.context` and a readable `error` message. Match the `code`,
 never the message.
+
+### Freshness and the AI digest
+
+Every scene entry's `provenance.token` is a hash of the scene id, `frame`,
+`worldTick` and the camera pose. Pass the token you read back as `ifToken` on
+any scene component action, and the action runs only if the scene has not moved
+since: otherwise it is refused `scene_token_stale`, with `expected` (your
+token) and `current` in `failureDetails.context`, before it acts. Without
+`ifToken` nothing is checked. On a scene that renders continuously the frame
+moves every frame, so the token goes stale every frame: freeze the scene first
+(`time.freeze`), as a gating run must anyway. Entity custom actions take no
+`ifToken`: their parameters are the app's.
+
+`provenance.kernelHash` is the world clock's optional `stateHash()`, the
+simulation kernel's hash of its own state. Without one (or when it answers
+`null`) it is `null` with `kernelHashReason: 'no-kernel-hash'`; a `stateHash`
+that throws or answers a non-string reads `kernel-hash-unreadable`.
+
+```ts
+import type { SceneProvenance, SceneWorldClock } from '@qontinui/ui-bridge-scene';
+```
+
+Each mounted scene registers a semantic contributor, `scene:<sceneId>`, on its
+registry (core's `registerSemanticContributor`). `GET /ai/snapshot` carries it
+under `contributions['scene:<sceneId>']`:
+
+- `summary`: visible and total entities per kind, the camera, the tick and
+  whether the scene is frozen;
+- `digest`: a hash of the sorted `(id, visibility, occludedBy, position)`
+  tuples (position rounded to 1e-3), the camera pose and the world tick. A
+  bare frame advance does not change it;
+- `facts`: `sceneId`, `entities`, the count of each visibility, `frozen`,
+  `worldTick`, `camera`, and `kind:<kind>` as `visible/total`.
+
+`GET /ai/diff` lists `contributionChanges: [{ name, before, after, changedFacts }]`
+when the digest changed between its two reads. Both are built from the scene's
+snapshot entry, so inside a `data-bridge-redact` boundary kinds read
+`[REDACTED]` and no label is ever read.
 
 ### Expect and frame
 
@@ -168,9 +213,9 @@ never the message.
 (`{ value: [x, y, z], tolerance }`, world units) and `inViewport`. Name at
 least one. It polls until every named predicate holds, with core's expect
 semantics: `timeout` defaults to 5000 ms and is capped at 30000, `pollMs`
-defaults to 100 with a floor of 10. A pass answers `{ passed: true, frame }`;
-the scene freshness token joins it once the scene serves one (plan
-`2026-12-06-game-bridge-followups-scene-adapter` Phase 5, `provenance.token`).
+defaults to 100 with a floor of 10. A pass answers
+`{ passed: true, frame, token }`, the scene's freshness token at the passing
+reading, to pass on as `ifToken`.
 An unknown parameter is refused `invalid_params`, so a misspelled predicate
 never passes unread.
 Past the timeout it refuses `expectation_failed`, and `failures` lists EVERY

@@ -115,7 +115,7 @@ describe('scene expect: one predicate at a time', () => {
       const answer = await expectOn(m, c.pass);
       expect([answer.success, answer.result]).toEqual([
         true,
-        { passed: true, frame: m.scene().provenance.frame },
+        { passed: true, frame: m.scene().provenance.frame, token: m.scene().provenance.token },
       ]);
     });
 
@@ -188,7 +188,10 @@ describe('scene expect', () => {
     }
     await vi.advanceTimersByTimeAsync(50);
     const answer = await pending;
-    expect([answer.success, answer.result]).toEqual([true, { passed: true, frame: 3 }]);
+    expect([answer.success, answer.result]).toEqual([
+      true,
+      { passed: true, frame: 3, token: m.scene().provenance.token },
+    ]);
   });
 
   it('refuses expectation_failed only once the timeout has passed', async () => {
@@ -252,6 +255,7 @@ describe('scene expect', () => {
       measure: () => null,
       reading: () => ({ rect: null, visible: false, inViewport: false }),
       frame: () => 0,
+      token: () => '0000000000000000',
       redacted: () => false,
     };
     const controller = new AbortController();

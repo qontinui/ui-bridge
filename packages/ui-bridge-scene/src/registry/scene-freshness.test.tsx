@@ -1,0 +1,327 @@
+/**
+ * Plan 2026-12-06-game-bridge-followups-scene-adapter Phase 5 (F11, D10): the
+ * freshness token and `ifToken`, the kernel-hash slot, and the scene digest in
+ * the AI snapshot (`GET /ai/snapshot`) and its diff (`GET /ai/diff`).
+ */
+import { useLayoutEffect, useRef } from 'react';
+import type { Mesh } from 'three';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  enableDevControls,
+  type SemanticContribution,
+  type SemanticDiff,
+  type SemanticSnapshot,
+} from '@qontinui/ui-bridge';
+import {
+  POSE_A,
+  POSE_B,
+  TenBoxes,
+  createFixtureClock,
+  type FixtureClock,
+} from '../fixtures/ten-boxes';
+import { enableSceneTimeControl } from '../dev/index';
+import type { SceneTimeControl } from '../dev/types';
+import { SceneBridge } from '../react/SceneBridge';
+import { invoke, mount, type Mounted } from '../test-support/mount';
+import { Box, Cam, CaptureRuntime } from '../test-support/scene-parts';
+import { registerSceneExtension } from './runtimes';
+import type { SceneRuntime } from './scene-runtime';
+
+let mounted: Mounted[] = [];
+let control: SceneTimeControl | null = null;
+const disposers: Array<() => void> = [];
+
+beforeAll(() => {
+  enableDevControls('explicit');
+});
+
+afterEach(async () => {
+  for (const d of disposers.splice(0)) d();
+  if (control?.enabled) control.dispose();
+  control = null;
+  for (const m of mounted) await m.renderer.unmount();
+  mounted = [];
+});
+
+async function city(
+  clock?: FixtureClock,
+  runtime?: { current: SceneRuntime | null }
+): Promise<Mounted> {
+  const m = await mount((registry) => (
+    <TenBoxes registry={registry} pose={POSE_A} clock={clock}>
+      {runtime ? <CaptureRuntime into={runtime} /> : null}
+    </TenBoxes>
+  ));
+  mounted.push(m);
+  return m;
+}
+
+const token = (m: Mounted, sceneId = 'city') => m.scene(sceneId).provenance.token;
+
+async function contribution(m: Mounted, name = 'scene:city'): Promise<SemanticContribution> {
+  const response = (await m.handlers.getSemanticSnapshot()) as {
+    success: boolean;
+    data?: SemanticSnapshot;
+  };
+  expect(response.success).toBe(true);
+  const c = response.data?.contributions?.[name];
+  if (!c) throw new Error(`no contribution "${name}"`);
+  return c;
+}
+
+describe('the freshness token', () => {
+  it('is served as provenance.token and is unchanged across two snapshots of a frozen, idle scene', async () => {
+    const clock = createFixtureClock(0);
+    control = enableSceneTimeControl('city', clock);
+    const m = await city(clock);
+    await invoke(m, 'scene:city', 'time.freeze');
+    const first = token(m);
+    expect(first).toMatch(/^[0-9a-f]{16}$/);
+    await m.renderer.advanceFrames(3, 1 / 60);
+    expect(token(m)).toBe(first);
+  });
+
+  it('changes on camera.set', async () => {
+    const m = await city();
+    const before = token(m);
+    await invoke(m, 'scene:city', 'camera.set', {
+      position: POSE_B.position,
+      target: POSE_B.target,
+    });
+    expect(token(m)).not.toBe(before);
+  });
+
+  it('changes on time.step', async () => {
+    const clock = createFixtureClock(0);
+    control = enableSceneTimeControl('city', clock);
+    const m = await city(clock);
+    await invoke(m, 'scene:city', 'time.freeze');
+    const before = token(m);
+    const answer = await invoke(m, 'scene:city', 'time.step', { n: 1 });
+    expect(answer.success).toBe(true);
+    expect(token(m)).not.toBe(before);
+  });
+
+  it('changes on a frame advance', async () => {
+    const m = await city();
+    const before = token(m);
+    await m.renderer.advanceFrames(1, 1 / 60);
+    expect(token(m)).not.toBe(before);
+  });
+});
+
+describe('ifToken', () => {
+  it('camera.set with a stale ifToken is refused scene_token_stale and the camera does not move', async () => {
+    const m = await city();
+    const stale = token(m);
+    await m.renderer.advanceFrames(1, 1 / 60);
+    const current = token(m);
+    const cameraBefore = m.scene().provenance.camera;
+
+    const answer = await invoke(m, 'scene:city', 'camera.set', {
+      position: POSE_B.position,
+      target: POSE_B.target,
+      ifToken: stale,
+    });
+
+    expect([answer.success, answer.code]).toEqual([false, 'scene_token_stale']);
+    expect(answer.failureDetails?.context).toMatchObject({ expected: stale, current });
+    expect(m.scene().provenance.camera).toEqual(cameraBefore);
+  });
+
+  it('camera.set with the current ifToken proceeds', async () => {
+    const m = await city();
+    const cameraBefore = m.scene().provenance.camera;
+
+    const answer = await invoke(m, 'scene:city', 'camera.set', {
+      position: POSE_B.position,
+      target: POSE_B.target,
+      ifToken: token(m),
+    });
+
+    expect(answer.success).toBe(true);
+    expect(m.scene().provenance.camera).not.toEqual(cameraBefore);
+  });
+
+  it('with no ifToken nothing is checked, however far the scene moved', async () => {
+    const m = await city();
+    await m.renderer.advanceFrames(5, 1 / 60);
+    const answer = await invoke(m, 'scene:city', 'camera.set', {
+      position: POSE_B.position,
+      target: POSE_B.target,
+    });
+    expect(answer.success).toBe(true);
+  });
+
+  it('an ifToken that is not a string is refused invalid_params', async () => {
+    const m = await city();
+    const answer = await invoke(m, 'scene:city', 'pick', { x: 1, y: 1, ifToken: 7 });
+    expect([answer.success, answer.code]).toEqual([false, 'invalid_params']);
+  });
+
+  it('wraps every scene component action exactly once, built-in, dev time control and extension', async () => {
+    const clock = createFixtureClock(0);
+    control = enableSceneTimeControl('city', clock);
+    const extensionHandler = vi.fn(() => 'ran');
+    disposers.push(
+      registerSceneExtension('city', 'probe', () => ({
+        actions: [
+          {
+            id: 'probe.read',
+            effect: 'read',
+            paramSchema: { type: 'object', properties: {}, additionalProperties: false },
+            handler: extensionHandler,
+          },
+        ],
+      }))
+    );
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const m = await city(clock, runtime);
+    await invoke(m, 'scene:city', 'time.freeze');
+
+    const actions = m.registry.getComponent('scene:city')?.actions ?? [];
+    expect(actions.map((a) => a.id)).toEqual([
+      'pick',
+      'camera.set',
+      'readback',
+      'expect',
+      'camera.frame',
+      'time.freeze',
+      'time.step',
+      'time.setWorldTime',
+      'time.resume',
+      'probe.read',
+    ]);
+    const stale = 'ffffffffffffffff';
+    for (const action of actions) {
+      const props = (action.paramSchema as { properties?: Record<string, unknown> }).properties;
+      expect(props?.ifToken, action.id).toMatchObject({ type: 'string' });
+      // Refused before the action's own parameter checks: the token is
+      // checked before its handler runs.
+      const answer = await invoke(m, 'scene:city', action.id, { ifToken: stale });
+      expect([action.id, answer.code]).toEqual([action.id, 'scene_token_stale']);
+    }
+    expect(extensionHandler).not.toHaveBeenCalled();
+    // Still frozen: the refused resume did not run.
+    expect(m.scene().provenance.frozen).toBe(true);
+
+    // Exactly once: a matching token is computed once per call, and the
+    // handler sees the params without it.
+    const spy = vi.spyOn(runtime.current as SceneRuntime, 'token');
+    const answer = await invoke(m, 'scene:city', 'probe.read', { ifToken: token(m) });
+    expect(answer.success).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(extensionHandler).toHaveBeenCalledTimes(1);
+    expect((extensionHandler.mock.calls[0] as unknown[])[0]).toEqual({});
+  });
+});
+
+describe('the kernel-hash slot', () => {
+  it('is null with no-kernel-hash when the clock has no stateHash', async () => {
+    const m = await city(createFixtureClock(0));
+    const p = m.scene().provenance;
+    expect([p.kernelHash, p.kernelHashReason]).toEqual([null, 'no-kernel-hash']);
+  });
+
+  it("equals the clock's stateHash when it has one", async () => {
+    const clock: FixtureClock = { ...createFixtureClock(0), stateHash: () => 'kernel-42' };
+    const m = await city(clock);
+    const p = m.scene().provenance;
+    expect(p.kernelHash).toBe('kernel-42');
+    expect(p).not.toHaveProperty('kernelHashReason');
+  });
+});
+
+/** An unregistered blocker in front of the target, shown on demand. */
+function Blocker({ into }: { into: { current: Mesh | null } }) {
+  const ref = useRef<Mesh>(null);
+  useLayoutEffect(() => {
+    into.current = ref.current;
+  }, [into]);
+  return (
+    <mesh ref={ref} name="blocker" position={[0, 0, 3]} visible={false}>
+      <boxGeometry args={[4, 4, 0.2]} />
+      <meshBasicMaterial />
+    </mesh>
+  );
+}
+
+describe('the scene digest', () => {
+  it('changes when an entity becomes occluded, and stays the same when nothing changed', async () => {
+    const blocker: { current: Mesh | null } = { current: null };
+    const m = await mount((registry) => (
+      <>
+        <Cam position={[0, 0, 6]} />
+        <SceneBridge id="room" registry={registry}>
+          <Box id="target" />
+          <Blocker into={blocker} />
+        </SceneBridge>
+      </>
+    ));
+    mounted.push(m);
+
+    const first = await contribution(m, 'scene:room');
+    const again = await contribution(m, 'scene:room');
+    expect(again.digest).toBe(first.digest);
+    expect(first.facts).toMatchObject({ entities: 1, visible: 1, occluded: 0 });
+
+    (blocker.current as Mesh).visible = true;
+    const occluded = await contribution(m, 'scene:room');
+    expect(occluded.digest).not.toBe(first.digest);
+    expect(occluded.facts).toMatchObject({ visible: 0, occluded: 1 });
+  });
+
+  it('GET /ai/diff reports the scene when the camera moves, and nothing when it does not', async () => {
+    const m = await city();
+    await m.handlers.getSemanticDiff();
+    const still = (await m.handlers.getSemanticDiff()) as { data?: SemanticDiff };
+    expect(still.data).not.toHaveProperty('contributionChanges');
+
+    await invoke(m, 'scene:city', 'camera.set', {
+      position: POSE_B.position,
+      target: POSE_B.target,
+    });
+    const moved = (await m.handlers.getSemanticDiff()) as { data?: SemanticDiff };
+    const change = moved.data?.contributionChanges?.[0];
+    expect(change?.name).toBe('scene:city');
+    expect(change?.changedFacts).toContain('camera');
+  });
+
+  it('summarises visible and total entities per kind, the camera, the tick and frozen', async () => {
+    const m = await city(createFixtureClock(0));
+    const c = await contribution(m);
+    expect(c.summary).toMatch(/^Scene city: 8 of 11 entities visible \(plot 7\/10, wall 1\/1\); /);
+    expect(c.summary).toContain('PerspectiveCamera at [');
+    expect(c.summary).toContain('tick 0');
+    expect(c.facts).toMatchObject({ sceneId: 'city', entities: 11, frozen: false, worldTick: 0 });
+  });
+
+  it("keeps a redacting host's labels and kinds out of the contribution", async () => {
+    const host = document.createElement('div');
+    host.setAttribute('data-bridge-redact', 'true');
+    const m = await mount((registry) => (
+      <>
+        <Cam position={[0, 0, 6]} />
+        <SceneBridge id="vault" registry={registry} host={host}>
+          <Box id="secret" />
+        </SceneBridge>
+      </>
+    ));
+    mounted.push(m);
+
+    const c = await contribution(m, 'scene:vault');
+    const text = JSON.stringify(c);
+    expect(text).not.toContain('Box secret');
+    expect(text).not.toMatch(/\bbox\b/);
+    expect(c.summary).toContain('[REDACTED]');
+  });
+
+  it('leaves the semantic snapshot when the scene unmounts', async () => {
+    const m = await city();
+    await contribution(m);
+    await m.renderer.unmount();
+    mounted = mounted.filter((x) => x !== m);
+    const response = (await m.handlers.getSemanticSnapshot()) as { data?: SemanticSnapshot };
+    expect(response.data).not.toHaveProperty('contributions');
+  });
+});

@@ -176,3 +176,20 @@ export function worldClockReading(
   }
   return { worldTick: null, sunPosition: null, worldClockReason: 'world-clock-unreadable' };
 }
+
+/** The world clock's kernel state hash, or `null` with the reason. */
+export function kernelHashReading(
+  world: SceneWorldClock | undefined
+): Pick<SceneProvenance, 'kernelHash' | 'kernelHashReason'> {
+  if (!world || typeof world.stateHash !== 'function') {
+    return { kernelHash: null, kernelHashReason: 'no-kernel-hash' };
+  }
+  try {
+    const hash = world.stateHash();
+    if (hash === null) return { kernelHash: null, kernelHashReason: 'no-kernel-hash' };
+    if (typeof hash === 'string') return { kernelHash: hash };
+  } catch {
+    // Falls through to the unreadable answer.
+  }
+  return { kernelHash: null, kernelHashReason: 'kernel-hash-unreadable' };
+}

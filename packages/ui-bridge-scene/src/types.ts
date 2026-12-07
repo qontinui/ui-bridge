@@ -21,6 +21,12 @@ export interface ScreenRect {
 export interface SceneWorldClock {
   tick(): number;
   sunPosition(): [number, number, number];
+  /**
+   * The simulation kernel's hash of its own state, served as
+   * `provenance.kernelHash`. Optional: a clock without it (or one answering
+   * `null`) reads `kernelHash: null` with `kernelHashReason: 'no-kernel-hash'`.
+   */
+  stateHash?(): string | null;
 }
 
 /** The safety class of a scene action. Required: an undeclared effect resolves to unknown. */
@@ -149,6 +155,22 @@ export interface SceneProvenance {
   worldTick: number | null;
   sunPosition: [number, number, number] | null;
   worldClockReason?: 'no-world-clock' | 'world-clock-unreadable';
+  /**
+   * The freshness token: a hash of the scene id, `frame`, `worldTick` and the
+   * camera pose. Pass it back as `ifToken` on any scene component action
+   * (`camera.set`, `time.step`, …) and the action is refused
+   * `scene_token_stale`, before it acts, when the scene has moved since. On a
+   * scene that renders continuously it changes every frame: freeze first.
+   */
+  token: string;
+  /**
+   * The world clock's `stateHash()`, or `null` with `kernelHashReason`:
+   * `no-kernel-hash` when there is no clock, it has no `stateHash`, or it
+   * answers `null`; `kernel-hash-unreadable` when it throws or answers
+   * something that is not a string.
+   */
+  kernelHash: string | null;
+  kernelHashReason?: 'no-kernel-hash' | 'kernel-hash-unreadable';
   /**
    * True while the dev time control holds the scene frozen: R3F's frameloop
    * is `never` and the world clock has been asked to freeze (an asynchronous

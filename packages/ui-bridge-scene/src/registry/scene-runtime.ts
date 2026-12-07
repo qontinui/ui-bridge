@@ -25,6 +25,7 @@ import {
 } from '../geometry/visibility';
 import {
   cameraProvenance,
+  kernelHashReading,
   rendererIdentity,
   worldClockReading,
   worldTransform,
@@ -44,6 +45,8 @@ import type {
 import { cameraFrameActions } from './camera-frame';
 import { SceneActionRefusal, finiteParam, vec3Param } from './refusal';
 import { expectActions } from './scene-expect';
+import { registerSceneDigest } from './scene-digest';
+import { sceneToken, withFreshness } from './scene-freshness';
 import { attachSceneIdle, type SceneIdleAttachment } from './scene-idle';
 import {
   extensionsFor,
@@ -171,6 +174,8 @@ export class SceneRuntime implements MountedScene {
   private mountGeneration = 0;
   /** The scene's idle signal while mounted (D9). */
   private idle: SceneIdleAttachment | null = null;
+  /** Removes the scene's semantic contribution while mounted (D10). */
+  private disposeDigest: (() => void) | null = null;
   /** The app's `useSceneBusy` holds, kept across a remount; each token is one hold. */
   private readonly busyHolds = new Map<symbol, string>();
 
@@ -219,7 +224,7 @@ export class SceneRuntime implements MountedScene {
       name: `Scene ${this.sceneId}`,
       description:
         'A 3D scene: its entities are the elements it owns. Pick, move the camera, or read pixels back.',
-      actions: this.baseActions(),
+      actions: this.componentActions(),
       elementIds: [],
       getState: () => ({
         sceneId: this.sceneId,
@@ -229,6 +234,8 @@ export class SceneRuntime implements MountedScene {
       }),
       scope: 'route',
     });
+    // The scene's digest in the semantic snapshot and its diff (D10).
+    this.disposeDigest = registerSceneDigest(this.registry, this.sceneId, () => this.entry());
     // Entities may have registered before the scene mounted (child effects
     // run first); publish them now.
     this.publishElementIds();
@@ -245,6 +252,8 @@ export class SceneRuntime implements MountedScene {
     for (const id of [...this.entities.keys()]) this.unregisterEntity(id);
     for (const ext of this.extensions.values()) ext.detach?.();
     this.extensions.clear();
+    this.disposeDigest?.();
+    this.disposeDigest = null;
     this.registry.unregisterComponent(this.componentId);
     unmountScene(this);
     this.gpuWatch?.dispose();
@@ -620,12 +629,22 @@ export class SceneRuntime implements MountedScene {
       if (measurement.occludedPct !== undefined) row.occludedPct = measurement.occludedPct;
       entities.push(row);
     }
+    const world = this.world();
+    const clock = worldClockReading(world);
+    const camera = cameraProvenance(view.camera);
     const provenance: SceneEntry['provenance'] = {
       renderer: identity.renderer,
       backend: identity.backend,
       frame: this.frame,
-      camera: cameraProvenance(view.camera),
-      ...worldClockReading(this.world()),
+      camera,
+      ...clock,
+      token: sceneToken({
+        sceneId: this.sceneId,
+        frame: this.frame,
+        worldTick: clock.worldTick,
+        camera,
+      }),
+      ...kernelHashReading(world),
       frozen: this.frozen,
       sceneTime: this.loop.elapsed(),
       capturedAt: Date.now(),
@@ -655,7 +674,36 @@ export class SceneRuntime implements MountedScene {
     };
   }
 
+  // ---------------------------------------------------------------- freshness
+
+  /**
+   * The scene's freshness token now: what `provenance.token` would read
+   * (D10). The camera's world matrix is brought up to date first, as a
+   * snapshot does before it reads the camera.
+   */
+  token(): string {
+    const camera = this.view().camera;
+    camera.updateWorldMatrix(true, false);
+    return sceneToken({
+      sceneId: this.sceneId,
+      frame: this.frame,
+      worldTick: worldClockReading(this.world()).worldTick,
+      camera: cameraProvenance(camera),
+    });
+  }
+
   // ---------------------------------------------------------------- component
+
+  /**
+   * Every action the scene component publishes, built-in and extension, each
+   * wrapped once with the freshness check (`ifToken`, D10). The one place the
+   * action list is built: `mount` and `syncExtensions` both publish this.
+   */
+  private componentActions(): SceneComponentAction[] {
+    return [...this.baseActions(), ...[...this.extensions.values()].flatMap((e) => e.actions)].map(
+      (action) => withFreshness(action, () => this.token())
+    );
+  }
 
   /** Re-read the registered extensions for this scene id and republish the actions. */
   syncExtensions(): void {
@@ -670,9 +718,7 @@ export class SceneRuntime implements MountedScene {
     for (const [name, factory] of wanted) {
       if (!this.extensions.has(name)) this.extensions.set(name, factory(this));
     }
-    this.registry.updateComponent(this.componentId, {
-      actions: [...this.baseActions(), ...[...this.extensions.values()].flatMap((e) => e.actions)],
-    });
+    this.registry.updateComponent(this.componentId, { actions: this.componentActions() });
   }
 
   private baseActions(): SceneComponentAction[] {
@@ -770,6 +816,7 @@ export class SceneRuntime implements MountedScene {
         measure: (id) => this.measure(id),
         reading: (id) => this.reading(id),
         frame: () => this.frame,
+        token: () => this.token(),
         redacted: () => verdictOf(this.host).content,
       }),
       ...cameraFrameActions({

@@ -49,8 +49,38 @@ interface SemanticSnapshot {
   elementCounts: Record<string, number>;
   formsDetail?: FormsResponse; // only when includeForms is set
   networkActivity?: { inFlightCount: number /* … */ };
+  contributions?: Record<string, SemanticContribution>; // see below
 }
 ```
+
+### Contributions
+
+Some parts of a page are not elements the snapshot can describe — a 3D scene,
+say. A producer registers a **semantic contributor** on the registry, and every
+semantic snapshot carries its answer under `contributions[name]`:
+
+```typescript
+import { getGlobalRegistry, type SemanticContribution } from '@qontinui/ui-bridge';
+
+const registry = getGlobalRegistry();
+const dispose = registry.registerSemanticContributor(
+  'scene:city',
+  (): SemanticContribution => ({
+    summary: 'Scene city: 8 of 11 entities visible.',
+    digest: 'a1b2c3', // equal digests mean "nothing meaningful changed"
+    facts: { visible: 8, entities: 11, frozen: false },
+  })
+);
+```
+
+`GET /ai/snapshot` and `GET /ai/diff` read the registry's contributors. A
+manager you build yourself reads them only when given a `contributionSource`:
+`createSnapshotManager({ contributionSource: () => registry.getSemanticContributions() })`.
+The key is absent when no contributor answered; a contributor that throws is
+left out. The diff lists `contributionChanges: [{ name, before, after, changedFacts }]`
+for each contributor whose `digest` changed (or that appeared or disappeared),
+and `hasSignificantChanges` counts them. Core serves what a contributor
+returns: redacting its own content is the contributor's job.
 
 ### Snapshot History
 
@@ -139,8 +169,9 @@ in-process server and the relay path answer this way.
 `SemanticSnapshotConfig` — merged over `DEFAULT_SNAPSHOT_CONFIG`:
 
 ```typescript
-import { createSnapshotManager } from '@qontinui/ui-bridge';
+import { createSnapshotManager, getGlobalRegistry } from '@qontinui/ui-bridge';
 
+const registry = getGlobalRegistry();
 const snapshots = createSnapshotManager({
   analyzeForms: true, // detect and summarise forms
   detectModals: true, // detect blocking modals
@@ -150,6 +181,7 @@ const snapshots = createSnapshotManager({
   includeForms: false, // attach DOM-level form discovery detail
   maxElements: 500, // hard element cap
   maxTokens: 0, // token budget; 0 = unlimited
+  contributionSource: () => registry.getSemanticContributions(), // contributions
 });
 ```
 

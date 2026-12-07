@@ -1,0 +1,108 @@
+/**
+ * The scene's contribution to the semantic snapshot (`GET /ai/snapshot`) and
+ * its diff (`GET /ai/diff`) (plan 2026-12-06 Phase 5, D10).
+ *
+ * Contributed as `scene:<sceneId>`:
+ * - a summary: visible and total entities per kind, the camera, the tick and
+ *   whether the scene is frozen;
+ * - a digest over the sorted `(id, visibility, occludedBy, position rounded to
+ *   1e-3)` tuples, the camera pose and the world tick, so the diff reports a
+ *   change exactly when an entity appears, moves, or changes visibility or
+ *   occluder, the camera moves, or the tick advances (never on a bare frame);
+ * - scalar facts the diff names when they change.
+ *
+ * Everything is built from the scene's snapshot entry, which is already
+ * scrubbed by the host's redaction verdict: inside a `data-bridge-redact`
+ * boundary, kinds read `[REDACTED]` and no label is ever read.
+ */
+import type { UIBridgeRegistry, SemanticContribution } from '@qontinui/ui-bridge';
+import type { SceneEntry, SceneVisibility } from '../types';
+import { hash64 } from './scene-freshness';
+
+const VISIBILITIES: readonly SceneVisibility[] = [
+  'visible',
+  'occluded',
+  'offscreen',
+  'hidden',
+  'sub-pixel',
+  'unmeasured',
+];
+
+/** The contribution's name for scene `sceneId`. */
+export function sceneContributionName(sceneId: string): string {
+  return `scene:${sceneId}`;
+}
+
+function round3(n: number): number {
+  const r = Math.round(n * 1000) / 1000;
+  return Object.is(r, -0) ? 0 : r;
+}
+
+/** Scene `entry`'s semantic contribution. */
+export function sceneContribution(entry: SceneEntry): SemanticContribution {
+  const { provenance: p, entities } = entry;
+  const tuples = entities
+    .map(
+      (e) => [e.id, e.visibility, e.occludedBy ?? null, e.transform.position.map(round3)] as const
+    )
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const digest = hash64(
+    JSON.stringify([
+      tuples,
+      p.camera.position,
+      p.camera.quaternion,
+      p.camera.fov ?? null,
+      p.camera.zoom,
+      p.worldTick,
+    ])
+  );
+
+  const byVisibility = new Map<SceneVisibility, number>();
+  const byKind = new Map<string, { visible: number; total: number }>();
+  for (const e of entities) {
+    byVisibility.set(e.visibility, (byVisibility.get(e.visibility) ?? 0) + 1);
+    const k = byKind.get(e.kind) ?? { visible: 0, total: 0 };
+    k.total++;
+    if (e.visibility === 'visible') k.visible++;
+    byKind.set(e.kind, k);
+  }
+  const visible = byVisibility.get('visible') ?? 0;
+  const kinds = [...byKind.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([kind, n]) => `${kind} ${n.visible}/${n.total}`)
+    .join(', ');
+  const cam = p.camera.position.map(round3).join(', ');
+  const summary =
+    `Scene ${entry.sceneId}: ${visible} of ${entities.length} entities visible` +
+    (kinds ? ` (${kinds})` : '') +
+    `; ${p.camera.type} at [${cam}]` +
+    `; tick ${p.worldTick === null ? 'none' : p.worldTick}` +
+    (p.frozen ? '; frozen' : '') +
+    '.';
+
+  const facts: SemanticContribution['facts'] = {
+    sceneId: entry.sceneId,
+    entities: entities.length,
+    frozen: p.frozen,
+    worldTick: p.worldTick,
+    camera: JSON.stringify([p.camera.position, p.camera.quaternion]),
+  };
+  for (const v of VISIBILITIES) facts[v] = byVisibility.get(v) ?? 0;
+  for (const [kind, n] of byKind) facts[`kind:${kind}`] = `${n.visible}/${n.total}`;
+  return { summary, digest, facts };
+}
+
+/**
+ * Register scene `sceneId`'s contribution on `registry`, read from `entry()`
+ * at each semantic snapshot. Returns the unregistration.
+ */
+export function registerSceneDigest(
+  registry: UIBridgeRegistry,
+  sceneId: string,
+  entry: () => SceneEntry
+): () => void {
+  // The claim anchor of plan 2026-12-06 Phase 5.
+  return registry.registerSemanticContributor(sceneContributionName(sceneId), () =>
+    sceneContribution(entry())
+  );
+}

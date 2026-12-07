@@ -76,6 +76,11 @@ export interface SceneExpectPass {
   passed: true;
   /** The scene's frame the passing reading was taken at. */
   frame: number;
+  /**
+   * The scene's freshness token at that reading (`provenance.token`): pass it
+   * as `ifToken` to act only on the scene this expectation held on.
+   */
+  token: string;
 }
 
 /** What `expect` reads from the scene runtime. */
@@ -86,6 +91,8 @@ export interface SceneExpectContext {
   reading(id: string): GeometryReading;
   /** The scene's frame counter. */
   frame(): number;
+  /** The scene's freshness token now (`provenance.token`). */
+  token(): string;
   /** Whether the scene's host lies inside a redaction boundary. */
   redacted(): boolean;
 }
@@ -269,7 +276,7 @@ export async function runExpectation(
   for (;;) {
     const frame = ctx.frame();
     const failures = evaluateExpectation(ctx, expectation);
-    if (failures.length === 0) return { passed: true, frame };
+    if (failures.length === 0) return { passed: true, frame, token: ctx.token() };
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
       throw new SceneActionRefusal(
@@ -291,7 +298,7 @@ export function expectActions(ctx: SceneExpectContext): SceneComponentAction[] {
       id: 'expect',
       label: 'Expect',
       description:
-        "Assert an entity's visibility, visibilityReason, occludedBy, kind, position and inViewport in one call, polling until they all hold: { passed: true, frame }. After the timeout it refuses expectation_failed with every failing predicate's expected and actual values.",
+        "Assert an entity's visibility, visibilityReason, occludedBy, kind, position and inViewport in one call, polling until they all hold: { passed: true, frame, token }. After the timeout it refuses expectation_failed with every failing predicate's expected and actual values.",
       effect: 'read',
       paramSchema: {
         type: 'object',
