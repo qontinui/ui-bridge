@@ -426,7 +426,8 @@ pointer. At mount the scene registers a point resolver on its canvas
 for every click on the canvas, in a `RecordingSessionManager` session and in
 passive capture's relayed interaction alike. When the app passes a wrapper as
 `<SceneBridge host>`, a registered DOM control inside the wrapper (a HUD
-button over the canvas) keeps its own attribution.
+button over the canvas) keeps its own attribution. Such a host must contain
+the canvas: entities of a host beside the canvas are never attributed.
 
 - The rule is `pick`'s: the nearest surface under the pointer. A click on
   `plot-3` records `targetElementId: 'scene:city:plot-3'`; a click on a wall
