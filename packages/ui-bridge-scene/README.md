@@ -171,13 +171,15 @@ never the message.
 
 Every scene entry's `provenance.token` is a hash of the scene id, `frame`,
 `worldTick` and the camera pose. Pass the token you read back as `ifToken` on
-any scene component action, and the action runs only if the scene has not moved
-since: otherwise it is refused `scene_token_stale`, with `expected` (your
+any scene component action, and the action runs only if no frame was drawn and
+neither the camera nor the world tick moved since: otherwise it is refused `scene_token_stale`, with `expected` (your
 token) and `current` in `failureDetails.context`, before it acts. Without
 `ifToken` nothing is checked. On a scene that renders continuously the frame
 moves every frame, so the token goes stale every frame: freeze the scene first
 (`time.freeze`), as a gating run must anyway. Entity custom actions take no
-`ifToken`: their parameters are the app's.
+`ifToken`: their parameters are the app's. The token does not see an entity
+moved on a frozen scene with no frame drawn (by the app, or by an entity
+action); the digest below does.
 
 `provenance.kernelHash` is the world clock's optional `stateHash()`, the
 simulation kernel's hash of its own state. Without one (or when it answers

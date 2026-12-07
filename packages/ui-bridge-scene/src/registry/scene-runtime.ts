@@ -166,6 +166,8 @@ export class SceneRuntime implements MountedScene {
   private readonly registrationIssues = new Map<object, readonly SceneRegistrationIssue[]>();
   private mounted = false;
   private measurements: MeasurementSet | null = null;
+  /** The last `entry()` of the current synchronous tick (see `batchEntry`). */
+  private tickEntry: SceneEntry | null = null;
   /** The passive GPU watch health reads, installed at mount (plan D14). */
   private gpuWatch: GpuWatch | null = null;
   /** The last readback that completed since mount, for health. */
@@ -235,7 +237,7 @@ export class SceneRuntime implements MountedScene {
       scope: 'route',
     });
     // The scene's digest in the semantic snapshot and its diff (D10).
-    this.disposeDigest = registerSceneDigest(this.registry, this.sceneId, () => this.entry());
+    this.disposeDigest = registerSceneDigest(this.registry, this.sceneId, () => this.batchEntry());
     // Entities may have registered before the scene mounted (child effects
     // run first); publish them now.
     this.publishElementIds();
@@ -504,6 +506,7 @@ export class SceneRuntime implements MountedScene {
   /** Drop the cached measurements: the next read measures again. */
   invalidateMeasurements(): void {
     this.measurements = null;
+    this.tickEntry = null;
   }
 
   /**
@@ -652,7 +655,7 @@ export class SceneRuntime implements MountedScene {
     if (identity.rendererReason !== undefined) provenance.rendererReason = identity.rendererReason;
     // The enricher runs last in a snapshot: the batch this set served is over.
     this.invalidateMeasurements();
-    return {
+    const result: SceneEntry = {
       sceneId: this.sceneId,
       provenance,
       viewport: { width: view.size.width, height: view.size.height, dpr: view.dpr },
@@ -672,6 +675,22 @@ export class SceneRuntime implements MountedScene {
             : issue
         ),
     };
+    this.tickEntry = result;
+    queueMicrotask(() => {
+      if (this.tickEntry === result) this.tickEntry = null;
+    });
+    return result;
+  }
+
+  /**
+   * The entry the `scenes` enricher built earlier in this synchronous tick,
+   * else a fresh one. A semantic snapshot runs the registry's enrichers and
+   * then its contributors in one synchronous call, so the digest reuses the
+   * enricher's reading instead of measuring every entity a second time. The
+   * entry is dropped at the next microtask, like the measurement set.
+   */
+  batchEntry(): SceneEntry {
+    return this.tickEntry ?? this.entry();
   }
 
   // ---------------------------------------------------------------- freshness

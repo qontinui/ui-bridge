@@ -359,6 +359,23 @@ describe('the scene digest', () => {
     expect(c.summary).not.toContain('[REDACTED]');
   });
 
+  it('reads the scene once per semantic snapshot: the digest reuses the enricher entry', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const m = await city(undefined, runtime);
+    const spy = vi.spyOn(runtime.current as SceneRuntime, 'entry');
+    await contribution(m);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    // A camera move in the same tick drops the reading: the digest is fresh.
+    spy.mockClear();
+    const before = (await contribution(m)).digest;
+    await invoke(m, 'scene:city', 'camera.set', {
+      position: POSE_B.position,
+      target: POSE_B.target,
+    });
+    expect((await contribution(m)).digest).not.toBe(before);
+  });
+
   it('leaves the semantic snapshot when the scene unmounts', async () => {
     const m = await city();
     await contribution(m);
