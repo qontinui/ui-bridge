@@ -2397,7 +2397,7 @@ export async function executeCommand(
             const applied = await forcePseudoState(dom, 'hover', {
               ...forcedHoverTiming(request.params),
               registry: revealSource,
-              afterMark: () => dispatchHoverEnterChain(dom, mouse?.position),
+              afterMark: () => dispatchHoverEnterChain(clickArm.target, mouse?.position),
             });
             forcedHover = { applied };
             // The click is dispatched on the element, which a dispatched event

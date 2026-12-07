@@ -298,8 +298,10 @@ hit-tests the event's own point (React Three Fiber raycasts from `offsetX` /
 `offsetY`) therefore sees the point that was aimed. `offsetX` / `offsetY` are
 measured from the element's padding edge, not its border edge, so they equal
 `position` only when the element has no border; on a bordered element they are
-smaller by the border width (`clientLeft` / `clientTop`). On a `<details>`, the click
-lands on its `<summary>`, and `position` is measured from the `<summary>`.
+smaller by the border width (`clientLeft` / `clientTop`). On a `<details>`, `click`,
+`doubleClick` and `hoverClick` (its hover as well as its click) land on its
+`<summary>`, and `position` is measured from the `<summary>`; `hover` alone
+aims at the `<details>` itself.
 `drag` takes `sourceOffset` / `targetOffset`, measured from the same top-left
 origin, and `params.offset` is not a click point: no pointer verb reads it.
 
