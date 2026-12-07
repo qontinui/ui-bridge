@@ -15,6 +15,9 @@ import type {
   SelectiveWaitOptions,
   WaitTarget,
   CompositeIdleConfig,
+  IdleSignalSource,
+  SignalTransitionCallback,
+  SignalWaitOptions,
 } from './types';
 import { NetworkIdleDetector } from './network-idle';
 import { DOMSettlingDetector } from './dom-settling';
@@ -23,11 +26,64 @@ import { FormMutationDetector } from './form-mutation';
 
 export type CompositeTransitionCallback = (status: CompositeIdleStatus) => void;
 
+/**
+ * One detector's view of a signal registered on a registry. A detector owns
+ * the signals it holds (`removeSignal` and `destroy` destroy them), but a
+ * registered signal is the registrant's and may be shared by several
+ * detectors. So each detector holds this view instead: installing it does
+ * nothing, and destroying it drops only the transition listeners subscribed
+ * through it, leaving the signal and every other detector's view untouched.
+ */
+class RegisteredSignalView implements IdleSignal {
+  readonly name: string;
+  private readonly unsubscribes = new Set<() => void>();
+
+  constructor(private readonly signal: IdleSignal) {
+    this.name = signal.name;
+  }
+
+  get weight(): number {
+    return this.signal.weight;
+  }
+
+  isIdle(): boolean {
+    return this.signal.isIdle();
+  }
+
+  getStatus(): SignalStatus {
+    return this.signal.getStatus();
+  }
+
+  waitForIdle(options?: SignalWaitOptions): Promise<SignalStatus> {
+    return this.signal.waitForIdle(options);
+  }
+
+  onTransition(callback: SignalTransitionCallback): () => void {
+    const off = this.signal.onTransition(callback);
+    const unsubscribe = () => {
+      if (!this.unsubscribes.delete(unsubscribe)) return;
+      off();
+    };
+    this.unsubscribes.add(unsubscribe);
+    return unsubscribe;
+  }
+
+  install(): void {
+    // The registrant installed the signal; a view installs nothing.
+  }
+
+  destroy(): void {
+    for (const unsubscribe of [...this.unsubscribes]) unsubscribe();
+  }
+}
+
 export class CompositeIdleDetector {
   private signals = new Map<string, IdleSignal>();
   private listeners: CompositeTransitionCallback[] = [];
   private lastIdle: boolean | null = null;
   private minIdleScore: number;
+  /** Detachments from the registries `attachRegistrySignals` attached to. */
+  private registryDetachments = new Set<() => void>();
 
   constructor(config?: { minIdleScore?: number }) {
     this.minIdleScore = config?.minIdleScore ?? 0.7;
@@ -91,6 +147,45 @@ export class CompositeIdleDetector {
     this.signals.set(signal.name, signal);
     signal.install();
     signal.onTransition(() => this.evaluate());
+  }
+
+  /**
+   * Follow `registry`'s registered idle signals (`registerIdleSignal`): each
+   * one registered now or later is added to this detector as a per-detector
+   * view, and removed when its registration goes. Returns the detachment,
+   * which removes every view it added; `destroy` detaches as well.
+   *
+   * A registered signal whose name this detector already holds otherwise
+   * (say, a built-in `network`) is not added: the detector's own wins.
+   */
+  attachRegistrySignals(registry: IdleSignalSource): () => void {
+    const views = new Map<IdleSignal, RegisteredSignalView>();
+    const add = (signal: IdleSignal) => {
+      if (views.has(signal) || this.signals.has(signal.name)) return;
+      const view = new RegisteredSignalView(signal);
+      views.set(signal, view);
+      this.addSignal(view);
+      this.evaluate();
+    };
+    const remove = (signal: IdleSignal) => {
+      const view = views.get(signal);
+      if (!view) return;
+      views.delete(signal);
+      if (this.signals.get(view.name) === view) this.removeSignal(view.name);
+      this.evaluate();
+    };
+    const unsubscribe = registry.onIdleSignalsChanged((event) => {
+      if (event.type === 'registered') add(event.signal);
+      else remove(event.signal);
+    });
+    for (const signal of registry.getIdleSignals()) add(signal);
+    const detach = () => {
+      if (!this.registryDetachments.delete(detach)) return;
+      unsubscribe();
+      for (const signal of [...views.keys()]) remove(signal);
+    };
+    this.registryDetachments.add(detach);
+    return detach;
   }
 
   /**
@@ -322,6 +417,10 @@ export class CompositeIdleDetector {
    * Clean up all signals.
    */
   destroy(): void {
+    // Listeners first: the detachments below re-evaluate, and a detector
+    // being destroyed announces no transition.
+    this.listeners = [];
+    for (const detach of [...this.registryDetachments]) detach();
     for (const signal of this.signals.values()) {
       signal.destroy();
     }

@@ -41,6 +41,11 @@ import type {
 import type { EffectSignature } from '../control/effect-types';
 import type { SnapshotModalContext } from '../modal/types';
 import type { ElementEventLog } from '../debug/element-event-log';
+import type {
+  IdleSignal,
+  IdleSignalRegistryEvent,
+  IdleSignalRegistryListener,
+} from '../idle/types';
 import { createElementIdentifier } from './element-identifier';
 import { computeElementFingerprint } from './element-fingerprint';
 import { withSiblingIndexPass } from './sibling-index';
@@ -613,6 +618,15 @@ export class UIBridgeRegistry {
   // discovery, and deliberately NOT reset by `clear()`.
   private discoveryRescanners = new Set<{ run: () => void }>();
 
+  // ── Registered idle signals ───────────────────────────────────────────────
+  // Signals a producer (a 3D scene, say) contributes to every idle detector
+  // built over this registry, before or after the registration
+  // (`CompositeIdleDetector.attachRegistrySignals`). Keyed by name, as a
+  // detector keys its signals. Like the rescanners, NOT reset by `clear()`:
+  // the producer that registered one owns its life.
+  private idleSignals = new Map<string, IdleSignal>();
+  private idleSignalListeners = new Set<IdleSignalRegistryListener>();
+
   constructor(options: RegistryOptions = {}) {
     this.options = options;
     this.__instanceTag = Math.random().toString(36).slice(2, 8);
@@ -727,6 +741,65 @@ export class UIBridgeRegistry {
   /** Remove a custom snapshot enricher by name */
   unregisterSnapshotEnricher(name: string): void {
     this.snapshotExtras.delete(name);
+  }
+
+  // ============================================================================
+  // Registered idle signals
+  // ============================================================================
+
+  /**
+   * Contribute `signal` to every idle detector built over this registry, now
+   * or later: each detector that called `attachRegistrySignals` adds its own
+   * view of it, so `GET /control/idle-status` lists it and an action's
+   * `waitAfter` waits on it. Returns the unregistration, which is idempotent
+   * and removes the signal from every such detector.
+   *
+   * The registrant owns the signal's life: no detector installs or destroys
+   * it, so it is the registrant's to dispose of after unregistering. Throws
+   * when another signal is already registered under the same name.
+   */
+  registerIdleSignal(signal: IdleSignal): () => void {
+    const existing = this.idleSignals.get(signal.name);
+    if (existing && existing !== signal) {
+      throw new Error(`An idle signal named "${signal.name}" is already registered`);
+    }
+    if (!existing) {
+      this.idleSignals.set(signal.name, signal);
+      this.notifyIdleSignalListeners({ type: 'registered', signal });
+    }
+    return () => {
+      if (this.idleSignals.get(signal.name) !== signal) return;
+      this.idleSignals.delete(signal.name);
+      this.notifyIdleSignalListeners({ type: 'unregistered', signal });
+    };
+  }
+
+  /** The idle signals registered on this registry, in registration order. */
+  getIdleSignals(): IdleSignal[] {
+    return [...this.idleSignals.values()];
+  }
+
+  /**
+   * Subscribe to idle-signal registrations and unregistrations. Returns the
+   * unsubscribe. A listener that throws does not stop the others.
+   */
+  onIdleSignalsChanged(listener: IdleSignalRegistryListener): () => void {
+    this.idleSignalListeners.add(listener);
+    return () => {
+      this.idleSignalListeners.delete(listener);
+    };
+  }
+
+  private notifyIdleSignalListeners(event: IdleSignalRegistryEvent): void {
+    for (const listener of [...this.idleSignalListeners]) {
+      try {
+        listener(event);
+      } catch (error) {
+        if (this.options.verbose) {
+          console.warn('[ui-bridge] idle-signal listener threw:', error);
+        }
+      }
+    }
   }
 
   /**

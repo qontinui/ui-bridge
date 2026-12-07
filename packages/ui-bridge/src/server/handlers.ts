@@ -294,7 +294,7 @@ import type { NetworkChain } from '../debug/network-chain';
 import { ErrorSnapshotBuffer } from '../debug/error-snapshot';
 import type { ErrorSnapshot } from '../debug/error-snapshot';
 import { BrowserEventStream } from '../debug/ws-streaming';
-import { CompositeIdleDetector } from '../idle';
+import { CompositeIdleDetector, type IdleSignalSource } from '../idle';
 import type { CompositeIdleConfig } from '../idle';
 import { NetworkRequestTracker } from '../network';
 import type { NetworkRequestFilter, NetworkRequestStatus, NetworkTrackerConfig } from '../network';
@@ -371,6 +371,13 @@ export interface RegistryLike {
    * silently claiming no overlay was expected.
    */
   getModalContext?(): SnapshotModalContext | undefined;
+  /**
+   * Registered idle signals (`UIBridgeRegistry.registerIdleSignal`), which
+   * the handlers' idle detector follows. Optional: a registry without them
+   * contributes no signal.
+   */
+  getIdleSignals?: IdleSignalSource['getIdleSignals'];
+  onIdleSignalsChanged?: IdleSignalSource['onIdleSignalsChanged'];
   getRenderLog?(): RenderLogEntry[];
   clearRenderLog?(): void;
   captureSnapshot?(): unknown;
@@ -1490,6 +1497,13 @@ export function createHandlers(
           })()
         )
       : null;
+
+  // Signals a producer registered on the registry (a 3D scene's frame and
+  // loading signal) join this detector, now and as they come and go, so the
+  // idle routes and the executor's `waitAfter` wait on them too.
+  if (idleDetector && registry.getIdleSignals && registry.onIdleSignalsChanged) {
+    idleDetector.attachRegistrySignals(registry as IdleSignalSource);
+  }
 
   // Wire idle detector events to the onIdleEvent callback
   if (idleDetector && config.onIdleEvent) {

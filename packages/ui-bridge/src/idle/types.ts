@@ -44,6 +44,24 @@ export interface IdleSignal<TStatus extends SignalStatus = SignalStatus> {
   destroy(): void;
 }
 
+/** A registration change on a registry's idle signals (`UIBridgeRegistry.registerIdleSignal`). */
+export interface IdleSignalRegistryEvent {
+  type: 'registered' | 'unregistered';
+  signal: IdleSignal;
+}
+
+export type IdleSignalRegistryListener = (event: IdleSignalRegistryEvent) => void;
+
+/**
+ * What `CompositeIdleDetector.attachRegistrySignals` reads: the registered
+ * signals now, and their registrations from here on. `UIBridgeRegistry`
+ * implements it.
+ */
+export interface IdleSignalSource {
+  getIdleSignals(): readonly IdleSignal[];
+  onIdleSignalsChanged(listener: IdleSignalRegistryListener): () => void;
+}
+
 export type SignalTransitionCallback<TStatus extends SignalStatus = SignalStatus> = (
   idle: boolean,
   status: TStatus

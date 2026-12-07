@@ -1052,24 +1052,52 @@ function withoutRelayTraffic(source: RelayNetworkSource): RelayNetworkSource {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let idleDetector: any = null;
 let idleDetectorSource: RelayNetworkSource | null = null;
+// The registry whose registered idle signals the detector follows, and the
+// detachment from it. The relay serves the global registry, which can be
+// replaced, so each lookup re-attaches to the current one when it moved.
+let idleDetectorRegistry: ReturnType<typeof getGlobalRegistry> | null = null;
+let idleDetectorRegistryDetach: (() => void) | null = null;
+
+function followRegistrySignals(detector: {
+  attachRegistrySignals?: (registry: ReturnType<typeof getGlobalRegistry>) => () => void;
+}): void {
+  const registry = getGlobalRegistry();
+  if (idleDetectorRegistry === registry && idleDetectorRegistryDetach) return;
+  idleDetectorRegistryDetach?.();
+  idleDetectorRegistryDetach = null;
+  idleDetectorRegistry = registry;
+  if (typeof detector.attachRegistrySignals === 'function') {
+    idleDetectorRegistryDetach = detector.attachRegistrySignals(registry);
+  }
+}
 
 async function getIdleDetector(source: RelayNetworkSource = resolveRelayNetworkTracker()) {
-  if (idleDetector && idleDetectorSource === source) return idleDetector;
+  if (idleDetector && idleDetectorSource === source) {
+    followRegistrySignals(idleDetector);
+    return idleDetector;
+  }
   try {
     const { CompositeIdleDetector } = await import('../idle');
-    if (idleDetector && idleDetectorSource === source) return idleDetector;
+    if (idleDetector && idleDetectorSource === source) {
+      followRegistrySignals(idleDetector);
+      return idleDetector;
+    }
     if (idleDetector) {
       try {
+        // Destroying the detector also detaches it from the registry.
         idleDetector.destroy();
       } catch {
         // A failing teardown must not block the replacement.
       }
+      idleDetectorRegistryDetach = null;
+      idleDetectorRegistry = null;
     }
     const detector = CompositeIdleDetector.create({
       network: { tracker: withoutRelayTraffic(source) as NetworkRequestTracker },
     });
     idleDetector = detector;
     idleDetectorSource = source;
+    followRegistrySignals(detector);
     return detector;
   } catch {
     return null;
@@ -1690,6 +1718,8 @@ export function __resetRelayForTest(): void {
   }
   idleDetector = null;
   idleDetectorSource = null;
+  idleDetectorRegistry = null;
+  idleDetectorRegistryDetach = null;
   relayTracker = null;
   relayTrackerSource = null;
   relayTrackerBuilds.clear();
