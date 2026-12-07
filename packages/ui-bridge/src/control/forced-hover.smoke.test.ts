@@ -1075,6 +1075,67 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       expect(await registered(page, '#outside')).toBe(false);
       await page.close();
     }, 30_000);
+
+    it('(e4) a button under a display: contents; opacity: 0 wrapper IS registered: the wrapper has no box, so its opacity fades nothing', async () => {
+      const page = await openWithDiscovery(
+        `<div id="contents" style="display: contents; opacity: 0">` +
+          `<button type="button" id="kid">kid</button>` +
+          `</div>`,
+        ''
+      );
+      const premise = await page.evaluate(() => {
+        const wrapper = getComputedStyle(document.getElementById('contents')!);
+        return { display: wrapper.display, opacity: wrapper.opacity };
+      });
+      expect(premise).toEqual({ display: 'contents', opacity: '0' });
+
+      // Scanned in the pass that registered the sentinel.
+      expect(await registered(page, '#kid')).toBe(true);
+      expect(
+        await page.evaluate(() => window.FH.getElementState(document.getElementById('kid')).visible)
+      ).toBe(true);
+      await page.close();
+    }, 30_000);
+
+    it('(e5) a button slotted under a faded shadow-internal wrapper registers once the wrapper fade ends inside the shadow tree', async () => {
+      const page = await openWithDiscovery(
+        `<div id="host"><button type="button" id="slotted">slotted</button></div>`,
+        '',
+        () => {
+          const shadow = document.getElementById('host')!.attachShadow({ mode: 'open' });
+          // The transition waits 1500 ms: the watcher's rescan on the class
+          // change (one debounce later) still reads 0, so only the
+          // transitionend in the shadow tree can register the button.
+          shadow.innerHTML =
+            '<style>.wrap { transition: opacity 150ms 1500ms; } .wrap.faded { opacity: 0; }</style>' +
+            '<div class="wrap faded" id="wrap"><slot></slot></div>';
+        }
+      );
+      expect(await registered(page, '#slotted')).toBe(false);
+
+      const atReveal = await page.evaluate(() => {
+        const wrap = document.getElementById('host')!.shadowRoot!.getElementById('wrap')!;
+        wrap.addEventListener('transitionend', (event) => {
+          (window as unknown as { wrapFadeComposed?: boolean }).wrapFadeComposed = event.composed;
+        });
+        wrap.classList.remove('faded');
+        return getComputedStyle(wrap).opacity;
+      });
+      expect(atReveal).toBe('0');
+
+      await page.waitForFunction(
+        () => document.getElementById('slotted')?.hasAttribute('data-ui-bridge-id') === true,
+        null,
+        { timeout: 8_000 }
+      );
+      // Why the root cannot hear it: the fade end is not composed.
+      expect(
+        await page.evaluate(
+          () => (window as unknown as { wrapFadeComposed?: boolean }).wrapFadeComposed
+        )
+      ).toBe(false);
+      await page.close();
+    }, 30_000);
   }
 );
 

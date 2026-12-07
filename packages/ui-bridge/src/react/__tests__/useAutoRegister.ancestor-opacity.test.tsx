@@ -26,6 +26,7 @@ import type { MediaDiscoveryOptions } from '../media-discovery';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
 import { makeImage } from './media-fixture';
 import { waitForScan } from './scan-wait';
+import { visibilityPassOpacityMemo } from '../../core/element-state';
 
 let mockBridge: UIBridgeContextValue | null = null;
 vi.mock('../UIBridgeProvider', () => ({
@@ -378,5 +379,332 @@ describe('useAutoRegister: a debounced pass reads a shared ancestor once', () =>
       expect(registry.getAllMediaElements().some((e) => e.element === img)).toBe(true);
     }
     expect(reads).toBe(1);
+  });
+});
+
+/**
+ * A STAYS-PUT flush (scan-wait.ts): every harness here runs its passes at a
+ * 0 ms debounce, so a rescan that was going to register has done so by now.
+ */
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 100));
+
+describe('useAutoRegister: what re-reads a control an opacity-0 ancestor refused', () => {
+  let registry: UIBridgeRegistry;
+
+  const rowOf = (element: HTMLElement) =>
+    registry.getAllInteractiveElements().find((e) => e.element === element);
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 100, 20)
+    );
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    mockBridge = null;
+    document.body.innerHTML = '';
+    document.head.innerHTML = '';
+    document.documentElement.removeAttribute('class');
+  });
+
+  it('a control under a display: contents; opacity: 0 wrapper IS registered: the wrapper has no box, so its opacity fades nothing', async () => {
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('style', 'display: contents; opacity: 0');
+    document.body.appendChild(wrapper);
+    const inside = button('Inside', wrapper);
+    expect(getComputedStyle(wrapper).display).toBe('contents');
+    expect(getComputedStyle(wrapper).opacity).toBe('0');
+
+    render(<Harness />);
+
+    await waitForScan(() => expect(rowOf(inside)).toBeDefined());
+  });
+
+  it('a page hidden by a class on <html> registers its control once the class is removed', async () => {
+    headSheet('.async-hide { opacity: 0; }');
+    document.documentElement.classList.add('async-hide');
+    const control = button('Control');
+    expect(getComputedStyle(document.documentElement).opacity).toBe('0');
+
+    render(<Harness />);
+    // Stays put: every control on the page is under <html>, so none can mark the pass.
+    await settle();
+    expect(rowOf(control)).toBeUndefined();
+
+    // <html> is above the root (document.body): only the watcher on the
+    // root's ancestors hears this.
+    document.documentElement.classList.remove('async-hide');
+
+    await waitForScan(() => expect(rowOf(control)).toBeDefined());
+  });
+
+  it('a page hidden by a <style>body { opacity: 0 }</style> in <head> registers its control once the style is removed', async () => {
+    const hide = headSheet('body { opacity: 0; }');
+    const control = button('Control');
+    expect(getComputedStyle(document.body).opacity).toBe('0');
+
+    render(<Harness />);
+    await settle();
+    expect(rowOf(control)).toBeUndefined();
+
+    // The blocker is the root itself, and the change is in <head>: only the
+    // watcher on <head> hears it.
+    hide.remove();
+    expect(parseFloat(getComputedStyle(document.body).opacity)).not.toBe(0);
+
+    await waitForScan(() => expect(rowOf(control)).toBeDefined());
+  });
+
+  it('an opacity transitionend on <html> registers a control a rule faded it by, with no mutation any observer hears', async () => {
+    // A <style> under <body>: its text change is a mutation under the root
+    // that queues nothing, and the <head> watcher does not see it.
+    const sheet = document.createElement('style');
+    sheet.textContent = 'html { opacity: 0; }';
+    document.body.appendChild(sheet);
+    const control = button('Control');
+    expect(getComputedStyle(document.documentElement).opacity).toBe('0');
+
+    render(<Harness />);
+    await settle();
+    expect(rowOf(control)).toBeUndefined();
+
+    sheet.textContent = 'html { opacity: 1; }';
+    expect(getComputedStyle(document.documentElement).opacity).toBe('1');
+    await settle();
+    expect(rowOf(control)).toBeUndefined();
+
+    // Only the document's capture listener, filtered to the root's ancestors, hears this.
+    document.documentElement.dispatchEvent(transitionEnd('opacity'));
+
+    await waitForScan(() => expect(rowOf(control)).toBeDefined());
+  });
+
+  it('a control slotted under a faded shadow-internal wrapper registers once the wrapper is revealed', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<div id="wrap" style="opacity: 0"><slot></slot></div>';
+    const wrap = shadow.getElementById('wrap') as HTMLElement;
+    const slotted = button('Slotted', host);
+    const shown = button('Shown');
+    // The premise: the paint-parent chain runs through the slot into the wrapper.
+    expect(slotted.assignedSlot?.parentElement).toBe(wrap);
+
+    render(<Harness />);
+    await waitForScan(() => expect(rowOf(shown)).toBeDefined());
+    expect(rowOf(slotted)).toBeUndefined();
+
+    // jsdom applies no stylesheet inside a shadow root, so the reveal here is
+    // the wrapper's style attribute (Chromium's (e5) reveals by a class). The
+    // root's observer does not enter the shadow tree; the shadow root's watcher does.
+    wrap.style.opacity = '1';
+
+    await waitForScan(() => expect(rowOf(slotted)).toBeDefined());
+  });
+
+  it('a page whose only refusal sits under the root arms no watcher', async () => {
+    const observe = vi.spyOn(MutationObserver.prototype, 'observe');
+    const listen = vi.spyOn(document, 'addEventListener');
+    const faded = button('Faded', fadedWrapper());
+    const shown = button('Shown');
+
+    render(<Harness discovery />);
+    await waitForScan(() => expect(rowOf(shown)).toBeDefined());
+    expect(rowOf(faded)).toBeUndefined();
+
+    // The root observer is the only one, and nothing listens on the document.
+    expect(observe.mock.calls.map(([target]) => target)).toEqual([document.body]);
+    expect(
+      listen.mock.calls.filter(([type]) => type === 'transitionend' || type === 'animationend')
+    ).toEqual([]);
+  });
+
+  /**
+   * A control under a wrapper a <head> rule fades. The rule then lifts with no
+   * mutation the root's observer sees (it is in <head>, and the blocker is
+   * under the root, so no <head> watcher is armed): only a fade-end event can
+   * make discovery read the control again.
+   */
+  const ruleFadedControl = async (parent: HTMLElement = document.body) => {
+    const sheet = headSheet('.fading { opacity: 0; }');
+    const wrapper = document.createElement('div');
+    wrapper.className = 'fading';
+    parent.appendChild(wrapper);
+    const faded = button('Faded', wrapper);
+    const shown = button('Shown');
+
+    render(<Harness />);
+    await waitForScan(() => expect(rowOf(shown)).toBeDefined());
+    expect(rowOf(faded)).toBeUndefined();
+
+    sheet.textContent = '.fading { opacity: 1; }';
+    expect(getComputedStyle(wrapper).opacity).toBe('1');
+    return { wrapper, faded };
+  };
+
+  it('an animationend on the wrapper registers its control', async () => {
+    const { wrapper, faded } = await ruleFadedControl();
+
+    wrapper.dispatchEvent(new Event('animationend', { bubbles: true }));
+
+    await waitForScan(() => expect(rowOf(faded)).toBeDefined());
+  });
+
+  it('a transform transitionend does not rescan; an opacity transitionend then does', async () => {
+    const { wrapper, faded } = await ruleFadedControl();
+
+    wrapper.dispatchEvent(transitionEnd('transform'));
+    await settle();
+    expect(rowOf(faded)).toBeUndefined();
+
+    wrapper.dispatchEvent(transitionEnd('opacity'));
+    await waitForScan(() => expect(rowOf(faded)).toBeDefined());
+  });
+
+  it('a handler below the root that stops the transitionend does not hide it: the listener is in the capture phase', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    container.addEventListener('transitionend', (event) => event.stopPropagation());
+    const { wrapper, faded } = await ruleFadedControl(container);
+
+    wrapper.dispatchEvent(transitionEnd('opacity'));
+
+    await waitForScan(() => expect(rowOf(faded)).toBeDefined());
+  });
+});
+
+describe('useAutoRegister: a callback that throws mid-flush', () => {
+  let registry: UIBridgeRegistry;
+  const rowOf = (element: HTMLElement) =>
+    registry.getAllInteractiveElements().find((e) => e.element === element);
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 100, 20)
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+
+  afterEach(() => {
+    try {
+      cleanup();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      mockBridge = null;
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('an onRegister that throws leaves the rest of the batch queued, and the next flush registers it', async () => {
+    let throwsLeft = 1;
+    const onRegister = () => {
+      if (throwsLeft-- > 0) throw new Error('onRegister failed');
+    };
+    function ThrowingHarness() {
+      useAutoRegister({
+        enabled: true,
+        debounceMs: 0,
+        contentDiscovery: CONTENT_OFF,
+        mediaDiscovery: MEDIA_OFF,
+        onRegister,
+      });
+      return null;
+    }
+    const [first, second, third] = ['First', 'Second', 'Third'].map((text) => button(text));
+
+    render(<ThrowingHarness />);
+    expect(() => vi.advanceTimersByTime(1)).toThrow('onRegister failed');
+    // The first registered, then its callback threw; the other two did not run.
+    expect(rowOf(first)).toBeDefined();
+    expect(rowOf(second)).toBeUndefined();
+    expect(rowOf(third)).toBeUndefined();
+
+    // The next flush (a new control queues one) takes what the throw left.
+    const fourth = button('Fourth');
+    await Promise.resolve();
+    vi.advanceTimersByTime(1);
+
+    for (const control of [second, third, fourth]) expect(rowOf(control)).toBeDefined();
+  });
+});
+
+describe('useAutoRegister: no registry event is emitted inside a visibility pass', () => {
+  let registry: UIBridgeRegistry;
+  const rowOf = (element: HTMLElement) =>
+    registry.getAllInteractiveElements().find((e) => e.element === element);
+  const contentRowOf = (element: HTMLElement) =>
+    registry.getAllContentElements().find((e) => e.element === element);
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 100, 20)
+    );
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    mockBridge = null;
+    document.body.innerHTML = '';
+  });
+
+  it('a register or unregister listener never sees a pass memo: a scan, a mutation batch, a content flush', async () => {
+    const seen: Array<{ type: string; id: string; memo: unknown }> = [];
+    for (const type of ['element:registered', 'element:unregistered'] as const) {
+      registry.on<{ id: string }>(type, (event) => {
+        seen.push({ type, id: event.data.id, memo: visibilityPassOpacityMemo() });
+      });
+    }
+    const wrapper = document.createElement('div');
+    document.body.appendChild(wrapper);
+    const inWrapper = button('In wrapper', wrapper);
+    const removed = button('Removed');
+    const heading = document.createElement('h2');
+    heading.textContent = 'A heading';
+    document.body.appendChild(heading);
+
+    // The mount scan, then the interactive flush and the content flush.
+    render(<Harness discovery />);
+    const [wrapperId, removedId, headingId] = await waitForScan(() => {
+      expect(rowOf(inWrapper)).toBeDefined();
+      expect(rowOf(removed)).toBeDefined();
+      expect(contentRowOf(heading)).toBeDefined();
+      return [rowOf(inWrapper)!.id, rowOf(removed)!.id, contentRowOf(heading)!.id];
+    });
+
+    // A mutation batch: one removal (unregistered in the batch) and one addition.
+    removed.remove();
+    const added = button('Added');
+    const addedId = await waitForScan(() => {
+      expect(rowOf(added)).toBeDefined();
+      return rowOf(added)!.id;
+    });
+
+    // A scan: the route-change reset releases the row a faded wrapper paints
+    // away, then rescans.
+    wrapper.style.opacity = '0';
+    routeChange();
+    expect(rowOf(inWrapper)).toBeUndefined();
+
+    const events = seen.map(({ type, id }) => `${type} ${id}`);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        `element:registered ${wrapperId}`,
+        `element:registered ${headingId}`,
+        `element:unregistered ${removedId}`,
+        `element:registered ${addedId}`,
+        `element:unregistered ${wrapperId}`,
+      ])
+    );
+    expect(seen.filter(({ memo }) => memo !== undefined)).toEqual([]);
   });
 });

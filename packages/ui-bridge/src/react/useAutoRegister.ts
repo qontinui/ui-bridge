@@ -19,10 +19,11 @@ import { trackElementBbox } from './bbox-tracker';
 import { classString } from '../core/class-name';
 import { computeElementFingerprint } from '../core/element-fingerprint';
 import { isBridgeInvisible } from '../core/registry';
-import { effectiveOpacity, paintParent } from '../core/composed-tree';
+import { paintedAwayByAncestor } from '../core/composed-tree';
 import { visibilityPassOpacityMemo, withVisibilityPass } from '../core/element-state';
 import { isGeometryElement } from '../core/geometry-element';
 import { isInspectorPanelNode, isInspectorPanelRecord } from '../core/inspector-panel';
+import { createBlockerWatch, isFadeEnd, type BlockerWatch } from './blocker-watch';
 import {
   hasRedactionBoundaryBelow,
   isContentRedacted,
@@ -321,10 +322,12 @@ function getAccessibleLabel(element: HTMLElement): string | undefined {
  *   element's own opacity still reads 1, because `opacity` is not inherited.
  *   A top-layer element (a modal `<dialog>`, an open popover, a fullscreen
  *   element) has no paint parent: its ancestors' opacity does not fade it, so
- *   it is exempt.
+ *   it is exempt. A `display: contents` ancestor has no box, so its opacity
+ *   does not count.
  *
- * The ancestor read is `computeVisibilityVerdict`'s ancestor arm
- * (`core/element-state.ts`). Inside a visibility pass (`withVisibilityPass`)
+ * The ancestor read is `paintedAwayByAncestor` (`core/composed-tree.ts`),
+ * which the three discovery gates and `computeVisibilityVerdict`
+ * (`core/element-state.ts`) share. Inside a visibility pass (`withVisibilityPass`)
  * it shares the pass's memo, so each ancestor's style is read once per pass;
  * outside one it is unmemoised.
  */
@@ -340,19 +343,42 @@ function isElementVisible(element: HTMLElement): boolean {
 
   // After the cheap own checks, and from the paint parent so the own opacity is
   // not read twice.
-  const parent = paintParent(element);
-  if (
-    parent &&
-    effectiveOpacity(
-      parent,
-      element.ownerDocument?.defaultView ?? window,
-      visibilityPassOpacityMemo()
-    ) === 0
-  ) {
-    return false;
-  }
+  return !paintedAwayByAncestor(element, visibilityPassOpacityMemo());
+}
 
-  return true;
+/**
+ * Run `act` on each element of a flushed batch, in order. If one throws (an
+ * `onRegister` callback, or a registry `onEvent` handler), that element and
+ * every one after it go back on `queue` before the error propagates, as when
+ * the queue was cleared only after its loop: the next flush takes them, and
+ * re-checks "already registered" for the one that threw.
+ */
+function actOnBatch(
+  batch: readonly HTMLElement[],
+  queue: Set<HTMLElement>,
+  act: (element: HTMLElement) => void
+): void {
+  let i = 0;
+  try {
+    for (; i < batch.length; i++) act(batch[i]);
+  } finally {
+    for (let rest = i; rest < batch.length; rest++) queue.add(batch[rest]);
+  }
+}
+
+/**
+ * Run `fn` as one visibility pass (`withVisibilityPass`), then hand the pass's
+ * memo to `watch`, which arms a watcher for any `opacity: 0` ancestor the pass
+ * met where this hook's observer and fade listeners cannot hear it
+ * (`./blocker-watch`). `complete`: the pass read every candidate under the
+ * root (a full scan), so it may also disarm one.
+ */
+function watchedPass<T>(watch: BlockerWatch | null, fn: () => T, complete = false): T {
+  return withVisibilityPass(() => {
+    const result = fn();
+    watch?.note(visibilityPassOpacityMemo(), complete);
+    return result;
+  });
 }
 
 /**
@@ -870,6 +896,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   const debounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const contentDebounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaDebounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The watchers for an `opacity: 0` ancestor outside the root's light subtree
+  // (`./blocker-watch`), for the effect's root; null while no effect runs.
+  const blockerWatchRef = useRef<BlockerWatch | null>(null);
 
   // One rule for every shared id: an id belongs to a node the user can see
   // (ui-bridge#372). During a client route change the outgoing page can stay
@@ -1205,28 +1234,31 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         });
         return refused;
       };
-      const [interactiveRefused, contentRefused, mediaRefused] = withVisibilityPass(() => [
-        refusedBy(
-          registeredElementsRef,
-          (element, id) => stillHolds(element, id) && passesRegistrationGate(element)
-        ),
-        refusedBy(
-          registeredContentElementsRef,
-          (element, id) =>
-            stillHolds(element, id) &&
-            (isSemantic(element) ||
-              (contentEnabled && shouldRegisterContent(element, contentDiscovery)))
-        ),
-        refusedBy(
-          registeredMediaElementsRef,
-          (element, id) =>
-            stillHolds(element, id) &&
-            mediaEnabled &&
-            shouldRegisterMedia(element, mediaDiscovery, () => false) &&
-            (isMediaCandidate(element) ||
-              (mediaDiscovery?.includeBackgroundImages === true && hasBackgroundImage(element)))
-        ),
-      ]);
+      const [interactiveRefused, contentRefused, mediaRefused] = watchedPass(
+        blockerWatchRef.current,
+        () => [
+          refusedBy(
+            registeredElementsRef,
+            (element, id) => stillHolds(element, id) && passesRegistrationGate(element)
+          ),
+          refusedBy(
+            registeredContentElementsRef,
+            (element, id) =>
+              stillHolds(element, id) &&
+              (isSemantic(element) ||
+                (contentEnabled && shouldRegisterContent(element, contentDiscovery)))
+          ),
+          refusedBy(
+            registeredMediaElementsRef,
+            (element, id) =>
+              stillHolds(element, id) &&
+              mediaEnabled &&
+              shouldRegisterMedia(element, mediaDiscovery, () => false) &&
+              (isMediaCandidate(element) ||
+                (mediaDiscovery?.includeBackgroundImages === true && hasBackgroundImage(element)))
+          ),
+        ]
+      );
       sweep(registeredElementsRef, (element) => !interactiveRefused.has(element), true);
       sweep(registeredContentElementsRef, (element) => !contentRefused.has(element), false);
       sweep(registeredMediaElementsRef, (element) => !mediaRefused.has(element), false);
@@ -1575,7 +1607,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       const dropped = droppedContentElementsRef.current;
       // The recheck's verdicts are read in ONE visibility pass; the report to
       // the registry runs after it ends.
-      withVisibilityPass(() =>
+      watchedPass(blockerWatchRef.current, () =>
         dropped.forEach((element) => {
           if (!element.isConnected || (recheck && !contentAwaitsRegistration(element))) {
             dropped.delete(element);
@@ -1833,7 +1865,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     // id a rendered `useUIElement` holds costs no read. A waiter the loop
     // reaches without a verdict (its id freed during the offer, or a displaced
     // holder that joined it) is read unmemoised.
-    const verdicts = withVisibilityPass(() => {
+    const verdicts = watchedPass(blockerWatchRef.current, () => {
       const read = new Map<HTMLElement, boolean>();
       awaitingIdRef.current.forEach((waiters, id) => {
         const holder = registry.getElement(id);
@@ -1979,11 +2011,15 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     // after it ends: a registration emits registry events to subscriber code,
     // which must not run inside the pass (its memo would outlive a DOM change
     // that code makes). `registerElement` re-checks "already registered".
-    const admitted = withVisibilityPass(() => pending.filter((element) => shouldRegister(element)));
+    const admitted = new Set(
+      watchedPass(blockerWatchRef.current, () =>
+        pending.filter((element) => shouldRegister(element))
+      )
+    );
     // Connection is re-checked: an earlier registration's subscriber may have
     // detached it, and a detached node is never registered.
-    admitted.forEach((element) => {
-      if (element.isConnected) registerElement(element);
+    actOnBatch(pending, pendingRegistrationsRef.current, (element) => {
+      if (admitted.has(element) && element.isConnected) registerElement(element);
     });
     // A holder its own component unregistered frees an id no removal batch here saw.
     offerAwaitedIds();
@@ -2015,7 +2051,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     // after it ends, so no subscriber code runs inside the pass. An element
     // the loop below reaches without a verdict (its row was released, or its
     // semantic attribute removed, during the loop) is read unmemoised.
-    const verdicts = withVisibilityPass(() => {
+    const verdicts = watchedPass(blockerWatchRef.current, () => {
       const read = new Map<HTMLElement, boolean>();
       for (const element of pending) {
         if (
@@ -2028,21 +2064,21 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       }
       return read;
     });
-    for (const element of pending) {
+    actOnBatch(pending, pendingContentRegistrationsRef.current, (element) => {
       // A queued node that left the DOM before the flush is never registered:
       // it would take a semantic id verbatim and leave its live twin out.
-      if (!element.isConnected) continue;
-      if (registeredContentElementsRef.current.has(element)) continue;
+      if (!element.isConnected) return;
+      if (registeredContentElementsRef.current.has(element)) return;
       // Semantic content takes the fast path — no shouldRegisterContent()
       // gate, because the author explicitly opted in via the attribute.
       if (element.hasAttribute(UI_BRIDGE_CONTENT_ATTR)) {
         registerSemanticContentElement(element);
-        continue;
+        return;
       }
       if (verdicts.get(element) ?? contentAwaitsRegistration(element)) {
         registerContentElement(element);
       }
-    }
+    });
     offerAwaitedIds();
     reportContentDropped(true);
   }, [
@@ -2067,16 +2103,18 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     // visibility pass; the registrations run after it ends, so no subscriber
     // code runs inside the pass. "Already registered" is the gate's last term,
     // so it is left to `registerMediaElement`, which re-checks it.
-    const admitted = withVisibilityPass(() =>
-      pending.filter(
-        (element) =>
-          // As for interactive and content elements: a detached node is never registered.
-          element.isConnected && shouldRegisterMedia(element, mediaDiscovery, () => false)
+    const admitted = new Set(
+      watchedPass(blockerWatchRef.current, () =>
+        pending.filter(
+          (element) =>
+            // As for interactive and content elements: a detached node is never registered.
+            element.isConnected && shouldRegisterMedia(element, mediaDiscovery, () => false)
+        )
       )
     );
     // Re-checked: an earlier registration's subscriber may have detached it.
-    admitted.forEach((element) => {
-      if (element.isConnected) registerMediaElement(element);
+    actOnBatch(pending, pendingMediaRegistrationsRef.current, (element) => {
+      if (admitted.has(element) && element.isConnected) registerMediaElement(element);
     });
   }, [mediaDiscovery, registerMediaElement]);
 
@@ -2237,70 +2275,76 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // Every verdict below is read in ONE visibility pass (a shared
       // ancestor's opacity is read once). It only queues: no registry event,
       // and so no subscriber code, runs inside it. The prune and the offer
-      // above, which do emit, run before it.
-      withVisibilityPass(() => {
-        // Scan interactive elements
-        const elements = queryAutoRegisterCandidates(rootElement, includeSelectors);
+      // above, which do emit, run before it. With media read too (or off), it
+      // read every candidate under the root, so it may disarm a watcher.
+      watchedPass(
+        blockerWatchRef.current,
+        () => {
+          // Scan interactive elements
+          const elements = queryAutoRegisterCandidates(rootElement, includeSelectors);
 
-        elements.forEach((element) => {
-          if (shouldRegister(element)) {
-            queueRegistration(element);
+          elements.forEach((element) => {
+            if (shouldRegister(element)) {
+              queueRegistration(element);
+            }
+          });
+
+          // Scan content elements
+          if (contentEnabled) {
+            const contentElements = queryContentCandidates(
+              rootElement,
+              contentDiscovery?.includeContentSelectors
+            );
+
+            contentElements.forEach((element) => {
+              if (contentAwaitsRegistration(element)) {
+                queueContentRegistration(element);
+              }
+            });
           }
-        });
 
-        // Scan content elements
-        if (contentEnabled) {
-          const contentElements = queryContentCandidates(
-            rootElement,
-            contentDiscovery?.includeContentSelectors
-          );
-
-          contentElements.forEach((element) => {
-            if (contentAwaitsRegistration(element)) {
+          // Item 1: semantic plain-content elements (`data-ui-bridge-content`).
+          // Always scanned — the attribute is an explicit author opt-in, so it
+          // runs independently of the contentDiscovery flag that gates the
+          // heading/paragraph auto-discovery pass. The attribute value becomes
+          // the snapshot id verbatim inside registerSemanticContentElement.
+          const semanticContentElements =
+            rootElement.querySelectorAll<HTMLElement>(SEMANTIC_CONTENT_SELECTOR);
+          semanticContentElements.forEach((element) => {
+            if (!registeredContentElementsRef.current.has(element)) {
               queueContentRegistration(element);
             }
           });
-        }
 
-        // Item 1: semantic plain-content elements (`data-ui-bridge-content`).
-        // Always scanned — the attribute is an explicit author opt-in, so it
-        // runs independently of the contentDiscovery flag that gates the
-        // heading/paragraph auto-discovery pass. The attribute value becomes
-        // the snapshot id verbatim inside registerSemanticContentElement.
-        const semanticContentElements =
-          rootElement.querySelectorAll<HTMLElement>(SEMANTIC_CONTENT_SELECTOR);
-        semanticContentElements.forEach((element) => {
-          if (!registeredContentElementsRef.current.has(element)) {
-            queueContentRegistration(element);
-          }
-        });
+          // Scan media elements
+          if (mediaEnabled && includeMedia) {
+            const mediaElements = queryMediaCandidates(rootElement);
+            const isMediaRegistered = (el: HTMLElement) =>
+              registeredMediaElementsRef.current.has(el);
 
-        // Scan media elements
-        if (mediaEnabled && includeMedia) {
-          const mediaElements = queryMediaCandidates(rootElement);
-          const isMediaRegistered = (el: HTMLElement) => registeredMediaElementsRef.current.has(el);
+            mediaElements.forEach((element) => {
+              if (shouldRegisterMedia(element, mediaDiscovery, isMediaRegistered)) {
+                queueMediaRegistration(element);
+              }
+            });
 
-          mediaElements.forEach((element) => {
-            if (shouldRegisterMedia(element, mediaDiscovery, isMediaRegistered)) {
-              queueMediaRegistration(element);
-            }
-          });
-
-          // Scan CSS background images when enabled
-          if (mediaDiscovery?.includeBackgroundImages) {
-            const maxBg = Math.max(
-              0,
-              (mediaDiscovery.maxMediaElements ?? 200) - registeredMediaElementsRef.current.size
-            );
-            const bgElements = findBackgroundImageElements(rootElement, Math.min(maxBg, 50));
-            for (const el of bgElements) {
-              if (!isMediaRegistered(el)) {
-                queueMediaRegistration(el);
+            // Scan CSS background images when enabled
+            if (mediaDiscovery?.includeBackgroundImages) {
+              const maxBg = Math.max(
+                0,
+                (mediaDiscovery.maxMediaElements ?? 200) - registeredMediaElementsRef.current.size
+              );
+              const bgElements = findBackgroundImageElements(rootElement, Math.min(maxBg, 50));
+              for (const el of bgElements) {
+                if (!isMediaRegistered(el)) {
+                  queueMediaRegistration(el);
+                }
               }
             }
           }
-        }
-      });
+        },
+        includeMedia || !mediaEnabled
+      );
 
       // Every scan ends with a content pass either measured here or armed, so a
       // pending count (mount, or after a route-change reset) never waits forever.
@@ -2463,7 +2507,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // Every verdict the attribute and added arms read is read in ONE
       // visibility pass (a shared ancestor's opacity is read once per batch).
       // Both arms only queue.
-      withVisibilityPass(() => {
+      watchedPass(blockerWatchRef.current, () => {
         mutations.forEach((mutation) => {
           // The debug inspector panel's own DOM (its root's `pointer-events`
           // toggle, its re-renders) is not page activity: it never triggers a
@@ -2500,7 +2544,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
               // Each re-scan is its own visibility pass; it only queues.
               if (descendants.length > 0 || element.childElementCount > 3) {
                 const doRescan = () =>
-                  withVisibilityPass(() => {
+                  watchedPass(blockerWatchRef.current, () => {
                     const retryDescendants = queryAutoRegisterCandidates(element, includeSelectors);
                     retryDescendants.forEach((descendant) => {
                       if (shouldRegister(descendant)) {
@@ -2630,6 +2674,23 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     // this local always points at the same Map the effect body uses.
     const bboxUntrackers = bboxUntrackersRef.current;
 
+    // The watchers for an `opacity: 0` ancestor this root's observer and fade
+    // listeners cannot hear (`./blocker-watch`): the root itself or one above
+    // it (a stylesheet in `<head>`, a class on `<html>`), or one inside a
+    // shadow tree. Armed by a pass that meets one, so a page with none arms
+    // nothing. Any notification schedules ONE full rescan, `debounceMs` after
+    // the first, which re-reads every refused candidate and disarms a watcher
+    // whose blocker is gone.
+    let watchRescan: ReturnType<typeof setTimeout> | null = null;
+    const blockerWatch = createBlockerWatch(rootElement, () => {
+      if (watchRescan !== null) return;
+      watchRescan = setTimeout(() => {
+        watchRescan = null;
+        scanAndRegister(rootElement);
+      }, debounceMs);
+    });
+    blockerWatchRef.current = blockerWatch;
+
     // Initial scan
     scanAndRegister(rootElement);
 
@@ -2654,21 +2715,24 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     // callback, where a CSS fade still reads `opacity: 0` (a transitioned
     // reveal; a keyframe fade-in on mount reads 0 there and a frame later), so
     // a control the fade reveals, its own opacity or an ancestor's, would wait
-    // for the next route change or forced hover. When an opacity transition or
-    // any animation ends, the element it ran on gets the attribute arm's
-    // rescan, in one visibility pass. The inspector panel's own nodes are
-    // skipped, as the attribute arm skips their records. Heard in the capture
-    // phase, so a handler below the root that stops the event's propagation (a
-    // React `onTransitionEnd` at the app's container) does not hide it.
+    // for the next route change or forced hover. When an `opacity` CSS
+    // transition (`transitionend`, filtered by `propertyName`) or a CSS
+    // animation (`animationend`) ends on an element under the root, that
+    // element gets the attribute arm's rescan, in one visibility pass. A Web
+    // Animations API fade (`element.animate`) fires neither event: a control
+    // it reveals is read by the next scan or forced hover. A fade above the
+    // root or inside a shadow tree is the blocker watch's (above). The
+    // inspector panel's own nodes are skipped, as the attribute arm skips their
+    // records. Heard in the capture phase, so a handler below the root that
+    // stops the event's propagation (a React `onTransitionEnd` at the app's
+    // container) does not hide it.
     const handleFadeEnd = (event: Event): void => {
-      if (event.type === 'transitionend' && (event as TransitionEvent).propertyName !== 'opacity') {
-        return;
-      }
+      if (!isFadeEnd(event)) return;
       const target = event.target as Node | null;
       if (!target || target.nodeType !== Node.ELEMENT_NODE || isInspectorPanelNode(target)) {
         return;
       }
-      withVisibilityPass(() => queueRevealed(target as HTMLElement));
+      watchedPass(blockerWatchRef.current, () => queueRevealed(target as HTMLElement));
     };
     rootElement.addEventListener('transitionend', handleFadeEnd, true);
     rootElement.addEventListener('animationend', handleFadeEnd, true);
@@ -2735,6 +2799,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
 
     return () => {
       observer.disconnect();
+      blockerWatch.dispose();
+      if (blockerWatchRef.current === blockerWatch) blockerWatchRef.current = null;
+      if (watchRescan !== null) clearTimeout(watchRescan);
       rootElement.removeEventListener('transitionend', handleFadeEnd, true);
       rootElement.removeEventListener('animationend', handleFadeEnd, true);
       window.removeEventListener('ui-bridge-auth-complete', handleAuthComplete);
@@ -2806,6 +2873,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     enabled,
     bridge,
     root,
+    debounceMs,
     scanAndRegister,
     revalidateOwnRows,
     handleMutations,
