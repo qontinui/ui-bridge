@@ -171,8 +171,7 @@ it('a promoted row keeps an id its author chose', async () => {
 });
 
 it("a promotion removes only its own content row: another node's row that has since taken the id stays", () => {
-  document.body.innerHTML =
-    '<table><tr><th id="t" data-content-id="total">Total</th></tr></table>';
+  document.body.innerHTML = '<table><tr><th id="t" data-content-id="total">Total</th></tr></table>';
   const th = document.getElementById('t')!;
   const registry = new UIBridgeRegistry();
   const tracked = new Map<HTMLElement, string>();
