@@ -283,16 +283,27 @@ export function observeAndSeed(
   const debounceMs = options.debounceMs ?? 100;
   const onSeed = options.onSeed;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  const runReseed = () => {
+    timer = null;
+    reseed();
+  };
+  // The observer's debounce: each page change restarts it.
   const scheduleReseed = () => {
     if (timer) clearTimeout(timer);
-    timer = setTimeout(reseed, debounceMs);
+    timer = setTimeout(runReseed, debounceMs);
+  };
+  // The watch's throttle, as in `useAutoRegister`: a notification while a
+  // reseed is pending changes nothing, so a stream of changes in a watched
+  // tree (an attribute ticking in a shadow tree) cannot postpone it.
+  const scheduleWatchedReseed = () => {
+    if (timer === null) timer = setTimeout(runReseed, debounceMs);
   };
 
   // A refused heading or image under an `opacity: 0` ancestor whose lifting
   // the observer below cannot hear (a class on `<html>`, a `<style>` removed
   // from `<head>`, a fade inside a shadow tree) is read again by a reseed the
   // watch schedules.
-  const watch = createBlockerWatch(root, scheduleReseed);
+  const watch = createBlockerWatch(root, scheduleWatchedReseed);
 
   const reseed = () => {
     const result = seedRegistryFromDom(registry, root, { tracked, watch });

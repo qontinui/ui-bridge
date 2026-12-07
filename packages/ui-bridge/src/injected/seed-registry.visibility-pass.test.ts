@@ -205,3 +205,56 @@ describe('observeAndSeed: a hide lifted outside its root', () => {
     expect(unlisten.mock.calls).toEqual(listen.mock.calls);
   });
 });
+
+describe('observeAndSeed: a stream of changes in a watched tree', () => {
+  const DEBOUNCE_MS = 100;
+  const TICK_MS = 40;
+  let registry: UIBridgeRegistry;
+  let stop: (() => void) | null = null;
+  const seeded = (element: Element) =>
+    registry.getAllElements().some((entry) => entry.element === element);
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 100, 20)
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  });
+
+  afterEach(() => {
+    try {
+      stop?.();
+    } finally {
+      stop = null;
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('an attribute ticking faster than the debounce in a watched shadow tree does not postpone a reseed past one debounce', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<span id="tick"></span><div style="opacity: 0"><slot></slot></div>';
+    const slottedHeading = heading('Slotted heading', host);
+    const tick = shadow.getElementById('tick') as HTMLElement;
+
+    stop = observeAndSeed(registry, document.body, { debounceMs: DEBOUNCE_MS });
+    // The refused heading arms the shadow watcher, which hears the ticks.
+    expect(seeded(slottedHeading)).toBe(false);
+    let n = 0;
+    const ticking = setInterval(() => tick.setAttribute('data-n', String(++n)), TICK_MS);
+    try {
+      await vi.advanceTimersByTimeAsync(5 * TICK_MS);
+
+      const fresh = heading('Fresh heading', document.body);
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + TICK_MS);
+
+      expect(seeded(fresh)).toBe(true);
+    } finally {
+      clearInterval(ticking);
+    }
+  });
+});
