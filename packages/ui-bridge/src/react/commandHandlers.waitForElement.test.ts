@@ -16,24 +16,37 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { executeCommand, type BridgeAccess } from './commandHandlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
+import { track, type Tracked } from '../core/__tests__/tracked-run';
 
 /**
- * How far below the nominal timeout an elapsed-time assertion may land.
+ * Start a command on a fake clock and track where it stands.
  *
- * The handlers arm `setTimeout(…, timeoutMs)` and then report
- * `Date.now() - started`. Those are two different clocks: `setTimeout`'s
- * guarantee is against libuv's cached loop time, and `Date.now()` truncates to
- * whole milliseconds, so the reported delta can come in a millisecond or two
- * UNDER the nominal timeout even though the timer waited correctly. Asserting
- * `>= timeoutMs` exactly is therefore racy — it flaked in CI on 2026-08-07
- * with `expected 149 to be greater than or equal to 150`, on a commit whose
- * only diff was tooling, and the same suite passed in the parallel workflow.
- *
- * What these assertions actually care about is that the handler WAITED rather
- * than returning immediately, so a couple of milliseconds of clock slop is
- * exactly the tolerance that belongs here.
+ * The timeout tests below run on a fake clock: every handler waits on
+ * `setTimeout` and reports `Date.now() - started` (waitForRouteChange also
+ * clears its timer with `clearTimeout`). Exactly those three are faked, so the
+ * reported value is exact. An exact `>= timeoutMs` check flaked in CI on
+ * 2026-08-07 (`expected 149 to be greater than or equal to 150`); 98efb2b4
+ * replaced it with `>= timeout - slop`. The cause was two clocks
+ * (`setTimeout` on libuv's cached loop time and a truncating `Date.now()`),
+ * which a fake clock replaces with one.
  */
-const TIMER_SLOP_MS = 5;
+function startOnFakeClock(
+  action: string,
+  payload: Record<string, unknown>
+): Tracked<Record<string, unknown>> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  return track(executeCommand(action, payload, emptyBridge) as Promise<Record<string, unknown>>);
+}
+
+/**
+ * How often the two polling handlers poll: `waitForElementRegistered`'s
+ * default `pollMs` and `waitForElementByCondition`'s `POLL_MS`, both 100 in
+ * `commandHandlers.ts` and neither exported. A polling handler answers a
+ * timeout at the first poll at or past it, so the time it reports is the
+ * timeout rounded up to a whole number of polls.
+ */
+const POLL_MS = 100;
+const firstPollAtOrPast = (timeoutMs: number): number => Math.ceil(timeoutMs / POLL_MS) * POLL_MS;
 
 const emptyBridge: BridgeAccess = {
   elements: [],
@@ -109,15 +122,24 @@ describe('executeCommand · waitForElementRegistered (browser-side)', () => {
   });
 
   it('returns timeout shape when predicate never matches', async () => {
-    const result = (await executeCommand(
-      'waitForElementRegistered',
-      { predicate: { id: 'nonexistent' }, timeoutMs: 150 },
-      emptyBridge
-    )) as { reason?: string; elapsedMs?: number };
+    const run = startOnFakeClock('waitForElementRegistered', {
+      predicate: { id: 'nonexistent' },
+      timeoutMs: 150,
+    });
+
+    // Still waiting 1ms short of the timeout: the handler waits, it does not
+    // return at once.
+    await vi.advanceTimersByTimeAsync(149);
+    expect(run.state, run.why).toBe('pending');
+    // It answers at the first poll at or past the timeout (200ms for 150ms,
+    // polling every POLL_MS), and that poll's time is the elapsed time it
+    // reports, exactly.
+    await vi.advanceTimersByTimeAsync(firstPollAtOrPast(150) - 149);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
 
     expect(result.reason).toBe('timeout');
-    expect(typeof result.elapsedMs).toBe('number');
-    expect(result.elapsedMs!).toBeGreaterThanOrEqual(150 - TIMER_SLOP_MS);
+    expect(result.elapsedMs).toBe(firstPollAtOrPast(150));
   });
 
   it.each([
@@ -286,6 +308,7 @@ describe('executeCommand · waitForElementByCondition (browser-side)', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     document.body.removeChild(container);
     resetGlobalRegistry();
     vi.restoreAllMocks();
@@ -335,18 +358,23 @@ describe('executeCommand · waitForElementByCondition (browser-side)', () => {
   });
 
   it('returns matched=false when no element satisfies the selector before timeout', async () => {
-    const result = (await executeCommand(
-      'waitForElementByCondition',
-      {
-        selector: { id: 'never-registered' },
-        condition: 'present',
-        timeout_ms: 150,
-      },
-      emptyBridge
-    )) as { matched: boolean; waited_ms: number };
+    const run = startOnFakeClock('waitForElementByCondition', {
+      selector: { id: 'never-registered' },
+      condition: 'present',
+      timeout_ms: 150,
+    });
+
+    // Still waiting 1ms short of the timeout.
+    await vi.advanceTimersByTimeAsync(149);
+    expect(run.state, run.why).toBe('pending');
+    // It answers at the first poll at or past the timeout (polls run every
+    // POLL_MS from 0, so 200ms for 150ms), the wait it reports exactly.
+    await vi.advanceTimersByTimeAsync(firstPollAtOrPast(150) - 149);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
 
     expect(result.matched).toBe(false);
-    expect(result.waited_ms).toBeGreaterThanOrEqual(150 - TIMER_SLOP_MS);
+    expect(result.waited_ms).toBe(firstPollAtOrPast(150));
   });
 });
 
@@ -358,6 +386,7 @@ describe('executeCommand · waitForRouteChange (browser-side)', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     window.history.pushState(null, '', originalPathname);
     vi.restoreAllMocks();
   });
@@ -429,14 +458,21 @@ describe('executeCommand · waitForRouteChange (browser-side)', () => {
   });
 
   it('returns timeout envelope when no matching route change occurs', async () => {
-    const result = (await executeCommand(
-      'waitForRouteChange',
-      { toRoute: '/never-visited', timeoutMs: 150 },
-      emptyBridge
-    )) as { reason?: string; elapsedMs?: number; lastKnownRoute?: string };
+    const run = startOnFakeClock('waitForRouteChange', {
+      toRoute: '/never-visited',
+      timeoutMs: 150,
+    });
+
+    // Still waiting 1ms short of the timeout ...
+    await vi.advanceTimersByTimeAsync(149);
+    expect(run.state, run.why).toBe('pending');
+    // ... and answered by the timeout timer itself, at exactly 150ms.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
 
     expect(result.reason).toBe('timeout');
-    expect(result.elapsedMs).toBeGreaterThanOrEqual(150 - TIMER_SLOP_MS);
+    expect(result.elapsedMs).toBe(150);
   });
 
   it('rejects an invalid regex toRoute synchronously', async () => {

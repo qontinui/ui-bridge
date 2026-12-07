@@ -2,9 +2,15 @@
  * Action Executor Tests — Drag-and-Drop
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from './action-executor';
+// `executeAction` lazily imports the click highlight on every action that
+// dispatches successfully. Loaded here, that import resolves from the module
+// cache, so the fake-clock wait tests below never wait on a cold module load —
+// real I/O no fake clock moves.
+import '../debug/click-highlight';
+import { track } from '../core/__tests__/tracked-run';
 
 describe('DefaultActionExecutor - drag', () => {
   let registry: UIBridgeRegistry;
@@ -545,16 +551,38 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
   let registry: UIBridgeRegistry;
   let executor: DefaultActionExecutor;
   let container: HTMLDivElement;
+  // Click-highlight nodes already in the document when a test starts. Earlier
+  // describes' actions run on real timers, so theirs may still be there; they
+  // remove themselves on real time. Only a test's OWN nodes are its leak.
+  const highlights = () =>
+    Array.from(document.querySelectorAll('[class^="ui-bridge-click-highlight"]'));
+  let highlightsBefore: Set<Element>;
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
     executor = new DefaultActionExecutor(registry);
     container = document.createElement('div');
     document.body.appendChild(container);
+    highlightsBefore = new Set(highlights());
   });
 
   afterEach(() => {
-    document.body.removeChild(container);
+    // The success path shows a click highlight that removes itself on a 600ms
+    // timer, a fake one in a fake-clock test. Run it before restoring real
+    // timers, which would discard it and leave the node in the document for
+    // every later test; the finally restores them even if a timer throws.
+    const wasFake = vi.isFakeTimers();
+    try {
+      if (wasFake) vi.runOnlyPendingTimers();
+    } finally {
+      vi.useRealTimers();
+      document.body.removeChild(container);
+    }
+    // Only a fake-clock test is checked: a real-timer one's highlight is
+    // still inside its own 600ms when this runs, and leaves on its own.
+    if (wasFake) {
+      expect(highlights().filter((node) => !highlightsBefore.has(node))).toEqual([]);
+    }
   });
 
   // Stub getBoundingClientRect because jsdom doesn't compute layout —
@@ -600,21 +628,30 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
       label: 'Advanced',
     });
 
-    const t0 = performance.now();
-    const result = await executor.executeAction('details-advanced', {
-      action: 'toggle',
-      waitOptions: { visible: true, enabled: true, timeout: 5000 },
-    });
-    const elapsed = performance.now() - t0;
+    // Fake time, not wall-clock time: the wait polls on a `setTimeout` and
+    // measures itself with `performance.now()`. Exactly those are faked (plus
+    // `clearTimeout`, the timer's pair), so a loaded machine cannot move the
+    // reported duration; the result's `Date.now()` timestamp stays real, as
+    // nothing here reads it.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('details-advanced', {
+        action: 'toggle',
+        waitOptions: { visible: true, enabled: true, timeout: 5000 },
+      })
+    );
+    // The wait observes `visible:true, enabled:true` on the very first poll
+    // iteration, so the call settles with no fake time passing at all — a
+    // wait that slept before its first read, or ran to the 5s timeout, would
+    // still be pending here.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
 
     expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
     expect(result.success).toBe(true);
     expect(details.open).toBe(true);
-    // The wait should observe `visible:true, enabled:true` on the very first
-    // poll iteration and return well under the 5s timeout. Anything close
-    // to 5s means the time-base mixup at line 1220 has regressed.
-    expect(elapsed).toBeLessThan(1000);
-    expect(result.waitDurationMs ?? 0).toBeLessThan(500);
+    expect(result.waitDurationMs).toBe(0);
   });
 
   it('returns a timeout failure that actually waits the configured duration when conditions are never met', async () => {
@@ -633,20 +670,31 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
       label: 'Hidden',
     });
 
-    const t0 = performance.now();
-    const result = await executor.executeAction('details-hidden', {
-      action: 'toggle',
-      waitOptions: { visible: true, timeout: 200 },
-    });
-    const elapsed = performance.now() - t0;
+    // Fake time, not wall-clock time: the poll sleeps on `setTimeout` and the
+    // deadline is read from `performance.now()`; exactly those are faked here
+    // (plus `clearTimeout`).
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('details-hidden', {
+        action: 'toggle',
+        waitOptions: { visible: true, timeout: 200 },
+      })
+    );
+
+    // The wait must actually wait — pre-fix it returned at once because the
+    // while-loop body never executed. Post-fix it polls (every 100ms) until
+    // the 200ms deadline: still pending 1ms short of it ...
+    await vi.advanceTimersByTimeAsync(199);
+    expect(run.state, run.why).toBe('pending');
+    // ... and settled at 200 ms: the 100 ms sleep ending on the deadline exits
+    // the loop, and one final readState() reports the timeout.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
 
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Timeout waiting for conditions/);
-    // The wait must actually wait — pre-fix it returned in <1ms because
-    // the while-loop body never executed. Post-fix it polls until the
-    // deadline (200ms ± one poll interval).
-    expect(elapsed).toBeGreaterThanOrEqual(180);
-    expect(elapsed).toBeLessThan(800);
+    expect(result.waitDurationMs).toBe(200);
   });
 });
 
