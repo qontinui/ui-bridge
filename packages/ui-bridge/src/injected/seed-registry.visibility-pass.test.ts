@@ -623,11 +623,11 @@ describe("observeAndSeed: a fade-in of a candidate's own opacity", () => {
       natural: [16, 16],
       attrs: { class: 'icon', 'aria-hidden': 'true' },
     });
-    const note = document.createElement('p');
-    note.className = 'icon';
-    note.setAttribute('aria-hidden', 'true');
-    note.textContent = 'Decorative note';
-    document.body.appendChild(note);
+    const decorativeParagraph = document.createElement('p');
+    decorativeParagraph.className = 'icon';
+    decorativeParagraph.setAttribute('aria-hidden', 'true');
+    decorativeParagraph.textContent = 'Decorative paragraph';
+    document.body.appendChild(decorativeParagraph);
     const wrapper = document.createElement('div');
     wrapper.className = 'fading';
     document.body.appendChild(wrapper);
@@ -637,10 +637,10 @@ describe("observeAndSeed: a fade-in of a candidate's own opacity", () => {
 
     sheet.textContent = '.icon { opacity: 1; } .fading { opacity: 1; }';
     icon.dispatchEvent(fadeEnd('transitionend'));
-    note.dispatchEvent(fadeEnd('transitionend'));
+    decorativeParagraph.dispatchEvent(fadeEnd('transitionend'));
     await settle();
     expect(seeded(witness)).toBe(false);
-    expect(seeded(icon) || seeded(note)).toBe(false);
+    expect(seeded(icon) || seeded(decorativeParagraph)).toBe(false);
 
     wrapper.dispatchEvent(fadeEnd('transitionend'));
     await waitForScan(() => expect(seeded(witness)).toBe(true));

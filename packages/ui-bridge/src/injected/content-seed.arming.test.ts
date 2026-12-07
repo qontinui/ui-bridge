@@ -18,6 +18,7 @@ import { UIBridgeRegistry } from '../core/registry';
 import { observeAndSeed, seedRegistryFromDom } from './seed-registry';
 import { registerContentInRegistry } from '../react/content-discovery';
 import { makeImage } from '../react/__tests__/media-fixture';
+import { waitForScan } from '../react/__tests__/scan-wait';
 
 let stop: (() => void) | undefined;
 
@@ -300,7 +301,8 @@ it('a content element or an image whose row another registrar took or removed is
   expect(registry.getElement('total')?.element).toBe(authored);
 });
 
-it.each([
+/** A node each of the seeder's three passes registers: a control, a heading, an image. */
+const PEER_SHAPES = [
   [
     'an interactive',
     () => Object.assign(document.createElement('button'), { textContent: 'Recalculate' }),
@@ -310,7 +312,90 @@ it.each([
     () => Object.assign(document.createElement('h2'), { textContent: 'Quarterly results' }),
   ],
   ['a media', () => makeImage({ alt: 'Logo', src: '/logo.png', natural: [100, 100] })],
-] as const)(
+] as const;
+
+/** `element` placed in a fresh `#app`, and a registry for it. */
+function peerSetup(make: () => HTMLElement) {
+  document.body.innerHTML = '<div id="app"></div>';
+  const app = document.getElementById('app')!;
+  const element = make();
+  app.appendChild(element);
+  return { app, element, registry: new UIBridgeRegistry() };
+}
+
+const rowIds = (registry: UIBridgeRegistry, element: Element) =>
+  registry
+    .getAllElements()
+    .filter((e) => e.element === element)
+    .map((e) => e.id);
+
+let witnesses = 0;
+/** Append a paragraph and wait until a reseed registers it: a reseed ran after what came before. */
+async function reseeded(registry: UIBridgeRegistry, app: HTMLElement): Promise<void> {
+  const witness = document.createElement('p');
+  witness.textContent = `Witness ${++witnesses}`;
+  app.appendChild(witness);
+  await waitForScan(() => expect(rowIds(registry, witness)).toHaveLength(1));
+}
+
+it.each(PEER_SHAPES)(
+  "%s element's peer row survives its node leaving and coming back: the seeder never prunes it",
+  async (_kind, make) => {
+    const { app, element, registry } = peerSetup(make);
+    stop = observeAndSeed(registry, app, { debounceMs: 0 });
+    const [seededId] = rowIds(registry, element);
+    expect(seededId).toBeDefined();
+    // A peer replaces the seeder's row with one of its own, and a reseed reads it.
+    registry.unregisterElement(seededId, undefined, element);
+    registry.registerElement('peer-row', element, { label: 'Peer' });
+    await reseeded(registry, app);
+
+    element.remove();
+    await reseeded(registry, app);
+    expect(registry.getElement('peer-row')?.element).toBe(element);
+
+    app.appendChild(element);
+    await reseeded(registry, app);
+    expect(rowIds(registry, element)).toEqual(['peer-row']);
+  }
+);
+
+it("a peer's content row for a <th> that gains a tabindex keeps its row: the seeder promotes only its own", async () => {
+  const {
+    app,
+    element: th,
+    registry,
+  } = peerSetup(() => Object.assign(document.createElement('th'), { textContent: 'Revenue' }));
+  const table = document.createElement('table');
+  table.appendChild(document.createElement('tr')).appendChild(th);
+  app.appendChild(table);
+  stop = observeAndSeed(registry, app, { debounceMs: 0 });
+  const [seededId] = rowIds(registry, th);
+  expect(registry.getElement(seededId)?.category).toBe('content');
+  registry.unregisterElement(seededId, undefined, th);
+  registry.registerElement('peer-th', th, { label: 'Peer', category: 'content' });
+  await reseeded(registry, app);
+
+  th.setAttribute('tabindex', '0');
+  await reseeded(registry, app);
+
+  const rows = registry.getAllElements().filter((e) => e.element === th);
+  expect(rows.map((e) => [e.id, e.category])).toEqual([['peer-th', 'content']]);
+});
+
+it.each(PEER_SHAPES)(
+  '%s element a peer registers before the first seed gets no second row',
+  async (_kind, make) => {
+    const { app, element, registry } = peerSetup(make);
+    registry.registerElement('peer-first', element, { label: 'Peer' });
+    stop = observeAndSeed(registry, app, { debounceMs: 0 });
+    await reseeded(registry, app);
+
+    expect(rowIds(registry, element)).toEqual(['peer-first']);
+  }
+);
+
+it.each(PEER_SHAPES)(
   '%s element a peer re-registers under an id of its own keeps that one row',
   (_kind, make) => {
     document.body.innerHTML = '<div id="app"></div>';

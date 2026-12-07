@@ -39,6 +39,7 @@ import {
 import { IMAGE_SLOT_ATTR } from '../react/media-capture';
 import { isInspectorPanelNode, withoutInspectorPanelRecords } from '../core/inspector-panel';
 import { composedAncestry, opacityBlockers } from '../core/composed-tree';
+import { isGeometryElement } from '../core/geometry-element';
 import { visibilityPassOpacityMemo, withVisibilityPass } from '../core/element-state';
 import { createBlockerWatch, isFadeEnd, type BlockerWatch } from '../react/blocker-watch';
 import {
@@ -140,44 +141,53 @@ export function seedRegistryFromDom(
   // Seed the used-id set from both the registry's current contents and any
   // ids this seeder assigned on prior passes, so collisions disambiguate
   // deterministically across re-seeds.
-  const usedIds = new Set<string>(registry.getAllElements().map((e) => e.id));
+  const rows = registry.getAllElements();
+  const usedIds = new Set<string>(rows.map((e) => e.id));
+  // Which row holds each element, read from the registry once per seed (a
+  // geometry row holds only its host, never the node) and kept current with
+  // this seed's own registrations: one lookup per candidate, where a scan of
+  // the registry per candidate made a seed grow with the square of the page.
+  const rowOf = new Map<Element, string>();
+  for (const row of rows) {
+    if (!isGeometryElement(row) && !rowOf.has(row.element)) rowOf.set(row.element, row.id);
+  }
+  /** The id of a row that holds `el` now: the index's hit, checked against the registry. */
+  const rowHolding = (el: HTMLElement): string | undefined => {
+    const id = rowOf.get(el);
+    return id !== undefined && registry.getElement(id)?.element === el ? id : undefined;
+  };
   // Candidates refused for their own opacity, when someone asked for them.
   const ownOpacity: Element[] | null = options.onOpacityRefusals ? [] : null;
 
   let registered = 0;
   for (const item of scanned) {
-    let heldId = tracked?.get(item.element);
-    if (heldId !== undefined) {
-      let held = registry.getElement(heldId);
-      if (held?.element !== item.element) {
-        // The mapping is stale: another registrar (the hook's content
-        // discovery, a live route's heading displacing a cached one) has given
-        // the id to another node, whose row stays and keeps its claim on the
-        // id, or the row is gone. A peer that holds this element under an id
-        // of its own keeps it, and the mapping follows that row: one node, one
-        // row. Otherwise this element is seeded as new.
-        held = registry.findByDOMElement(item.element);
-        if (held) {
-          heldId = held.id;
-          tracked?.set(item.element, heldId);
-        }
-      }
-      if (held) {
-        // A row seeded as content that has since become interactive (a <th> a
-        // table plugin gave a tabindex) is promoted: a content row has no
-        // actions, so left alone it could never be clicked. Anything else this
-        // element holds stays as it is.
-        if (held.category !== 'content') continue;
-        if (registry.unregisterElement(heldId, undefined, item.element)) usedIds.delete(heldId);
-      }
+    const heldId = tracked?.get(item.element);
+    if (heldId !== undefined && registry.getElement(heldId)?.element === item.element) {
+      // This seeder's own row. One seeded as content that has since become
+      // interactive (a <th> a table plugin gave a tabindex) is promoted: a
+      // content row has no actions, so left alone it could never be clicked.
+      // Anything else this element holds stays as it is.
+      if (registry.getElement(heldId)?.category !== 'content') continue;
+      if (registry.unregisterElement(heldId, undefined, item.element)) usedIds.delete(heldId);
       tracked?.delete(item.element);
+    } else {
+      // A mapping whose row is no longer this element's is stale and dropped:
+      // another registrar (the hook's content discovery, a live route's heading
+      // displacing a cached one) has given the id to another node, whose row
+      // keeps its claim on the id, or the row is gone. An element another
+      // registrar's row holds now, whether this seeder once held it or never
+      // did, is that registrar's: the seeder registers no second row for it,
+      // and never prunes or promotes that row. Every seed reads this afresh.
+      if (heldId !== undefined) tracked?.delete(item.element);
+      if (rowHolding(item.element) !== undefined) continue;
     }
     if (!isActionable(item)) continue;
 
     // A promoted row keeps an id its author chose: an assertion may name it. Only
     // a promoted row: a content row under an authored id holds exactly that id
     // (`registerContentInRegistry` never numbers one), so a held id equal to the
-    // element's `data-content-id` marks it. Everything else this scan finds,
+    // element's `data-content-id` marks it, the seeder's own row or one another
+    // registrar has since removed or taken. Everything else this scan finds,
     // a control whose row another registrar removed included, keeps the id it
     // always had. When another node's row has taken the author's id, the
     // promoted node still carries it, disambiguated below, and the holder keeps
@@ -206,6 +216,7 @@ export function seedRegistryFromDom(
     });
 
     usedIds.add(reg.id);
+    rowOf.set(item.element, reg.id);
     tracked?.set(item.element, reg.id);
     registered++;
   }
@@ -215,23 +226,18 @@ export function seedRegistryFromDom(
   // Background images stay off, as `useAutoRegister`'s default.
   const mediaRoot = root ?? document.body;
   const media = mediaRoot ? queryMediaCandidates(mediaRoot) : [];
-  // An element counts as held only while the row under its held id is still
-  // its own, as in the loop above. When another registrar has taken that id or
-  // removed the row, a peer row that holds the element under an id of its own
-  // keeps it, and the mapping follows that row: one node, one row. With no
-  // such row the mapping is dropped and the element is judged as new.
+  // As in the loop above: an element this seeder holds counts as registered
+  // while the row under its held id is still its own, and a stale mapping is
+  // dropped. An element another registrar's row holds counts as registered
+  // too, so the seeder adds no second row for it and leaves that row to its
+  // registrar. With no `tracked` map, any row holding it counts.
   const isRegistered = (el: HTMLElement): boolean => {
-    if (!tracked) return registry.findByDOMElement(el) !== undefined;
-    const heldId = tracked.get(el);
-    if (heldId === undefined) return false;
-    if (registry.getElement(heldId)?.element === el) return true;
-    const peer = registry.findByDOMElement(el);
-    if (peer) {
-      tracked.set(el, peer.id);
-      return true;
+    const heldId = tracked?.get(el);
+    if (heldId !== undefined) {
+      if (registry.getElement(heldId)?.element === el) return true;
+      tracked?.delete(el);
     }
-    tracked.delete(el);
-    return false;
+    return rowHolding(el) !== undefined;
   };
   // The gate's verdicts are read in ONE visibility pass (a shared ancestor's
   // opacity is read once), and the registrations, which emit to subscriber
@@ -254,6 +260,7 @@ export function seedRegistryFromDom(
     for (const el of admitted) {
       const id = registerMediaInRegistry(registry, el);
       if (id === null) continue;
+      rowOf.set(el, id);
       tracked?.set(el, id);
       mediaCount++;
       registered++;
@@ -300,6 +307,7 @@ export function seedRegistryFromDom(
       tracked?.delete(displaced);
     });
     if (id === null) continue;
+    rowOf.set(el, id);
     tracked?.set(el, id);
     contentCount++;
     registered++;
