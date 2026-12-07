@@ -538,7 +538,7 @@ class AsyncUIBridgeClient:
         steps: int | None = None,
         hold_delay: int | None = None,
         release_delay: int | None = None,
-        html5: bool = False,
+        html5: bool | None = None,
         modifiers: Sequence[Modifier] | None = None,
     ) -> ActionResponse:
         """Drag an element to a target."""
@@ -562,8 +562,8 @@ class AsyncUIBridgeClient:
             params["holdDelay"] = hold_delay
         if release_delay is not None:
             params["releaseDelay"] = release_delay
-        if html5:
-            params["html5"] = True
+        if html5 is not None:
+            params["html5"] = html5
         flags = modifier_params(modifiers)
         if flags:
             params["modifiers"] = flags
