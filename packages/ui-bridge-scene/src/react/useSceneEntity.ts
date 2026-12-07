@@ -63,14 +63,17 @@ export function useSceneEntity<T extends Object3D = Object3D>({
       kind,
       label,
       object,
-      actions: declared.map(([actionId, actionLabel, description, effect, paramSchema]) => ({
+      actions: declared.map(([actionId, actionLabel, description, effect]) => ({
         id: actionId,
         label: actionLabel ?? undefined,
         description: description ?? undefined,
         effect,
-        // `JSON.stringify` writes an absent schema (an untyped caller's) as
-        // `null`; put it back to absent so the row never publishes `null`.
-        paramSchema: paramSchema ?? undefined,
+        // The author's own object, not the `shape` key's JSON copy, so the row
+        // serves it verbatim. `shape` is derived from these same actions, so
+        // the find always hits; an untyped caller's absent schema stays absent
+        // (`undefined`, never `null`).
+        paramSchema: handlers.current.find((a) => a.id === actionId)
+          ?.paramSchema as SceneEntityAction['paramSchema'],
         handler: (params, options) => {
           const current = handlers.current.find((a) => a.id === actionId);
           if (!current) throw new Error(`action "${actionId}" is no longer declared on "${id}"`);

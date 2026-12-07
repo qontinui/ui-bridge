@@ -2100,8 +2100,10 @@ export class DefaultActionExecutor implements ActionExecutor {
         // Hoisted so callers can match on `code` without walking
         // `failureDetails.context` — and so the runner's `data.code` read
         // (mcp/ui_bridge/elements.rs) sees the handler's code rather than
-        // nothing. Omitted entirely for untyped errors.
+        // nothing. A param-gate refusal hoists its own code, as both native
+        // executors do. Omitted entirely for untyped errors.
         ...(handlerError ? { code: handlerError.code } : {}),
+        ...(error instanceof ParamGateRefusalError ? { code: error.refusal.errorCode } : {}),
         failureDetails,
         stack: error instanceof Error ? error.stack : undefined,
         elementState,
