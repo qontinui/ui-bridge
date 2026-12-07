@@ -80,9 +80,8 @@ it('a host page past the 200-row content cap serves registration.contentDropped 
   // The hosts leave the content debounce at its 250 ms default. Wait for the
   // content scan's result rather than sleeping past it: a positive check under
   // the family's rule and timeout (`./scan-wait`), because a fixed sleep cannot
-  // bound the scan on a loaded machine. Each poll takes one snapshot and compares
-  // numbers, so a poll that fails is cheap (a failed `toHaveLength` would format
-  // up to 200 snapshot rows into its message on every retry).
+  // bound the scan on a loaded machine. Each poll takes one snapshot, so both
+  // numbers come from the same read.
   await waitFor(
     () => {
       const snapshot = takeSnapshot!();

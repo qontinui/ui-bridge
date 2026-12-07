@@ -73,7 +73,8 @@ function Pages() {
 }
 
 /**
- * Wait until the scan has registered every control on the page now showing. A
+ * Wait until each control on the page now showing has a registry row that holds
+ * that control. A
  * positive check under the family's rule and timeout (`./scan-wait`): the fixed
  * 300 ms sleep that stood here lost the race on a loaded machine, so
  * `orders.refresh` was still unregistered when the test asserted it.
@@ -86,9 +87,12 @@ function Pages() {
 const settle = () =>
   waitFor(
     () => {
-      document.querySelectorAll('[data-ui-bridge-test-id]').forEach((control) => {
+      const controls = document.querySelectorAll('[data-ui-bridge-test-id]');
+      // An empty page would make this wait assert nothing and pass at once.
+      expect(controls.length).toBeGreaterThan(0);
+      controls.forEach((control) => {
         const id = control.getAttribute('data-ui-bridge-test-id') ?? '';
-        expect(bridge?.registry?.getElement(id), id).toBeDefined();
+        expect(bridge?.registry?.getElement(id)?.element, id).toBe(control);
       });
     },
     { timeout: SCAN_WAIT_TIMEOUT_MS }
