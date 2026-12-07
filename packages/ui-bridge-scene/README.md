@@ -312,6 +312,11 @@ asynchronous clock:
   while the clock was answering. The action runs no further frame (a step
   says how many it had run, `framesRun`).
 
+`time.resume` asks the clock first and gives the loop back once it has
+answered, so a resume the clock rejects answers its error and leaves the
+scene frozen (`frozen: true`), and a retried `time.resume` asks the clock
+again.
+
 ## Freezing
 
 Every snapshot's `scenes[].provenance` says whether its capture was frozen,

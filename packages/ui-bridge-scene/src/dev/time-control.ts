@@ -8,7 +8,8 @@
  *   `n` frames; refused unless frozen (`time_not_frozen`).
  * - `time.setWorldTime({ t })` sets the clock and renders one frame.
  * - `time.resume` restores the frameloop the scene had before the freeze, so a
- *   test can leave the page as it found it.
+ *   test can leave the page as it found it. It asks the clock first: a resume
+ *   the clock rejects leaves the scene frozen, and a retry asks again.
  *
  * Each awaits the clock, whose controls may return a promise (a clock hosted
  * in a worker). One time action runs at a time: a second, while one is
@@ -102,12 +103,20 @@ function timeActions(
       );
     }
   };
-  /** Restore the loop at once; answers the clock's own resume, which may be pending. */
-  const unfreeze = (): void | Promise<void> => {
-    if (!runtime.frozen) return;
+  /** Give the loop back the frameloop it had before the freeze, and read unfrozen. */
+  const restoreLoop = (): void => {
     runtime.loop.setFrameloop(resumeTo ?? 'always');
     runtime.frozen = false;
     resumeTo = null;
+  };
+  /**
+   * Restore the loop at once, then ask the clock to resume; answers the
+   * clock's own resume, which may be pending. For the paths nothing waits on
+   * (a detach, the roll-back of a failed freeze).
+   */
+  const unfreeze = (): void | Promise<void> => {
+    if (!runtime.frozen) return;
+    restoreLoop();
     return clock.resume();
   };
   const actions: SceneComponentAction[] = [
@@ -205,7 +214,14 @@ function timeActions(
       paramSchema: { type: 'object', additionalProperties: false },
       handler: () =>
         exclusive('time.resume', async () => {
-          await unfreeze();
+          if (runtime.frozen) {
+            // The clock answers first: until it has resumed, the scene stays
+            // frozen and says so, and a resume it refuses leaves it frozen,
+            // so a retry asks the clock again.
+            await clock.resume();
+            // A detach while the clock answered has already given the loop back.
+            if (runtime.frozen) restoreLoop();
+          }
           return state();
         }),
     },

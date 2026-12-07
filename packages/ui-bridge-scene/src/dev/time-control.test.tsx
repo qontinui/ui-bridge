@@ -1,9 +1,10 @@
 /**
- * Time control (17 of 18; the opt-in refusal is in
+ * Time control (18 of 19; the opt-in refusal is in
  * time-control.disabled.test.tsx, because the dev-controls opt-in lasts for
- * the life of the realm and this file opts in). The last twelve are plan
+ * the life of the realm and this file opts in). The last thirteen are plan
  * 2026-12-06-game-bridge-followups-scene-adapter Phase 2: the frozen flag
- * and scene time in provenance, and a clock whose controls answer later.
+ * and scene time in provenance, and a clock whose controls answer later
+ * (one, a rejected resume, folded in from Phase 2's review into Phase 9).
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { enableDevControls } from '@qontinui/ui-bridge';
@@ -12,6 +13,7 @@ import {
   TenBoxes,
   createAsyncFixtureClock,
   createFixtureClock,
+  type AsyncFixtureClock,
   type FixtureClock,
 } from '../fixtures/ten-boxes';
 import { FRAME_SECONDS, type SceneRuntime } from '../registry/scene-runtime';
@@ -320,6 +322,33 @@ describe('time control: provenance and an asynchronous clock', () => {
       false,
       false,
     ]);
+  });
+
+  it('keeps the scene frozen when the clock rejects a resume, and a retried resume asks the clock again', async () => {
+    const clock = createAsyncFixtureClock(0, { delayMs: 1 });
+    let rejectNext = true;
+    const flaky: AsyncFixtureClock = {
+      ...clock,
+      resume: async () => {
+        await clock.resume();
+        if (rejectNext) {
+          rejectNext = false;
+          throw new Error('the kernel refused to resume');
+        }
+      },
+    };
+    const { m, runtime } = await setup(flaky);
+    await invoke(m, 'scene:city', 'time.freeze');
+    const refused = await invoke(m, 'scene:city', 'time.resume');
+    expect(refused.success).toBe(false);
+    expect(refused.error).toContain('the kernel refused to resume');
+    // The clock did not resume, so the scene still reads, and is, frozen.
+    expect(m.scene().provenance.frozen).toBe(true);
+    expect(runtime.current?.loop.frameloop()).toBe('never');
+    const retried = await invoke(m, 'scene:city', 'time.resume');
+    expect(retried.result).toMatchObject({ frozen: false });
+    expect(clock.calls).toEqual(['freeze', 'resume', 'resume']);
+    expect(m.scene().provenance.frozen).toBe(false);
   });
 
   it('refuses a freeze with time_control_detached when the control is disposed while the clock freezes', async () => {
