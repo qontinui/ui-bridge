@@ -581,4 +581,82 @@ describe('discardRest', () => {
       expect(outcomes.filter((o) => o !== '413')).toEqual([]);
     }, 60_000);
   });
+
+  describe('through createExpressApp, a client that reads its 413 and drops', () => {
+    // Node emits no 'close' on a request whose response has finished when its
+    // socket then dies, so a discard that stopped only on the request's own
+    // events would keep its listeners and its cap timer until the cap fired.
+    const path = '/ui-bridge/control/snapshot';
+    const post = (length: number) =>
+      `POST ${path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: ${length}\r\n\r\n`;
+
+    afterEach(() => vi.useRealTimers());
+    afterEach(() => vi.restoreAllMocks());
+
+    /** createExpressApp, behind a handler that is shown each request first. */
+    async function serveExpressSeeing(see: (req: IncomingMessage) => void) {
+      // The empty handler table only logs each unrouted route; the 413 is
+      // decided by the body reader before any route.
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const app = createExpressApp({} as Parameters<typeof createExpressApp>[0]) as (
+        req: IncomingMessage,
+        res: ServerResponse
+      ) => void;
+      return serve((req, res) => {
+        see(req);
+        app(req, res);
+      });
+    }
+
+    it('leaves no listener and no cap timer once the socket of a client that dropped mid-upload closes', async () => {
+      // Only the cap's timers are faked, so the cap cannot fire while Node's
+      // socket I/O stays real. Every wait below is on that I/O, never a poll:
+      // `expect.poll` and `vi.waitFor` advance a fake clock.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      let request: IncomingMessage | undefined;
+      let socketClosed: Promise<void> | undefined;
+      const port = await serveExpressSeeing((req) => {
+        request = req;
+        // The dropped upload is a parse error on the server socket
+        // (HPE_INVALID_EOF_STATE), emitted ahead of its 'close'.
+        req.socket.on('error', () => undefined);
+        // Added before the body reader's own listener, and settled only once
+        // the whole 'close' emit has run.
+        socketClosed = new Promise((resolve) => req.socket.once('close', () => resolve()));
+      });
+      const c = client(port);
+      // Past MAX_BODY_BYTES, so the body reader refuses before it adds a
+      // 'data' listener of its own; past the 20 MiB cap, so the connection is
+      // ended after the 413.
+      c.socket.write(post(25_000_000));
+      c.socket.write(Buffer.alloc(64 * 1024, 120));
+      await when(c.socket, 'data', () => c.received().includes('413'));
+      c.socket.destroy();
+      await socketClosed;
+      expect(request!.listenerCount('data')).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('leaves no close listener on a kept connection once the upload is read off', async () => {
+      // Past MAX_BODY_BYTES but within the 20 MiB cap, so the whole upload is
+      // read off and the connection kept. The cap's timer is faked and never
+      // advanced, so a slow upload cannot trip it.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      let socket: Socket | undefined;
+      let before: unknown[] = [];
+      let ended: Promise<void> | undefined;
+      const port = await serveExpressSeeing((req) => {
+        socket = req.socket;
+        before = req.socket.listeners('close');
+        ended = new Promise((resolve) => req.once('end', () => resolve()));
+      });
+      const c = client(port);
+      const length = 11 * 1024 * 1024;
+      c.socket.write(post(length));
+      c.socket.write(Buffer.alloc(length, 120));
+      await when(c.socket, 'data', () => c.received().includes('413'));
+      await ended;
+      expect(socket!.listeners('close').filter((l) => !before.includes(l))).toEqual([]);
+    });
+  });
 });
