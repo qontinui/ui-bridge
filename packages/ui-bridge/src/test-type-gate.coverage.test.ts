@@ -71,28 +71,6 @@ const PENDING_TYPECHECK: readonly string[] = [
   'src/react/useCommandRelay.passiveCapture.entry.test.ts',
   'src/recording/passive-capture.test.ts',
   'src/scout-integration.test.ts',
-  'src/server/command-relay.destroy.test.ts',
-  'src/server/handlers.geometry.test.ts',
-  'src/server/handlers.inner-failure-envelope.test.ts',
-  'src/server/handlers.redaction.materialize.test.ts',
-  'src/server/handlers.style-inference-audit.test.ts',
-  'src/server/nextjs.context-arg-scoping.test.ts',
-  'src/server/nextjs.per-user-scoping.test.ts',
-  'src/server/nextjs.visibility-body.test.ts',
-  'src/server/page-keyboard-and-batch-read.test.ts',
-  'src/server/per-user-tab-scoping.test.ts',
-  'src/server/redaction-surface.additive-guard.test.ts',
-  'src/server/redaction-surface.guard-reach.test.ts',
-  'src/server/redaction-surface.lint-coverage.test.ts',
-  'src/server/relay-bus.redaction.test.ts',
-  'src/server/relay-handlers.context-arg-scoping.test.ts',
-  'src/server/relay-handlers.inner-failure-envelope.test.ts',
-  'src/server/relay-handlers.malformed-snapshot.test.ts',
-  'src/server/relay-scoping.ratchet.test.ts',
-  'src/server/relay-threshold-naming.test.ts',
-  'src/server/relay-transport-scoping.test.ts',
-  'src/server/route-argument-alignment.test.ts',
-  'src/server/scoped-tab-not-found.test.ts',
   'src/vision/dom-assertions.smoke.test.ts',
 ];
 
@@ -102,7 +80,7 @@ const PENDING_TYPECHECK: readonly string[] = [
  * equality, so forgetting to lower it is red), and a change that appends to the
  * list to get green must also visibly raise this number.
  */
-const PENDING_TYPECHECK_CEILING = 48;
+const PENDING_TYPECHECK_CEILING = 26;
 
 /** The only `compilerOptions` keys tsconfig.test.json may set itself. */
 const TEST_CONFIG_OWN_OPTIONS = ['declaration', 'declarationMap', 'noEmit'];
