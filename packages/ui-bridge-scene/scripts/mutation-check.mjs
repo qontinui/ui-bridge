@@ -154,7 +154,16 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -437,6 +446,14 @@ if (problem !== null) {
 const suite = SUITES[mutant.suite];
 
 // 1. The sites, all found before anything changes.
+/**
+ * Decodes a site's file. Bytes that are not UTF-8 throw rather than becoming
+ * U+FFFD, and a BOM is kept in the text, so the text written back is the
+ * file's bytes.
+ */
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+/** The code of the error `UTF8` throws on bytes that are not UTF-8. */
+const INVALID_UTF8 = 'ERR_ENCODING_INVALID_ENCODED_DATA';
 /** @type {Map<string, { original: string, sha: string, lines: string[] }>} */
 const files = new Map();
 /**
@@ -456,12 +473,14 @@ for (const { file } of mutant.sites) {
     fail(2, `cannot read ${file}, so nothing was mutated: ${reason(error)}`);
   }
   // Every hash the restore compares is of the file's bytes, and only bytes
-  // that are valid UTF-8 survive being read as text and written back. A BOM
-  // is kept in the text, so the text written back is the file's bytes.
+  // that are valid UTF-8 survive being read as text and written back.
   try {
-    original = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    fail(2, `${file} is not valid UTF-8, so nothing was mutated`);
+    original = UTF8.decode(bytes);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === INVALID_UTF8) {
+      fail(2, `${file} is not valid UTF-8, so nothing was mutated`);
+    }
+    fail(2, `cannot decode ${file}, so nothing was mutated: ${reason(error)}`);
   }
   files.set(file, { original, sha: sha256(original), lines: original.split('\n') });
 }
@@ -554,18 +573,31 @@ function keepEdit(path, file, bytes) {
   let last = null;
   for (let n = 0; n < KEEP_TRIES; n += 1) {
     const kept = `${path}.mutation-check-${process.pid}${n === 0 ? '' : `-${n}`}.edited`;
+    /** @type {number} */
+    let fd;
     try {
-      writeFileSync(kept, bytes, { flag: 'wx' });
-      return `kept it as ${kept}${mutant}`;
+      fd = openSync(kept, 'wx');
     } catch (error) {
+      // An open that failed made no file, so there is nothing to remove.
       last = error;
       if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'EEXIST') continue;
-      // A write that failed after the open (ENOSPC, EIO) left part of the
-      // edit under the name; with `wx`, that file is this call's own.
+      break;
+    }
+    try {
+      try {
+        writeFileSync(fd, bytes);
+      } finally {
+        closeSync(fd);
+      }
+      return `kept it as ${kept}${mutant}`;
+    } catch (error) {
+      // A write that failed after this open (ENOSPC, EIO) left part of the
+      // edit under the name, in a file only this call made.
+      last = error;
       try {
         unlinkSync(kept);
       } catch {
-        // Never made, or not removable: the line below still says why.
+        // Not removable: the line below still says why the copy failed.
       }
       break;
     }
@@ -643,7 +675,7 @@ try {
     let failure = null;
     try {
       writeFileSync(path, original);
-      restoredSha = sha256(readFileSync(path, 'utf8'));
+      restoredSha = sha256(readFileSync(path));
     } catch (error) {
       failure = reason(error);
     }
