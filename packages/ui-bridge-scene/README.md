@@ -214,13 +214,17 @@ the composite is not idle, whatever its score.
 are actions on the scene's component, and core's component-action request
 carries no wait. After one, wait explicitly:
 `POST /control/wait-for-idle/scene:<sceneId>` (relay: `waitForSignalIdle`),
-or the composite `POST /control/wait-for-idle`.
+or the composite `POST /control/wait-for-idle`. A wait on the scene's signal
+that is still running when the scene unmounts fails at once, saying the signal
+was disposed.
 
 It is busy while any of these holds:
 
 - **A frame a bridge action asked for has not rendered yet.** `camera.set`,
-  `camera.frame`, `time.resume` and every entity action mark one; `pick` and
-  `expect` only read, so they mark none. The mark is set only while
+  `camera.frame`, `time.resume` and every entity action mark one, and so does
+  any other path that gives a frozen loop back (disposing the time control,
+  or rolling back a freeze the clock refused); `pick`, `expect` and `readback`
+  only read, so they mark none. The mark is set only while
   the loop renders by itself (R3F's `frameloop` is not `never`): a frozen
   scene renders only the frames `time.step` and `time.setWorldTime` run before
   they answer, so a camera move on a frozen scene does not read busy.

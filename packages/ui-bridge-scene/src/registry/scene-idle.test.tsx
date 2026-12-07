@@ -530,6 +530,24 @@ describe('useSceneBusy and the scene lifecycle', () => {
     });
   });
 
+  it('a wait in flight when the scene unmounts ends at once, saying the signal is gone', async () => {
+    const s = runningScene();
+    await s.invoke('camera.set', CAMERA_MOVE);
+    const signal = s.registry.getIdleSignals().find((x) => x.name === 'scene:city');
+    expect(signal).toBeDefined();
+    const started = Date.now();
+    const wait = signal!.waitForIdle({ timeout: 5000 });
+    const settled = wait.then(
+      () => 'resolved',
+      (error: Error) => error.message
+    );
+
+    s.runtime.unmount();
+
+    expect(await settled).toMatch(/scene:city was disposed/);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it('unmount removes the signal from the registry and the idle routes', async () => {
     mounted = await mount((registry) => <TenBoxes registry={registry} pose={POSE_A} />);
     expect(mounted.registry.getIdleSignals().map((s) => s.name)).toEqual(['scene:city']);

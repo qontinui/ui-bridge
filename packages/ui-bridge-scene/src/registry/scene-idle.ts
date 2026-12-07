@@ -191,6 +191,11 @@ export class SceneIdleSignal implements IdleSignal<SceneIdleStatus> {
       const startTime = Date.now();
       let stableSince: number | null = null;
       const check = () => {
+        // The scene unmounted: no frame will clear its marks, so a wait that
+        // began before then ends now instead of polling to its timeout.
+        if (this.disposed) {
+          return reject(new Error(`${this.name} was disposed (its scene unmounted)`));
+        }
         const status = this.getStatus();
         if (status.idle) {
           stableSince ??= Date.now();
