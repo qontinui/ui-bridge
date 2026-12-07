@@ -497,6 +497,120 @@ describe('observeAndSeed: a fade end under its root', () => {
   });
 });
 
+/**
+ * A content or media candidate refused for its OWN `opacity: 0` (a delayed CSS
+ * fade-in, fill-mode backwards): the gates refuse it before any ancestor is
+ * read, so no blocker is recorded for it. jsdom runs no animation, so a
+ * `<head>` rule's text stands for the animated value, and the end is
+ * dispatched by hand; `seed-registry.fade-in.smoke.test.ts` has Chromium fire
+ * it.
+ */
+describe("observeAndSeed: a fade-in of a candidate's own opacity", () => {
+  let registry: UIBridgeRegistry;
+  let stop: (() => void) | null = null;
+  const seeded = (element: Element) =>
+    registry.getAllElements().some((entry) => entry.element === element);
+  const rules = (text: string): HTMLStyleElement => {
+    const sheet = document.createElement('style');
+    sheet.textContent = text;
+    document.head.appendChild(sheet);
+    return sheet;
+  };
+  /** Stays put (scan-wait.ts): long enough for a reseed at debounce 0. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 100, 20)
+    );
+  });
+
+  afterEach(() => {
+    try {
+      stop?.();
+    } finally {
+      stop = null;
+      vi.restoreAllMocks();
+      document.body.innerHTML = '';
+      document.head.innerHTML = '';
+    }
+  });
+
+  it('a heading with a delayed fade-in of its own is seeded when its fade ends', async () => {
+    const sheet = rules('.delayed { opacity: 0; }');
+    const own = heading('Delayed heading', document.body);
+    own.className = 'delayed';
+    stop = observeAndSeed(registry, document.body, { debounceMs: 0 });
+    expect(seeded(own)).toBe(false);
+
+    sheet.textContent = '.delayed { opacity: 1; }';
+    own.dispatchEvent(fadeEnd('animationend'));
+
+    await waitForScan(() => expect(seeded(own)).toBe(true));
+  });
+
+  it('an image with a delayed fade-in of its own is seeded when its fade ends', async () => {
+    const sheet = rules('.delayed { opacity: 0; }');
+    const image = makeImage({
+      alt: 'Delayed chart',
+      src: '/delayed.png',
+      natural: [100, 100],
+      attrs: { class: 'delayed' },
+    });
+    stop = observeAndSeed(registry, document.body, { debounceMs: 0 });
+    expect(seeded(image)).toBe(false);
+
+    sheet.textContent = '.delayed { opacity: 1; }';
+    image.dispatchEvent(fadeEnd('animationend'));
+
+    await waitForScan(() => expect(seeded(image)).toBe(true));
+  });
+
+  it("a section and its heading fading in one after the other: the heading's end reseeds, and that seed hears the section's", async () => {
+    const sheet = rules('.section { opacity: 0; } .delayed { opacity: 0; }');
+    const section = document.createElement('section');
+    section.className = 'section';
+    document.body.appendChild(section);
+    const own = heading('Staggered heading', section);
+    own.className = 'delayed';
+    stop = observeAndSeed(registry, document.body, { debounceMs: 0 });
+    expect(seeded(own)).toBe(false);
+
+    // The heading's fade ends first: the section still paints it away.
+    sheet.textContent = '.section { opacity: 0; } .delayed { opacity: 1; }';
+    own.dispatchEvent(fadeEnd('animationend'));
+    await settle();
+    expect(seeded(own)).toBe(false);
+
+    sheet.textContent = '.section { opacity: 1; } .delayed { opacity: 1; }';
+    section.dispatchEvent(fadeEnd('animationend'));
+
+    await waitForScan(() => expect(seeded(own)).toBe(true));
+  });
+
+  it("a fade end on the section around a heading refused for its own opacity reseeds, one on the heading's sibling does not", async () => {
+    // The heading's opacity follows the section's with no fade of its own.
+    const sheet = rules('.reveal { opacity: 0; }');
+    const section = document.createElement('section');
+    document.body.appendChild(section);
+    const own = heading('Revealed heading', section);
+    own.className = 'reveal';
+    const sibling = document.createElement('div');
+    document.body.appendChild(sibling);
+    stop = observeAndSeed(registry, document.body, { debounceMs: 0 });
+    expect(seeded(own)).toBe(false);
+
+    sheet.textContent = '.reveal { opacity: 1; }';
+    sibling.dispatchEvent(fadeEnd('transitionend'));
+    await settle();
+    expect(seeded(own)).toBe(false);
+
+    section.dispatchEvent(fadeEnd('transitionend'));
+    await waitForScan(() => expect(seeded(own)).toBe(true));
+  });
+});
+
 describe('observeAndSeed: fade ends under its root, over time', () => {
   const DEBOUNCE_MS = 100;
   let registry: UIBridgeRegistry;

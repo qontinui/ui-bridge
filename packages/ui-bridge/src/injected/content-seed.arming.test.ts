@@ -17,6 +17,7 @@ import { it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { observeAndSeed, seedRegistryFromDom } from './seed-registry';
 import { registerContentInRegistry } from '../react/content-discovery';
+import { makeImage } from '../react/__tests__/media-fixture';
 
 let stop: (() => void) | undefined;
 
@@ -234,6 +235,69 @@ it("an element whose held id now names another node's control, or no row, is see
   expect(rowsOf(u).map((e) => [e.id, e.category === 'content'])).toEqual([['sum', false]]);
   expect(tracked.get(th)).toBe('total-2');
   expect(tracked.get(u)).toBe('sum');
+});
+
+it('a control whose row another registrar removed is seeded again under the id it had, not its data-content-id', () => {
+  document.body.innerHTML =
+    '<div id="app"><button id="b" data-content-id="total">Recalculate</button></div>';
+  const app = document.getElementById('app')!;
+  const button = document.getElementById('b')!;
+  const registry = new UIBridgeRegistry();
+  const tracked = new Map<HTMLElement, string>();
+  seedRegistryFromDom(registry, app, { tracked });
+  const first = tracked.get(button)!;
+  expect(first).not.toBe('total');
+  expect(registry.getElement(first)?.category).not.toBe('content');
+
+  registry.unregisterElement(first, undefined, button);
+  seedRegistryFromDom(registry, app, { tracked });
+
+  expect(
+    registry
+      .getAllElements()
+      .filter((e) => e.element === button)
+      .map((e) => e.id)
+  ).toEqual([first]);
+});
+
+it('a content element or an image whose row another registrar took or removed is seeded again', () => {
+  document.body.innerHTML =
+    '<div id="app"><h2 id="t" data-content-id="total">Total</h2><h2 id="p">Plain heading</h2></div>';
+  const app = document.getElementById('app')!;
+  const [authored, plain] = ['t', 'p'].map((id) => document.getElementById(id)!);
+  const image = makeImage({ alt: 'Chart', src: '/chart.png', natural: [100, 100], parent: app });
+  const registry = new UIBridgeRegistry();
+  const tracked = new Map<HTMLElement, string>();
+  seedRegistryFromDom(registry, app, { tracked });
+  const plainId = tracked.get(plain)!;
+  const imageId = tracked.get(image)!;
+  expect(tracked.get(authored)).toBe('total');
+  expect(registry.getElement(plainId)?.element).toBe(plain);
+  expect(registry.getElement(imageId)?.element).toBe(image);
+
+  // Another registrar gives `total` to a control outside the seeder's root, and
+  // removes the plain heading's and the image's rows outright.
+  const control = document.createElement('button');
+  control.textContent = 'Recalculate';
+  document.body.appendChild(control);
+  registry.unregisterElement('total', undefined, authored);
+  registry.registerElement('total', control, { label: 'Recalculate' });
+  registry.unregisterElement(plainId, undefined, plain);
+  registry.unregisterElement(imageId, undefined, image);
+  seedRegistryFromDom(registry, app, { tracked });
+
+  const contentRowsOf = (element: HTMLElement) =>
+    registry.getAllElements().filter((e) => e.element === element && e.category === 'content');
+  expect(contentRowsOf(plain)).toHaveLength(1);
+  expect(registry.getAllMediaElements().filter((e) => e.element === image)).toHaveLength(1);
+  // An authored id another live node holds is refused by design
+  // (`registerContentInRegistry`), but the stale mapping is dropped, so the
+  // heading gets its row once that holder leaves.
+  expect(contentRowsOf(authored)).toEqual([]);
+  expect(tracked.has(authored)).toBe(false);
+  registry.unregisterElement('total', undefined, control);
+  seedRegistryFromDom(registry, app, { tracked });
+  expect(registry.getElement('total')?.element).toBe(authored);
 });
 
 it('an authored content id does not rename a control that was never a content row', () => {
