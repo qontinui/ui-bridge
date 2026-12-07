@@ -7,7 +7,7 @@ import {
   type Server,
 } from 'node:http';
 import { connect, Socket, type AddressInfo } from 'node:net';
-import { createExpressApp } from './express';
+import { createExpressApp, createExpressRouter } from './express';
 import { discardRest, dropIfConnectionEnded, interpretJsonBody } from './request-body';
 
 // The one body rule every adapter (standalone, Express, Next.js) ends in.
@@ -582,7 +582,7 @@ describe('discardRest', () => {
     }, 60_000);
   });
 
-  describe('through createExpressApp, a client that reads its 413 and drops', () => {
+  describe('through an Express adapter, a client that reads its 413 and drops', () => {
     // Node emits no 'close' on a request whose response has finished when its
     // socket then dies, so a discard that stopped only on the request's own
     // events would keep its listeners and its cap timer until the cap fired.
@@ -608,14 +608,37 @@ describe('discardRest', () => {
       });
     }
 
-    it('leaves no listener and no cap timer once the socket of a client that dropped mid-upload closes', async () => {
+    /**
+     * createExpressRouter with its own body parser, mounted on a bare app the
+     * way a host app mounts it, behind a handler that is shown each request
+     * first.
+     */
+    async function serveRouterSeeing(see: (req: IncomingMessage) => void) {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const express = require('express');
+      const app = express();
+      app.use(
+        '/ui-bridge',
+        createExpressRouter({} as Parameters<typeof createExpressRouter>[0], {
+          useBodyParser: true,
+        })
+      );
+      return serve((req, res) => {
+        see(req);
+        app(req, res);
+      });
+    }
+
+    /** A client that read its 413 drops mid-upload, served by `serveSeeing`. */
+    async function dropAfterThe413(serveSeeing: typeof serveExpressSeeing) {
       // Only the cap's timers are faked, so the cap cannot fire while Node's
       // socket I/O stays real. Every wait below is on that I/O, never a poll:
       // `expect.poll` and `vi.waitFor` advance a fake clock.
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       let request: IncomingMessage | undefined;
       let socketClosed: Promise<void> | undefined;
-      const port = await serveExpressSeeing((req) => {
+      const port = await serveSeeing((req) => {
         request = req;
         // The dropped upload is a parse error on the server socket
         // (HPE_INVALID_EOF_STATE), emitted ahead of its 'close'.
@@ -635,7 +658,13 @@ describe('discardRest', () => {
       await socketClosed;
       expect(request!.listenerCount('data')).toBe(0);
       expect(vi.getTimerCount()).toBe(0);
-    });
+    }
+
+    it('leaves no listener and no cap timer once the socket of a client that dropped mid-upload closes', () =>
+      dropAfterThe413(serveExpressSeeing));
+
+    it('leaves no listener and no cap timer once the socket of a router-mounted client that dropped mid-upload closes', () =>
+      dropAfterThe413(serveRouterSeeing));
 
     it('leaves no close listener on a kept connection once the upload is read off', async () => {
       // Past MAX_BODY_BYTES but within the 20 MiB cap, so the whole upload is
@@ -648,7 +677,12 @@ describe('discardRest', () => {
       const port = await serveExpressSeeing((req) => {
         socket = req.socket;
         before = req.socket.listeners('close');
-        ended = new Promise((resolve) => req.once('end', () => resolve()));
+        // A connection that drops before the upload is in rejects, naming the
+        // wait, rather than timing the test out. Marked handled here because it
+        // can reject while the test still waits for the 413; `await ended`
+        // below still sees the rejection.
+        ended = when(req, 'end', () => req.readableEnded, req.socket);
+        ended.catch(() => undefined);
       });
       const c = client(port);
       const length = 11 * 1024 * 1024;
