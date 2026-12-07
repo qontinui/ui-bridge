@@ -37,7 +37,7 @@ import {
 } from './a11y';
 import { hasExplicitAriaRole } from './aria-role';
 import { classList } from './class-name';
-import { composedAncestry, effectiveOpacity, paintParent } from './composed-tree';
+import { composedAncestry, paintedAwayByAncestor } from './composed-tree';
 import {
   verdictOf,
   elementRedaction,
@@ -771,13 +771,7 @@ function computeVisibilityVerdict(
   // control's own opacity still reads 1 (a `group-hover:opacity-100` reveal's
   // container). Only after the cheap own checks above, and starting at the
   // paint parent so the own opacity is not read twice.
-  const parent = paintParent(element);
-  if (
-    parent &&
-    effectiveOpacity(parent, element.ownerDocument?.defaultView ?? window, opacityMemo) === 0
-  ) {
-    return { visible: false, reason: 'hidden' };
-  }
+  if (paintedAwayByAncestor(element, opacityMemo)) return { visible: false, reason: 'hidden' };
   if (!inViewport) return { visible: false, reason: 'off-screen' };
 
   // Hit-test: what the compositor actually painted at each sample point. Two

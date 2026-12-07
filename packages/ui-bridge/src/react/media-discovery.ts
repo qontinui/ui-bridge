@@ -13,7 +13,7 @@
 import { readAriaLabelAttr, readAltAttr, readTitleAttr } from '../core/a11y';
 import { isContentRedacted } from '../core/redaction';
 import { isGeometryElement } from '../core/geometry-element';
-import { effectiveOpacity, paintParent } from '../core/composed-tree';
+import { paintedAwayByAncestor } from '../core/composed-tree';
 import { visibilityPassOpacityMemo } from '../core/element-state';
 import { explicitAriaRole, hasExplicitAriaRole } from '../core/aria-role';
 import {
@@ -107,10 +107,11 @@ export const MEDIA_EXCLUDE_SELECTORS = [
  *   `visibility: hidden` ancestor is read here too;
  * - its own computed `opacity: 0`;
  * - an ancestor at `opacity: 0` on its paint-parent chain
- *   (`core/composed-tree.ts` `paintParent`), which paints the element away
- *   while its own opacity still reads 1 (`opacity` is not inherited). A
- *   top-layer element (a modal `<dialog>`, an open popover, a fullscreen
- *   element) is exempt from its ancestors' opacity. Read before the
+ *   (`core/composed-tree.ts` `paintedAwayByAncestor`), which paints the
+ *   element away while its own opacity still reads 1 (`opacity` is not
+ *   inherited). A top-layer element (a modal `<dialog>`, an open popover, a
+ *   fullscreen element) is exempt from its ancestors' opacity, and a
+ *   `display: contents` ancestor's opacity does not count (it has no box). Read before the
  *   pending-image exemption, so a loading image under a faded ancestor is
  *   refused too;
  * - an `<img>` not yet `complete` is admitted (it can be 0x0 before it loads);
@@ -128,17 +129,7 @@ function isMediaVisible(element: HTMLElement): boolean {
   if (parseFloat(style.opacity) === 0) {
     return false;
   }
-  const parent = paintParent(element);
-  if (
-    parent &&
-    effectiveOpacity(
-      parent,
-      element.ownerDocument?.defaultView ?? window,
-      visibilityPassOpacityMemo()
-    ) === 0
-  ) {
-    return false;
-  }
+  if (paintedAwayByAncestor(element, visibilityPassOpacityMemo())) return false;
   const rect = element.getBoundingClientRect();
   // Media elements can be 0x0 before loading; allow pending images through
   if (element.tagName.toLowerCase() === 'img') {

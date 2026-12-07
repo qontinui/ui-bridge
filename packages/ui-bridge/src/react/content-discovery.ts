@@ -15,7 +15,7 @@ import { isContentRedacted, textExcludingBoundaries } from '../core/redaction';
 import type { UIBridgeRegistry } from '../core/registry';
 import { explicitAriaRole, hasExplicitAriaRole } from '../core/aria-role';
 import { INTERACTIVE_ROLES, queryByNonRoleOrRole } from '../core/interactive';
-import { effectiveOpacity, paintParent } from '../core/composed-tree';
+import { paintedAwayByAncestor } from '../core/composed-tree';
 import { visibilityPassOpacityMemo } from '../core/element-state';
 import { isOffscreenHidden } from './offscreen-hidden';
 
@@ -197,10 +197,11 @@ export function isNoise(element: HTMLElement): boolean {
  * - a zero-width or zero-height bounding box (a `display: none` ancestor
  *   gives the element one);
  * - an ancestor at `opacity: 0` on its paint-parent chain
- *   (`core/composed-tree.ts` `paintParent`), which paints the element away
- *   while its own opacity still reads 1 (`opacity` is not inherited). A
- *   top-layer element (a modal `<dialog>`, an open popover, a fullscreen
- *   element) is exempt from its ancestors' opacity.
+ *   (`core/composed-tree.ts` `paintedAwayByAncestor`), which paints the
+ *   element away while its own opacity still reads 1 (`opacity` is not
+ *   inherited). A top-layer element (a modal `<dialog>`, an open popover, a
+ *   fullscreen element) is exempt from its ancestors' opacity, and a
+ *   `display: contents` ancestor's opacity does not count (it has no box).
  *
  * The ancestor read shares the memo of the visibility pass in progress
  * (`withVisibilityPass`), and is unmemoised outside one.
@@ -215,15 +216,7 @@ function isContentVisible(element: HTMLElement): boolean {
   }
   const rect = element.getBoundingClientRect();
   if (!(rect.width > 0 && rect.height > 0)) return false;
-  const parent = paintParent(element);
-  return !(
-    parent &&
-    effectiveOpacity(
-      parent,
-      element.ownerDocument?.defaultView ?? window,
-      visibilityPassOpacityMemo()
-    ) === 0
-  );
+  return !paintedAwayByAncestor(element, visibilityPassOpacityMemo());
 }
 
 /**

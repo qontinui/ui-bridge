@@ -619,13 +619,31 @@ like the other values (`drift` names it). The same product makes the canonical
 `find` with `include_hidden: false`, `waitFor visible` and the action `visible`
 wait no longer call it visible while it paints nothing. `opacityHidden` still
 means the element's OWN opacity is 0, and the action render check and the
-`clickable` condition stay opacity-blind. Discovery reads the same product: it
-refuses a control under an `opacity-0` ancestor on its paint-parent chain (a
-top-layer element exempt), registers it once that ancestor's opacity settles
-above 0 (an attribute change, the end of an opacity transition or of an
-animation, or a forced hover's rescan), and a persistent element
-(`persistWhileMounted`, `data-ui-bridge-persist="true"`) still bypasses the
-gate. The
+`clickable` condition stay opacity-blind. A `display: contents` element has
+no box, so its opacity is not in the product. Discovery reads the same product:
+it refuses a control under an `opacity-0` ancestor on its paint-parent chain (a
+top-layer element exempt), and a persistent element (`persistWhileMounted`,
+`data-ui-bridge-persist="true"`) still bypasses the gate. It reads a refused
+control again, and registers it once that ancestor's opacity is above 0, on:
+
+- a `class`, `style` or `hidden` change on any element under the hook's root;
+- a CSS `transitionend` of `opacity`, or a CSS `animationend`, on an element
+  under the root (heard in the capture phase; a `transform` or `color`
+  transition ending is ignored);
+- while such an ancestor is the hook's root itself or sits ABOVE it (`<body>`,
+  the default root; `<html>`; an app-shell element above a custom root, as with
+  an anti-flicker snippet): an attribute change on any of the root's
+  ancestors, a change under `<head>` (a stylesheet added, removed or edited),
+  and the end of an opacity transition or an animation on one of those
+  ancestors;
+- while such an ancestor sits inside a SHADOW TREE (a light-DOM control
+  slotted under a shadow-internal wrapper): any change in that shadow root,
+  and the end of an opacity transition or an animation in it;
+- a forced hover's rescan, a route change or an auth-complete event.
+
+A Web Animations API fade (`element.animate(...)`) fires no DOM event and
+changes no attribute, so a control it reveals is picked up only by the next
+scan or a forced hover. The
 snapshot row's top-level `visible` is a bounding-box hint and is unchanged; read
 `state.visible`.
 
