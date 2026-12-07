@@ -38,7 +38,9 @@ import type {
   SceneRegistrationIssue,
   SceneWorldClock,
 } from '../types';
+import { cameraFrameActions } from './camera-frame';
 import { SceneActionRefusal, finiteParam, vec3Param } from './refusal';
+import { expectActions } from './scene-expect';
 import {
   extensionsFor,
   mountScene,
@@ -592,6 +594,20 @@ export class SceneRuntime implements MountedScene {
           });
         },
       },
+      ...expectActions({
+        entity: (id) => this.entities.get(id),
+        measure: (id) => this.measure(id),
+        reading: (id) => this.reading(id),
+        frame: () => this.frame,
+        redacted: () => verdictOf(this.host).content,
+      }),
+      ...cameraFrameActions({
+        entity: (id) => this.entities.get(id),
+        camera: () => this.view().camera,
+        setCamera: (params) => this.setCamera(params),
+        measure: (id) => this.measure(id),
+        canvasFrame: () => this.canvasFrame(),
+      }),
     ];
   }
 

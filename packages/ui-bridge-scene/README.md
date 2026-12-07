@@ -5,7 +5,7 @@ UI Bridge element: a geometry-backed row in `GET /control/snapshot` with its
 projected screen bounds and a raycast visibility verdict (`visible`,
 `occluded` with the occluder's name, `offscreen`, or `unmeasured` when nothing
 could be measured). The scene itself gets a component, `scene:<id>`, with
-`pick`, `camera.set` and `readback` actions, and an entry under the snapshot's
+`pick`, `camera.set`, `camera.frame`, `readback` and `expect` actions, and an entry under the snapshot's
 `scenes` key carrying provenance: the frame, the camera, the world clock and
 the renderer's identity.
 
@@ -128,16 +128,58 @@ content (for archipolis, its world client's CP2 convention).
 
 ### Scene component actions
 
-| Action       | Effect | Params                       | Answer                                                                    |
-| ------------ | ------ | ---------------------------- | ------------------------------------------------------------------------- |
-| `pick`       | `read` | `{ x, y }` viewport CSS px   | `{ entityId \| null, distance?, point? }`; refuses `point_outside_canvas` |
-| `camera.set` | `read` | `{ position, target, fov? }` | `{ camera }`; also moves R3F's default controls' target                   |
-| `readback`   | `read` | `{ entityId }`               | `{ sha256, backgroundSha256, differs, … }`; see [Readback](#readback)     |
+| Action         | Effect | Params                                         | Answer                                                                                               |
+| -------------- | ------ | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `pick`         | `read` | `{ x, y }` viewport CSS px                     | `{ entityId \| null, distance?, point? }`; refuses `point_outside_canvas`                            |
+| `camera.set`   | `read` | `{ position, target, fov? }`                   | `{ camera }`; also moves R3F's default controls' target                                              |
+| `camera.frame` | `read` | `{ entityId, padding? }`                       | `{ camera, projectedBounds, visibility, padding, fills }`; see [Expect and frame](#expect-and-frame) |
+| `readback`     | `read` | `{ entityId }`                                 | `{ sha256, backgroundSha256, differs, … }`; see [Readback](#readback)                                |
+| `expect`       | `read` | `{ entityId, …predicates, timeout?, pollMs? }` | `{ passed: true, frame }`; refuses `expectation_failed`; see [Expect and frame](#expect-and-frame)   |
 
 A refusal is a failed action carrying its typed code at the top level of the
 answer (`code: 'point_outside_canvas'`), with the code and its fields in
 `failureDetails.context` and a readable `error` message. Match the `code`,
 never the message.
+
+### Expect and frame
+
+`expect` asserts one entity in one call, against the scene's own entry:
+`visibility`, `visibilityReason` (the element row's, `null` for none),
+`occludedBy` (`null` for nothing in front), `kind`, `position`
+(`{ value: [x, y, z], tolerance }`, world units) and `inViewport`. Name at
+least one. It polls until every named predicate holds, with core's expect
+semantics: `timeout` defaults to 5000 ms and is capped at 30000, `pollMs`
+defaults to 100 with a floor of 10. A pass answers `{ passed: true, frame }`;
+the scene freshness token joins it once the scene serves one (plan
+`2026-12-06-game-bridge-followups-scene-adapter` Phase 5, `provenance.token`).
+An unknown parameter is refused `invalid_params`, so a misspelled predicate
+never passes unread.
+Past the timeout it refuses `expectation_failed`, and `failures` lists EVERY
+predicate that did not hold as `{ predicate, expected, actual }`, beside the
+`frame` they were read at; an entity that is not registered fails `present`.
+Inside a redaction boundary `kind` reads `[REDACTED]`, as the entry serves it.
+
+```ts
+import type { SceneExpectFailure, SceneExpectParams } from '@qontinui/ui-bridge-scene';
+```
+
+`camera.frame` points the camera at an entity: it keeps the view direction,
+aims at the centre of the entity's world bounding sphere, and sets the
+distance (a perspective camera) or the zoom (an orthographic one) so the
+entity's projected bounds sit inside the canvas inset by `padding` (a fraction
+of each side, 0 to 0.45, default 0.1) and touch that inset on at least one
+side, never cropped by the near or far plane. It moves the camera through
+`camera.set`'s own path, so it is a `read` and moves R3F's default controls'
+target too. It answers the camera, the entity's `projectedBounds` and
+`visibility` afterwards (framing does not move what stands in front of it),
+and `fills`: `false` when the near plane stopped the camera before the bounds
+reached the inset. It refuses `entity_not_found`, `entity_hidden`,
+`entity_has_no_bounds` (nothing drawn to frame) and `entity_exceeds_frustum`
+(no distance between the near and far planes holds the entity).
+
+```ts
+import type { SceneCameraFrameParams } from '@qontinui/ui-bridge-scene';
+```
 
 ### Readback
 
