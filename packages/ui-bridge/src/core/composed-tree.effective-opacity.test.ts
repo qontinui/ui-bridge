@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { effectiveOpacity, paintParent, composedParent } from './composed-tree';
+import type { EffectiveOpacityOptions } from './composed-tree';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -127,7 +128,7 @@ describe('effectiveOpacity', () => {
       [a, '0.00001'],
       [b, '0.5'],
     ]);
-    const readStyle = (e: Element) => ({ opacity: values.get(e) ?? '1' });
+    const readStyle = (e: Element) => ({ opacity: values.get(e) ?? '1', display: 'block' });
     expect(effectiveOpacity(b, window, undefined, { raw: true, readStyle })).toBe(0.000005);
     expect(effectiveOpacity(b, window, undefined, { readStyle })).toBe(0);
     values.set(a, '');
@@ -135,5 +136,19 @@ describe('effectiveOpacity', () => {
     expect(effectiveOpacity(b, window, undefined, { raw: true, readStyle })).toBe(0);
     // Default mode: parseFloat('') is NaN, which counts as 1.
     expect(effectiveOpacity(b, window, undefined, { readStyle })).toBe(0.5);
+  });
+
+  it('a style reader must serve display, which the display: contents rule reads (the type is enforced by tsconfig.test.json)', () => {
+    const [a, b] = chain('', '');
+    const reader = (e: Element) => ({
+      opacity: e === a ? '0' : '1',
+      display: e === a ? 'contents' : 'block',
+    });
+    // The reader says the wrapper is display: contents, so its 0 fades nothing.
+    expect(effectiveOpacity(b, window, undefined, { readStyle: reader })).toBe(1);
+    // A reader serving no `display` would silently turn that rule off.
+    // @ts-expect-error `display` is required
+    const noDisplay: EffectiveOpacityOptions['readStyle'] = () => ({ opacity: '1' });
+    expect(noDisplay).toBeTypeOf('function');
   });
 });

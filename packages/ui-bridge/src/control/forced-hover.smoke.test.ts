@@ -1136,6 +1136,36 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       ).toBe(false);
       await page.close();
     }, 30_000);
+
+    it('(e6) a button slotted under a shadow-internal wrapper a :host([open]) rule reveals registers once the host gains open', async () => {
+      const page = await openWithDiscovery(
+        `<div id="host"><button type="button" id="slotted">slotted</button></div>`,
+        '',
+        () => {
+          const shadow = document.getElementById('host')!.attachShadow({ mode: 'open' });
+          // No transition, and `open` is outside the root observer's filter:
+          // only the shadow watcher's observation of its HOST hears the reveal.
+          shadow.innerHTML =
+            '<style>.wrap { opacity: 0; } :host([open]) .wrap { opacity: 1; }</style>' +
+            '<div class="wrap" id="wrap"><slot></slot></div>';
+        }
+      );
+      expect(await registered(page, '#slotted')).toBe(false);
+
+      const atReveal = await page.evaluate(() => {
+        const host = document.getElementById('host')!;
+        host.setAttribute('open', '');
+        return getComputedStyle(host.shadowRoot!.getElementById('wrap')!).opacity;
+      });
+      expect(atReveal).toBe('1');
+
+      await page.waitForFunction(
+        () => document.getElementById('slotted')?.hasAttribute('data-ui-bridge-id') === true,
+        null,
+        { timeout: 8_000 }
+      );
+      await page.close();
+    }, 30_000);
   }
 );
 

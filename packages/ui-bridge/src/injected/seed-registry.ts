@@ -37,7 +37,8 @@ import {
 } from '../react/media-discovery';
 import { IMAGE_SLOT_ATTR } from '../react/media-capture';
 import { withoutInspectorPanelRecords } from '../core/inspector-panel';
-import { withVisibilityPass } from '../core/element-state';
+import { visibilityPassOpacityMemo, withVisibilityPass } from '../core/element-state';
+import { createBlockerWatch, type BlockerWatch } from '../react/blocker-watch';
 import {
   queryContentCandidates,
   registerContentInRegistry,
@@ -73,6 +74,13 @@ export interface SeedOptions {
    * duplicated. {@link observeAndSeed} manages this for you.
    */
   tracked?: Map<HTMLElement, string>;
+  /**
+   * The watch for an `opacity: 0` ancestor this seeder's observer cannot hear
+   * lift (`react/blocker-watch.ts`). Each seed is a complete pass: its
+   * visibility passes' memos are handed to the watch together, after the last
+   * registration. {@link observeAndSeed} manages this for you.
+   */
+  watch?: BlockerWatch;
 }
 
 /** True when the element type carries no actionable verbs worth registering. */
@@ -96,6 +104,16 @@ export function seedRegistryFromDom(
 ): SeedResult {
   const tracked = options.tracked;
   const scanned = scanDOMForInteractiveElementRefs(root);
+
+  // Each visibility pass below, with its memo kept for the watch.
+  const passMemos: ReadonlyMap<Element, number>[] = [];
+  const seedPass = <T>(fn: () => T): T =>
+    withVisibilityPass(() => {
+      const result = fn();
+      const memo = visibilityPassOpacityMemo();
+      if (memo && options.watch) passMemos.push(memo);
+      return result;
+    });
 
   // Seed the used-id set from both the registry's current contents and any
   // ids this seeder assigned on prior passes, so collisions disambiguate
@@ -162,7 +180,7 @@ export function seedRegistryFromDom(
   while (nextMedia < media.length && mediaCount < MAX_SEEDED_MEDIA) {
     const room = MAX_SEEDED_MEDIA - mediaCount;
     const admitted: HTMLElement[] = [];
-    withVisibilityPass(() => {
+    seedPass(() => {
       while (nextMedia < media.length && admitted.length < room) {
         const el = media[nextMedia++];
         if (shouldRegisterMedia(el, {}, isRegistered)) admitted.push(el);
@@ -194,7 +212,7 @@ export function seedRegistryFromDom(
   // The gate's verdict for every candidate not yet registered, in ONE
   // visibility pass; the registrations run after it. One a displacement below
   // unregisters is read unmemoised when the loop reaches it.
-  const contentVerdicts = withVisibilityPass(() => {
+  const contentVerdicts = seedPass(() => {
     const read = new Map<HTMLElement, boolean>();
     for (const el of content) {
       // The scan above can hold an element a content selector matches too.
@@ -221,6 +239,13 @@ export function seedRegistryFromDom(
   // The pass's whole refused set, so it replaces the previous pass's: a refused
   // element that has since got a row, or left the page, is no longer counted.
   registry.reportContentDropped(SEED_DROP_SOURCE, refused);
+
+  // The seed read every candidate under the root, so the watch may disarm too.
+  if (options.watch) {
+    const memo = new Map<Element, number>();
+    for (const passMemo of passMemos) for (const [el, product] of passMemo) memo.set(el, product);
+    options.watch.note(memo, true);
+  }
 
   return { registered, total: scanned.length + media.length + content.length };
 }
@@ -258,9 +283,19 @@ export function observeAndSeed(
   const debounceMs = options.debounceMs ?? 100;
   const onSeed = options.onSeed;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleReseed = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(reseed, debounceMs);
+  };
+
+  // A refused heading or image under an `opacity: 0` ancestor whose lifting
+  // the observer below cannot hear (a class on `<html>`, a `<style>` removed
+  // from `<head>`, a fade inside a shadow tree) is read again by a reseed the
+  // watch schedules.
+  const watch = createBlockerWatch(root, scheduleReseed);
 
   const reseed = () => {
-    const result = seedRegistryFromDom(registry, root, { tracked });
+    const result = seedRegistryFromDom(registry, root, { tracked, watch });
     onSeed?.(registry.getAllElements().filter((e) => e.category !== 'content').length);
     return result;
   };
@@ -292,8 +327,7 @@ export function observeAndSeed(
     // The debug inspector panel's own DOM (its root's toggle, its re-renders)
     // is not a page change: it must not schedule a re-seed.
     if (withoutInspectorPanelRecords(records).length === 0) return;
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(reseed, debounceMs);
+    scheduleReseed();
   });
 
   observer.observe(root, {
@@ -320,6 +354,7 @@ export function observeAndSeed(
 
   return () => {
     observer.disconnect();
+    watch.dispose();
     if (timer) {
       clearTimeout(timer);
       timer = null;

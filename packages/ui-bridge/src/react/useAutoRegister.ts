@@ -896,8 +896,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   const debounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const contentDebounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaDebounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The watchers for an `opacity: 0` ancestor outside the root's light subtree
-  // (`./blocker-watch`), for the effect's root; null while no effect runs.
+  // The watchers for an `opacity: 0` ancestor whose lifting the root's
+  // observer cannot hear (`./blocker-watch`), for the effect's root; null
+  // while no effect runs.
   const blockerWatchRef = useRef<BlockerWatch | null>(null);
 
   // One rule for every shared id: an id belongs to a node the user can see
@@ -2674,13 +2675,13 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     // this local always points at the same Map the effect body uses.
     const bboxUntrackers = bboxUntrackersRef.current;
 
-    // The watchers for an `opacity: 0` ancestor this root's observer and fade
-    // listeners cannot hear (`./blocker-watch`): the root itself or one above
-    // it (a stylesheet in `<head>`, a class on `<html>`), or one inside a
-    // shadow tree. Armed by a pass that meets one, so a page with none arms
-    // nothing. Any notification schedules ONE full rescan, `debounceMs` after
-    // the first, which re-reads every refused candidate and disarms a watcher
-    // whose blocker is gone.
+    // The watchers for an `opacity: 0` ancestor whose lifting this root's
+    // observer and fade listeners cannot hear (`./blocker-watch`): a
+    // stylesheet removed from `<head>`, a change at or above the root (a class
+    // on `<html>`), or one inside a shadow tree. Armed by a pass that meets
+    // one, so a page with none arms nothing. Any notification schedules ONE
+    // full rescan, `debounceMs` after the first, which re-reads every refused
+    // candidate and disarms a watcher whose blocker is gone.
     let watchRescan: ReturnType<typeof setTimeout> | null = null;
     const blockerWatch = createBlockerWatch(rootElement, () => {
       if (watchRescan !== null) return;
@@ -2719,9 +2720,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     // transition (`transitionend`, filtered by `propertyName`) or a CSS
     // animation (`animationend`) ends on an element under the root, that
     // element gets the attribute arm's rescan, in one visibility pass. A Web
-    // Animations API fade (`element.animate`) fires neither event: a control
-    // it reveals is read by the next scan or forced hover. A fade above the
-    // root or inside a shadow tree is the blocker watch's (above). The
+    // Animations API fade (`element.animate`) is not heard: its `finish` event
+    // fires on the Animation object, not on the element or the document, so a
+    // control it reveals is read by the next scan or forced hover. A fade
+    // above the root or inside a shadow tree is the blocker watch's (above). The
     // inspector panel's own nodes are skipped, as the attribute arm skips their
     // records. Heard in the capture phase, so a handler below the root that
     // stops the event's propagation (a React `onTransitionEnd` at the app's
