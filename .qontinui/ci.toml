@@ -162,10 +162,12 @@ version = 1
 # declaration, and `npm ci` is identical in every checkout.
 #
 # > It used to be a devDependency on `file:../ui-bridge-auto`. The lock then
-# > recorded whatever that sibling directory held at install time (234
-# > `../ui-bridge-auto/node_modules/*` keys), which an agent worktree, where the
-# > path resolves to nothing, could not reproduce: `npm version -w
-# > packages/ui-bridge` there planned 122 actions, including deleting other
+# > recorded whatever that sibling directory held at install time: 234 entries
+# > for the sibling (`../ui-bridge-auto`, its 232 `node_modules/*` keys, and the
+# > hoisted `node_modules/@qontinui/ui-bridge-auto` link), which an agent
+# > worktree, where the path resolves to nothing, could not reproduce:
+# > `npm version -w packages/ui-bridge` there planned 122 actions, including
+# > deleting other
 # > packages' dependencies (plan 2026-12-07-ui-bridge-positioned-click-follow-ups,
 # > Phase 1). packages/ui-bridge/package.json no longer names the package at
 # > all: the action executor's delegation to it was deleted earlier.
