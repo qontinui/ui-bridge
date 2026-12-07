@@ -267,12 +267,12 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     // prune) must emit the events, to a listener that is still subscribed.
     oldPage.remove();
     routeChange();
-    await waitForScan(() => {
-      expect(ids(spy)).toEqual(expect.arrayContaining(['out.a', 'out.b', 'out.card']));
-      expect(registry.getElement('out.a')).toBeUndefined();
-      expect(registry.getElement('out.b')).toBeUndefined();
-      expect(registry.getElement('out.card')).toBeUndefined();
-    });
+    // The reset's sweep releases synchronously inside routeChange(), so these
+    // hold at once; a wait here would pass before any rescan ran.
+    expect(ids(spy)).toEqual(expect.arrayContaining(['out.a', 'out.b', 'out.card']));
+    expect(registry.getElement('out.a')).toBeUndefined();
+    expect(registry.getElement('out.b')).toBeUndefined();
+    expect(registry.getElement('out.card')).toBeUndefined();
   });
 
   it('R5 a connected shell link keeps its id and is not re-reported', async () => {
@@ -363,18 +363,23 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     await flush();
 
     routeChange();
-    await waitForScan(() => {
-      expect(registry.getElement('page.hidden')).toBeUndefined();
-      expect(registry.getElement('page.excluded')).toBeUndefined();
-      expect(registry.getElement('page.classed')).toBeUndefined();
-      // Released rows are reported and their trackers stopped.
-      expect(onUnregister).toHaveBeenCalledWith('page.hidden');
-      expect(onUnregister).toHaveBeenCalledWith('page.excluded');
-      expect(onUnregister).toHaveBeenCalledWith('page.classed');
-      expect(untrackerOf('page.hidden', hidden)).toHaveBeenCalled();
-      expect(untrackerOf('page.excluded', excluded)).toHaveBeenCalled();
-      expect(untrackerOf('page.classed', classed)).toHaveBeenCalled();
-    });
+    // The reset's sweep (revalidateOwnRows) releases synchronously inside
+    // routeChange(), so the release is asserted at once, not waited for.
+    expect(registry.getElement('page.hidden')).toBeUndefined();
+    expect(registry.getElement('page.excluded')).toBeUndefined();
+    expect(registry.getElement('page.classed')).toBeUndefined();
+    // Released rows are reported and their trackers stopped.
+    expect(onUnregister).toHaveBeenCalledWith('page.hidden');
+    expect(onUnregister).toHaveBeenCalledWith('page.excluded');
+    expect(onUnregister).toHaveBeenCalledWith('page.classed');
+    expect(untrackerOf('page.hidden', hidden)).toHaveBeenCalled();
+    expect(untrackerOf('page.excluded', excluded)).toHaveBeenCalled();
+    expect(untrackerOf('page.classed', classed)).toHaveBeenCalled();
+    // Stays put: the reset's own rescan does not register the released rows again.
+    await flush();
+    expect(registry.getElement('page.hidden')).toBeUndefined();
+    expect(registry.getElement('page.excluded')).toBeUndefined();
+    expect(registry.getElement('page.classed')).toBeUndefined();
   });
 
   it('R10 a heading re-texted in place is re-registered under its current id', async () => {

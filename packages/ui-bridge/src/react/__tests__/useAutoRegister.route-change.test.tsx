@@ -49,7 +49,8 @@ function Harness({ writeStableAttribute }: { writeStableAttribute?: boolean }) {
  * step with no observable of its own. A step that relies on the previous step's
  * registration having landed waits for it with `waitForScan` (the family's rule
  * and timeout, `./scan-wait`): a fixed sleep lost that race on a loaded runner,
- * at 20 ms (T3, T3d and T7 at eac92178) and again at 150 ms.
+ * at 20 ms (T3, T3d and T7 at eac92178); the same family's 150 ms settle later
+ * failed in useAutoRegister.content-duplicates.
  *
  * An incoming page here is an added subtree holding a candidate, so the hook's
  * 500 ms deferred rescan also re-queues it: a wait for its link proves EVENTUAL
@@ -290,6 +291,7 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     // Stays put: Beta keeps its number once the passes have run.
     await flush();
     expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(rowB);
+    expect(registry.getElement('shell.nav.link-products')).toBeUndefined();
   });
 
   it('T3c preserveIdAcrossRemount: the numbered nav link still moves to the plain id', async () => {
