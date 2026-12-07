@@ -22,6 +22,7 @@ import type { UIBridgeContextValue } from '../UIBridgeProvider';
 import { createHandlers, type RegistryLike } from '../../server/handlers';
 import { createActionExecutor } from '../../control/action-executor';
 import { executeCommand, type BridgeAccess } from '../commandHandlers';
+import { waitForScan } from './scan-wait';
 
 let mockBridge: UIBridgeContextValue | null = null;
 vi.mock('../UIBridgeProvider', () => ({
@@ -78,6 +79,11 @@ describe('a skip link hidden until focused', () => {
   it('[negative control] is skipped by the visibility gate without the attribute', async () => {
     const link = skipLink(false);
     render(<AutoRegisterHarness />);
+    // Stays put: the mount scan refuses the link at the visibility gate and
+    // queues nothing, so no debounced pass can register it later; a wait for
+    // its absence would pass at once, so this keeps a fixed flush. The flush is
+    // not vacuous: it outlasts the 0 ms debounce a regressed mount scan would
+    // arm before it, so a gate regression is caught.
     await new Promise((r) => setTimeout(r, 5));
 
     expect(link.getAttribute('data-ui-bridge-id')).toBeNull();
@@ -87,11 +93,13 @@ describe('a skip link hidden until focused', () => {
   it('registers with data-ui-bridge-persist="true", and is addressable like any element', async () => {
     const link = skipLink(true);
     render(<AutoRegisterHarness />);
-    await new Promise((r) => setTimeout(r, 5));
 
-    const id = link.getAttribute('data-ui-bridge-id');
-    expect(id).toBeTruthy();
-    expect(registry.getElement(id!)?.element).toBe(link);
+    const id = await waitForScan(() => {
+      const stamped = link.getAttribute('data-ui-bridge-id');
+      expect(stamped).toBeTruthy();
+      expect(registry.getElement(stamped!)?.element).toBe(link);
+      return stamped!;
+    });
 
     // Addressable on the in-process transport: a find returns it, and its
     // element state reads its attributes.
@@ -107,7 +115,7 @@ describe('a skip link hidden until focused', () => {
     expect(found.success, found.error).toBe(true);
     expect(found.data!.elements.map((e) => e.id)).toEqual([id]);
 
-    const state = await handlers.getElementState(id!, undefined, { attributes: 'href' });
+    const state = await handlers.getElementState(id, undefined, { attributes: 'href' });
     expect(state.success, state.error).toBe(true);
     expect(state.data).toMatchObject({
       id,
