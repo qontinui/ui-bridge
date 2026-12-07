@@ -888,10 +888,11 @@ export function validateActionParams(schema: unknown, params: unknown): ParamVal
  * the three trees phrase the rejection identically.
  */
 export function formatParamValidationFailure(
-  componentId: string,
+  ownerId: string,
   actionId: string,
-  issues: ParamSchemaIssue[]
+  issues: ParamSchemaIssue[],
+  ownerKind: 'component' | 'element' = 'component'
 ): string {
   const detail = issues.map((i) => i.message).join(' ');
-  return `Action "${actionId}" on component "${componentId}" was rejected: params do not match the action's declared paramSchema. ${detail}`;
+  return `Action "${actionId}" on ${ownerKind} "${ownerId}" was rejected: params do not match the action's declared paramSchema. ${detail}`;
 }

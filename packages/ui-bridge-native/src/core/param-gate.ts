@@ -54,13 +54,9 @@ export type ParamGateVerdict =
 export type ParamGateRefusal = Exclude<ParamGateVerdict, { ok: true }>;
 
 function failureMessage(subject: ParamGateSubject, issues: ParamSchemaIssue[]): string {
-  if (subject.ownerKind === 'component') {
-    // The component wording predates this module and is pinned by tests and
-    // by consumers that match it; keep it byte-identical.
-    return formatParamValidationFailure(subject.ownerId, subject.action, issues);
-  }
-  const detail = issues.map((i) => i.message).join(' ');
-  return `Action "${subject.action}" on element "${subject.ownerId}" was rejected: params do not match the action's declared paramSchema. ${detail}`;
+  // One sentence for both owner kinds; the component wording predates this
+  // module and stays byte-identical (the formatter's default kind).
+  return formatParamValidationFailure(subject.ownerId, subject.action, issues, subject.ownerKind);
 }
 
 /**

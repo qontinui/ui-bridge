@@ -260,6 +260,7 @@ describe('under enforce, every door refuses invalid params before the handler ru
 
     expect(res.success).toBe(false);
     expect(res.failureDetails?.errorCode).toBe('UB-ACTION-REJECTED');
+    expect(res.code).toBe('UB-ACTION-REJECTED');
     expect(res.failureDetails?.invalidParams?.map((i) => i.path).sort()).toEqual([
       'amount',
       'bogus',
@@ -280,6 +281,7 @@ describe('under enforce, every door refuses invalid params before the handler ru
 
     expect(res.success).toBe(false);
     expect(res.failureDetails?.errorCode).toBe('UB-ACTION-REJECTED');
+    expect(res.code).toBe('UB-ACTION-REJECTED');
     expect(calls).toEqual([]);
   });
 
@@ -290,9 +292,9 @@ describe('under enforce, every door refuses invalid params before the handler ru
       actions: ['press'],
       customActions: { pay: schemaAction('pay', calls) },
     });
-    const executor = new DefaultNativeActionExecutor(registry);
+    const nativeExecutor = new DefaultNativeActionExecutor(registry);
 
-    const res = await executor.executeAction('wallet', { action: 'pay', params: BAD_PARAMS });
+    const res = await nativeExecutor.executeAction('wallet', { action: 'pay', params: BAD_PARAMS });
 
     expect(res.success).toBe(false);
     expect(res.code).toBe('UB-ACTION-REJECTED');

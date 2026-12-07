@@ -42,21 +42,17 @@ export function useSceneEntity<T extends Object3D = Object3D>({
       a.label ?? null,
       a.description ?? null,
       a.effect,
-      a.paramSchema,
+      schemaKey(a.paramSchema),
     ])
   );
 
   useLayoutEffect(() => {
     const object = ref.current;
     if (!runtime || !object) return;
+    // The fifth slot is only the schema's key; the schema itself is read
+    // from `handlers.current` below.
     const declared = JSON.parse(shape) as Array<
-      [
-        string,
-        string | null,
-        string | null,
-        SceneEntityAction['effect'],
-        SceneEntityAction['paramSchema'],
-      ]
+      [string, string | null, string | null, SceneEntityAction['effect'], unknown]
     >;
     runtime.registerEntity({
       id,
@@ -85,4 +81,30 @@ export function useSceneEntity<T extends Object3D = Object3D>({
   }, [runtime, id, kind, label, shape, handlers]);
 
   return ref;
+}
+
+/** Stable ids for schemas `JSON.stringify` cannot write, per object. */
+const unserialisableSchemaIds = new WeakMap<object, number>();
+let nextUnserialisableSchemaId = 0;
+
+/**
+ * A schema's part of the re-register key. `JSON.stringify` throws on a cyclic
+ * or BigInt-bearing schema, and a throw here would be a throw in render that
+ * unmounts the scene; such a schema is keyed by identity instead and still
+ * registered, and core's param gate evaluates it (reporting any fault it finds
+ * as `UB-VALIDATION-ERROR` under `enforce`) rather than the render dying.
+ */
+function schemaKey(schema: unknown): string | null {
+  if (schema === undefined) return null;
+  try {
+    return JSON.stringify(schema) ?? null;
+  } catch {
+    if (typeof schema !== 'object' || schema === null) return '\u0000unserialisable';
+    let n = unserialisableSchemaIds.get(schema);
+    if (n === undefined) {
+      n = nextUnserialisableSchemaId++;
+      unserialisableSchemaIds.set(schema, n);
+    }
+    return `\u0000unserialisable:${n}`;
+  }
 }
