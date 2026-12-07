@@ -163,6 +163,9 @@ function createRowIndex(registry: UIBridgeRegistry): RowIndex {
     add(registry.getElement(event.data.id))
   );
   const offUnregistered = registry.on<{ id: string }>('element:unregistered', (event) => {
+    // The id is freed only when no row holds it now: a listener that heard this
+    // unregistration first may have registered the same id again, and the
+    // registration this index heard then must not be undone.
     if (registry.getElement(event.data.id) === undefined) usedIds.delete(event.data.id);
   });
   return {

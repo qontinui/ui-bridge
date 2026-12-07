@@ -596,6 +596,41 @@ it('an image refused while a peer row held it gets its row in the same seed once
   expect(registry.getAllMediaElements().filter((e) => e.element === image)).toHaveLength(1);
 });
 
+it('images a listener releases during the seed are read again only up to the media cap', () => {
+  document.body.innerHTML = '<div id="app"></div><div id="outside"></div>';
+  const app = document.getElementById('app')!;
+  const outside = document.getElementById('outside')!;
+  const registry = new UIBridgeRegistry();
+  // 198 media rows outside the root: the cap of 200 leaves room for two.
+  for (let i = 0; i < 198; i++) {
+    const image = makeImage({
+      alt: `Pre ${i}`,
+      src: `/pre${i}.png`,
+      natural: [100, 100],
+      parent: outside,
+    });
+    registry.registerElement(`pre-${i}`, image, { label: 'Pre', category: 'media' });
+  }
+  const first = makeImage({ alt: 'First', src: '/first.png', natural: [100, 100], parent: app });
+  const held = [0, 1, 2].map((i) =>
+    makeImage({ alt: `Held ${i}`, src: `/held${i}.png`, natural: [100, 100], parent: app })
+  );
+  held.forEach((image, i) => registry.registerElement(`peer-${i}`, image, { label: 'Peer' }));
+  let fired = false;
+  registry.on<{ id: string }>('element:registered', (event) => {
+    if (fired || registry.getElement(event.data.id)?.element !== first) return;
+    fired = true;
+    held.forEach((image, i) => registry.unregisterElement(`peer-${i}`, undefined, image));
+  });
+
+  seedRegistryFromDom(registry, app, { tracked: new Map() });
+
+  expect(fired).toBe(true);
+  expect(registry.getAllMediaElements()).toHaveLength(200);
+  expect(rowIds(registry, first)).toHaveLength(1);
+  expect(held.map((image) => rowIds(registry, image).length)).toEqual([1, 0, 0]);
+});
+
 it('an id a listener registers during the seed is not the one the seeder derives for a later control', () => {
   document.body.innerHTML =
     '<div id="app"><button id="a">Apply</button><button id="c">Recalculate</button></div>';
