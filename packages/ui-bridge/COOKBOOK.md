@@ -437,7 +437,12 @@ curl -s -X POST "$BASE/control/batch-execute" \
 The step array is `actions` (alias `steps`); the stop flag is
 `stop_on_error` (also `stopOnError` / `stopOnFailure`), default `true`. The
 same body is served by the page (relay, `ui-bridge-inject --exec`) and
-in-process, through one implementation (`src/control/control-batch.ts`).
+in-process, through one implementation (`src/control/control-batch.ts`). The
+runner's own `/ui-bridge/control/batch-execute` is a separate implementation of
+the same grammar, and no released runner serves the `componentAction` step yet:
+its twin of the step ships in a separate qontinui-runner change of the same
+plan, and a runner without it fails that step with `Unknown step type:
+componentAction`.
 
 Supported step types, each with an optional string `label` echoed on its
 result:
@@ -446,16 +451,47 @@ result:
   or `elementId` / the historical `element_id` in place of `id`, or a flat
   `{ type:"action", element_id, action, params? }`. Dispatched through the same
   path as `POST /control/element/:id/action`.
+- `componentAction` — `{ type:"componentAction", componentId, actionId, params? }`.
+  The body of `POST /control/component/:id/action/:actionId`, with the two ids
+  beside it instead of in the URL: `params`, or the flat keys the action's
+  `paramSchema` advertises (an explicit `params` wins), and the request fields
+  `requestId`, `timeoutMs` and `verifyEffect`, which reach the executor as they
+  do over the route. `__callerUserId` never becomes a param, and neither do
+  `tabId` or `targetTabId` inside `params`. A batch runs in one tab (on the
+  relay, the one its request names with a top-level `tabId` or `targetTabId`, or
+  `?tabId=` / `X-UI-Bridge-Tab-Id`; in-process and in `--exec` there is no tab
+  to pick), so a `componentAction` step that carries `tabId` or `targetTabId`
+  itself, with any value, fails as that step and runs nothing. Put the tab on
+  the batch request. The other step kinds take no tab either, and treat the key
+  differently: a `wait` or `snapshot` step refuses it as a key it does not read,
+  and an `action` step's tab key is read by nothing (a canonical `targetTabId`
+  is dropped, a flat one lands inside the request the executor receives, and a
+  canonical `tabId` is refused by the element reader), so an `action` step
+  always runs in the tab its batch was sent to. A param named `type`, `label`,
+  `componentId` or `actionId` goes under `params`, since the step reads those
+  keys itself. A refused action fails the step with its own answer in `data`
+  and its own code, so a scene's `time.step` before `time.freeze` stops the
+  batch with `time_not_frozen`. An action id the component does not have fails
+  its step too, but its code differs by transport today: the page answers
+  `UB-ELEM-NOT-FOUND` (the message lists the component's actions) and the
+  in-process handlers `UB-UNSUPPORTED-ACTION`, so match `success: false` there,
+  not the code. A component that is not registered reads `UB-ELEM-NOT-FOUND` on
+  both. For either failure the message text and the step's `data` differ by
+  transport as well: the page answers a bare `{ success, error, timestamp }`,
+  and the in-process handlers also carry `failureDetails` with
+  `suggestedActions`.
 - `wait` — `{ type:"wait", ms }`. Plain `setTimeout`.
 - `snapshot` — `{ type:"snapshot" }`. Captures the current registry snapshot
   and returns it as that step's `data`.
 
 A malformed step fails as that step (`INVALID_REQUEST` in its `data`, code
-`UB-VALIDATION-ERROR`); it never fails the request. A body with neither
+`UB-VALIDATION-ERROR`) — for a `componentAction` step, one with no
+`componentId` or `actionId`, a `params` that is not an object, or a `tabId` or
+`targetTabId` of its own; it never fails the request. A body with neither
 `actions` nor `steps` is refused.
 
-Response — a batch with a failed or skipped step is a FAILURE envelope, the
-full batch kept under `data`:
+Response to the request above when `login-submit` is disabled — a batch with a
+failed or skipped step is a FAILURE envelope, the full batch kept under `data`:
 
 ```json
 {
@@ -486,6 +522,66 @@ default) the loop halts on the first failure and the rest count in
 `skippedCount` (`completed + skippedCount === total`). Set it to `false` to
 power through and get a full per-step report; the batch is still a failure
 if any step failed.
+
+Component actions batch with the reads around them. This freezes a scene,
+moves its camera, advances it three frames and reads it back, in one request.
+On the runner's own route it needs a runner that serves the `componentAction`
+step, which no released runner does yet; a runner without it fails the first
+step with `Unknown step type: componentAction` and, by default, stops there.
+
+```bash
+curl -s -X POST "$BASE/control/batch-execute" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "actions": [
+      { "type": "componentAction", "componentId": "scene:city", "actionId": "time.freeze" },
+      { "type": "componentAction", "componentId": "scene:city", "actionId": "camera.set",
+        "params": {"position": [14, 3, 8], "target": [14, 0.5, 0], "fov": 50} },
+      { "type": "componentAction", "componentId": "scene:city", "actionId": "time.step",
+        "params": {"n": 3} },
+      { "type": "snapshot" }
+    ]
+  }'
+```
+
+Its response, copied from a run against the in-process handlers (the durations
+and timestamps are that run's, and the snapshot step's `data` is cut down to the
+scene's frame). A batch whose steps all succeed is a SUCCESS envelope with the
+batch under `data`:
+
+```json
+{
+  "success": true,
+  "data": {
+    "success": true,
+    "results": [
+      { "index": 0, "type": "componentAction", "success": true, "durationMs": 1.6154000000005908,
+        "data": { "success": true, "result": { "frozen": true, "frame": 0, "worldTick": 0, "sunPosition": [0, 50, 0] },
+                  "durationMs": 0.7101999999995314, "timestamp": 1796600807988 } },
+      { "index": 1, "type": "componentAction", "success": true, "durationMs": 1.060099999999693,
+        "data": { "success": true,
+                  "result": { "camera": { "type": "PerspectiveCamera", "position": [14, 3, 8], "quaternion": [-0.150864, 0, 0, 0.988554],
+                                          "near": 0.1, "far": 100, "zoom": 1, "fov": 50 } },
+                  "durationMs": 1.042699999999968, "timestamp": 1796600807990 } },
+      { "index": 2, "type": "componentAction", "success": true, "durationMs": 10.52179999999953,
+        "data": { "success": true, "result": { "frozen": true, "frame": 3, "worldTick": 3, "sunPosition": [3, 50, -3] },
+                  "durationMs": 10.500999999999294, "timestamp": 1796600808000 } },
+      { "index": 3, "type": "snapshot", "success": true, "durationMs": 12.54989999999998,
+        "data": { "scenes": [ { "sceneId": "city", "provenance": { "frame": 3, "...": "..." }, "...": "..." } ], "...": "..." } }
+    ],
+    "completed": 4,
+    "total": 4,
+    "succeededCount": 4,
+    "failedCount": 0,
+    "skippedCount": 0,
+    "durationMs": 25.793800000000374
+  },
+  "timestamp": 1796600808013
+}
+```
+
+The snapshot step read the scene after the three steps before it: its `frame`
+is the 3 that `time.step` reported.
 
 ---
 

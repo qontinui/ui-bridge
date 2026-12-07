@@ -198,7 +198,47 @@ included, also takes an optional `ifToken` (see
 A refusal is a failed action carrying its typed code at the top level of the
 answer (`code: 'point_outside_canvas'`), with the code and its fields in
 `failureDetails.context` and a readable `error` message. Match the `code`,
-never the message.
+never the message. That holds for the scene's own refusals. An action id the
+scene does not have is not one of them, and its code differs by transport
+today: the page answers `UB-ELEM-NOT-FOUND` and the in-process handlers
+`UB-UNSUPPORTED-ACTION`, so match `success: false` there.
+
+### Batching scene actions
+
+The control batch (`POST /control/batch-execute`) runs a scene's component
+actions beside the reads around them, in one request and in order, through its
+`componentAction` step. A step is the body of `POST
+/control/component/:id/action/:actionId` with the two ids beside it:
+
+```json
+{
+  "actions": [
+    { "type": "componentAction", "componentId": "scene:city", "actionId": "time.freeze" },
+    {
+      "type": "componentAction",
+      "componentId": "scene:city",
+      "actionId": "camera.set",
+      "params": { "position": [14, 3, 8], "target": [14, 0.5, 0], "fov": 50 }
+    },
+    {
+      "type": "componentAction",
+      "componentId": "scene:city",
+      "actionId": "time.step",
+      "params": { "n": 3 }
+    },
+    { "type": "snapshot" }
+  ]
+}
+```
+
+The snapshot step reads the scene after the three steps before it. A refusal
+fails its step with its own typed code and, under the default `stop_on_error`,
+stops the batch: `time.step` before `time.freeze` ends it with `time_not_frozen`.
+
+No released runner serves the step on its own
+`/ui-bridge/control/batch-execute` yet: its twin of the step ships in a separate
+qontinui-runner change of the same plan, and a runner without it fails the step
+with `Unknown step type: componentAction`.
 
 ### Freshness and the AI digest
 

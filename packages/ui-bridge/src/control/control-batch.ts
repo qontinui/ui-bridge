@@ -1,18 +1,22 @@
 /**
  * `controlBatch` — the ONE batch contract, run the same way on every transport.
  *
- * A batch is an ordered list of `action` / `wait` / `snapshot` steps sent as a
- * single command. Two transports serve it and both compose this module:
+ * A batch is an ordered list of `action` / `componentAction` / `wait` /
+ * `snapshot` steps sent as a single command. Two transports serve it and both
+ * compose this module:
  *
  *   - the in-page dispatcher (`react/commandHandlers.ts`, `case 'controlBatch'`),
  *     which every relayed command and the injected runtime's exec mode reach.
- *     Its `runAction` / `snapshot` are the dispatcher's own
- *     `executeElementAction` / `getControlSnapshot`, so every per-action rule of
- *     the browser path (settling, the payload grammar, redaction, hover
- *     auto-release) applies to a batched step unchanged;
+ *     Its `runAction` / `runComponentAction` / `snapshot` are the dispatcher's
+ *     own `executeElementAction` / `executeComponentAction` /
+ *     `getControlSnapshot`, so every per-action rule of the browser path
+ *     (settling, the payload grammar, redaction, hover auto-release, the
+ *     component action's effect verification) applies to a batched step
+ *     unchanged;
  *   - the in-process handler (`server/handlers.ts`, `controlBatch`), whose
- *     `runAction` is its `executeElementAction` handler and whose `snapshot` is
- *     `registry.createSnapshot()`.
+ *     `runAction` is its `executeElementAction` handler, whose
+ *     `runComponentAction` is its `executeComponentAction` handler and whose
+ *     `snapshot` is `registry.createSnapshot()`.
  *
  * Until this module existed the relay sent `controlBatch` to browser tabs that
  * had no case for it (`Unknown command action: controlBatch`), and a second
@@ -23,7 +27,10 @@
  * Request grammar — the spellings the runner's own `/control/batch-execute`
  * accepts (`resolve_batch_steps`, `batch_stop_on_error` in qontinui-runner
  * `src-tauri/src/mcp/ui_bridge/capabilities.rs`), so one body works on either
- * surface:
+ * surface, except for the `componentAction` step: no released runner serves it
+ * yet. Its twin on the runner's own `/ui-bridge/control/batch-execute` ships in
+ * a separate qontinui-runner change of the same plan, and a runner without it
+ * fails that step with `Unknown step type: componentAction`:
  *
  *   - the step array is `actions`, or its alias `steps` (`actions` wins when
  *     both are present). Neither → refused. A key that is present but not an
@@ -31,15 +38,47 @@
  *     `total: 0`;
  *   - the stop flag is the first BOOLEAN among `stop_on_error`, `stopOnError`
  *     and `stopOnFailure`; default `true`;
- *   - a step is `{"type":"wait","ms":<n>}`, `{"type":"snapshot"}` or
- *     `{"type":"action", …element-action payload}`, each with an optional
- *     string `label` that is echoed on its result. The action payload is read
- *     by the dispatcher's own grammar (`readElementActionPayload`,
- *     `react/element-command-payload.ts`): the canonical `{id, request}`, the
- *     `elementId` spelling, or a flat request. The SDK's historical
- *     `element_id` is accepted here as a further id spelling, by mapping it to
- *     `id` before that grammar runs — the grammar's own id keys are NOT
- *     widened, so every other transport reads exactly what it read before.
+ *   - a step is `{"type":"wait","ms":<n>}`, `{"type":"snapshot"}`,
+ *     `{"type":"action", …element-action payload}` or
+ *     `{"type":"componentAction","componentId":"<id>","actionId":"<actionId>",
+ *     …component-action request}`, each with an optional string `label` that is
+ *     echoed on its result. The action payload is read by the dispatcher's own
+ *     grammar (`readElementActionPayload`, `react/element-command-payload.ts`):
+ *     the canonical `{id, request}`, the `elementId` spelling, or a flat
+ *     request. The SDK's historical `element_id` is accepted here as a further
+ *     id spelling, by mapping it to `id` before that grammar runs — the
+ *     grammar's own id keys are NOT widened, so every other transport reads
+ *     exactly what it read before;
+ *   - a `componentAction` step IS the body of `POST
+ *     /control/component/:id/action/:actionId`, with the two ids beside it
+ *     instead of in the URL. That body is read by the route's own reader,
+ *     `componentActionInvocation` (`server/component-action-invocation.ts`), so
+ *     a step forwards the request whole: `params` (or the flat keys an action's
+ *     `paramSchema` advertises) and every other field of
+ *     `COMPONENT_ACTION_REQUEST_FIELDS` reach the executor as they do over the
+ *     route, and `__callerUserId` never becomes a param. This module keeps no
+ *     field list of its own: the step grammar a refusal quotes is built from
+ *     that one. A param named `type`, `label`, `componentId` or `actionId`
+ *     cannot be written flat, because the step reads those keys itself: it goes
+ *     under `params`;
+ *   - a tab is picked for a whole batch, never for a step. The relay queues a
+ *     batch to the one tab its REQUEST names with a top-level `tabId` or
+ *     `targetTabId` (or `?tabId=` / `X-UI-Bridge-Tab-Id` on the route), and the
+ *     steps ride inside it unread; in-process there is no tab. A
+ *     `componentAction` step carrying `tabId` or `targetTabId` of its own, with
+ *     any value, is refused as that step and runs nothing, where the route
+ *     would have routed on it; inside its `params` they are stripped, as on the
+ *     route. A `wait` or `snapshot` step refuses the key as it refuses any key
+ *     it does not read. An `action` step's tab key is read by nothing: a
+ *     canonical `targetTabId` is dropped, a flat one lands inside the request
+ *     the executor receives and is not read, and a canonical `tabId` is refused
+ *     by the element reader. So an `action` step always runs in the tab its
+ *     batch was sent to;
+ *   - the action runs through the executor every other component-action door
+ *     runs through, so its effect class, any dev-controls refusal its handler
+ *     answers and `effectVerification` apply unchanged, and a refused action
+ *     (`success: false`) fails the step with its own answer in `data`, as an
+ *     `action` step's does.
  *
  * A malformed step never throws and never refuses the batch: it fails AS THAT
  * STEP, with an `INVALID_REQUEST` answer naming the step grammar.
@@ -69,12 +108,17 @@
  */
 
 import { mapInternalErrorCode } from '../diagnostics';
+import {
+  COMPONENT_ACTION_REQUEST_FIELDS,
+  componentActionInvocation,
+} from '../server/component-action-invocation';
 import { describeInnerFailure } from '../server/inner-failure';
 import {
   readElementActionPayload,
   type ElementActionCommandPayload,
   type ElementActionRequest,
 } from '../react/element-command-payload';
+import type { ComponentActionRequest } from './types';
 
 // ============================================================================
 // Types
@@ -97,6 +141,23 @@ export interface ControlBatchActionStep {
   [field: string]: unknown;
 }
 
+/**
+ * A component action step. Beside `type` / `label` / `componentId` / `actionId`
+ * it IS the body of `POST /control/component/:id/action/:actionId`: the fields
+ * of `ComponentActionRequest` but `action` (which `actionId` names), and any
+ * flat key an action's `paramSchema` advertises.
+ */
+export interface ControlBatchComponentActionStep extends Omit<ComponentActionRequest, 'action'> {
+  type: 'componentAction';
+  /** Echoed on the step's result. */
+  label?: string;
+  /** The component the action is registered on (`scene:city`). */
+  componentId: string;
+  /** The component action to run (`time.freeze`). */
+  actionId: string;
+  [field: string]: unknown;
+}
+
 export interface ControlBatchWaitStep {
   type: 'wait';
   /** Milliseconds to sleep: a finite, non-negative number. */
@@ -112,6 +173,7 @@ export interface ControlBatchSnapshotStep {
 /** One step of a `controlBatch` request. */
 export type ControlBatchStep =
   | ControlBatchActionStep
+  | ControlBatchComponentActionStep
   | ControlBatchWaitStep
   | ControlBatchSnapshotStep;
 
@@ -164,9 +226,28 @@ export interface ControlBatchResponse {
   code?: string;
 }
 
+/**
+ * What a transport runs for one `componentAction` step: the component, the
+ * action, and the request exactly as the route's own reader
+ * (`componentActionInvocation`) made it from the step's body, so
+ * `request.action === actionId`. It carries no routing: a tab key on the step
+ * was refused when the step was read, and `__callerUserId` is stripped.
+ */
+export interface ControlBatchComponentActionPayload {
+  componentId: string;
+  actionId: string;
+  request: ComponentActionRequest;
+}
+
 /** A step as read: runnable, or a refusal that fails as that step. */
 export type ControlBatchParsedStep =
   | { kind: 'action'; type: 'action'; label?: string; payload: ElementActionCommandPayload }
+  | {
+      kind: 'componentAction';
+      type: 'componentAction';
+      label?: string;
+      payload: ControlBatchComponentActionPayload;
+    }
   | { kind: 'wait'; type: 'wait'; label?: string; ms: number }
   | { kind: 'snapshot'; type: 'snapshot'; label?: string }
   | { kind: 'invalid'; type: string; label?: string; message: string; elementId: string };
@@ -180,6 +261,12 @@ export type ControlBatchReading =
 export interface ControlBatchDeps {
   /** Run one element action; resolves with its answer (a `success: false` answer is a failed step). */
   runAction: (payload: ElementActionCommandPayload) => Promise<unknown>;
+  /**
+   * Run one component action; resolves with its answer (a `success: false`
+   * answer is a failed step). The request is whole: a transport hands it to
+   * its component-action executor as it is, and never reads it by field name.
+   */
+  runComponentAction: (payload: ControlBatchComponentActionPayload) => Promise<unknown>;
   /** Take a snapshot; its value is the step's `data`. */
   snapshot: () => unknown;
   /** A monotonic clock in milliseconds, for `durationMs`. */
@@ -190,10 +277,31 @@ export interface ControlBatchDeps {
 // Grammar
 // ============================================================================
 
+/** Names as a sentence lists them: `"a"`, `"a" and "b"`, `"a", "b" and "c"`. */
+function quotedList(names: readonly string[]): string {
+  const quoted = names.map((name) => `"${name}"`);
+  return quoted.length < 2
+    ? quoted.join('')
+    : `${quoted.slice(0, -1).join(', ')} and ${quoted[quoted.length - 1]}`;
+}
+
+/**
+ * The request fields a `componentAction` step carries beside `params`: every
+ * field of the route's request but `action` (the step's `actionId` names it)
+ * and `params` itself. Read off the route's own field list, so a field added
+ * there is in the grammar text a refusal quotes with it.
+ */
+const COMPONENT_ACTION_STEP_FIELDS = Object.keys(COMPONENT_ACTION_REQUEST_FIELDS).filter(
+  (key) => key !== 'action' && key !== 'params'
+);
+
 /** The step grammar, as a refusal quotes it. */
 export const CONTROL_BATCH_STEP_SHAPE =
   '{"type":"action","id":"<elementId>","request":{"action":"<action>", …}} ' +
   '(also "elementId" or "element_id" in place of "id", or a flat request beside "action"), ' +
+  '{"type":"componentAction","componentId":"<componentId>","actionId":"<actionId>","params":{…}} ' +
+  `(also ${quotedList(COMPONENT_ACTION_STEP_FIELDS)} beside "params", as on ` +
+  'POST /control/component/:id/action/:actionId), ' +
   '{"type":"wait","ms":<milliseconds>} or {"type":"snapshot"}, each with an optional string "label"';
 
 /**
@@ -210,12 +318,17 @@ export const MAX_BATCH_WAIT_MS = 60_000;
  * many capped waits sleep without bound. The planned total is checked before
  * any step runs. (The relay's own command budget, `CommandRelay.commandBudgetMs`,
  * is per relay and is not visible in the page, so this is the page's bound.)
+ * The cap covers `wait` steps only: an `action` or `componentAction` step adds
+ * nothing to it, and a `componentAction` step's own `timeoutMs` is bounded only
+ * by the executor's clamp (`MAX_ACTION_TIMEOUT_MS`, `core/abortable.ts`) or left
+ * out, so a batch of such steps can still hold its tab for as long as they run.
  */
 export const MAX_BATCH_TOTAL_WAIT_MS = 60_000;
 
 /** The request grammar, as a refusal quotes it. */
 export const CONTROL_BATCH_REQUEST_SHAPE =
-  '{"actions":[<step>, …]} (alias "steps"), with an optional boolean ' +
+  '{"actions":[<step>, …]} (alias "steps"), each step an "action", "componentAction", ' +
+  '"wait" or "snapshot" step, with an optional boolean ' +
   '"stop_on_error" (also "stopOnError" / "stopOnFailure"; default true)';
 
 const STEP_ARRAY_KEYS = ['actions', 'steps'] as const;
@@ -257,6 +370,78 @@ function unreadKeys(step: Record<string, unknown>, own: readonly string[]): stri
   return Object.keys(step).filter(
     (key) => !COMMON_STEP_KEYS.has(key) && !own.includes(key) && step[key] !== undefined
   );
+}
+
+/** Why `value` cannot name a component or an action: missing, or not a non-empty string. */
+function idProblem(key: string, value: unknown): string | undefined {
+  if (typeof value === 'string' && value.length > 0) return undefined;
+  if (value === undefined) return `"${key}" is missing`;
+  return `"${key}" must be a non-empty string, got ${value === '' ? 'an empty string' : describeKind(value)}`;
+}
+
+/**
+ * The keys that name a tab. A tab is picked for the whole batch, never for a
+ * step: the relay reads them off the top of the batch REQUEST and queues the
+ * batch to that one tab, and the steps ride inside it unread. In-process and in
+ * exec mode there is no tab to pick.
+ */
+const TAB_KEYS = ['tabId', 'targetTabId'] as const;
+
+/**
+ * Read a `componentAction` step: refuse it as that step when it names no
+ * component or action, carries a `params` that is no object, or names a tab;
+ * otherwise hand the route's reader what remains of the step beside its own
+ * keys, which IS the body of `POST /control/component/:id/action/:actionId`.
+ */
+function readComponentActionStep(
+  raw: Record<string, unknown>,
+  index: number,
+  label: string | undefined
+): ControlBatchParsedStep {
+  const problems = [idProblem('componentId', raw.componentId), idProblem('actionId', raw.actionId)];
+  // The route's reader drops a `params` that is not an object, and a request
+  // that lost its arguments that way would run the action without them. A JSON
+  // `null` is "no params", as it is there.
+  if (raw.params !== undefined && raw.params !== null && !isPlainObject(raw.params)) {
+    problems.push(`"params" must be an object, got ${describeKind(raw.params)}`);
+  }
+  // The route's reader keeps a tab key out of the request and hands it back as
+  // routing, which a step has nowhere to send: left alone it would run in the
+  // batch's own tab and report success. Any value names one, `null` included.
+  for (const key of TAB_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(raw, key)) {
+      problems.push(
+        `"${key}" is not accepted on a componentAction step: a step runs in the tab its batch was sent to`
+      );
+    }
+  }
+  const found = problems.filter((problem) => problem !== undefined);
+  if (found.length > 0) {
+    return invalidStep(
+      index,
+      'componentAction',
+      label,
+      found.join('; '),
+      typeof raw.componentId === 'string' ? raw.componentId : ''
+    );
+  }
+  const componentId = raw.componentId as string;
+  const actionId = raw.actionId as string;
+  const body = Object.fromEntries(
+    Object.keys(raw)
+      .filter((key) => !COMMON_STEP_KEYS.has(key) && key !== 'componentId' && key !== 'actionId')
+      .map((key) => [key, raw[key]])
+  );
+  return {
+    kind: 'componentAction',
+    type: 'componentAction',
+    ...(label !== undefined ? { label } : {}),
+    payload: {
+      componentId,
+      actionId,
+      request: componentActionInvocation(actionId, body).request,
+    },
+  };
 }
 
 function readStep(raw: unknown, index: number): ControlBatchParsedStep {
@@ -324,6 +509,8 @@ function readStep(raw: unknown, index: number): ControlBatchParsedStep {
     }
     return { kind: 'snapshot', type: 'snapshot', ...withLabel };
   }
+
+  if (raw.type === 'componentAction') return readComponentActionStep(raw, index, label);
 
   if (raw.type === 'action') {
     // Strip the step's own keys, and map the historical `element_id` to `id`,
@@ -458,6 +645,8 @@ async function answerStep(step: ControlBatchParsedStep, deps: ControlBatchDeps):
       return await deps.snapshot();
     case 'action':
       return await deps.runAction(step.payload);
+    case 'componentAction':
+      return await deps.runComponentAction(step.payload);
   }
 }
 
