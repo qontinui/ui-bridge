@@ -22,6 +22,9 @@ import {
   type GltfEntitiesResult,
 } from './gltf-entities';
 
+/** A parameterless action still declares its (empty) params (Phase 3). */
+const NO_PARAMS = { type: 'object', properties: {}, additionalProperties: false };
+
 let mounted: Mounted[] = [];
 
 afterEach(async () => {
@@ -385,6 +388,7 @@ describe('useGltfEntities: labels and actions', () => {
         {
           id: 'inspect',
           effect: 'read',
+          paramSchema: NO_PARAMS,
           handler: () => {
             seen.push(n.id);
             return n.id;
@@ -398,10 +402,17 @@ describe('useGltfEntities: labels and actions', () => {
       .getElement('scene:city:plot-1')
       ?.customActions?.inspect?.handler();
     expect([answer, seen]).toEqual(['plot-1', ['plot-1']]);
+    // The attached action's declared schema reaches the auto entity's row.
+    expect(row?.customActions?.inspect?.paramSchema).toEqual(NO_PARAMS);
   });
 
   it('throws on a non-read action', async () => {
-    const write: SceneEntityAction = { id: 'demolish', effect: 'write', handler: () => null };
+    const write: SceneEntityAction = {
+      id: 'demolish',
+      effect: 'write',
+      paramSchema: NO_PARAMS,
+      handler: () => null,
+    };
     await expect(load(town(), { assetId: 'town', actions: [write] })).rejects.toThrow(
       /only 'read' actions/
     );
@@ -438,8 +449,18 @@ describe('useGltfEntities: lifecycle and rows', () => {
   it('registers nothing when an actions function throws partway through the walk', async () => {
     // An error boundary inside the bridge keeps the scene mounted, so any
     // entity registered before the throw would stay.
-    const write: SceneEntityAction = { id: 'demolish', effect: 'write', handler: () => null };
-    const read: SceneEntityAction = { id: 'inspect', effect: 'read', handler: () => null };
+    const write: SceneEntityAction = {
+      id: 'demolish',
+      effect: 'write',
+      paramSchema: NO_PARAMS,
+      handler: () => null,
+    };
+    const read: SceneEntityAction = {
+      id: 'inspect',
+      effect: 'read',
+      paramSchema: NO_PARAMS,
+      handler: () => null,
+    };
     const caught: unknown[] = [];
     const m = await mount((registry) => (
       <>
