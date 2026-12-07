@@ -140,6 +140,10 @@ export type {
   ParamValidationResult,
   ParamValidationMode,
 } from './core/param-schema';
+// The ONE param gate every custom-action door calls (plan
+// 2026-12-06-game-bridge-followups-scene-adapter, Phase 3).
+export { gateActionParams, ParamGateRefusalError } from './core/param-gate';
+export type { ParamGateSubject, ParamGateVerdict, ParamGateRefusal } from './core/param-gate';
 
 export {
   runAbortable,

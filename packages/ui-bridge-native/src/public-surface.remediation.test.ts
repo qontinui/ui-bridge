@@ -42,6 +42,8 @@ describe('the ./core barrel exposes the same primitives', () => {
     expect(typeof nativeCoreSubpath.runAbortable).toBe('function');
     expect(typeof nativeCoreSubpath.inertAbortSignal).toBe('function');
     expect(typeof nativeCoreSubpath.normalizeActionTimeoutMs).toBe('function');
+    expect(typeof nativeCoreSubpath.gateActionParams).toBe('function');
+    expect(typeof nativeCoreSubpath.ParamGateRefusalError).toBe('function');
   });
 
   it('exports the native verb map', () => {
@@ -69,6 +71,8 @@ describe('the package root barrel lists the Phase 2-4 surface', () => {
     expect(source).toContain('resetDefaultParamValidationMode');
     expect(source).toContain('formatParamValidationFailure');
     expect(source).toContain('DEFAULT_PARAM_VALIDATION_MODE');
+    expect(source).toContain('gateActionParams');
+    expect(source).toContain('ParamGateRefusalError');
   });
 
   it('exports the cancellation primitives', () => {
