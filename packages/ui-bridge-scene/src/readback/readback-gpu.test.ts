@@ -1143,6 +1143,42 @@ describe('scene health', () => {
     });
   });
 
+  it('a WebGPU device that appears after mount is watched from the next health read', async () => {
+    let device: unknown;
+    const s = healthScene((e, p) => {
+      const gl = new FakeWebGPU(e, p);
+      const backend = gl.backend as { device: unknown };
+      device = backend.device;
+      backend.device = undefined;
+      return gl;
+    });
+    expect(s.health()).toEqual({
+      gpu: 'unknown',
+      gpuReason: 'unwatched-renderer',
+      drawn: NO_READBACK,
+    });
+    const gl = s.gl as FakeWebGPU;
+    (gl.backend as { device: unknown }).device = device;
+    expect(s.health()).toEqual({ gpu: 'ok', drawn: NO_READBACK });
+    gl.loseDevice({ reason: 'unknown', message: 'gone' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(s.health()).toEqual({ gpu: 'lost', gpuReason: 'device-lost', drawn: NO_READBACK });
+    expect(gl.renders).toHaveLength(0);
+  });
+
+  it('an entity unregistered after its readback leaves drawn unknown', async () => {
+    const s = healthScene((e, p) => new FakeWebGL(e, p));
+    const answer = await s.readback();
+    expect(answer.success).toBe(true);
+    expect(s.health().drawn).toMatchObject({ entityId: 'box' });
+    const object = s.runtime.entityInfo('box')?.object;
+    s.runtime.unregisterEntity('box');
+    expect(s.health().drawn).toEqual(NO_READBACK);
+    if (object) s.runtime.registerEntity({ id: 'box', kind: 'box', label: 'Box', object });
+    expect(s.health().drawn).toEqual(NO_READBACK);
+  });
+
   it('a readback of a visible entity that drew reads agrees, naming it', async () => {
     const s = healthScene((e, p) => new FakeWebGL(e, p));
     const answer = await s.readback();

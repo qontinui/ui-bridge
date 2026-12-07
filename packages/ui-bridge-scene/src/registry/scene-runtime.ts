@@ -301,6 +301,9 @@ export class SceneRuntime implements MountedScene {
     if (!record) return;
     this.entities.delete(id);
     if (this.byObject.get(record.object) === id) this.byObject.delete(record.object);
+    // Health's `drawn` speaks about a registered entity only: a re-registered
+    // one (a glTF re-walk keeps its stable id) has not been read back yet.
+    if (this.lastReadback?.entityId === id) this.lastReadback = null;
     this.invalidateMeasurements();
     this.registry.unregisterElement(record.elementId, undefined, undefined, {
       skipRemountCache: true,
@@ -466,6 +469,20 @@ export class SceneRuntime implements MountedScene {
    * Reads nothing from the GPU and renders nothing.
    */
   health(): SceneHealth {
+    // A renderer unwatchable at mount (a `WebGPURenderer` whose `init()` had
+    // not yet produced a device, or one that later fell back to its WebGL2
+    // backend) is watched as soon as it can be: retry here, passively, until
+    // the watch binds, so a later loss is still reported.
+    if (this.mounted && this.gpuWatch?.read().gpuReason === 'unwatched-renderer') {
+      const view = this.view();
+      const retry = watchGpu(view.gl, view.canvas);
+      if (retry.read().gpuReason !== 'unwatched-renderer') {
+        this.gpuWatch.dispose();
+        this.gpuWatch = retry;
+      } else {
+        retry.dispose();
+      }
+    }
     const gpu = this.gpuWatch?.read() ?? {
       gpu: 'unknown' as const,
       gpuReason: 'unwatched-renderer' as const,
