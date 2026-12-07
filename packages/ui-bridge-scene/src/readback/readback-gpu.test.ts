@@ -1173,9 +1173,21 @@ describe('scene health', () => {
     expect(answer.success).toBe(true);
     expect(s.health().drawn).toMatchObject({ entityId: 'box' });
     const object = s.runtime.entityInfo('box')?.object;
+    expect(object).toBeDefined();
     s.runtime.unregisterEntity('box');
     expect(s.health().drawn).toEqual(NO_READBACK);
-    if (object) s.runtime.registerEntity({ id: 'box', kind: 'box', label: 'Box', object });
+    s.runtime.registerEntity({ id: 'box', kind: 'box', label: 'Box', object: object as Object3D });
+    expect(s.health().drawn).toEqual(NO_READBACK);
+  });
+
+  it('a readback whose entity is re-registered while it runs does not record', async () => {
+    const s = healthScene((e, p) => new FakeWebGL(e, p));
+    const object = s.runtime.entityInfo('box')?.object;
+    expect(object).toBeDefined();
+    const pending = s.readback();
+    s.runtime.unregisterEntity('box');
+    s.runtime.registerEntity({ id: 'box', kind: 'box', label: 'Box', object: object as Object3D });
+    await pending;
     expect(s.health().drawn).toEqual(NO_READBACK);
   });
 
