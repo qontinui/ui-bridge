@@ -85,8 +85,12 @@ export function paintParent(el: Element): Element | null {
 
 /** How {@link effectiveOpacity} reads a style and rounds. */
 export interface EffectiveOpacityOptions {
-  /** Reads an element's style; default `view.getComputedStyle`. Lets a caller keep its own style cache. */
-  readStyle?: (el: Element) => { opacity: string };
+  /**
+   * Reads an element's style; default `view.getComputedStyle`. Lets a caller
+   * keep its own style cache. `display` is read for the `display: contents`
+   * rule; a reader that serves none counts every element.
+   */
+  readStyle?: (el: Element) => { opacity: string; display?: string };
   /**
    * Legacy exact mode: `Number()` parsing (an empty string reads 0), a
    * non-finite value skipped, the product returned unrounded and never memoised.
@@ -98,7 +102,10 @@ export interface EffectiveOpacityOptions {
 /**
  * The product of `opacity` from `el` up its paint-parent chain (shadow and
  * slot aware; a top-layer element is exempt from its ancestors' opacity),
- * rounded to 4 decimals. An unparseable opacity counts as 1.
+ * rounded to 4 decimals. An unparseable opacity counts as 1, and so does the
+ * opacity of a `display: contents` element: it generates no box, so its
+ * opacity fades nothing (a `<slot>` is one by default, and so is
+ * `AutoRegisterProvider`'s `scopeToChildren` wrapper).
  *
  * `memo` caches the raw product per element and must be scoped to ONE pass
  * (one moment of style): sharing it across passes serves stale values. With
@@ -115,7 +122,9 @@ export function effectiveOpacity(
   if (options.raw) {
     let product = 1;
     for (let a: Element | null = el; a; a = paintParent(a)) {
-      const o = Number(read(a).opacity);
+      const style = read(a);
+      if (style.display === 'contents') continue;
+      const o = Number(style.opacity);
       if (Number.isFinite(o)) product *= o;
       if (product === 0) return 0;
     }
@@ -133,11 +142,53 @@ export function effectiveOpacity(
   }
   let product = base;
   for (let i = chain.length - 1; i >= 0; i--) {
-    const parsed = parseFloat(read(chain[i]).opacity);
-    if (!Number.isNaN(parsed)) product *= parsed;
+    const style = read(chain[i]);
+    if (style.display !== 'contents') {
+      const parsed = parseFloat(style.opacity);
+      if (!Number.isNaN(parsed)) product *= parsed;
+    }
     memo?.set(chain[i], product);
   }
+  return roundOpacity(product);
+}
+
+/** {@link effectiveOpacity}'s rounding: 4 decimals. */
+function roundOpacity(product: number): number {
   return Math.round(product * 10000) / 10000;
+}
+
+/**
+ * Whether an ancestor paints `el` away: the {@link effectiveOpacity} of its
+ * paint parent ({@link paintParent}) is 0. `el`'s OWN opacity is not read: the
+ * callers (the discovery gates and `computeVisibilityVerdict`) check it first,
+ * from the style they already hold. A top-layer element has no paint parent,
+ * so no ancestor paints it away. `memo` is a pass's memo, as for
+ * {@link effectiveOpacity}.
+ */
+export function paintedAwayByAncestor(el: Element, memo?: Map<Element, number>): boolean {
+  const parent = paintParent(el);
+  return (
+    parent !== null && effectiveOpacity(parent, el.ownerDocument?.defaultView ?? window, memo) === 0
+  );
+}
+
+/**
+ * The elements a pass found painting a subtree away, read from its
+ * {@link effectiveOpacity} memo with no style read: each element whose
+ * effective opacity rounds to 0 while its paint parent's does not (or that has
+ * no paint parent in the memo). That is the outermost `opacity: 0` on each
+ * faded chain the pass walked, so one per faded subtree however many refused
+ * elements sit under it.
+ */
+export function opacityBlockers(memo: ReadonlyMap<Element, number>): Element[] {
+  const blockers: Element[] = [];
+  for (const [el, product] of memo) {
+    if (roundOpacity(product) !== 0) continue;
+    const parent = paintParent(el);
+    const above = parent ? memo.get(parent) : undefined;
+    if (above === undefined || roundOpacity(above) !== 0) blockers.push(el);
+  }
+  return blockers;
 }
 
 /**

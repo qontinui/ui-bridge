@@ -37,6 +37,7 @@ import {
 } from '../react/media-discovery';
 import { IMAGE_SLOT_ATTR } from '../react/media-capture';
 import { withoutInspectorPanelRecords } from '../core/inspector-panel';
+import { withVisibilityPass } from '../core/element-state';
 import {
   queryContentCandidates,
   registerContentInRegistry,
@@ -151,15 +152,29 @@ export function seedRegistryFromDom(
   const media = mediaRoot ? queryMediaCandidates(mediaRoot) : [];
   const isRegistered = (el: HTMLElement) =>
     tracked ? tracked.has(el) : registry.findByDOMElement(el) !== undefined;
+  // The gate's verdicts are read in ONE visibility pass (a shared ancestor's
+  // opacity is read once), and the registrations, which emit to subscriber
+  // code, run after it. A pass reads only as many admitted candidates as the
+  // cap leaves room for, as the one-at-a-time loop stopped at the cap; it runs
+  // again only when a registration yields no id.
   let mediaCount = registry.getAllMediaElements().length;
-  for (const el of media) {
-    if (mediaCount >= MAX_SEEDED_MEDIA) break;
-    if (!shouldRegisterMedia(el, {}, isRegistered)) continue;
-    const id = registerMediaInRegistry(registry, el);
-    if (id === null) continue;
-    tracked?.set(el, id);
-    mediaCount++;
-    registered++;
+  let nextMedia = 0;
+  while (nextMedia < media.length && mediaCount < MAX_SEEDED_MEDIA) {
+    const room = MAX_SEEDED_MEDIA - mediaCount;
+    const admitted: HTMLElement[] = [];
+    withVisibilityPass(() => {
+      while (nextMedia < media.length && admitted.length < room) {
+        const el = media[nextMedia++];
+        if (shouldRegisterMedia(el, {}, isRegistered)) admitted.push(el);
+      }
+    });
+    for (const el of admitted) {
+      const id = registerMediaInRegistry(registry, el);
+      if (id === null) continue;
+      tracked?.set(el, id);
+      mediaCount++;
+      registered++;
+    }
   }
 
   // Content — the React scanner's own registration, as for media above. Each
@@ -176,9 +191,19 @@ export function seedRegistryFromDom(
   const content = [...matched.filter((el) => !isBulk(el)), ...matched.filter(isBulk)];
   let contentCount = registry.getAllElements().filter((e) => e.category === 'content').length;
   const refused: HTMLElement[] = [];
+  // The gate's verdict for every candidate not yet registered, in ONE
+  // visibility pass; the registrations run after it. One a displacement below
+  // unregisters is read unmemoised when the loop reaches it.
+  const contentVerdicts = withVisibilityPass(() => {
+    const read = new Map<HTMLElement, boolean>();
+    for (const el of content) {
+      // The scan above can hold an element a content selector matches too.
+      if (!isRegistered(el)) read.set(el, shouldRegisterContent(el));
+    }
+    return read;
+  });
   for (const el of content) {
-    // The scan above can hold an element a content selector matches too.
-    if (isRegistered(el) || !shouldRegisterContent(el)) continue;
+    if (isRegistered(el) || !(contentVerdicts.get(el) ?? shouldRegisterContent(el))) continue;
     if (contentCount >= MAX_SEEDED_CONTENT) {
       refused.push(el);
       continue;
