@@ -134,9 +134,10 @@ const PENDING_TYPECHECK: readonly string[] = [
 ];
 
 /**
- * The most entries PENDING_TYPECHECK may hold. Each phase that empties a
- * directory LOWERS this to the list's new length, so a change that appends to
- * the list to get green must also visibly raise this number.
+ * The exact number of entries PENDING_TYPECHECK holds. Each phase that empties
+ * a directory LOWERS this to the list's new length (the sentinel asserts
+ * equality, so forgetting to lower it is red), and a change that appends to the
+ * list to get green must also visibly raise this number.
  */
 const PENDING_TYPECHECK_CEILING = 85;
 
@@ -250,8 +251,10 @@ describe('every test file is rooted by exactly one type-checked program', () => 
     expect(missing).toEqual([...PENDING_TYPECHECK].sort());
   });
 
-  it('PENDING_TYPECHECK only shrinks: its length is within the ceiling and it has no duplicates', () => {
-    expect(PENDING_TYPECHECK.length).toBeLessThanOrEqual(PENDING_TYPECHECK_CEILING);
+  it('PENDING_TYPECHECK only shrinks: its length equals the ceiling and it has no duplicates', () => {
+    // Equality, not at-most: a phase that fixes files must lower the ceiling with them,
+    // so the number only ever moves down and a re-added file needs a visible raise.
+    expect(PENDING_TYPECHECK.length).toBe(PENDING_TYPECHECK_CEILING);
     expect(new Set(PENDING_TYPECHECK).size).toBe(PENDING_TYPECHECK.length);
   });
 });
