@@ -1267,11 +1267,11 @@ Request body:
 ```
 
 Response: `{success: true, data: <CompositeIdleStatus>}` with `idle: true|false`
-and a per-signal breakdown (`dom`, `network`, `loadingIndicators`,
-`formMutation`, `animation`). Resolves the moment every non-excluded
-signal has been idle for `minStableMs`, or when the `timeout` elapses
-(in which case `data.idle` will be `false` and per-signal flags show
-which signals never settled).
+and a per-signal breakdown in `signals`, keyed by signal name (`network`,
+`dom`, `loading-indicators`, `form-mutation`, and any registered signal, see
+below). Resolves the moment every non-excluded signal has been idle for
+`minStableMs`, or when the `timeout` elapses (in which case `data.idle` will be
+`false` and per-signal flags show which signals never settled).
 
 ### Canonical recipe — wait for the UI to settle after a tab switch
 
@@ -1292,11 +1292,34 @@ should follow.
 POST /control/wait-for-idle/{signal}
 ```
 
-Where `{signal}` is one of `dom`, `network`, `loading-indicator`,
-`form`, `animation`. Useful when you only care about a specific signal
+Where `{signal}` is one of `network`, `dom`, `loading-indicators`,
+`form-mutation`, or the name of a signal an app registered on the
+registry. Useful when you only care about a specific signal
 (e.g. network for a known-fetch click, dom for a known-render
 mutation) and don't want to block on the others. Body shape and
 response are the same as the composite endpoint, scoped to that signal.
+
+**Registered signals.** A producer adds its own signal with
+`registry.registerIdleSignal(signal)`. From then on the signal is listed in
+`GET /control/idle-status` and in the composite's per-signal breakdown, is
+waited on by `wait-for-idle` and by an element action's `waitAfter`, and is
+served by `GET /control/idle-status/{signal}` and
+`POST /control/wait-for-idle/{signal}`, whether the idle detector was built
+before or after the registration. Unregistering removes it from all of them.
+
+The scene package (`@qontinui/ui-bridge-scene`) registers `scene:<sceneId>`. It
+is busy while a frame a bridge action asked for has not rendered (only while
+the loop renders by itself: a frozen scene marks none, and a mark on a hidden
+page expires), for 100 ms after the scene's entity set changes, and while the
+app holds it busy with `useSceneBusy`. An entity action takes `waitAfter` like
+any element action. `camera.set`, `camera.frame` and `time.resume` are
+component actions, which take no `waitAfter`: wait after them with
+`POST /control/wait-for-idle/scene:<sceneId>`. The package README ("Waiting for
+the scene to settle") has the detail.
+
+A registered signal lives in the SDK app's registry, so the runner reaches it
+through its `/ui-bridge/sdk/*` proxy, which passes the signal name on to the
+SDK app.
 
 ### Instantaneous check
 

@@ -380,6 +380,85 @@ describe('the scene idle signal', () => {
     expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
   });
 
+  describe("an entity action's waitAfter on the scene signal (the whole path, through the executor)", () => {
+    const entityWithAction = (s: ReturnType<typeof runningScene>) =>
+      s.runtime.registerEntity({
+        id: 'plot-3',
+        kind: 'plot',
+        label: 'Plot 3',
+        object: new Mesh(),
+        actions: [
+          {
+            id: 'build',
+            effect: 'write',
+            paramSchema: { type: 'object', properties: {}, additionalProperties: false },
+            handler: () => ({ built: true }),
+          },
+        ],
+      });
+    const buildAndWait = (s: ReturnType<typeof runningScene>) => {
+      const state = { answered: false };
+      const answer = (
+        s.handlers.executeElementAction('scene:city:plot-3', {
+          action: 'build',
+          params: {},
+          waitAfter: 'scene:city',
+          waitAfterMinStable: 0,
+          waitAfterTimeout: 5000,
+        }) as Promise<Envelope>
+      ).then((response) => {
+        state.answered = true;
+        return response;
+      });
+      return { state, answer };
+    };
+
+    it('on a running scene, answers only after the frame that follows the action renders', async () => {
+      const s = runningScene();
+      entityWithAction(s);
+      await quietWindow();
+      expect(await s.signal()).toMatchObject({ idle: true });
+
+      const { state, answer } = buildAndWait(s);
+
+      // The pending frame the action marked holds the answer back while the
+      // wait polls the signal (every 50 ms).
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(state.answered).toBe(false);
+      expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
+
+      s.renderFrame();
+      const response = await answer;
+      expect(response.success).toBe(true);
+      const data = response.data as { success: boolean; idleWaitMs?: number };
+      expect(data.success).toBe(true);
+      // `idleWaitMs` is set only when the executor ran the wait, and here the
+      // wait itself spanned the hold (200 ms, less the action's own time
+      // before the wait began: the bound leaves room for a slow box).
+      expect(data.idleWaitMs).toBeGreaterThanOrEqual(50);
+      expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+    });
+
+    it('on a frozen scene, answers without waiting for a frame that will not come', async () => {
+      const s = runningScene({ timeControl: true });
+      await s.invoke('time.freeze');
+      entityWithAction(s);
+      await quietWindow();
+
+      const { answer } = buildAndWait(s);
+      const response = await answer;
+
+      const data = response.data as { success: boolean; idleWaitMs?: number };
+      expect(data.success).toBe(true);
+      // The executor ran the wait (`idleWaitMs` is set only then), and it ended
+      // well inside the pending-frame check (`SCENE_FRAME_CEILING_MS`): a mark
+      // on a frozen scene would hold it until that check drops the mark.
+      expect(data.idleWaitMs).toBeDefined();
+      expect(data.idleWaitMs).toBeLessThan(SCENE_FRAME_CEILING_MS / 2);
+      expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+    });
+  });
+
   it('an entity action that throws or rejects still marks a pending frame', async () => {
     const s = runningScene();
     s.runtime.registerEntity({
