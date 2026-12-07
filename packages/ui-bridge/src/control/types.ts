@@ -1162,8 +1162,8 @@ export interface DragAction {
   targetOffset?: { x: number; y: number };
   /**
    * Modifier keys held for the whole drag: set on every pointer and mouse
-   * event of the sequence (a shift-drag, a ctrl-drag that copies). The HTML5
-   * `dragstart`/`dragover`/`drop`/`dragend` events do not carry them.
+   * event of the sequence (a shift-drag, a ctrl-drag that copies), and on the
+   * HTML5 `dragstart`/`dragover`/`drop`/`dragend` events that `html5` adds.
    */
   modifiers?: KeyModifiers;
   /** Number of intermediate move steps — each is a pointermove + mousemove pair (default: 10) */
