@@ -172,7 +172,7 @@ describe('under enforce, every door refuses invalid params before the handler ru
     expect(calls).toEqual([]);
   });
 
-  it('door 1 — the executor element custom action (DOM element, precedence seam)', async () => {
+  it('door 1 — the executor element custom action, at the precedence seam', async () => {
     const registry = new UIBridgeRegistry();
     const executor = new DefaultActionExecutor(registry);
     const el = document.createElement('div');
@@ -186,6 +186,8 @@ describe('under enforce, every door refuses invalid params before the handler ru
 
     expect(res.success).toBe(false);
     expect(res.failureDetails?.errorCode).toBe('UB-ACTION-REJECTED');
+    // Hoisted like a handler's typed code, as both native executors do.
+    expect(res.code).toBe('UB-ACTION-REJECTED');
     expect(res.failureDetails?.invalidParams?.map((i) => i.path).sort()).toEqual([
       'amount',
       'bogus',
@@ -204,7 +206,7 @@ describe('under enforce, every door refuses invalid params before the handler ru
   // built-in verb to a case, so no public call reaches it. Its one entrance is
   // `performAction` handed a registration that lacks the action while the
   // node's FIRST registration (what `findByDOMElement` returns) carries it.
-  it('door 2 — the executor default arm (entered directly; no public call reaches it)', async () => {
+  it('door 2 — the executor default arm, entered directly since no public call reaches it', async () => {
     const registry = new UIBridgeRegistry();
     const executor = new DefaultActionExecutor(registry);
     const el = document.createElement('div');

@@ -83,6 +83,10 @@ describe('entity actions publish and enforce a paramSchema', () => {
     expect(res.data?.customActions).toEqual([
       { id: 'select', label: 'Select', effect: 'write', paramSchema: SELECT_SCHEMA },
     ]);
+    // Verbatim: the author's own object reaches core, not a JSON copy of it.
+    expect(m.registry.getElement('scene:city:plot-3')?.customActions?.select?.paramSchema).toBe(
+      SELECT_SCHEMA
+    );
   });
 
   it('re-registers the row when the declared schema changes', async () => {
