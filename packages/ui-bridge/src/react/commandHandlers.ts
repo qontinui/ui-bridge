@@ -3812,6 +3812,8 @@ export async function executeCommand(
       const { createSnapshotManager } = await import('../ai');
       const mgr = createSnapshotManager({
         maxTokens: typeof payload.maxTokens === 'number' ? payload.maxTokens : 0,
+        // The same registry contributors the in-process route reads.
+        contributionSource: () => getGlobalRegistry().getSemanticContributions(),
       });
       const snap = {
         timestamp: Date.now(),

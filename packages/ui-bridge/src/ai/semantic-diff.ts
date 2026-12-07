@@ -8,6 +8,8 @@
 import type {
   SemanticSnapshot,
   SemanticDiff,
+  SemanticContribution,
+  ContributionChange,
   ElementChange,
   ElementModification,
   AIDiscoveredElement,
@@ -122,12 +124,27 @@ export function computeDiff(
   // Detect content changes
   const contentChanges = detectContentChanges(fromElements, toElements);
 
+  // Semantic contributions whose digest changed (plan 2026-12-06 Phase 5).
+  const contributionChanges = diffContributions(
+    fromSnapshot.contributions,
+    toSnapshot.contributions
+  );
+
   // Generate summary
-  const summary = generateDiffSummary(
+  let summary = generateDiffSummary(
     appeared.map((e) => e.description),
     disappeared.map((e) => e.description),
     limitedModifications
   );
+  if (contributionChanges.length > 0) {
+    const lines = contributionChanges.map(
+      (c) =>
+        `  - ${c.name}: ${c.after ? c.after.summary : 'gone'}` +
+        (c.changedFacts.length > 0 ? ` (changed: ${c.changedFacts.join(', ')})` : '')
+    );
+    const block = ['Contributions changed:', ...lines].join('\n');
+    summary = summary === 'No changes detected' ? block : `${summary}\n${block}`;
+  }
 
   return {
     summary,
@@ -144,9 +161,39 @@ export function computeDiff(
     probableTrigger,
     suggestedActions,
     pageChanges,
+    ...(contributionChanges.length > 0 ? { contributionChanges } : {}),
     durationMs: performance.now() - startTime,
     timestamp: Date.now(),
   };
+}
+
+/**
+ * The contributions whose digest differs between two snapshots, including one
+ * present on one side only, in name order. Equal digests are no change,
+ * whatever the facts or summary say: the digest is the contributor's own
+ * statement of what is meaningful.
+ */
+export function diffContributions(
+  from: Record<string, SemanticContribution> | undefined,
+  to: Record<string, SemanticContribution> | undefined
+): ContributionChange[] {
+  const names = [...new Set([...Object.keys(from ?? {}), ...Object.keys(to ?? {})])].sort();
+  const changes: ContributionChange[] = [];
+  for (const name of names) {
+    const before = from?.[name] ?? null;
+    const after = to?.[name] ?? null;
+    if (before && after && before.digest === after.digest) continue;
+    const keys = [
+      ...new Set([...Object.keys(before?.facts ?? {}), ...Object.keys(after?.facts ?? {})]),
+    ].sort();
+    const changedFacts = keys.filter((k) => {
+      const inBefore = before !== null && Object.prototype.hasOwnProperty.call(before.facts, k);
+      const inAfter = after !== null && Object.prototype.hasOwnProperty.call(after.facts, k);
+      return inBefore !== inAfter || !Object.is(before?.facts[k], after?.facts[k]);
+    });
+    changes.push({ name, before, after, changedFacts });
+  }
+  return changes;
 }
 
 /**
@@ -462,6 +509,7 @@ export function hasSignificantChanges(diff: SemanticDiff): boolean {
   if (diff.changes.disappeared.length > 0) return true;
   if (diff.changes.modified.some((m) => m.significant)) return true;
   if (diff.pageChanges?.urlChanged) return true;
+  if ((diff.contributionChanges?.length ?? 0) > 0) return true;
   if (diff.contentChanges) {
     const cc = diff.contentChanges;
     if (cc.textChanges.length > 0) return true;
@@ -496,6 +544,10 @@ export function describeDiff(diff: SemanticDiff): string {
 
   if (diff.contentChanges) {
     parts.push(diff.contentChanges.summary);
+  }
+
+  if (diff.contributionChanges && diff.contributionChanges.length > 0) {
+    parts.push(`${diff.contributionChanges.map((c) => c.name).join(', ')} changed`);
   }
 
   if (parts.length === 0) {

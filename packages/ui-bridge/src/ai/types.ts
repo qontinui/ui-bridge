@@ -645,6 +645,52 @@ export interface SemanticSnapshot {
     }>;
     recentFailureCount: number;
   };
+  /**
+   * What each registered semantic contributor
+   * (`UIBridgeRegistry.registerSemanticContributor`) says about a part of the
+   * page the element list cannot describe (a 3D scene, say), keyed by the
+   * contributor's name. Absent when no contributor is registered, or none
+   * answered; a contributor that threw is left out.
+   */
+  contributions?: Record<string, SemanticContribution>;
+}
+
+/**
+ * One semantic contributor's account of its part of the page, as the semantic
+ * snapshot carries it and the semantic diff compares it.
+ */
+export interface SemanticContribution {
+  /** One or two LLM-readable sentences. */
+  summary: string;
+  /**
+   * A digest of the state the contributor considers meaningful. Two snapshots
+   * whose digests are equal are the same as far as the contributor can tell;
+   * the diff reports a change only when the digest differs.
+   */
+  digest: string;
+  /** Named scalar facts; the diff names the ones that changed. */
+  facts: Record<string, string | number | boolean | null>;
+}
+
+/**
+ * A semantic contributor (`UIBridgeRegistry.registerSemanticContributor`): read
+ * once per semantic snapshot. `null` / `undefined` contributes nothing to that
+ * snapshot. It must scrub anything a redacting host keeps from leaving: core
+ * cannot know what its summary and facts are made of.
+ */
+export type SemanticContributor = () => SemanticContribution | null | undefined;
+
+/**
+ * A contributor whose digest differs between two snapshots. `before` / `after`
+ * is `null` on the side where the contributor was absent.
+ */
+export interface ContributionChange {
+  /** The contributor's name (its key in `SemanticSnapshot.contributions`). */
+  name: string;
+  before: SemanticContribution | null;
+  after: SemanticContribution | null;
+  /** The fact keys whose values differ (present on one side only counts). */
+  changedFacts: string[];
 }
 
 /**
@@ -785,6 +831,12 @@ export interface SemanticDiff {
     newUrl?: string;
     newTitle?: string;
   };
+  /**
+   * The semantic contributions whose digest changed (or that appeared or
+   * disappeared) between the two snapshots, in name order. Absent when none
+   * changed.
+   */
+  contributionChanges?: ContributionChange[];
   /** Duration of diff computation */
   durationMs: number;
   /** Timestamp */

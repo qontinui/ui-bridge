@@ -39,6 +39,7 @@ import type {
   IREffect,
 } from './types';
 import type { EffectSignature } from '../control/effect-types';
+import type { SemanticContribution, SemanticContributor } from '../ai/types';
 import type { SnapshotModalContext } from '../modal/types';
 import type { ElementEventLog } from '../debug/element-event-log';
 import type {
@@ -610,6 +611,13 @@ export class UIBridgeRegistry {
   private enrichers: SnapshotEnrichers = {};
   private snapshotExtras = new Map<string, SnapshotEnricher>();
 
+  // ── Semantic contributors ─────────────────────────────────────────────────
+  // What a producer the element list cannot describe (a 3D scene, say) adds to
+  // the SEMANTIC snapshot (`GET /ai/snapshot`) and its diff (`GET /ai/diff`),
+  // keyed by name. Read by the semantic snapshot managers, never by
+  // `createSnapshot`. Like the idle signals, NOT reset by `clear()`.
+  private semanticContributors = new Map<string, SemanticContributor>();
+
   // ── Discovery rescanners ──────────────────────────────────────────────────
   // Installed by discovery (`useAutoRegister`) and run by
   // `requestDiscoveryRescan`. One wrapper object per install, so the same
@@ -741,6 +749,57 @@ export class UIBridgeRegistry {
   /** Remove a custom snapshot enricher by name */
   unregisterSnapshotEnricher(name: string): void {
     this.snapshotExtras.delete(name);
+  }
+
+  // ============================================================================
+  // Semantic contributors
+  // ============================================================================
+
+  /**
+   * Contribute to every semantic snapshot built over this registry
+   * (`GET /ai/snapshot`, and the snapshots `GET /ai/diff` compares): each one
+   * carries `fn()`'s answer under `contributions[name]`, and the diff reports
+   * `contributionChanges` when its `digest` changes. Returns the
+   * unregistration, which removes only this registration: a later
+   * registration under the same name, which replaced this one, stays.
+   *
+   * The contributor owns its content's redaction: core serves what it
+   * returns.
+   */
+  registerSemanticContributor(name: string, fn: SemanticContributor): () => void {
+    this.semanticContributors.set(name, fn);
+    return () => {
+      if (this.semanticContributors.get(name) === fn) this.semanticContributors.delete(name);
+    };
+  }
+
+  /**
+   * Every registered contributor's answer now, keyed by name, or `undefined`
+   * when none answered. A contributor that throws, or answers something that
+   * is not a contribution, is left out: a misbehaving contributor degrades its
+   * own key, never the snapshot.
+   */
+  getSemanticContributions(): Record<string, SemanticContribution> | undefined {
+    let out: Record<string, SemanticContribution> | undefined;
+    for (const [name, fn] of this.semanticContributors) {
+      try {
+        const c = fn();
+        if (
+          c &&
+          typeof c.summary === 'string' &&
+          typeof c.digest === 'string' &&
+          c.facts !== null &&
+          typeof c.facts === 'object'
+        ) {
+          (out ??= {})[name] = c;
+        }
+      } catch (error) {
+        if (this.options.verbose) {
+          console.warn(`[ui-bridge] semantic contributor "${name}" threw:`, error);
+        }
+      }
+    }
+    return out;
   }
 
   // ============================================================================

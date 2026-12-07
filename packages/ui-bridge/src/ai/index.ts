@@ -38,6 +38,8 @@ export type {
 
   // Snapshot types
   SemanticSnapshot,
+  SemanticContribution,
+  SemanticContributor,
   FormState,
   FormFieldState,
   FormsResponse,
@@ -45,6 +47,7 @@ export type {
 
   // Diff types
   SemanticDiff,
+  ContributionChange,
   ElementChange,
   ElementModification,
   ContentChanges,

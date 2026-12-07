@@ -14,6 +14,7 @@ import type {
   FormFieldState,
   ModalState,
   FormsResponse,
+  SemanticContribution,
 } from './types';
 import { SearchEngine } from './search-engine';
 import { truncateCodePoints } from '../core/text';
@@ -66,6 +67,12 @@ export interface SemanticSnapshotConfig {
    * Tokens are estimated as ~4 characters per token.
    */
   maxTokens: number;
+  /**
+   * Where the snapshot's `contributions` come from: the registry's semantic
+   * contributors (`UIBridgeRegistry.getSemanticContributions`). Without one, or
+   * when it answers `undefined`, the snapshot carries no `contributions` key.
+   */
+  contributionSource?: () => Record<string, SemanticContribution> | undefined;
 }
 
 /**
@@ -164,6 +171,13 @@ export class SemanticSnapshotManager {
       summary,
       elementCounts,
     };
+
+    // What the registry's semantic contributors say about the parts of the
+    // page the element list cannot describe (plan 2026-12-06 Phase 5, D10).
+    const contributions = this.config.contributionSource?.();
+    if (contributions && Object.keys(contributions).length > 0) {
+      snapshot.contributions = contributions;
+    }
 
     // Attach detailed form state when provided (caller opted in via
     // the includeForms option or constructed the FormsResponse directly)
