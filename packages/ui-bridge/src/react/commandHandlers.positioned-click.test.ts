@@ -377,17 +377,28 @@ describe('relay executeElementAction — hoverClick takes the click arm, as the 
     expect(details.open).toBe(true);
   });
 
-  it('hoverClick on a <details> with no <summary> is refused, naming toggle, and reports the hover it applied', async () => {
+  it('hoverClick on a <details> with no <summary> is refused, naming toggle, before any hover is forced', async () => {
     document.body.innerHTML = '<details id="bare">body</details>';
     const details = visible(document.getElementById('bare') as HTMLDetailsElement);
     getGlobalRegistry().registerElement('bare', details, { type: 'generic', label: 'Bare' });
-    const seen = record(details, CLICK_TYPES);
+    const seen = record(details, [...HOVER_TYPES, ...CLICK_TYPES]);
+    // Every attribute write during the action, so a hover that was forced and
+    // then released still shows.
+    const mutations: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const r of records) if (r.attributeName) mutations.push(r.attributeName);
+    });
+    observer.observe(document.documentElement, { attributes: true, subtree: true });
 
     const result = await relay('bare', 'hoverClick');
+    mutations.push(...observer.takeRecords().map((r) => r.attributeName ?? ''));
+    observer.disconnect();
 
     expect(result.success).toBe(false);
     expect(String(result.error)).toMatch(/toggle/);
-    expect(result.forcedHover?.applied).toBeDefined();
+    expect(result.forcedHover).toBeUndefined();
+    expect(getForcedPseudoState()).toBeNull();
+    expect(mutations.filter((name) => name.startsWith('data-ui-bridge-pseudo-'))).toEqual([]);
     expect(details.open).toBe(false);
     expect(seen).toEqual([]);
   });

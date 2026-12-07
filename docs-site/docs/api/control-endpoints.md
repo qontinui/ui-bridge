@@ -295,7 +295,10 @@ which `setPointerCapture` accepts (so a handler that captures the pointer on
 events are dispatched on the element, not on whatever lies at the point: the
 point is neither hit-tested nor clamped to the element's box. A canvas that
 hit-tests the event's own point (React Three Fiber raycasts from `offsetX` /
-`offsetY`) is therefore hit where it was aimed. On a `<details>`, the click
+`offsetY`) therefore sees the point that was aimed. `offsetX` / `offsetY` are
+measured from the element's padding edge, not its border edge, so they equal
+`position` only when the element has no border; on a bordered element they are
+smaller by the border width (`clientLeft` / `clientTop`). On a `<details>`, the click
 lands on its `<summary>`, and `position` is measured from the `<summary>`.
 `drag` takes `sourceOffset` / `targetOffset`, measured from the same top-left
 origin, and `params.offset` is not a click point: no pointer verb reads it.
