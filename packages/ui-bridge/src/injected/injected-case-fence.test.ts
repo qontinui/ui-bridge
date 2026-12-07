@@ -95,6 +95,43 @@ describe('injected case fence', () => {
     expect(acted).toEqual([]);
   });
 
+  it("a boot that finishes after the next case booted leaves that case's runtime working", async () => {
+    // Mirrors bootstrap.ts: an import that finds a runtime on window installs nothing.
+    const guardedBoot = (acted: string[], gate: Promise<void>) => async () => {
+      await gate;
+      if (window.__uiBridgeInjected) return;
+      await fakeRuntime(acted, Promise.resolve())();
+    };
+    const lateActed: string[] = [];
+    let finishLate!: () => void;
+    const late = bootInjected(guardedBoot(lateActed, new Promise<void>((r) => (finishLate = r))));
+    // Case 1 times out; its settle gives up on the starved import.
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const settling = settleInjectedCase();
+      await vi.advanceTimersByTimeAsync(20_000);
+      await settling;
+    } finally {
+      vi.useRealTimers();
+    }
+    delete window.__uiBridgeInjected;
+
+    // Case 2 boots its own runtime; then case 1's import finally lands.
+    const acted: string[] = [];
+    await bootInjected(guardedBoot(acted, Promise.resolve()));
+    finishLate();
+    await late;
+
+    await expect(window.__uiBridgeInjected!.execute('controlBatch', {})).resolves.toEqual({
+      success: true,
+    });
+    expect(acted).toEqual(['controlBatch']);
+    expect(lateActed).toEqual([]);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/left it alone/));
+    warn.mockRestore();
+  });
+
   it('a fire-and-forget call that rejects in its own case is still an unhandled rejection', async () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
@@ -123,7 +160,7 @@ describe('injected case fence', () => {
       const settling = settleInjectedCase();
       await vi.advanceTimersByTimeAsync(20_000);
       await settling;
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/still pending/));
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/had not all settled/));
 
       // The hung call was dropped: the next case settles at once.
       await expect(settleInjectedCase()).resolves.toBeUndefined();
