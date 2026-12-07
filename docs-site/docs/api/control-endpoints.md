@@ -384,12 +384,15 @@ element.
 { "selector": "#publish", "position": { "x": 30, "y": 40 } }
 ```
 
-The click is the `click` verb's: the target is focused, then `pointerdown`,
+The click is the shared primary-click sequence, after a focus: the target is
+focused, then `pointerdown`,
 `mousedown`, `pointerup`, `mouseup` and a dispatched `click` are sent at
 `position`, in CSS px from the matched element's border-box top-left, or at its
 centre when `position` is unset (an axis that is not a finite number falls back
 to the centre on its own). The standalone server and the React relay send the
-same sequence. Before this, the standalone server called the element's native
+same sequence. Unlike the `click` verb, no click-target retargeting is
+applied: a match on a `<details>` is clicked on the `<details>` itself, not
+its `<summary>`, and is not refused. Before this, the standalone server called the element's native
 `click()`, whose event carries `clientX` / `clientY` 0 and no pointer events.
 
 ## Components
