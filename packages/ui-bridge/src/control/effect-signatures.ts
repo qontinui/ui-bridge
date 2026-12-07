@@ -156,6 +156,15 @@ function readString(params: Record<string, unknown> | undefined, key: string): s
 /**
  * click on an element with `reveals: [...]` → predicts those ids appear. With
  * no `reveals`, there is no concrete prediction → undefined.
+ *
+ * A click also moves focus, as a browser's does: after an un-prevented
+ * `mousedown` the nearest focusable ancestor takes it and the previously
+ * focused element loses it (`control/pointer-input.ts`). That is PERMITTED, not
+ * predicted: a `mousedown` handler that prevents the default keeps focus where
+ * it was, and which element blurs is not known before the press, so no focus
+ * change is required and none is named. Only the `focused` property is
+ * permitted, and only as a modification; any other change a click causes still
+ * has to be predicted.
  */
 function clickSignature(element: SignatureLookupElement | undefined): EffectSignature | undefined {
   const reveals = element?.reveals;
@@ -163,6 +172,7 @@ function clickSignature(element: SignatureLookupElement | undefined): EffectSign
   return {
     predicts: (): PredictedDelta => ({
       elementsAppear: reveals.map((id) => ({ id }) as IRElementCriteria),
+      mayChange: [{ criteria: {}, kinds: ['modify'], properties: ['focused'] }],
     }),
     scope: { elementIds: [...reveals] },
     reversibility: 'reversible',

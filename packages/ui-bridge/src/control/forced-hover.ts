@@ -995,6 +995,10 @@ function dispatchLeave(hold: Hold): void {
         pointerId: MOUSE_POINTER_ID,
         pointerType: 'mouse',
         isPrimary: true,
+        // No button changed state, as Chromium sends the boundary events of a
+        // pointer leaving; the mouse twins keep 0 (what Chromium sends them).
+        button: -1,
+        buttons: 0,
       });
     }
     return new view.MouseEvent(type, init);

@@ -1151,30 +1151,13 @@ async function awaitDOMSettledRelay(
 }
 
 /**
- * Focus a click's target first, as a real press does (its mousedown focuses
- * the target) and as the relay always has, inside the SDK's scope: a blur this
- * focus causes can fire a trusted `change` on the previously focused field,
- * and that is the SDK's doing, not a human's (core/sdk-dispatch.ts).
- */
-function focusForClick(el: Element): void {
-  sdkDispatch(() => {
-    try {
-      (el as HTMLElement).focus?.();
-    } catch {
-      /* focus can throw on detached / non-focusable nodes — ignore */
-    }
-  });
-}
-
-/**
  * The relay's click for a caller that must return `void` (the page
  * primitives' `doClick` adapter for `clickByText` / `clickBySelector`): the
- * focus, then ONE primary click at the element's centre, delivered by the time
- * this returns (`control/pointer-input.ts`, the sequence every executor, relay
- * and combobox click shares).
+ * ONE primary click at the element's centre, with the focus its `mousedown`
+ * gives, delivered by the time this returns (`control/pointer-input.ts`, the
+ * sequence every executor, relay and combobox click shares).
  */
 function relayClickSync(el: HTMLElement): void {
-  focusForClick(el);
   primaryClickSync(el);
 }
 
@@ -2367,9 +2350,8 @@ export async function executeCommand(
             if (!clickArm.ok)
               return refuse(createKindRefusalFailure(id, 'click', clickArm, startTime));
             // The shared primary-click sequence (`control/pointer-input.ts`) at
-            // `params.position` (the centre when unset), after the relay's
-            // focus — the executor's click, plus the focus a real press gives.
-            focusForClick(clickArm.target);
+            // `params.position` (the centre when unset), the executor's click:
+            // the press focuses after an un-prevented `mousedown`.
             await primaryClick(clickArm.target, request.params as MouseAction | undefined);
             break;
           }
@@ -2403,7 +2385,6 @@ export async function executeCommand(
             // The click is dispatched on the element, which a dispatched event
             // reaches whatever its `pointer-events` — the safety net for a
             // hover rule in a sheet the page cannot read.
-            focusForClick(clickArm.target);
             await primaryClick(clickArm.target, mouse);
             break;
           }
@@ -2597,7 +2578,6 @@ export async function executeCommand(
             const clickArm = clickTargetArm(dom);
             if (!clickArm.ok)
               return refuse(createKindRefusalFailure(id, 'doubleClick', clickArm, startTime));
-            focusForClick(clickArm.target);
             await primaryClick(clickArm.target, {
               ...(request.params as MouseAction | undefined),
               clickCount: 2,
@@ -3645,9 +3625,8 @@ export async function executeCommand(
         // verb handled in the `executeElementAction` switch above.
         switch (parsed.action) {
           case 'click':
-            // The shared primary-click sequence after the relay's focus, at the
-            // centre: an NL instruction names no point.
-            focusForClick(dom);
+            // The shared primary-click sequence at the centre: an NL
+            // instruction names no point.
             await primaryClick(dom);
             break;
           case 'type':

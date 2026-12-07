@@ -297,7 +297,9 @@ describe('relay executeElementAction — a click lands where it was aimed', () =
     const result = await relay('scene', 'hover', { position: AIM });
 
     expect(result.success, String(result.error)).toBe(true);
-    expect(atGroup).toEqual(enterAt(AIMED));
+    // The ancestor gets `enter` only: the target's bubbling `over` is not
+    // addressed to it, so it sees one `over` per entry, from the target.
+    expect(atGroup).toEqual(enterAt(AIMED).filter((e) => !e.type.endsWith('over')));
     expect(atCanvas).toEqual([...enterAt(AIMED), ...moveAt(AIMED)]);
   });
 
@@ -526,19 +528,25 @@ describe('relay clickByText / clickBySelector / NL click — the same sequence, 
 });
 
 describe('relay executeElementAction — what a dispatched click must keep doing', () => {
-  it('focuses the target before the sequence, as a real press would', async () => {
+  it('focuses the target after an un-prevented mousedown, as a real press would', async () => {
     const button = visible(document.createElement('button'));
     button.textContent = 'Go';
     document.body.appendChild(button);
     getGlobalRegistry().registerElement('go', button, { type: 'button', label: 'Go' });
     const focusedAtPress: boolean[] = [];
+    // Focus follows `mousedown`: not yet at `pointerdown`, there by `mouseup`.
+    const focusedAtPointerdown: boolean[] = [];
     button.addEventListener('pointerdown', () => {
+      focusedAtPointerdown.push(document.activeElement === button);
+    });
+    button.addEventListener('mouseup', () => {
       focusedAtPress.push(document.activeElement === button);
     });
 
     const result = await relay('go', 'click');
 
     expect(result.success, String(result.error)).toBe(true);
+    expect(focusedAtPointerdown).toEqual([false]);
     expect(focusedAtPress).toEqual([true]);
   });
 
