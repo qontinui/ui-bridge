@@ -91,7 +91,7 @@ A node's `extras.bridge` may carry `id`, `kind` and `label`:
   or the hook throws.
 - **Kind** is `bridge.kind`, else `unclassified`. **Label** is `bridge.label`,
   else the node's original name. Both are untrusted, so control and invisible
-  format characters (bidi overrides, zero-width marks) are stripped and they
+  bidi controls and invisible zero-width marks are stripped (ZWJ and ZWNJ stay) and they
   are cut to 200 characters.
 - **Actions.** `actions` (a list, or a function of the node) attaches custom
   actions to every auto entity. Only `effect: 'read'` actions may be attached;
@@ -105,11 +105,11 @@ What the hook refuses is in its result's `issues` and in the scene entry's
 from the asset's names, so inside a `data-bridge-redact` boundary the scene
 entry serves only `code` and `count`, as it redacts `label` and `kind`:
 
-| Code                    | When                                                                                                                                    |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `duplicate_entity_id`   | the id is already registered (by this asset or the app); the first entity stays, the second is not registered                           |
-| `entity_cap_exceeded`   | past `cap` (default 256) entities; one issue, `count` nodes                                                                             |
-| `invalid_bridge_extras` | `bridge` is not an object, an authored id is outside the grammar (named in `id`), or a generated id is too long or has no name (`path`) |
+| Code                    | When                                                                                                                                                                   |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `duplicate_entity_id`   | the id is already registered (by this asset or the app); the first entity stays, the second is not registered                                                          |
+| `entity_cap_exceeded`   | past `cap` (default 256) entities; one issue, `count` nodes                                                                                                            |
+| `invalid_bridge_extras` | `bridge` is not an object, an authored id is outside the grammar (named in `id`), or a generated id is too long (`path`) or has no named node on its path (no locator) |
 
 A declared entity registered after the walk under the same id replaces the
 auto one, and the hook's cleanup leaves it alone; when that declared entity

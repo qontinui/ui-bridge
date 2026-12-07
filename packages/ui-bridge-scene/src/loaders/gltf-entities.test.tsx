@@ -364,14 +364,17 @@ describe('useGltfEntities: labels and actions', () => {
     const root = new Group();
     root.add(
       node('Lot A', {
-        bridge: { id: 'lot-a', label: 'Lot\u0000 A\u001b[31m\u0007\u009b\u202e\u200b' },
+        bridge: { id: 'lot-a', label: 'Lot\u0000 A\u001b[31m\u0007\u009b\u202e\u200b\u2066' },
       }),
-      node('Lot B', { bridge: { id: 'lot-b', label: 'x'.repeat(500) } })
+      node('Lot B', { bridge: { id: 'lot-b', label: 'x'.repeat(500) } }),
+      node('Lot C', { bridge: { id: 'lot-c', label: 'Family \u{1F469}\u200d\u{1F467}' } })
     );
     const m = await load(root);
     const label = (id: string) => m.scene().entities.find((e) => e.id === id)?.label;
     expect(label('lot-a')).toBe('Lot A[31m');
     expect(label('lot-b')).toBe('x'.repeat(200));
+    // ZWJ is kept: emoji sequences and scripts need it.
+    expect(label('lot-c')).toBe('Family \u{1F469}\u200d\u{1F467}');
   });
 
   it('attaches read actions to every auto entity', async () => {
