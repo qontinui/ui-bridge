@@ -631,11 +631,14 @@ control again, and registers it once that ancestor's opacity is above 0, on:
   under the root (heard in the capture phase; a `transform` or `color`
   transition ending is ignored);
 - while any control is refused because of an ancestor, wherever that ancestor
-  sits: a `<style>` or stylesheet `<link>` REMOVED from `<head>`, or a change to
-  one's `disabled`, `media` or `href` (how an anti-flicker snippet such as
-  Adobe at.js lifts its hide). A stylesheet added to `<head>`, and text a
-  CSS-in-JS library appends to a `<style>`, are not heard: a control an added
-  rule reveals is read by the next scan;
+  sits: a `<style>` or stylesheet `<link>` REMOVED from `<head>` (how an
+  anti-flicker snippet such as Adobe at.js lifts its hide), or a change to a
+  `<link>`'s `disabled` or `href` attribute or either one's `media` attribute.
+  A stylesheet added to `<head>`, and text a CSS-in-JS library appends to a
+  `<style>`, are not heard: a control an added rule reveals is read by the next
+  scan. Disabling a `<style>` (its `disabled` property or its sheet's), or
+  editing a sheet through the CSSOM, changes no attribute and is not heard
+  either;
 - while such an ancestor is the hook's root itself or sits ABOVE it (`<body>`,
   the default root; `<html>`, as with Google Optimize's `async-hide` class; an
   app-shell element above a custom root): an attribute change on any of the
@@ -643,9 +646,10 @@ control again, and registers it once that ancestor's opacity is above 0, on:
   one of them;
 - while such an ancestor sits inside a SHADOW TREE (a light-DOM control
   slotted under a shadow-internal wrapper): an attribute change in that shadow
-  tree or on its host (a `:host([open])` reveal), a `<style>` or `<link>` added
-  to or removed from it, and the end of an opacity transition or an animation
-  in it. Text and other node changes there are not heard;
+  tree or on its host (a `:host([open])` reveal), a node added to or removed
+  from it that is or holds a `<style>`, a `<link>` or a `<slot>` (a faded
+  wrapper swapped for a new one), and the end of an opacity transition or an
+  animation in it. Text and other node changes there are not heard;
 - a forced hover's rescan, a route change or an auth-complete event.
 
 The injected runtime's seeder (`observeAndSeed`) reseeds on the same `<head>`,

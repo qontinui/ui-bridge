@@ -243,6 +243,12 @@ export function backdropResolver(doc: Document = document): BackdropResolver {
       // The body's background is the canvas already: only its opacity applies.
       return above(chainOf(root), { m: identity(o), c: [0, 0, 0, 0] }, o);
     }
+    if (st.display === 'contents') {
+      // No box: it paints no background, and its opacity fades nothing, so
+      // what lies behind its children is what lies behind it.
+      const next = paintParent(x);
+      return next === null ? { kind: 'unmeasured', reason: 'escapes' } : chainOf(next);
+    }
     if (hasBackgroundImage(st.backgroundImage)) return { kind: 'unmeasured', reason: 'image' };
     const bg = readBackgroundColor(st.backgroundColor);
     if (bg === null) return { kind: 'unmeasured', reason: 'unparseable' };

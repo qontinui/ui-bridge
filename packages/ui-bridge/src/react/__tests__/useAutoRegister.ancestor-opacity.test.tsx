@@ -655,6 +655,23 @@ describe('useAutoRegister: what re-reads a control an opacity-0 ancestor refused
     await waitForScan(() => expect(rescans()).toBeGreaterThan(0));
   });
 
+  it('a shadow tree that swaps its faded wrapper for an opaque one registers the slotted control', async () => {
+    const { slotted, wrap } = shadowFadedControl();
+    const shown = button('Shown');
+
+    render(<Harness />);
+    await waitForScan(() => expect(rowOf(shown)).toBeDefined());
+    expect(rowOf(slotted)).toBeUndefined();
+
+    // A template switch: the new wrapper holds the slot, and no attribute changes.
+    const opaque = document.createElement('div');
+    opaque.appendChild(document.createElement('slot'));
+    wrap.replaceWith(opaque);
+    expect(slotted.assignedSlot?.parentElement).toBe(opaque);
+
+    await waitForScan(() => expect(rowOf(slotted)).toBeDefined());
+  });
+
   it("a removed host's shadow watcher is released by the next pass, though that pass is partial", async () => {
     const observe = vi.spyOn(MutationObserver.prototype, 'observe');
     const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect');
