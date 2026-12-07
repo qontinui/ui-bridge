@@ -38,7 +38,8 @@ function request(path: string, method = 'GET'): NextRequest {
 }
 
 describe('Next.js route params', () => {
-  const handler = createUIBridgeHandler();
+  // Built per call so each test enters through the exported factory itself.
+  const handler: NextRouteHandler = (req, context) => createUIBridgeHandler()(req, context);
 
   it('resolves a catch-all path when params is a Promise (Next >= 13.4)', async () => {
     const res = await handler(request('/control/elements'), {
@@ -113,10 +114,11 @@ describe('Next.js granular route params', () => {
     executeAction: async () => ({ success: false, error: 'not used', timestamp: 0 }),
     executeComponentAction: async () => ({ success: false, error: 'not used', timestamp: 0 }),
   };
-  const routes = createControlHandlers(createHandlers(registry, executor));
+  /** The granular routes, built per test from the exported factory. */
+  const controlRoutes = () => createControlHandlers(createHandlers(registry, executor));
 
   it('reads the element id from a Promise params (Next >= 13.4)', async () => {
-    const res = await routes.element.GET(request('/control/element/el-1'), {
+    const res = await controlRoutes().element.GET(request('/control/element/el-1'), {
       params: Promise.resolve({ id: 'el-1' }),
     });
 
@@ -124,7 +126,7 @@ describe('Next.js granular route params', () => {
   });
 
   it('reads the element id from a plain params object (Next < 13.4)', async () => {
-    const res = await routes.element.GET(request('/control/element/el-1'), {
+    const res = await controlRoutes().element.GET(request('/control/element/el-1'), {
       params: { id: 'el-1' },
     });
 
