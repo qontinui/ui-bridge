@@ -6922,8 +6922,10 @@ export function createHandlers(
             // without `probeActionTarget` falls back to the registry node
             // while it is connected. Not clickable only when nothing resolves.
             // A geometry element is clicked through its own `click` custom
-            // action (`geometryElementArm`, the dispatch the executor runs):
-            // clickable exactly when that arm would dispatch.
+            // action or its pointer reader (`geometryElementArm`, the dispatch
+            // the executor runs): clickable exactly when that arm would
+            // dispatch. The arm's `beforeDispatch` is not called, so a poll
+            // marks nothing (a scene stays idle).
             if (geometry) return geometryElementArm(geometry, 'click').ok;
             const id = typeof el.id === 'string' ? el.id : undefined;
             const target = actionExecutor.probeActionTarget

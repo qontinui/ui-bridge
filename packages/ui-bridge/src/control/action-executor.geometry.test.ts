@@ -24,8 +24,11 @@ import { DefaultActionExecutor } from './action-executor';
 import { GEOMETRY_POINTER_VERBS } from '../core/geometry-element';
 import { __resetForcedPseudoStateForTest } from './forced-hover';
 import {
+  CLASHING_FIELDS,
+  POINTER_SEQUENCES,
   POINTER_TARGET,
   expectedAtTarget,
+  withMarks,
   makePointerHost,
   type HostEvent,
 } from '../core/__fixtures__/geometry-pointer';
@@ -569,6 +572,84 @@ describe('DefaultActionExecutor — geometry pointer verbs', () => {
     expect(res.failureDetails?.context?.refusal).toBe('element-kind');
     expect(events).toEqual([]);
   });
+
+  it("a reader field named action, refusal or code never overwrites the door's own marker", async () => {
+    registry.registerElement('plot-x', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: false,
+        code: 'entity_occluded',
+        message: 'every candidate point is covered',
+        fields: { ...CLASHING_FIELDS },
+      }),
+    });
+
+    const res = await executor.executeAction('plot-x', { action: 'click' });
+
+    expect(res.success).toBe(false);
+    expect(res.code).toBe('entity_occluded');
+    expect(res.failureDetails?.context).toMatchObject({
+      action: 'click',
+      refusal: 'geometry-pointer',
+      code: 'entity_occluded',
+      by: 'occluder-wall',
+    });
+    expect(events).toEqual([]);
+  });
+
+  it("the reader's point overrides a caller-supplied position", async () => {
+    registry.registerElement('plot-pos', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({ ok: true, ...POINTER_TARGET }),
+    });
+
+    const res = await executor.executeAction('plot-pos', {
+      action: 'click',
+      params: { position: { x: 1, y: 1 } },
+    });
+
+    expect(res.success).toBe(true);
+    expect(events).toEqual(expectedAtTarget('click'));
+  });
+
+  it("the caller's other params are kept: click with clickCount 2 sends the dblclick", async () => {
+    registry.registerElement('plot-cc', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({ ok: true, ...POINTER_TARGET }),
+    });
+
+    const res = await executor.executeAction('plot-cc', {
+      action: 'click',
+      params: { clickCount: 2 },
+    });
+
+    expect(res.success).toBe(true);
+    expect(events).toEqual(expectedAtTarget('doubleClick'));
+  });
+
+  for (const [verb, expected] of [
+    ['click', ['mark', ...POINTER_SEQUENCES.click]],
+    ['rightClick', ['mark', ...POINTER_SEQUENCES.rightClick]],
+    ['hover', ['mark', ...POINTER_SEQUENCES.hover]],
+    // The hover's settle waits a frame; the hook runs again right before the click.
+    ['hoverClick', ['mark', ...POINTER_SEQUENCES.hover, 'mark', ...POINTER_SEQUENCES.click]],
+  ] as const) {
+    it(`${verb} runs the reader's beforeDispatch immediately before each event group it dispatches`, async () => {
+      const { mark, types } = withMarks(events);
+      registry.registerElement('plot-m', host, {
+        geometry: () => reading(),
+        pointerTarget: () => ({ ok: true, ...POINTER_TARGET, beforeDispatch: mark }),
+      });
+
+      const res = await executor.executeAction('plot-m', {
+        action: verb,
+        params: { holdMs: 1000 },
+      });
+
+      expect(res.success).toBe(true);
+      expect(types()).toEqual(expected);
+    });
+  }
 
   it('a row registered with a reader and no actions advertises the six pointer verbs', () => {
     const withReader = registry.registerElement('plot-a', host, {

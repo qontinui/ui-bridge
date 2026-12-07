@@ -1939,11 +1939,12 @@ export class DefaultActionExecutor implements ActionExecutor {
         // ride in `context` beside the `geometry-pointer` marker.
         failureDetails = buildActionFailureDetails('UB-ACTION-FAILED', message, {
           elementId,
+          // The reader's fields first: `action`, `refusal` and `code` are the door's.
           context: {
+            ...error.fields,
             action: request.action,
             refusal: error.refusal,
             code: error.code,
-            ...error.fields,
           },
           durationMs: performance.now() - startTime,
         });
@@ -3078,17 +3079,18 @@ export class DefaultActionExecutor implements ActionExecutor {
       throw new ElementKindRefusalError(arm);
     }
     if ('pointer' in arm) {
-      const { host, position, target } = arm.pointer;
+      const { host, position, target, beforeDispatch } = arm.pointer;
       onPointer(target);
-      // From the reader's answer to the first dispatched event nothing waits
-      // on a timer or a frame for the four clicks: the scene marks a pending
-      // frame when its reader answers, and a frame in between would clear it.
-      // `hover` / `hoverClick` that REPLACE a held hover first release it,
-      // which waits a frame (`forced-hover.ts` `settleAfter`).
-      return this.performPointerVerb(host, action as GeometryPointerVerb, {
-        ...params,
-        position,
-      });
+      // The reader's `beforeDispatch` runs immediately before each dispatched
+      // event group, after any frame the hover's release or settle waited:
+      // a scene's pending-frame mark then always precedes the frame that
+      // follows the dispatch.
+      return this.performPointerVerb(
+        host,
+        action as GeometryPointerVerb,
+        { ...params, position },
+        beforeDispatch
+      );
     }
     assertParamsPassGate(arm, action, params, entry.id);
     return arm.handler(params, { signal: inertAbortSignal() });
@@ -3278,25 +3280,32 @@ export class DefaultActionExecutor implements ActionExecutor {
    * (`forced-hover.ts`) and send the hover chain; the clicks run the shared
    * sequences of `pointer-input.ts`. A DOM element's `performAction` and a
    * geometry element's pointer arm both dispatch through here.
+   * `beforeDispatch` (a geometry reader's) runs immediately before each
+   * dispatched event group: the hover's enter chain, then the click.
    */
   private async performPointerVerb(
     element: HTMLElement,
     action: GeometryPointerVerb,
-    params?: Record<string, unknown>
+    params?: Record<string, unknown>,
+    beforeDispatch?: () => void
   ): Promise<unknown> {
     switch (action) {
       // `hoverClick` is a SDK-native composite action (hover-reveal → click).
       case 'hoverClick':
-        return this.performHoverClick(element, params);
+        return this.performHoverClick(element, params, beforeDispatch);
       case 'hover':
-        return this.performForcedHover(element, params);
+        return this.performForcedHover(element, params, beforeDispatch);
       case 'click':
+        beforeDispatch?.();
         return this.performClick(element, params as MouseAction);
       case 'doubleClick':
+        beforeDispatch?.();
         return this.performDoubleClick(element, params as MouseAction);
       case 'rightClick':
+        beforeDispatch?.();
         return this.performRightClick(element, params as MouseAction);
       case 'middleClick':
+        beforeDispatch?.();
         return this.performMiddleClick(element, params as MouseAction);
     }
   }
@@ -3340,13 +3349,17 @@ export class DefaultActionExecutor implements ActionExecutor {
    */
   private async performForcedHover(
     element: HTMLElement,
-    params?: Record<string, unknown>
+    params?: Record<string, unknown>,
+    beforeDispatch?: () => void
   ): Promise<ForcedHoverResult> {
     const aim = params as MouseAction | undefined;
     const applied = await forcePseudoState(element, 'hover', {
       ...forcedHoverTiming(params),
       registry: this.revealSource(),
-      afterMark: () => dispatchHoverEnterChain(element, aim),
+      afterMark: () => {
+        beforeDispatch?.();
+        dispatchHoverEnterChain(element, aim);
+      },
     });
     return { forcedHover: { applied } };
   }
@@ -3386,7 +3399,8 @@ export class DefaultActionExecutor implements ActionExecutor {
    */
   private async performHoverClick(
     element: HTMLElement,
-    params?: Record<string, unknown>
+    params?: Record<string, unknown>,
+    beforeDispatch?: () => void
   ): Promise<ForcedHoverResult> {
     const options = params as MouseAction | undefined;
     // The click arm before the hover: a `<details>` with no `<summary>` is
@@ -3397,9 +3411,15 @@ export class DefaultActionExecutor implements ActionExecutor {
     const applied = await forcePseudoState(element, 'hover', {
       ...forcedHoverTiming(params),
       registry: this.revealSource(),
-      afterMark: () => dispatchHoverEnterChain(clickArm.target, options),
+      afterMark: () => {
+        beforeDispatch?.();
+        dispatchHoverEnterChain(clickArm.target, options);
+      },
     });
     try {
+      // After the hover's settle, which may have waited frames: the click is
+      // the event group the next frame must follow.
+      beforeDispatch?.();
       await this.performClick(element, options);
     } catch (error) {
       // The hover WAS applied; the failure response must say so (see

@@ -800,7 +800,8 @@ async function dispatchRelayPointerVerb(
   action: GeometryPointerVerb,
   params: Record<string, unknown> | undefined,
   revealSource: ForcedPseudoElementSource,
-  onHoverApplied: (applied: ForcedPseudoReport) => void
+  onHoverApplied: (applied: ForcedPseudoReport) => void,
+  beforeDispatch?: () => void
 ): Promise<{ ok: true } | { ok: false; refusal: ElementKindRefusal }> {
   const mouse = params as MouseAction | undefined;
   switch (action) {
@@ -809,6 +810,7 @@ async function dispatchRelayPointerVerb(
       const clickArm = clickTargetArm(dom);
       if (!clickArm.ok) return { ok: false, refusal: clickArm };
       focusForClick(clickArm.target);
+      beforeDispatch?.();
       await primaryClick(
         clickArm.target,
         action === 'doubleClick' ? { ...mouse, clickCount: 2 } : mouse
@@ -821,10 +823,15 @@ async function dispatchRelayPointerVerb(
       const applied = await forcePseudoState(dom, 'hover', {
         ...forcedHoverTiming(params),
         registry: revealSource,
-        afterMark: () => dispatchHoverEnterChain(clickArm.target, mouse),
+        afterMark: () => {
+          beforeDispatch?.();
+          dispatchHoverEnterChain(clickArm.target, mouse);
+        },
       });
       onHoverApplied(applied);
       focusForClick(clickArm.target);
+      // After the hover's settle, which may have waited frames.
+      beforeDispatch?.();
       await primaryClick(clickArm.target, mouse);
       return { ok: true };
     }
@@ -832,15 +839,20 @@ async function dispatchRelayPointerVerb(
       const applied = await forcePseudoState(dom, 'hover', {
         ...forcedHoverTiming(params),
         registry: revealSource,
-        afterMark: () => dispatchHoverEnterChain(dom, mouse),
+        afterMark: () => {
+          beforeDispatch?.();
+          dispatchHoverEnterChain(dom, mouse);
+        },
       });
       onHoverApplied(applied);
       return { ok: true };
     }
     case 'rightClick':
+      beforeDispatch?.();
       dispatchRightClick(dom, mouse);
       return { ok: true };
     case 'middleClick':
+      beforeDispatch?.();
       dispatchMiddleClick(dom, mouse);
       return { ok: true };
   }
@@ -879,7 +891,8 @@ async function executeGeometryElementAction(
         code: arm.code,
         failureDetails: {
           ...failure.failureDetails,
-          context: { action, refusal: arm.refusal, code: arm.code, ...arm.fields },
+          // The reader's fields first: `action`, `refusal` and `code` are the door's.
+          context: { ...arm.fields, action, refusal: arm.refusal, code: arm.code },
         },
       };
     }
@@ -986,7 +999,8 @@ async function executeGeometryPointerArm(
       revealSource,
       (applied) => {
         forcedHover = { applied };
-      }
+      },
+      pointer.beforeDispatch
     );
     // A refusal touched nothing, so it keeps a held hover.
     if (!out.ok) return createKindRefusalFailure(id, action, out.refusal, startTime);
@@ -4350,9 +4364,10 @@ export async function executeCommand(
             // check (`isRenderedForAction`), NOT the visibility verdict (a
             // below-the-fold or opacity:0 control is clicked), plus the
             // interaction blockers. A geometry element is clicked through its
-            // own `click` custom action (`geometryElementArm`, the dispatch
-            // this arm runs for it): clickable exactly when that arm would
-            // dispatch.
+            // own `click` custom action or its pointer reader
+            // (`geometryElementArm`, the dispatch this arm runs for it):
+            // clickable exactly when that arm would dispatch. The arm's
+            // `beforeDispatch` is not called, so a poll marks nothing.
             if (isGeometryElement(el)) return geometryElementArm(el, 'click').ok;
             if (!domEl) return false;
             if (!isRenderedForAction(domEl)) return false;

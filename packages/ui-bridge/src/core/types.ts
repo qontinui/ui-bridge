@@ -993,7 +993,12 @@ export type GeometryPointerVerb =
  *
  * - `ok: true`: dispatch at `(x, y)`, in CSS px from the HOST's border-box
  *   top-left (the origin of `params.position`). `detail` is the reader's own
- *   account of the point, returned to the caller as given.
+ *   account of the point, returned to the caller as given. `beforeDispatch`,
+ *   when given, is called by the door immediately before each dispatched
+ *   event group of the verb (a hover's enter chain, a click's sequence), and
+ *   only when something IS dispatched: the place for a side effect that must
+ *   follow the dispatch, such as a scene asking for the frame after it. A
+ *   read-only use of the reader (the `clickable` wait) never calls it.
  * - `ok: false`: nothing is dispatched; the action answers `success: false`
  *   with `code` hoisted to the response's `code` and `fields` beside it in
  *   `failureDetails.context`.
@@ -1012,7 +1017,13 @@ export type GeometryPointerVerb =
  * ```
  */
 export type GeometryPointerTarget =
-  | { ok: true; x: number; y: number; detail?: Record<string, unknown> }
+  | {
+      ok: true;
+      x: number;
+      y: number;
+      detail?: Record<string, unknown>;
+      beforeDispatch?: () => void;
+    }
   | { ok: false; code: string; message: string; fields?: Record<string, unknown> };
 
 /**
@@ -1042,7 +1053,9 @@ export interface RegisteredElement {
    * only beside {@link RegisteredElement.geometry}. With it, the six pointer
    * verbs dispatch on the host canvas at the point it answers; without it they
    * are the element-kind refusal. Called once per dispatched verb, immediately
-   * before the dispatch.
+   * before the dispatch, and also by read-only checks that dispatch nothing
+   * (the `clickable` wait), so it must have no side effects of its own: one
+   * that belongs to the dispatch goes in the answer's `beforeDispatch`.
    */
   pointerTarget?: (verb: GeometryPointerVerb) => GeometryPointerTarget;
   /**

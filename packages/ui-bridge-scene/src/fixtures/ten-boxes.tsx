@@ -244,6 +244,8 @@ export interface TenBoxesProps {
   onPointerEvent?: FixtureEventRecorder;
   /** Where the wall stands ({@link WALL_POSITION} by default). */
   wallPosition?: [number, number, number];
+  /** The scene's host element (`SceneBridge` `host`); the canvas when unset. */
+  host?: HTMLElement;
   children?: ReactNode;
 }
 
@@ -257,13 +259,14 @@ export function TenBoxes({
   plots = 10,
   onPointerEvent,
   wallPosition,
+  host,
   children,
 }: TenBoxesProps) {
   return (
     <>
       <Pose pose={pose} />
       {clock ? <ClockDriver clock={clock} /> : null}
-      <SceneBridge id={sceneId} registry={registry} world={clock}>
+      <SceneBridge id={sceneId} registry={registry} world={clock} host={host}>
         <Ground onEvent={onPointerEvent} />
         <Wall position={wallPosition} onEvent={onPointerEvent} />
         {Array.from({ length: plots }, (_, i) => (

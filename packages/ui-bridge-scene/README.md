@@ -397,9 +397,13 @@ It is busy while any of these holds:
   that found its point mark one, and so does any other path that gives a
   frozen loop back (disposing the time control, or rolling back a freeze the
   clock refused); a refused pointer verb dispatched nothing and marks none,
-  and `pick`, `expect`, `readback` and `pointerTarget` only read, so they mark
-  none. So a click's `waitAfter: 'scene:<sceneId>'` answers after the frame
-  that follows it. The mark is set only while
+  and `pick`, `expect`, `readback`, `pointerTarget` and a `waitFor`
+  `clickable` check only read, so they mark none. A pointer verb marks
+  immediately before each event group it dispatches — for `hoverClick`, again
+  after the hover has settled and right before the click — so a
+  `waitAfter: 'scene:<sceneId>'` answers after the frame that follows the
+  last event, never on a frame the hover's settle waited for. The mark is set
+  only while
   the loop renders by itself (R3F's `frameloop` is not `never`): a frozen
   scene renders only the frames `time.step` and `time.setWorldTime` run before
   they answer, so a camera move on a frozen scene does not read busy.

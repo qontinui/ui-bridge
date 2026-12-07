@@ -384,6 +384,11 @@ export interface GeometryPointerArm {
     readonly host: HTMLElement;
     readonly position: { readonly x: number; readonly y: number };
     readonly target: { x: number; y: number; detail?: Record<string, unknown> };
+    /**
+     * The reader's `beforeDispatch`: the door calls it immediately before each
+     * dispatched event group of the verb, never when nothing is dispatched.
+     */
+    readonly beforeDispatch?: () => void;
   };
 }
 
@@ -430,7 +435,9 @@ export function geometryDropTargetRefusal(id: string): ElementKindRefusal {
  *   custom action of that name, asks the reader where it lands: a point is the
  *   pointer arm (the door dispatches the verb on the host at that point), a
  *   refusal is the typed `geometry-pointer` refusal and nothing is dispatched.
- *   The reader is called here, immediately before the dispatch.
+ *   The reader is called here, immediately before the dispatch; a caller that
+ *   only asks whether the verb would land (the `clickable` wait) gets the same
+ *   answer, and the reader's `beforeDispatch` is the door's to call.
  * - Every other built-in verb, and a pointer verb on an entity with no
  *   reader, is the typed element-kind refusal: the entity has no DOM node,
  *   and the node its `element` names is the shared host canvas, so a `click`
@@ -489,6 +496,7 @@ export function geometryElementArm(
             y: answer.y,
             ...(answer.detail ? { detail: answer.detail } : {}),
           },
+          ...(answer.beforeDispatch ? { beforeDispatch: answer.beforeDispatch } : {}),
         },
       };
     }

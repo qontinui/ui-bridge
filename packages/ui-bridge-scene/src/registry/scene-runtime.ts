@@ -300,10 +300,12 @@ export class SceneRuntime implements MountedScene {
    * `camera.set` and `camera.frame` through `setCamera`, the time control's
    * resume, every entity action, and a pointer verb on an entity row (core
    * dispatches it on the canvas, and the R3F handler it reaches may move the
-   * world). The pointer verb marks from the row's `pointerTarget` reader when
-   * it answers a point, because core dispatches synchronously after that
-   * answer; a refusal dispatches nothing and marks nothing. `pick`, `expect`
-   * and the `pointerTarget` read action only read, so they do not.
+   * world). The pointer verb marks through its reader's `beforeDispatch`,
+   * which core calls immediately before each dispatched event group, so a
+   * frame the hover's settle waited cannot consume the mark before the click;
+   * a refusal, and the `clickable` wait that only asks the reader, dispatch
+   * nothing and mark nothing. `pick`, `expect` and the `pointerTarget` read
+   * action only read, so they do not.
    * (The time control's action ids never appear in this entry: the
    * production-exclusion test counts them in its bundle.)
    */
@@ -650,9 +652,13 @@ export class SceneRuntime implements MountedScene {
    * The `pointerTarget` reader of entity `id`'s element row: the point core
    * dispatches `verb` at, in CSS px from the HOST's border-box top-left (the
    * origin of core's `params.position`; the host may wrap the canvas), with
-   * the {@link ScenePointerTarget} as its `detail`. Core dispatches
-   * synchronously after an `ok` answer, so a pending frame is marked here and
-   * only here; a refusal dispatches nothing and marks nothing.
+   * the {@link ScenePointerTarget} as its `detail`. It reads only: core also
+   * calls it for the `clickable` wait, which dispatches nothing. The pending
+   * frame is marked by the answer's `beforeDispatch`, which core calls
+   * immediately before each dispatched event group (a hover's enter chain, a
+   * click), after any frame the hover's settle waited, so the mark always
+   * precedes the frame that follows the dispatch. A refusal dispatches
+   * nothing and marks nothing.
    */
   pointerTarget(id: string, verb: GeometryPointerVerb): GeometryPointerTarget {
     const found = this.locatePointer(id);
@@ -666,12 +672,12 @@ export class SceneRuntime implements MountedScene {
     }
     if (!found.ok) return { ok: false, ...found.refusal };
     const host = this.host.getBoundingClientRect();
-    this.markPendingFrame();
     return {
       ok: true,
       x: found.target.client.x - host.left,
       y: found.target.client.y - host.top,
       detail: { ...found.target, verb },
+      beforeDispatch: () => this.markPendingFrame(),
     };
   }
 

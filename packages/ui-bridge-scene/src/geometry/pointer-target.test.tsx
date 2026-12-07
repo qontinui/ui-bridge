@@ -54,14 +54,14 @@ interface City {
  */
 async function city(
   wallPosition?: [number, number, number],
-  { layout = true }: { layout?: boolean } = {}
+  { layout = true, host }: { layout?: boolean; host?: HTMLElement } = {}
 ): Promise<City> {
   const runtime: { current: SceneRuntime | null } = { current: null };
   const three: { current: RootState | null } = { current: null };
   let canvas: HTMLCanvasElement | null = null;
   const m = await mount(
     (registry) => (
-      <TenBoxes registry={registry} pose={POSE_A} wallPosition={wallPosition}>
+      <TenBoxes registry={registry} pose={POSE_A} wallPosition={wallPosition} host={host}>
         <CaptureRuntime into={runtime} />
         <CaptureThree into={three} />
       </TenBoxes>
@@ -285,6 +285,40 @@ describe('a pointer verb through the registry', () => {
       y: at.y,
       detail: { sample: 'centre', verb: 'click' },
     });
+  });
+
+  it("answers the point from a host's own origin when the host is not the canvas", async () => {
+    // A wrapper host at (100, 70), the canvas at the origin: the reader's
+    // point is the client point less the HOST's top-left, never the canvas's.
+    const host = document.createElement('div');
+    host.getBoundingClientRect = () => rectAt(100, 70, 1280, 800);
+    document.body.appendChild(host);
+    try {
+      const c = await city(undefined, { host });
+      const expected = (await target(c.m, 'plot-3')).result as ScenePointerTarget;
+      const events: Array<{ type: string; x: number; y: number }> = [];
+      for (const type of ['pointerdown', 'click']) {
+        host.addEventListener(type, (e) => {
+          const m = e as MouseEvent;
+          events.push({ type, x: m.clientX, y: m.clientY });
+        });
+      }
+
+      const res = await createActionExecutor(c.m.registry).executeAction('scene:city:plot-3', {
+        action: 'click',
+      });
+
+      expect(res.success).toBe(true);
+      const { client } = expected;
+      expect(res.pointerTarget?.x).toBe(client.x - 100);
+      expect(res.pointerTarget?.y).toBe(client.y - 70);
+      expect(events).toEqual([
+        { type: 'pointerdown', ...client },
+        { type: 'click', ...client },
+      ]);
+    } finally {
+      host.remove();
+    }
   });
 
   it('a refused click (plot-7, entity_occluded) dispatches nothing on the canvas', async () => {

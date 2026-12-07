@@ -77,3 +77,23 @@ export function makePointerHost(): { host: HTMLCanvasElement; events: HostEvent[
 export function expectedAtTarget(verb: GeometryPointerVerb): HostEvent[] {
   return POINTER_SEQUENCES[verb].map((type) => ({ type, ...POINTER_CLIENT }));
 }
+
+/** The reader fields a door must not let overwrite its own `action`, `refusal` and `code`. */
+export const CLASHING_FIELDS = {
+  action: 'reader-action',
+  refusal: 'reader-refusal',
+  code: 'reader-code',
+  by: 'occluder-wall',
+} as const;
+
+/**
+ * The event types `events` holds, with each `beforeDispatch` call recorded as
+ * `mark`: the order the door runs the reader's hook in, against what it
+ * dispatches.
+ */
+export function withMarks(events: HostEvent[]): { mark: () => void; types: () => string[] } {
+  return {
+    mark: () => events.push({ type: 'mark', x: 0, y: 0 }),
+    types: () => events.map((e) => e.type),
+  };
+}
