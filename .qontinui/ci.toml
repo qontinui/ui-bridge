@@ -151,36 +151,27 @@
 
 version = 1
 
-# NO [[siblings]] — and here that needs saying out loud, because this repo DOES
-# carry a `file:` sibling spec.
+# NO [[siblings]] — and nothing here needs one.
 #
-# package.json's devDependencies declare
-# `"@qontinui/ui-bridge-auto": "file:../ui-bridge-auto"`, which resolves to
-# `<workspace>/ui-bridge-auto`, where the sibling actually lives and where the
-# executor materialises one (a PEER of the worktree). No code imports it: it is
-# the declaration scripts/check-docs-symbols.cjs reads to accept the docs'
-# `@qontinui/ui-bridge-auto` imports as a real first-party package, and that
-# check fails without it. packages/ui-bridge/package.json no longer names the
-# package: the action executor's delegation to it was deleted, and its optional
-# peer dependency and `file:../../../ui-bridge-auto` devDependency with it.
+# The root package.json names `@qontinui/ui-bridge-auto` as an OPTIONAL
+# peerDependency (`"^0.4.0"`, `peerDependenciesMeta` `optional: true`). No code
+# imports it: it is the declaration scripts/check-docs-symbols.cjs reads to
+# accept the docs' `@qontinui/ui-bridge-auto` imports as a real first-party
+# package, and that check fails without it. An optional root peer installs
+# nothing, so the lock carries no entry for it beyond the root manifest's own
+# declaration, and `npm ci` is identical in every checkout.
 #
-# > The root spec used to read `file:../../ui-bridge-auto`, one level too deep,
-# > resolving to a directory that exists on no machine and in no lane. The lock
-# > recorded it as a bare `{"dev": true}` stub — a package npm could not read —
-# > and, because that phantom won the hoist at `node_modules/@qontinui/`, the
-# > real sibling was forced into a duplicate nested link under
-# > `packages/ui-bridge/node_modules/`. The package `packages/ui-bridge` then
-# > declared as an optional peer dependency was therefore unresolvable from the
-# > monorepo root on a correctly-laid-out dev box (by then the executor no longer
-# > imported it; it read only a host-set global). That is fixed in the same PR as this note; the
-# > phantom lock entry and the duplicate nested link are both gone.
+# > It used to be a devDependency on `file:../ui-bridge-auto`. The lock then
+# > recorded whatever that sibling directory held at install time (234
+# > `../ui-bridge-auto/node_modules/*` keys), which an agent worktree, where the
+# > path resolves to nothing, could not reproduce: `npm version -w
+# > packages/ui-bridge` there planned 122 actions, including deleting other
+# > packages' dependencies (plan 2026-12-07-ui-bridge-positioned-click-follow-ups,
+# > Phase 1). packages/ui-bridge/package.json no longer names the package at
+# > all: the action executor's delegation to it was deleted earlier.
 #
-# Still NO [[siblings]] declaration, and the reason is unchanged by that fix:
-# ci.yml checks the sibling repo out in NO job, and `npm ci` is green there
-# without it (npm creates the workspace link and does not fail on a missing
-# `file:` target). Declaring the sibling here would make this lane install
-# something the Actions lane does not, which is the opposite of parity. The lane
-# must REPRODUCE the Actions install, not improve on it.
+# The lane must REPRODUCE the Actions install, not improve on it; with no
+# sibling in the manifest there is nothing to check out in either.
 
 # NO [limits] TABLE, deliberately.
 #
