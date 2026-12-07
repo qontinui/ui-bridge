@@ -36,9 +36,9 @@ import {
   shouldRegisterMedia,
 } from '../react/media-discovery';
 import { IMAGE_SLOT_ATTR } from '../react/media-capture';
-import { withoutInspectorPanelRecords } from '../core/inspector-panel';
+import { isInspectorPanelNode, withoutInspectorPanelRecords } from '../core/inspector-panel';
 import { visibilityPassOpacityMemo, withVisibilityPass } from '../core/element-state';
-import { createBlockerWatch, type BlockerWatch } from '../react/blocker-watch';
+import { createBlockerWatch, isFadeEnd, type BlockerWatch } from '../react/blocker-watch';
 import {
   queryContentCandidates,
   registerContentInRegistry,
@@ -383,8 +383,26 @@ export function observeAndSeed(
     ],
   });
 
+  // A fade under the root can end with no mutation the observer hears (an
+  // opacity transition whose end value comes from a rule, a CSS animation from
+  // `opacity: 0` with fill-mode backwards), so its end reseeds, as
+  // `useAutoRegister`'s `handleFadeEnd` rescans. Heard in the capture phase,
+  // so a handler below the root that stops the event does not hide it. Through
+  // the watch's throttle: a stream of fade ends cannot postpone a reseed, and
+  // one that changed nothing does not feed settle.
+  const handleFadeEnd = (event: Event): void => {
+    if (!isFadeEnd(event)) return;
+    const target = event.target as Node | null;
+    if (!target || target.nodeType !== Node.ELEMENT_NODE || isInspectorPanelNode(target)) return;
+    scheduleWatchedReseed();
+  };
+  root.addEventListener('transitionend', handleFadeEnd, true);
+  root.addEventListener('animationend', handleFadeEnd, true);
+
   return () => {
     observer.disconnect();
+    root.removeEventListener('transitionend', handleFadeEnd, true);
+    root.removeEventListener('animationend', handleFadeEnd, true);
     watch.dispose();
     if (timer) {
       clearTimeout(timer);

@@ -348,3 +348,100 @@ describe('observeAndSeed: a stream of changes in a watched tree', () => {
     }
   });
 });
+
+/**
+ * A fade under the seeder's own root that ends with no DOM mutation (the
+ * wrapper's opacity comes from a rule, as a transition's end value or an
+ * animation's last keyframe would): only the fade end can make it reseed.
+ */
+describe('observeAndSeed: a fade end under its root', () => {
+  let registry: UIBridgeRegistry;
+  let stop: (() => void) | null = null;
+  const seeded = (element: Element) =>
+    registry.getAllElements().some((entry) => entry.element === element);
+  /** A bubbling fade-end event; jsdom implements neither `TransitionEvent` nor `AnimationEvent`. */
+  const fadeEnd = (type: 'transitionend' | 'animationend', propertyName = 'opacity'): Event => {
+    const event = new Event(type, { bubbles: true });
+    Object.defineProperty(event, 'propertyName', { value: propertyName });
+    return event;
+  };
+  /** A heading under an in-root wrapper a `<head>` rule holds at 0, refused at rest; then the rule lifts. */
+  const ruleFadedHeading = () => {
+    const sheet = document.createElement('style');
+    sheet.textContent = '.fading { opacity: 0; }';
+    document.head.appendChild(sheet);
+    const wrapper = document.createElement('div');
+    wrapper.className = 'fading';
+    document.body.appendChild(wrapper);
+    const faded = heading('Faded heading', wrapper);
+
+    stop = observeAndSeed(registry, document.body, { debounceMs: 0 });
+    expect(seeded(faded)).toBe(false);
+
+    // No mutation the observer or the watch hears: the rule's text changes.
+    sheet.textContent = '.fading { opacity: 1; }';
+    expect(getComputedStyle(wrapper).opacity).toBe('1');
+    return { wrapper, faded };
+  };
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 100, 20)
+    );
+  });
+
+  afterEach(() => {
+    try {
+      stop?.();
+    } finally {
+      stop = null;
+      vi.restoreAllMocks();
+      document.body.innerHTML = '';
+      document.head.innerHTML = '';
+    }
+  });
+
+  it('an opacity transitionend on the wrapper seeds its heading', async () => {
+    const { wrapper, faded } = ruleFadedHeading();
+
+    wrapper.dispatchEvent(fadeEnd('transitionend'));
+
+    await waitForScan(() => expect(seeded(faded)).toBe(true));
+  });
+
+  it('an animationend on the wrapper seeds its heading', async () => {
+    const { wrapper, faded } = ruleFadedHeading();
+
+    wrapper.dispatchEvent(fadeEnd('animationend'));
+
+    await waitForScan(() => expect(seeded(faded)).toBe(true));
+  });
+
+  it('a transform transitionend does not reseed; an opacity one then does', async () => {
+    const { wrapper, faded } = ruleFadedHeading();
+
+    wrapper.dispatchEvent(fadeEnd('transitionend', 'transform'));
+    // Stays put (scan-wait.ts): the 0 ms debounce has long run by now.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(seeded(faded)).toBe(false);
+
+    wrapper.dispatchEvent(fadeEnd('transitionend'));
+    await waitForScan(() => expect(seeded(faded)).toBe(true));
+  });
+
+  it('the function it returns removes both fade-end listeners', () => {
+    const listen = vi.spyOn(document.body, 'addEventListener');
+    const unlisten = vi.spyOn(document.body, 'removeEventListener');
+    const isFade = ([type]: unknown[]) => type === 'transitionend' || type === 'animationend';
+
+    const stopNow = observeAndSeed(registry, document.body, { debounceMs: 0 });
+    const added = listen.mock.calls.filter(isFade);
+    expect(added.map(([type]) => type).sort()).toEqual(['animationend', 'transitionend']);
+
+    stopNow();
+
+    expect(unlisten.mock.calls.filter(isFade)).toEqual(expect.arrayContaining(added));
+    expect(unlisten.mock.calls.filter(isFade)).toHaveLength(added.length);
+  });
+});
