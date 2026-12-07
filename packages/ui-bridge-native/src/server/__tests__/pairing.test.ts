@@ -2980,6 +2980,23 @@ describe('the header-only preflight', () => {
     expect(first.adapter.onNetworkRequestHead).toBe(secondHook);
   });
 
+  it('takes the preflight off the adapter when the adapter fails to start', async () => {
+    const server = new NativeUIBridgeServer(new NativeUIBridgeRegistry(), stubExecutor as never, {
+      appInfo: APP_INFO,
+      deviceId: DEVICE_ID,
+      pairingStore: memoryStore(TOKEN),
+    });
+    const adapter = fakeAdapter();
+    const boom = new Error('port in use');
+    adapter.start = async () => {
+      throw boom;
+    };
+    server.setAdapter(adapter);
+    await expect(server.start()).rejects.toBe(boom);
+    expect(adapter.onNetworkRequestHead).toBeUndefined();
+    expect(server.isRunning()).toBe(false);
+  });
+
   it('refuses with PAIRING_UNCONFIGURED when no store is configured', async () => {
     const { server } = await started({});
     expect(json(server.preflightNetworkRequest(head())!).code).toBe('PAIRING_UNCONFIGURED');
