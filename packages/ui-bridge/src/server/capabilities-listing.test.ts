@@ -81,3 +81,18 @@ describe.each([
     expect(advertised(listing).filter((endpoint) => !DECLARED.has(endpoint))).toEqual([]);
   });
 });
+
+describe('server handlers · getCapabilities · the batch route', () => {
+  // Only the server's listing names the batch route, so this reads that one.
+  it('describes POST /control/batch-execute with every step kind it runs', async () => {
+    const listing = await serverListing();
+    const batch = Object.values(listing.categories)
+      .flatMap((category) => category.endpoints)
+      .filter(
+        (endpoint) => endpoint.method === 'POST' && endpoint.path === '/control/batch-execute'
+      );
+    expect(batch.map((endpoint) => endpoint.description)).toEqual([
+      'Execute an ordered batch of action, componentAction, wait and snapshot steps',
+    ]);
+  });
+});

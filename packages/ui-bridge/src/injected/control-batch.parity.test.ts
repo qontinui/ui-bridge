@@ -564,7 +564,8 @@ describe('controlBatch componentAction step · one contract on the page and in-p
   it('an unknown action on a known component fails its step and stops the batch', async () => {
     // Each transport names the cause in its own code today (the in-page
     // `executeComponentAction` answers a bare failure, the executor a
-    // `failureDetails`), so the contract pinned here is the verdict, not a code.
+    // `failureDetails`), so the contract pinned here is the verdict, not a code;
+    // the next test pins each transport's code as it is today.
     const request = { actions: [worldStep('time.warp'), { type: 'snapshot' }] };
     const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
     const envelope = await handlers.controlBatch(request as never);
@@ -584,6 +585,28 @@ describe('controlBatch componentAction step · one contract on the page and in-p
         error: expect.stringContaining('time.warp'),
       });
     }
+    expect(world.calls).toEqual([]);
+  });
+
+  // Each transport's own code for the same unknown action, pinned as it is today:
+  // the page's `executeComponentAction` checks the action itself and answers a
+  // bare failure whose code derives as UB-ELEM-NOT-FOUND; the in-process handler
+  // runs the executor, whose answer carries UB-UNSUPPORTED-ACTION. The difference
+  // is deliberate until the follow-up edge that unifies it lands (coord edge
+  // fce1c741); that change then edits THIS test, so unifying the codes is a visible
+  // edit and no drive-by. An unknown COMPONENT already agrees, in the table above.
+  it('an unknown action keeps each transport its own code: the page UB-ELEM-NOT-FOUND, in-process UB-UNSUPPORTED-ACTION', async () => {
+    const request = { actions: [worldStep('time.warp'), { type: 'snapshot' }] };
+    const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
+    const envelope = await handlers.controlBatch(request as never);
+    const inProcess = envelope.data as ControlBatchResponse;
+
+    expect(page.results[0].code).toBe('UB-ELEM-NOT-FOUND');
+    expect(page.code).toBe('UB-ELEM-NOT-FOUND');
+
+    expect(inProcess.results[0].code).toBe('UB-UNSUPPORTED-ACTION');
+    expect(inProcess.code).toBe('UB-UNSUPPORTED-ACTION');
+    expect(envelope.code).toBe('UB-UNSUPPORTED-ACTION');
     expect(world.calls).toEqual([]);
   });
 

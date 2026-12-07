@@ -239,16 +239,21 @@ describe('controlBatch step grammar', () => {
     expect(ran).toEqual([{ id: 'dom-go', request: { action: 'scroll', params: { y: 10 } } }]);
   });
 
-  /** Run one malformed step beside a valid one; assert it failed as itself. */
+  /**
+   * Run one malformed step beside a valid one; assert it failed as itself. A step
+   * that carries a string `label` fails carrying it, as a step that runs does.
+   */
   async function refusedStep(step: unknown, problem: string, type: string) {
     const { response, ran, ranComponent } = await run({
       actions: [step, { type: 'snapshot' }],
       stop_on_error: false,
     });
     const [bad, good] = response.results;
+    const label = (step as { label?: unknown } | null)?.label;
     expect(bad).toEqual({
       index: 0,
       type,
+      ...(typeof label === 'string' ? { label } : {}),
       success: false,
       durationMs: 1,
       error: expect.stringContaining(problem),
@@ -438,6 +443,11 @@ describe('controlBatch step grammar', () => {
       `"componentId" is missing; "params" must be an object, got a string; ` +
         `${TAB_KEY_REFUSAL('tabId')}; ${TAB_KEY_REFUSAL('targetTabId')}`,
     ],
+    [
+      // A refused step still names itself: its label rides on the failed result.
+      { componentId: 'c', actionId: 'a', tabId: 'tab-1', label: 'advance' },
+      TAB_KEY_REFUSAL('tabId'),
+    ],
   ])('a componentAction step %j fails as that step: %s', (ids, problem) =>
     refusedStep({ type: 'componentAction', ...ids }, problem, 'componentAction')
   );
@@ -594,6 +604,18 @@ describe('controlBatch step shape text', () => {
       )
     );
     expect(namedRequestFields()).toEqual(['requestId', 'timeoutMs', 'verifyEffect']);
+  });
+});
+
+describe('controlBatch request shape text', () => {
+  // The grammar a refused request quotes. The refusal tests above interpolate
+  // the constant, so they cannot notice a step kind dropped from its text.
+  it('names all four step kinds, as written', () => {
+    expect(CONTROL_BATCH_REQUEST_SHAPE).toBe(
+      '{"actions":[<step>, …]} (alias "steps"), each step an "action", "componentAction", ' +
+        '"wait" or "snapshot" step, with an optional boolean ' +
+        '"stop_on_error" (also "stopOnError" / "stopOnFailure"; default true)'
+    );
   });
 });
 

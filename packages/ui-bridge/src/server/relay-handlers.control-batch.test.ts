@@ -148,4 +148,31 @@ describe('relay controlBatch', () => {
       expect(seenA).toEqual([{ action: 'controlBatch', payload: { actions } }]);
     }
   );
+
+  // The other side of the same rule: a request that names no tab is queued
+  // unpinned, and a tab only a STEP names does not pin it.
+  it.each([['tabId'], ['targetTabId']])(
+    'queues the batch unpinned when only a step names a tab, with %s',
+    async (key) => {
+      const relay = freshRelay();
+      const seenA = tab(relay, SUCCEEDED, 'tab-a');
+      // Registered last, so it is the relay's primary tab: where an unpinned
+      // command lands.
+      const seenB = tab(relay, SUCCEEDED, 'tab-b');
+      const actions = [
+        {
+          type: 'componentAction',
+          componentId: 'scene:city',
+          actionId: 'time.freeze',
+          [key]: 'tab-a',
+        },
+      ];
+      await createRelayHandlers(relay).controlBatch({ actions } as ControlBatchRequest);
+
+      // The step's tab was not read: the primary tab runs the batch, and the step
+      // reaches it as sent.
+      expect(seenA).toEqual([]);
+      expect(seenB).toEqual([{ action: 'controlBatch', payload: { actions } }]);
+    }
+  );
 });
