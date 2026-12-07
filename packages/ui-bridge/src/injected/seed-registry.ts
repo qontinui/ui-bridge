@@ -25,6 +25,7 @@
  */
 
 import type { UIBridgeRegistry } from '../core/registry';
+import type { RegisteredElement } from '../core/types';
 import {
   scanDOMForInteractiveElementRefs,
   computeDomFallbackLabel,
@@ -75,7 +76,14 @@ export interface SeedOptions {
    * Element → registry-id map tracking what this seeder has already
    * registered. Pass the same map across re-seeds (e.g. from a
    * MutationObserver) so already-registered nodes are skipped instead of
-   * duplicated. {@link observeAndSeed} manages this for you.
+   * duplicated. {@link observeAndSeed} manages this for you, so the injected
+   * runtime always has one.
+   *
+   * The map is also how the seeder tells its own rows from another
+   * registrar's. Without it, every row that already holds an element counts
+   * as another registrar's: repeated seeding is idempotent, but a `<th>`
+   * seeded as content that later gains a `tabindex` keeps its content row and
+   * never gets an interactive one, since the seeder promotes only its own.
    */
   tracked?: Map<HTMLElement, string>;
   /**
@@ -112,6 +120,39 @@ function isActionable(item: DOMFallbackElementRef): boolean {
 }
 
 /**
+ * Which row holds each element, for the length of one seed. Read from the
+ * registry once when the seed begins (a geometry row holds only its host,
+ * never the node), then fed by every registration while the seed runs: the
+ * seeder's own, and any a registry listener makes during it. One lookup per
+ * candidate, where a scan of the registry per candidate made a seed grow with
+ * the square of the page.
+ */
+interface RowIndex {
+  /** The id of a row that holds `element` now: the index's hit, checked against the registry, so a row removed since reads as none. */
+  holding(element: HTMLElement): string | undefined;
+  /** Stop hearing registrations: the seed is over. */
+  dispose(): void;
+}
+
+function createRowIndex(registry: UIBridgeRegistry): RowIndex {
+  const rowOf = new Map<Element, string>();
+  const holding = (element: HTMLElement): string | undefined => {
+    const id = rowOf.get(element);
+    return id !== undefined && registry.getElement(id)?.element === element ? id : undefined;
+  };
+  const add = (row: RegisteredElement | undefined): void => {
+    if (row && !isGeometryElement(row) && holding(row.element) === undefined) {
+      rowOf.set(row.element, row.id);
+    }
+  };
+  for (const row of registry.getAllElements()) add(row);
+  const off = registry.on<{ id: string }>('element:registered', (event) =>
+    add(registry.getElement(event.data.id))
+  );
+  return { holding, dispose: off };
+}
+
+/**
  * Register every interactive, media and content element under `root` into `registry`,
  * carrying the live `HTMLElement` ref. Idempotent when a shared `tracked`
  * map is supplied. Element `type` and `actions` are inferred by the registry
@@ -124,6 +165,21 @@ export function seedRegistryFromDom(
   registry: UIBridgeRegistry,
   root?: HTMLElement,
   options: SeedOptions = {}
+): SeedResult {
+  const index = createRowIndex(registry);
+  try {
+    return seedWithIndex(registry, root, options, index);
+  } finally {
+    index.dispose();
+  }
+}
+
+/** {@link seedRegistryFromDom}'s passes, reading which row holds an element from `index`. */
+function seedWithIndex(
+  registry: UIBridgeRegistry,
+  root: HTMLElement | undefined,
+  options: SeedOptions,
+  index: RowIndex
 ): SeedResult {
   const tracked = options.tracked;
   const scanned = scanDOMForInteractiveElementRefs(root);
@@ -141,21 +197,8 @@ export function seedRegistryFromDom(
   // Seed the used-id set from both the registry's current contents and any
   // ids this seeder assigned on prior passes, so collisions disambiguate
   // deterministically across re-seeds.
-  const rows = registry.getAllElements();
-  const usedIds = new Set<string>(rows.map((e) => e.id));
-  // Which row holds each element, read from the registry once per seed (a
-  // geometry row holds only its host, never the node) and kept current with
-  // this seed's own registrations: one lookup per candidate, where a scan of
-  // the registry per candidate made a seed grow with the square of the page.
-  const rowOf = new Map<Element, string>();
-  for (const row of rows) {
-    if (!isGeometryElement(row) && !rowOf.has(row.element)) rowOf.set(row.element, row.id);
-  }
-  /** The id of a row that holds `el` now: the index's hit, checked against the registry. */
-  const rowHolding = (el: HTMLElement): string | undefined => {
-    const id = rowOf.get(el);
-    return id !== undefined && registry.getElement(id)?.element === el ? id : undefined;
-  };
+  const usedIds = new Set<string>(registry.getAllElements().map((e) => e.id));
+  const rowHolding = index.holding;
   // Candidates refused for their own opacity, when someone asked for them.
   const ownOpacity: Element[] | null = options.onOpacityRefusals ? [] : null;
 
@@ -216,7 +259,6 @@ export function seedRegistryFromDom(
     });
 
     usedIds.add(reg.id);
-    rowOf.set(item.element, reg.id);
     tracked?.set(item.element, reg.id);
     registered++;
   }
@@ -258,9 +300,11 @@ export function seedRegistryFromDom(
       }
     });
     for (const el of admitted) {
+      // A listener on an earlier registration may have given it a row since its
+      // verdict was read.
+      if (isRegistered(el)) continue;
       const id = registerMediaInRegistry(registry, el);
       if (id === null) continue;
-      rowOf.set(el, id);
       tracked?.set(el, id);
       mediaCount++;
       registered++;
@@ -307,7 +351,6 @@ export function seedRegistryFromDom(
       tracked?.delete(displaced);
     });
     if (id === null) continue;
-    rowOf.set(el, id);
     tracked?.set(el, id);
     contentCount++;
     registered++;
