@@ -15,6 +15,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { observeAndSeed, seedRegistryFromDom } from './seed-registry';
 import { makeImage } from '../react/__tests__/media-fixture';
+import { waitForScan } from '../react/__tests__/scan-wait';
 
 const SIBLINGS = 5;
 
@@ -112,5 +113,95 @@ describe('seedRegistryFromDom: an opacity-0 ancestor', () => {
 
     for (const img of images) expect(seeded(img)).toBe(true);
     expect(reads).toBe(1);
+  });
+});
+
+/**
+ * The observing seeder hears a hide lift its observer cannot: a class on
+ * `<html>` (above its root, `document.body`) and a stylesheet removed from
+ * `<head>` (outside it). Both are anti-flicker shapes; on a static page nothing
+ * else would ever reseed.
+ */
+describe('observeAndSeed: a hide lifted outside its root', () => {
+  let registry: UIBridgeRegistry;
+  let stop: (() => void) | null = null;
+  const seeded = (element: Element) =>
+    registry.getAllElements().some((entry) => entry.element === element);
+  const headSheet = (css: string): HTMLStyleElement => {
+    const style = document.createElement('style');
+    style.textContent = css;
+    document.head.appendChild(style);
+    return style;
+  };
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 100, 20)
+    );
+  });
+
+  afterEach(() => {
+    try {
+      stop?.();
+    } finally {
+      stop = null;
+      vi.restoreAllMocks();
+      document.body.innerHTML = '';
+      document.head.innerHTML = '';
+      document.documentElement.removeAttribute('class');
+    }
+  });
+
+  it('a heading hidden by a class on <html> is seeded once the class is removed', async () => {
+    headSheet('.async-hide { opacity: 0; }');
+    document.documentElement.classList.add('async-hide');
+    const hidden = heading('Hidden heading', document.body);
+    expect(getComputedStyle(document.documentElement).opacity).toBe('0');
+
+    stop = observeAndSeed(registry, document.body, { debounceMs: 0 });
+    expect(seeded(hidden)).toBe(false);
+
+    document.documentElement.classList.remove('async-hide');
+
+    await waitForScan(() => expect(seeded(hidden)).toBe(true));
+  });
+
+  it('a heading a <head> style hides (#shell { opacity: 0 }) is seeded once the style is removed', async () => {
+    const hide = headSheet('#shell { opacity: 0; }');
+    const shell = document.createElement('div');
+    shell.id = 'shell';
+    document.body.appendChild(shell);
+    const hidden = heading('Hidden heading', shell);
+
+    stop = observeAndSeed(registry, document.body, { debounceMs: 0 });
+    expect(seeded(hidden)).toBe(false);
+
+    hide.remove();
+    expect(getComputedStyle(shell).opacity).not.toBe('0');
+
+    await waitForScan(() => expect(seeded(hidden)).toBe(true));
+  });
+
+  it('the function it returns releases every observer and listener the watch armed', () => {
+    const observe = vi.spyOn(MutationObserver.prototype, 'observe');
+    const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect');
+    const listen = vi.spyOn(document, 'addEventListener');
+    const unlisten = vi.spyOn(document, 'removeEventListener');
+    headSheet('.async-hide { opacity: 0; }');
+    document.documentElement.classList.add('async-hide');
+    heading('Hidden heading', document.body);
+
+    const stopNow = observeAndSeed(registry, document.body, { debounceMs: 0 });
+    expect(observe.mock.calls.map(([target]) => target)).toEqual(
+      expect.arrayContaining([document.documentElement, document.head, document.body])
+    );
+    expect(listen).toHaveBeenCalled();
+
+    stopNow();
+
+    const disconnected = new Set(disconnect.mock.contexts);
+    for (const observer of observe.mock.contexts) expect(disconnected.has(observer)).toBe(true);
+    expect(unlisten.mock.calls).toEqual(listen.mock.calls);
   });
 });

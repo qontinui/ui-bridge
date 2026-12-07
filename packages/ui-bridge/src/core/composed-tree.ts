@@ -87,10 +87,10 @@ export function paintParent(el: Element): Element | null {
 export interface EffectiveOpacityOptions {
   /**
    * Reads an element's style; default `view.getComputedStyle`. Lets a caller
-   * keep its own style cache. `display` is read for the `display: contents`
-   * rule; a reader that serves none counts every element.
+   * keep its own style cache. `display` is required: it is what the
+   * `display: contents` rule reads, so a reader cannot leave the rule off.
    */
-  readStyle?: (el: Element) => { opacity: string; display?: string };
+  readStyle?: (el: Element) => { opacity: string; display: string };
   /**
    * Legacy exact mode: `Number()` parsing (an empty string reads 0), a
    * non-finite value skipped, the product returned unrounded and never memoised.

@@ -1440,6 +1440,19 @@ describe('collectStructure: the backdrop painted behind each element', () => {
     });
   });
 
+  it('a display: contents; opacity: 0 wrapper fades nothing: groupOpacity stays 1, as effectiveOpacity reads it', () => {
+    page.innerHTML = `
+      <div style="background-color: rgb(17, 24, 39)">
+        <div style="display: contents; opacity: 0"><p id="bd-p">x</p></div>
+      </div>`;
+    expect(backdropResolver(document)(byId('bd-p'))).toMatchObject({
+      kind: 'color',
+      color: 'rgb(17, 24, 39)',
+      from: 'ancestor',
+      groupOpacity: 1,
+    });
+  });
+
   it('an opaque opacity: 0.5 card over a dark body keeps walking and composites over the body', () => {
     document.body.style.backgroundColor = 'rgb(17, 24, 39)';
     page.innerHTML = `

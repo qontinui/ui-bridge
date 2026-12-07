@@ -47,7 +47,7 @@ import type { RGBA } from '../specs/color-utils';
 /** The style fields the walk reads. */
 type BackdropStyle = Pick<
   CSSStyleDeclaration,
-  'backgroundColor' | 'backgroundImage' | 'colorScheme' | 'opacity' | 'position'
+  'backgroundColor' | 'backgroundImage' | 'colorScheme' | 'display' | 'opacity' | 'position'
 >;
 
 /** A premultiplied colour as `[r, g, b, a]`. */
@@ -118,7 +118,12 @@ function compact(x: number): number {
   return v === 0 ? 0 : v;
 }
 
+/**
+ * A layer's own opacity. A `display: contents` element has no box, so its
+ * opacity fades nothing and reads 1, as in `effectiveOpacity`.
+ */
 function opacityOf(st: BackdropStyle): number {
+  if (st.display === 'contents') return 1;
   const o = parseFloat(st.opacity);
   return Number.isNaN(o) ? 1 : Math.min(1, Math.max(0, o));
 }

@@ -630,20 +630,31 @@ control again, and registers it once that ancestor's opacity is above 0, on:
 - a CSS `transitionend` of `opacity`, or a CSS `animationend`, on an element
   under the root (heard in the capture phase; a `transform` or `color`
   transition ending is ignored);
+- while any control is refused because of an ancestor, wherever that ancestor
+  sits: a `<style>` or stylesheet `<link>` REMOVED from `<head>`, or a change to
+  one's `disabled`, `media` or `href` (how an anti-flicker snippet such as
+  Adobe at.js lifts its hide). A stylesheet added to `<head>`, and text a
+  CSS-in-JS library appends to a `<style>`, are not heard: a control an added
+  rule reveals is read by the next scan;
 - while such an ancestor is the hook's root itself or sits ABOVE it (`<body>`,
-  the default root; `<html>`; an app-shell element above a custom root, as with
-  an anti-flicker snippet): an attribute change on any of the root's
-  ancestors, a change under `<head>` (a stylesheet added, removed or edited),
-  and the end of an opacity transition or an animation on one of those
-  ancestors;
+  the default root; `<html>`, as with Google Optimize's `async-hide` class; an
+  app-shell element above a custom root): an attribute change on any of the
+  root's ancestors, and the end of an opacity transition or an animation on
+  one of them;
 - while such an ancestor sits inside a SHADOW TREE (a light-DOM control
-  slotted under a shadow-internal wrapper): any change in that shadow root,
-  and the end of an opacity transition or an animation in it;
+  slotted under a shadow-internal wrapper): an attribute change in that shadow
+  tree or on its host (a `:host([open])` reveal), a `<style>` or `<link>` added
+  to or removed from it, and the end of an opacity transition or an animation
+  in it. Text and other node changes there are not heard;
 - a forced hover's rescan, a route change or an auth-complete event.
 
-A Web Animations API fade (`element.animate(...)`) fires no DOM event and
-changes no attribute, so a control it reveals is picked up only by the next
-scan or a forced hover. The
+The injected runtime's seeder (`observeAndSeed`) reseeds on the same `<head>`,
+above-root and shadow-tree changes, besides its own observer's.
+
+A Web Animations API fade (`element.animate(...)`) is not heard: its `finish`
+event fires on the Animation object, not on the element or the document, so
+discovery does not hear it, and the fade changes no attribute. A control it
+reveals is picked up by the next scan or a forced hover. The
 snapshot row's top-level `visible` is a bounding-box hint and is unchanged; read
 `state.visible`.
 
