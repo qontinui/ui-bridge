@@ -7,7 +7,7 @@
  * Plan 2026-12-07-ui-bridge-positioned-click-follow-ups, Phase 4.
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { it, expect, afterEach } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from './action-executor';
 import { __resetForcedPseudoStateForTest } from './forced-hover';
@@ -34,60 +34,58 @@ function flagsOf(e: Event): string {
   return `${m.ctrlKey ? 'c' : '-'}${m.shiftKey ? 's' : '-'}${m.altKey ? 'a' : '-'}${m.metaKey ? 'm' : '-'}`;
 }
 
-describe('DefaultActionExecutor — params.modifiers reach every event', () => {
-  afterEach(async () => {
-    await __resetForcedPseudoStateForTest();
-    document.body.innerHTML = '';
-  });
+afterEach(async () => {
+  await __resetForcedPseudoStateForTest();
+  document.body.innerHTML = '';
+});
 
-  async function run(
-    action: string,
-    params?: Record<string, unknown>
-  ): Promise<{ types: string[]; flags: Set<string> }> {
-    const registry = new UIBridgeRegistry();
-    const executor = new DefaultActionExecutor(registry);
-    const el = document.createElement('button');
-    document.body.appendChild(el);
-    registry.registerElement('b', el, { type: 'button', label: 'B' });
-    const types: string[] = [];
-    const flags = new Set<string>();
-    for (const type of TYPES) {
-      el.addEventListener(type, (e) => {
-        types.push(type);
-        flags.add(flagsOf(e));
-      });
-    }
-    const result = await executor.executeAction('b', {
-      action,
-      params:
-        action === 'drag' ? { targetPosition: { x: 40, y: 40 }, html5: false, ...params } : params,
-    } as never);
-    expect(result.success, String(result.error)).toBe(true);
-    return { types, flags };
+async function run(
+  action: string,
+  params?: Record<string, unknown>
+): Promise<{ types: string[]; flags: Set<string> }> {
+  const registry = new UIBridgeRegistry();
+  const executor = new DefaultActionExecutor(registry);
+  const el = document.createElement('button');
+  document.body.appendChild(el);
+  registry.registerElement('b', el, { type: 'button', label: 'B' });
+  const types: string[] = [];
+  const flags = new Set<string>();
+  for (const type of TYPES) {
+    el.addEventListener(type, (e) => {
+      types.push(type);
+      flags.add(flagsOf(e));
+    });
   }
+  const result = await executor.executeAction('b', {
+    action,
+    params:
+      action === 'drag' ? { targetPosition: { x: 40, y: 40 }, html5: false, ...params } : params,
+  } as never);
+  expect(result.success, String(result.error)).toBe(true);
+  return { types, flags };
+}
 
-  it.each([
-    ['click', 'click'],
-    ['doubleClick', 'dblclick'],
-    ['rightClick', 'contextmenu'],
-    ['middleClick', 'auxclick'],
-    ['hover', 'mousemove'],
-    ['hoverClick', 'click'],
-    ['drag', 'mouseup'],
-  ])('%s with ctrl+shift carries exactly those flags on every event', async (action, last) => {
-    const { types, flags } = await run(action, { modifiers: { ctrl: true, shift: true } });
-    expect(types).toContain(last);
-    expect([...flags]).toEqual(['cs--']);
-  });
+it.each([
+  ['click', 'click'],
+  ['doubleClick', 'dblclick'],
+  ['rightClick', 'contextmenu'],
+  ['middleClick', 'auxclick'],
+  ['hover', 'mousemove'],
+  ['hoverClick', 'click'],
+  ['drag', 'mouseup'],
+])('%s with ctrl+shift carries exactly those flags on every event', async (action, last) => {
+  const { types, flags } = await run(action, { modifiers: { ctrl: true, shift: true } });
+  expect(types).toContain(last);
+  expect([...flags]).toEqual(['cs--']);
+});
 
-  it('with no modifiers every flag is false', async () => {
-    const { types, flags } = await run('click');
-    expect(types).toContain('click');
-    expect([...flags]).toEqual(['----']);
-  });
+it('with no modifiers every flag is false', async () => {
+  const { types, flags } = await run('click');
+  expect(types).toContain('click');
+  expect([...flags]).toEqual(['----']);
+});
 
-  it('a single meta modifier on a click', async () => {
-    const { flags } = await run('click', { modifiers: { meta: true } });
-    expect([...flags]).toEqual(['---m']);
-  });
+it('a single meta modifier on a click', async () => {
+  const { flags } = await run('click', { modifiers: { meta: true } });
+  expect([...flags]).toEqual(['---m']);
 });
