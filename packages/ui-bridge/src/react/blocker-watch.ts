@@ -14,10 +14,13 @@
  *   not. Anti-flicker snippets lift their hide this way: Adobe at.js removes
  *   the `<style>` it added (`body { opacity: 0 }`, or a region such as
  *   `#container-1 { opacity: 0 }`). Only the REMOVAL of a `<style>` or a
- *   stylesheet `<link>`, or a change to one's `disabled`, `media` or `href`,
- *   is heard. An addition, and text a CSS-in-JS library appends to a
- *   `<style>`, are not: such a library may append as components mount, and a
- *   control an added rule reveals is read by the next scan.
+ *   stylesheet `<link>`, or a change to a `<link>`'s `disabled` or `href`
+ *   attribute or either one's `media` attribute, is heard. An addition, and
+ *   text a CSS-in-JS library appends to a `<style>`, are not: such a library
+ *   may append as components mount, and a control an added rule reveals is
+ *   read by the next scan. Disabling a `<style>` (its `disabled` property or
+ *   its sheet's), or editing a sheet through the CSSOM, changes no attribute
+ *   and is not heard either.
  * - A blocker that is the root itself or ABOVE it: `<body>` (the default
  *   root), `<html>` (Google Optimize's `async-hide` class), an app-shell
  *   element above a custom root. Each of the root's ancestors' attributes is
@@ -25,8 +28,9 @@
  * - A blocker INSIDE a shadow tree: a light-DOM control slotted under a
  *   shadow-internal wrapper. The root's observer does not enter shadow trees,
  *   and a `transitionend` there is not composed, so it never reaches the root.
- *   The shadow root's attribute changes, the `<style>` / `<link>` nodes added
- *   to or removed from it, its fade ends, and its HOST's attributes (a
+ *   The shadow root's attribute changes, a node added to or removed from it
+ *   that is or holds a `<style>`, a `<link>` or a `<slot>` (a faded wrapper
+ *   swapped for a new one), its fade ends, and its HOST's attributes (a
  *   `:host([open])` reveal) are heard. Text and other node churn is not.
  *
  * Each visibility pass hands its memo to {@link BlockerWatch.note}, which reads
@@ -76,17 +80,28 @@ function onFadeEnd(target: EventTarget, handler: (event: Event) => void): () => 
 
 const SHEET_SELECTOR = 'style, link[rel~="stylesheet"]';
 
-/** Whether `node` is, or holds, a `<style>` or a stylesheet `<link>`. */
-function isOrHoldsSheet(node: Node): boolean {
+/**
+ * What a shadow tree can add or remove to change a slotted control's paint
+ * chain: a stylesheet, or a `<slot>` (moved under a new wrapper).
+ */
+const SHADOW_NODE_SELECTOR = `${SHEET_SELECTOR}, slot`;
+
+/** Whether `node` is, or holds, an element `selector` matches. */
+function isOrHolds(node: Node, selector: string): boolean {
   if (node.nodeType !== 1 /* ELEMENT_NODE */) return false;
   const element = node as Element;
-  return element.matches(SHEET_SELECTOR) || element.querySelector(SHEET_SELECTOR) !== null;
+  return element.matches(selector) || element.querySelector(selector) !== null;
 }
+
+const isOrHoldsSheet = (node: Node): boolean => isOrHolds(node, SHEET_SELECTOR);
+const isOrHoldsShadowNode = (node: Node): boolean => isOrHolds(node, SHADOW_NODE_SELECTOR);
 
 /**
  * Watch `<head>` for a stylesheet that may have hidden a blocker going away:
- * a `<style>` or stylesheet `<link>` removed, or its `disabled`, `media` or
- * `href` changed. Additions and text changes are not heard.
+ * a `<style>` or stylesheet `<link>` removed, a `<link>`'s `disabled` or
+ * `href` attribute changed, or either one's `media` attribute. Additions,
+ * text changes, and a `<style>` disabled through its property or its sheet
+ * (no attribute changes) are not heard.
  */
 function armHead(head: HTMLHeadElement, onChange: () => void): () => void {
   const observer = new MutationObserver((records) => {
@@ -121,16 +136,17 @@ function armAboveRoot(root: HTMLElement, onChange: () => void): () => void {
 }
 
 /**
- * Watch a shadow root: its attribute changes, a `<style>` or `<link>` added to
- * or removed from it, its host's attributes, and its (non-composed) fade ends.
+ * Watch a shadow root: its attribute changes, a node that is or holds a
+ * `<style>`, `<link>` or `<slot>` added to or removed from it, its host's
+ * attributes, and its (non-composed) fade ends.
  */
 function armShadowRoot(shadow: ShadowRoot, onChange: () => void): () => void {
   const observer = new MutationObserver((records) => {
     const reveals = records.some(
       (record) =>
         record.type === 'attributes' ||
-        Array.from(record.addedNodes).some(isOrHoldsSheet) ||
-        Array.from(record.removedNodes).some(isOrHoldsSheet)
+        Array.from(record.addedNodes).some(isOrHoldsShadowNode) ||
+        Array.from(record.removedNodes).some(isOrHoldsShadowNode)
     );
     if (reveals) onChange();
   });
