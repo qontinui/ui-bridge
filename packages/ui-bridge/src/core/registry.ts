@@ -756,18 +756,19 @@ export class UIBridgeRegistry {
    *
    * The registrant owns the signal's life: no detector installs or destroys
    * it, so it is the registrant's to dispose of after unregistering. Throws
-   * when another signal is already registered under the same name.
+   * when a signal (this one included) is already registered under the same
+   * name: one registration, one unregistration.
    */
   registerIdleSignal(signal: IdleSignal): () => void {
-    const existing = this.idleSignals.get(signal.name);
-    if (existing && existing !== signal) {
+    if (this.idleSignals.has(signal.name)) {
       throw new Error(`An idle signal named "${signal.name}" is already registered`);
     }
-    if (!existing) {
-      this.idleSignals.set(signal.name, signal);
-      this.notifyIdleSignalListeners({ type: 'registered', signal });
-    }
+    this.idleSignals.set(signal.name, signal);
+    this.notifyIdleSignalListeners({ type: 'registered', signal });
+    let registered = true;
     return () => {
+      if (!registered) return;
+      registered = false;
       if (this.idleSignals.get(signal.name) !== signal) return;
       this.idleSignals.delete(signal.name);
       this.notifyIdleSignalListeners({ type: 'unregistered', signal });

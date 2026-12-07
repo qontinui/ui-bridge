@@ -19,7 +19,7 @@ import { enableSceneTimeControl } from '../dev/index';
 import type { SceneTimeControl } from '../dev/types';
 import { mount, type Mounted } from '../test-support/mount';
 import { SceneRuntime, type Frameloop } from './scene-runtime';
-import { SCENE_QUIET_MS, type SceneIdleStatus } from './scene-idle';
+import { SCENE_FRAME_CEILING_MS, SCENE_QUIET_MS, type SceneIdleStatus } from './scene-idle';
 
 type Envelope = { success: boolean; data?: unknown; error?: string };
 type Composite = {
@@ -142,6 +142,66 @@ describe('the scene idle signal', () => {
 
     expect((await s.composite()).idle).toBe(true);
     expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+  });
+
+  it('a pending frame the loop never renders expires at the ceiling, and says so', async () => {
+    const s = runningScene();
+    vi.useFakeTimers();
+    await s.invoke('camera.set', CAMERA_MOVE);
+    expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
+
+    vi.advanceTimersByTime(SCENE_FRAME_CEILING_MS - 1);
+    expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
+    vi.advanceTimersByTime(1);
+    expect(await s.signal()).toMatchObject({
+      idle: true,
+      pendingFrame: false,
+      pendingFrameExpired: true,
+    });
+
+    // The next frame that does render clears the record of the expiry.
+    s.renderFrame();
+    expect(await s.signal()).toMatchObject({ pendingFrameExpired: false });
+  });
+
+  it('a mount whose idle signal is refused leaves the scene unmounted, so it can mount later', async () => {
+    const s = runningScene();
+    // Another producer already holds the name the scene would register.
+    const unregisterForeign = s.registry.registerIdleSignal({
+      name: 'scene:harbour',
+      weight: 0.1,
+      isIdle: () => true,
+      getStatus: () => ({ idle: true, timestamp: 0 }),
+      waitForIdle: async () => ({ idle: true, timestamp: 0 }),
+      onTransition: () => () => undefined,
+      install: () => undefined,
+      destroy: () => undefined,
+    });
+    const harbour = new SceneRuntime({
+      sceneId: 'harbour',
+      registry: s.registry,
+      host: document.createElement('canvas'),
+      world: () => undefined,
+      view: () => {
+        throw new Error('not read');
+      },
+      loop: {
+        frameloop: () => 'never',
+        setFrameloop: () => undefined,
+        advance: () => undefined,
+        elapsed: () => 0,
+        invalidate: () => undefined,
+      },
+    });
+    expect(() => harbour.mount()).toThrow(/already registered/);
+    expect(s.registry.getComponent('scene:harbour')).toBeUndefined();
+
+    unregisterForeign();
+    harbour.mount();
+    runtimes.push(harbour);
+    expect(s.registry.getComponent('scene:harbour')).toBeDefined();
+    expect(s.registry.getIdleSignals().map((x) => x.name)).toEqual(['scene:city', 'scene:harbour']);
+    expect(await s.signal()).toMatchObject({ idle: true });
   });
 
   it('after camera.set on a frozen scene, the signal stays idle', async () => {

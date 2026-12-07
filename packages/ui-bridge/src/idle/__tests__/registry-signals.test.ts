@@ -268,14 +268,15 @@ describe('two detectors over one registry', () => {
     expect(signal.listenerCount()).toBe(1);
   });
 
-  it('a second signal under a registered name is refused; the same signal twice is one registration', () => {
+  it('a second registration under a registered name is refused, the same signal included', () => {
     const registry = new UIBridgeRegistry();
     const signal = new FakeSignal('scene:city');
     const unregister = registry.registerIdleSignal(signal);
     expect(() => registry.registerIdleSignal(new FakeSignal('scene:city'))).toThrow(
       /already registered/
     );
-    registry.registerIdleSignal(signal);
+    // The same signal twice is refused too: one registration, one unregistration.
+    expect(() => registry.registerIdleSignal(signal)).toThrow(/already registered/);
     expect(registry.getIdleSignals()).toEqual([signal]);
     unregister();
     expect(registry.getIdleSignals()).toEqual([]);

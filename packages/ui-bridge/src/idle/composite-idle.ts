@@ -156,7 +156,9 @@ export class CompositeIdleDetector {
    * which removes every view it added; `destroy` detaches as well.
    *
    * A registered signal whose name this detector already holds otherwise
-   * (say, a built-in `network`) is not added: the detector's own wins.
+   * (say, a built-in `network`) is not added: the detector's own wins, and
+   * the registered one stays out for this attachment even if the detector's
+   * own is removed later.
    */
   attachRegistrySignals(registry: IdleSignalSource): () => void {
     const views = new Map<IdleSignal, RegisteredSignalView>();

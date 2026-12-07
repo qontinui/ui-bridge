@@ -196,6 +196,15 @@ export class SceneRuntime implements MountedScene {
   mount(): void {
     if (this.mounted) return;
     mountScene(this);
+    // The claim anchor of plan 2026-12-06 Phase 4: the scene's idle signal
+    // joins every idle detector over this registry. A refused registration
+    // (another signal under this name) leaves the scene unmounted, not half.
+    try {
+      this.idle = attachSceneIdle(this, this.registry);
+    } catch (error) {
+      unmountScene(this);
+      throw error;
+    }
     this.mounted = true;
     // Health's GPU watchers go in at mount, never at the first readback: a
     // snapshot over a lost context or device says so with no readback asked.
@@ -203,9 +212,6 @@ export class SceneRuntime implements MountedScene {
     this.gpuWatch = watchGpu(view.gl, view.canvas);
     this.lastReadback = null;
     this.mountGeneration++;
-    // The claim anchor of plan 2026-12-06 Phase 4: the scene's idle signal
-    // joins every idle detector over this registry.
-    this.idle = attachSceneIdle(this, this.registry);
     // Entities registered before the mount (child effects run first) are a
     // registration change the detectors have not yet seen settle.
     if (this.entities.size > 0) this.idle.signal.entitySetChanged();

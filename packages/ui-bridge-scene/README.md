@@ -215,6 +215,9 @@ It is busy while any of these holds:
   the loop renders by itself (R3F's `frameloop` is not `never`): a frozen
   scene renders only the frames `time.step` and `time.setWorldTime` run before
   they answer, so a camera move on a frozen scene does not read busy.
+  A mark that no frame clears within 1 s (a hidden tab pauses
+  `requestAnimationFrame`) expires, and the status reads
+  `pendingFrameExpired: true` until the next frame.
 - **The entity set changed in the last 100 ms** (an entity registered or
   unregistered). The window is wall time, so it settles on a frozen scene too.
 - **The app holds it busy** with `useSceneBusy(active, reason)`. The bridge
@@ -232,7 +235,7 @@ function LoadingReporter() {
 ```
 
 `GET /control/idle-status/scene:<sceneId>` serves the signal's status,
-`SceneIdleStatus`: `{ idle, pendingFrame, entitySetSettled, holders: [{ reason }] }`.
+`SceneIdleStatus`: `{ idle, pendingFrame, pendingFrameExpired, entitySetSettled, holders: [{ reason }] }`.
 A "step until" is a client loop of `time.step` and a read; the bridge has no
 such action.
 

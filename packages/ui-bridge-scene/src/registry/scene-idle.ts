@@ -34,10 +34,26 @@ export const SCENE_IDLE_WEIGHT = 0.8;
 /** How long the entity set must stay unchanged before it reads settled, in ms. */
 export const SCENE_QUIET_MS = 100;
 
+/**
+ * How long a pending frame may hold the signal busy, in ms. A loop that
+ * renders by itself may still not tick (a hidden tab pauses
+ * `requestAnimationFrame`, an offscreen canvas never draws), and an unbounded
+ * mark would hold this critical signal, and so every composite wait, busy
+ * until it times out. Past the ceiling the mark expires and the status says
+ * so (`pendingFrameExpired`), so the expiry is never read as a rendered frame.
+ */
+export const SCENE_FRAME_CEILING_MS = 1000;
+
 /** The scene signal's status, as `GET /control/idle-status/scene:<sceneId>` serves it. */
 export interface SceneIdleStatus extends SignalStatus {
   /** A frame a bridge action asked for has not rendered yet. */
   pendingFrame: boolean;
+  /**
+   * The last frame a bridge action asked for did not render within
+   * `SCENE_FRAME_CEILING_MS` (the loop is not ticking), so its mark expired
+   * unrendered. Cleared by the next frame or the next mark.
+   */
+  pendingFrameExpired: boolean;
   /** The entity set has not changed within the quiet window. */
   entitySetSettled: boolean;
   /** Each `useSceneBusy(true, reason)` the app holds now. */
@@ -48,6 +64,8 @@ export class SceneIdleSignal implements IdleSignal<SceneIdleStatus> {
   readonly name: string;
   readonly weight = SCENE_IDLE_WEIGHT;
   private pendingFrame = false;
+  private pendingFrameExpired = false;
+  private frameTimer: ReturnType<typeof setTimeout> | null = null;
   private entitySetChangedAt: number | null = null;
   private quietTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Set<SignalTransitionCallback<SceneIdleStatus>>();
@@ -58,7 +76,8 @@ export class SceneIdleSignal implements IdleSignal<SceneIdleStatus> {
     sceneId: string,
     /** The reasons the app holds the scene busy, read live. */
     private readonly holds: () => readonly string[],
-    private readonly quietMs: number = SCENE_QUIET_MS
+    private readonly quietMs: number = SCENE_QUIET_MS,
+    private readonly frameCeilingMs: number = SCENE_FRAME_CEILING_MS
   ) {
     this.name = `scene:${sceneId}`;
     this.lastIdle = this.isIdle();
@@ -68,14 +87,27 @@ export class SceneIdleSignal implements IdleSignal<SceneIdleStatus> {
 
   /** A bridge action asked for a frame that has not rendered yet. */
   markPendingFrame(): void {
+    if (this.disposed) return;
     this.pendingFrame = true;
+    this.pendingFrameExpired = false;
+    if (this.frameTimer) clearTimeout(this.frameTimer);
+    this.frameTimer = setTimeout(() => {
+      this.frameTimer = null;
+      if (!this.pendingFrame) return;
+      this.pendingFrame = false;
+      this.pendingFrameExpired = true;
+      this.changed();
+    }, this.frameCeilingMs);
     this.changed();
   }
 
   /** A frame rendered: any frame an action asked for has now been drawn. */
   frameRendered(): void {
+    this.pendingFrameExpired = false;
     if (!this.pendingFrame) return;
     this.pendingFrame = false;
+    if (this.frameTimer) clearTimeout(this.frameTimer);
+    this.frameTimer = null;
     this.changed();
   }
 
@@ -103,6 +135,7 @@ export class SceneIdleSignal implements IdleSignal<SceneIdleStatus> {
       idle: this.isIdle(),
       timestamp: Date.now(),
       pendingFrame: this.pendingFrame,
+      pendingFrameExpired: this.pendingFrameExpired,
       entitySetSettled: this.entitySetSettled(),
       holders: this.holds().map((reason) => ({ reason })),
     };
@@ -152,6 +185,8 @@ export class SceneIdleSignal implements IdleSignal<SceneIdleStatus> {
     this.disposed = true;
     if (this.quietTimer) clearTimeout(this.quietTimer);
     this.quietTimer = null;
+    if (this.frameTimer) clearTimeout(this.frameTimer);
+    this.frameTimer = null;
     this.listeners.clear();
   }
 

@@ -1501,6 +1501,8 @@ export function createHandlers(
   // Signals a producer registered on the registry (a 3D scene's frame and
   // loading signal) join this detector, now and as they come and go, so the
   // idle routes and the executor's `waitAfter` wait on them too.
+  // Never detached: the handlers have no teardown, and the detector lives as
+  // long as they do, so the registry holds it for the handlers' life.
   if (idleDetector && registry.getIdleSignals && registry.onIdleSignalsChanged) {
     idleDetector.attachRegistrySignals(registry as IdleSignalSource);
   }
