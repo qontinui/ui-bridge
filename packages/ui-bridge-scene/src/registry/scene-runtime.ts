@@ -30,7 +30,14 @@ import {
   worldTransform,
 } from '../provenance/provenance';
 import { readback, readbackAvailable } from '../readback/readback';
-import type { SceneEntityAction, SceneEntityEntry, SceneEntry, SceneWorldClock } from '../types';
+import type {
+  SceneEntityAction,
+  SceneEntityEntry,
+  SceneEntityRegistration,
+  SceneEntry,
+  SceneRegistrationIssue,
+  SceneWorldClock,
+} from '../types';
 import { SceneActionRefusal, finiteParam, vec3Param } from './refusal';
 import {
   extensionsFor,
@@ -90,6 +97,8 @@ export interface EntityRegistration {
   label: string;
   object: Object3D;
   actions?: readonly SceneEntityAction[];
+  /** `declared` (the default) or `auto`, as the scenes block serves it. */
+  registration?: SceneEntityRegistration;
 }
 
 interface EntityRecord extends EntityRegistration {
@@ -144,6 +153,8 @@ export class SceneRuntime implements MountedScene {
   private readonly entities = new Map<string, EntityRecord>();
   private readonly byObject = new WeakMap<Object3D, string>();
   private readonly extensions = new Map<string, SceneExtension>();
+  /** Each auto-registration source's refusals, keyed by the source. */
+  private readonly registrationIssues = new Map<object, readonly SceneRegistrationIssue[]>();
   private mounted = false;
   private measurements: MeasurementSet | null = null;
 
@@ -274,6 +285,26 @@ export class SceneRuntime implements MountedScene {
       skipRemountCache: true,
     });
     this.publishElementIds();
+  }
+
+  /** True when an entity with id `id` is registered. */
+  hasEntity(id: string): boolean {
+    return this.entities.has(id);
+  }
+
+  /** The object entity `id` is registered with, or `null`. */
+  entityObject(id: string): Object3D | null {
+    return this.entities.get(id)?.object ?? null;
+  }
+
+  /**
+   * Record what auto-registration source `source` refused, replacing what it
+   * reported before; an empty list clears it. The scenes block serves every
+   * source's issues as `registrationIssues`.
+   */
+  setRegistrationIssues(source: object, issues: readonly SceneRegistrationIssue[]): void {
+    if (issues.length === 0) this.registrationIssues.delete(source);
+    else this.registrationIssues.set(source, [...issues]);
   }
 
   private publishElementIds(): void {
@@ -425,6 +456,7 @@ export class SceneRuntime implements MountedScene {
         projectedBounds: measurement.projectedBounds,
         visibility: measurement.visibility,
         domOcclusion: measurement.domOcclusion,
+        registration: record.registration ?? 'declared',
       };
       if (measurement.occludedBy !== undefined) row.occludedBy = measurement.occludedBy;
       if (measurement.occludedPct !== undefined) row.occludedPct = measurement.occludedPct;
@@ -450,6 +482,7 @@ export class SceneRuntime implements MountedScene {
         timeControl: this.extensions.has('time'),
       },
       entities,
+      registrationIssues: [...this.registrationIssues.values()].flat(),
     };
   }
 
