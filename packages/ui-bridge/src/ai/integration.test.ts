@@ -9,7 +9,7 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { ElementState } from '../core/types';
-import { trustDeveloperContent } from '../core/redaction';
+import { scrubContentRequired, scrubValueRequired, verdictOf } from '../core/redaction';
 import type {
   DiscoveredElement,
   ActionExecutor,
@@ -32,6 +32,11 @@ import {
   describeDiff,
 } from './semantic-diff';
 import { createErrorContext, formatErrorContext, getBestRecoverySuggestion } from './error-context';
+
+// DOM-derived fixture fields (text, value, accessible name, label) are minted
+// through the real §4.6 scrubbers with the verdict an element outside any
+// redaction boundary gets, exactly as production mints them.
+const NOT_REDACTED = verdictOf(document.createElement('div'));
 
 // ============================================================================
 // Test Fixtures
@@ -62,17 +67,17 @@ function createMockElement(
   label: string,
   stateOverrides: Partial<ElementState> = {}
 ): DiscoveredElement {
-  // Text fields stand for state that was already scrubbed upstream.
+  // DOM-derived fields are minted through the real scrubbers (NOT_REDACTED).
   return {
     id,
     type,
-    label: trustDeveloperContent(label),
+    label: scrubContentRequired(label, NOT_REDACTED),
     tagName: type === 'button' ? 'button' : type === 'input' ? 'input' : 'div',
     role: type,
-    accessibleName: trustDeveloperContent(label),
+    accessibleName: scrubContentRequired(label, NOT_REDACTED),
     actions: type === 'button' ? ['click'] : type === 'input' ? ['type', 'clear', 'focus'] : [],
     state: createMockState({
-      textContent: trustDeveloperContent(label),
+      textContent: scrubContentRequired(label, NOT_REDACTED),
       ...stateOverrides,
     }),
     registered: true,
@@ -1018,13 +1023,15 @@ describe('AI Module Integration: Semantic Diff', () => {
 
     it('should detect value changes in inputs', () => {
       const elements1 = [
-        createMockElement('input', 'input', 'Email', { value: trustDeveloperContent('') }),
+        createMockElement('input', 'input', 'Email', {
+          value: scrubValueRequired('', NOT_REDACTED),
+        }),
       ];
       const snapshot1 = snapshotManager.createSnapshot(createControlSnapshot(elements1));
 
       const elements2 = [
         createMockElement('input', 'input', 'Email', {
-          value: trustDeveloperContent('test@example.com'),
+          value: scrubValueRequired('test@example.com', NOT_REDACTED),
         }),
       ];
       const snapshot2 = snapshotManager.createSnapshot(createControlSnapshot(elements2));
@@ -1040,14 +1047,14 @@ describe('AI Module Integration: Semantic Diff', () => {
     it('should detect text content changes', () => {
       const elements1 = [
         createMockElement('status', 'button', 'Loading', {
-          textContent: trustDeveloperContent('Loading...'),
+          textContent: scrubContentRequired('Loading...', NOT_REDACTED),
         }),
       ];
       const snapshot1 = snapshotManager.createSnapshot(createControlSnapshot(elements1));
 
       const elements2 = [
         createMockElement('status', 'button', 'Complete', {
-          textContent: trustDeveloperContent('Complete!'),
+          textContent: scrubContentRequired('Complete!', NOT_REDACTED),
         }),
       ];
       const snapshot2 = snapshotManager.createSnapshot(createControlSnapshot(elements2));

@@ -10,7 +10,12 @@ import type { ControlSnapshot } from '../control/types';
 import type { SemanticSnapshotManager } from './semantic-snapshot';
 import type { CompositeIdleDetector } from '../idle';
 import { __resetGlobalBookmarkStoreForTest } from './bookmarks';
-import { trustDeveloperContent } from '../core/redaction';
+import { scrubContentRequired, verdictOf } from '../core/redaction';
+
+// DOM-derived fixture fields (text, value, accessible name, label) are minted
+// through the real §4.6 scrubbers with the verdict an element outside any
+// redaction boundary gets, exactly as production mints them.
+const NOT_REDACTED = verdictOf(document.createElement('div'));
 
 // ============================================================================
 // Tauri event mock (Phase 2a) — shared state captured across hoisted vi.mock
@@ -68,11 +73,13 @@ function createMockSnapshot(
       title: 'Test Page',
       activeModals: [],
     },
-    // Text fields stand for state that was already scrubbed upstream.
+    // Every Scrubbed field goes through the real content scrubber (NOT_REDACTED),
+    // including description: semantic-snapshot.ts convertElement mints it with
+    // scrubContentRequired against the element's verdict.
     elements: elements.map((el) => ({
       id: el.id,
       type: el.type ?? 'button',
-      label: trustDeveloperContent(el.id),
+      label: scrubContentRequired(el.id, NOT_REDACTED),
       tagName: 'button',
       actions: ['click'],
       state: {
@@ -83,10 +90,10 @@ function createMockSnapshot(
         ariaBusy: false,
         focused: false,
         rect: { x: 0, y: 0, width: 100, height: 30, top: 0, right: 100, bottom: 30, left: 0 },
-        textContent: trustDeveloperContent(el.textContent ?? ''),
+        textContent: scrubContentRequired(el.textContent ?? '', NOT_REDACTED),
       },
       registered: true,
-      description: trustDeveloperContent(el.description ?? el.id),
+      description: scrubContentRequired(el.description ?? el.id, NOT_REDACTED),
       aliases: [],
       suggestedActions: [],
       category: 'interactive' as const,
@@ -1386,7 +1393,7 @@ describe('ChangeTracker', () => {
           {
             id: 'btn-1',
             type: 'button',
-            label: trustDeveloperContent('Save'),
+            label: scrubContentRequired('Save', NOT_REDACTED),
             actions: ['click'],
             state: {
               visible: true,

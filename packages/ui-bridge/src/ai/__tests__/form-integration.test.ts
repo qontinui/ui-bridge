@@ -25,9 +25,14 @@ import type { ElementState } from '../../core/types';
 import {
   scrubValue,
   scrubValueRequired,
-  trustDeveloperContent,
+  scrubContentRequired,
   verdictOf,
 } from '../../core/redaction';
+
+// DOM-derived fixture fields (text, value, accessible name, label) are minted
+// through the real §4.6 scrubbers with the verdict an element outside any
+// redaction boundary gets, exactly as production mints them.
+const NOT_REDACTED = verdictOf(document.createElement('div'));
 
 // ============================================================================
 // Helpers
@@ -166,7 +171,7 @@ function toDiscoveryElement(
         ariaBusy: false,
         focused: document.activeElement === element,
         rect: { x: 0, y: 0, width: 100, height: 30, top: 0, right: 100, bottom: 30, left: 0 },
-        // Mint the way the registry's state builder does: scrub each value-bearing
+        // Mint as core/element-state.ts does (readScrubbedValue): scrub each value-bearing
         // field against the element's own verdict (none of these fixtures is
         // inside a boundary, so the values pass through unchanged).
         value: scrubValue(value, element),
@@ -550,10 +555,10 @@ describe('Adapter registry', () => {
           fields: [
             {
               id: 'mock-field',
-              // Adapter output is already scrubbed by the adapter itself.
-              label: trustDeveloperContent('Mock Field'),
+              // Minted the way the adapters do: scrubContentRequired / scrubValueRequired.
+              label: scrubContentRequired('Mock Field', NOT_REDACTED),
               type: 'text',
-              value: trustDeveloperContent('test'),
+              value: scrubValueRequired('test', NOT_REDACTED),
               valid: true,
               required: false,
               touched: false,
@@ -667,9 +672,9 @@ describe('Semantic snapshot with includeForms', () => {
           fields: [
             {
               id: 'name',
-              label: trustDeveloperContent('Name'),
+              label: scrubContentRequired('Name', NOT_REDACTED),
               type: 'text',
-              value: trustDeveloperContent('Alice'),
+              value: scrubValueRequired('Alice', NOT_REDACTED),
               valid: true,
               required: true,
               touched: true,

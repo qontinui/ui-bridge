@@ -12,12 +12,17 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { BackgroundObserver, type TimelineCapturePayload } from '../background-observer';
 import type { SemanticSnapshotManager } from '../semantic-snapshot';
 import type { ControlSnapshot } from '../../control/types';
-import { trustDeveloperContent } from '../../core/redaction';
+import { scrubContentRequired, verdictOf } from '../../core/redaction';
 import type { AIDiscoveredElement, SemanticSnapshot } from '../types';
 import {
   getGlobalActionWindowRegistry,
   resetGlobalActionWindowRegistry,
 } from '../../control/action-window-registry';
+
+// DOM-derived fixture fields (text, value, accessible name, label) are minted
+// through the real §4.6 scrubbers with the verdict an element outside any
+// redaction boundary gets, exactly as production mints them.
+const NOT_REDACTED = verdictOf(document.createElement('div'));
 
 interface ElementSpec {
   id: string;
@@ -32,7 +37,7 @@ function element(spec: ElementSpec): AIDiscoveredElement {
   return {
     id: spec.id,
     type: 'button',
-    label: trustDeveloperContent(spec.id),
+    label: scrubContentRequired(spec.id, NOT_REDACTED),
     tagName: 'button',
     actions: ['click'],
     state: {
@@ -43,10 +48,10 @@ function element(spec: ElementSpec): AIDiscoveredElement {
       ariaBusy: false,
       focused: false,
       rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
-      textContent: trustDeveloperContent(spec.text ?? spec.id),
+      textContent: scrubContentRequired(spec.text ?? spec.id, NOT_REDACTED),
     },
     registered: true,
-    description: trustDeveloperContent(spec.id),
+    description: scrubContentRequired(spec.id, NOT_REDACTED),
     aliases: [],
     suggestedActions: [],
     category: spec.category ?? 'interactive',

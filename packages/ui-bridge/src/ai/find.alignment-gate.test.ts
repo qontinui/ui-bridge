@@ -32,7 +32,12 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { find } from './find';
 import { SearchEngine } from './search-engine';
 import type { RegisteredElement, ElementState } from '../core/types';
-import { trustDeveloperContent } from '../core/redaction';
+import { scrubContentRequired, verdictOf } from '../core/redaction';
+
+// DOM-derived fixture fields (text, value, accessible name, label) are minted
+// through the real §4.6 scrubbers with the verdict an element outside any
+// redaction boundary gets, exactly as production mints them.
+const NOT_REDACTED = verdictOf(document.createElement('div'));
 
 function defaultState(): ElementState {
   return {
@@ -43,7 +48,7 @@ function defaultState(): ElementState {
     ariaBusy: false,
     focused: false,
     checked: false,
-    textContent: trustDeveloperContent(''),
+    textContent: scrubContentRequired('', NOT_REDACTED),
     rect: { x: 0, y: 0, width: 200, height: 30, top: 0, right: 200, bottom: 30, left: 0 },
   };
 }
