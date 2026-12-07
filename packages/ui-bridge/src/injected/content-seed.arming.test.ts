@@ -508,6 +508,121 @@ it('a control and a heading whose peer rows are removed during the seed get thei
   expect(categoriesOf(heading)).toEqual(['content']);
 });
 
+it('a seed leaves no registry listener behind, when it completes and when a registration throws', () => {
+  document.body.innerHTML = '<div id="app"><button>Apply</button></div>';
+  const app = document.getElementById('app')!;
+  const registry = new UIBridgeRegistry();
+  const realOn = registry.on.bind(registry);
+  let subscribed = 0;
+  let live = 0;
+  vi.spyOn(registry, 'on').mockImplementation(((
+    type: Parameters<typeof realOn>[0],
+    listener: Parameters<typeof realOn>[1]
+  ) => {
+    const off = realOn(type, listener);
+    subscribed++;
+    live++;
+    let released = false;
+    return () => {
+      if (!released) live--;
+      released = true;
+      off();
+    };
+  }) as typeof registry.on);
+  const tracked = new Map<HTMLElement, string>();
+
+  seedRegistryFromDom(registry, app, { tracked });
+  expect(subscribed).toBeGreaterThan(0);
+  expect(live).toBe(0);
+
+  const later = document.createElement('button');
+  later.textContent = 'Recalculate';
+  app.appendChild(later);
+  vi.spyOn(registry, 'registerElement').mockImplementationOnce(() => {
+    throw new Error('registration failed');
+  });
+  const before = subscribed;
+  expect(() => seedRegistryFromDom(registry, app, { tracked })).toThrow('registration failed');
+  expect(subscribed).toBeGreaterThan(before);
+  expect(live).toBe(0);
+});
+
+it('a node two peer rows hold, whose first row is removed during the seed, keeps the second and gets no row from the seeder', () => {
+  document.body.innerHTML =
+    '<div id="app"><button id="a">Apply</button><button id="x">Recalculate</button>' +
+    '<h2 id="h">Quarterly results</h2></div>';
+  const app = document.getElementById('app')!;
+  const [first, control, heading] = ['a', 'x', 'h'].map((id) => document.getElementById(id)!);
+  const registry = new UIBridgeRegistry();
+  for (const [element, name] of [
+    [control, 'x'],
+    [heading, 'h'],
+  ] as const) {
+    registry.registerElement(`peer-${name}1`, element, { label: 'Peer' });
+    registry.registerElement(`peer-${name}2`, element, { label: 'Peer' });
+  }
+  let fired = false;
+  registry.on<{ id: string }>('element:registered', (event) => {
+    if (fired || registry.getElement(event.data.id)?.element !== first) return;
+    fired = true;
+    registry.unregisterElement('peer-x1', undefined, control);
+    registry.unregisterElement('peer-h1', undefined, heading);
+  });
+
+  stop = observeAndSeed(registry, app, { debounceMs: 0 });
+
+  expect(fired).toBe(true);
+  expect(rowIds(registry, control)).toEqual(['peer-x2']);
+  expect(rowIds(registry, heading)).toEqual(['peer-h2']);
+});
+
+it('an image refused while a peer row held it gets its row in the same seed once a listener removes that row', () => {
+  document.body.innerHTML = '<div id="app"></div>';
+  const app = document.getElementById('app')!;
+  const first = makeImage({ alt: 'First', src: '/first.png', natural: [100, 100], parent: app });
+  const image = makeImage({ alt: 'Logo', src: '/logo.png', natural: [100, 100], parent: app });
+  const registry = new UIBridgeRegistry();
+  registry.registerElement('peer-image', image, { label: 'Peer' });
+  let fired = false;
+  registry.on<{ id: string }>('element:registered', (event) => {
+    if (fired || registry.getElement(event.data.id)?.element !== first) return;
+    fired = true;
+    registry.unregisterElement('peer-image', undefined, image);
+  });
+
+  stop = observeAndSeed(registry, app, { debounceMs: 0 });
+
+  expect(fired).toBe(true);
+  expect(registry.getAllMediaElements().filter((e) => e.element === image)).toHaveLength(1);
+});
+
+it('an id a listener registers during the seed is not the one the seeder derives for a later control', () => {
+  document.body.innerHTML =
+    '<div id="app"><button id="a">Apply</button><button id="c">Recalculate</button></div>';
+  const app = document.getElementById('app')!;
+  const [first, later] = ['a', 'c'].map((id) => document.getElementById(id)!);
+  // The id the seeder derives for the later control, read from a seed of its own.
+  const probe = new UIBridgeRegistry();
+  seedRegistryFromDom(probe, app);
+  const derived = rowIds(probe, later)[0];
+  expect(derived).toBeDefined();
+  const outside = document.createElement('div');
+  document.body.appendChild(outside);
+  const registry = new UIBridgeRegistry();
+  let fired = false;
+  registry.on<{ id: string }>('element:registered', (event) => {
+    if (fired || registry.getElement(event.data.id)?.element !== first) return;
+    fired = true;
+    registry.registerElement(derived, outside, { label: 'Peer' });
+  });
+
+  stop = observeAndSeed(registry, app, { debounceMs: 0 });
+
+  expect(fired).toBe(true);
+  expect(registry.getElement(derived)?.element).toBe(outside);
+  expect(rowIds(registry, later)).toEqual([`${derived}-2`]);
+});
+
 it.each(PEER_SHAPES)(
   '%s element a peer re-registers under an id of its own keeps that one row',
   (_kind, make) => {

@@ -120,36 +120,59 @@ function isActionable(item: DOMFallbackElementRef): boolean {
 }
 
 /**
- * Which row holds each element, for the length of one seed. Read from the
- * registry once when the seed begins (a geometry row holds only its host,
- * never the node), then fed by every registration while the seed runs: the
- * seeder's own, and any a registry listener makes during it. One lookup per
+ * Which rows hold each element, and which ids are taken, for the length of one
+ * seed. Read from the registry once when the seed begins (a geometry row holds
+ * only its host, never the node), then kept current by the registry's events
+ * while the seed runs: every registration, the seeder's own and any a registry
+ * listener makes during it, and every unregistration. One lookup per
  * candidate, where a scan of the registry per candidate made a seed grow with
  * the square of the page.
  */
 interface RowIndex {
-  /** The id of a row that holds `element` now: the index's hit, checked against the registry, so a row removed since reads as none. */
+  /**
+   * The id of a live row that holds `element`: each row the index has seen
+   * holding it is checked against the registry, so when one is removed
+   * during the seed another that still holds the node answers.
+   */
   holding(element: HTMLElement): string | undefined;
-  /** Stop hearing registrations: the seed is over. */
+  /** Every id a row holds now: the ids the interactive pass derives avoid them. */
+  readonly usedIds: ReadonlySet<string>;
+  /** Stop hearing the registry: the seed is over. */
   dispose(): void;
 }
 
 function createRowIndex(registry: UIBridgeRegistry): RowIndex {
-  const rowOf = new Map<Element, string>();
-  const holding = (element: HTMLElement): string | undefined => {
-    const id = rowOf.get(element);
-    return id !== undefined && registry.getElement(id)?.element === element ? id : undefined;
-  };
+  const rowsOf = new Map<Element, Set<string>>();
+  const usedIds = new Set<string>();
   const add = (row: RegisteredElement | undefined): void => {
-    if (row && !isGeometryElement(row) && holding(row.element) === undefined) {
-      rowOf.set(row.element, row.id);
+    if (!row) return;
+    usedIds.add(row.id);
+    if (isGeometryElement(row)) return;
+    let ids = rowsOf.get(row.element);
+    if (!ids) rowsOf.set(row.element, (ids = new Set()));
+    ids.add(row.id);
+  };
+  const holding = (element: HTMLElement): string | undefined => {
+    for (const id of rowsOf.get(element) ?? []) {
+      if (registry.getElement(id)?.element === element) return id;
     }
+    return undefined;
   };
   for (const row of registry.getAllElements()) add(row);
-  const off = registry.on<{ id: string }>('element:registered', (event) =>
+  const offRegistered = registry.on<{ id: string }>('element:registered', (event) =>
     add(registry.getElement(event.data.id))
   );
-  return { holding, dispose: off };
+  const offUnregistered = registry.on<{ id: string }>('element:unregistered', (event) => {
+    if (registry.getElement(event.data.id) === undefined) usedIds.delete(event.data.id);
+  });
+  return {
+    holding,
+    usedIds,
+    dispose: () => {
+      offRegistered();
+      offUnregistered();
+    },
+  };
 }
 
 /**
@@ -194,10 +217,9 @@ function seedWithIndex(
       return result;
     });
 
-  // Seed the used-id set from both the registry's current contents and any
-  // ids this seeder assigned on prior passes, so collisions disambiguate
-  // deterministically across re-seeds.
-  const usedIds = new Set<string>(registry.getAllElements().map((e) => e.id));
+  // The ids rows hold now, kept current through the seed (another registrar's
+  // registrations during it included), so a derived id never lands on one.
+  const usedIds = index.usedIds;
   const rowHolding = index.holding;
   // Candidates refused for their own opacity, when someone asked for them.
   const ownOpacity: Element[] | null = options.onOpacityRefusals ? [] : null;
@@ -211,7 +233,7 @@ function seedWithIndex(
       // content row has no actions, so left alone it could never be clicked.
       // Anything else this element holds stays as it is.
       if (registry.getElement(heldId)?.category !== 'content') continue;
-      if (registry.unregisterElement(heldId, undefined, item.element)) usedIds.delete(heldId);
+      registry.unregisterElement(heldId, undefined, item.element);
       tracked?.delete(item.element);
     } else {
       // A mapping whose row is no longer this element's is stale and dropped:
@@ -258,7 +280,6 @@ function seedWithIndex(
       origin: 'auto',
     });
 
-    usedIds.add(reg.id);
     tracked?.set(item.element, reg.id);
     registered++;
   }
@@ -285,8 +306,17 @@ function seedWithIndex(
   // opacity is read once), and the registrations, which emit to subscriber
   // code, run after it. A pass reads only as many admitted candidates as the
   // cap leaves room for, as the one-at-a-time loop stopped at the cap; it runs
-  // again only when a registration yields no id.
+  // again only when a registration yields no id or the re-check before it
+  // skips an image.
   let mediaCount = registry.getAllMediaElements().length;
+  // Whether a row other than this seeder's own holds `el` (with no `tracked`
+  // map, any row), and the images the pass refused for that.
+  const heldByAnother = (el: HTMLElement): boolean => {
+    const heldId = tracked?.get(el);
+    const own = heldId !== undefined && registry.getElement(heldId)?.element === el;
+    return !own && rowHolding(el) !== undefined;
+  };
+  const heldElsewhere: HTMLElement[] = [];
   let nextMedia = 0;
   while (nextMedia < media.length && mediaCount < MAX_SEEDED_MEDIA) {
     const room = MAX_SEEDED_MEDIA - mediaCount;
@@ -297,6 +327,7 @@ function seedWithIndex(
         if (shouldRegisterMedia(el, {}, isRegistered)) admitted.push(el);
         else if (ownOpacity && mediaRefusedForOwnOpacityAlone(el, isRegistered))
           ownOpacity.push(el);
+        else if (heldByAnother(el)) heldElsewhere.push(el);
       }
     });
     for (const el of admitted) {
@@ -358,6 +389,20 @@ function seedWithIndex(
   // The pass's whole refused set, so it replaces the previous pass's: a refused
   // element that has since got a row, or left the page, is no longer counted.
   registry.reportContentDropped(SEED_DROP_SOURCE, refused);
+
+  // An image the media pass refused because another registrar's row held it,
+  // whose row a listener has removed during this seed, is read again now, as
+  // the interactive and content passes read theirs at registration, rather
+  // than at the next seed.
+  for (const el of heldElsewhere) {
+    if (mediaCount >= MAX_SEEDED_MEDIA) break;
+    if (isRegistered(el) || !shouldRegisterMedia(el, {}, isRegistered)) continue;
+    const id = registerMediaInRegistry(registry, el);
+    if (id === null) continue;
+    tracked?.set(el, id);
+    mediaCount++;
+    registered++;
+  }
 
   // The seed read every candidate under the root, so the watch may disarm too,
   // and what it refused for an opacity of 0 is complete.
