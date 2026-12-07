@@ -238,7 +238,7 @@ describe('time control: provenance and an asynchronous clock', () => {
     expect(m.scene().provenance.frame).toBe(2);
   });
 
-  it('ends a pending step at its next frame when the control is disposed, and holds the busy guard per clock', async () => {
+  it('ends a pending step at the next clock answer when the control is disposed, and holds the busy guard per clock', async () => {
     const clock = createAsyncFixtureClock(0, { delayMs: 20 });
     const { m } = await setup(clock);
     await invoke(m, 'scene:city', 'time.freeze');
@@ -332,5 +332,7 @@ describe('time control: provenance and an asynchronous clock', () => {
     const answer = await freezing;
     expect([answer.success, answer.code]).toEqual([false, 'time_control_detached']);
     expect(m.scene().provenance.frozen).toBe(false);
+    // The detach asked the clock to resume after its freeze.
+    await vi.waitFor(() => expect(clock.calls).toEqual(['freeze', 'resume']));
   });
 });
