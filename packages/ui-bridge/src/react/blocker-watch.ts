@@ -1,40 +1,53 @@
 /**
- * Watchers for an `opacity: 0` ancestor that `useAutoRegister`'s observer and
- * fade listeners cannot hear.
+ * Watchers for an `opacity: 0` ancestor whose lifting the discovery observers
+ * cannot hear: `useAutoRegister`'s, and the injected seeder's
+ * (`injected/seed-registry.ts` `observeAndSeed`).
  *
  * The discovery gates refuse an element an ancestor paints away
- * (`core/composed-tree.ts` `paintedAwayByAncestor`), and the hook re-reads a
- * refused element when something it hears changes: an attribute under its
- * root (the `MutationObserver`), or an opacity transition or a CSS animation
- * ending under its root (the capture-phase fade listeners). Two places on a
- * paint-parent chain are outside all of that:
+ * (`core/composed-tree.ts` `paintedAwayByAncestor`), and discovery reads a
+ * refused element again when something it hears changes: an attribute under
+ * its root (its `MutationObserver`), or, in the hook, an opacity transition or
+ * a CSS animation ending under its root (capture-phase fade listeners). Three
+ * kinds of change are outside all of that:
  *
- * - The root itself, or ABOVE it: `<body>` (the default root), `<html>`, or
- *   an app-shell element above a custom root. An anti-flicker snippet hides
- *   the page that way: a class on `<html>`, or a `<style>body{opacity:0}</style>`
- *   in `<head>` that is later removed. The root's own attributes are observed,
- *   but a stylesheet change in `<head>` is not.
- * - INSIDE a shadow tree: a light-DOM control slotted under a shadow-internal
- *   wrapper. The observer does not enter shadow trees, and a `transitionend`
- *   there is not composed, so it never reaches the root.
+ * - A STYLESHEET in `<head>` that hides a blocker anywhere, under the root or
+ *   not. Anti-flicker snippets lift their hide this way: Adobe at.js removes
+ *   the `<style>` it added (`body { opacity: 0 }`, or a region such as
+ *   `#container-1 { opacity: 0 }`). Only the REMOVAL of a `<style>` or a
+ *   stylesheet `<link>`, or a change to one's `disabled`, `media` or `href`,
+ *   is heard. An addition, and text a CSS-in-JS library appends to a
+ *   `<style>`, are not: such a library may append as components mount, and a
+ *   control an added rule reveals is read by the next scan.
+ * - A blocker that is the root itself or ABOVE it: `<body>` (the default
+ *   root), `<html>` (Google Optimize's `async-hide` class), an app-shell
+ *   element above a custom root. Each of the root's ancestors' attributes is
+ *   observed, and the document's fade ends on those ancestors are heard.
+ * - A blocker INSIDE a shadow tree: a light-DOM control slotted under a
+ *   shadow-internal wrapper. The root's observer does not enter shadow trees,
+ *   and a `transitionend` there is not composed, so it never reaches the root.
+ *   The shadow root's attribute changes, the `<style>` / `<link>` nodes added
+ *   to or removed from it, its fade ends, and its HOST's attributes (a
+ *   `:host([open])` reveal) are heard. Text and other node churn is not.
  *
  * Each visibility pass hands its memo to {@link BlockerWatch.note}, which reads
- * the blockers from it with no style read (`opacityBlockers`) and arms a
- * watcher for each such place a blocker sits in. A watcher's notification
- * calls `onChange` (the hook's debounced full rescan). A watcher is disarmed by
+ * the blockers from it with no style read (`opacityBlockers`) and arms the
+ * watcher for each kind its blockers need: `<head>` for any blocker, the
+ * ancestors for one at or above the root, a shadow root's for one inside it. A
+ * notification calls `onChange` (the caller's rescan). A watcher is disarmed by
  * the first COMPLETE pass (one that read every candidate under the root) that
- * finds no blocker in its place; a partial pass (a mutation batch, a flush)
- * reads too few candidates to prove one gone, so it only arms. A page with no
- * such refusal arms nothing.
+ * finds no blocker of its kind; a partial pass (a mutation batch, a flush)
+ * reads too few candidates to prove one gone, so it only arms. A shadow
+ * watcher whose host left the document is released by any pass. A page with
+ * no ancestor refusal arms nothing.
  */
 
 import { composedAncestry, opacityBlockers, shadowRootOf } from '../core/composed-tree';
 
 export interface BlockerWatch {
   /**
-   * Arm a watcher for each place outside the root's light subtree that holds a
-   * blocker in `memo` (a visibility pass's memo), and when `complete`, disarm
-   * each watcher whose place holds none.
+   * Arm the watchers the blockers in `memo` (a visibility pass's memo) need,
+   * release any shadow watcher whose host is disconnected, and when
+   * `complete`, disarm each watcher no blocker needs.
    */
   note(memo: ReadonlyMap<Element, number> | undefined, complete: boolean): void;
   /** Disarm everything. */
@@ -61,19 +74,44 @@ function onFadeEnd(target: EventTarget, handler: (event: Event) => void): () => 
   };
 }
 
+const SHEET_SELECTOR = 'style, link[rel~="stylesheet"]';
+
+/** Whether `node` is, or holds, a `<style>` or a stylesheet `<link>`. */
+function isOrHoldsSheet(node: Node): boolean {
+  if (node.nodeType !== 1 /* ELEMENT_NODE */) return false;
+  const element = node as Element;
+  return element.matches(SHEET_SELECTOR) || element.querySelector(SHEET_SELECTOR) !== null;
+}
+
 /**
- * Watch the root's ancestors (each one's attributes), `<head>` (a stylesheet
- * added, removed or edited) and the document's fade ends on those ancestors.
+ * Watch `<head>` for a stylesheet that may have hidden a blocker going away:
+ * a `<style>` or stylesheet `<link>` removed, or its `disabled`, `media` or
+ * `href` changed. Additions and text changes are not heard.
  */
+function armHead(head: HTMLHeadElement, onChange: () => void): () => void {
+  const observer = new MutationObserver((records) => {
+    const lifts = records.some((record) =>
+      record.type === 'attributes'
+        ? (record.target as Element).matches(SHEET_SELECTOR)
+        : Array.from(record.removedNodes).some(isOrHoldsSheet)
+    );
+    if (lifts) onChange();
+  });
+  observer.observe(head, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['disabled', 'media', 'href'],
+  });
+  return () => observer.disconnect();
+}
+
+/** Watch the root's ancestors' attributes, and the document's fade ends on them. */
 function armAboveRoot(root: HTMLElement, onChange: () => void): () => void {
-  const doc = root.ownerDocument;
   const ancestors = composedAncestry(root).slice(1);
   const observer = new MutationObserver(onChange);
   for (const ancestor of ancestors) observer.observe(ancestor, { attributes: true });
-  if (doc.head) {
-    observer.observe(doc.head, { childList: true, subtree: true, characterData: true });
-  }
-  const removeFadeEnd = onFadeEnd(doc, (event) => {
+  const removeFadeEnd = onFadeEnd(root.ownerDocument, (event) => {
     if (isFadeEnd(event) && ancestors.includes(event.target as Element)) onChange();
   });
   return () => {
@@ -82,15 +120,22 @@ function armAboveRoot(root: HTMLElement, onChange: () => void): () => void {
   };
 }
 
-/** Watch everything in `shadow`: its mutations and its (non-composed) fade ends. */
+/**
+ * Watch a shadow root: its attribute changes, a `<style>` or `<link>` added to
+ * or removed from it, its host's attributes, and its (non-composed) fade ends.
+ */
 function armShadowRoot(shadow: ShadowRoot, onChange: () => void): () => void {
-  const observer = new MutationObserver(onChange);
-  observer.observe(shadow, {
-    attributes: true,
-    childList: true,
-    characterData: true,
-    subtree: true,
+  const observer = new MutationObserver((records) => {
+    const reveals = records.some(
+      (record) =>
+        record.type === 'attributes' ||
+        Array.from(record.addedNodes).some(isOrHoldsSheet) ||
+        Array.from(record.removedNodes).some(isOrHoldsSheet)
+    );
+    if (reveals) onChange();
   });
+  observer.observe(shadow, { attributes: true, childList: true, subtree: true });
+  observer.observe(shadow.host, { attributes: true });
   const removeFadeEnd = onFadeEnd(shadow, (event) => {
     if (isFadeEnd(event)) onChange();
   });
@@ -100,36 +145,52 @@ function armShadowRoot(shadow: ShadowRoot, onChange: () => void): () => void {
   };
 }
 
-/** The watch for the hook rooted at `root`; `onChange` runs on any notification. */
+/** The watch for discovery rooted at `root`; `onChange` runs on any notification. */
 export function createBlockerWatch(root: HTMLElement, onChange: () => void): BlockerWatch {
+  let disarmHead: (() => void) | null = null;
   let disarmAbove: (() => void) | null = null;
   const shadows = new Map<ShadowRoot, () => void>();
 
   return {
     note(memo, complete) {
+      // A removed host's shadow tree is not held, whatever pass this is.
+      for (const [shadow, disarm] of shadows) {
+        if (shadow.host.isConnected) continue;
+        disarm();
+        shadows.delete(shadow);
+      }
+
       let above = false;
       const inShadows = new Set<ShadowRoot>();
       const blockers = memo ? opacityBlockers(memo) : [];
-      if (blockers.length > 0) {
-        let ancestry: Set<Element> | undefined;
-        for (const blocker of blockers) {
-          // Below the root: the root observer and fade listeners hear it.
-          if (blocker !== root && root.contains(blocker)) continue;
-          const shadow = shadowRootOf(blocker);
-          if (shadow) {
-            inShadows.add(shadow);
-            continue;
-          }
-          ancestry ??= new Set(composedAncestry(root));
-          if (ancestry.has(blocker)) above = true;
+      let ancestry: Set<Element> | undefined;
+      for (const blocker of blockers) {
+        // Below the root: the root observer and fade listeners hear it.
+        if (blocker !== root && root.contains(blocker)) continue;
+        const shadow = shadowRootOf(blocker);
+        if (shadow) {
+          if (shadow.host.isConnected) inShadows.add(shadow);
+          continue;
         }
+        ancestry ??= new Set(composedAncestry(root));
+        if (ancestry.has(blocker)) above = true;
       }
+
+      const head = root.ownerDocument.head;
+      if (blockers.length > 0 && !disarmHead && head) {
+        disarmHead = armHead(head, onChange);
+      } else if (complete && blockers.length === 0 && disarmHead) {
+        disarmHead();
+        disarmHead = null;
+      }
+
       if (above && !disarmAbove) {
         disarmAbove = armAboveRoot(root, onChange);
       } else if (complete && !above && disarmAbove) {
         disarmAbove();
         disarmAbove = null;
       }
+
       for (const shadow of inShadows) {
         if (!shadows.has(shadow)) shadows.set(shadow, armShadowRoot(shadow, onChange));
       }
@@ -142,6 +203,8 @@ export function createBlockerWatch(root: HTMLElement, onChange: () => void): Blo
       }
     },
     dispose() {
+      disarmHead?.();
+      disarmHead = null;
       disarmAbove?.();
       disarmAbove = null;
       for (const disarm of shadows.values()) disarm();
