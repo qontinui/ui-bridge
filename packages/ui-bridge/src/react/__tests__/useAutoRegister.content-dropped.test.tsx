@@ -77,10 +77,15 @@ describe('useAutoRegister: content rows a cap refused', () => {
     });
   });
   afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-    mockBridge = null;
-    document.body.innerHTML = '';
+    // The restore must run even when cleanup() throws, or the prototype spy
+    // leaks into the file's next test.
+    try {
+      cleanup();
+    } finally {
+      vi.restoreAllMocks();
+      mockBridge = null;
+      document.body.innerHTML = '';
+    }
   });
 
   it('before the first content pass the field is ABSENT; under the cap the pass states 0', async () => {
@@ -110,8 +115,8 @@ describe('useAutoRegister: content rows a cap refused', () => {
     // content timer) and the re-scan queues nothing.
     document.querySelector('p')!.textContent = '';
     view.rerender(<SlowHarness option={2} />);
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    expect(dropped()).toBe(0);
+    // The re-armed pass measures: UNKNOWN becomes 0 once it has run.
+    await waitForScan(() => expect(dropped()).toBe(0));
   });
 
   it('an unmounted hook withdraws its count', async () => {
