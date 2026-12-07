@@ -7552,9 +7552,11 @@ export function createHandlers(
       request: ControlBatchRequest
     ): Promise<APIResponse<ControlBatchResponse>> => {
       // The one batch contract (`../control/control-batch.ts`), run over this
-      // transport's own `executeElementAction` and `executeComponentAction`
-      // handlers — settle, rediscovery, undo recording and failure enrichment
-      // included — and the registry's snapshot. A failed or skipped step makes
+      // transport's own `executeElementAction` handler (settle, rediscovery,
+      // undo recording and failure enrichment included), its
+      // `executeComponentAction` handler (the action executor whole: effect
+      // class, dev-controls refusal and effect verification) and the
+      // registry's snapshot. A failed or skipped step makes
       // the BATCH a failure, with the full batch answer kept under `data`; it
       // used to be returned as `success({ results, completed, total })`
       // whatever its steps did.
