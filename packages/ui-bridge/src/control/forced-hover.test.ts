@@ -10,7 +10,7 @@
  * bookkeeping against computed style here.
  */
 
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import {
   forcePseudoState,
   getForcedPseudoState,
@@ -29,10 +29,105 @@ import {
   type ForcedPseudoElementSource,
 } from './forced-hover';
 import { composedAncestry } from '../core/composed-tree';
+import { track } from '../core/__tests__/tracked-run';
 
 const ATTR = 'data-ui-bridge-pseudo-hover';
 /** What every forceable `:hover` becomes. */
 const H = `:is(:hover,[${ATTR}])`;
+
+/**
+ * How long, in real time, a test's reset may take before it is called stuck.
+ * Generous on purpose. A reset that releases a hold waits at most for that
+ * hold's animations, bounded by its settle timeout (at most
+ * MAX_SETTLE_TIMEOUT_MS, 5 s), then one frame capped at 100 ms, so a reset
+ * that runs past this is behind a stranded call or on a stalled worker. It
+ * stays well under the 30 s hookTimeout in vitest.config.ts.
+ */
+const RESET_DEADLINE_MS = 10_000;
+// Captured at load, before any test installs a fake clock, so the reset's
+// deadline below is real time even when a fake clock is still installed.
+const realSetTimeout = setTimeout;
+const realClearTimeout = clearTimeout;
+/**
+ * Set once a reset misses its deadline: from then on every test in this file
+ * fails at once. Cleared again if that reset finishes cleanly after all; if it
+ * finishes by failing, it stays set, to an error that carries that failure.
+ */
+let resetStuck: Error | undefined;
+/** The reset that missed its deadline, until the next test has waited on it once. */
+let lateReset: Promise<void> | undefined;
+
+/**
+ * `__resetForcedPseudoStateForTest`, bounded in real time. The reset runs
+ * through the module's serialized queue, so a call stranded on a promise that
+ * never settles (a rescan with no budget at all) holds the queue for good,
+ * and the reset, and every later forcePseudoState in this file, would wait
+ * behind it until each one timed out. After RESET_DEADLINE_MS this gives up
+ * and says what it measured, and the `beforeEach` below fails every later test
+ * at once instead of letting each one hang. A reset that was only slow and
+ * finishes cleanly later clears the latch; one that finishes by failing keeps
+ * it, with that failure added. The next test waits one more deadline for
+ * either, since every later test would otherwise fail within milliseconds,
+ * long before a late reset could finish. This cannot free the queue: that
+ * would take a production-side hard reset, which these tests do not add.
+ */
+async function resetForcedPseudoState(): Promise<void> {
+  if (resetStuck) return;
+  const reset = __resetForcedPseudoStateForTest();
+  let deadline: ReturnType<typeof realSetTimeout> | undefined;
+  try {
+    await Promise.race([
+      reset,
+      new Promise<never>((_, reject) => {
+        deadline = realSetTimeout(() => {
+          const stuck = new Error(
+            `forced-hover reset did not finish within ${RESET_DEADLINE_MS} ms of real time (a call stranded in the queue, or a stalled worker)`
+          );
+          resetStuck = stuck;
+          // Slow, not stranded: if it finishes cleanly after all, un-latch. If
+          // it finishes by failing, keep the latch but say so, on a new error.
+          // Amending `stuck` would print nowhere: vitest has already reported
+          // it, with its stack fixed under the first message, and it merges
+          // every later failure with that same stack into that one report.
+          lateReset = reset.then(
+            () => {
+              if (resetStuck === stuck) resetStuck = undefined;
+            },
+            (error: unknown) => {
+              if (resetStuck !== stuck) return;
+              const failed = new Error(
+                `${stuck.message}; it then finished, and failed: ${error instanceof Error ? error.message : String(error)}`
+              );
+              (failed as { cause?: unknown }).cause = error;
+              resetStuck = failed;
+            }
+          );
+          reject(stuck);
+        }, RESET_DEADLINE_MS);
+      }),
+    ]);
+  } finally {
+    realClearTimeout(deadline);
+  }
+}
+
+beforeEach(async () => {
+  // Once only: a stranded call costs one more deadline, then every later
+  // test fails at once again.
+  if (lateReset) {
+    const late = lateReset;
+    lateReset = undefined;
+    let grace: ReturnType<typeof realSetTimeout> | undefined;
+    await Promise.race([
+      late,
+      new Promise<void>((done) => {
+        grace = realSetTimeout(done, RESET_DEADLINE_MS);
+      }),
+    ]);
+    realClearTimeout(grace);
+  }
+  if (resetStuck) throw resetStuck;
+});
 
 describe('rewritePseudoSelector — the rewrite grammar', () => {
   const table: Array<[string, string | null]> = [
@@ -138,11 +233,16 @@ describe('forcePseudoState — bookkeeping (jsdom)', () => {
 
   afterEach(async () => {
     vi.useRealTimers();
-    await __resetForcedPseudoStateForTest();
-    style?.remove();
-    root?.remove();
-    style = null;
-    root = null;
+    try {
+      await resetForcedPseudoState();
+    } finally {
+      // Even when the reset fails: a later test may run after a late reset
+      // clears the latch, and must not find this test's nodes still there.
+      style?.remove();
+      root?.remove();
+      style = null;
+      root = null;
+    }
   });
 
   const sheetText = (): string =>
@@ -367,7 +467,7 @@ describe('forcePseudoState — bookkeeping (jsdom)', () => {
 
 describe('the hold is one per page, not one per bundle', () => {
   afterEach(async () => {
-    await __resetForcedPseudoStateForTest();
+    await resetForcedPseudoState();
   });
 
   const KEY = Symbol.for(`ui-bridge.forcedPseudo@v${FORCED_PSEUDO_STATE_VERSION}`);
@@ -496,9 +596,12 @@ describe('the hold is one per page, not one per bundle', () => {
 describe('releaseAfter — which dispatches release the hold', () => {
   let root: HTMLDivElement | null = null;
   afterEach(async () => {
-    await __resetForcedPseudoStateForTest();
-    root?.remove();
-    root = null;
+    try {
+      await resetForcedPseudoState();
+    } finally {
+      root?.remove();
+      root = null;
+    }
   });
 
   async function held(): Promise<void> {
@@ -623,11 +726,50 @@ describe('forcePseudoState — the discovery rescan (Phase 5a, jsdom)', () => {
   }
 
   afterEach(async () => {
-    await __resetForcedPseudoStateForTest();
-    style?.remove();
-    root?.remove();
-    style = null;
-    root = null;
+    // Run the fake clock out BEFORE restoring real timers. A fake-clock test
+    // that fails mid-call leaves its forcePseudoState waiting on a fake timer
+    // while it holds the module's serialized queue; restoring real timers
+    // would discard that timer, and the reset below would wait behind the
+    // stranded call for good. Running every pending fake timer lets the call
+    // finish however late its budget runs. A runaway chain makes
+    // runAllTimersAsync throw at vitest's loop limit; that error is held, real
+    // timers are restored and the reset still runs, so it fails this hook
+    // instead of leaking the clock.
+    let drainFailed = false;
+    let drainError: unknown;
+    try {
+      if (vi.isFakeTimers()) await vi.runAllTimersAsync();
+    } catch (error) {
+      // Name the hook: vitest reports a hook's error under the test it ran
+      // after, with a stack that points into the timer callback.
+      if (error instanceof Error) {
+        error.message = `discovery-rescan afterEach, running the fake clock out: ${error.message}`;
+      }
+      drainFailed = true;
+      drainError = error;
+    }
+    vi.useRealTimers();
+    try {
+      await resetForcedPseudoState();
+    } catch (resetError) {
+      // A runaway inside the stranded call itself leaves the queue held, so
+      // the reset fails too. Keep the drain's cause on its error: that error
+      // is the latched `resetStuck`, so every later test that fails on it
+      // names the real cause as well.
+      if (drainFailed && resetError instanceof Error) {
+        resetError.message += ` (after ${drainError instanceof Error ? drainError.message : String(drainError)})`;
+        // vitest prints a `cause`, so the drain's stack (the runaway timer's
+        // callback) is kept as well as its message.
+        (resetError as { cause?: unknown }).cause ??= drainError;
+      }
+      throw resetError;
+    } finally {
+      style?.remove();
+      root?.remove();
+      style = null;
+      root = null;
+    }
+    if (drainFailed) throw drainError;
   });
 
   it('rescans once before the `before` snapshot and once after the settle, and never on release', async () => {
@@ -808,25 +950,49 @@ describe('forcePseudoState — the discovery rescan (Phase 5a, jsdom)', () => {
 
   it('a hanging rescan is bounded and reported as rescan-timeout', async () => {
     setup();
-    const started = Date.now();
-    const report = await forcePseudoState(el('header'), 'hover', {
-      registry: {
-        getAllElements: () => [{ id: 'header', element: el('header') }],
-        rescan: () => new Promise<{ rescanners: number }>(() => undefined),
-      },
+    // Fake time, not wall-clock time: each rescan's budget is a `setTimeout`
+    // measured with `performance.now()`, and the settle between the two calls
+    // waits one animation frame. Faking exactly those makes every reported
+    // duration exact.
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'performance', 'requestAnimationFrame'],
     });
-    const elapsed = Date.now() - started;
+    const run = track(
+      forcePseudoState(el('header'), 'hover', {
+        registry: {
+          getAllElements: () => [{ id: 'header', element: el('header') }],
+          rescan: () => new Promise<{ rescanners: number }>(() => undefined),
+        },
+      })
+    );
+    // Two bounded calls, not an unbounded wait: the baseline call is abandoned
+    // at its 250ms budget, the settle then waits one frame (fake frames fall on
+    // a 16ms grid, so the next one is at 256ms), and the post-settle call is
+    // abandoned at its own budget, 506ms in. Still pending 1ms before that ...
+    const settleFrameMs = 16 - (RESCAN_TIMEOUT_MS % 16); // fake rAF fires on a 16 ms grid
+    await vi.advanceTimersByTimeAsync(2 * RESCAN_TIMEOUT_MS + settleFrameMs - 1);
+    expect(run.state, run.why).toBe('pending');
+    // ... and settled at it.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run.state, run.why).toBe('fulfilled');
+    const report = await run.result;
     expect(report).toMatchObject({
       revealedComplete: false,
       revealedIncompleteReason: 'rescan-timeout',
+      rescanMs: 2 * RESCAN_TIMEOUT_MS,
+      settleMs: settleFrameMs,
     });
-    // Two bounded calls, not an unbounded wait.
-    expect(elapsed).toBeGreaterThanOrEqual(2 * RESCAN_TIMEOUT_MS - 20);
-    expect(elapsed).toBeLessThan(2 * RESCAN_TIMEOUT_MS + 1_000);
     expect(getForcedPseudoState()).not.toBeNull();
   });
 
   it('a rescan whose SYNCHRONOUS scan overruns the budget is rescan-timeout, though its registrations landed', async () => {
+    // This test busy-waits on `performance.now()`. On a fake clock leaked from
+    // an earlier test that clock never advances, and the loop below would spin
+    // past every timeout: refuse to start instead.
+    expect(
+      vi.isFakeTimers(),
+      'a fake clock leaked into this busy-wait test, whose loop would never end'
+    ).toBe(false);
     setup();
     const registered = new Map<string, Element>([['header', el('header')]]);
     let calls = 0;
@@ -853,6 +1019,10 @@ describe('forcePseudoState — the discovery rescan (Phase 5a, jsdom)', () => {
       revealedComplete: false,
       revealedIncompleteReason: 'rescan-timeout',
     });
+    // A lower bound on real time, and it stays: the busy loop above spins on the
+    // same `performance.now()` clock `runRescan` measures with, so the call is
+    // at least RESCAN_TIMEOUT_MS + 50 long by construction. Load can only
+    // lengthen it, never push it under.
     expect(report.rescanMs).toBeGreaterThanOrEqual(RESCAN_TIMEOUT_MS + 50);
     // Late, not lost: what it registered is still reported.
     expect(report.revealed).toEqual([expect.objectContaining({ id: 'late', appeared: true })]);
@@ -995,11 +1165,14 @@ describe('forcePseudoState — a reveal through an ancestor opacity (Phase 5d, j
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    await __resetForcedPseudoStateForTest();
-    style?.remove();
-    root?.remove();
-    style = null;
-    root = null;
+    try {
+      await resetForcedPseudoState();
+    } finally {
+      style?.remove();
+      root?.remove();
+      style = null;
+      root = null;
+    }
   });
 
   it('a registered child whose container fades in is revealed through effective-opacity alone (appeared: false)', async () => {

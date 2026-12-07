@@ -8,8 +8,9 @@
  * primary-button `buttons` mask a real browser sets while the button is held.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { performDragSequence } from './drag-sequence';
+import { track } from '../core/__tests__/tracked-run';
 
 // jsdom ships no PointerEvent. A minimal MouseEvent subclass is enough for the
 // sequence's `typeof PointerEvent === 'function'` gate, so the pointer half is
@@ -57,6 +58,7 @@ describe('performDragSequence', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     for (const t of types) document.removeEventListener(t, record);
     source.remove();
   });
@@ -99,10 +101,20 @@ describe('performDragSequence', () => {
   });
 
   it('waits stepDelay after every move, including before the drop hit-test', async () => {
-    const t0 = performance.now();
-    await run({ stepDelay: 40 });
-    // 3 steps → 3 waits. A version that skipped the last one (~80ms) fails.
-    expect(performance.now() - t0).toBeGreaterThanOrEqual(115);
+    // Fake time, not wall-clock time: every wait is a `setTimeout`, and only
+    // that (with `clearTimeout`) is faked, so the fake clock decides exactly
+    // when the drop lands.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const drag = track(run({ stepDelay: 40 }));
+    // 3 steps → 3 waits of 40ms. A version that skipped the last one would
+    // have dropped (and settled) at 80ms; 1ms short of 120ms it has not.
+    await vi.advanceTimersByTimeAsync(119);
+    expect(drag.state, drag.why).toBe('pending');
+    expect(seen.some((e) => e.type === 'mouseup')).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(drag.state, drag.why).toBe('fulfilled');
+    expect(seen[seen.length - 1].type).toBe('mouseup');
+    await drag.result;
   });
 
   it('marks moves as "no button changed" and held pointers with default pressure', async () => {
