@@ -32,6 +32,10 @@ export {
   setDefaultParamValidationMode,
   resetDefaultParamValidationMode,
 } from './param-schema';
+// The ONE param gate every custom-action door calls (plan
+// 2026-12-06-game-bridge-followups-scene-adapter, Phase 3).
+export { gateActionParams, ParamGateRefusalError } from './param-gate';
+export type { ParamGateSubject, ParamGateVerdict, ParamGateRefusal } from './param-gate';
 // The TYPES are re-exported by `./types` (which `export *`s above), the same
 // way `UiBridgeErrorCode` is — re-exporting them here too would be a duplicate
 // export.

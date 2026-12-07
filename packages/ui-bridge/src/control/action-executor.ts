@@ -98,11 +98,10 @@ import { ComponentActionUnavailableError } from '../core/component-action-unavai
 // Phase 2: the executor validates action params against the action's published
 // `paramSchema` before the handler runs. See `core/param-schema.ts` for the
 // documented subset and for why `warn` is the default mode.
-import {
-  validateActionParams,
-  formatParamValidationFailure,
-  getDefaultParamValidationMode,
-} from '../core/param-schema';
+import { getDefaultParamValidationMode } from '../core/param-schema';
+// Plan 2026-12-06-game-bridge-followups-scene-adapter, Phase 3: the ONE gate,
+// called at every door that dispatches a custom action.
+import { gateActionParams, ParamGateRefusalError, type ParamGateRefusal } from '../core/param-gate';
 // Shared key grammar — the ONE copy, also behind the document-scoped
 // `sendKeysToPage` page primitive. Keeping a private copy here is how the two
 // key paths would drift.
@@ -751,6 +750,55 @@ export class ElementKindRefusalError extends ActionValidationError {
     super(refusal.message);
     this.name = 'ElementKindRefusalError';
   }
+}
+
+/**
+ * The element doors' param gate: validate `params` against the custom
+ * action's published `paramSchema` in the process-wide mode
+ * (`getDefaultParamValidationMode()`; an element action carries no per-call
+ * options), and throw {@link ParamGateRefusalError} when it refuses. The
+ * outer catch in `executeAction` maps it to its `errorCode`; nothing was
+ * dispatched.
+ */
+function assertParamsPassGate(
+  custom: { paramSchema?: Record<string, unknown> },
+  action: string,
+  params: unknown,
+  ownerId: string
+): void {
+  const gate = gateActionParams(custom.paramSchema, params, getDefaultParamValidationMode(), {
+    action,
+    ownerKind: 'element',
+    ownerId,
+  });
+  if (!gate.ok) throw new ParamGateRefusalError(gate);
+}
+
+/**
+ * The `failureDetails` of a param-gate refusal (`core/param-gate.ts`), shared
+ * by the component path and the element paths so the two answer one shape:
+ * `UB-ACTION-REJECTED` with `invalidParams`, or `UB-VALIDATION-ERROR` naming
+ * the schema fault.
+ */
+function paramGateFailureDetails(
+  refusal: ParamGateRefusal,
+  ownerId: string,
+  action: string,
+  startTime: number
+) {
+  if (refusal.errorCode === 'UB-ACTION-REJECTED') {
+    return buildActionFailureDetails('UB-ACTION-REJECTED', refusal.message, {
+      elementId: ownerId,
+      context: { action, invalidParams: refusal.invalidParams },
+      invalidParams: refusal.invalidParams,
+      durationMs: performance.now() - startTime,
+    });
+  }
+  return buildActionFailureDetails('UB-VALIDATION-ERROR', refusal.message, {
+    elementId: ownerId,
+    context: { action, paramSchemaFault: refusal.paramSchemaFault },
+    durationMs: performance.now() - startTime,
+  });
 }
 
 /**
@@ -1830,6 +1878,8 @@ export class DefaultActionExecutor implements ActionExecutor {
             err instanceof ElementDisabledError ||
             err instanceof ElementNotVisibleError ||
             err instanceof ActionValidationError ||
+            // A param-gate refusal: the handler never ran.
+            err instanceof ParamGateRefusalError ||
             // An unknown verb is refused, not dispatched. Defensive today:
             // only a write-class verb releases, and every write-class verb
             // has a `performAction` arm, so none reaches this throw.
@@ -2009,6 +2059,15 @@ export class DefaultActionExecutor implements ActionExecutor {
           context: { action: 'focus', reason: error.reason },
           durationMs: performance.now() - startTime,
         });
+      } else if (error instanceof ParamGateRefusalError) {
+        // Refused by the action's own published `paramSchema` before its
+        // handler ran — the component path's codes, on the element door.
+        failureDetails = paramGateFailureDetails(
+          error.refusal,
+          elementId,
+          request.action,
+          startTime
+        );
       } else if (error instanceof ElementKindRefusalError) {
         // The marker survives the flattening to `UB-ACTION-FAILED`: a caller
         // keys on `context.refusal`, never on the message.
@@ -2368,68 +2427,23 @@ export class DefaultActionExecutor implements ActionExecutor {
 
       // Phase 2: `paramSchema` is published to agents, so it has to mean
       // something. Validate BEFORE the handler runs — a rejection after a
-      // side-effect is not a rejection.
-      const validationMode = options.paramValidation ?? getDefaultParamValidationMode();
-      if (validationMode !== 'off' && action.paramSchema !== undefined) {
-        // The validator walks AUTHOR-supplied schema data. It is bounded
-        // against both known fault routes (`core/param-schema.ts`
-        // MAX_SCHEMA_DEPTH / MAX_PATTERN_LENGTH), but it is wrapped anyway:
-        // without this, a validator fault would fall into the generic catch
-        // below and be reported as `UB-ACTION-FAILED` — "your handler failed"
-        // — for a handler that never ran.
-        let validation: ReturnType<typeof validateActionParams>;
-        try {
-          validation = validateActionParams(action.paramSchema, request.params);
-        } catch (validatorFault) {
-          const detail =
-            validatorFault instanceof Error ? validatorFault.message : String(validatorFault);
-          const message = `Action "${request.action}" on component "${componentId}": its declared paramSchema could not be evaluated (${detail}).`;
-          if (validationMode === 'enforce') {
-            // A gate that cannot be evaluated has not been cleared. Refuse —
-            // but as UB-VALIDATION-ERROR naming the SCHEMA, never as a
-            // handler failure.
-            return {
-              success: false,
-              error: message,
-              failureDetails: buildActionFailureDetails('UB-VALIDATION-ERROR', message, {
-                elementId: componentId,
-                context: { action: request.action, paramSchemaFault: detail },
-                durationMs: performance.now() - startTime,
-              }),
-              durationMs: performance.now() - startTime,
-              timestamp: Date.now(),
-              requestId: request.requestId,
-            };
-          }
-          console.warn(`[ui-bridge] ${message}`);
-          validation = { valid: true, issues: [] };
-        }
-        if (!validation.valid) {
-          const message = formatParamValidationFailure(
-            componentId,
-            request.action,
-            validation.issues
-          );
-          if (validationMode === 'enforce') {
-            return {
-              success: false,
-              error: message,
-              failureDetails: buildActionFailureDetails('UB-ACTION-REJECTED', message, {
-                elementId: componentId,
-                context: { action: request.action, invalidParams: validation.issues },
-                invalidParams: validation.issues,
-                durationMs: performance.now() - startTime,
-              }),
-              durationMs: performance.now() - startTime,
-              timestamp: Date.now(),
-              requestId: request.requestId,
-            };
-          }
-          // warn: proceed anyway. The default mode — see
-          // `DEFAULT_PARAM_VALIDATION_MODE` for why the validator does not get
-          // to refuse anything until its violations have been measured.
-          console.warn(`[ui-bridge] ${message}`);
-        }
+      // side-effect is not a rejection. The ONE gate every custom-action door
+      // calls (`core/param-gate.ts`).
+      const gate = gateActionParams(
+        action.paramSchema,
+        request.params,
+        options.paramValidation ?? getDefaultParamValidationMode(),
+        { action: request.action, ownerKind: 'component', ownerId: componentId }
+      );
+      if (!gate.ok) {
+        return {
+          success: false,
+          error: gate.message,
+          failureDetails: paramGateFailureDetails(gate, componentId, request.action, startTime),
+          durationMs: performance.now() - startTime,
+          timestamp: Date.now(),
+          requestId: request.requestId,
+        };
       }
 
       // D3 effect calculus, Phase 5: resolve the component action's signature
@@ -3173,6 +3187,7 @@ export class DefaultActionExecutor implements ActionExecutor {
       }
       throw new ElementKindRefusalError(arm);
     }
+    assertParamsPassGate(arm, action, params, entry.id);
     return arm.handler(params, { signal: inertAbortSignal() });
   }
 
@@ -3253,6 +3268,7 @@ export class DefaultActionExecutor implements ActionExecutor {
       // inert; see `inertAbortSignal`. This seam MUST keep passing it: it now
       // shadows the `default:` arm for every registered custom action, so
       // dropping the bag here would silently re-open the defect that arm fixed.
+      assertParamsPassGate(customAction, action, params, owner?.id ?? element.id);
       return customAction.handler(params, { signal: inertAbortSignal() });
     }
 
@@ -3338,6 +3354,7 @@ export class DefaultActionExecutor implements ActionExecutor {
         // Check for custom actions
         const registered = this.registry.findByDOMElement(element);
         if (registered?.customActions?.[action]) {
+          assertParamsPassGate(registered.customActions[action], action, params, registered.id);
           // The options bag is ALWAYS supplied — `ActionHandlerOptions`
           // promises it, and a handler written the documented way
           // (`(params, { signal }) => …`) throws on `undefined`. An element

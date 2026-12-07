@@ -889,6 +889,22 @@ export interface CustomAction<TParams = unknown, TResult = unknown> {
    * be reconstructed, who owns the state, and would the loss be noticed.
    */
   effect?: IREffect;
+  /**
+   * JSON Schema for the action's params (plan
+   * `2026-12-06-game-bridge-followups-scene-adapter`, Phase 3, D8).
+   *
+   * **Published and enforced.** The element wire projection
+   * (`core/element-actions.ts`) emits it verbatim as
+   * {@link SerializedElementAction.paramSchema}, so an agent reads it on the
+   * element's row; every door that dispatches a custom action validates the
+   * call against it first (`core/param-gate.ts`), in the process-wide mode
+   * (`getDefaultParamValidationMode()`, `'warn'` by default).
+   *
+   * **Optional.** A DOM app registers custom actions without one, and an absent
+   * schema stays absent on the wire — no `{}` is manufactured. The scene
+   * adapter's `SceneEntityAction` makes it required for its own entities.
+   */
+  paramSchema?: Record<string, unknown>;
   /** Action handler function */
   handler: ActionHandler<TParams, TResult>;
 }
@@ -1354,10 +1370,10 @@ export interface ComponentAction<TParams = unknown, TResult = unknown> {
  * invocable one and the projections emit it — a wire `id` a caller could not
  * invoke would be worse than useless.
  *
- * The canonical Rust struct also carries `param_schema`. It is declared here for
- * shape parity, but nothing populates it today: {@link CustomAction} has no
- * `paramSchema` field, so element custom actions never emit one. Component
- * actions do.
+ * The canonical Rust struct also carries `param_schema`. Since plan
+ * `2026-12-06-game-bridge-followups-scene-adapter` Phase 3 it is populated:
+ * {@link CustomAction.paramSchema} is emitted verbatim when the action declares
+ * one, and stays absent when it does not.
  */
 export interface SerializedElementAction {
   /**
@@ -1370,8 +1386,10 @@ export interface SerializedElementAction {
   /** Description of what the action does, echoed verbatim. */
   description?: string;
   /**
-   * Free-form parameter declaration. Present for shape parity with the
-   * canonical `ElementActionInfo`; never emitted today (see the type doc).
+   * The action's JSON Schema for its params, echoed verbatim from
+   * {@link CustomAction.paramSchema}. Absent when the action declared none —
+   * never manufactured as `{}`. Every door validates a call against it before
+   * the handler runs (`core/param-gate.ts`).
    */
   paramSchema?: Record<string, unknown>;
   /**

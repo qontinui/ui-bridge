@@ -24,11 +24,10 @@ import type { NativePageRect } from '../core/registry';
 import { runAbortable, normalizeActionTimeoutMs, inertAbortSignal } from '../core/abortable';
 // Phase 2 (same plan). A justified duplicate of the web SDK's validator — see
 // the header of `core/param-schema.ts` for why this package cannot import it.
-import {
-  validateActionParams,
-  formatParamValidationFailure,
-  getDefaultParamValidationMode,
-} from '../core/param-schema';
+import { getDefaultParamValidationMode } from '../core/param-schema';
+// Plan 2026-12-06-game-bridge-followups-scene-adapter, Phase 3: the ONE gate
+// every custom-action door calls (a justified duplicate of the web SDK's).
+import { gateActionParams, ParamGateRefusalError } from '../core/param-gate';
 import type {
   ControlActionRequest,
   ControlActionResponse,
@@ -369,6 +368,8 @@ export class DefaultNativeActionExecutor implements NativeActionExecutor {
         success: false,
         error: errorMsg,
         ...(error instanceof NativeActionError ? { code: error.code } : {}),
+        // A param-gate refusal answers its own code: nothing was dispatched.
+        ...(error instanceof ParamGateRefusalError ? { code: error.refusal.errorCode } : {}),
         ...(error instanceof NativeActionError && error.didYouMean !== undefined
           ? { didYouMean: error.didYouMean }
           : {}),
@@ -401,7 +402,16 @@ export class DefaultNativeActionExecutor implements NativeActionExecutor {
       // it, and a handler written the documented way (`(params, { signal }) =>
       // …`) throws on `undefined`. An element action carries no cancellation
       // source, so the signal is inert; see `inertAbortSignal`.
-      return element.customActions[action].handler(params, { signal: inertAbortSignal() });
+      const custom = element.customActions[action];
+      // The action's published `paramSchema` is validated first, in the
+      // process-wide mode — the ONE gate every custom-action door calls.
+      const gate = gateActionParams(custom.paramSchema, params, getDefaultParamValidationMode(), {
+        action,
+        ownerKind: 'element',
+        ownerId: element.id,
+      });
+      if (!gate.ok) throw new ParamGateRefusalError(gate);
+      return custom.handler(params, { signal: inertAbortSignal() });
     }
 
     // Execute standard actions
@@ -1004,55 +1014,23 @@ export class DefaultNativeActionExecutor implements NativeActionExecutor {
 
       // Phase 2: `paramSchema` is published to agents, so it has to mean
       // something. Validate BEFORE the handler runs — a rejection after a
-      // side-effect is not a rejection.
-      const validationMode = options.paramValidation ?? getDefaultParamValidationMode();
-      if (validationMode !== 'off' && action.paramSchema !== undefined) {
-        // The validator walks AUTHOR-supplied schema data. It is bounded
-        // against both known fault routes (`param-schema.ts` MAX_SCHEMA_DEPTH /
-        // MAX_PATTERN_LENGTH), but it is wrapped anyway: without this, a
-        // validator fault would fall into the generic catch below and be
-        // reported as a HANDLER failure, for a handler that never ran.
-        let validation: ReturnType<typeof validateActionParams>;
-        try {
-          validation = validateActionParams(action.paramSchema, request.params);
-        } catch (validatorFault) {
-          const detail =
-            validatorFault instanceof Error ? validatorFault.message : String(validatorFault);
-          const faultMessage = `Action "${request.action}" on component "${componentId}": its declared paramSchema could not be evaluated (${detail}).`;
-          if (validationMode === 'enforce') {
-            // A gate that cannot be evaluated has not been cleared. The prose
-            // names the SCHEMA, so it is not mistaken for a handler fault.
-            return {
-              success: false,
-              error: faultMessage,
-              durationMs: Date.now() - startTime,
-              timestamp: Date.now(),
-              requestId: request.requestId,
-            };
-          }
-          console.warn(`[ui-bridge-native] ${faultMessage}`);
-          validation = { valid: true, issues: [] };
-        }
-        if (!validation.valid) {
-          const message = formatParamValidationFailure(
-            componentId,
-            request.action,
-            validation.issues
-          );
-          if (validationMode === 'enforce') {
-            // Prose `error` rather than structured `failureDetails` — this
-            // tree's response type has no such field. See the note on
-            // `ComponentActionInvokeOptions.paramValidation`.
-            return {
-              success: false,
-              error: message,
-              durationMs: Date.now() - startTime,
-              timestamp: Date.now(),
-              requestId: request.requestId,
-            };
-          }
-          console.warn(`[ui-bridge-native] ${message}`);
-        }
+      // side-effect is not a rejection. Prose `error` rather than structured
+      // `failureDetails` — this tree's response type has no such field. See
+      // the note on `ComponentActionInvokeOptions.paramValidation`.
+      const gate = gateActionParams(
+        action.paramSchema,
+        request.params,
+        options.paramValidation ?? getDefaultParamValidationMode(),
+        { action: request.action, ownerKind: 'component', ownerId: componentId }
+      );
+      if (!gate.ok) {
+        return {
+          success: false,
+          error: gate.message,
+          durationMs: Date.now() - startTime,
+          timestamp: Date.now(),
+          requestId: request.requestId,
+        };
       }
 
       // The handler is *given* a signal (cooperative cancellation) and is
