@@ -252,15 +252,21 @@ that answers later, such as a main-thread proxy for a simulation in a worker.
 The time actions await each call. The read side, `tick()` and
 `sunPosition()`, stays synchronous: it is read at every snapshot, so a proxy
 serves its last acknowledged tick. Besides `invalid_params` and
-`time_not_frozen` (a step while unfrozen), two refusals guard an
+`time_not_frozen` (a step while unfrozen), three refusals guard an
 asynchronous clock:
 
-- `time_control_busy`: one time action runs at a time. A second, sent while
-  one is pending, is refused, naming the pending one (`pending`).
+- `time_control_busy`: one time action runs at a time on a clock. A second,
+  sent while one is pending, is refused, naming the pending one (`pending`)
+  and when it started (`startedAt`, epoch ms). The guard is per clock, so a
+  remount or a re-enable over the same clock does not lift it. A step has no
+  cancel of its own: disposing the control ends it at its next frame.
 - `world_tick_mismatch`: `step()` is exactly one tick. After each awaited
   `step()`, `tick()` must read one more than before; otherwise the step stops
   and is refused with `expectedTick`, `actualTick` and `framesRun`, the
   frames it had already run.
+- `time_control_detached`: the scene unmounted, or the control was disposed,
+  while the clock was answering. The action runs no further frame (a step
+  says how many it had run, `framesRun`).
 
 ## Freezing
 
@@ -269,7 +275,8 @@ and at what scene time:
 
 - `frozen`: `true` while `time.freeze` holds the scene. R3F's frameloop is
   `never`, so no frame runs and no `useFrame` callback fires, and the world
-  clock is frozen. `time.step` runs exactly the frames it is asked for.
+  clock has been asked to freeze (an asynchronous clock may still be
+  acknowledging while the freeze action is pending). `time.step` runs exactly the frames it is asked for.
 - `sceneTime`: the render loop clock's elapsed seconds (R3F's
   `clock.elapsedTime`), what a `useFrame` reading the loop clock sees. It holds
   while frozen, and each stepped frame advances it by exactly 1/60. The

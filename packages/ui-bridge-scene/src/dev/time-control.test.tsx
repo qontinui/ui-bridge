@@ -1,7 +1,7 @@
 /**
- * Time control (11 of 12; the opt-in refusal is in
+ * Time control (14 of 15; the opt-in refusal is in
  * time-control.disabled.test.tsx, because the dev-controls opt-in lasts for
- * the life of the realm and this file opts in). The last six are plan
+ * the life of the realm and this file opts in). The last nine are plan
  * 2026-12-06-game-bridge-followups-scene-adapter Phase 2: the frozen flag
  * and scene time in provenance, and a clock whose controls answer later.
  */
@@ -235,6 +235,55 @@ describe('time control: provenance and an asynchronous clock', () => {
       actualTick: 2,
       framesRun: 2,
     });
+    expect(m.scene().provenance.frame).toBe(2);
+  });
+
+  it('ends a pending step at its next frame when the control is disposed, and holds the busy guard per clock', async () => {
+    const clock = createAsyncFixtureClock(0, { delayMs: 20 });
+    const { m } = await setup(clock);
+    await invoke(m, 'scene:city', 'time.freeze');
+    const stepping = invoke(m, 'scene:city', 'time.step', { n: 5 });
+    await vi.waitFor(() => expect(clock.calls).toContain('step'));
+    // Disposed and re-enabled over the same clock while the step is pending:
+    // the new actions are still refused while the old step is in flight.
+    if (control?.enabled) control.dispose();
+    control = enableSceneTimeControl('city', clock);
+    const second = await invoke(m, 'scene:city', 'time.freeze');
+    expect([second.success, second.code]).toEqual([false, 'time_control_busy']);
+    expect(second.failureDetails?.context).toMatchObject({ pending: 'time.step' });
+    const answer = await stepping;
+    expect([answer.success, answer.code]).toEqual([false, 'time_control_detached']);
+    expect(answer.failureDetails?.context).toMatchObject({ framesRun: 0 });
+    // Once the old step has answered, the new actions run.
+    const after = await invoke(m, 'scene:city', 'time.freeze');
+    expect(after.success).toBe(true);
+  });
+
+  it('refuses setWorldTime with time_control_detached when the control is disposed while the clock sets', async () => {
+    const clock = createAsyncFixtureClock(0, { delayMs: 20 });
+    const { m } = await setup(clock);
+    const setting = invoke(m, 'scene:city', 'time.setWorldTime', { t: 9 });
+    await vi.waitFor(() => expect(clock.calls).toContain('setTime'));
+    if (control?.enabled) control.dispose();
+    control = null;
+    const answer = await setting;
+    expect([answer.success, answer.code]).toEqual([false, 'time_control_detached']);
+    expect(m.scene().provenance.frame).toBe(0);
+  });
+
+  it('gives the loop back and answers the freeze error when the clock fails to freeze', async () => {
+    const clock = createFixtureClock(0);
+    const failing: FixtureClock = {
+      ...clock,
+      freeze: () => Promise.reject(new Error('the kernel refused to freeze')),
+    };
+    const { m, runtime } = await setup(failing);
+    const answer = await invoke(m, 'scene:city', 'time.freeze');
+    expect(answer.success).toBe(false);
+    expect(answer.error).toContain('the kernel refused to freeze');
+    expect(m.scene().provenance.frozen).toBe(false);
+    expect(runtime.current?.loop.frameloop()).toBe('never');
+    await m.renderer.advanceFrames(2, 1 / 60);
     expect(m.scene().provenance.frame).toBe(2);
   });
 });

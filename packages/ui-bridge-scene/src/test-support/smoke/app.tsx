@@ -55,8 +55,15 @@ requestAnimationFrame(countRaf);
 const registry = new UIBridgeRegistry();
 const handlers = createHandlers(registry, createActionExecutor(registry));
 
-/** How fast each probe's colour cycles, per second of its clock. */
-const CYCLES_PER_SECOND = 2;
+/**
+ * How fast each probe's red and green cycle, per second of its clock. Each
+ * period (2 s and about 2.7 s) is longer than the gap between two compared
+ * readbacks, and the two are incommensurate, so two captures a real gap apart
+ * never hash alike by wrapping round; one 1/60 s step still moves each
+ * channel by about two 8-bit levels.
+ */
+const RED_RATE = 0.5;
+const GREEN_RATE = 0.37;
 
 const PROBE_VERTEX = `
 void main() {
@@ -66,7 +73,7 @@ void main() {
 const PROBE_FRAGMENT = `
 uniform float uTime;
 void main() {
-  gl_FragColor = vec4(fract(uTime * ${CYCLES_PER_SECOND.toFixed(1)}), 0.3, 0.7, 1.0);
+  gl_FragColor = vec4(fract(uTime * ${RED_RATE.toFixed(2)}), fract(uTime * ${GREEN_RATE.toFixed(2)}), 0.7, 1.0);
 }`;
 
 /**
@@ -86,14 +93,14 @@ function uniformMaterial(leg: LegId): { material: Material; set(seconds: number)
   }
   const uTime = uniform(0);
   const material = new MeshBasicNodeMaterial();
-  material.colorNode = vec3(fract(uTime.mul(CYCLES_PER_SECOND)), float(0.3), float(0.7));
+  material.colorNode = vec3(fract(uTime.mul(RED_RATE)), fract(uTime.mul(GREEN_RATE)), float(0.7));
   return { material, set: (seconds) => void (uTime.value = seconds) };
 }
 
 /** The TSL `time` probe's material (`WebGPURenderer` only): the leak plan D6 measures. */
 function tslTimeMaterial(): Material {
   const material = new MeshBasicNodeMaterial();
-  material.colorNode = vec3(fract(time.mul(CYCLES_PER_SECOND)), float(0.3), float(0.7));
+  material.colorNode = vec3(fract(time.mul(RED_RATE)), fract(time.mul(GREEN_RATE)), float(0.7));
   return material;
 }
 
