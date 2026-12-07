@@ -45,7 +45,7 @@ import type {
   IdleSignal,
   IdleSignalRegistryEvent,
   IdleSignalRegistryListener,
-} from '../idle/types';
+} from '../idle/signal';
 import { createElementIdentifier } from './element-identifier';
 import { computeElementFingerprint } from './element-fingerprint';
 import { withSiblingIndexPass } from './sibling-index';
