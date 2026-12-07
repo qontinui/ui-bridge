@@ -16,12 +16,14 @@ import { CommandRelay } from './command-relay';
 import type { RelayBus, RelayCommandEnvelope, RelayResponseEnvelope } from './relay-bus';
 import { InMemoryBusHub } from './__fixtures__/in-memory-relay-bus';
 import { NoLiveAnswer, TabReportedFailure } from './live-answer';
+import { track } from '../core/__tests__/tracked-run';
 
 /** Every relay `freshRelay()` built, destroyed after each test. */
 const relays: CommandRelay[] = [];
 
 afterEach(() => {
   for (const relay of relays.splice(0)) relay.destroy();
+  vi.useRealTimers();
 });
 
 /** A relay on `bus` under a fixed globalThis-key prefix, with no warm-up snapshot. */
@@ -80,17 +82,24 @@ describe('CommandRelay cross-instance routing via RelayBus (P0a)', () => {
   });
   describe('bus delivery-failure fast-fail (NOT_DELIVERED)', () => {
     it('rejects the sender at once when the holder cannot write the command', async () => {
+      // Fake time, not wall-clock time: the 8 s bus timeout is a `setTimeout`,
+      // so on a fake clock that never moves it cannot be what settled this.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const hub = new InMemoryBusHub();
       const sender = freshRelay('__instA_nd1', hub.bus('A'));
       const holder = freshRelay('__instB_nd1', hub.bus('B'));
       holder.subscribeToCommands(() => false, 'tab-1'); // the stream write fails
 
-      const started = Date.now();
-      await expect(sender.queueCommand('testAction', {}, { targetTabId: 'tab-1' })).rejects.toThrow(
+      const run = track(sender.queueCommand('testAction', {}, { targetTabId: 'tab-1' }));
+      // Rejected with no fake time passing: the holder's not-delivered reply,
+      // 8 s short of the bus timeout.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(run.state).toBe('rejected');
+      const error = run.error as NoLiveAnswer;
+      expect(error).toBeInstanceOf(NoLiveAnswer);
+      expect(error.message).toMatch(
         /No active UI Bridge SDK client received the testAction command/
       );
-      // Far below the 8 s bus timeout.
-      expect(Date.now() - started).toBeLessThan(2000);
       hub.clear();
     });
 

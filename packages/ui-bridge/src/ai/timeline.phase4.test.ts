@@ -24,6 +24,7 @@ import { probePerfEntrySupport, observeLayoutShifts } from '../perf';
 import { installWebVitalsCapture } from '../debug/captures/web-vitals';
 import { installLongTaskCapture } from '../debug/captures/long-tasks';
 import { __resetGlobalBookmarkStoreForTest } from './bookmarks';
+import { track } from '../core/__tests__/tracked-run';
 
 // ============================================================================
 // PerformanceObserver mock
@@ -141,12 +142,27 @@ function ofType<T extends TimelineEvent['type']>(
   return timeline.events.filter((e): e is Extract<TimelineEvent, { type: T }> => e.type === type);
 }
 
+/**
+ * Run the tracker on fake time, not wall-clock time. It polls on `setTimeout`
+ * and stamps offsets with `performance.now()` (network events with
+ * `Date.now()`); the fixture's snapshots are synchronous reads, so faking
+ * exactly these four leaves no real-time dependency and makes every offset it
+ * reports exact. The clock is moved 1s on first, so it is past zero when the
+ * action runs, as a real page's is, and an offset taken from anything but the
+ * action start would show.
+ */
+function useFakeClock(): void {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
+  vi.advanceTimersByTime(1_000);
+}
+
 beforeEach(() => {
   __resetGlobalBookmarkStoreForTest();
   mountPage();
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   document.body.innerHTML = '';
 });
@@ -332,21 +348,31 @@ describe('layout shifts', () => {
     const tracker = new ChangeTracker(
       fixtureDeps({ executeElementAction, subscribeNetworkEvents })
     );
-    const result = await tracker.executeWithDiff({
-      elementAction: { elementId: 'save', action: 'click' },
-      // Generous enough that a loaded box's late timer cannot settle the UI
-      // before the banner lands; the assertions below are relative, not absolute.
-      settleMinStable: 1500,
-      timelineInterval: 25,
-      settleTimeout: 8000,
-    });
+    useFakeClock();
+    const run = track(
+      tracker.executeWithDiff({
+        elementAction: { elementId: 'save', action: 'click' },
+        // Longer than the banner's 300ms delay, so the UI cannot settle before
+        // it lands; on a fake clock no timer can fire late and race it.
+        settleMinStable: 500,
+        timelineInterval: 25,
+        settleTimeout: 8000,
+      })
+    );
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
 
     const timeline = result.timeline!;
+    // Finished by settling, not by running out the 8 s settle timeout: the
+    // run is over by 8000ms either way, so only these say which one ended it.
+    expect(timeline.settled).toBe(true);
+    expect(result.settleTimedOut).toBe(false);
     const shifts = ofType(timeline, 'layout-shift');
     expect(shifts).toHaveLength(1);
-    // ≈300ms: never before the 300ms timer (minus offset rounding), and no
+    // Exactly 300ms after the click, when the banner's timer fired, and no
     // later than the poll that saw the banner it caused.
-    expect(shifts[0].offsetMs).toBeGreaterThanOrEqual(299);
+    expect(shifts[0].offsetMs).toBe(300);
     const bannerSeen = ofType(timeline, 'elements-appeared').find((e) =>
       e.elementIds.includes('banner')
     );
@@ -363,24 +389,21 @@ describe('layout shifts', () => {
     });
 
     const { summary } = timeline;
-    expect(summary.firstResponseMs.status).toBe('measured');
+    // The first poll, 25ms in, is the one that saw "Saving…".
+    expect(summary.firstResponseMs).toMatchObject({ status: 'measured', value: 25 });
     expect(summary.layoutShiftTotal).toMatchObject({ status: 'measured', value: 0.12 });
     expect(summary.layoutShiftCount).toMatchObject({ status: 'measured', value: 1 });
     const after = summary.layoutShiftAfterFirstResponseMs;
     expect(after.status).toBe('measured');
-    if (after.status === 'measured' && summary.firstResponseMs.status === 'measured') {
-      expect(after.value).toBe(shifts[0].offsetMs - summary.firstResponseMs.value);
-      // `firstResponseMs` is when a poll OBSERVED the response, which a loaded
-      // box can delay arbitrarily; only the ordering bound is load-independent.
-      // The shift's own >=299ms floor (above) is pinned to the 300ms timer.
-      expect(after.value).toBeLessThanOrEqual(shifts[0].offsetMs);
-    }
+    // The shift's offset minus `firstResponseMs`, when a poll OBSERVED the
+    // response: 300 - 25.
+    expect(after).toMatchObject({ status: 'measured', value: 275 });
     // Events are ordered by offset.
     const offsets = timeline.events.map((e) => e.offsetMs);
     expect(offsets).toEqual([...offsets].sort((a, b) => a - b));
     // Every observer was disconnected.
     expect(FakePerformanceObserver.live.size).toBe(0);
-  }, 30_000);
+  });
 
   it('a static page measures layoutShiftTotal 0; no API is unknown — a DIFFERENT shape', async () => {
     installPerformanceObserver(['layout-shift', 'longtask']);
@@ -546,22 +569,30 @@ describe('expectStates', () => {
 
   it('a state never shown within 2000ms is notEnteredWithinMs: 2000 — a measured negative', async () => {
     const states = stateSource(['saved-toast']);
-    const t0 = performance.now();
-    const result = await new ChangeTracker(fixtureDeps({ states })).executeWithDiff({
-      elementAction: { elementId: 'save', action: 'click' },
-      settleMinStable: 20,
-      timelineInterval: 20,
-      expectStates: ['saved-toast'],
-      withinMs: 2000,
-    });
-    expect(performance.now() - t0).toBeGreaterThanOrEqual(2000);
+    useFakeClock();
+    const run = track(
+      new ChangeTracker(fixtureDeps({ states })).executeWithDiff({
+        elementAction: { elementId: 'save', action: 'click' },
+        settleMinStable: 20,
+        timelineInterval: 20,
+        expectStates: ['saved-toast'],
+        withinMs: 2000,
+      })
+    );
+    // It waits out the whole window — still pending 1ms short of it ...
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(run.state, run.why).toBe('pending');
+    // ... and answers the moment it closes.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
     const [entry] = result.timeline!.summary.expectedStates;
     expect(entry.stateId).toBe('saved-toast');
     expect(entry.outcome).toMatchObject({
       status: 'measured',
       value: { notEnteredWithinMs: 2000 },
     });
-  }, 30_000);
+  });
 
   it('a state entered at ≈100ms answers enteredAtMs and stops waiting early', async () => {
     const states = stateSource(['saved-toast']);
@@ -569,28 +600,33 @@ describe('expectStates', () => {
       setTimeout(() => states.activate('saved-toast'), 100);
       return { success: true };
     });
-    const t0 = performance.now();
-    const result = await new ChangeTracker(
-      fixtureDeps({ states, executeElementAction })
-    ).executeWithDiff({
-      elementAction: { elementId: 'save', action: 'click' },
-      settleMinStable: 20,
-      timelineInterval: 10,
-      expectStates: ['saved-toast'],
-      withinMs: 10_000,
-    });
-    // Returned as soon as the state entered, not at the end of the window.
-    expect(performance.now() - t0).toBeLessThan(10_000);
+    useFakeClock();
+    const run = track(
+      new ChangeTracker(fixtureDeps({ states, executeElementAction })).executeWithDiff({
+        elementAction: { elementId: 'save', action: 'click' },
+        settleMinStable: 20,
+        timelineInterval: 10,
+        expectStates: ['saved-toast'],
+        withinMs: 10_000,
+      })
+    );
+    // Returned as soon as the state entered at 100ms, not at the end of the
+    // 10s window: pending 1ms before it, settled at it.
+    await vi.advanceTimersByTimeAsync(99);
+    expect(run.state, run.why).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
     const outcome = result.timeline!.summary.expectedStates[0].outcome;
     expect(outcome.status).toBe('measured');
     if (outcome.status === 'measured' && 'enteredAtMs' in outcome.value) {
-      expect(outcome.value.enteredAtMs).toBeGreaterThanOrEqual(99);
+      expect(outcome.value.enteredAtMs).toBe(100);
       expect(outcome.value.enteredAtMs).toBe(ofType(result.timeline!, 'state-entered')[0].offsetMs);
     } else {
       throw new Error(`expected enteredAtMs, got ${JSON.stringify(outcome)}`);
     }
     expect(ofType(result.timeline!, 'state-entered')[0].stateId).toBe('saved-toast');
-  }, 30_000);
+  });
 
   it('an undeclared state is unknown{input_missing}; no state registry is unknown{input_missing}', async () => {
     const declared = await new ChangeTracker(
@@ -730,11 +766,9 @@ describe('offsets are from the action call, not the before-snapshot', () => {
         snapshotManager: {
           createSnapshot: vi.fn(() => {
             if (calls++ === 0) {
-              // Before-snapshot: burn 150ms, and a long task lands BEFORE the action.
-              const until = performance.now() + 150;
-              while (performance.now() < until) {
-                /* busy */
-              }
+              // Before-snapshot: takes 150ms of the (fake) clock, and a long
+              // task lands BEFORE the action.
+              vi.advanceTimersByTime(150);
               FakePerformanceObserver.emit('longtask', [
                 { startTime: performance.now() - 10, duration: 60 },
               ]);
@@ -744,13 +778,21 @@ describe('offsets are from the action call, not the before-snapshot', () => {
         } as unknown as SemanticSnapshotManager,
       })
     );
-    const result = await tracker.executeWithDiff({
-      elementAction: { elementId: 'save', action: 'click' },
-      settleMinStable: 20,
-      timelineInterval: 10,
-    });
+    useFakeClock();
+    const run = track(
+      tracker.executeWithDiff({
+        elementAction: { elementId: 'save', action: 'click' },
+        settleMinStable: 20,
+        timelineInterval: 10,
+      })
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
     const shift = ofType(result.timeline!, 'layout-shift')[0];
-    expect(shift.offsetMs).toBeLessThan(50);
+    // The shift fired at the action call, so its offset is exactly 0 — the
+    // 150ms the before-snapshot took is not in it.
+    expect(shift.offsetMs).toBe(0);
     expect(ofType(result.timeline!, 'long-task')).toEqual([]);
     expect(result.timeline!.events[0]).toMatchObject({ type: 'action', offsetMs: 0 });
   });
@@ -983,20 +1025,26 @@ describe('getAnimations and event tracking agree', () => {
 
 describe('expectStates bounds', () => {
   it('no state source: answers unknown at once, without waiting out withinMs', async () => {
-    const t0 = performance.now();
-    const result = await new ChangeTracker(fixtureDeps(), { maxWithinMs: 20_000 }).executeWithDiff({
-      elementAction: { elementId: 'save', action: 'click' },
-      settleMinStable: 20,
-      timelineInterval: 10,
-      expectStates: ['saved-toast'],
-      withinMs: 20_000,
-    });
-    expect(performance.now() - t0).toBeLessThan(15_000);
+    useFakeClock();
+    const run = track(
+      new ChangeTracker(fixtureDeps(), { maxWithinMs: 20_000 }).executeWithDiff({
+        elementAction: { elementId: 'save', action: 'click' },
+        settleMinStable: 20,
+        timelineInterval: 10,
+        expectStates: ['saved-toast'],
+        withinMs: 20_000,
+      })
+    );
+    // Settled at the 20ms settle, with the fake clock still 19.98s short of
+    // withinMs: nothing was waited for.
+    await vi.advanceTimersByTimeAsync(20);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
     expect(result.timeline!.summary.expectedStates[0].outcome).toMatchObject({
       status: 'unknown',
       unknown: { code: 'input_missing' },
     });
-  }, 30_000);
+  });
 
   it('an undeclared id is not waited for', async () => {
     const states: TimelineStateSource = {
@@ -1004,22 +1052,25 @@ describe('expectStates bounds', () => {
       isDeclared: () => false,
       subscribe: () => () => {},
     };
-    const t0 = performance.now();
-    const result = await new ChangeTracker(fixtureDeps({ states }), {
-      maxWithinMs: 20_000,
-    }).executeWithDiff({
-      elementAction: { elementId: 'save', action: 'click' },
-      settleMinStable: 20,
-      timelineInterval: 10,
-      expectStates: ['nope'],
-      withinMs: 20_000,
-    });
-    expect(performance.now() - t0).toBeLessThan(15_000);
+    useFakeClock();
+    const run = track(
+      new ChangeTracker(fixtureDeps({ states }), { maxWithinMs: 20_000 }).executeWithDiff({
+        elementAction: { elementId: 'save', action: 'click' },
+        settleMinStable: 20,
+        timelineInterval: 10,
+        expectStates: ['nope'],
+        withinMs: 20_000,
+      })
+    );
+    // Settled at the 20ms settle, far short of withinMs.
+    await vi.advanceTimersByTimeAsync(20);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
     expect(result.timeline!.summary.expectedStates[0].outcome).toMatchObject({
       status: 'unknown',
       unknown: { code: 'input_missing' },
     });
-  }, 30_000);
+  });
 
   it('withinMs over the configured ceiling is refused with a typed error', async () => {
     const tracker = new ChangeTracker(fixtureDeps(), { maxWithinMs: 1000 });
