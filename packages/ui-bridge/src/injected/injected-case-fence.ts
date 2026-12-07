@@ -35,6 +35,8 @@ const SETTLE_BOUND_MS = 20_000;
 
 let caseEpoch = 0;
 const pending = new Set<Promise<unknown>>();
+/** Runtimes a boot has already fenced: each is fenced once, by its own boot. */
+const fenced = new WeakSet<object>();
 
 /**
  * Held until the case settles. No handler is attached here: a fire-and-forget
@@ -51,11 +53,24 @@ export function bootInjected(load: () => Promise<unknown>): Promise<void> {
   const boot = (async () => {
     await load();
     const api = window.__uiBridgeInjected;
-    // Wrapped even when this boot outlived its case: the bootstrap has already
-    // put its runtime on window, and the timed-out case body resumes right
-    // after this and reads it from there. Wrapped with the case's own epoch,
-    // every call it makes is refused rather than reaching the page raw.
     if (!api) return;
+    // A runtime another boot already fenced is not this boot's: the
+    // bootstrap's idempotence guard (bootstrap.ts) skipped because a later
+    // case had booted first. Leave it alone — re-wrapping it with this boot's
+    // dead epoch would refuse that case's own calls.
+    if (fenced.has(api)) {
+      if (bootedIn !== caseEpoch) {
+        console.warn(
+          "[injected-case-fence] a boot finished after its case ended and found a later case's runtime on window; left it alone"
+        );
+      }
+      return;
+    }
+    // Otherwise this boot's import installed it, and it is wrapped even when
+    // the boot outlived its case: the timed-out case body resumes right after
+    // this and reads it from window. Wrapped with the case's own epoch, every
+    // call that body makes is refused rather than reaching the page raw.
+    fenced.add(api);
     const execute = api.execute;
     api.execute = (action: string, payload?: unknown) => {
       if (bootedIn !== caseEpoch) {
@@ -91,7 +106,7 @@ export async function settleInjectedCase(): Promise<void> {
   clearTimeout(timer);
   if (outcome === 'timeout') {
     console.warn(
-      `[injected-case-fence] ${waited.length} injected boot/execute call(s) still pending ${SETTLE_BOUND_MS} ms after the case ended; tearing down anyway`
+      `[injected-case-fence] ${waited.length} injected boot/execute call(s) tracked in the case had not all settled ${SETTLE_BOUND_MS} ms after it ended; tearing down anyway`
     );
   }
 }
