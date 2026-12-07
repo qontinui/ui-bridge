@@ -13,7 +13,7 @@
  */
 
 import { it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, cleanup, act } from '@testing-library/react';
+import { render, cleanup, act, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { UIBridgeProvider } from '../UIBridgeProvider';
 import { AutoRegisterProvider } from '../AutoRegisterProvider';
@@ -21,6 +21,7 @@ import { useUIBridge } from '../useUIBridge';
 import { useUIElement } from '../useUIElement';
 import { resetGlobalRegistry } from '../../core/registry';
 import type { BridgeEvent } from '../../core/types';
+import { SCAN_WAIT_TIMEOUT_MS } from './scan-wait';
 
 beforeEach(() => {
   resetGlobalRegistry();
@@ -71,7 +72,31 @@ function Pages() {
   );
 }
 
-const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+/**
+ * Wait until each control on the page now showing has a registry row that holds
+ * that control. A positive check under the family's rule and timeout
+ * (`./scan-wait`): the fixed 300 ms sleep that stood here lost the race on a
+ * loaded machine, so `orders.refresh` was still unregistered when the test
+ * asserted it.
+ *
+ * The incoming page is an added subtree, so the hook's 500 ms deferred rescan
+ * also re-queues it: this proves eventual registration, not the first pass's.
+ * The reset this test arms runs synchronously inside the route-change dispatch,
+ * so by the time the wait ends it has already run.
+ */
+const settle = () =>
+  waitFor(
+    () => {
+      const controls = document.querySelectorAll('[data-ui-bridge-test-id]');
+      // An empty page would make this wait assert nothing and pass at once.
+      expect(controls.length).toBeGreaterThan(0);
+      controls.forEach((control) => {
+        const id = control.getAttribute('data-ui-bridge-test-id') ?? '';
+        expect(bridge?.registry?.getElement(id)?.element, id).toBe(control);
+      });
+    },
+    { timeout: SCAN_WAIT_TIMEOUT_MS }
+  );
 
 it('a host navigation keeps a useUIElement row and a registry.on subscriber', async () => {
   const view = render(
