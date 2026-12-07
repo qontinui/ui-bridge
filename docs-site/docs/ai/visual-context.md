@@ -82,6 +82,12 @@ for each contributor whose `digest` changed (or that appeared or disappeared),
 and `hasSignificantChanges` counts them. Core serves what a contributor
 returns: redacting its own content is the contributor's job.
 
+Transports: the in-process server (`createHandlers`, `createAIHandlers`) and
+`@qontinui/ui-bridge-server` carry contributions on both routes. The relay
+transport carries them on `getSemanticSnapshot` only — its `getSemanticDiff`
+computes no diff at all and answers `{ changes: [] }`, so read a contribution
+change from two relay snapshots' `contributions[name].digest`.
+
 ### Snapshot History
 
 The manager keeps a bounded history so you can diff against an earlier state:

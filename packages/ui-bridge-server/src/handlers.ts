@@ -49,6 +49,7 @@ import type {
   BatchAssertionRequest,
   BatchAssertionResult,
   SemanticSnapshot,
+  SemanticContribution,
   SemanticDiff,
   SemanticSearchCriteria,
   SemanticSearchResponse,
@@ -73,6 +74,18 @@ import {
 } from '@qontinui/ui-bridge/ai';
 
 /**
+ * The semantic snapshot manager option that reads `registry`'s semantic
+ * contributors, or none when the registry has no such method.
+ */
+function contributionsOf(registry: RegistryLike): {
+  contributionSource?: () => Record<string, SemanticContribution> | undefined;
+} {
+  return typeof registry.getSemanticContributions === 'function'
+    ? { contributionSource: () => registry.getSemanticContributions?.() }
+    : {};
+}
+
+/**
  * Registry interface - minimal contract for handler usage
  */
 export interface RegistryLike {
@@ -86,6 +99,13 @@ export interface RegistryLike {
     timestamp: number;
   } | null;
   createSnapshot(): ControlSnapshot;
+  /**
+   * The registry's semantic contributions
+   * (`UIBridgeRegistry.getSemanticContributions`, core 0.81.0), which
+   * `GET /ai/snapshot` carries and `GET /ai/diff` compares. Optional: a
+   * registry without them contributes nothing.
+   */
+  getSemanticContributions?(): Record<string, SemanticContribution> | undefined;
   getRenderLog?(): RenderLogEntry[];
   clearRenderLog?(): void;
   captureSnapshot?(): unknown;
@@ -442,7 +462,7 @@ export function createHandlers(
   const searchEngine = new SearchEngine();
   const nlExecutor = new NLActionExecutor();
   const assertionExecutor = new AssertionExecutor();
-  const snapshotManager = new SemanticSnapshotManager();
+  const snapshotManager = new SemanticSnapshotManager(contributionsOf(registry));
   // Semantic search scans every registered element. The shared manager caps a
   // snapshot at 500 elements (`DEFAULT_SNAPSHOT_CONFIG.maxElements`), the right
   // budget for a snapshot a caller reads, but a search over it silently missed
@@ -1474,7 +1494,7 @@ export function createAIHandlers(
   const searchEngine = new SearchEngine();
   const nlExecutor = new NLActionExecutor();
   const assertionExecutor = new AssertionExecutor();
-  const snapshotManager = new SemanticSnapshotManager();
+  const snapshotManager = new SemanticSnapshotManager(contributionsOf(registry));
   const diffManager = new SemanticDiffManager();
 
   function refreshElements(): void {
