@@ -24,6 +24,10 @@ import { DefaultActionExecutor } from './action-executor';
 import { GEOMETRY_POINTER_VERBS } from '../core/geometry-element';
 import { __resetForcedPseudoStateForTest, getForcedPseudoState } from './forced-hover';
 import {
+  type HostRecord,
+  buttonUpRecords,
+  pressRecords,
+  recordAt,
   CLASHING_FIELDS,
   MARKED_SEQUENCES,
   POINTER_SEQUENCES,
@@ -483,14 +487,17 @@ describe('DefaultActionExecutor — geometry pointer verbs', () => {
   let executor: DefaultActionExecutor;
   let host: HTMLCanvasElement;
   let events: HostEvent[];
+  let records: HostRecord[];
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
     executor = new DefaultActionExecutor(registry);
-    ({ host, events } = makePointerHost());
+    ({ host, events, records } = makePointerHost());
   });
 
   afterEach(async () => {
+    // Backstop: a held-click test installs fake timers at the press.
+    vi.useRealTimers();
     await __resetForcedPseudoStateForTest();
     document.body.innerHTML = '';
   });
@@ -647,10 +654,9 @@ describe('DefaultActionExecutor — geometry pointer verbs', () => {
   }
 
   it('a held click runs the hook again only once the hold has elapsed, right before the release', async () => {
-    // Fake timers from the press on: the hold is the `setTimeout` scheduled
-    // right after it, so the order is decided by advancing virtual time,
-    // never by wall-clock slack. (Installed at the press, so the door's own
-    // pre-dispatch waits run on real timers.)
+    // Fake timers installed at the press, so only the hold is virtual: the
+    // hold is the `setTimeout` scheduled right after the press, and the order
+    // is decided by advancing virtual time, never by wall-clock slack.
     try {
       const HOLD = 40;
       const at: string[] = [];
@@ -708,7 +714,7 @@ describe('DefaultActionExecutor — geometry pointer verbs', () => {
 
     expect(res.success).toBe(false);
     // The press was not left down, nothing activated, no second press followed.
-    expect(events.map((e) => e.type)).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup']);
+    expect(records).toEqual([...pressRecords(1), ...buttonUpRecords(1)]);
     expect(calls).toBe(2);
   });
 
@@ -729,12 +735,13 @@ describe('DefaultActionExecutor — geometry pointer verbs', () => {
     const res = await executor.executeAction('plot-tr4', { action: 'doubleClick' });
 
     expect(res.success).toBe(false);
-    expect(events.map((e) => e.type)).toEqual([
-      ...POINTER_SEQUENCES.click,
-      'pointerdown',
-      'mousedown',
-      'pointerup',
-      'mouseup',
+    expect(records).toEqual([
+      ...pressRecords(1),
+      recordAt('pointerup', 0, 0),
+      recordAt('mouseup', 0, 1),
+      recordAt('click', 0, 1),
+      ...pressRecords(2),
+      ...buttonUpRecords(2),
     ]);
     expect(events.filter((e) => e.type === 'click')).toHaveLength(1);
     expect(events.some((e) => e.type === 'dblclick')).toBe(false);

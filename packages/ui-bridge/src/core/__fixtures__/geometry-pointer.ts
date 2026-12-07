@@ -49,8 +49,24 @@ export interface HostEvent {
   y: number;
 }
 
-/** A host canvas at {@link POINTER_HOST_RECT}, and the events it receives. */
-export function makePointerHost(): { host: HTMLCanvasElement; events: HostEvent[] } {
+/** One event the host received, with the button state it carried. */
+export interface HostRecord extends HostEvent {
+  /** `MouseEvent.buttons`: 1 while the primary button is down, 0 once released. */
+  buttons: number;
+  /** `UIEvent.detail`: the click count on a mouse event, 0 on a pointer event. */
+  detail: number;
+}
+
+/**
+ * A host canvas at {@link POINTER_HOST_RECT}, the events it receives
+ * (`events`: type and client point), and the same events with their
+ * `buttons` and `detail` (`records`).
+ */
+export function makePointerHost(): {
+  host: HTMLCanvasElement;
+  events: HostEvent[];
+  records: HostRecord[];
+} {
   const host = makeSceneHost();
   const r = POINTER_HOST_RECT;
   host.getBoundingClientRect = () =>
@@ -63,14 +79,16 @@ export function makePointerHost(): { host: HTMLCanvasElement; events: HostEvent[
       toJSON: () => ({}),
     }) as DOMRect;
   const events: HostEvent[] = [];
+  const records: HostRecord[] = [];
   for (const type of RECORDED) {
     host.addEventListener(type, (e) => {
       if (e.target !== host) return;
       const m = e as MouseEvent;
       events.push({ type, x: m.clientX, y: m.clientY });
+      records.push({ type, x: m.clientX, y: m.clientY, buttons: m.buttons, detail: m.detail });
     });
   }
-  return { host, events };
+  return { host, events, records };
 }
 
 /** The events `verb` delivers at {@link POINTER_CLIENT}. */
@@ -125,3 +143,18 @@ export const MARKED_SEQUENCES: Record<GeometryPointerVerb, string[]> = {
   hover: ['mark', ...HOVER],
   hoverClick: ['mark', ...HOVER, 'mark', ...PRESS, 'mark', ...RELEASE],
 };
+
+/** A {@link HostRecord} at {@link POINTER_CLIENT}. */
+export function recordAt(type: string, buttons: number, detail: number): HostRecord {
+  return { type, ...POINTER_CLIENT, buttons, detail };
+}
+
+/** Press number `n` of a primary click, as the host records it. */
+export function pressRecords(n: number): HostRecord[] {
+  return [recordAt('pointerdown', 1, 0), recordAt('mousedown', 1, n)];
+}
+
+/** The button-up pair that releases press `n` (no `click`, no `dblclick`). */
+export function buttonUpRecords(n: number): HostRecord[] {
+  return [recordAt('pointerup', 0, 0), recordAt('mouseup', 0, n)];
+}

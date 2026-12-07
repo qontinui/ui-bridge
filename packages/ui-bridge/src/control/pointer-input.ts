@@ -46,8 +46,9 @@
  * Passive capture tells the SDK's events from a human's by the synchronous
  * `sdkDispatch` scope (`core/sdk-dispatch.ts`), and code after an `await` runs
  * outside it. So the functions that dispatch are synchronous and run only
- * inside the scope: {@link dispatchPrimaryPress}, {@link dispatchPrimaryRelease}
- * and {@link dispatchPrimaryClick}, named in the ratchet's
+ * inside the scope: {@link dispatchPrimaryPress}, {@link dispatchPrimaryRelease},
+ * {@link dispatchPrimaryButtonUp} and {@link dispatchPrimaryClick}, named in
+ * the ratchet's
  * `SCOPED_ONLY_FUNCTIONS` (`core/sdk-dispatch.scan.test.ts`), which checks it.
  * The two entries own the scopes:
  *
