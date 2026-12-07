@@ -51,6 +51,7 @@ from .types import (
     UIStateGroup,
     UITransition,
     WorkflowRunResponse,
+    modifier_params,
     wire_error_code,
 )
 
@@ -538,6 +539,7 @@ class AsyncUIBridgeClient:
         hold_delay: int | None = None,
         release_delay: int | None = None,
         html5: bool = False,
+        modifiers: Sequence[Modifier] | None = None,
     ) -> ActionResponse:
         """Drag an element to a target."""
         params: dict[str, Any] = {}
@@ -562,6 +564,9 @@ class AsyncUIBridgeClient:
             params["releaseDelay"] = release_delay
         if html5:
             params["html5"] = True
+        flags = modifier_params(modifiers)
+        if flags:
+            params["modifiers"] = flags
 
         return await self._execute_action(element_id, "drag", params=params)
 

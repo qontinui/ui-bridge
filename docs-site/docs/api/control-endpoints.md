@@ -945,11 +945,11 @@ it does not belong to) counts as clipped and is never hit-tested or blamed.
 
 Clipped elements are listed in `clipped`, never in `occlusions`:
 
-| Field             | Meaning                                                                                                                              |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `element`         | Registry id of the clipped element.                                                                                                  |
-| `label`, `text`   | As for an occlusion entry.                                                                                                           |
-| `ratio`           | Fraction of the element's sample points clipped away, 0..1. Filtered by `minRatio`; worst first.                                     |
+| Field             | Meaning                                                                                                                                |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `element`         | Registry id of the clipped element.                                                                                                    |
+| `label`, `text`   | As for an occlusion entry.                                                                                                             |
+| `ratio`           | Fraction of the element's sample points clipped away, 0..1. Filtered by `minRatio`; worst first.                                       |
 | `scrollReachable` | `true` when every clipping ancestor is `auto`/`scroll` on the clipped axis (scroll to reveal it); `false` for a `hidden`/`clip` cut. |
 
 `scrollReachable` speaks for a user's scroll, and it is a bound rather than a

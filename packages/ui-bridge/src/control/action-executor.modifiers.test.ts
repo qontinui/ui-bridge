@@ -12,6 +12,11 @@ import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from './action-executor';
 import { __resetForcedPseudoStateForTest } from './forced-hover';
 
+// jsdom has no DragEvent; the sequence only builds one when it exists.
+if (typeof (globalThis as { DragEvent?: unknown }).DragEvent === 'undefined') {
+  (globalThis as { DragEvent?: unknown }).DragEvent = class DragEvent extends MouseEvent {};
+}
+
 const TYPES = [
   'pointerdown',
   'mousedown',
@@ -27,6 +32,10 @@ const TYPES = [
   'mouseenter',
   'pointermove',
   'mousemove',
+  'dragstart',
+  'dragover',
+  'drop',
+  'dragend',
 ];
 
 function flagsOf(e: Event): string {
@@ -115,5 +124,22 @@ it('with no modifiers every flag is false', async () => {
 
 it('a single meta modifier on a click', async () => {
   const { flags } = await run('click', { modifiers: { meta: true } });
+  expect([...flags]).toEqual(['---m']);
+});
+
+it('drag with html5 carries the flags on dragstart, dragover, drop and dragend too', async () => {
+  const { types, flags } = await run('drag', {
+    html5: true,
+    modifiers: { alt: true },
+  });
+  for (const t of ['dragstart', 'dragover', 'drop', 'dragend']) expect(types).toContain(t);
+  expect([...flags]).toEqual(['--a-']);
+});
+
+it('only a modifier that is exactly true is held', async () => {
+  const { types, flags } = await run('click', {
+    modifiers: { ctrl: 1, shift: 'true', alt: false, meta: true },
+  });
+  expect(types).toContain('click');
   expect([...flags]).toEqual(['---m']);
 });

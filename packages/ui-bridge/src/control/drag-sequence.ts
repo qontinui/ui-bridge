@@ -194,6 +194,7 @@ export async function performDragSequence(
         cancelable: true,
         clientX: sourceX,
         clientY: sourceY,
+        ...modifiers,
       })
     );
   }
@@ -226,6 +227,7 @@ export async function performDragSequence(
           cancelable: true,
           clientX: currentX,
           clientY: currentY,
+          ...modifiers,
         })
       );
     }
@@ -253,6 +255,7 @@ export async function performDragSequence(
         cancelable: true,
         clientX: targetX,
         clientY: targetY,
+        ...modifiers,
       })
     );
     sourceElement.dispatchEvent(
@@ -261,6 +264,7 @@ export async function performDragSequence(
         cancelable: true,
         clientX: targetX,
         clientY: targetY,
+        ...modifiers,
       })
     );
   }

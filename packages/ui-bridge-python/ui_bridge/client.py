@@ -379,6 +379,8 @@ class UIBridgeClient:
             wait_visible: Wait for element to be visible
             wait_enabled: Wait for element to be enabled
             timeout: Wait timeout in milliseconds
+            modifiers: Modifier keys ("ctrl", "shift", "alt", "meta") held for
+                every event of the click
 
         Returns:
             ActionResponse with element state after action
@@ -715,6 +717,7 @@ class UIBridgeClient:
         hold_delay: int | None = None,
         release_delay: int | None = None,
         html5: bool = False,
+        modifiers: Sequence[Modifier] | None = None,
     ) -> ActionResponse:
         """Drag an element to a target.
 
@@ -732,6 +735,8 @@ class UIBridgeClient:
             hold_delay: Delay in ms between mousedown and first move (default: 100)
             release_delay: Delay in ms after mouseup (default: 50)
             html5: Also dispatch HTML5 drag events (default: False)
+            modifiers: Modifier keys ("ctrl", "shift", "alt", "meta") held for
+                every event of the drag
 
         Returns:
             ActionResponse with element state after action
@@ -758,6 +763,9 @@ class UIBridgeClient:
             params["releaseDelay"] = release_delay
         if html5:
             params["html5"] = True
+        flags = modifier_params(modifiers)
+        if flags:
+            params["modifiers"] = flags
 
         return self._execute_action(element_id, "drag", params=params)
 

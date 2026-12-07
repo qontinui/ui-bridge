@@ -72,6 +72,17 @@ class TestModifiersOnTheWire:
         assert "params" not in await _async_body(verb)
 
 
+def test_drag_sends_modifiers() -> None:
+    body = _sync_body("drag", target_position=(1, 2), modifiers=["shift"])
+    assert body["params"]["modifiers"] == {"shift": True}
+
+
+@pytest.mark.asyncio
+async def test_async_drag_sends_modifiers() -> None:
+    body = await _async_body("drag", target_position=(1, 2), modifiers=["alt"])
+    assert body["params"]["modifiers"] == {"alt": True}
+
+
 def test_hover_click_merges_with_settle_timeout() -> None:
     body = _sync_body("hover_click", settle_timeout_ms=200, modifiers=["alt"])
     assert body["params"] == {"settleTimeoutMs": 200, "modifiers": {"alt": True}}
