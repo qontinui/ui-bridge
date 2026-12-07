@@ -7,11 +7,12 @@
  * output (original names in `userData.name`, extras merged into `userData`);
  * one parses a real inline glTF with an embedded buffer through GLTFLoader.
  */
-import type { ReactNode } from 'react';
+import { Component, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { UIBridgeRegistry } from '@qontinui/ui-bridge';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, type Object3D } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { SceneBridge } from '../react/SceneBridge';
+import { SceneBridge, useSceneRuntime } from '../react/SceneBridge';
 import { mount, type Mounted } from '../test-support/mount';
 import { Box, Cam } from '../test-support/scene-parts';
 import type { SceneEntityAction, SceneEntry } from '../types';
@@ -56,6 +57,34 @@ function town(): Group {
   return root;
 }
 
+/** Registers `object` as a declared entity, as `useSceneEntity` does for its ref. */
+function Declare({ id, object }: { id: string; object: Object3D }) {
+  const runtime = useSceneRuntime();
+  useLayoutEffect(() => {
+    if (!runtime) return;
+    runtime.registerEntity({ id, kind: 'declared', label: `Declared ${id}`, object });
+    return () => runtime.unregisterEntity(id);
+  }, [runtime, id, object]);
+  return null;
+}
+
+/** Catches a child's throw, so the scene around it stays mounted. */
+class Boundary extends Component<
+  { children: ReactNode; onError: (error: unknown) => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: unknown) {
+    this.props.onError(error);
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
 let lastResult: GltfEntitiesResult | null = null;
 
 function Asset({ root, options }: { root: Object3D; options: GltfEntitiesOptions }) {
@@ -63,24 +92,66 @@ function Asset({ root, options }: { root: Object3D; options: GltfEntitiesOptions
   return <primitive object={root} />;
 }
 
+interface CityProps {
+  registry: UIBridgeRegistry;
+  root: Object3D | null;
+  options?: GltfEntitiesOptions;
+  extra?: ReactNode;
+  extraFirst?: ReactNode;
+  host?: HTMLElement;
+}
+
+/** The test scene. Rendering it again with new props keeps every child mounted. */
+function City({
+  registry,
+  root,
+  options = { assetId: 'town' },
+  extra = null,
+  extraFirst = null,
+  host,
+}: CityProps) {
+  return (
+    <>
+      <Cam position={[0, 0, 8]} />
+      <SceneBridge id="city" registry={registry} host={host}>
+        {extraFirst}
+        {root ? <Asset root={root} options={options} /> : null}
+        {extra}
+      </SceneBridge>
+    </>
+  );
+}
+
 async function load(
   root: Object3D,
   options: GltfEntitiesOptions = { assetId: 'town' },
   extra: ReactNode = null,
-  extraFirst: ReactNode = null
+  extraFirst: ReactNode = null,
+  more: { registry?: UIBridgeRegistry; host?: HTMLElement } = {}
 ): Promise<Mounted> {
-  const m = await mount((registry) => (
-    <>
-      <Cam position={[0, 0, 8]} />
-      <SceneBridge id="city" registry={registry}>
-        {extraFirst}
-        <Asset root={root} options={options} />
-        {extra}
-      </SceneBridge>
-    </>
-  ));
+  const m = await mount(
+    (registry) => (
+      <City
+        registry={registry}
+        root={root}
+        options={options}
+        extra={extra}
+        extraFirst={extraFirst}
+        host={more.host}
+      />
+    ),
+    more.registry ? { registry: more.registry } : {}
+  );
   mounted.push(m);
   return m;
+}
+
+function sceneRows(registry: UIBridgeRegistry): string[] {
+  return registry
+    .getAllElements()
+    .map((e) => e.id)
+    .filter((id) => id.startsWith('scene:city:'))
+    .sort();
 }
 
 function ids(entry: SceneEntry): string[] {
@@ -149,16 +220,20 @@ describe('useGltfEntities: registration', () => {
     expect(firstIds).toContain('town.plots.corner-shop');
   });
 
-  it('builds no id from a three.js uuid or id', async () => {
+  it('builds no id from a three.js uuid, id or child index: reordered children keep their ids', async () => {
+    const first = await load(town());
+    const firstIds = ids(first.scene());
+    await first.renderer.unmount();
+    mounted = [];
+    // The same asset with its children reversed, behind an extra unmarked node.
     const root = town();
-    const m = await load(root);
-    expect(ids(m.scene())).toEqual(['plot-1', 'plot-2', 'town.plots.corner-shop']);
-    const forbidden: string[] = [];
-    root.traverse((o) => forbidden.push(o.uuid, String(o.id)));
-    for (const id of ids(m.scene())) {
-      for (const part of id.split('.')) expect(forbidden).not.toContain(part);
-      for (const f of forbidden) if (f.length > 4) expect(id.includes(f)).toBe(false);
-    }
+    for (const parent of [root, ...root.children]) parent.children.reverse();
+    root.children[0].children.unshift(node('Lamp'));
+    const uuids: string[] = [];
+    root.traverse((o) => uuids.push(o.uuid));
+    const second = await load(root);
+    expect(ids(second.scene())).toEqual(firstIds);
+    for (const id of firstIds) for (const u of uuids) expect(id.includes(u)).toBe(false);
   });
 
   it('registers a real GLTFLoader.parse of an inline glTF, with the same ids on a second parse', async () => {
@@ -285,10 +360,12 @@ describe('useGltfEntities: refusals', () => {
 });
 
 describe('useGltfEntities: labels and actions', () => {
-  it('strips control characters from a label and caps it at 200 characters', async () => {
+  it('strips control and format characters from a label and caps it at 200 characters', async () => {
     const root = new Group();
     root.add(
-      node('Lot A', { bridge: { id: 'lot-a', label: 'Lot\u0000 A\u001b[31m\u0007\u009b' } }),
+      node('Lot A', {
+        bridge: { id: 'lot-a', label: 'Lot\u0000 A\u001b[31m\u0007\u009b\u202e\u200b' },
+      }),
       node('Lot B', { bridge: { id: 'lot-b', label: 'x'.repeat(500) } })
     );
     const m = await load(root);
@@ -353,6 +430,97 @@ describe('useGltfEntities: lifecycle and rows', () => {
         .map((e) => e.id)
         .filter((id) => id.startsWith('scene:city:'))
     ).toEqual(['scene:city:declared-box']);
+  });
+
+  it('registers nothing when an actions function throws partway through the walk', async () => {
+    // An error boundary inside the bridge keeps the scene mounted, so any
+    // entity registered before the throw would stay.
+    const write: SceneEntityAction = { id: 'demolish', effect: 'write', handler: () => null };
+    const read: SceneEntityAction = { id: 'inspect', effect: 'read', handler: () => null };
+    const caught: unknown[] = [];
+    const m = await mount((registry) => (
+      <>
+        <Cam position={[0, 0, 8]} />
+        <SceneBridge id="city" registry={registry}>
+          <Box id="declared-box" />
+          <Boundary onError={(e) => caught.push(e)}>
+            <Asset
+              root={town()}
+              options={{
+                assetId: 'town',
+                actions: (n) => (n.id === 'plot-2' ? [write] : [read]),
+              }}
+            />
+          </Boundary>
+        </SceneBridge>
+      </>
+    ));
+    mounted.push(m);
+    expect(String(caught[0])).toMatch(/only 'read' actions/);
+    expect(sceneRows(m.registry)).toEqual(['scene:city:declared-box']);
+  });
+
+  it('unregisters a node moved out of the root after the walk', async () => {
+    const root = town();
+    const m = await load(root);
+    const plots = root.children[0];
+    const plot1 = plots.children[0];
+    plots.remove(plot1);
+    await m.renderer.update(<City registry={m.registry} root={null} />);
+    expect(sceneRows(m.registry)).toEqual([]);
+  });
+
+  it('leaves a declared entity on a node inside the asset, under the same id, when the hook unmounts', async () => {
+    const root = town();
+    const m = await load(root);
+    const plot1 = root.children[0].children[0];
+    // A declared registration of the same node under the same id replaces the auto row.
+    expect(m.scene().entities.find((e) => e.id === 'plot-1')?.registration).toBe('auto');
+    await m.renderer.update(
+      <City registry={m.registry} root={root} extra={<Declare id="plot-1" object={plot1} />} />
+    );
+    expect(m.scene().entities.find((e) => e.id === 'plot-1')?.registration).toBe('declared');
+    await m.renderer.update(
+      <City registry={m.registry} root={null} extra={<Declare id="plot-1" object={plot1} />} />
+    );
+    expect(sceneRows(m.registry)).toEqual(['scene:city:plot-1']);
+  });
+
+  it('re-walks on a new root or a new assetId, dropping the old walk and its issues', async () => {
+    const first = town();
+    first.add(node('Dup', { bridge: { id: 'plot-1' } }));
+    const m = await load(first);
+    expect(m.scene().registrationIssues.length).toBe(1);
+
+    const second = new Group();
+    second.add(node('Lot A', { bridge: {} }));
+    await m.renderer.update(<City registry={m.registry} root={second} />);
+    expect(ids(m.scene())).toEqual(['town.lot-a']);
+    expect(m.scene().registrationIssues).toEqual([]);
+
+    await m.renderer.update(
+      <City registry={m.registry} root={second} options={{ assetId: 'village' }} />
+    );
+    expect(ids(m.scene())).toEqual(['village.lot-a']);
+    expect(lastResult?.entityIds).toEqual(['village.lot-a']);
+  });
+
+  it('serves only code and count of each issue inside a data-bridge-redact host', async () => {
+    const host = document.createElement('div');
+    host.setAttribute('data-bridge-redact', 'true');
+    const root = town();
+    root.add(node('Secret Vault', { bridge: { id: 'Bad:Id' } }));
+    for (let i = 0; i < 3; i++) root.add(node(`Lot ${i}`, { bridge: {} }));
+    const m = await load(root, { assetId: 'town', cap: 4 }, null, null, { host });
+    expect(m.scene().registrationIssues).toEqual([
+      { code: 'invalid_bridge_extras' },
+      { code: 'entity_cap_exceeded', count: 2 },
+    ]);
+    expect(lastResult?.issues[0]).toEqual({
+      code: 'invalid_bridge_extras',
+      id: 'Bad:Id',
+      path: 'secret-vault',
+    });
   });
 
   it("reads registration 'auto' on hook rows and 'declared' on useSceneEntity rows", async () => {

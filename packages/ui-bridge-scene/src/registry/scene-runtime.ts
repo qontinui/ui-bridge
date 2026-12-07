@@ -292,9 +292,11 @@ export class SceneRuntime implements MountedScene {
     return this.entities.has(id);
   }
 
-  /** The object entity `id` is registered with, or `null`. */
-  entityObject(id: string): Object3D | null {
-    return this.entities.get(id)?.object ?? null;
+  /** The object entity `id` is registered with, and how it was registered; `null` when none. */
+  entityInfo(id: string): { object: Object3D; registration: SceneEntityRegistration } | null {
+    const record = this.entities.get(id);
+    if (!record) return null;
+    return { object: record.object, registration: record.registration ?? 'declared' };
   }
 
   /**
@@ -482,7 +484,15 @@ export class SceneRuntime implements MountedScene {
         timeControl: this.extensions.has('time'),
       },
       entities,
-      registrationIssues: [...this.registrationIssues.values()].flat(),
+      // An issue's `id` and `path` come from the asset's names, as a label
+      // does, so a redacting host serves only the code and count.
+      registrationIssues: [...this.registrationIssues.values()]
+        .flat()
+        .map((issue) =>
+          redacted
+            ? { code: issue.code, ...(issue.count !== undefined ? { count: issue.count } : {}) }
+            : issue
+        ),
     };
   }
 
