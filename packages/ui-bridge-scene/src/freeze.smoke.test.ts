@@ -22,7 +22,9 @@
  * - T-4 (`webgpu`, `webgpu-gl`): frozen, the TSL `time` probe's two readbacks
  *   at least 300 ms apart DIFFER while `frozen` reads true: the leak the
  *   README's F2 derivation predicts, measured. It first checks that the
- *   page's requestAnimationFrame ticked between the readbacks.
+ *   page's requestAnimationFrame ticked between the readbacks (the plan's
+ *   precondition: three's animation loop advances `time` each frame; each
+ *   render, the readback's own included, advances it too).
  *
  * 11 executions: T-1 to T-3 on three legs, T-4 on two.
  */

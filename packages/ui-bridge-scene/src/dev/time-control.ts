@@ -12,10 +12,11 @@
  *
  * Each awaits the clock, whose controls may return a promise (a clock hosted
  * in a worker). One time action runs at a time: a second, while one is
- * pending, is refused `time_control_busy`. After each awaited `step()` the
+ * pending on the same clock, is refused `time_control_busy`. After each awaited `step()` the
  * clock's tick must read exactly one more than before, or the step is
  * refused `world_tick_mismatch` with the expected and actual tick and the
- * frames already run.
+ * frames already run. An action whose scene detaches while the clock is
+ * answering stops there, refused `time_control_detached`.
  *
  * Reached only from `enableSceneTimeControl`'s development branch, so a
  * production bundle drops this module and every action id in it.
@@ -39,6 +40,13 @@ function unanswered(answer: void | Promise<void>): void {
   if (answer) answer.catch(() => undefined);
 }
 
+/**
+ * The time action in flight on each clock, held per CLOCK rather than per
+ * scene: a remount or a re-enable while an action is pending gets a fresh set
+ * of actions over the same clock, and must still be refused.
+ */
+const inFlight = new WeakMap<SceneTimeClock, { actionId: string; startedAt: number }>();
+
 function timeActions(
   runtime: SceneRuntime,
   clock: SceneTimeClock
@@ -47,28 +55,45 @@ function timeActions(
   detach: () => void;
 } {
   let resumeTo: Frameloop | null = null;
-  /** The time action now running, or `null`. */
-  let pending: string | null = null;
+  /** Set once the extension detaches (the scene unmounted or the control was disposed). */
+  let detached = false;
   const state = () => ({
     frozen: runtime.frozen,
     frame: runtime.frame,
     worldTick: clock.tick(),
     sunPosition: clock.sunPosition(),
   });
-  /** Run `body` as the one time action in flight, or refuse `time_control_busy`. */
+  /**
+   * Run `body` as the one time action in flight on this clock, or refuse
+   * `time_control_busy`, naming the pending action and when it started (a
+   * caller tells a slow action from a stuck one; disposing the control ends
+   * a pending step at its next frame).
+   */
   const exclusive = async <T>(actionId: string, body: () => Promise<T>): Promise<T> => {
-    if (pending !== null) {
+    const busy = inFlight.get(clock);
+    if (busy) {
       throw new SceneActionRefusal(
         'time_control_busy',
-        `${pending} is still running; send one time action at a time`,
-        { pending }
+        `${busy.actionId} is still running; send one time action at a time`,
+        { pending: busy.actionId, startedAt: busy.startedAt }
       );
     }
-    pending = actionId;
+    const mine = { actionId, startedAt: Date.now() };
+    inFlight.set(clock, mine);
     try {
       return await body();
     } finally {
-      pending = null;
+      if (inFlight.get(clock) === mine) inFlight.delete(clock);
+    }
+  };
+  /** Refuse when the extension detached while the clock answered: no frame of this action may run. */
+  const ensureAttached = (actionId: string, framesRun?: number) => {
+    if (detached) {
+      throw new SceneActionRefusal(
+        'time_control_detached',
+        `the time control was detached while ${actionId} was running`,
+        framesRun === undefined ? {} : { framesRun }
+      );
     }
   };
   /** Restore the loop at once; answers the clock's own resume, which may be pending. */
@@ -96,8 +121,13 @@ function timeActions(
               await clock.freeze();
             } catch (error) {
               // The clock did not freeze: give the loop back, so the scene is
-              // not left half frozen.
-              unanswered(unfreeze());
+              // not left half frozen. The freeze's own error is the answer,
+              // whatever the roll-back's resume does.
+              try {
+                unanswered(unfreeze());
+              } catch {
+                // Dropped: the freeze error below is what the caller needs.
+              }
               throw error;
             }
           }
@@ -131,21 +161,15 @@ function timeActions(
           await runtime.runFrames(n, async () => {
             const before = clock.tick();
             await clock.step();
+            // Checked before the tick: a detach resumes the clock, whose own
+            // ticks would otherwise read as a broken step.
+            ensureAttached('time.step', framesRun);
             const after = clock.tick();
             if (after !== before + 1) {
               throw new SceneActionRefusal(
                 'world_tick_mismatch',
                 `the world clock read tick ${after} after a step from ${before}; a step is exactly one tick`,
                 { expectedTick: before + 1, actualTick: after, framesRun }
-              );
-            }
-            if (!runtime.frozen) {
-              // Detached (the scene unmounted or the control was disposed)
-              // while the clock answered: no further frame is the step's.
-              throw new SceneActionRefusal(
-                'time_not_frozen',
-                'the scene was resumed while the step was running',
-                { framesRun }
               );
             }
             framesRun++;
@@ -163,6 +187,7 @@ function timeActions(
         exclusive('time.setWorldTime', async () => {
           const t = finiteParam(params, 't');
           await clock.setTime(t);
+          ensureAttached('time.setWorldTime');
           // Awaited: the answer comes after the frame has rendered.
           await runtime.runFrames(1, () => undefined);
           return state();
@@ -182,7 +207,10 @@ function timeActions(
     },
   ];
   // Nothing waits on a detach to answer it: the loop is restored at once.
-  const detach = () => unanswered(unfreeze());
+  const detach = () => {
+    detached = true;
+    unanswered(unfreeze());
+  };
   return { actions, detach };
 }
 

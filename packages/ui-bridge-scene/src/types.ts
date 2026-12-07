@@ -114,7 +114,8 @@ export interface SceneProvenance {
   worldClockReason?: 'no-world-clock' | 'world-clock-unreadable';
   /**
    * True while the dev time control holds the scene frozen: R3F's frameloop
-   * is `never` and the world clock is frozen. It certifies the bridge's clock
+   * is `never` and the world clock has been asked to freeze (an asynchronous
+   * clock may still be acknowledging). It certifies the bridge's clock
    * and the frameloop, not the app's shaders: a material that reads TSL `time`
    * still moves (README "Freezing").
    */
