@@ -64,6 +64,53 @@ export function createFixtureClock(start = 0): FixtureClock {
   };
 }
 
+export interface AsyncFixtureClockOptions {
+  /** How long each control takes to answer, in ms (a timer, as a worker reply). */
+  delayMs?: number;
+  /** Ticks one `step()` advances: 1 keeps the contract, 0 is a clock that drops a step. */
+  ticksPerStep?: number;
+}
+
+export interface AsyncFixtureClock extends FixtureClock {
+  /** Each control called, in order, as it was called (before it answered). */
+  readonly calls: string[];
+}
+
+/**
+ * The fixture clock as a worker-hosted kernel would serve it: each control
+ * answers with a promise that resolves after a timer, and its effect lands
+ * when it resolves, not when it is called. The read side stays synchronous.
+ */
+export function createAsyncFixtureClock(
+  start = 0,
+  { delayMs = 5, ticksPerStep = 1 }: AsyncFixtureClockOptions = {}
+): AsyncFixtureClock {
+  const inner = createFixtureClock(start);
+  const calls: string[] = [];
+  const later = (name: string, effect: () => void): Promise<void> => {
+    calls.push(name);
+    return new Promise((done) =>
+      setTimeout(() => {
+        effect();
+        done();
+      }, delayMs)
+    );
+  };
+  return {
+    calls,
+    tick: inner.tick,
+    sunPosition: inner.sunPosition,
+    onFrame: inner.onFrame,
+    freeze: () => later('freeze', () => void inner.freeze()),
+    resume: () => later('resume', () => void inner.resume()),
+    step: () =>
+      later('step', () => {
+        for (let i = 0; i < ticksPerStep; i++) void inner.step();
+      }),
+    setTime: (t) => later('setTime', () => void inner.setTime(t)),
+  };
+}
+
 /** Points the default camera at a pose when mounted. */
 export function Pose({ pose }: { pose: CameraPose }) {
   const camera = useThree((s) => s.camera) as import('three').PerspectiveCamera;

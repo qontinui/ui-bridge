@@ -116,7 +116,7 @@ export function sceneComponentId(sceneId: string): string {
 }
 
 /** One frame at 60 fps, the step `advance` takes, in seconds. */
-const FRAME_SECONDS = 1 / 60;
+export const FRAME_SECONDS = 1 / 60;
 
 /**
  * The measurements of one read batch: the context they are measured against
@@ -222,13 +222,15 @@ export class SceneRuntime implements MountedScene {
   }
 
   /**
-   * Run `n` frames now, calling `beforeEach` before each one (the time
-   * control advances its clock there). Each frame runs every frame subscriber
-   * and renders, exactly as the loop would.
+   * Run `n` frames now, awaiting `beforeEach` before each one (the time
+   * control advances its clock there, and a clock may answer later). Each
+   * frame runs every frame subscriber and renders, exactly as the loop would.
+   * `stepping` is held only around the synchronous `advance`, never across an
+   * await, so `onFrame` admits only the frames this call runs.
    */
-  runFrames(n: number, beforeEach: () => void): void {
+  async runFrames(n: number, beforeEach: () => void | Promise<void>): Promise<void> {
     for (let i = 0; i < n; i++) {
-      beforeEach();
+      await beforeEach();
       this.stepping = true;
       this.invalidateMeasurements();
       try {
@@ -470,6 +472,8 @@ export class SceneRuntime implements MountedScene {
       frame: this.frame,
       camera: cameraProvenance(view.camera),
       ...worldClockReading(this.world()),
+      frozen: this.frozen,
+      sceneTime: this.loop.elapsed(),
       capturedAt: Date.now(),
     };
     if (identity.rendererReason !== undefined) provenance.rendererReason = identity.rendererReason;

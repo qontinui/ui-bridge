@@ -9,7 +9,7 @@ import type { CameraPose } from '../../fixtures/poses';
 import type { SceneEntityEntry, SceneEntry, SceneReadback, ScreenRect } from '../../types';
 import { DEVICE_SCALE_FACTOR, PAGE_VIEWPORT } from './fixture-server';
 import { laneLaunch, type LaneSpec, type LegSpec, type RenderLaneFile } from './lanes';
-import type { ActionAnswer, ElementStateAnswer } from './smoke-api';
+import type { ActionAnswer, ElementStateAnswer, MountOptions } from './smoke-api';
 
 /** One capture as the smoke report records it (vitest `task.meta.captures`). */
 export interface CaptureRecord {
@@ -184,6 +184,10 @@ export class LegPage {
     return this.page.evaluate(() => window.SceneSmoke.loseGpu());
   }
 
+  rafTicks(): Promise<number> {
+    return this.page.evaluate(() => window.SceneSmoke.rafTicks());
+  }
+
   loseGpuDuringReadback(entityId: string) {
     return this.page.evaluate((id) => window.SceneSmoke.loseGpuDuringReadback(id), entityId);
   }
@@ -194,7 +198,8 @@ export async function openLeg(
   lane: LaneBrowser,
   laneSpec: LaneSpec,
   leg: LegSpec,
-  origin: string
+  origin: string,
+  options: MountOptions = {}
 ): Promise<LegPage> {
   const context = await lane.browser.newContext({
     viewport: { ...PAGE_VIEWPORT },
@@ -211,7 +216,10 @@ export async function openLeg(
     await page.waitForFunction(() => typeof window.SceneSmoke === 'object', null, {
       timeout: 60_000,
     });
-    const mounted = await page.evaluate((id) => window.SceneSmoke.mount(id), leg.id);
+    const mounted = await page.evaluate(({ id, o }) => window.SceneSmoke.mount(id, o), {
+      id: leg.id,
+      o: options,
+    });
     if (!mounted.ok) throw new Error(`mounting ${leg.id} failed: ${mounted.error}`);
   } catch (error) {
     await context.close().catch(() => {});

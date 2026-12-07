@@ -1,7 +1,7 @@
 /**
  * The page's smoke API, `window.SceneSmoke`: what the in-page fixture app
- * (`app.tsx`) exposes and the node-side helpers (`page.ts`) call. Types only,
- * so both sides share one shape and neither loads the other.
+ * (`app.tsx`) exposes and the node-side helpers (`page.ts`) call. Types and
+ * literal ids only, so both sides share one shape and neither loads the other.
  */
 import type { SceneEntry, ScreenRect } from '../../types';
 
@@ -28,11 +28,26 @@ export interface ElementStateAnswer {
   data?: { visible: boolean; visibilityReason?: string; occludedBy?: string };
 }
 
+/** The freeze smoke's probe entities (`app.tsx` `TimeProbes`). */
+export const TIME_PROBES = {
+  /** Coloured from an app-owned uniform set from the loop clock, on every leg. */
+  uniform: 'uniform-probe',
+  /** Coloured from TSL `time`, on the two `WebGPURenderer` legs only. */
+  tslTime: 'tsl-time-probe',
+} as const;
+
+export interface MountOptions {
+  /** R3F's frameloop: `demand` (the default) renders only when something changed. */
+  frameloop?: 'always' | 'demand' | 'never';
+  /** Add the freeze smoke's probes ({@link TIME_PROBES}). */
+  timeProbes?: boolean;
+}
+
 export type MountResult = { ok: true; leg: LegId } | { ok: false; error: string };
 
 export interface SceneSmokeApi {
   /** Mount the fixture on `leg`'s renderer and wait until its first frame is measured. */
-  mount(leg: LegId): Promise<MountResult>;
+  mount(leg: LegId, options?: MountOptions): Promise<MountResult>;
   /** The snapshot route's `scenes` key (`getControlSnapshot`). */
   scenes(): Promise<SceneEntry[]>;
   /** The element-state route (`getElementState`). */
@@ -57,6 +72,8 @@ export interface SceneSmokeApi {
    * Answers what was done.
    */
   loseGpu(): string;
+  /** How many `requestAnimationFrame` callbacks the page has run since it loaded. */
+  rafTicks(): number;
   /**
    * A `readback` of `entityId` that loses the GPU ({@link loseGpu}) inside the
    * readback's own first render, from `scene.onBeforeRender`: the context or

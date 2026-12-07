@@ -247,6 +247,63 @@ It adds `time.freeze`, `time.step({ n })`, `time.setWorldTime({ t })` and
 opt-in it registers nothing and answers `capability_unavailable_in_build`; in a
 production build its body is removed by your bundler.
 
+Each of the clock's four controls may return a promise instead, for a clock
+that answers later, such as a main-thread proxy for a simulation in a worker.
+The time actions await each call. The read side, `tick()` and
+`sunPosition()`, stays synchronous: it is read at every snapshot, so a proxy
+serves its last acknowledged tick. Besides `invalid_params` and
+`time_not_frozen` (a step while unfrozen), two refusals guard an
+asynchronous clock:
+
+- `time_control_busy`: one time action runs at a time. A second, sent while
+  one is pending, is refused, naming the pending one (`pending`).
+- `world_tick_mismatch`: `step()` is exactly one tick. After each awaited
+  `step()`, `tick()` must read one more than before; otherwise the step stops
+  and is refused with `expectedTick`, `actualTick` and `framesRun`, the
+  frames it had already run.
+
+## Freezing
+
+Every snapshot's `scenes[].provenance` says whether its capture was frozen,
+and at what scene time:
+
+- `frozen`: `true` while `time.freeze` holds the scene. R3F's frameloop is
+  `never`, so no frame runs and no `useFrame` callback fires, and the world
+  clock is frozen. `time.step` runs exactly the frames it is asked for.
+- `sceneTime`: the render loop clock's elapsed seconds (R3F's
+  `clock.elapsedTime`), what a `useFrame` reading the loop clock sees. It holds
+  while frozen, and each stepped frame advances it by exactly 1/60. The
+  freeze keeps it, where R3F's own `setFrameloop` would zero it.
+
+A journey that compares captures treats one taken unfrozen as UNKNOWN under a
+frozen-clock rule, rather than as a change.
+
+**What `frozen` covers, and what it does not.** It certifies the bridge's
+clock and R3F's frameloop. It does not certify your shaders. A material whose
+animation reads an app-owned uniform, set in `useFrame` from the loop clock,
+holds still while frozen and moves by exactly one frame per step. A material
+that reads TSL `time` does not: three's `WebGPURenderer` advances `time` from
+`performance.now()` on every render and on its own animation frame, which no
+frameloop setting stops. So a frozen scene with such a material renders
+differently from one readback to the next.
+
+**The remedy is the shader rule:** drive shader animation from an app-owned
+uniform fed by the scene clock, never from TSL `time` (the archipolis CP2
+shader rule).
+
+**Measured** by `src/freeze.smoke.test.ts` on every leg of
+`test-support/render-lane.json` (2026-12-07, Chromium 158 headless shell,
+three 0.187), with R3F's frameloop `always`:
+
+- T-1: frozen, a uniform-driven entity reads back the same hash 300 ms apart,
+  on all three legs.
+- T-2, the control: unfrozen, the same two readbacks differ.
+- T-3: one `time.step` changes the hash and advances `sceneTime` by exactly
+  one frame.
+- T-4: frozen, an entity coloured from TSL `time` reads back DIFFERENT hashes
+  300 ms apart on both `WebGPURenderer` legs (`webgpu` and `webgpu-gl`), while
+  `frozen` reads true. The leak is measured, not only derived.
+
 ## Tests
 
 `npm test` runs the unit suite: React Three Fiber's test renderer, and fake
@@ -270,14 +327,16 @@ presents a frame first.
 A smoke skips when no Playwright Chromium is installed
 (`npx playwright install chromium`), unless `UI_BRIDGE_REQUIRE_CHROMIUM=1`,
 which makes the missing browser a failure. `npm run test:smoke` fails on any
-skipped test and below 81 passed (27 cases on each of the three legs), so a
+skipped test and below 92 passed (27 cases on each of the three legs, plus
+the freeze smoke's 11: T-1 to T-3 on each leg, T-4 on the two
+`WebGPURenderer` legs), so a
 run that reached fewer legs or cases is never green. CI's `Scene Bridge`
 workflow sets the variable on the hosted runner (plan D3), holds the smokes to
 that floor, and runs `scripts/mutation-check.mjs readback-ablation`, which
 shows they fail when the readback stops hiding the entity: a mutant counts as
 killed only when a test it names in `scripts/mutants.mjs` fails, never on
 another failure. ci.yml's `browser-smokes` job is the second place the smokes
-run, under the same variable and the same 81-passed floor and inside ci.yml's
+run, under the same variable and the same 92-passed floor and inside ci.yml's
 own verdict. It is routed: to the self-hosted pool only on a first attempt of
 a push, dispatch or same-repo PR run when `UIBRIDGE_CI_LINUX_LANE` (or its
 `auto` router) says so, else to the hosted floor.

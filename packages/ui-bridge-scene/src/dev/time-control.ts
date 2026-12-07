@@ -10,6 +10,13 @@
  * - `time.resume` restores the frameloop the scene had before the freeze, so a
  *   test can leave the page as it found it.
  *
+ * Each awaits the clock, whose controls may return a promise (a clock hosted
+ * in a worker). One time action runs at a time: a second, while one is
+ * pending, is refused `time_control_busy`. After each awaited `step()` the
+ * clock's tick must read exactly one more than before, or the step is
+ * refused `world_tick_mismatch` with the expected and actual tick and the
+ * frames already run.
+ *
  * Reached only from `enableSceneTimeControl`'s development branch, so a
  * production bundle drops this module and every action id in it.
  */
@@ -23,6 +30,15 @@ import type { SceneTimeClock, SceneTimeControl } from './types';
 /** The most frames one `time.step` runs. */
 export const MAX_STEP_FRAMES = 100_000;
 
+/**
+ * A clock answer no caller waits on (a resume on detach, or the roll-back of
+ * a failed freeze): its rejection has no one to report to, and is dropped
+ * rather than left unhandled.
+ */
+function unanswered(answer: void | Promise<void>): void {
+  if (answer) answer.catch(() => undefined);
+}
+
 function timeActions(
   runtime: SceneRuntime,
   clock: SceneTimeClock
@@ -31,18 +47,37 @@ function timeActions(
   detach: () => void;
 } {
   let resumeTo: Frameloop | null = null;
+  /** The time action now running, or `null`. */
+  let pending: string | null = null;
   const state = () => ({
     frozen: runtime.frozen,
     frame: runtime.frame,
     worldTick: clock.tick(),
     sunPosition: clock.sunPosition(),
   });
-  const resume = () => {
+  /** Run `body` as the one time action in flight, or refuse `time_control_busy`. */
+  const exclusive = async <T>(actionId: string, body: () => Promise<T>): Promise<T> => {
+    if (pending !== null) {
+      throw new SceneActionRefusal(
+        'time_control_busy',
+        `${pending} is still running; send one time action at a time`,
+        { pending }
+      );
+    }
+    pending = actionId;
+    try {
+      return await body();
+    } finally {
+      pending = null;
+    }
+  };
+  /** Restore the loop at once; answers the clock's own resume, which may be pending. */
+  const unfreeze = (): void | Promise<void> => {
     if (!runtime.frozen) return;
     runtime.loop.setFrameloop(resumeTo ?? 'always');
-    clock.resume();
     runtime.frozen = false;
     resumeTo = null;
+    return clock.resume();
   };
   const actions: SceneComponentAction[] = [
     {
@@ -51,15 +86,23 @@ function timeActions(
       description: 'Stop the render loop and the world clock. Idempotent.',
       effect: 'write',
       paramSchema: { type: 'object', additionalProperties: false },
-      handler: () => {
-        if (!runtime.frozen) {
-          resumeTo = runtime.loop.frameloop();
-          runtime.loop.setFrameloop('never');
-          clock.freeze();
-          runtime.frozen = true;
-        }
-        return state();
-      },
+      handler: () =>
+        exclusive('time.freeze', async () => {
+          if (!runtime.frozen) {
+            resumeTo = runtime.loop.frameloop();
+            runtime.loop.setFrameloop('never');
+            runtime.frozen = true;
+            try {
+              await clock.freeze();
+            } catch (error) {
+              // The clock did not freeze: give the loop back, so the scene is
+              // not left half frozen.
+              unanswered(unfreeze());
+              throw error;
+            }
+          }
+          return state();
+        }),
     },
     {
       id: 'time.step',
@@ -71,21 +114,44 @@ function timeActions(
         properties: { n: { type: 'integer', minimum: 1, maximum: MAX_STEP_FRAMES } },
         required: ['n'],
       },
-      handler: (params) => {
-        const n = finiteParam(params, 'n');
-        if (!Number.isInteger(n) || n < 1 || n > MAX_STEP_FRAMES) {
-          throw new SceneActionRefusal(
-            'invalid_params',
-            `"n" must be an integer from 1 to ${MAX_STEP_FRAMES}`,
-            { param: 'n' }
-          );
-        }
-        if (!runtime.frozen) {
-          throw new SceneActionRefusal('time_not_frozen', 'freeze the scene before stepping it');
-        }
-        runtime.runFrames(n, () => clock.step());
-        return state();
-      },
+      handler: (params) =>
+        exclusive('time.step', async () => {
+          const n = finiteParam(params, 'n');
+          if (!Number.isInteger(n) || n < 1 || n > MAX_STEP_FRAMES) {
+            throw new SceneActionRefusal(
+              'invalid_params',
+              `"n" must be an integer from 1 to ${MAX_STEP_FRAMES}`,
+              { param: 'n' }
+            );
+          }
+          if (!runtime.frozen) {
+            throw new SceneActionRefusal('time_not_frozen', 'freeze the scene before stepping it');
+          }
+          let framesRun = 0;
+          await runtime.runFrames(n, async () => {
+            const before = clock.tick();
+            await clock.step();
+            const after = clock.tick();
+            if (after !== before + 1) {
+              throw new SceneActionRefusal(
+                'world_tick_mismatch',
+                `the world clock read tick ${after} after a step from ${before}; a step is exactly one tick`,
+                { expectedTick: before + 1, actualTick: after, framesRun }
+              );
+            }
+            if (!runtime.frozen) {
+              // Detached (the scene unmounted or the control was disposed)
+              // while the clock answered: no further frame is the step's.
+              throw new SceneActionRefusal(
+                'time_not_frozen',
+                'the scene was resumed while the step was running',
+                { framesRun }
+              );
+            }
+            framesRun++;
+          });
+          return state();
+        }),
     },
     {
       id: 'time.setWorldTime',
@@ -93,12 +159,14 @@ function timeActions(
       description: 'Set the world clock to tick t and render one frame.',
       effect: 'write',
       paramSchema: { type: 'object', properties: { t: { type: 'number' } }, required: ['t'] },
-      handler: (params) => {
-        const t = finiteParam(params, 't');
-        clock.setTime(t);
-        runtime.runFrames(1, () => undefined);
-        return state();
-      },
+      handler: (params) =>
+        exclusive('time.setWorldTime', async () => {
+          const t = finiteParam(params, 't');
+          await clock.setTime(t);
+          // Awaited: the answer comes after the frame has rendered.
+          await runtime.runFrames(1, () => undefined);
+          return state();
+        }),
     },
     {
       id: 'time.resume',
@@ -106,13 +174,16 @@ function timeActions(
       description: 'Restore the render loop and the world clock the freeze stopped. Idempotent.',
       effect: 'write',
       paramSchema: { type: 'object', additionalProperties: false },
-      handler: () => {
-        resume();
-        return state();
-      },
+      handler: () =>
+        exclusive('time.resume', async () => {
+          await unfreeze();
+          return state();
+        }),
     },
   ];
-  return { actions, detach: resume };
+  // Nothing waits on a detach to answer it: the loop is restored at once.
+  const detach = () => unanswered(unfreeze());
+  return { actions, detach };
 }
 
 /** Attach the time control to every scene `sceneId`, mounted now or later. */
