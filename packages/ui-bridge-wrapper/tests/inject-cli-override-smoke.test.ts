@@ -260,6 +260,9 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('in-situ asset override (real Chromium)',
       originals: { 'img.src': '/orig.png' },
     });
     // The throttle is real: the candidate cannot arrive faster than its latency.
+    // A wall-clock lower bound, kept on purpose: the 600 ms is latency Chromium
+    // emulates on the network, not a JS timer a fake clock could drive, and
+    // machine load only lengthens real network time, so it cannot turn this red.
     expect(swapMs).toBeGreaterThanOrEqual(600);
     // 2. The timeline recorded the <picture> candidate ARRIVING over the
     //    throttled network: the original (red) first, the candidate (green)
@@ -278,6 +281,8 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('in-situ asset override (real Chromium)',
       target: { inPicture: true },
       ready: { currentSrc: `${url}cand.png?pic` },
     });
+    // The same load-monotone lower bound as `swapMs` above: Chromium's emulated
+    // 600 ms latency, which load can only lengthen.
     expect(tl.during.answeredAtMs).toBeGreaterThanOrEqual(600);
     expect(tl.frames.map((f) => f.offsetMs)).toEqual(
       [...tl.frames.map((f) => f.offsetMs)].sort((a, b) => a - b)
