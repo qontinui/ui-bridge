@@ -548,6 +548,22 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     expect(readdirSync(tree.tmp)).toEqual([]);
   });
 
+  it('restores a site file that starts with a byte order mark byte for byte', async () => {
+    tree = makeTree(0);
+    const path = join(tree.pkg, SOURCE);
+    const bytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), readFileSync(path)]);
+    writeFileSync(path, bytes);
+    giveReport(tree, occluderReport(tree, false));
+    run = start(tree);
+    const { code, output } = await exitWithin(run, 'after reading a survivor');
+
+    expect(code, output).toBe(1);
+    expect(output).not.toContain('MUTANT GONE');
+    expect(readFileSync(tree.snapshot).subarray(0, 3).equals(bytes.subarray(0, 3))).toBe(true);
+    expect(readFileSync(path).equals(bytes)).toBe(true);
+    expect(readdirSync(tree.tmp)).toEqual([]);
+  });
+
   it("exits 2 before mutating when a site's file is not valid UTF-8, leaves it as it is, and starts no suite", async () => {
     tree = makeTree(30);
     const path = join(tree.pkg, SOURCE);
