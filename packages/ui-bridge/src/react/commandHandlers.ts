@@ -118,6 +118,7 @@ import {
 } from '../control/element-arms';
 import {
   GEOMETRY_TAG_NAME,
+  geometryEntityKindField,
   geometryName,
   geometryNoNodeMessage,
   isGeometryElement,
@@ -786,6 +787,16 @@ async function executeGeometryElementAction(
         startTime
       );
     }
+    if (arm.refusal === 'disabled') {
+      // The same envelope a disabled DOM control's refusal uses.
+      return createActionFailure(
+        id,
+        'ELEMENT_NOT_ENABLED',
+        `Element ${id} is disabled (its app marks the entity disabled); ${action} was not dispatched`,
+        startTime,
+        { disabled: true, entityDisabled: true }
+      );
+    }
     return createKindRefusalFailure(id, action, arm, startTime);
   }
   const gate = gateActionParams(arm.paramSchema, params, getDefaultParamValidationMode(), {
@@ -1002,6 +1013,8 @@ function elementToFindResult(
     registered: true,
     registeredAt: e.registeredAt,
     category: e.category,
+    // A geometry row's domain kind, scrubbed by the host's verdict (D12).
+    ...geometryEntityKindField(e, verdictOf(e.element)),
     stableRef: createStableRef(e),
     // The media row's observation, scrubbed against the element's own
     // verdict. This producer emitted none until ui-bridge 0.33.0, so a media

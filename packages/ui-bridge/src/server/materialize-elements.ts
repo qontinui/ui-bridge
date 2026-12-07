@@ -19,6 +19,7 @@ import { measureFreshBbox } from '../core/registry';
 import {
   GEOMETRY_TAG_NAME,
   geometryBbox,
+  geometryEntityKindField,
   geometryName,
   isGeometryElement,
 } from '../core/geometry-element';
@@ -163,6 +164,9 @@ export function materializeElements(
       actions: el.actions,
       customActions: serializeElementCustomActions(el.customActions),
       category: el.category,
+      // A geometry row's domain kind, scrubbed by the host's verdict as
+      // `label` is (plan 2026-12-06 D12).
+      ...(geometry ? geometryEntityKindField(geometry, rowVerdict) : {}),
       contentMetadata: el.contentMetadata,
       // §4.6: a redacted media element's src/srcset/altText/poster ARE the
       // rendered secret — scrub via the choke point (structural fields survive).

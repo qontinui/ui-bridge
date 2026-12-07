@@ -99,6 +99,7 @@ import {
   GEOMETRY_TAG_NAME,
   geometryBbox,
   geometryElementState,
+  geometryEntityKindField,
   geometryIdentifier,
   geometryName,
   isGeometryElement,
@@ -286,6 +287,9 @@ export function serializeRegisteredElement(
     customActions: serializeElementCustomActions(el.customActions),
     category: el.category,
     kind,
+    // §4.6: a geometry row's domain kind is developer-set but content-bearing
+    // (plan 2026-12-06 D12): scrubbed by the host's verdict, as `label` is.
+    ...geometryEntityKindField(el, serializeVerdict),
     // §4.6: `el.content` is scraped `textContent` on auto-registered content
     // elements — CONTENT-scrub it (redacted inside a boundary, passthrough out).
     content: scrubContentByVerdict(el.content, serializeVerdict),
@@ -1443,6 +1447,14 @@ export class UIBridgeRegistry {
        * Unregister it with `skipRemountCache: true`.
        */
       geometry?: () => GeometryReading;
+      /**
+       * What a geometry-backed element is in its app's domain (`plot`,
+       * `building`, …). Read only with `geometry`; ignored on a DOM row.
+       * Stored raw and scrubbed by the host's §4.6 verdict wherever it leaves
+       * the registry (the row, the `element:registered` event), as `label`
+       * is. `POST /control/find` filters on it with `entityKind`.
+       */
+      entityKind?: string;
     } = {}
   ): RegisteredElement {
     // `core/element-kind`: the ONE inferrer and verb table every producer reads,
@@ -1555,6 +1567,7 @@ export class UIBridgeRegistry {
         ? () => geometryIdentifier(registered.id)
         : () => createElementIdentifier(element),
       ...(geometry ? { geometry } : {}),
+      ...(geometry && options.entityKind !== undefined ? { entityKind: options.entityKind } : {}),
       registeredAt: Date.now(),
       mounted: true,
       category: options.category ?? 'interactive',
@@ -1635,10 +1648,14 @@ export class UIBridgeRegistry {
     // per-element event log behind the `getElementHistory` route, and the
     // `verbose` console line all receive it — so a `data-bridge-redact`
     // element's label collapses here.
+    const registeredVerdict = verdictOf(element);
     this.emit('element:registered', {
       id: actualId,
       type,
-      label: scrubContentByVerdict(options.label, verdictOf(element)),
+      label: scrubContentByVerdict(options.label, registeredVerdict),
+      ...(registered.entityKind !== undefined
+        ? { entityKind: scrubContentByVerdict(registered.entityKind, registeredVerdict) }
+        : {}),
     });
 
     return registered;

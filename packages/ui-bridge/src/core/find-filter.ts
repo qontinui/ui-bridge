@@ -90,6 +90,8 @@ import { registeredRowRole } from './a11y';
 import { answersToNamedType, semanticRole } from './element-kind';
 import { readElementVisibility, withVisibilityPass } from './element-state';
 import {
+  REDACTED_VALUE,
+  scrubContentByVerdict,
   scrubMediaMetadata,
   textExcludingBoundaries,
   verdictFromState,
@@ -135,6 +137,12 @@ export interface FindFilterableElement {
   kind?: string;
   category?: string;
   role?: string;
+  /**
+   * A geometry row's domain kind: raw on a `RegisteredElement` (scrubbed here
+   * by its host's verdict before it is compared), already scrubbed on a
+   * serialized row.
+   */
+  entityKind?: string;
   label?: string;
   accessibleName?: string;
   textContent?: string;
@@ -235,6 +243,12 @@ export interface CanonicalFindCriteria {
   contentOnly?: boolean | null;
   /** Keep only content rows whose `contentMetadata.contentRole` equals this. */
   contentRole?: string | null;
+  /**
+   * Keep only rows whose `entityKind` equals this exactly (case-sensitive). A
+   * row without one (every DOM row) never matches, nor does a row whose kind
+   * its §4.6 verdict redacts, so a find cannot confirm a redacted kind.
+   */
+  entityKind?: string | null;
   /** Media rows stay in unless this is explicitly `false`. */
   includeMedia?: boolean | null;
   /** Keep only media rows. */
@@ -482,6 +496,21 @@ function isContentRow(el: FindFilterableElement): boolean {
   return el.kind === 'content' || el.category === 'content';
 }
 
+/**
+ * The `entityKind` a row would be served with, so the filter matches exactly
+ * what a reader sees (plan 2026-12-06 D12). A live registry row carries the
+ * raw kind and is scrubbed by its host's verdict; a serialized row was
+ * scrubbed when it was built. A redacted kind is `undefined` here: it matches
+ * no filter, the sentinel included.
+ */
+function emittedEntityKind(el: FindFilterableElement): string | undefined {
+  if (el.entityKind === undefined) return undefined;
+  const live = liveElement(el);
+  const verdict = live ? verdictOf(live as HTMLElement) : verdictFromState(el.state ?? {});
+  const kind = scrubContentByVerdict(el.entityKind, verdict);
+  return kind === REDACTED_VALUE ? undefined : kind;
+}
+
 function isMediaRow(el: FindFilterableElement): boolean {
   return el.category === 'media';
 }
@@ -508,6 +537,7 @@ interface ResolvedCriteria {
   includeContent: boolean;
   contentOnly: boolean;
   contentRole?: string;
+  entityKind?: string;
   includeMedia: boolean;
   mediaOnly: boolean;
   mediaType?: string;
@@ -613,6 +643,7 @@ function resolveCriteria(raw: CanonicalFindCriteria, ctx: CanonicalFindContext):
     includeContent: readBool(ctx, c, 'includeContent') ?? true,
     contentOnly: readBool(ctx, c, 'contentOnly') ?? false,
     contentRole: readString(ctx, c, 'contentRole'),
+    entityKind: readString(ctx, c, 'entityKind'),
     includeMedia: readBool(ctx, c, 'includeMedia') ?? true,
     mediaOnly: readBool(ctx, c, 'mediaOnly') ?? false,
     mediaType: readString(ctx, c, 'mediaType'),
@@ -908,6 +939,7 @@ function filterCanonical<T extends FindFilterableElement>(
     }
     if (r.mediaOnly && !media) return false;
     if (facts.length > 0 && !media) return false;
+    if (r.entityKind !== undefined && emittedEntityKind(el) !== r.entityKind) return false;
 
     if (r.interactiveOnly) {
       // Semantic content entries (cards/badges/pills opted in via

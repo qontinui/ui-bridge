@@ -994,6 +994,13 @@ export interface RegisteredElement {
    * replace every measurement of {@link RegisteredElement.element}.
    */
   geometry?: () => GeometryReading;
+  /**
+   * What a geometry-backed element is in its app's domain (`plot`,
+   * `building`, …), as registered. Stored RAW: it is §4.6 content-bearing and
+   * scrubbed by the host's verdict wherever it leaves the registry, exactly as
+   * {@link RegisteredElement.label} is. Absent on every DOM row.
+   */
+  entityKind?: string;
   /** Type of UI element */
   type: ElementType;
   /** Human-readable label */
@@ -2321,6 +2328,13 @@ export interface BridgeSnapshot {
      * to exclude content entries. Absent for `"media"` (use `category`).
      */
     kind?: 'interactive' | 'content';
+    /**
+     * A geometry-backed element's domain kind (`plot`, `building`, …), from
+     * its registration. Named `entityKind` because `kind` above is taken.
+     * §4.6 CONTENT-bearing — `Scrubbed<string>`: a row inside a
+     * `data-bridge-redact` host carries `[REDACTED]`. Absent on DOM rows.
+     */
+    entityKind?: Scrubbed<string>;
     /**
      * Normalized text content of a content element (whitespace-collapsed,
      * trimmed). Populated for `data-ui-bridge-content` semantic elements AND

@@ -361,6 +361,31 @@ export interface GeometryNotRenderedRefusal {
 }
 
 /**
+ * A geometry element's custom action or pointer verb was refused before
+ * dispatch: its app marks it disabled (its state's `enabled` is `false`, set
+ * through `registry.refreshElement`). Nothing was dispatched. Each door maps
+ * it onto its existing disabled-control refusal (`ELEMENT_NOT_ENABLED`).
+ */
+export interface GeometryDisabledRefusal {
+  readonly ok: false;
+  readonly refusal: 'disabled';
+  readonly message: string;
+}
+
+/**
+ * The pointer verbs an entity row answers (plan 2026-12-06 D4): a disabled
+ * entity refuses them as disabled, ahead of any other answer.
+ */
+const GEOMETRY_POINTER_VERBS: ReadonlySet<string> = new Set([
+  'click',
+  'doubleClick',
+  'rightClick',
+  'middleClick',
+  'hover',
+  'hoverClick',
+]);
+
+/**
  * The refusal a drag answers with when its drop target is a geometry-backed
  * element (a 3D entity drawn in a canvas, `core/geometry-element`): it has no
  * DOM node to drop onto, and dropping on its host canvas would land on the
@@ -388,9 +413,10 @@ export function geometryDropTargetRefusal(id: string): ElementKindRefusal {
  * - Every built-in verb is the typed element-kind refusal: the entity has no
  *   DOM node, and the node its `element` names is the shared host canvas, so
  *   a `click` there would click the canvas, not the entity.
- *
- * An entity is never disabled (its state fixes `enabled: true`), so there is
- * no disabled refusal.
+ * - An entity its app marks disabled (`getState().enabled === false`, the
+ *   overlay `refreshElement` keeps) refuses its custom actions and the
+ *   pointer verbs as disabled before any handler runs. A not-rendered entity
+ *   answers not-rendered first, as a DOM node's gate reads visibility first.
  */
 export function geometryElementArm(
   entry: GeometryRegisteredElement,
@@ -403,9 +429,18 @@ export function geometryElementArm(
       readonly paramSchema?: CustomAction['paramSchema'];
     }
   | ElementKindRefusal
-  | GeometryNotRenderedRefusal {
+  | GeometryNotRenderedRefusal
+  | GeometryDisabledRefusal {
   const custom = entry.customActions?.[action];
+  const disabled = (): GeometryDisabledRefusal => ({
+    ok: false,
+    refusal: 'disabled',
+    message: `element is disabled (its app marks the entity disabled); ${action} was not dispatched`,
+  });
   if (!custom) {
+    if (GEOMETRY_POINTER_VERBS.has(action) && entry.getState().enabled === false) {
+      return disabled();
+    }
     const own = Object.keys(entry.customActions ?? {});
     return {
       ok: false,
@@ -416,7 +451,8 @@ export function geometryElementArm(
         (own.length > 0 ? ` (${own.join(', ')}).` : ', and it declares none.'),
     };
   }
-  if (entry.getState().visibilityReason === 'hidden') {
+  const state = entry.getState();
+  if (state.visibilityReason === 'hidden') {
     return {
       ok: false,
       refusal: 'not-rendered',
@@ -424,5 +460,6 @@ export function geometryElementArm(
       message: `element is not visible (hidden); ${action} was not dispatched`,
     };
   }
+  if (state.enabled === false) return disabled();
   return { ok: true, handler: custom.handler, paramSchema: custom.paramSchema };
 }

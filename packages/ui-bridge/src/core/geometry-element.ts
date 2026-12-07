@@ -19,6 +19,7 @@
  * identity an entity serializes with.
  */
 
+import { scrubContentByVerdict, type RedactionVerdict, type Scrubbed } from './redaction';
 import type {
   ElementBbox,
   ElementIdentifier,
@@ -245,4 +246,18 @@ export function geometryFingerprint(id: string): string {
  */
 export function geometryName(el: RegisteredElement): string {
   return el.label ?? el.id;
+}
+
+/**
+ * The `entityKind` field a geometry-backed row carries, scrubbed by `verdict`
+ * (the host's §4.6 verdict, as `label` is): `{ entityKind }`, or `{}` for a
+ * row registered without one and for every DOM row. Spread into a row.
+ */
+export function geometryEntityKindField(
+  el: RegisteredElement,
+  verdict: RedactionVerdict
+): { entityKind?: Scrubbed<string> } {
+  if (!isGeometryElement(el) || el.entityKind === undefined) return {};
+  const entityKind = scrubContentByVerdict(el.entityKind, verdict);
+  return entityKind === undefined ? {} : { entityKind };
 }

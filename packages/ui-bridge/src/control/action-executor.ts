@@ -30,6 +30,7 @@ import { serializeElementCustomActions } from '../core/element-actions';
 import { getElementState, isRenderedForAction } from '../core/element-state';
 import {
   GEOMETRY_TAG_NAME,
+  geometryEntityKindField,
   geometryName,
   isGeometryElement,
   type GeometryRegisteredElement,
@@ -566,8 +567,13 @@ export function getClickRefusal(
  * forwards it onto the response when present.
  */
 class ElementDisabledError extends Error {
-  readonly elementState: ClickDisabledSignals;
-  constructor(message: string, elementState: ClickDisabledSignals) {
+  readonly elementState: ClickDisabledSignals | null;
+  /**
+   * `null` for a geometry element its app marks disabled
+   * (`geometryElementArm`'s `disabled` refusal): it has no DOM signals, so no
+   * `disabledReason` is named and the context says `entityDisabled`.
+   */
+  constructor(message: string, elementState: ClickDisabledSignals | null) {
     super(message);
     this.name = 'ElementDisabledError';
     this.elementState = elementState;
@@ -2015,21 +2021,30 @@ export class DefaultActionExecutor implements ActionExecutor {
         // Precedence: native > aria > pointer-none (a native `disabled`
         // property is the strongest, most actionable signal).
         const sig = error.elementState;
-        const disabledReason: 'native' | 'aria' | 'pointer-none' = sig.nativeDisabled
-          ? 'native'
-          : sig.ariaDisabled
-            ? 'aria'
-            : 'pointer-none';
-        failureDetails = buildActionFailureDetails('UB-ELEM-DISABLED', message, {
-          elementId,
-          disabledReason,
-          context: {
-            ariaDisabled: sig.ariaDisabled,
-            nativeDisabled: sig.nativeDisabled,
-            pointerEvents: sig.pointerEvents,
-          },
-          durationMs: performance.now() - startTime,
-        });
+        if (sig === null) {
+          // A geometry element its app marks disabled: no DOM signal to name.
+          failureDetails = buildActionFailureDetails('UB-ELEM-DISABLED', message, {
+            elementId,
+            context: { entityDisabled: true },
+            durationMs: performance.now() - startTime,
+          });
+        } else {
+          const disabledReason: 'native' | 'aria' | 'pointer-none' = sig.nativeDisabled
+            ? 'native'
+            : sig.ariaDisabled
+              ? 'aria'
+              : 'pointer-none';
+          failureDetails = buildActionFailureDetails('UB-ELEM-DISABLED', message, {
+            elementId,
+            disabledReason,
+            context: {
+              ariaDisabled: sig.ariaDisabled,
+              nativeDisabled: sig.nativeDisabled,
+              pointerEvents: sig.pointerEvents,
+            },
+            durationMs: performance.now() - startTime,
+          });
+        }
       } else if (error instanceof ElementNotVisibleError) {
         try {
           elementState = this.failureStateOf(elementId);
@@ -2892,6 +2907,7 @@ export class DefaultActionExecutor implements ActionExecutor {
       registered: true,
       registeredAt: el.registeredAt,
       category: el.category,
+      ...geometryEntityKindField(el, verdictOf(el.element)),
       contentMetadata: el.contentMetadata,
     };
   }
@@ -3187,6 +3203,7 @@ export class DefaultActionExecutor implements ActionExecutor {
       if (arm.refusal === 'not-rendered') {
         throw new ElementNotVisibleError(arm.message, arm.visibilityReason);
       }
+      if (arm.refusal === 'disabled') throw new ElementDisabledError(arm.message, null);
       throw new ElementKindRefusalError(arm);
     }
     assertParamsPassGate(arm, action, params, entry.id);
