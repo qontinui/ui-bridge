@@ -89,10 +89,13 @@ class ResultStore {
   }
 }
 
-/** Strip control characters and cut to `max` characters (whole code points). */
+/**
+ * Strip control characters (Cc) and invisible format characters (Cf: bidi
+ * overrides, zero-width marks) and cut to `max` characters (whole code
+ * points).
+ */
 export function sanitizeText(value: string, max: number): string {
-  // eslint-disable-next-line no-control-regex
-  const stripped = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+  const stripped = value.replace(/[\p{Cc}\p{Cf}]/gu, '');
   const chars = Array.from(stripped);
   return chars.length > max ? chars.slice(0, max).join('') : stripped;
 }
@@ -106,7 +109,11 @@ function slug(name: string): string {
   return s === '' ? '_' : s;
 }
 
-/** A node's original glTF name: `userData.name`, else its `name`; `''` when it has none. */
+/**
+ * A node's original glTF name: `userData.name`, else its `name`; `''` when it
+ * has none. GLTFLoader assigns `extras` after `userData.name`, so an asset's
+ * `extras.name` takes its place.
+ */
 function originalName(object: Object3D): string {
   const fromUserData = (object.userData as { name?: unknown } | undefined)?.name;
   if (typeof fromUserData === 'string' && fromUserData !== '') return fromUserData;
@@ -158,20 +165,40 @@ function assertOptions(options: GltfEntitiesOptions): void {
   if (Array.isArray(options.actions)) assertReadOnly(options.actions);
 }
 
+/** What one walk registered: the public result plus the object behind each id. */
+export interface GltfEntitiesRegistration extends GltfEntitiesResult {
+  /** The object each registered id was registered with, for ownership at cleanup. */
+  objects: ReadonlyMap<string, Object3D>;
+}
+
+/** One node the walk will register, fully resolved before anything registers. */
+interface PlannedEntity {
+  id: string;
+  kind: string;
+  label: string;
+  object: Object3D;
+  actions: readonly SceneEntityAction[];
+}
+
 /**
  * Walk `root` and register every opted-in node on `runtime`. Returns what it
  * registered and refused. Exported for the hook and its tests; apps use
  * {@link useGltfEntities}.
+ *
+ * The walk resolves and validates every node first and registers only after,
+ * so anything that throws (a bad option, a `select` or `actions` function, a
+ * non-read action) leaves nothing registered.
  */
 export function registerGltfEntities(
   runtime: SceneRuntime,
   root: Object3D,
   options: GltfEntitiesOptions
-): GltfEntitiesResult {
+): GltfEntitiesRegistration {
   assertOptions(options);
   const cap = options.cap ?? DEFAULT_GLTF_ENTITY_CAP;
   const select = options.select ?? defaultSelect;
-  const entityIds: string[] = [];
+  const planned: PlannedEntity[] = [];
+  const plannedIds = new Set<string>();
   const issues: SceneRegistrationIssue[] = [];
   let overCap = 0;
 
@@ -218,20 +245,19 @@ export function registerGltfEntities(
     }
 
     // Checked before registering: `registerEntity` replaces an existing id.
-    if (runtime.hasEntity(id)) {
+    if (plannedIds.has(id) || runtime.hasEntity(id)) {
       const issue: SceneRegistrationIssue = { code: 'duplicate_entity_id', id };
       if (issuePath !== undefined) issue.path = issuePath;
       issues.push(issue);
       continue;
     }
-    if (entityIds.length >= cap) {
+    if (planned.length >= cap) {
       overCap++;
       continue;
     }
 
-    const kindRaw =
-      typeof bridge.kind === 'string' ? sanitizeText(bridge.kind, MAX_LABEL_LENGTH) : '';
-    const labelRaw =
+    const kind = typeof bridge.kind === 'string' ? sanitizeText(bridge.kind, MAX_LABEL_LENGTH) : '';
+    const label =
       typeof bridge.label === 'string'
         ? sanitizeText(bridge.label, MAX_LABEL_LENGTH)
         : sanitizeText(originalName(object), MAX_LABEL_LENGTH);
@@ -239,36 +265,40 @@ export function registerGltfEntities(
     const actions =
       typeof options.actions === 'function' ? options.actions(node) : (options.actions ?? []);
     assertReadOnly(actions);
-
-    runtime.registerEntity({
+    planned.push({
       id,
-      kind: kindRaw === '' ? 'unclassified' : kindRaw,
-      label: labelRaw === '' ? id : labelRaw,
+      kind: kind === '' ? 'unclassified' : kind,
+      label: label === '' ? id : label,
       object,
       actions,
-      registration: 'auto',
     });
-    entityIds.push(id);
+    plannedIds.add(id);
   }
 
+  const objects = new Map<string, Object3D>();
+  for (const entity of planned) {
+    runtime.registerEntity({ ...entity, registration: 'auto' });
+    objects.set(entity.id, entity.object);
+  }
   if (overCap > 0) issues.push({ code: 'entity_cap_exceeded', count: overCap });
-  return { entityIds, issues };
+  return { entityIds: planned.map((e) => e.id), issues, objects };
 }
 
 /**
- * Remove the entities `result` registered from `runtime`, skipping any id a
- * later registration has since taken over (another object now holds it).
+ * Remove the entities a walk registered from `runtime`. An id is removed only
+ * while the runtime still holds it as the SAME object, registered `auto`: an
+ * id a declared entity has since taken over is left alone, wherever its object
+ * lives, and a node moved out of the root after the walk is still removed.
  */
 export function unregisterGltfEntities(
   runtime: SceneRuntime,
-  root: Object3D,
-  result: GltfEntitiesResult
+  registration: GltfEntitiesRegistration
 ): void {
-  const owned = new Set<Object3D>();
-  root.traverse((o) => owned.add(o));
-  for (const id of result.entityIds) {
-    const object = runtime.entityObject(id);
-    if (object && owned.has(object)) runtime.unregisterEntity(id);
+  for (const [id, object] of registration.objects) {
+    const held = runtime.entityInfo(id);
+    if (held && held.object === object && held.registration === 'auto') {
+      runtime.unregisterEntity(id);
+    }
   }
 }
 
@@ -300,9 +330,9 @@ export function useGltfEntities(
     const source = {};
     const walked = registerGltfEntities(runtime, root, { ...box.current, assetId });
     runtime.setRegistrationIssues(source, walked.issues);
-    store.set(walked);
+    store.set({ entityIds: walked.entityIds, issues: walked.issues });
     return () => {
-      unregisterGltfEntities(runtime, root, walked);
+      unregisterGltfEntities(runtime, walked);
       runtime.setRegistrationIssues(source, []);
       store.set(EMPTY_RESULT);
     };

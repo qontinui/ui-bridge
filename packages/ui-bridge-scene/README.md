@@ -86,18 +86,24 @@ A node's `extras.bridge` may carry `id`, `kind` and `label`:
   refused, never replaced. A node with `bridge` but no `id` gets
   `<assetId>.<path>`: the original glTF names from the root down to the node,
   each slugified to `[a-z0-9_-]` and joined with `.` (unnamed nodes are
-  skipped). `assetId` must match the same grammar, or the hook throws.
+  skipped). A node's original name is GLTFLoader's `userData.name`, which an
+  asset's own `extras.name` overrides. `assetId` must match the same grammar,
+  or the hook throws.
 - **Kind** is `bridge.kind`, else `unclassified`. **Label** is `bridge.label`,
-  else the node's original name. Both are untrusted, so control characters are
-  stripped and they are cut to 200 characters.
+  else the node's original name. Both are untrusted, so control and invisible
+  format characters (bidi overrides, zero-width marks) are stripped and they
+  are cut to 200 characters.
 - **Actions.** `actions` (a list, or a function of the node) attaches custom
   actions to every auto entity. Only `effect: 'read'` actions may be attached;
-  any other throws.
+  any other throws. The walk validates every node before it registers any, so
+  a throw (from an option, `select` or `actions`) leaves nothing registered.
 - **Rows** read `registration: 'auto'` in the `scenes` block, and
   `useSceneEntity` rows read `'declared'`.
 
 What the hook refuses is in its result's `issues` and in the scene entry's
-`registrationIssues`, as `{ code, id?, path?, count? }`:
+`registrationIssues`, as `{ code, id?, path?, count? }`. `id` and `path` come
+from the asset's names, so inside a `data-bridge-redact` boundary the scene
+entry serves only `code` and `count`, as it redacts `label` and `kind`:
 
 | Code                    | When                                                                                                                                    |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -106,10 +112,15 @@ What the hook refuses is in its result's `issues` and in the scene entry's
 | `invalid_bridge_extras` | `bridge` is not an object, an authored id is outside the grammar (named in `id`), or a generated id is too long or has no name (`path`) |
 
 A declared entity registered after the walk under the same id replaces the
-auto one, and the hook's cleanup leaves it alone. `select(object)` overrides
+auto one, and the hook's cleanup leaves it alone; when that declared entity
+unmounts, the id is gone (the auto entity does not come back until the next
+walk). The cleanup removes exactly the objects the walk registered, so a node
+moved out of the root afterwards is still removed. `select(object)` overrides
 which nodes are candidates (default: those with a `bridge` key), so the asset
 convention can grow without a release; `cap`, `actions` and `select` are read
-at the walk.
+at the walk. GLTFLoader also copies a glTF mesh's `extras` onto each of its
+primitive meshes, so a `bridge` put on a mesh rather than a node makes each
+primitive a candidate; put it on the node.
 
 **Which nodes carry extras, the ids authors write and the upload rules are not
 this package's.** They belong to the asset convention of the app loading the
