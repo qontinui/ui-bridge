@@ -172,6 +172,32 @@ describe('under enforce, every door refuses invalid params before the handler ru
     expect(calls).toEqual([]);
   });
 
+  it('the HTTP route refuses an invalid element action before the handler runs', async () => {
+    // How an agent reaches an element action: POST /control/element/:id/action.
+    const registry = new UIBridgeRegistry();
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    registry.registerElement('wallet', el, {
+      type: 'custom',
+      customActions: { pay: schemaAction('pay', calls) },
+    });
+
+    const res = (await handlers.executeElementAction('wallet', {
+      action: 'pay',
+      params: BAD_PARAMS,
+    })) as {
+      success: boolean;
+      code?: string;
+      data?: { failureDetails?: { errorCode?: string } };
+    };
+
+    expect(res.success).toBe(false);
+    expect(res.code).toBe('UB-ACTION-REJECTED');
+    expect(res.data?.failureDetails?.errorCode).toBe('UB-ACTION-REJECTED');
+    expect(calls).toEqual([]);
+  });
+
   it('door 1 — the executor element custom action, at the precedence seam', async () => {
     const registry = new UIBridgeRegistry();
     const executor = new DefaultActionExecutor(registry);
