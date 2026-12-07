@@ -2370,7 +2370,7 @@ export async function executeCommand(
             const applied = await forcePseudoState(dom, 'hover', {
               ...forcedHoverTiming(request.params),
               registry: revealSource,
-              afterMark: () => dispatchHoverEnterChain(clickArm.target, mouse?.position),
+              afterMark: () => dispatchHoverEnterChain(clickArm.target, mouse),
             });
             forcedHover = { applied };
             // The click is dispatched on the element, which a dispatched event
@@ -2412,11 +2412,11 @@ export async function executeCommand(
             // the enter events and the pointer move, at `params.position` (the
             // centre when unset), cover JS-driven reveals and canvas hover
             // handlers. Same primitive as the executor's `hover`.
-            const position = (request.params as MouseAction | undefined)?.position;
+            const aim = request.params as MouseAction | undefined;
             const applied = await forcePseudoState(dom, 'hover', {
               ...forcedHoverTiming(request.params),
               registry: revealSource,
-              afterMark: () => dispatchHoverEnterChain(dom, position),
+              afterMark: () => dispatchHoverEnterChain(dom, aim),
             });
             forcedHover = { applied };
             break;

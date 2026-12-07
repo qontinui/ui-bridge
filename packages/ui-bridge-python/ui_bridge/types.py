@@ -6,6 +6,7 @@ Pydantic models for UI Bridge API responses and requests.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from enum import Enum
 from typing import Annotated, Any, Literal
 
@@ -18,6 +19,32 @@ from .observation import (
     UnknownCode,
     UnknownObservation,
 )
+
+Modifier = Literal["ctrl", "shift", "alt", "meta"]
+"""A modifier key a pointer verb can hold for the whole action."""
+
+_MODIFIERS: tuple[str, ...] = ("ctrl", "shift", "alt", "meta")
+
+
+def modifier_params(modifiers: Sequence[Modifier] | None) -> dict[str, bool] | None:
+    """
+    The wire form of ``modifiers``: ``{"ctrl": True, ...}``, one entry per
+    modifier named, or ``None`` when none are (nothing is sent). The server sets
+    ``ctrlKey`` / ``shiftKey`` / ``altKey`` / ``metaKey`` on every pointer and
+    mouse event the verb dispatches. A name that is not a modifier is refused
+    here rather than sent, because the server would ignore it and the click
+    would land without the modifier the caller asked for.
+    """
+    if not modifiers:
+        return None
+    if isinstance(modifiers, str):
+        raise ValueError(f"modifiers must be a sequence of names, not the string {modifiers!r}")
+    unknown = [m for m in modifiers if m not in _MODIFIERS]
+    if unknown:
+        raise ValueError(
+            f"unknown modifier(s) {unknown!r}; expected a subset of {list(_MODIFIERS)}"
+        )
+    return dict.fromkeys(modifiers, True)
 
 
 class ElementRect(BaseModel):
@@ -356,7 +383,7 @@ class ElementState(BaseModel):
         False,
         alias="ariaDisabled",
         description=(
-            "The `aria-disabled=\"true\"` attribute ONLY. Independent of "
+            'The `aria-disabled="true"` attribute ONLY. Independent of '
             "`disabled`: an ARIA button styled and announced as disabled still "
             "receives real clicks. Absent on the wire also reads False - see the "
             "class docstring."
@@ -397,7 +424,7 @@ class ElementState(BaseModel):
         alias="ariaBusy",
         description=(
             "The element's OWN `aria-busy` attribute: True only for the literal "
-            "\"true\"; any other value, and absence, read False (WAI-ARIA's "
+            '"true"; any other value, and absence, read False (WAI-ARIA\'s '
             "default for this global state). An ancestor's `aria-busy` is not "
             "inherited. Absent on the wire also reads False."
         ),
@@ -1652,20 +1679,14 @@ class AccessibilityIssue(BaseModel):
         description="The WCAG success criterion this issue relates to",
     )
     severity: AccessibilitySeverity = Field(description="How severe this issue is")
-    level: WCAGLevel = Field(
-        description="WCAG conformance level this criterion belongs to"
-    )
+    level: WCAGLevel = Field(description="WCAG conformance level this criterion belongs to")
     message: str = Field(description="Human-readable description of the issue")
-    element_id: str = Field(
-        alias="elementId", description="ID of the element with the issue"
-    )
+    element_id: str = Field(alias="elementId", description="ID of the element with the issue")
     element_selector: str | None = Field(
         None, alias="elementSelector", description="Selector to find the element"
     )
     suggestion: str = Field(description="Suggested fix for the issue")
-    rule_id: str = Field(
-        alias="ruleId", description="The rule ID that detected this issue"
-    )
+    rule_id: str = Field(alias="ruleId", description="The rule ID that detected this issue")
 
     model_config = {"populate_by_name": True}
 
@@ -1681,12 +1702,8 @@ class AccessibilityReport(BaseModel):
     issues: list[AccessibilityIssue] = Field(
         default_factory=list, description="All issues found during validation"
     )
-    passed_count: int = Field(
-        alias="passedCount", description="Number of checks that passed"
-    )
-    failed_count: int = Field(
-        alias="failedCount", description="Number of checks that failed"
-    )
+    passed_count: int = Field(alias="passedCount", description="Number of checks that passed")
+    failed_count: int = Field(alias="failedCount", description="Number of checks that failed")
     meets_wcag_a: bool = Field(
         alias="meetsWCAG_A", description="Whether the page meets WCAG 2.1 Level A"
     )

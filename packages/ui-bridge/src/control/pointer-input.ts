@@ -23,6 +23,12 @@
  * dispatched click already bubbles through an enclosing `<a>`, so a second
  * `anchor.click()` activated it twice.
  *
+ * Every event of every verb carries the request's `modifiers` as `ctrlKey`,
+ * `shiftKey`, `altKey` and `metaKey` (all false when none are given): a ctrl-,
+ * shift- or meta-click is how a page multi-selects, range-selects or opens a
+ * link in a new tab. They are set in the one event-construction helper per
+ * event kind, from the point every event of the action shares.
+ *
  * `detail` is the click count, as on trusted input. `buttons` carries the
  * primary bit while the button is down and is 0 from the release on. Every
  * pointer event carries {@link MOUSE_POINTER_ID}. `clickCount` repeats the
@@ -64,6 +70,7 @@
 
 import { readInteractionBlockers } from '../core/a11y';
 import { sdkDispatch } from '../core/sdk-dispatch';
+import type { KeyModifiers } from '../core/key-events';
 import type { MouseAction } from './types';
 
 /**
@@ -85,10 +92,19 @@ export const MAX_CLICK_COUNT = 10;
  */
 export const MAX_HOLD_DURATION_MS = 10_000;
 
-/** A viewport point, in CSS px. */
+/**
+ * A viewport point, in CSS px, with the modifier keys held at it. The modifiers
+ * ride on the point so that the one event-construction helper per event kind
+ * ({@link createMouseEvent}, {@link createPointerEvent}) sets them on EVERY
+ * event a verb dispatches and no verb can miss one.
+ */
 interface ClientPoint {
   readonly clientX: number;
   readonly clientY: number;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly metaKey: boolean;
 }
 
 /** Which button an event is about, and which buttons are held once it has happened. */
@@ -129,6 +145,10 @@ function createMouseEvent(type: string, point: ClientPoint, state: MouseState): 
     detail: state.detail ?? 0,
     clientX: point.clientX,
     clientY: point.clientY,
+    ctrlKey: point.ctrlKey,
+    shiftKey: point.shiftKey,
+    altKey: point.altKey,
+    metaKey: point.metaKey,
   });
 }
 
@@ -148,6 +168,10 @@ function createPointerEvent(type: string, point: ClientPoint, state: ButtonState
     buttons: state.buttons,
     clientX: point.clientX,
     clientY: point.clientY,
+    ctrlKey: point.ctrlKey,
+    shiftKey: point.shiftKey,
+    altKey: point.altKey,
+    metaKey: point.metaKey,
   };
   if (typeof PointerEvent === 'function') {
     return new PointerEvent(type, {
@@ -165,16 +189,34 @@ function finiteOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
+/** What a pointer verb reads from its params: where to aim and which modifier keys to hold. */
+export type PointerAim = Pick<MouseAction, 'position' | 'modifiers'>;
+
+/**
+ * A modifier flag as dispatched: held only when it is exactly `true`, so an
+ * absent flag, `false` and a non-boolean from a loosely typed request are all
+ * "not held".
+ */
+function held(modifiers: KeyModifiers | undefined, key: keyof KeyModifiers): boolean {
+  return modifiers?.[key] === true;
+}
+
 /**
  * The client point an action aims at: the element's border-box top-left plus
- * `position`, or its centre when `position` is unset. Each axis falls back to
- * the centre on its own when its coordinate is not a finite number.
+ * `position`, or its centre when `position` is unset, carrying `modifiers`.
+ * Each axis falls back to the centre on its own when its coordinate is not a
+ * finite number.
  */
-function clientPointOf(element: Element, position: MouseAction['position']): ClientPoint {
+function clientPointOf(element: Element, aim: PointerAim | undefined): ClientPoint {
   const rect = element.getBoundingClientRect();
+  const modifiers = aim?.modifiers;
   return {
-    clientX: rect.left + finiteOr(position?.x, rect.width / 2),
-    clientY: rect.top + finiteOr(position?.y, rect.height / 2),
+    clientX: rect.left + finiteOr(aim?.position?.x, rect.width / 2),
+    clientY: rect.top + finiteOr(aim?.position?.y, rect.height / 2),
+    ctrlKey: held(modifiers, 'ctrl'),
+    shiftKey: held(modifiers, 'shift'),
+    altKey: held(modifiers, 'alt'),
+    metaKey: held(modifiers, 'meta'),
   };
 }
 
@@ -237,13 +279,13 @@ function dispatchPrimaryClick(element: Element, point: ClientPoint): void {
 }
 
 /**
- * ONE primary click at `position` (the centre when unset), with no hold, in one
- * `sdkDispatch` scope. When it returns, every event of the sequence has been
- * dispatched. For a caller that must return `void`; every other caller uses
- * {@link primaryClick}.
+ * ONE primary click at `aim.position` (the centre when unset) holding
+ * `aim.modifiers`, with no hold, in one `sdkDispatch` scope. When it returns,
+ * every event of the sequence has been dispatched. For a caller that must
+ * return `void`; every other caller uses {@link primaryClick}.
  */
-export function primaryClickSync(element: Element, position?: MouseAction['position']): void {
-  const point = clientPointOf(element, position);
+export function primaryClickSync(element: Element, aim?: PointerAim): void {
+  const point = clientPointOf(element, aim);
   sdkDispatch(() => dispatchPrimaryClick(element, point));
 }
 
@@ -286,11 +328,12 @@ export function focusedPrimaryClickSync(
  * {@link MAX_HOLD_DURATION_MS} ({@link perPressHoldMs}). Each press and each
  * release is its own `sdkDispatch` scope, and the hold is awaited between
  * them, never inside one. Resolves once
- * the last release has been dispatched. `options.button` is not read: this is
- * the primary click; `rightClick` and `middleClick` are verbs of their own.
+ * the last release has been dispatched. `options.modifiers` are held for every
+ * event of every click. Which button is pressed is the verb's: this is the
+ * primary click; `rightClick` and `middleClick` are verbs of their own.
  */
 export async function primaryClick(element: Element, options?: MouseAction): Promise<void> {
-  const point = clientPointOf(element, options?.position);
+  const point = clientPointOf(element, options);
   const clicks = clickCountOf(options?.clickCount);
   const holdMs = perPressHoldMs(options?.holdDuration, clicks);
   for (let detail = 1; detail <= clicks; detail++) {
@@ -306,7 +349,7 @@ export async function primaryClick(element: Element, options?: MouseAction): Pro
  * `contextmenu`. No `click`, so no activation behaviour and no scope needed.
  */
 export function dispatchRightClick(element: Element, options?: MouseAction): void {
-  const point = clientPointOf(element, options?.position);
+  const point = clientPointOf(element, options);
   const down = { button: 2, buttons: 2 };
   const up = { button: 2, buttons: 0 };
   element.dispatchEvent(createPointerEvent('pointerdown', point, down));
@@ -322,7 +365,7 @@ export function dispatchRightClick(element: Element, options?: MouseAction): voi
  * `onAuxClick` listens for.
  */
 export function dispatchMiddleClick(element: Element, options?: MouseAction): void {
-  const point = clientPointOf(element, options?.position);
+  const point = clientPointOf(element, options);
   const down = { button: 1, buttons: 4 };
   const up = { button: 1, buttons: 0 };
   element.dispatchEvent(createPointerEvent('pointerdown', point, down));
@@ -388,18 +431,16 @@ function dispatchHoverEnter(element: Element, point: ClientPoint): void {
 }
 
 /**
- * The JS half of a hover at `position` on `element` (its centre when unset):
+ * The JS half of a hover at `aim.position` on `element` (its centre when unset),
+ * holding `aim.modifiers`:
  * the boundary events on its nearest hoverable ancestor, then on the element —
  * the order a pointer entering produces — and then `pointermove` and
  * `mousemove` on the element, the move that caused them, which is what a
  * canvas library (R3F's pointer-move handlers) acts on. ONE point serves the
  * ancestor and the element alike: a pointer is in one place.
  */
-export function dispatchHoverEnterChain(
-  element: Element,
-  position?: MouseAction['position']
-): void {
-  const point = clientPointOf(element, position);
+export function dispatchHoverEnterChain(element: Element, aim?: PointerAim): void {
+  const point = clientPointOf(element, aim);
   const ancestor = findHoverableAncestor(element);
   if (ancestor && ancestor !== element) {
     dispatchHoverEnter(ancestor, point);
