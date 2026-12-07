@@ -6,14 +6,16 @@
  * unchanged.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommandRelay, type QueuedCommand } from './command-relay';
 import { NoLiveAnswer, TabReportedFailure } from './live-answer';
+import { track } from '../core/__tests__/tracked-run';
 
 const relays: CommandRelay[] = [];
 
 afterEach(() => {
   for (const relay of relays.splice(0)) relay.destroy();
+  vi.useRealTimers();
 });
 
 function freshRelay(
@@ -124,22 +126,28 @@ describe('rejectCommand', () => {
   });
 
   it('with two notified tabs, one failure and the other silent rejects with that failure at the grace deadline', async () => {
+    // Fake time, not wall-clock time: the grace window and the command
+    // timeout are both `setTimeout`s, so the fake clock decides which fired.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const relay = freshRelay({ multiTabGraceMs: 30, sseTimeoutMs: 5_000 });
     const seenA: QueuedCommand[] = [];
     listen(relay, 'tab-a', seenA);
     listen(relay, 'tab-b', []);
     demoteAll(relay, ['tab-a', 'tab-b']);
 
-    const started = Date.now();
-    const pending = relay.queueCommand('getElement', { id: 'x' });
-    await new Promise((r) => setTimeout(r, 0));
+    const run = track(relay.queueCommand('getElement', { id: 'x' }));
+    await vi.advanceTimersByTimeAsync(0);
     relay.rejectCommand(seenA[0]!.commandId, 'A says no', 'tab-a', undefined, POSTED_A);
 
-    const error = (await pending.catch((e: unknown) => e)) as TabReportedFailure;
+    // Settled by the 30 ms grace timer, far inside the 5 s command timeout:
+    // still pending 1 ms before the grace deadline, rejected at it.
+    await vi.advanceTimersByTimeAsync(29);
+    expect(run.state, run.why).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run.state).toBe('rejected');
+    const error = run.error as TabReportedFailure;
     expect(error).toBeInstanceOf(TabReportedFailure);
     expect(error.result).toBe(POSTED_A);
-    // Settled by the 30 ms grace timer, far inside the 5 s command timeout.
-    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });
 
