@@ -597,7 +597,13 @@ describe('across instances, a result is held to where the command went', () => {
       );
     }
     const delivered: Array<{ commandId: string }> = [];
-    const stream = b.openCommandStream((command) => delivered.push(command), 'tab-a', 'user-a');
+    const stream = b.openCommandStream(
+      (command) => {
+        delivered.push(command);
+      },
+      'tab-a',
+      'user-a'
+    );
 
     const answer = a.queueCommand<Record<string, unknown>>(
       'find',

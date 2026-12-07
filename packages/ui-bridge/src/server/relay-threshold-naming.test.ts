@@ -108,8 +108,8 @@ describe('relay · tabActiveWindowMs reaches every freshness caller', () => {
 
     expect(diag.tabActiveWindowMs).toBe(7_000);
     // The old name is gone from the wire, not aliased.
-    expect((diag as Record<string, unknown>).staleHeartbeatMs).toBeUndefined();
-    expect((diag as Record<string, unknown>).heartbeatStaleMs).toBeUndefined();
+    expect(diag).not.toHaveProperty('staleHeartbeatMs');
+    expect(diag).not.toHaveProperty('heartbeatStaleMs');
   });
 });
 

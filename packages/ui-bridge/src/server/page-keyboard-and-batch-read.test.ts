@@ -23,6 +23,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createHandlers, type RegistryLike } from './handlers';
+import { createNextRouteHandlers } from './nextjs';
 import { getGlobalRegistry, resetGlobalRegistry, REDACTED_VALUE } from '../core/registry';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 
@@ -44,6 +45,30 @@ function makeHandlers() {
     { executeAction: async () => ({ success: true }) } as never,
     { consoleCapture: null as never }
   );
+}
+
+const SEND_KEYS_PATH = '/control/page/send-keys';
+
+/**
+ * POST a raw JSON body to `sendKeysToPage` through the Next.js adapter — the
+ * wire door an out-of-contract body (an unknown `target`, no `keys`) arrives
+ * by, since the handler's own parameter type admits neither.
+ */
+async function postSendKeys(body: Record<string, unknown>) {
+  const routes = createNextRouteHandlers(makeHandlers());
+  const url = `http://app.test/api/ui-bridge${SEND_KEYS_PATH}`;
+  const request = Object.assign(
+    new Request(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+    { nextUrl: new URL(url) }
+  );
+  const res = await routes.POST(request, { params: { path: SEND_KEYS_PATH.slice(1).split('/') } });
+  // `Response.json()` is untyped; this is the envelope every route answers.
+  const envelope: { success: boolean; error?: string } = await res.json();
+  return envelope;
 }
 
 const emptyBridge: BridgeAccess = {
@@ -167,7 +192,7 @@ describe('handlers.sendKeysToPage — D7 document-level key dispatch', () => {
     expect(bodyResp.success).toBe(true);
     expect(onBody.map((e) => e.key)).toEqual(['Escape']);
 
-    const bad = await makeHandlers().sendKeysToPage({ keys: 'Escape', target: 'somewhere' });
+    const bad = await postSendKeys({ keys: 'Escape', target: 'somewhere' });
     expect(bad.success).toBe(false);
     // Named, not silently coerced to `document` — a silent fallback is the
     // very defect class this remediation exists to remove.
@@ -185,7 +210,7 @@ describe('handlers.sendKeysToPage — D7 document-level key dispatch', () => {
   });
 
   it('rejects a missing/empty keys parameter by name', async () => {
-    const missing = await makeHandlers().sendKeysToPage({ keys: undefined });
+    const missing = await postSendKeys({});
     expect(missing.success).toBe(false);
     expect(missing.error).toContain('keys');
 

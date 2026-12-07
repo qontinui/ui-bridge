@@ -5,7 +5,7 @@
  * counts the relay's transports as closed.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { CommandRelay, RelayDestroyedError, type WebSocketClient } from './command-relay';
 import type { RelayBus } from './relay-bus';
 import { openRelaySubscriptions } from '../test-setup';
@@ -14,8 +14,13 @@ function uniquePrefix(): string {
   return `__uiBridgeDestroy_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function wsClient(clientId: string): WebSocketClient & { send: ReturnType<typeof vi.fn> } {
-  return { clientId, send: vi.fn(), isConnected: () => true, close: vi.fn() };
+function wsClient(clientId: string): WebSocketClient & { send: Mock<WebSocketClient['send']> } {
+  return {
+    clientId,
+    send: vi.fn<WebSocketClient['send']>(),
+    isConnected: () => true,
+    close: vi.fn<WebSocketClient['close']>(),
+  };
 }
 
 /** A bus whose every method is a spy; `isTabKnown` answers `false` unless overridden. */
@@ -154,7 +159,8 @@ describe('CommandRelay.destroy()', () => {
   });
 
   it('withdraws a pending command from the bus command registry, registered before it was sent', async () => {
-    const bus = busStub();
+    const registerCommand = vi.fn<RelayBus['registerCommand']>();
+    const bus = busStub({ registerCommand });
     const r = relay({ proactiveSnapshot: false, bus });
     const client = wsClient('ws-1');
     r.registerWebSocketClient(client);
@@ -164,8 +170,8 @@ describe('CommandRelay.destroy()', () => {
     const { commandId } = JSON.parse(client.send.mock.calls[0]![0] as string) as {
       commandId: string;
     };
-    expect(bus.registerCommand).toHaveBeenCalledWith(commandId, expect.any(Number));
-    expect(bus.registerCommand.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(registerCommand).toHaveBeenCalledWith(commandId, expect.any(Number));
+    expect(registerCommand.mock.invocationCallOrder[0]).toBeLessThan(
       client.send.mock.invocationCallOrder[0]!
     );
     expect(bus.forgetCommand).not.toHaveBeenCalled();

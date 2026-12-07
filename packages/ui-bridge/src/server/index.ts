@@ -33,6 +33,7 @@ export {
   createControlHandlers,
   createDebugHandlers,
   type NextJSAdapterConfig,
+  type NextRouteContext,
   type NextRouteHandler,
 } from './nextjs';
 

@@ -15,6 +15,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHandlers, type RegistryLike } from './handlers';
+import type { WaitForElementByConditionRequest, WaitForElementRequest } from './types';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { createActionExecutor } from '../control/action-executor';
 import type { CustomAction } from '../core/types';
@@ -111,7 +112,7 @@ describe('server handlers — geometry-backed elements', () => {
     getGlobalRegistry().registerElement('plot-f', host, { geometry: () => reading() });
 
     const res = await makeHandlers().find({ attributes: ['aria-label'], skipSettle: true });
-    const rows = (res.data as { elements: Array<Record<string, unknown>> }).elements;
+    const rows = res.data?.elements ?? [];
     const row = rows.find((e) => e.id === 'plot-f');
 
     expect(row?.tagName).toBe('geometry');
@@ -186,7 +187,7 @@ describe('server handlers — geometry-backed elements', () => {
       });
     });
 
-    const matched = async (request: Record<string, unknown>) => {
+    const matched = async (request: Omit<WaitForElementByConditionRequest, 'timeout_ms'>) => {
       const res = await makeHandlers().waitForElementByCondition({
         timeout_ms: 100,
         ...request,
@@ -218,7 +219,7 @@ describe('server handlers — geometry-backed elements', () => {
   });
 
   describe('waitForElementRegistered', () => {
-    const wait = async (request: Record<string, unknown>) =>
+    const wait = async (request: Omit<WaitForElementRequest, 'pollMs' | 'timeoutMs'>) =>
       (await makeHandlers().waitForElementRegistered({ pollMs: 50, timeoutMs: 100, ...request }))
         .data as { element?: { id: string }; reason?: string; closestMatch?: { id: string } };
 

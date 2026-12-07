@@ -95,9 +95,9 @@ describe('relayCommand · a browser-reported failure is an OUTER failure', () =>
     expect(result.error).toBe('Element terminal-pane exists but is not visible');
     // The payload is preserved verbatim — only the verdict changed, so nothing
     // that reads `failureDetails` loses information.
-    const data = result.data as Record<string, unknown>;
-    expect(data.success).toBe(false);
-    expect((data.failureDetails as { errorCode: string }).errorCode).toBe('ELEMENT_NOT_VISIBLE');
+    const data = result.data;
+    expect(data?.success).toBe(false);
+    expect(data?.failureDetails?.errorCode).toBe('ELEMENT_NOT_VISIBLE');
   });
 
   it('the machine-readable code is carried onto the envelope, not left in prose', async () => {
@@ -249,18 +249,20 @@ describe('relayCommand · a browser-reported failure is an OUTER failure', () =>
 describe('relayCommand · genuine successes are untouched', () => {
   it('inner success:true stays an outer success with the payload under data', async () => {
     const relay = freshRelay();
+    // A whole `ControlActionResponse`, carrying the relayed action's name in
+    // its `result`, so the payload under `data` is provably the tab's own.
     registerRespondingTab(relay, 'tab-a', (action) => ({
       success: true,
-      action,
-      elementId: 'el',
+      result: action,
       durationMs: 2,
+      timestamp: 1,
     }));
     const handlers = createRelayHandlers(relay);
 
     const result = await handlers.executeElementAction!('el', { action: 'click' });
 
     expect(result.success).toBe(true);
-    expect((result.data as { action: string }).action).toBe('executeElementAction');
+    expect(result.data?.result).toBe('executeElementAction');
   });
 
   it('a payload with no `success` field at all is passed through unchanged', async () => {

@@ -23,7 +23,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { createNextRouteHandlers } from './nextjs';
-import { UI_BRIDGE_ROUTES } from './types';
+import { UI_BRIDGE_ROUTES, type UIBridgeServerHandlers } from './types';
 
 interface NextRequestLike extends Request {
   nextUrl: URL;
@@ -50,7 +50,7 @@ describe('POST /control/visibility · request body reaches the handler', () => {
   });
 
   it('forwards minRatio / includeExpected / recency verbatim', async () => {
-    const visibility = vi.fn(async () => ({
+    const visibility = vi.fn<UIBridgeServerHandlers['visibility']>(async () => ({
       success: true as const,
       data: {} as never,
       timestamp: Date.now(),
@@ -63,7 +63,7 @@ describe('POST /control/visibility · request body reaches the handler', () => {
         includeExpected: true,
         recency: 'current',
       }),
-      { params: { path: ['control', 'visibility'] } as never }
+      { params: { path: ['control', 'visibility'] } }
     );
 
     expect(visibility).toHaveBeenCalledTimes(1);
@@ -75,7 +75,7 @@ describe('POST /control/visibility · request body reaches the handler', () => {
   });
 
   it('still works with an empty body (every knob is optional)', async () => {
-    const visibility = vi.fn(async () => ({
+    const visibility = vi.fn<UIBridgeServerHandlers['visibility']>(async () => ({
       success: true as const,
       data: {} as never,
       timestamp: Date.now(),
@@ -83,7 +83,7 @@ describe('POST /control/visibility · request body reaches the handler', () => {
     const routes = createNextRouteHandlers({ visibility });
 
     const res = await routes.POST(makeRequest('/control/visibility', {}), {
-      params: { path: ['control', 'visibility'] } as never,
+      params: { path: ['control', 'visibility'] },
     });
 
     expect(res.status).toBe(200);
