@@ -70,9 +70,15 @@ describe('every image registers', () => {
   });
 
   afterEach(() => {
-    cleanup();
-    mockBridge = null;
-    document.body.innerHTML = '';
+    // The restore must run even when cleanup() throws, or it leaks into the
+    // file's next test.
+    try {
+      cleanup();
+    } finally {
+      vi.useRealTimers();
+      mockBridge = null;
+      document.body.innerHTML = '';
+    }
   });
 
   it('two <img alt="x"> both register, under distinct ids', async () => {
@@ -153,24 +159,28 @@ describe('every image registers', () => {
     // remounts within one media debounce window. The detached image still has
     // a box, so only the flush's connectedness check keeps it out: without it
     // the dead node takes `img-x` and the live one is registered as `img-x-2`.
-    // The window must stay far wider than the 5 ms gap below: with the default
-    // of 0 the first image registers and is unregistered on removal, and the
-    // test passes without the check.
-    render(<Harness media={{ mediaDebounceMs: 400 }} />);
-    await new Promise((r) => setTimeout(r, 5));
+    // The debounce runs on fake time, so the remove-and-remount always lands
+    // inside its window, whatever its length; 400 ms is the bound the "one tick
+    // short" check below measures against.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const mediaDebounceMs = 400;
+    render(<Harness media={{ mediaDebounceMs }} />);
 
     const first = makeImage({ alt: 'x', src: '/a.png', natural: [10, 10] });
-    await new Promise((r) => setTimeout(r, 5));
+    // The observer's callback is a microtask: it queues `first` while it is
+    // still connected. No fake time passes.
+    await Promise.resolve();
     first.remove();
     const second = makeImage({ alt: 'x', src: '/a.png', natural: [10, 10] });
+    await Promise.resolve();
 
-    // One flush registers the whole batch synchronously, so a poll for exactly
-    // `img-x` never passes when the dead node registers too: no fixed delay to
-    // outrun on a loaded machine.
-    await expectMediaIds(registry, ['img-x']);
-    // A flush that somehow fired before the removal lets the poll pass on its
-    // first check, while `first` still holds `img-x`. Only this identity check
-    // then fails.
+    // One tick short of the window, the debounced media pass has not run.
+    vi.advanceTimersByTime(mediaDebounceMs - 1);
+    expect(registry.getAllElements()).toHaveLength(0);
+    // One pass registers the whole batch synchronously: the dead node would
+    // take `img-x` and push the live one to `img-x-2`.
+    vi.advanceTimersByTime(1);
+    expect(mediaIds(registry)).toEqual(['img-x']);
     expect(registry.getElement('img-x')?.element).toBe(second);
   });
 
