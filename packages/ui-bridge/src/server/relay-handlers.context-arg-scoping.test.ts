@@ -32,6 +32,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
+import type { HandlerContext, UIBridgeServerHandlers } from './types';
 
 function freshRelay(): CommandRelay {
   const prefix = `__uiBridgeCtxArgTest_${Math.random().toString(36).slice(2, 10)}`;
@@ -259,80 +260,89 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
   // -------------------------------------------------------------------------
 
   describe('audit-list representatives', () => {
-    it.each([
-      // [handlerName, args] — handler is called with (...args, context).
-      ['getElementTree', []],
-      ['clearConsoleErrors', []],
-      ['getPageSummary', []],
-      ['categorizeLastDiff', []],
-      ['enableChangeBuffer', []],
-      ['disableChangeBuffer', []],
-      ['drainChangeBuffer', []],
-      ['getChangeBufferSize', []],
-      ['listBookmarks', []],
-      ['analyzePageData', []],
-      ['analyzePageRegions', []],
-      ['analyzeStructuredData', []],
-      ['pageRefresh', []],
-      ['pageGoBack', []],
-      ['pageGoForward', []],
-      ['exportAnnotations', []],
-      ['getAnnotationCoverage', []],
-      ['getPerformanceEntries', []],
-      ['clearPerformanceEntries', []],
-      ['endErrorSession', []],
-      ['getErrorSessions', []],
-      ['getErrorReport', []],
-      ['getStyleGuide', []],
-      ['clearStyleGuide', []],
-      ['getQualityContexts', []],
-      ['getForms', []],
-      ['snapshotForms', []],
-      ['getClipboard', []],
-      ['getNetworkRequestsInFlight', []],
-      ['getIdleStatus', []],
-      ['getUndoState', []],
-      ['executeUndo', []],
-      ['executeRedo', []],
-      ['getDiagnostics', []],
-      ['getRoutes', []],
+    /**
+     * Each representative called the way its own signature names — its id
+     * argument, if any, then the context — so a handler whose context slot
+     * moves is a type error here, not a silently mis-placed argument.
+     */
+    const CALLS = {
+      getElementTree: (h, context) => h.getElementTree!(context),
+      clearConsoleErrors: (h, context) => h.clearConsoleErrors!(context),
+      getPageSummary: (h, context) => h.getPageSummary!(context),
+      categorizeLastDiff: (h, context) => h.categorizeLastDiff!(context),
+      enableChangeBuffer: (h, context) => h.enableChangeBuffer!(context),
+      disableChangeBuffer: (h, context) => h.disableChangeBuffer!(context),
+      drainChangeBuffer: (h, context) => h.drainChangeBuffer!(context),
+      getChangeBufferSize: (h, context) => h.getChangeBufferSize!(context),
+      listBookmarks: (h, context) => h.listBookmarks!(context),
+      analyzePageData: (h, context) => h.analyzePageData!(context),
+      analyzePageRegions: (h, context) => h.analyzePageRegions!(context),
+      analyzeStructuredData: (h, context) => h.analyzeStructuredData!(context),
+      pageRefresh: (h, context) => h.pageRefresh!(context),
+      pageGoBack: (h, context) => h.pageGoBack!(context),
+      pageGoForward: (h, context) => h.pageGoForward!(context),
+      exportAnnotations: (h, context) => h.exportAnnotations!(context),
+      getAnnotationCoverage: (h, context) => h.getAnnotationCoverage!(context),
+      getPerformanceEntries: (h, context) => h.getPerformanceEntries!(context),
+      clearPerformanceEntries: (h, context) => h.clearPerformanceEntries!(context),
+      endErrorSession: (h, context) => h.endErrorSession!(context),
+      getErrorSessions: (h, context) => h.getErrorSessions!(context),
+      getErrorReport: (h, context) => h.getErrorReport!(context),
+      getStyleGuide: (h, context) => h.getStyleGuide!(context),
+      clearStyleGuide: (h, context) => h.clearStyleGuide!(context),
+      getQualityContexts: (h, context) => h.getQualityContexts!(context),
+      getForms: (h, context) => h.getForms!(context),
+      snapshotForms: (h, context) => h.snapshotForms!(context),
+      getClipboard: (h, context) => h.getClipboard!(context),
+      getNetworkRequestsInFlight: (h, context) => h.getNetworkRequestsInFlight!(context),
+      getIdleStatus: (h, context) => h.getIdleStatus!(context),
+      getUndoState: (h, context) => h.getUndoState!(context),
+      executeUndo: (h, context) => h.executeUndo!(context),
+      executeRedo: (h, context) => h.executeRedo!(context),
+      getDiagnostics: (h, context) => h.getDiagnostics!(context),
+      getRoutes: (h, context) => h.getRoutes!(context),
       // Handlers that take an id but no request bag.
-      ['highlightElement', ['elem-x']],
-      ['getElementReactState', ['elem-x']],
-      ['getComponentState', ['comp-x']],
-      ['getElementStyles', ['elem-x']],
-      ['getState', ['state-x']],
-      ['activateState', ['state-x']],
-      ['deactivateState', ['state-x']],
-      ['activateStateGroup', ['group-x']],
-      ['deactivateStateGroup', ['group-x']],
-      ['canExecuteTransition', ['trans-x']],
-      ['executeTransition', ['trans-x']],
-      ['getBookmark', ['name-x']],
-      ['deleteBookmark', ['name-x']],
-      ['diffFromBookmark', ['name-x']],
-      ['deleteIntent', ['name-x']],
-      ['getAnnotation', ['elem-x']],
-      ['deleteAnnotation', ['elem-x']],
-      ['getNetworkRequest', ['req-x']],
-      ['getIdleSignalStatus', ['signal-x']],
-    ])('%s passes context.callerUserId through to relay opts', async (handlerName, args) => {
-      registerOwnedTab(relay, 'tab-a', 'alice');
-      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
-      const handlers = createRelayHandlers(relay);
+      highlightElement: (h, context) => h.highlightElement!('elem-x', context),
+      getElementReactState: (h, context) => h.getElementReactState!('elem-x', context),
+      getComponentState: (h, context) => h.getComponentState!('comp-x', context),
+      getElementStyles: (h, context) => h.getElementStyles!('elem-x', context),
+      getState: (h, context) => h.getState!('state-x', context),
+      activateState: (h, context) => h.activateState!('state-x', context),
+      deactivateState: (h, context) => h.deactivateState!('state-x', context),
+      activateStateGroup: (h, context) => h.activateStateGroup!('group-x', context),
+      deactivateStateGroup: (h, context) => h.deactivateStateGroup!('group-x', context),
+      canExecuteTransition: (h, context) => h.canExecuteTransition!('trans-x', context),
+      executeTransition: (h, context) => h.executeTransition!('trans-x', context),
+      getBookmark: (h, context) => h.getBookmark!('name-x', context),
+      deleteBookmark: (h, context) => h.deleteBookmark!('name-x', context),
+      diffFromBookmark: (h, context) => h.diffFromBookmark!('name-x', context),
+      deleteIntent: (h, context) => h.deleteIntent!('name-x', context),
+      getAnnotation: (h, context) => h.getAnnotation!('elem-x', context),
+      deleteAnnotation: (h, context) => h.deleteAnnotation!('elem-x', context),
+      getNetworkRequest: (h, context) => h.getNetworkRequest!('req-x', context),
+      getIdleSignalStatus: (h, context) => h.getIdleSignalStatus!('signal-x', context),
+    } satisfies Record<
+      string,
+      (h: UIBridgeServerHandlers, context: HandlerContext) => Promise<unknown>
+    >;
 
-      const fn = (handlers as Record<string, unknown>)[handlerName] as (
-        ...a: unknown[]
-      ) => Promise<unknown>;
-      expect(fn).toBeDefined();
+    it.each(Object.entries(CALLS))(
+      '%s passes context.callerUserId through to relay opts',
+      async (handlerName, call) => {
+        registerOwnedTab(relay, 'tab-a', 'alice');
+        const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
+        const handlers = createRelayHandlers(relay);
 
-      await fn(...args, { callerUserId: 'alice' });
+        expect(handlers).toHaveProperty(handlerName);
 
-      expect(spy).toHaveBeenCalled();
-      const opts = spy.mock.calls[spy.mock.calls.length - 1]![2];
-      expect((opts as { ownerCheck?: { userId: string } } | undefined)?.ownerCheck).toEqual({
-        userId: 'alice',
-      });
-    });
+        await call(handlers, { callerUserId: 'alice' });
+
+        expect(spy).toHaveBeenCalled();
+        const opts = spy.mock.calls[spy.mock.calls.length - 1]![2];
+        expect((opts as { ownerCheck?: { userId: string } } | undefined)?.ownerCheck).toEqual({
+          userId: 'alice',
+        });
+      }
+    );
   });
 });

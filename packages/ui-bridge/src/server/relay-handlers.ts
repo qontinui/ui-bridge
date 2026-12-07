@@ -314,12 +314,11 @@ function relayDestroyedResponse<T>(message: string): APIResponse<T> {
  * opt-in, and the query's tab routing (which `relayCommand` lifts out).
  */
 function capturePayload(id: string, query: ComponentCaptureQuery | undefined) {
-  const routing = query as { tabId?: unknown; targetTabId?: unknown } | undefined;
   return {
     id,
     props: wantsCaptureProps(query?.props),
-    ...(routing?.tabId !== undefined ? { tabId: routing.tabId } : {}),
-    ...(routing?.targetTabId !== undefined ? { targetTabId: routing.targetTabId } : {}),
+    ...(query?.tabId !== undefined ? { tabId: query.tabId } : {}),
+    ...(query?.targetTabId !== undefined ? { targetTabId: query.targetTabId } : {}),
   };
 }
 

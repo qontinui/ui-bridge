@@ -15,9 +15,10 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
+import type { ControlActionResponse } from '../control';
 
 beforeAll(() => {
   if (typeof document !== 'undefined' && !document.elementFromPoint) {
@@ -105,17 +106,16 @@ describe('direct executeElementAction · an executor failure is an OUTER failure
     expect(data.results[1].success).toBe(true);
   });
 
-  it.each([
-    ['data with no verdict', { clicked: false }],
+  it.each<[string, ControlActionResponse | undefined]>([
     ['no data', undefined],
-    ['data saying success', { success: true }],
+    ['data saying success', { success: true, durationMs: 0, timestamp: 1 }],
   ])(
     'a step whose envelope failed is a failed step, whatever its data says (%s)',
     async (_name, data) => {
       handlers.executeElementAction = async () => ({
         success: false,
         error: 'the action timed out',
-        code: 'UB-TIMEOUT',
+        code: 'UB-ACTION-TIMEOUT',
         ...(data !== undefined ? { data } : {}),
         timestamp: 1,
       });
@@ -131,10 +131,47 @@ describe('direct executeElementAction · an executor failure is an OUTER failure
       expect(batch.results[0]).toMatchObject({
         success: false,
         error: 'the action timed out',
-        code: 'UB-TIMEOUT',
+        code: 'UB-ACTION-TIMEOUT',
       });
     }
   );
+
+  it('a step whose envelope failed is a failed step, whatever its data says (data with no verdict)', async () => {
+    // Where such data comes from: `ActionExecutorLike.executeAction` is
+    // declared `Promise<unknown>`, so a host executor may answer with a
+    // `success` that is present but neither true nor false. The handler then
+    // fails the envelope and keeps that result verbatim under `data` — data
+    // that does not say the step failed, which is what the batch guard reads.
+    const hostExecutor: ActionExecutorLike = {
+      executeAction: async () => ({
+        success: undefined,
+        error: 'the action timed out',
+        code: 'UB-ACTION-TIMEOUT',
+        clicked: false,
+      }),
+      executeComponentAction: async () => ({ success: false }),
+    };
+    const host = document.createElement('button');
+    container.appendChild(host);
+    registry.registerElement('save', host, { type: 'button', actions: ['click'] });
+    const withHost = createHandlers(registry, hostExecutor);
+
+    const answer = await withHost.executeElementAction('save', { action: 'click' });
+    expect(answer.success).toBe(false);
+    expect(answer.data).toBeDefined();
+    expect(answer.data?.success).toBeUndefined();
+
+    const result = await withHost.controlBatch!({
+      actions: [{ type: 'action', id: 'save', request: { action: 'click' } }],
+    });
+    expect(result.success).toBe(false);
+    expect(result.data?.failedCount).toBe(1);
+    expect(result.data?.results[0]).toMatchObject({
+      success: false,
+      error: 'the action timed out',
+      code: 'UB-ACTION-TIMEOUT',
+    });
+  });
 
   it("a custom-action handler's typed throw keeps its own code on the envelope", async () => {
     const host = document.createElement('div');

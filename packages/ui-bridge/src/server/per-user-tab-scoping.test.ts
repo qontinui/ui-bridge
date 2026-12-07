@@ -658,7 +658,9 @@ describe('§4.2 · cross-instance bus envelope ownership enforcement', () => {
 
     // B holds tab-1, owned by Bob.
     const delivered: string[] = [];
-    instB.subscribeToCommands((cmd) => delivered.push(cmd.commandId), 'tab-1');
+    instB.subscribeToCommands((cmd) => {
+      delivered.push(cmd.commandId);
+    }, 'tab-1');
     instB.recordRegistration('tab-1', { userId: 'bob', sessionId: 's' });
 
     // Eve, on instance A, dispatches to tab-1 claiming she's the owner.
@@ -704,7 +706,13 @@ describe('§4.2 · cross-instance bus envelope ownership enforcement', () => {
     // Local dispatch.
     const local = freshRelay();
     const localDelivered: string[] = [];
-    local.openCommandStream((cmd) => localDelivered.push(cmd.commandId), 'tab-1', 'alice');
+    local.openCommandStream(
+      (cmd) => {
+        localDelivered.push(cmd.commandId);
+      },
+      'tab-1',
+      'alice'
+    );
     forgeRecord(local, 'tab-1', 'bob');
     await expect(
       local.queueCommand('doThing', {}, { targetTabId: 'tab-1', ownerCheck: { userId: 'bob' } })
@@ -716,7 +724,13 @@ describe('§4.2 · cross-instance bus envelope ownership enforcement', () => {
     const instA = freshRelay({ bus });
     const instB = freshRelay({ bus });
     const delivered: string[] = [];
-    instB.openCommandStream((cmd) => delivered.push(cmd.commandId), 'tab-2', 'alice');
+    instB.openCommandStream(
+      (cmd) => {
+        delivered.push(cmd.commandId);
+      },
+      'tab-2',
+      'alice'
+    );
     forgeRecord(instB, 'tab-2', 'bob');
     const settled = await instA
       .queueCommand('doThing', {}, { targetTabId: 'tab-2', ownerCheck: { userId: 'bob' } })
@@ -738,7 +752,9 @@ describe('§4.2 · cross-instance bus envelope ownership enforcement', () => {
     const instB = freshRelay({ globalPrefix: '__instBHeldElsewhere_test', bus });
     try {
       const delivered: string[] = [];
-      instB.subscribeToCommands((cmd) => delivered.push(cmd.commandId), 'tab-1');
+      instB.subscribeToCommands((cmd) => {
+        delivered.push(cmd.commandId);
+      }, 'tab-1');
       instB.recordRegistration('tab-1', { userId: 'bob', sessionId: 's' });
 
       const handlers = createRelayHandlers(instA);
@@ -761,7 +777,9 @@ describe('§4.2 · cross-instance bus envelope ownership enforcement', () => {
     const instB = freshRelay({ globalPrefix: '__instBMatch_test', bus });
 
     const delivered: string[] = [];
-    instB.subscribeToCommands((cmd) => delivered.push(cmd.commandId), 'tab-2');
+    instB.subscribeToCommands((cmd) => {
+      delivered.push(cmd.commandId);
+    }, 'tab-2');
     instB.recordRegistration('tab-2', { userId: 'alice', sessionId: 's' });
 
     void instA
