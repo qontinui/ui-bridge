@@ -9,6 +9,8 @@ import { Box, Cam, CaptureCanvas } from '../test-support/scene-parts';
 import { SceneBridge } from '../react/SceneBridge';
 import type { SceneEntry } from '../types';
 
+const NO_PARAMS = { type: 'object', properties: {}, additionalProperties: false };
+
 let mounted: Mounted[] = [];
 
 afterEach(async () => {
@@ -53,13 +55,21 @@ describe('registry integration', () => {
       <TenBoxes
         registry={m.registry}
         pose={POSE_A}
-        plotActions={[{ id: 'inspect', label: 'Inspect', effect: 'read', handler: () => 'ok' }]}
+        plotActions={[
+          {
+            id: 'inspect',
+            label: 'Inspect',
+            effect: 'read',
+            paramSchema: NO_PARAMS,
+            handler: () => 'ok',
+          },
+        ]}
       />
     );
     const r = row(m, 'scene:city:plot-2');
     expect([r.actions, r.customActions, r.tagName]).toEqual([
       [],
-      [{ id: 'inspect', label: 'Inspect', effect: 'read' }],
+      [{ id: 'inspect', label: 'Inspect', effect: 'read', paramSchema: NO_PARAMS }],
       'geometry',
     ]);
   });

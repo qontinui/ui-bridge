@@ -3,8 +3,9 @@
  *
  * Returns a ref for the object. On mount the object is registered with the
  * nearest `<SceneBridge>` as the element `scene:<sceneId>:<id>`; on unmount
- * the row goes. Each action's `effect` is required by the type: an action with
- * no declared safety class would resolve to unknown.
+ * the row goes. Each action's `effect` and `paramSchema` are required by the
+ * type: an action with no declared safety class would resolve to unknown, and
+ * one with no schema would leave an agent guessing its params.
  */
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { Object3D } from 'three';
@@ -31,29 +32,43 @@ export function useSceneEntity<T extends Object3D = Object3D>({
   const runtime = useSceneRuntime();
 
   // Handlers are read through a box, so a re-render with new closures does
-  // not re-register the row; the declared shape (ids, labels, effects) does.
+  // not re-register the row; the declared shape (ids, labels, effects,
+  // schemas) does — a changed schema re-registers the row.
   const [handlers] = useState(() => ({ current: actions ?? [] }));
   handlers.current = actions ?? [];
   const shape = JSON.stringify(
-    (actions ?? []).map((a) => [a.id, a.label ?? null, a.description ?? null, a.effect])
+    (actions ?? []).map((a) => [
+      a.id,
+      a.label ?? null,
+      a.description ?? null,
+      a.effect,
+      a.paramSchema,
+    ])
   );
 
   useLayoutEffect(() => {
     const object = ref.current;
     if (!runtime || !object) return;
     const declared = JSON.parse(shape) as Array<
-      [string, string | null, string | null, SceneEntityAction['effect']]
+      [
+        string,
+        string | null,
+        string | null,
+        SceneEntityAction['effect'],
+        SceneEntityAction['paramSchema'],
+      ]
     >;
     runtime.registerEntity({
       id,
       kind,
       label,
       object,
-      actions: declared.map(([actionId, actionLabel, description, effect]) => ({
+      actions: declared.map(([actionId, actionLabel, description, effect, paramSchema]) => ({
         id: actionId,
         label: actionLabel ?? undefined,
         description: description ?? undefined,
         effect,
+        paramSchema,
         handler: (params, options) => {
           const current = handlers.current.find((a) => a.id === actionId);
           if (!current) throw new Error(`action "${actionId}" is no longer declared on "${id}"`);
