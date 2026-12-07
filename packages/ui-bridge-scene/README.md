@@ -90,9 +90,9 @@ A node's `extras.bridge` may carry `id`, `kind` and `label`:
   asset's own `extras.name` overrides. `assetId` must match the same grammar,
   or the hook throws.
 - **Kind** is `bridge.kind`, else `unclassified`. **Label** is `bridge.label`,
-  else the node's original name. Both are untrusted, so control and invisible
-  bidi controls and invisible zero-width marks are stripped (ZWJ and ZWNJ stay) and they
-  are cut to 200 characters.
+  else the node's original name. Both are untrusted, so control characters,
+  bidi controls and invisible zero-width marks are stripped (ZWJ and ZWNJ
+  stay), and they are cut to 200 characters.
 - **Actions.** `actions` (a list, or a function of the node) attaches custom
   actions to every auto entity. Only `effect: 'read'` actions may be attached;
   any other throws. The walk validates every node before it registers any, so
