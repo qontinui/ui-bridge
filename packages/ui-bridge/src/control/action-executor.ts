@@ -3290,7 +3290,9 @@ export class DefaultActionExecutor implements ActionExecutor {
    *   2. Waits (bounded) for the transitions the hover started to finish.
    *   3. Clicks, as `click` does.
    * The hover and the click are at the same point: `params.position` on the
-   * target, or its centre when unset.
+   * target, or its centre when unset. On a `<details>` the hover's events and
+   * the click both land on its `<summary>`, with `position` measured from it;
+   * `:hover` is still forced on the `<details>` and its ancestors.
    *
    * `hoverClick` is write-class, so the forced hover is released when it
    * completes (`releaseAfter` in `executeAction`); the response carries the
@@ -3313,7 +3315,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     const applied = await forcePseudoState(element, 'hover', {
       ...forcedHoverTiming(params),
       registry: this.revealSource(),
-      afterMark: () => dispatchHoverEnterChain(element, options?.position),
+      afterMark: () => dispatchHoverEnterChain(clickArm.target, options?.position),
     });
     try {
       await this.performClick(element, options);

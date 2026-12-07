@@ -377,6 +377,49 @@ describe('relay executeElementAction — hoverClick takes the click arm, as the 
     expect(details.open).toBe(true);
   });
 
+  it('hoverClick on a <details> hovers and clicks at one point, measured from its <summary>', async () => {
+    document.body.innerHTML = '<details id="more"><summary>More</summary>body</details>';
+    const details = visible(document.getElementById('more') as HTMLDetailsElement);
+    const summary = visible(details.querySelector('summary') as HTMLElement);
+    // Different origins: a hover measured from the <details> and a click
+    // measured from the <summary> would land apart.
+    stubRect(details, { left: 20, top: 40, width: 300, height: 200 });
+    stubRect(summary, { left: 60, top: 90, width: 120, height: 24 });
+    getGlobalRegistry().registerElement('more', details, { type: 'generic', label: 'More' });
+    // Every hover event and the press/click, recorded wherever they land; the
+    // listeners are removed when the test ends.
+    const types = ['pointerover', 'mouseover', 'pointermove', 'mousemove', 'pointerdown', 'click'];
+    const points: Record<string, Point[]> = Object.fromEntries(types.map((t) => [t, []]));
+    const listening = new AbortController();
+    for (const type of types) {
+      document.addEventListener(
+        type,
+        (e) => {
+          const m = e as MouseEvent;
+          points[type].push({ x: m.clientX, y: m.clientY });
+        },
+        { capture: true, signal: listening.signal }
+      );
+    }
+
+    try {
+      const result = await relay('more', 'hoverClick', {
+        position: { x: 10, y: 6 },
+        settleTimeoutMs: 0,
+      });
+
+      expect(result.success, String(result.error)).toBe(true);
+      expect(details.open).toBe(true);
+      expect(points.click).toEqual([{ x: 70, y: 96 }]);
+      for (const type of types) {
+        expect(points[type].length, type).toBeGreaterThan(0);
+        for (const at of points[type]) expect(at, type).toEqual({ x: 70, y: 96 });
+      }
+    } finally {
+      listening.abort();
+    }
+  });
+
   it('hoverClick on a <details> with no <summary> is refused, naming toggle, before any hover is forced', async () => {
     document.body.innerHTML = '<details id="bare">body</details>';
     const details = visible(document.getElementById('bare') as HTMLDetailsElement);
