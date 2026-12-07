@@ -22,6 +22,7 @@ import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import { registerContentInRegistry } from '../content-discovery';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { waitForScan } from './scan-wait';
 
 const SECRET = 'SECRET123';
 
@@ -54,6 +55,18 @@ function regFor(registry: UIBridgeRegistry, node: HTMLElement) {
   return registry.getAllElements().find((e) => e.element === node);
 }
 
+/**
+ * Give every element a box. Content discovery registers only an element with
+ * one (`isContentVisible`), and jsdom lays nothing out, so without this a
+ * heading or a `<summary>` is never content-registered and a check that its
+ * row carries no secret has no row to read.
+ */
+function stubLayout(): void {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 100, 20)
+  );
+}
+
 describe('useAutoRegister §4.6 F7 — no scrape inside a boundary', () => {
   let registry: UIBridgeRegistry;
 
@@ -62,9 +75,15 @@ describe('useAutoRegister §4.6 F7 — no scrape inside a boundary', () => {
     mockBridge = createMockBridge(registry);
   });
   afterEach(() => {
-    cleanup();
-    mockBridge = null;
-    document.body.innerHTML = '';
+    // The restore must run even when cleanup() throws, or it leaks into the
+    // file's next test.
+    try {
+      cleanup();
+    } finally {
+      vi.restoreAllMocks();
+      mockBridge = null;
+      document.body.innerHTML = '';
+    }
   });
 
   it('does NOT scrape a secret aria-label into label inside a boundary', async () => {
@@ -77,11 +96,13 @@ describe('useAutoRegister §4.6 F7 — no scrape inside a boundary', () => {
     document.body.appendChild(fixture);
 
     render(<Harness />);
-    await new Promise((r) => setTimeout(r, 5));
 
     const btn = fixture.querySelector('button')!;
-    const reg = regFor(registry, btn);
-    expect(reg).toBeDefined();
+    const reg = await waitForScan(() => {
+      const row = regFor(registry, btn);
+      expect(row).toBeDefined();
+      return row;
+    });
     // The secret was never scraped into the registry at all.
     expect(reg!.label ?? '').not.toContain(SECRET);
     // And it never reaches a client via the snapshot either.
@@ -89,24 +110,32 @@ describe('useAutoRegister §4.6 F7 — no scrape inside a boundary', () => {
   });
 
   it('does NOT scrape secret textContent into content inside a boundary', async () => {
+    stubLayout();
     const fixture = document.createElement('div');
     fixture.innerHTML = `
+      <h2 id="anchor">Account</h2>
       <div data-bridge-redact="true">
-        <h2>Recovery code ${SECRET}</h2>
+        <h2 id="secret">Recovery code ${SECRET}</h2>
       </div>
     `;
     document.body.appendChild(fixture);
 
     render(<Harness content />);
-    await new Promise((r) => setTimeout(r, 5));
+    // The heading outside the boundary is the observable that the content
+    // pass ran: one pass decides every queued content element, so the
+    // boundary's heading is settled once the anchor has its row.
+    await waitForScan(() =>
+      expect(regFor(registry, fixture.querySelector<HTMLElement>('#anchor')!)?.category).toBe(
+        'content'
+      )
+    );
 
-    const heading = fixture.querySelector('h2')!;
+    const heading = fixture.querySelector<HTMLElement>('#secret')!;
     const reg = regFor(registry, heading);
-    // Either the heading was not content-registered, or it carries no secret.
-    if (reg) {
-      expect(reg.content ?? '').not.toContain(SECRET);
-      expect(reg.label ?? '').not.toContain(SECRET);
-    }
+    // The heading has a box, so it is content-registered; its row carries no secret.
+    expect(reg?.category).toBe('content');
+    expect(reg?.content ?? '').not.toContain(SECRET);
+    expect(reg?.label ?? '').not.toContain(SECRET);
     expect(JSON.stringify(registry.createSnapshot())).not.toContain(SECRET);
   });
 
@@ -116,11 +145,13 @@ describe('useAutoRegister §4.6 F7 — no scrape inside a boundary', () => {
     document.body.appendChild(fixture);
 
     render(<Harness />);
-    await new Promise((r) => setTimeout(r, 5));
 
     const btn = fixture.querySelector('button')!;
-    const reg = regFor(registry, btn);
-    expect(reg).toBeDefined();
+    const reg = await waitForScan(() => {
+      const row = regFor(registry, btn);
+      expect(row).toBeDefined();
+      return row;
+    });
     expect(reg!.label).toBe('Save order');
   });
 
@@ -132,11 +163,13 @@ describe('useAutoRegister §4.6 F7 — no scrape inside a boundary', () => {
     document.body.appendChild(fixture);
 
     render(<Harness />);
-    await new Promise((r) => setTimeout(r, 5));
 
     const input = fixture.querySelector('input')!;
-    const reg = regFor(registry, input);
-    expect(reg).toBeDefined();
+    const reg = await waitForScan(() => {
+      const row = regFor(registry, input);
+      expect(row).toBeDefined();
+      return row;
+    });
     expect(reg!.label).toBe('Password');
   });
 
@@ -166,9 +199,9 @@ describe('useAutoRegister §4.6 F7 — no scrape inside a boundary', () => {
     document.body.appendChild(fixture);
 
     render(<Harness />);
-    await new Promise((r) => setTimeout(r, 5));
-
-    expect(registry.getAllElements().length).toBeGreaterThan(0);
+    // One pass registers every queued interactive element, so once a row
+    // exists the fixture's whole registration is in.
+    await waitForScan(() => expect(registry.getAllElements().length).toBeGreaterThan(0));
     for (const e of registry.getAllElements()) {
       expect(e.label ?? '').not.toContain(SECRET);
     }
@@ -177,29 +210,40 @@ describe('useAutoRegister §4.6 F7 — no scrape inside a boundary', () => {
 
   // Content discovery, semantic cards and <details> ids: a content row that
   // WRAPS a boundary used to scrape its text into label, content and the id.
+  // The third column names the row's content element. The checks wait for THAT
+  // row: in the <details> case the <details> itself registers as interactive
+  // on the 0 ms pass, so a wait for any row would pass before the content pass ran.
   it.each([
     [
       'a semantic card wrapping a boundary',
       `<div data-ui-bridge-content="card">Token <span data-bridge-redact="true">${SECRET}</span></div>`,
+      '[data-ui-bridge-content]',
     ],
     [
       'a <details> whose summary holds a boundary',
       `<details><summary>Key <span data-bridge-redact="true">${SECRET}</span></summary>x</details>`,
+      'summary',
     ],
-  ])('%s: no snapshot field or id carries the boundary text', async (_case, html) => {
+  ])('%s: no snapshot field or id carries the boundary text', async (_case, html, contentRow) => {
+    stubLayout();
     const fixture = document.createElement('div');
     fixture.innerHTML = html;
     document.body.appendChild(fixture);
 
     render(<Harness content />);
-    // Content registration has its own debounce (~250ms).
-    await new Promise((r) => setTimeout(r, 300));
+    // Content registration has its own debounce (250 ms by default).
+    await waitForScan(() =>
+      expect(regFor(registry, fixture.querySelector<HTMLElement>(contentRow)!)?.category).toBe(
+        'content'
+      )
+    );
 
-    expect(registry.getAllElements().length).toBeGreaterThan(0);
     const lowered = SECRET.toLowerCase();
     for (const e of registry.getAllElements()) {
       expect(e.id.toLowerCase()).not.toContain(lowered);
       expect(e.label ?? '').not.toContain(SECRET);
+      // At registration, independent of the emission scrub the snapshot passes through.
+      expect(e.content ?? '').not.toContain(SECRET);
     }
     expect(JSON.stringify(registry.createSnapshot()).toLowerCase()).not.toContain(lowered);
   });
