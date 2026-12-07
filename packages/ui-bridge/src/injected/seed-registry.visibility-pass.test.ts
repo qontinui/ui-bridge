@@ -298,4 +298,53 @@ describe('observeAndSeed: a stream of changes in a watched tree', () => {
       settle.dispose();
     }
   });
+
+  it("a <body> change the seeder's own observer reseeds for still reports, though it registers nothing; the watch's ticks after it do not", async () => {
+    const QUIET_MS = 300;
+    const CAP_MS = 2_000;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<span id="tick"></span><div style="opacity: 0"><slot></slot></div>';
+    heading('Slotted heading', host);
+    const tick = shadow.getElementById('tick') as HTMLElement;
+    const control = document.createElement('button');
+    control.textContent = 'Control';
+    document.body.appendChild(control);
+
+    const settle = createSettleTracker({ quietMs: QUIET_MS, timeoutMs: CAP_MS });
+    settle.start();
+    let reports = 0;
+    stop = observeAndSeed(registry, document.body, {
+      debounceMs: DEBOUNCE_MS,
+      onSeed: (count) => {
+        reports++;
+        settle.noteSeed(count);
+      },
+    });
+    expect(reports).toBe(1);
+    const rows = registry.getAllElements().length;
+
+    // A class change under <body>: the observer's reseed, which seeds nothing
+    // new, so only the observer having asked for it explains its report.
+    control.classList.add('pressed');
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + TICK_MS);
+    expect(registry.getAllElements().length).toBe(rows);
+    expect(reports).toBe(2);
+
+    // The watch's reseeds after it are its own again: none reports.
+    let n = 0;
+    const ticking = setInterval(() => tick.setAttribute('data-n', String(++n)), TICK_MS);
+    try {
+      await vi.advanceTimersByTimeAsync(QUIET_MS + DEBOUNCE_MS);
+
+      expect(n).toBeGreaterThan(QUIET_MS / TICK_MS);
+      expect(reports).toBe(2);
+      expect(settle.settled).toBe(true);
+      expect(settle.settledByTimeout).toBe(false);
+    } finally {
+      clearInterval(ticking);
+      settle.dispose();
+    }
+  });
 });
