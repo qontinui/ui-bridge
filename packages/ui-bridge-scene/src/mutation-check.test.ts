@@ -75,6 +75,8 @@ import { MUTANTS } from '../scripts/mutants.mjs';
 const PACKAGE_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 /** The file the `occluder-filter` mutant swaps a line of. */
 const SOURCE = 'src/geometry/visibility.ts';
+/** Bytes that are not UTF-8: decoded and encoded again, they would change. */
+const NOT_UTF8 = Buffer.from([0xff, 0xfe, 0x0a]);
 /** The test-only seam that shortens the script's timeout (its header). */
 const TIMEOUT_SEAM = 'UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS';
 /** How long after it starts the fake suite's grandchild writes, unless it is ended. */
@@ -546,6 +548,23 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     expect(readdirSync(tree.tmp)).toEqual([]);
   });
 
+  it("exits 2 before mutating when a site's file is not valid UTF-8, leaves it as it is, and starts no suite", async () => {
+    tree = makeTree(30);
+    const path = join(tree.pkg, SOURCE);
+    // The site's line intact, then a byte no UTF-8 sequence starts with.
+    const bytes = Buffer.concat([readFileSync(path), NOT_UTF8]);
+    writeFileSync(path, bytes);
+    run = start(tree);
+    const { code, output } = await exitWithin(run, 'with a site file that is not UTF-8');
+
+    expect(code, output).toBe(2);
+    expect(output).toContain(`${SOURCE} is not valid UTF-8, so nothing was mutated`);
+    expect(output).not.toContain(MUTATED);
+    expect(readFileSync(path).equals(bytes)).toBe(true);
+    expect(existsSync(tree.pids), 'the fake suite ran').toBe(false);
+    expect(readdirSync(tree.tmp)).toEqual([]);
+  });
+
   it('exits 2 before mutating when its own modules cannot be loaded, and starts no suite', async () => {
     tree = makeTree(30);
     const original = readFileSync(join(tree.pkg, SOURCE), 'utf8');
@@ -808,8 +827,6 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     others: () => [],
     mutated,
   });
-  /** Bytes that are not UTF-8: decoded and encoded again, they would change. */
-  const NOT_UTF8 = Buffer.from([0xff, 0xfe, 0x0a]);
 
   // Each row: how another writer changes the mutated source during the run;
   // what the script then says the file held, after `MUTANT GONE: <path> `;
