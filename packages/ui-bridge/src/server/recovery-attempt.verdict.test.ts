@@ -898,3 +898,143 @@ describe('attemptRecovery · RECOVERY_FAILED says what stopped the attempt', () 
     expect(res.error).toBe('RECOVERY_FAILED: All recovery strategies exhausted');
   });
 });
+
+// Follow-up 3d60f15c. The payload check only requires a suggestion's `command` to
+// be a string, so a blank one reaches the handler, and a non-empty blank string
+// is truthy. It is no command: the suggestion must behave exactly as a commandless
+// one, running the original instruction (at most once) and sorting with the
+// advice that has nothing to execute.
+describe('attemptRecovery · a blank suggestion command is no command', () => {
+  beforeEach(() => resetGlobalRegistry());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetGlobalRegistry();
+  });
+
+  const BLANK: Array<[string, string]> = [
+    ['spaces', '   '],
+    ['a tab and a newline', '\t\n'],
+    ['a no-break space', ' '],
+  ];
+
+  it.each(BLANK)(
+    'a command of %s runs the original instruction once, and the attempt can succeed on it',
+    async (_label, command) => {
+      // The executor acts only on the original instruction, as it does on one it
+      // can parse, and reports failure for anything else.
+      const spy = vi
+        .spyOn(NLActionExecutor.prototype, 'execute')
+        .mockImplementation(async ({ instruction }) => nlResponse(instruction === 'click btn'));
+      const handlers = createHandlers(makeRegistryLike(), executor as never);
+
+      const res = await handlers.attemptRecovery({
+        failure: {
+          ...failure,
+          suggestedActions: [{ suggestion: 'Blank', command, confidence: 0.9, retryable: true }],
+        },
+        instruction: 'click btn',
+        elementId: 'btn',
+        maxRetries: 1,
+      });
+
+      // The ONE execution of the budget went to the original, not to the blank string.
+      expect(spy.mock.calls.map(([r]) => r.instruction)).toEqual(['click btn']);
+      expect(res.success).toBe(true);
+      expect(res.data!.attemptSucceeded).toBe(true);
+      expect(res.data!.strategiesAttempted).toEqual(['Blank']);
+      expect(res.data!.originalActionPerformed, 'the suggestion ran the original action').toBe(
+        true
+      );
+    }
+  );
+
+  it('is the original strategy: two blank suggestions run the original once and nothing else', async () => {
+    const spy = vi
+      .spyOn(NLActionExecutor.prototype, 'execute')
+      .mockResolvedValue(nlResponse(false));
+    const handlers = createHandlers(makeRegistryLike(), executor as never);
+
+    const res = await handlers.attemptRecovery({
+      failure: {
+        ...failure,
+        suggestedActions: [
+          { suggestion: 'Blank one', command: '   ', confidence: 0.9, retryable: true },
+          { suggestion: 'Blank two', command: '\t', confidence: 0.8, retryable: true },
+        ],
+      },
+      instruction: 'click btn',
+      elementId: 'btn',
+      maxRetries: 5,
+    });
+
+    // As two commandless suggestions do: the original runs once, the second
+    // suggestion is skipped as the original, and no fallback replays it.
+    expect(spy.mock.calls.map(([r]) => r.instruction)).toEqual(['click btn']);
+    expect(res.data!.strategiesAttempted).toEqual(['Blank one']);
+    expect(res.data!.originalActionAttempted).toBe(true);
+    expect(res.error).toBe(
+      'RECOVERY_FAILED: 1 strategy(ies) skipped because the original action already ran'
+    );
+  });
+
+  it.each<[number, string[], string[]]>([
+    [1, ['scroll to btn'], ['Real']],
+    [2, ['scroll to btn', 'click btn'], ['Real', 'Blank']],
+  ])(
+    'maxRetries %i: a real retryable command is tried before a blank one, whatever their confidence',
+    async (maxRetries, instructions, strategies) => {
+      const spy = vi
+        .spyOn(NLActionExecutor.prototype, 'execute')
+        .mockResolvedValue(nlResponse(false));
+      const handlers = createHandlers(makeRegistryLike(), executor as never);
+
+      const res = await handlers.attemptRecovery({
+        failure: {
+          ...failure,
+          suggestedActions: [
+            // The blank command leads on confidence and priority; it still sorts
+            // with the advice that has nothing to execute.
+            { suggestion: 'Blank', command: '   ', confidence: 0.95, retryable: true, priority: 1 },
+            {
+              suggestion: 'Real',
+              command: 'scroll to btn',
+              confidence: 0.5,
+              retryable: true,
+              priority: 2,
+            },
+          ],
+        },
+        instruction: 'click btn',
+        elementId: 'btn',
+        maxRetries,
+      });
+
+      expect(spy.mock.calls.map(([r]) => r.instruction)).toEqual(instructions);
+      expect(res.data!.strategiesAttempted).toEqual(strategies);
+    }
+  );
+
+  it('a command with content is sent as written, untrimmed, and still sorts as a command', async () => {
+    const spy = vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(true));
+    const handlers = createHandlers(makeRegistryLike(), executor as never);
+
+    const res = await handlers.attemptRecovery({
+      failure: {
+        ...failure,
+        suggestedActions: [
+          { suggestion: 'Commandless', confidence: 0.9, retryable: true },
+          { suggestion: 'Padded', command: '  scroll to btn \t', confidence: 0.5, retryable: true },
+        ],
+      },
+      instruction: 'click btn',
+      elementId: 'btn',
+      maxRetries: 1,
+    });
+
+    // A command beats a commandless suggestion whatever the confidence, and the
+    // bytes sent are the bytes given: only a BLANK command is no command.
+    expect(spy.mock.calls.map(([r]) => r.instruction)).toEqual(['  scroll to btn \t']);
+    expect(res.data!.strategiesAttempted).toEqual(['Padded']);
+    expect(res.data!.originalActionPerformed).toBe(false);
+  });
+});

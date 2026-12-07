@@ -899,6 +899,23 @@ function recoveryPayloadProblem(request: unknown): string | null {
 }
 
 /**
+ * Whether a recovery suggestion carries a command to run: a string with
+ * content, where "blank" means empty after `String.prototype.trim`, which
+ * strips ECMAScript white space and line terminators (U+0085 and the zero-width
+ * space U+200B are not stripped, so they are content: a command of only those
+ * is sent as written). The payload check only requires `command` to be a
+ * string, so a blank one reaches the handler, and a blank string is truthy.
+ * It is no command: the suggestion then reads exactly as a commandless one,
+ * running the original instruction (at most once) and sorting with the advice
+ * that has nothing to execute. The instruction choice and the strategy order
+ * both ask this one question, so they cannot disagree. A command with content
+ * is sent as written, untrimmed.
+ */
+function hasCommand(s: { command?: string | null }): s is { command: string } {
+  return typeof s.command === 'string' && s.command.trim() !== '';
+}
+
+/**
  * Whether two instructions name the SAME action, for the recovery's
  * at-most-once guard. Running one after the other would run the original
  * action twice.
@@ -4739,8 +4756,8 @@ export function createHandlers(
         const suggestions = [...(request.failure.suggestedActions ?? [])]
           .map((s, idx) => ({ s, idx }))
           .sort((a, b) => {
-            const aExec = a.s.retryable && !!a.s.command ? 1 : 0;
-            const bExec = b.s.retryable && !!b.s.command ? 1 : 0;
+            const aExec = a.s.retryable && hasCommand(a.s) ? 1 : 0;
+            const bExec = b.s.retryable && hasCommand(b.s) ? 1 : 0;
             if (aExec !== bExec) return bExec - aExec;
             const aConf = a.s.confidence ?? 0;
             const bConf = b.s.confidence ?? 0;
@@ -4779,7 +4796,7 @@ export function createHandlers(
         for (let i = 0; i < suggestions.length && executions < request.maxRetries; i++) {
           suggestionsConsidered = i + 1;
           const suggestion = suggestions[i];
-          const instruction = suggestion.command || request.instruction;
+          const instruction = hasCommand(suggestion) ? suggestion.command : request.instruction;
           const isOriginal = sameAction(instruction, request.instruction);
           if (isOriginal && ranOriginal) {
             skippedAsOriginal += 1;
@@ -6047,7 +6064,8 @@ export function createHandlers(
                 {
                   method: 'POST',
                   path: '/control/batch-execute',
-                  description: 'Execute an ordered batch of action, wait and snapshot steps',
+                  description:
+                    'Execute an ordered batch of action, componentAction, wait and snapshot steps',
                 },
               ],
             },
@@ -7527,38 +7545,47 @@ export function createHandlers(
     },
 
     // =========================================================================
-    // Tier 3.2 — Mixed action/wait/snapshot batch execution
+    // Tier 3.2 — Mixed action/componentAction/wait/snapshot batch execution
     // =========================================================================
 
     controlBatch: async (
       request: ControlBatchRequest
     ): Promise<APIResponse<ControlBatchResponse>> => {
       // The one batch contract (`../control/control-batch.ts`), run over this
-      // transport's own `executeElementAction` handler — settle, rediscovery,
-      // undo recording and failure enrichment included — and the registry's
-      // snapshot. A failed or skipped step makes the BATCH a failure, with the
-      // full batch answer kept under `data`; it used to be returned as
-      // `success({ results, completed, total })` whatever its steps did.
+      // transport's own `executeElementAction` and `executeComponentAction`
+      // handlers — settle, rediscovery, undo recording and failure enrichment
+      // included — and the registry's snapshot. A failed or skipped step makes
+      // the BATCH a failure, with the full batch answer kept under `data`; it
+      // used to be returned as `success({ results, completed, total })`
+      // whatever its steps did.
+      //
+      // A component action goes through the whole-request handler, not
+      // `invokeComponentAction`: the step's body was already read by that
+      // route's own reader (`componentActionInvocation`), and a second read of
+      // the request it made would merge its `action` key into `params`.
+      //
+      // A step's answer is the action's own response: the envelope's `data`
+      // (the enriched failure carries `failureDetails` there), or the envelope
+      // itself when it carries none — and the envelope itself whenever it
+      // FAILED but its `data` does not say so (a catch-arm `error(…)` with
+      // partial data), so the step's verdict is never read off a `data` that
+      // cannot carry one.
+      const stepAnswer = (answer: APIResponse<unknown>): unknown => {
+        const { data } = answer;
+        const dataSaysFailed =
+          data !== null &&
+          typeof data === 'object' &&
+          (data as { success?: unknown }).success === false;
+        if (answer.success === false && !dataSaysFailed) return answer;
+        return data !== undefined ? data : answer;
+      };
       const batch = await runControlBatch(readControlBatchRequest(request), {
-        runAction: async ({ id, request: actionRequest }) => {
-          const answer = await handlers.executeElementAction(
-            id,
-            actionRequest as ControlActionRequest
-          );
-          // A step's answer is the action's own response: the envelope's
-          // `data` (the enriched failure carries `failureDetails` there), or
-          // the envelope itself when it carries none — and the envelope
-          // itself whenever it FAILED but its `data` does not say so (a
-          // catch-arm `error(…)` with partial data), so the step's verdict is
-          // never read off a `data` that cannot carry one.
-          const { data } = answer;
-          const dataSaysFailed =
-            data !== null &&
-            typeof data === 'object' &&
-            (data as { success?: unknown }).success === false;
-          if (answer.success === false && !dataSaysFailed) return answer;
-          return data !== undefined ? data : answer;
-        },
+        runAction: async ({ id, request: actionRequest }) =>
+          stepAnswer(
+            await handlers.executeElementAction(id, actionRequest as ControlActionRequest)
+          ),
+        runComponentAction: async ({ componentId, request: componentRequest }) =>
+          stepAnswer(await handlers.executeComponentAction(componentId, componentRequest)),
         snapshot: () => registry.createSnapshot(),
         now: () => performance.now(),
       });
