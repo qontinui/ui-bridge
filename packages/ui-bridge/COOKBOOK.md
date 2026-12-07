@@ -655,9 +655,10 @@ control again, and registers it once that ancestor's opacity is above 0, on:
 The injected runtime's seeder (`observeAndSeed`) reseeds on a fade end under
 its root (capture phase, opacity transitions and animations only) that could
 lift a refusal of its last seed: the target is, or lies inside, an ancestor that
-painted something away, or it is, or holds, a heading or image refused for its
-own `opacity: 0` (a delayed fade-in of its own). A hover fade elsewhere costs it
-nothing. It also reseeds on the same `<head>`, above-root and shadow-tree
+painted something away, or it is a heading or image refused for its own
+`opacity: 0` alone (a delayed fade-in of its own). A hover fade elsewhere costs
+it nothing, on a card around text it never reveals and on an `aria-hidden` icon
+included. It also reseeds on the same `<head>`, above-root and shadow-tree
 changes, besides its own observer's.
 
 A Web Animations API fade (`element.animate(...)`) is not heard: its `finish`

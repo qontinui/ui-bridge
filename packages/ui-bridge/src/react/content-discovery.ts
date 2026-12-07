@@ -207,12 +207,12 @@ export function isNoise(element: HTMLElement): boolean {
  * The ancestor read shares the memo of the visibility pass in progress
  * (`withVisibilityPass`), and is unmemoised outside one.
  */
-function isContentVisible(element: HTMLElement): boolean {
+function isContentVisible(element: HTMLElement, readOwnOpacity = true): boolean {
   const style = window.getComputedStyle(element);
   if (style.display === 'none' || isHiddenVisibility(style.visibility)) {
     return false;
   }
-  if (parseFloat(style.opacity) === 0) {
+  if (readOwnOpacity && parseFloat(style.opacity) === 0) {
     return false;
   }
   const rect = element.getBoundingClientRect();
@@ -226,6 +226,32 @@ function isContentVisible(element: HTMLElement): boolean {
 export function shouldRegisterContent(
   element: HTMLElement,
   options: ContentDiscoveryOptions = {}
+): boolean {
+  return passesContentGate(element, options, true);
+}
+
+/**
+ * True when {@link shouldRegisterContent} refuses `element` for its own
+ * `opacity: 0` alone: at any other opacity of its own it would register, so a
+ * fade-in of its own (a delayed CSS animation) is what admits it. One the gate
+ * refuses for anything else as well (an exclusion such as `aria-hidden`, no
+ * text, a faded ancestor) is not: its own fade cannot lift that refusal.
+ */
+export function contentRefusedForOwnOpacityAlone(
+  element: HTMLElement,
+  options: ContentDiscoveryOptions = {}
+): boolean {
+  return (
+    parseFloat(window.getComputedStyle(element).opacity) === 0 &&
+    passesContentGate(element, options, false)
+  );
+}
+
+/** The content gate, with the element's own opacity read or not. */
+function passesContentGate(
+  element: HTMLElement,
+  options: ContentDiscoveryOptions,
+  readOwnOpacity: boolean
 ): boolean {
   const minTextLength = options.minTextLength ?? 1;
 
@@ -241,7 +267,7 @@ export function shouldRegisterContent(
   }
 
   // Must be visible
-  if (!isContentVisible(element)) {
+  if (!isContentVisible(element, readOwnOpacity)) {
     return false;
   }
 

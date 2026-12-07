@@ -122,12 +122,12 @@ export const MEDIA_EXCLUDE_SELECTORS = [
  * The ancestor read shares the memo of the visibility pass in progress
  * (`withVisibilityPass`), and is unmemoised outside one.
  */
-function isMediaVisible(element: HTMLElement): boolean {
+function isMediaVisible(element: HTMLElement, readOwnOpacity = true): boolean {
   const style = window.getComputedStyle(element);
   if (style.display === 'none' || isHiddenVisibility(style.visibility)) {
     return false;
   }
-  if (parseFloat(style.opacity) === 0) {
+  if (readOwnOpacity && parseFloat(style.opacity) === 0) {
     return false;
   }
   if (paintedAwayByAncestor(element, visibilityPassOpacityMemo())) return false;
@@ -164,6 +164,33 @@ export function shouldRegisterMedia(
   _options: MediaDiscoveryOptions = {},
   isRegistered: (element: HTMLElement) => boolean
 ): boolean {
+  return passesMediaGate(element, isRegistered, true);
+}
+
+/**
+ * True when {@link shouldRegisterMedia} refuses `element` for its own
+ * `opacity: 0` alone: at any other opacity of its own it would register, so a
+ * fade-in of its own (a delayed CSS animation) is what admits it. One the gate
+ * refuses for anything else as well (an exclusion such as `aria-hidden`, an
+ * icon inside a control, a faded ancestor) is not: its own fade cannot lift
+ * that refusal.
+ */
+export function mediaRefusedForOwnOpacityAlone(
+  element: HTMLElement,
+  isRegistered: (element: HTMLElement) => boolean
+): boolean {
+  return (
+    parseFloat(window.getComputedStyle(element).opacity) === 0 &&
+    passesMediaGate(element, isRegistered, false)
+  );
+}
+
+/** The media gate, with the element's own opacity read or not. */
+function passesMediaGate(
+  element: HTMLElement,
+  isRegistered: (element: HTMLElement) => boolean,
+  readOwnOpacity: boolean
+): boolean {
   // Check exclusion selectors
   for (const sel of MEDIA_EXCLUDE_SELECTORS) {
     if (element.matches(sel)) {
@@ -172,7 +199,7 @@ export function shouldRegisterMedia(
   }
 
   // Must be visible (with exceptions for loading images)
-  if (!isMediaVisible(element)) {
+  if (!isMediaVisible(element, readOwnOpacity)) {
     return false;
   }
 
