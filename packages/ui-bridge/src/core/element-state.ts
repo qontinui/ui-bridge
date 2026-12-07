@@ -291,8 +291,13 @@ export function isRenderedForAction(el: HTMLElement): boolean {
   return isNodeRenderedForAction(el);
 }
 
-/** `hidden`, or `collapse` (which outside a table behaves as `hidden`). */
-function isHiddenVisibility(visibility: string): boolean {
+/**
+ * `hidden`, or `collapse` (which outside a table behaves as `hidden`). THE
+ * predicate for "this computed `visibility` draws nothing": every discovery
+ * gate, the visibility verdict, `UIQuery.visible()` and toast capture read it,
+ * so two readers cannot answer differently for one state.
+ */
+export function isHiddenVisibility(visibility: string): boolean {
   return visibility === 'hidden' || visibility === 'collapse';
 }
 
@@ -765,7 +770,7 @@ function computeVisibilityVerdict(
 ): VisibilityVerdict {
   if (rect.width === 0 || rect.height === 0) return { visible: false, reason: 'no-layout' };
   if (style.display === 'none') return { visible: false, reason: 'hidden' };
-  if (style.visibility === 'hidden') return { visible: false, reason: 'hidden' };
+  if (isHiddenVisibility(style.visibility)) return { visible: false, reason: 'hidden' };
   if (parseFloat(style.opacity) === 0) return { visible: false, reason: 'hidden' };
   // An ancestor at `opacity: 0` paints this element's whole subtree away: the
   // control's own opacity still reads 1 (a `group-hover:opacity-100` reveal's

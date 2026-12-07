@@ -14,6 +14,7 @@
 import { isInteractionBlocked, readInteractionBlockers } from './a11y';
 import { requestedRole, roleForMatching } from './aria-role';
 import type { UIBridgeRegistry } from './registry';
+import { isHiddenVisibility } from './element-state';
 import { answersToNamedType } from './element-kind';
 import type { RegisteredElement, ElementState, ElementType } from './types';
 import { isGeometryElement } from './geometry-element';
@@ -293,7 +294,10 @@ export class UIQuery {
   }
 
   /**
-   * Filter to elements that are currently visible in the viewport.
+   * Filter to elements that are currently visible in the viewport: a non-zero
+   * box, not `display: none`, not `visibility: hidden` or `collapse`
+   * (`isHiddenVisibility`, as `isRenderedForAction` refuses both), and a
+   * non-zero opacity.
    */
   visible(): UIQuery {
     const parent = this.resolveElements;
@@ -305,7 +309,7 @@ export class UIQuery {
           rect.width > 0 &&
           rect.height > 0 &&
           style.display !== 'none' &&
-          style.visibility !== 'hidden' &&
+          !isHiddenVisibility(style.visibility) &&
           parseFloat(style.opacity) > 0
         );
       })

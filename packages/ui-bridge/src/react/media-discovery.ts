@@ -14,7 +14,7 @@ import { readAriaLabelAttr, readAltAttr, readTitleAttr } from '../core/a11y';
 import { isContentRedacted } from '../core/redaction';
 import { isGeometryElement } from '../core/geometry-element';
 import { paintedAwayByAncestor } from '../core/composed-tree';
-import { visibilityPassOpacityMemo } from '../core/element-state';
+import { isHiddenVisibility, visibilityPassOpacityMemo } from '../core/element-state';
 import { explicitAriaRole, hasExplicitAriaRole } from '../core/aria-role';
 import {
   INTERACTIVE_CORE_ROLES,
@@ -103,8 +103,9 @@ export const MEDIA_EXCLUDE_SELECTORS = [
  * may have no box yet. What it reads, in this order (the first that fails
  * refuses):
  * - the element's own computed `display: none`;
- * - its own computed `visibility: hidden`. `visibility` is inherited, so a
- *   `visibility: hidden` ancestor is read here too;
+ * - its own computed `visibility: hidden` or `collapse` (refused as
+ *   `isRenderedForAction` refuses both; `isHiddenVisibility`). `visibility` is
+ *   inherited, so a `visibility: hidden` ancestor is read here too;
  * - its own computed `opacity: 0`;
  * - an ancestor at `opacity: 0` on its paint-parent chain
  *   (`core/composed-tree.ts` `paintedAwayByAncestor`), which paints the
@@ -123,7 +124,7 @@ export const MEDIA_EXCLUDE_SELECTORS = [
  */
 function isMediaVisible(element: HTMLElement): boolean {
   const style = window.getComputedStyle(element);
-  if (style.display === 'none' || style.visibility === 'hidden') {
+  if (style.display === 'none' || isHiddenVisibility(style.visibility)) {
     return false;
   }
   if (parseFloat(style.opacity) === 0) {
@@ -222,7 +223,8 @@ export function findBackgroundImageElements(
       if (mediaTags.has(el.tagName.toLowerCase())) return NodeFilter.FILTER_SKIP;
       // Skip invisible/excluded
       const style = window.getComputedStyle(el);
-      if (style.display === 'none' || style.visibility === 'hidden') return NodeFilter.FILTER_SKIP;
+      if (style.display === 'none' || isHiddenVisibility(style.visibility))
+        return NodeFilter.FILTER_SKIP;
       if (parseFloat(style.opacity) === 0) return NodeFilter.FILTER_SKIP;
       return NodeFilter.FILTER_ACCEPT;
     },

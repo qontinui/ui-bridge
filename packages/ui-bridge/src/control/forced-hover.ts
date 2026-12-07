@@ -103,6 +103,7 @@
 
 import { readRunningAnimations } from '../core/running-animations';
 import { composedAncestry, effectiveOpacity, shadowRootOf } from '../core/composed-tree';
+import { isHiddenVisibility } from '../core/element-state';
 import { standardActionEffect } from '../core/action-effect';
 import { isGeometryRow } from '../core/geometry-element';
 
@@ -1179,7 +1180,7 @@ function rescanVerdict(baseline: RescanOutcome, postSettle: RescanOutcome): Resc
 /**
  * The discovery visibility test (`useAutoRegister`'s `isElementVisible`): an
  * element that fails it is not drawn, and discovery would not admit it. Both
- * read the element's own `display: none`, `visibility: hidden` (inherited, so
+ * read the element's own `display: none`, `visibility: hidden` or `collapse` (inherited, so
  * an ancestor's counts) and `opacity: 0`, the effective opacity of its
  * paint-parent chain (an `opacity: 0` ancestor refuses; a top-layer element is
  * exempt from its ancestors' opacity), and a zero-width or zero-height box.
@@ -1188,7 +1189,7 @@ function rescanVerdict(baseline: RescanOutcome, postSettle: RescanOutcome): Resc
  * chain), and only the box is read live.
  */
 function drawsNothing(element: Element, values: RevealValues): boolean {
-  if (values.display === 'none' || values.visibility === 'hidden') return true;
+  if (values.display === 'none' || isHiddenVisibility(values.visibility)) return true;
   if (parseFloat(values.opacity) === 0) return true;
   if (parseFloat(values[EFFECTIVE_OPACITY_KEY]) === 0) return true;
   const rect = element.getBoundingClientRect();
@@ -1402,7 +1403,7 @@ async function applyNow(
     if (
       appeared &&
       (after.display === 'none' ||
-        after.visibility === 'hidden' ||
+        isHiddenVisibility(after.visibility) ||
         parseFloat(after.opacity) === 0 ||
         parseFloat(after[EFFECTIVE_OPACITY_KEY]) === 0)
     ) {

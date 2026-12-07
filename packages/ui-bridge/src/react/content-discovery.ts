@@ -16,7 +16,7 @@ import type { UIBridgeRegistry } from '../core/registry';
 import { explicitAriaRole, hasExplicitAriaRole } from '../core/aria-role';
 import { INTERACTIVE_ROLES, queryByNonRoleOrRole } from '../core/interactive';
 import { paintedAwayByAncestor } from '../core/composed-tree';
-import { visibilityPassOpacityMemo } from '../core/element-state';
+import { isHiddenVisibility, visibilityPassOpacityMemo } from '../core/element-state';
 import { isOffscreenHidden } from './offscreen-hidden';
 
 // ============================================================================
@@ -191,8 +191,9 @@ export function isNoise(element: HTMLElement): boolean {
  * interactive gate (`isElementVisible`). What it reads, in this order (the
  * first that fails refuses):
  * - the element's own computed `display: none`;
- * - its own computed `visibility: hidden`. `visibility` is inherited, so a
- *   `visibility: hidden` ancestor is read here too;
+ * - its own computed `visibility: hidden` or `collapse` (refused as
+ *   `isRenderedForAction` refuses both; `isHiddenVisibility`). `visibility` is
+ *   inherited, so a `visibility: hidden` ancestor is read here too;
  * - its own computed `opacity: 0`;
  * - a zero-width or zero-height bounding box (a `display: none` ancestor
  *   gives the element one);
@@ -208,7 +209,7 @@ export function isNoise(element: HTMLElement): boolean {
  */
 function isContentVisible(element: HTMLElement): boolean {
   const style = window.getComputedStyle(element);
-  if (style.display === 'none' || style.visibility === 'hidden') {
+  if (style.display === 'none' || isHiddenVisibility(style.visibility)) {
     return false;
   }
   if (parseFloat(style.opacity) === 0) {

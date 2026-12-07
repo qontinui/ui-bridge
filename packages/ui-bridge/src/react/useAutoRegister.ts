@@ -20,7 +20,11 @@ import { classString } from '../core/class-name';
 import { computeElementFingerprint } from '../core/element-fingerprint';
 import { isBridgeInvisible } from '../core/registry';
 import { paintedAwayByAncestor } from '../core/composed-tree';
-import { visibilityPassOpacityMemo, withVisibilityPass } from '../core/element-state';
+import {
+  isHiddenVisibility,
+  visibilityPassOpacityMemo,
+  withVisibilityPass,
+} from '../core/element-state';
 import { isGeometryElement } from '../core/geometry-element';
 import { isInspectorPanelNode, isInspectorPanelRecord } from '../core/inspector-panel';
 import { createBlockerWatch, isFadeEnd, type BlockerWatch } from './blocker-watch';
@@ -311,7 +315,8 @@ function getAccessibleLabel(element: HTMLElement): string | undefined {
  *
  * What it reads, in this order (the first that fails refuses):
  * - the element's own computed `display: none` — not rendered at all;
- * - its own computed `visibility: hidden` — invisible. `visibility` is
+ * - its own computed `visibility: hidden` or `collapse` — invisible (refused
+ *   as `isRenderedForAction` refuses both; `isHiddenVisibility`). `visibility` is
  *   inherited, so a `visibility: hidden` ancestor is read here too;
  * - its own computed `opacity: 0` — fully transparent;
  * - a zero-width or zero-height bounding box — no layout box. A
@@ -333,7 +338,7 @@ function getAccessibleLabel(element: HTMLElement): string | undefined {
  */
 function isElementVisible(element: HTMLElement): boolean {
   const style = window.getComputedStyle(element);
-  if (style.display === 'none' || style.visibility === 'hidden') {
+  if (style.display === 'none' || isHiddenVisibility(style.visibility)) {
     return false;
   }
   if (parseFloat(style.opacity) === 0) return false;

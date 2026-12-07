@@ -100,6 +100,7 @@ import {
   truncateKeepingSentinel,
 } from '../core/redaction';
 import { composedAncestry } from '../core/composed-tree';
+import { isHiddenVisibility } from '../core/element-state';
 import { AnnouncementBudgets } from './announcement-budget';
 
 // ============================================================================
@@ -539,7 +540,7 @@ function isElementVisible(el: Element, memo?: VisibilityMemo | null): boolean {
   };
   if (htmlEl.style) {
     if (htmlEl.style.display === 'none') return false;
-    if (htmlEl.style.visibility === 'hidden') return false;
+    if (isHiddenVisibility(htmlEl.style.visibility)) return false;
     const opacity = parseFloat(htmlEl.style.opacity);
     inlineFaded = !isNaN(opacity) && opacity < 0.1;
   }
@@ -549,7 +550,7 @@ function isElementVisible(el: Element, memo?: VisibilityMemo | null): boolean {
   try {
     const computed = getComputedStyle(el);
     if (computed.display === 'none') return hidesSubtree();
-    if (computed.visibility === 'hidden') return false;
+    if (isHiddenVisibility(computed.visibility)) return false;
     if (computed.display !== 'contents') {
       const computedOpacity = parseFloat(computed.opacity);
       if (!isNaN(computedOpacity) && computedOpacity < 0.1) return hidesSubtree();
