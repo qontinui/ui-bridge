@@ -19,7 +19,12 @@ import { ChangeTracker } from '../change-tracker';
 import type { ChangeTrackerDeps } from '../change-tracker';
 import type { SemanticSnapshot } from '../types';
 import type { ControlSnapshot } from '../../control/types';
-import { trustDeveloperContent } from '../../core/redaction';
+import { scrubContentRequired, verdictOf } from '../../core/redaction';
+
+// DOM-derived fixture fields (text, value, accessible name, label) are minted
+// through the real §4.6 scrubbers with the verdict an element outside any
+// redaction boundary gets, exactly as production mints them.
+const NOT_REDACTED = verdictOf(document.createElement('div'));
 
 // ============================================================================
 // Helpers
@@ -36,7 +41,7 @@ function makeSnapshot(elementIds: string[]): SemanticSnapshot {
     elements: elementIds.map((id) => ({
       id,
       type: 'button',
-      label: trustDeveloperContent(id),
+      label: scrubContentRequired(id, NOT_REDACTED),
       tagName: 'button',
       actions: ['click'],
       state: {
@@ -47,10 +52,10 @@ function makeSnapshot(elementIds: string[]): SemanticSnapshot {
         ariaBusy: false,
         focused: false,
         rect: { x: 0, y: 0, width: 10, height: 10, top: 0, right: 10, bottom: 10, left: 0 },
-        textContent: trustDeveloperContent(id),
+        textContent: scrubContentRequired(id, NOT_REDACTED),
       },
       registered: true,
-      description: trustDeveloperContent(id),
+      description: scrubContentRequired(id, NOT_REDACTED),
       aliases: [],
       suggestedActions: [],
       category: 'interactive' as const,

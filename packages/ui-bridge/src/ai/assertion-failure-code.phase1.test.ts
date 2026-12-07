@@ -12,7 +12,17 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { AssertionExecutor, resolveAssertionFailureCode } from './assertions';
 import type { AIDiscoveredElement, AssertionType } from './types';
 import { UI_BRIDGE_ERROR_CODES } from '../diagnostics';
-import { trustDeveloperContent } from '../core/redaction';
+import {
+  scrubContentRequired,
+  scrubValueRequired,
+  trustDeveloperContent,
+  verdictOf,
+} from '../core/redaction';
+
+// DOM-derived fixture fields (text, value, accessible name, label) are minted
+// through the real §4.6 scrubbers with the verdict an element outside any
+// redaction boundary gets, exactly as production mints them.
+const NOT_REDACTED = verdictOf(document.createElement('div'));
 
 const VALID_CODES = new Set<string>(UI_BRIDGE_ERROR_CODES);
 
@@ -37,11 +47,12 @@ function mockElement(
     checked,
     value = '',
   } = options;
-  // Every text field below stands for state that was already scrubbed upstream.
+  // DOM-derived text/value fields go through the real scrubbers (NOT_REDACTED);
+  // only the developer-authored description/aliases use trustDeveloperContent.
   return {
     id,
     type,
-    label: trustDeveloperContent(id),
+    label: scrubContentRequired(id, NOT_REDACTED),
     tagName: 'button',
     description: trustDeveloperContent(`Mock ${type}`),
     aliases: [trustDeveloperContent(id)],
@@ -55,8 +66,8 @@ function mockElement(
       ariaBusy: false,
       focused,
       checked,
-      value: trustDeveloperContent(value),
-      textContent: trustDeveloperContent(textContent),
+      value: scrubValueRequired(value, NOT_REDACTED),
+      textContent: scrubContentRequired(textContent, NOT_REDACTED),
       rect: { x: 0, y: 0, width: 100, height: 30, top: 0, right: 100, bottom: 30, left: 0 },
     },
     registered: false,
