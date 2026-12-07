@@ -1573,11 +1573,15 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     (recheck: boolean): void => {
       if (!bridge?.registry) return;
       const dropped = droppedContentElementsRef.current;
-      dropped.forEach((element) => {
-        if (!element.isConnected || (recheck && !contentAwaitsRegistration(element))) {
-          dropped.delete(element);
-        }
-      });
+      // The recheck's verdicts are read in ONE visibility pass; the report to
+      // the registry runs after it ends.
+      withVisibilityPass(() =>
+        dropped.forEach((element) => {
+          if (!element.isConnected || (recheck && !contentAwaitsRegistration(element))) {
+            dropped.delete(element);
+          }
+        })
+      );
       bridge.registry.reportContentDropped(dropSourceRef.current as string, dropped);
     },
     [bridge, contentAwaitsRegistration]
@@ -1976,7 +1980,11 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     // which must not run inside the pass (its memo would outlive a DOM change
     // that code makes). `registerElement` re-checks "already registered".
     const admitted = withVisibilityPass(() => pending.filter((element) => shouldRegister(element)));
-    admitted.forEach((element) => registerElement(element));
+    // Connection is re-checked: an earlier registration's subscriber may have
+    // detached it, and a detached node is never registered.
+    admitted.forEach((element) => {
+      if (element.isConnected) registerElement(element);
+    });
     // A holder its own component unregistered frees an id no removal batch here saw.
     offerAwaitedIds();
     // After registering a batch of elements, refresh ARIA/HTML relationships and drag-drop
@@ -1997,27 +2005,50 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    *     before.
    */
   const processPendingContentRegistrations = useCallback(() => {
-    pendingContentRegistrationsRef.current.forEach((element) => {
+    // Snapshot, then clear: a node queued while the registrations below run
+    // (a subscriber's synchronous route change rescans) stays queued for the
+    // timer its queueing re-armed.
+    const pending = Array.from(pendingContentRegistrationsRef.current);
+    pendingContentRegistrationsRef.current.clear();
+    // The content gate's verdict for every discovered (non-semantic) element
+    // not yet registered, read in ONE visibility pass; the registrations run
+    // after it ends, so no subscriber code runs inside the pass. An element
+    // the loop below reaches without a verdict (its row was released, or its
+    // semantic attribute removed, during the loop) is read unmemoised.
+    const verdicts = withVisibilityPass(() => {
+      const read = new Map<HTMLElement, boolean>();
+      for (const element of pending) {
+        if (
+          element.isConnected &&
+          !registeredContentElementsRef.current.has(element) &&
+          !element.hasAttribute(UI_BRIDGE_CONTENT_ATTR)
+        ) {
+          read.set(element, shouldRegisterContent(element, contentDiscovery));
+        }
+      }
+      return read;
+    });
+    for (const element of pending) {
       // A queued node that left the DOM before the flush is never registered:
       // it would take a semantic id verbatim and leave its live twin out.
-      if (!element.isConnected) return;
-      if (registeredContentElementsRef.current.has(element)) return;
+      if (!element.isConnected) continue;
+      if (registeredContentElementsRef.current.has(element)) continue;
       // Semantic content takes the fast path — no shouldRegisterContent()
       // gate, because the author explicitly opted in via the attribute.
       if (element.hasAttribute(UI_BRIDGE_CONTENT_ATTR)) {
         registerSemanticContentElement(element);
-        return;
+        continue;
       }
-      if (contentAwaitsRegistration(element)) {
+      if (verdicts.get(element) ?? contentAwaitsRegistration(element)) {
         registerContentElement(element);
       }
-    });
-    pendingContentRegistrationsRef.current.clear();
+    }
     offerAwaitedIds();
     reportContentDropped(true);
   }, [
     offerAwaitedIds,
     contentAwaitsRegistration,
+    contentDiscovery,
     registerContentElement,
     registerSemanticContentElement,
     reportContentDropped,
@@ -2027,15 +2058,26 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * Process pending media registrations (debounced, separate timer)
    */
   const processPendingMediaRegistrations = useCallback(() => {
-    const isMediaRegistered = (el: HTMLElement) => registeredMediaElementsRef.current.has(el);
-    pendingMediaRegistrationsRef.current.forEach((element) => {
-      // As for interactive and content elements: a detached node is never registered.
-      if (!element.isConnected) return;
-      if (shouldRegisterMedia(element, mediaDiscovery, isMediaRegistered)) {
-        registerMediaElement(element);
-      }
-    });
+    // Snapshot, then clear: a node queued while the registrations below run
+    // (a subscriber's synchronous route change rescans) stays queued for the
+    // timer its queueing re-armed.
+    const pending = Array.from(pendingMediaRegistrationsRef.current);
     pendingMediaRegistrationsRef.current.clear();
+    // The media gate's verdict for every queued element, read in ONE
+    // visibility pass; the registrations run after it ends, so no subscriber
+    // code runs inside the pass. "Already registered" is the gate's last term,
+    // so it is left to `registerMediaElement`, which re-checks it.
+    const admitted = withVisibilityPass(() =>
+      pending.filter(
+        (element) =>
+          // As for interactive and content elements: a detached node is never registered.
+          element.isConnected && shouldRegisterMedia(element, mediaDiscovery, () => false)
+      )
+    );
+    // Re-checked: an earlier registration's subscriber may have detached it.
+    admitted.forEach((element) => {
+      if (element.isConnected) registerMediaElement(element);
+    });
   }, [mediaDiscovery, registerMediaElement]);
 
   /**

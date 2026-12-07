@@ -279,3 +279,104 @@ describe('useAutoRegister: an opacity-0 ancestor on the paint-parent chain refus
     expect(mediaRowOf(pendingImage)).toBeUndefined();
   });
 });
+
+/** The debounced passes' windows; their timers are fake, so each runs exactly when advanced. */
+const PASS_DEBOUNCE_MS = 50;
+const CONTENT_PASS_ONLY: ContentDiscoveryOptions = {
+  enabled: true,
+  contentDebounceMs: PASS_DEBOUNCE_MS,
+};
+const MEDIA_PASS_ONLY: MediaDiscoveryOptions = { enabled: true, mediaDebounceMs: PASS_DEBOUNCE_MS };
+
+function ContentPassHarness() {
+  useAutoRegister({
+    enabled: true,
+    debounceMs: 0,
+    contentDiscovery: CONTENT_PASS_ONLY,
+    mediaDiscovery: MEDIA_OFF,
+  });
+  return null;
+}
+
+function MediaPassHarness() {
+  useAutoRegister({
+    enabled: true,
+    debounceMs: 0,
+    contentDiscovery: CONTENT_OFF,
+    mediaDiscovery: MEDIA_PASS_ONLY,
+  });
+  return null;
+}
+
+describe('useAutoRegister: a debounced pass reads a shared ancestor once', () => {
+  const SIBLINGS = 5;
+  let registry: UIBridgeRegistry;
+
+  /** How many times `getComputedStyle` read `element` while `run` ran. */
+  const styleReadsOf = (element: Element, run: () => void): number => {
+    const spy = vi.spyOn(window, 'getComputedStyle');
+    run();
+    const reads = spy.mock.calls.filter(([read]) => read === element).length;
+    spy.mockRestore();
+    return reads;
+  };
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 100, 20)
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+
+  afterEach(() => {
+    try {
+      cleanup();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      mockBridge = null;
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('the content pass reads the wrapper of N sibling headings once, and registers all N', () => {
+    const wrapper = document.createElement('section');
+    document.body.appendChild(wrapper);
+    const headings = Array.from({ length: SIBLINGS }, (_, i) => {
+      const h = document.createElement('h2');
+      h.textContent = `Heading ${i}`;
+      wrapper.appendChild(h);
+      return h;
+    });
+    render(<ContentPassHarness />);
+    // The mount scan queued every heading; the content pass has not run yet.
+    expect(registry.getAllContentElements()).toHaveLength(0);
+
+    const reads = styleReadsOf(wrapper, () => vi.advanceTimersByTime(PASS_DEBOUNCE_MS));
+
+    for (const h of headings) {
+      expect(registry.getAllContentElements().some((e) => e.element === h)).toBe(true);
+    }
+    expect(reads).toBe(1);
+  });
+
+  it('the media pass reads the wrapper of N sibling images once, and registers all N', () => {
+    const wrapper = document.createElement('figure');
+    document.body.appendChild(wrapper);
+    const images = Array.from({ length: SIBLINGS }, (_, i) =>
+      makeImage({ alt: `Chart ${i}`, src: `/chart-${i}.png`, natural: [100, 100], parent: wrapper })
+    );
+    render(<MediaPassHarness />);
+    // The mount scan queued every image; the media pass has not run yet.
+    expect(registry.getAllMediaElements()).toHaveLength(0);
+
+    const reads = styleReadsOf(wrapper, () => vi.advanceTimersByTime(PASS_DEBOUNCE_MS));
+
+    for (const img of images) {
+      expect(registry.getAllMediaElements().some((e) => e.element === img)).toBe(true);
+    }
+    expect(reads).toBe(1);
+  });
+});
