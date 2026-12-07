@@ -507,7 +507,7 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
         if (outer !== wrapper) oldPage.appendChild(outer);
         const newLink = navLink();
         document.body.appendChild(page(header(), newLink));
-        // Stays put: the header's content pass has no co-signal of its own.
+        // No observable: the header's content pass has no co-signal of its own.
         await flush();
         // The co-signal that the hook processed the new page: the link is numbered.
         await waitForHolder(registry, `${LINK_ID}-1`, newLink);
