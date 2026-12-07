@@ -10,6 +10,7 @@ import { defineConfig } from 'vitest/config';
  * belongs on this list.
  */
 const INJECTED_COLD_BOOT = [
+  'src/control/text-visibility.transports.test.ts',
   'src/core/navigation-url.test.ts',
   'src/injected/bootstrap.capture.test.ts',
   'src/injected/content-dropped.bootstrap.arming.test.ts',
@@ -68,6 +69,10 @@ export default defineConfig({
           name: 'injected-cold-boot',
           include: INJECTED_COLD_BOOT,
           exclude: NEVER_TESTED,
+          // Both projects set `sequence` and `maxWorkers` explicitly. A CLI
+          // `--sequence.*` replaces a project's whole `sequence` (both then sit
+          // in group 0 with different maxWorkers, which vitest refuses), and a
+          // CLI `--maxWorkers` does not lower this one.
           sequence: { groupOrder: 1 },
           maxWorkers: 2,
         },
