@@ -605,10 +605,11 @@ describe('DefaultActionExecutor — geometry pointer verbs', () => {
     expect(events).toEqual([]);
   });
 
-  for (const verb of ['click', 'hoverClick'] as const) {
+  for (const verb of GEOMETRY_POINTER_VERBS) {
     it(`a geometry ${verb} with params.modifiers carries them on every dispatched event, at the reader's point`, async () => {
       const seen: Array<{ type: string; x: number; y: number; shift: boolean; ctrl: boolean }> = [];
-      for (const type of POINTER_SEQUENCES[verb]) {
+      // A type a verb repeats (doubleClick's two clicks) gets one listener.
+      for (const type of new Set(POINTER_SEQUENCES[verb])) {
         host.addEventListener(type, (e) => {
           if (e.target !== host) return;
           const m = e as MouseEvent;
