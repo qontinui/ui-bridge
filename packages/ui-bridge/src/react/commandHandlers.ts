@@ -785,9 +785,10 @@ function ownNodeOf(el: RegisteredElement): HTMLElement | null {
  * an entity is the relay's click on its host canvas.
  *
  * - `click` / `doubleClick`: behind the click arm (a `<details>` is clicked
- *   through its `<summary>`, refused without one), after the focus a real
- *   press gives, the shared primary-click sequence (`control/pointer-input.ts`);
- *   `doubleClick` is that sequence with a click count of 2.
+ *   through its `<summary>`, refused without one), the shared primary-click
+ *   sequence (`control/pointer-input.ts`), whose press focuses after an
+ *   un-prevented `mousedown`; `doubleClick` is that sequence with a click
+ *   count of 2.
  * - `hoverClick`: composite reveal-then-click for a control whose
  *   interactivity is gated behind a CSS `:hover` / Tailwind `group-hover` rule
  *   (the runner's `ZoneHoverActions` toolbar is the canonical case). The click
@@ -819,7 +820,6 @@ async function dispatchRelayPointerVerb(
     case 'doubleClick': {
       const clickArm = clickTargetArm(dom);
       if (!clickArm.ok) return { ok: false, refusal: clickArm };
-      focusForClick(clickArm.target);
       await primaryClick(
         clickArm.target,
         action === 'doubleClick' ? { ...mouse, clickCount: 2 } : mouse,
@@ -844,7 +844,6 @@ async function dispatchRelayPointerVerb(
         },
       });
       onHoverApplied(applied);
-      focusForClick(clickArm.target);
       // After the hover's settle, which may have waited frames, the click
       // runs the hook before each of its own groups.
       await primaryClick(clickArm.target, mouse, { beforeGroup: beforeDispatch });
@@ -1350,30 +1349,13 @@ async function awaitDOMSettledRelay(
 }
 
 /**
- * Focus a click's target first, as a real press does (its mousedown focuses
- * the target) and as the relay always has, inside the SDK's scope: a blur this
- * focus causes can fire a trusted `change` on the previously focused field,
- * and that is the SDK's doing, not a human's (core/sdk-dispatch.ts).
- */
-function focusForClick(el: Element): void {
-  sdkDispatch(() => {
-    try {
-      (el as HTMLElement).focus?.();
-    } catch {
-      /* focus can throw on detached / non-focusable nodes — ignore */
-    }
-  });
-}
-
-/**
  * The relay's click for a caller that must return `void` (the page
  * primitives' `doClick` adapter for `clickByText` / `clickBySelector`): the
- * focus, then ONE primary click at the element's centre, delivered by the time
- * this returns (`control/pointer-input.ts`, the sequence every executor, relay
- * and combobox click shares).
+ * ONE primary click at the element's centre, with the focus its `mousedown`
+ * gives, delivered by the time this returns (`control/pointer-input.ts`, the
+ * sequence every executor, relay and combobox click shares).
  */
 function relayClickSync(el: HTMLElement): void {
-  focusForClick(el);
   primaryClickSync(el);
 }
 
@@ -3876,9 +3858,8 @@ export async function executeCommand(
         // verb handled in the `executeElementAction` switch above.
         switch (parsed.action) {
           case 'click':
-            // The shared primary-click sequence after the relay's focus, at the
-            // centre: an NL instruction names no point.
-            focusForClick(dom);
+            // The shared primary-click sequence at the centre: an NL
+            // instruction names no point.
             await primaryClick(dom);
             break;
           case 'type':

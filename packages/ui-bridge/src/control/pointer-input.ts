@@ -3,12 +3,16 @@
  * for every click, the secondary- and middle-button clicks, and the JS half of
  * a hover. `DefaultActionExecutor` (`action-executor.ts`), the React relay
  * (`react/commandHandlers.ts`) and the combobox trigger (`combobox-select.ts`)
- * all call it, so a click lands the same way through each of those doors. One
- * door does NOT: the standalone server's `clickByText` / `clickBySelector`
- * (`server/handlers.ts`) still click with a native `el.click()`, whose event
- * carries clientX/clientY 0 and no pointer events. That is recorded as
- * plan-library follow-up edge 2f7009a5-3135-45ef-aeb5-ddd24ea6b10c, not
- * covered by this module.
+ * all call it, so every click VERB lands the same way through each of those
+ * doors. Some callers keep a native `element.click()` on purpose, because each
+ * activates a control rather than performing a pointer gesture: the `check`,
+ * `uncheck` and `toggle` arms of `control/element-arms.ts`, and the option pick
+ * of `control/combobox-select.ts` (its trigger is clicked through this module,
+ * its option is not). One door does NOT go through it yet: the standalone
+ * server's `clickByText` / `clickBySelector` (`server/handlers.ts`) still click
+ * with a native `el.click()`, whose event carries clientX/clientY 0 and no
+ * pointer events. That is recorded as plan-library follow-up edge
+ * 2f7009a5-3135-45ef-aeb5-ddd24ea6b10c, not covered by this module.
  *
  * ## The click
  *
@@ -18,6 +22,14 @@
  * root listener runs `onClick` for it, and it runs activation behaviour as any
  * untrusted click does (form submit, checkbox toggle, label forwarding,
  * `<details>` through its `<summary>`).
+ *
+ * The press focuses as a browser does: right after `mousedown`, and only when
+ * no `mousedown` handler called `preventDefault` (a combobox option that
+ * prevents it keeps focus in its input), the nearest focusable inclusive
+ * ancestor of the target takes focus ({@link focusablePressTarget}). A
+ * cancelled `pointerdown` suppresses the compatibility `mousedown` and
+ * `mouseup` (the pointer events and the `click` are still sent), so it moves no
+ * focus either. A press on a target with no focusable ancestor moves no focus.
  *
  * There is deliberately no native `element.click()`: the event it fires carries
  * clientX/clientY 0, so a canvas that raycasts from the event's point (React
@@ -69,6 +81,7 @@
  */
 
 import { readInteractionBlockers } from '../core/a11y';
+import { focusable } from '../core/element-kind';
 import { sdkDispatch } from '../core/sdk-dispatch';
 import type { KeyModifiers } from '../core/key-events';
 import type { MouseAction } from './types';
@@ -81,6 +94,17 @@ import type { MouseAction } from './types';
  * unmeasured.
  */
 export const MOUSE_POINTER_ID = 1;
+
+/**
+ * The `pressure` of a pointer event while a mouse button is held: 0.5, as
+ * Chromium and Firefox report (Safari reports 0 for a held mouse button
+ * regardless). With the constructor's default 0, a synthesized `pointerdown`
+ * (width 1, height 1, `detail` 0, pointerType mouse) is exactly what React
+ * Aria's `isVirtualPointerEvent` reads as a screen reader's virtual press on
+ * Android (react-aria 3.54, `private/utils/isVirtualEvent`), so `usePress`
+ * would take it for one. A mouse release reports 0.
+ */
+export const DOWN_PRESSURE = 0.5;
 
 /** The most clicks one action dispatches; a larger `clickCount` is held to it. */
 export const MAX_CLICK_COUNT = 10;
@@ -113,6 +137,11 @@ interface ButtonState {
   readonly button: number;
   /** `MouseEvent.buttons`: the bitmask held after the event (1 primary, 2 secondary, 4 auxiliary). */
   readonly buttons: number;
+  /**
+   * `PointerEvent.pressure`: {@link DOWN_PRESSURE} while a button is held, as a
+   * real mouse reports, else the constructor's 0.
+   */
+  readonly pressure?: number;
 }
 
 /** A mouse event's button state plus its click count (`UIEvent.detail`). */
@@ -179,6 +208,7 @@ function createPointerEvent(type: string, point: ClientPoint, state: ButtonState
       pointerId: MOUSE_POINTER_ID,
       pointerType: 'mouse',
       isPrimary: true,
+      ...(state.pressure === undefined ? {} : { pressure: state.pressure }),
     });
   }
   return new MouseEvent(type, init);
@@ -249,25 +279,69 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * The press: the primary button goes down at `point`. `detail` is this click's
- * number. Runs only inside `sdkDispatch` (SCOPED_ONLY_FUNCTIONS).
+ * The nearest focusable inclusive ancestor of `element`: what a browser focuses
+ * on a press (the target itself when it is focusable). A disabled control is
+ * skipped, as a browser skips it. `null` when there is none. Climbs out of
+ * shadow roots through their hosts.
  */
-function dispatchPrimaryPress(element: Element, point: ClientPoint, detail: number): void {
-  element.dispatchEvent(createPointerEvent('pointerdown', point, { button: 0, buttons: 1 }));
-  element.dispatchEvent(createMouseEvent('mousedown', point, { button: 0, buttons: 1, detail }));
+export function focusablePressTarget(element: Element): HTMLElement | null {
+  let current: Element | null = element;
+  while (current) {
+    if (focusable(current) && !current.matches(':disabled')) return current as HTMLElement;
+    const parent: Element | null = current.parentElement;
+    current = parent ?? (current.getRootNode() as Partial<ShadowRoot>).host ?? null;
+  }
+  return null;
+}
+
+/**
+ * The press: the primary button goes down at `point`. `detail` is this click's
+ * number. Returns whether the compatibility mouse events follow: false when a
+ * `pointerdown` handler called `preventDefault`, which suppresses `mousedown`
+ * (and the `mouseup` of {@link dispatchPrimaryRelease}) and so the focus that
+ * follows an un-prevented `mousedown`. Runs only inside `sdkDispatch`
+ * (SCOPED_ONLY_FUNCTIONS): the focus it moves can fire a trusted `blur` /
+ * `change` on the previously focused field, and that is the SDK's doing, not a
+ * human's (core/sdk-dispatch.ts).
+ */
+function dispatchPrimaryPress(element: Element, point: ClientPoint, detail: number): boolean {
+  const pointerdown = createPointerEvent('pointerdown', point, {
+    button: 0,
+    buttons: 1,
+    pressure: DOWN_PRESSURE,
+  });
+  element.dispatchEvent(pointerdown);
+  if (pointerdown.defaultPrevented) return false;
+  const mousedown = createMouseEvent('mousedown', point, { button: 0, buttons: 1, detail });
+  element.dispatchEvent(mousedown);
+  if (!mousedown.defaultPrevented) {
+    try {
+      focusablePressTarget(element)?.focus();
+    } catch {
+      /* focus can throw on a detached node — the press still happened */
+    }
+  }
+  return true;
 }
 
 /**
  * The release at `point`, the `click` it completes and, after the second click,
- * the `dblclick` a browser sends there. No button is held from here on. Runs
- * only inside `sdkDispatch` (SCOPED_ONLY_FUNCTIONS): the dispatched `click` runs
- * activation behaviour, and its trusted consequences (a checkbox's `change`, a
- * form's `submit`) are the SDK's.
+ * the `dblclick` a browser sends there. No button is held from here on. The
+ * compatibility `mouseup` is sent only when {@link dispatchPrimaryPress} sent
+ * its `mousedown` (`mouseCompat`). Runs only inside `sdkDispatch`
+ * (SCOPED_ONLY_FUNCTIONS): the dispatched `click` runs activation behaviour,
+ * and its trusted consequences (a checkbox's `change`, a form's `submit`) are
+ * the SDK's.
  */
-function dispatchPrimaryRelease(element: Element, point: ClientPoint, detail: number): void {
+function dispatchPrimaryRelease(
+  element: Element,
+  point: ClientPoint,
+  detail: number,
+  mouseCompat: boolean
+): void {
   const released = { button: 0, buttons: 0, detail };
   element.dispatchEvent(createPointerEvent('pointerup', point, released));
-  element.dispatchEvent(createMouseEvent('mouseup', point, released));
+  if (mouseCompat) element.dispatchEvent(createMouseEvent('mouseup', point, released));
   element.dispatchEvent(createMouseEvent('click', point, released));
   if (detail === 2) element.dispatchEvent(createMouseEvent('dblclick', point, released));
 }
@@ -276,18 +350,24 @@ function dispatchPrimaryRelease(element: Element, point: ClientPoint, detail: nu
  * Only the button-up pair of a release at `point` (`pointerup`, `mouseup`,
  * `buttons: 0`), with no `click` and no `dblclick`: what an aborted click
  * sends so a press it sent is not left down, without activating anything.
+ * The `mouseup` goes only when the press sent its `mousedown` (`mouseCompat`).
  * Runs only inside `sdkDispatch` (SCOPED_ONLY_FUNCTIONS), as the release does.
  */
-function dispatchPrimaryButtonUp(element: Element, point: ClientPoint, detail: number): void {
+function dispatchPrimaryButtonUp(
+  element: Element,
+  point: ClientPoint,
+  detail: number,
+  mouseCompat: boolean
+): void {
   const released = { button: 0, buttons: 0, detail };
   element.dispatchEvent(createPointerEvent('pointerup', point, released));
-  element.dispatchEvent(createMouseEvent('mouseup', point, released));
+  if (mouseCompat) element.dispatchEvent(createMouseEvent('mouseup', point, released));
 }
 
 /** One click with no hold: the press and the release, back to back. Runs only inside `sdkDispatch`. */
 function dispatchPrimaryClick(element: Element, point: ClientPoint): void {
-  dispatchPrimaryPress(element, point, 1);
-  dispatchPrimaryRelease(element, point, 1);
+  const mouseCompat = dispatchPrimaryPress(element, point, 1);
+  dispatchPrimaryRelease(element, point, 1, mouseCompat);
 }
 
 /**
@@ -321,10 +401,16 @@ export async function primaryClick(
   const clicks = clickCountOf(options?.clickCount);
   const holdMs = perPressHoldMs(options?.holdDuration, clicks);
   for (let detail = 1; detail <= clicks; detail++) {
+    // A target a handler detached stops the action: the clicks that follow
+    // would land on a node no longer on the page and still report success.
+    if (detail > 1 && !element.isConnected) throw new DetachedClickTargetError(detail - 1, clicks);
     // A throw here stops the click before this press: nothing is left down.
     hooks?.beforeGroup?.();
-    sdkDispatch(() => dispatchPrimaryPress(element, point, detail));
-    if (holdMs > 0) await sleep(holdMs);
+    const mouseCompat = sdkDispatch(() => dispatchPrimaryPress(element, point, detail));
+    if (holdMs > 0) {
+      await sleep(holdMs);
+      if (!element.isConnected) throw new DetachedClickTargetError(detail - 1, clicks);
+    }
     // A press that went out is never left down. When the hook throws here,
     // only the button-up pair is sent (no `click`, no `dblclick`: the action
     // fails, so nothing may have activated), and the throw propagates, so no
@@ -332,10 +418,28 @@ export async function primaryClick(
     try {
       hooks?.beforeGroup?.();
     } catch (error) {
-      sdkDispatch(() => dispatchPrimaryButtonUp(element, point, detail));
+      sdkDispatch(() => dispatchPrimaryButtonUp(element, point, detail, mouseCompat));
       throw error;
     }
-    sdkDispatch(() => dispatchPrimaryRelease(element, point, detail));
+    sdkDispatch(() => dispatchPrimaryRelease(element, point, detail, mouseCompat));
+  }
+}
+
+/**
+ * A click's target left the page between its clicks, or during a held press,
+ * so the rest of the action was not dispatched. `dispatched` is how many
+ * complete clicks (press and release) landed before that.
+ */
+export class DetachedClickTargetError extends Error {
+  constructor(
+    readonly dispatched: number,
+    readonly requested: number
+  ) {
+    super(
+      `the click target was removed from the page after ${dispatched} of ${requested} ` +
+        `click${requested === 1 ? '' : 's'} (target_detached)`
+    );
+    this.name = 'DetachedClickTargetError';
   }
 }
 
@@ -361,7 +465,7 @@ export interface PrimaryClickHooks {
  */
 export function dispatchRightClick(element: Element, options?: MouseAction): void {
   const point = clientPointOf(element, options);
-  const down = { button: 2, buttons: 2 };
+  const down = { button: 2, buttons: 2, pressure: DOWN_PRESSURE };
   const up = { button: 2, buttons: 0 };
   element.dispatchEvent(createPointerEvent('pointerdown', point, down));
   element.dispatchEvent(createMouseEvent('mousedown', point, down));
@@ -377,7 +481,7 @@ export function dispatchRightClick(element: Element, options?: MouseAction): voi
  */
 export function dispatchMiddleClick(element: Element, options?: MouseAction): void {
   const point = clientPointOf(element, options);
-  const down = { button: 1, buttons: 4 };
+  const down = { button: 1, buttons: 4, pressure: DOWN_PRESSURE };
   const up = { button: 1, buttons: 0 };
   element.dispatchEvent(createPointerEvent('pointerdown', point, down));
   element.dispatchEvent(createMouseEvent('mousedown', point, down));
@@ -427,16 +531,19 @@ function findHoverableAncestor(element: Element): HTMLElement | null {
 /**
  * The boundary events of a pointer entering `element` at `point`: pointer
  * events alongside their mouse twins, so `onPointerEnter` and `onMouseEnter`
- * handlers both react. They are sent bubbling, so a listener on an
- * intermediate ancestor sees them too. They never set the CSS `:hover` flag;
- * `forced-hover.ts` does that half. The pointer events carry `button` -1 (no
- * button changed state), as Chromium sends them; the mouse events carry 0.
+ * handlers both react. `over` bubbles (a listener on any ancestor sees it once,
+ * from `element`), `enter` does not (it is sent to each element entered). They
+ * never set the CSS `:hover` flag; `forced-hover.ts` does that half. The
+ * pointer events carry `button` -1 (no button changed state), as Chromium
+ * sends them; the mouse events carry 0.
  */
-function dispatchHoverEnter(element: Element, point: ClientPoint): void {
+function dispatchHoverEnter(element: Element, point: ClientPoint, over: boolean): void {
   const pointerNone = { button: -1, buttons: 0 };
   const mouseNone = { button: 0, buttons: 0 };
-  element.dispatchEvent(createPointerEvent('pointerover', point, pointerNone));
-  element.dispatchEvent(createMouseEvent('mouseover', point, mouseNone));
+  if (over) {
+    element.dispatchEvent(createPointerEvent('pointerover', point, pointerNone));
+    element.dispatchEvent(createMouseEvent('mouseover', point, mouseNone));
+  }
   element.dispatchEvent(createPointerEvent('pointerenter', point, pointerNone));
   element.dispatchEvent(createMouseEvent('mouseenter', point, mouseNone));
 }
@@ -454,9 +561,11 @@ export function dispatchHoverEnterChain(element: Element, aim?: PointerAim): voi
   const point = clientPointOf(element, aim);
   const ancestor = findHoverableAncestor(element);
   if (ancestor && ancestor !== element) {
-    dispatchHoverEnter(ancestor, point);
+    // `enter` only: the target's bubbling `over` reaches the ancestor, so it
+    // sees `over` once, as a pointer entering produces.
+    dispatchHoverEnter(ancestor, point, false);
   }
-  dispatchHoverEnter(element, point);
+  dispatchHoverEnter(element, point, true);
   element.dispatchEvent(createPointerEvent('pointermove', point, { button: -1, buttons: 0 }));
   element.dispatchEvent(createMouseEvent('mousemove', point, { button: 0, buttons: 0 }));
 }
