@@ -998,7 +998,11 @@ export type GeometryPointerVerb =
  *   event group of the verb (a hover's enter chain, a click's sequence), and
  *   only when something IS dispatched: the place for a side effect that must
  *   follow the dispatch, such as a scene asking for the frame after it. A
- *   read-only use of the reader (the `clickable` wait) never calls it.
+ *   read-only use of the reader (the `clickable` wait) never calls it. The
+ *   groups are the hover's enter chain and each press and each release of a
+ *   click (after any hold), so it may run several times for one verb. It can
+ *   also run when the design inspector re-applies a borrowed hover hold, so
+ *   it may outlive its scene: make it safe to call after the scene is gone.
  * - `ok: false`: nothing is dispatched; the action answers `success: false`
  *   with `code` hoisted to the response's `code` and `fields` beside it in
  *   `failureDetails.context`.

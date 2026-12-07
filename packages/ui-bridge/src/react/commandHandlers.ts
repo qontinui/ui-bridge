@@ -810,10 +810,10 @@ async function dispatchRelayPointerVerb(
       const clickArm = clickTargetArm(dom);
       if (!clickArm.ok) return { ok: false, refusal: clickArm };
       focusForClick(clickArm.target);
-      beforeDispatch?.();
       await primaryClick(
         clickArm.target,
-        action === 'doubleClick' ? { ...mouse, clickCount: 2 } : mouse
+        action === 'doubleClick' ? { ...mouse, clickCount: 2 } : mouse,
+        { beforeGroup: beforeDispatch }
       );
       return { ok: true };
     }
@@ -824,15 +824,20 @@ async function dispatchRelayPointerVerb(
         ...forcedHoverTiming(params),
         registry: revealSource,
         afterMark: () => {
-          beforeDispatch?.();
-          dispatchHoverEnterChain(clickArm.target, mouse);
+          // A throwing hook never skips the enter chain (`afterMark`'s caller
+          // swallows a throw).
+          try {
+            beforeDispatch?.();
+          } finally {
+            dispatchHoverEnterChain(clickArm.target, mouse);
+          }
         },
       });
       onHoverApplied(applied);
       focusForClick(clickArm.target);
-      // After the hover's settle, which may have waited frames.
-      beforeDispatch?.();
-      await primaryClick(clickArm.target, mouse);
+      // After the hover's settle, which may have waited frames, the click
+      // runs the hook before each of its own groups.
+      await primaryClick(clickArm.target, mouse, { beforeGroup: beforeDispatch });
       return { ok: true };
     }
     case 'hover': {
@@ -840,8 +845,11 @@ async function dispatchRelayPointerVerb(
         ...forcedHoverTiming(params),
         registry: revealSource,
         afterMark: () => {
-          beforeDispatch?.();
-          dispatchHoverEnterChain(dom, mouse);
+          try {
+            beforeDispatch?.();
+          } finally {
+            dispatchHoverEnterChain(dom, mouse);
+          }
         },
       });
       onHoverApplied(applied);

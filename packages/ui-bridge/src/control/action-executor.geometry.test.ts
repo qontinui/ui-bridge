@@ -22,9 +22,10 @@ import type { CustomAction, ElementState, GeometryReading } from '../core/types'
 import { READING_STATE_RECT, makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
 import { DefaultActionExecutor } from './action-executor';
 import { GEOMETRY_POINTER_VERBS } from '../core/geometry-element';
-import { __resetForcedPseudoStateForTest } from './forced-hover';
+import { __resetForcedPseudoStateForTest, getForcedPseudoState } from './forced-hover';
 import {
   CLASHING_FIELDS,
+  MARKED_SEQUENCES,
   POINTER_SEQUENCES,
   POINTER_TARGET,
   expectedAtTarget,
@@ -627,13 +628,7 @@ describe('DefaultActionExecutor — geometry pointer verbs', () => {
     expect(events).toEqual(expectedAtTarget('doubleClick'));
   });
 
-  for (const [verb, expected] of [
-    ['click', ['mark', ...POINTER_SEQUENCES.click]],
-    ['rightClick', ['mark', ...POINTER_SEQUENCES.rightClick]],
-    ['hover', ['mark', ...POINTER_SEQUENCES.hover]],
-    // The hover's settle waits a frame; the hook runs again right before the click.
-    ['hoverClick', ['mark', ...POINTER_SEQUENCES.hover, 'mark', ...POINTER_SEQUENCES.click]],
-  ] as const) {
+  for (const verb of GEOMETRY_POINTER_VERBS) {
     it(`${verb} runs the reader's beforeDispatch immediately before each event group it dispatches`, async () => {
       const { mark, types } = withMarks(events);
       registry.registerElement('plot-m', host, {
@@ -647,9 +642,71 @@ describe('DefaultActionExecutor — geometry pointer verbs', () => {
       });
 
       expect(res.success).toBe(true);
-      expect(types()).toEqual(expected);
+      expect(types()).toEqual(MARKED_SEQUENCES[verb]);
     });
   }
+
+  it('a held click runs the hook again after the hold, before the release', async () => {
+    const { mark, types } = withMarks(events);
+    registry.registerElement('plot-h', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({ ok: true, ...POINTER_TARGET, beforeDispatch: mark }),
+    });
+
+    const res = await executor.executeAction('plot-h', {
+      action: 'click',
+      params: { holdDuration: 30 },
+    });
+
+    expect(res.success).toBe(true);
+    expect(types()).toEqual(MARKED_SEQUENCES.click);
+  });
+
+  for (const verb of ['hover', 'hoverClick'] as const) {
+    it(`${verb} with a throwing beforeDispatch still sends the enter chain`, async () => {
+      registry.registerElement('plot-t', host, {
+        geometry: () => reading(),
+        pointerTarget: () => ({
+          ok: true,
+          ...POINTER_TARGET,
+          beforeDispatch: () => {
+            throw new Error('scene gone');
+          },
+        }),
+      });
+
+      await await executor.executeAction('plot-t', { action: verb, params: { holdMs: 1000 } });
+
+      expect(events.slice(0, POINTER_SEQUENCES.hover.length)).toEqual(expectedAtTarget('hover'));
+    });
+  }
+
+  it('a reader refusal keeps a held hover', async () => {
+    registry.registerElement('plot-held', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({ ok: true, ...POINTER_TARGET }),
+    });
+    registry.registerElement('plot-refused', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: false,
+        code: 'entity_occluded',
+        message: 'every candidate point is covered',
+      }),
+    });
+    const hovered = await executor.executeAction('plot-held', {
+      action: 'hover',
+      params: { holdMs: 5000 },
+    });
+    expect(hovered.success).toBe(true);
+    const held = getForcedPseudoState();
+    expect(held).not.toBeNull();
+
+    const res = await executor.executeAction('plot-refused', { action: 'click' });
+
+    expect([res.success, res.code]).toEqual([false, 'entity_occluded']);
+    expect(getForcedPseudoState()?.holdId).toBe(held?.holdId);
+  });
 
   it('a row registered with a reader and no actions advertises the six pointer verbs', () => {
     const withReader = registry.registerElement('plot-a', host, {

@@ -299,15 +299,31 @@ export function primaryClickSync(element: Element, aim?: PointerAim): void {
  * event of every click. Which button is pressed is the verb's: this is the
  * primary click; `rightClick` and `middleClick` are verbs of their own.
  */
-export async function primaryClick(element: Element, options?: MouseAction): Promise<void> {
+export async function primaryClick(
+  element: Element,
+  options?: MouseAction,
+  hooks?: PrimaryClickHooks
+): Promise<void> {
   const point = clientPointOf(element, options);
   const clicks = clickCountOf(options?.clickCount);
   const holdMs = perPressHoldMs(options?.holdDuration, clicks);
   for (let detail = 1; detail <= clicks; detail++) {
+    hooks?.beforeGroup?.();
     sdkDispatch(() => dispatchPrimaryPress(element, point, detail));
     if (holdMs > 0) await sleep(holdMs);
+    hooks?.beforeGroup?.();
     sdkDispatch(() => dispatchPrimaryRelease(element, point, detail));
   }
+}
+
+/** Optional hooks into {@link primaryClick}'s dispatch. */
+export interface PrimaryClickHooks {
+  /**
+   * Called immediately before each dispatched group: every press, and every
+   * release (the group that carries `click`, and `dblclick` after the last),
+   * so after any hold the press waited. A throw stops the click there.
+   */
+  beforeGroup?: () => void;
 }
 
 /**

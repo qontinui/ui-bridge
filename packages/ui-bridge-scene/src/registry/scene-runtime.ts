@@ -301,8 +301,9 @@ export class SceneRuntime implements MountedScene {
    * resume, every entity action, and a pointer verb on an entity row (core
    * dispatches it on the canvas, and the R3F handler it reaches may move the
    * world). The pointer verb marks through its reader's `beforeDispatch`,
-   * which core calls immediately before each dispatched event group, so a
-   * frame the hover's settle waited cannot consume the mark before the click;
+   * which core calls immediately before each dispatched event group (the
+   * hover chain, each press and each release), so a frame the hover's settle
+   * or a click's hold waited cannot consume the mark before the release;
    * a refusal, and the `clickable` wait that only asks the reader, dispatch
    * nothing and mark nothing. `pick`, `expect` and the `pointerTarget` read
    * action only read, so they do not.
@@ -655,9 +656,10 @@ export class SceneRuntime implements MountedScene {
    * the {@link ScenePointerTarget} as its `detail`. It reads only: core also
    * calls it for the `clickable` wait, which dispatches nothing. The pending
    * frame is marked by the answer's `beforeDispatch`, which core calls
-   * immediately before each dispatched event group (a hover's enter chain, a
-   * click), after any frame the hover's settle waited, so the mark always
-   * precedes the frame that follows the dispatch. A refusal dispatches
+   * immediately before each dispatched event group (a hover's enter chain,
+   * each press and each release of a click), after any frame the hover's
+   * settle or a click's hold waited, so the mark always precedes the frame
+   * that follows the dispatch. A refusal dispatches
    * nothing and marks nothing.
    */
   pointerTarget(id: string, verb: GeometryPointerVerb): GeometryPointerTarget {
@@ -677,7 +679,11 @@ export class SceneRuntime implements MountedScene {
       x: found.target.client.x - host.left,
       y: found.target.client.y - host.top,
       detail: { ...found.target, verb },
-      beforeDispatch: () => this.markPendingFrame(),
+      // Core may call it after the scene is gone (a re-applied hover hold):
+      // an unmounted scene has no signal to mark.
+      beforeDispatch: () => {
+        if (this.idle) this.markPendingFrame();
+      },
     };
   }
 

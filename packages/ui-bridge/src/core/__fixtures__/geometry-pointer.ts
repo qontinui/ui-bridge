@@ -97,3 +97,31 @@ export function withMarks(events: HostEvent[]): { mark: () => void; types: () =>
     types: () => events.map((e) => e.type),
   };
 }
+
+const PRESS = ['pointerdown', 'mousedown'];
+const RELEASE = ['pointerup', 'mouseup', 'click'];
+
+/**
+ * What each verb dispatches with every `beforeDispatch` call recorded as
+ * `mark` (see {@link withMarks}): one before the hover's enter chain, one
+ * before every press and every release of a click, one before a right or
+ * middle click's single group.
+ */
+export const MARKED_SEQUENCES: Record<GeometryPointerVerb, string[]> = {
+  click: ['mark', ...PRESS, 'mark', ...RELEASE],
+  doubleClick: [
+    'mark',
+    ...PRESS,
+    'mark',
+    ...RELEASE,
+    'mark',
+    ...PRESS,
+    'mark',
+    ...RELEASE,
+    'dblclick',
+  ],
+  rightClick: ['mark', ...POINTER_SEQUENCES.rightClick],
+  middleClick: ['mark', ...POINTER_SEQUENCES.middleClick],
+  hover: ['mark', ...HOVER],
+  hoverClick: ['mark', ...HOVER, 'mark', ...PRESS, 'mark', ...RELEASE],
+};

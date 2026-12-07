@@ -1732,6 +1732,10 @@ export class DefaultActionExecutor implements ActionExecutor {
             err instanceof ElementDisabledError ||
             err instanceof ElementNotVisibleError ||
             err instanceof ActionValidationError ||
+            // A geometry reader refused the verb: nothing was dispatched, as
+            // on the relay. (It is an `ActionValidationError` too; named so
+            // the classification does not rest on the class hierarchy.)
+            err instanceof GeometryPointerRefusalError ||
             // A param-gate refusal: the handler never ran.
             err instanceof ParamGateRefusalError ||
             // An unknown verb is refused, not dispatched. Defensive today:
@@ -3082,9 +3086,10 @@ export class DefaultActionExecutor implements ActionExecutor {
       const { host, position, target, beforeDispatch } = arm.pointer;
       onPointer(target);
       // The reader's `beforeDispatch` runs immediately before each dispatched
-      // event group, after any frame the hover's release or settle waited:
-      // a scene's pending-frame mark then always precedes the frame that
-      // follows the dispatch.
+      // event group (the hover chain, every press and release), after any
+      // frame the hover's settle or a click's hold waited: a scene's
+      // pending-frame mark then always precedes the frame that follows the
+      // dispatch.
       return this.performPointerVerb(
         host,
         action as GeometryPointerVerb,
@@ -3281,7 +3286,9 @@ export class DefaultActionExecutor implements ActionExecutor {
    * sequences of `pointer-input.ts`. A DOM element's `performAction` and a
    * geometry element's pointer arm both dispatch through here.
    * `beforeDispatch` (a geometry reader's) runs immediately before each
-   * dispatched event group: the hover's enter chain, then the click.
+   * dispatched event group: the hover's enter chain, each press and each
+   * release of a click (after the click arm accepts the target and after any
+   * hold), the right and middle clicks' single group.
    */
   private async performPointerVerb(
     element: HTMLElement,
@@ -3296,11 +3303,9 @@ export class DefaultActionExecutor implements ActionExecutor {
       case 'hover':
         return this.performForcedHover(element, params, beforeDispatch);
       case 'click':
-        beforeDispatch?.();
-        return this.performClick(element, params as MouseAction);
+        return this.performClick(element, params as MouseAction, beforeDispatch);
       case 'doubleClick':
-        beforeDispatch?.();
-        return this.performDoubleClick(element, params as MouseAction);
+        return this.performDoubleClick(element, params as MouseAction, beforeDispatch);
       case 'rightClick':
         beforeDispatch?.();
         return this.performRightClick(element, params as MouseAction);
@@ -3310,7 +3315,15 @@ export class DefaultActionExecutor implements ActionExecutor {
     }
   }
 
-  private async performClick(clicked: HTMLElement, options?: MouseAction): Promise<void> {
+  /**
+   * `beforeGroup` (a geometry reader's `beforeDispatch`) runs after the click
+   * arm accepts the target, immediately before each press and each release.
+   */
+  private async performClick(
+    clicked: HTMLElement,
+    options?: MouseAction,
+    beforeGroup?: () => void
+  ): Promise<void> {
     // A `<details>` toggles only through its `<summary>`.
     const clickArm = clickTargetArm(clicked);
     if (!clickArm.ok) throw new ElementKindRefusalError(clickArm);
@@ -3321,7 +3334,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     // root listener runs `onClick` for it (only a NON-bubbling dispatched click
     // misses React), it runs activation behaviour, and it bubbles through an
     // enclosing `<a href>`, which therefore needs no second click of its own.
-    await primaryClick(clickArm.target, options);
+    await primaryClick(clickArm.target, options, { beforeGroup });
   }
 
   /**
@@ -3357,8 +3370,13 @@ export class DefaultActionExecutor implements ActionExecutor {
       ...forcedHoverTiming(params),
       registry: this.revealSource(),
       afterMark: () => {
-        beforeDispatch?.();
-        dispatchHoverEnterChain(element, aim);
+        // A throwing hook never skips the enter chain: `afterMark`'s caller
+        // swallows a throw, so the hover would report success with nothing sent.
+        try {
+          beforeDispatch?.();
+        } finally {
+          dispatchHoverEnterChain(element, aim);
+        }
       },
     });
     return { forcedHover: { applied } };
@@ -3412,15 +3430,17 @@ export class DefaultActionExecutor implements ActionExecutor {
       ...forcedHoverTiming(params),
       registry: this.revealSource(),
       afterMark: () => {
-        beforeDispatch?.();
-        dispatchHoverEnterChain(clickArm.target, options);
+        try {
+          beforeDispatch?.();
+        } finally {
+          dispatchHoverEnterChain(clickArm.target, options);
+        }
       },
     });
     try {
-      // After the hover's settle, which may have waited frames: the click is
-      // the event group the next frame must follow.
-      beforeDispatch?.();
-      await this.performClick(element, options);
+      // After the hover's settle, which may have waited frames, the click
+      // runs the hook before each of its own groups.
+      await this.performClick(element, options, beforeDispatch);
     } catch (error) {
       // The hover WAS applied; the failure response must say so (see
       // `forcedHoverOnFailure`), exactly as the relay's does.
@@ -3431,8 +3451,12 @@ export class DefaultActionExecutor implements ActionExecutor {
   }
 
   /** Two clicks (`detail` 1, then 2) and the `dblclick` after the second, at one point. */
-  private performDoubleClick(element: HTMLElement, options?: MouseAction): Promise<void> {
-    return this.performClick(element, { ...options, clickCount: 2 });
+  private performDoubleClick(
+    element: HTMLElement,
+    options?: MouseAction,
+    beforeGroup?: () => void
+  ): Promise<void> {
+    return this.performClick(element, { ...options, clickCount: 2 }, beforeGroup);
   }
 
   private performRightClick(element: HTMLElement, options?: MouseAction): void {

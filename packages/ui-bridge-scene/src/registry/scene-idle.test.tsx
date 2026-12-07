@@ -599,6 +599,53 @@ describe('the scene idle signal', () => {
       }
     });
 
+    it("a held click's waitAfter answers only after a frame that follows the release, though the hold rendered frames", async () => {
+      const s = runningScene();
+      boxEntity(s, 'plot-3', -5);
+      await quietWindow();
+      // The loop renders on the page's animation frames, and the 50 ms hold
+      // spans several of them (one every 5 ms here).
+      const log: string[] = [];
+      const realRaf = globalThis.requestAnimationFrame;
+      const ticker = setInterval(() => {
+        log.push('frame');
+        s.renderFrame();
+      }, 5);
+      globalThis.requestAnimationFrame = (cb: FrameRequestCallback) =>
+        setTimeout(() => cb(performance.now()), 5) as unknown as number;
+      const mark = s.runtime.markPendingFrame.bind(s.runtime);
+      s.runtime.markPendingFrame = () => {
+        log.push('mark');
+        mark();
+      };
+      const canvas = s.runtime.host;
+      canvas.addEventListener('pointerdown', () => log.push('press'));
+      canvas.addEventListener('click', () => log.push('click'));
+      try {
+        const response = (await s.handlers.executeElementAction('scene:city:plot-3', {
+          action: 'click',
+          params: { holdDuration: 50 },
+          waitAfter: 'scene:city',
+          waitAfterMinStable: 0,
+          waitAfterTimeout: 5000,
+        })) as Envelope;
+        log.push('answer');
+        const data = response.data as { success: boolean; error?: string };
+        expect(data.success, data.error).toBe(true);
+        const press = log.indexOf('press');
+        const click = log.indexOf('click');
+        // Frames rendered during the hold ...
+        expect(log.slice(press, click)).toContain('frame');
+        // ... and the scene was marked again after the last of them, before the release,
+        expect(log.slice(log.lastIndexOf('frame', click), click)).toContain('mark');
+        // so the answer came only after a frame that followed the click.
+        expect(log.slice(click, log.indexOf('answer'))).toContain('frame');
+      } finally {
+        clearInterval(ticker);
+        globalThis.requestAnimationFrame = realRaf;
+      }
+    });
+
     it('the pointerTarget read action marks nothing: the signal stays idle', async () => {
       const s = runningScene();
       boxEntity(s, 'plot-3', -5);
