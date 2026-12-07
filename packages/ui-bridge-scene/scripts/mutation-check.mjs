@@ -61,20 +61,19 @@
  *            of them failed.
  *   2        refused, with nothing mutated: a bad
  *            `UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS`; the script's own modules
- *            cannot be loaded, or one of the four names it takes from them
- *            is not exported, or is exported as another kind (`UI_BRIDGE`
- *            and `MUTANTS` are objects, `buildIfStale` and `mutationVerdict`
- *            functions); no
- *            such mutant; the mutant is not shaped as scripts/mutants.mjs
- *            defines one (an object with a known `suite`; a `sites` list of
- *            one or more sites, each with a non-empty `file`, `site`,
- *            `original` and `mutant`, whose mutant holds the `MUTANT` marker
- *            step 1 looks for; a non-empty `requiredFile`; and a `kills` list
- *            of one or more non-empty test names); a site's file
- *            cannot be read; a site's line is missing, not unique, already
- *            holds a mutant, or does not hold its original expression
- *            exactly once; the build fails; or the report directory cannot
- *            be made.
+ *            cannot be loaded, or one of the four names it takes from them is
+ *            not exported, or is exported as another kind (`UI_BRIDGE` and
+ *            `MUTANTS` are objects, `buildIfStale` and `mutationVerdict`
+ *            functions); no such mutant; the mutant is not shaped as
+ *            scripts/mutants.mjs defines one (an object with a known `suite`; a
+ *            `sites` list of one or more sites, each with a non-empty `file`,
+ *            `site`, `original` and `mutant`, whose mutant holds the `MUTANT`
+ *            marker step 1 looks for; a non-empty `requiredFile`; and a `kills`
+ *            list of one or more non-empty test names); a site's file cannot be
+ *            read, or is not valid UTF-8; a site's line is missing, not unique,
+ *            already holds a mutant, or does not hold its original expression
+ *            exactly once; the build fails; or the report directory cannot be
+ *            made.
  *   3        UNKNOWN: writing the mutant or starting the suite threw (a
  *            failed write names its file); a file the run wrote no longer
  *            held its mutant when the suite was over, so the suite may have
@@ -136,10 +135,11 @@
  * the copy, saying too when the copy still holds a mutated line: moving such a
  * copy back reinstalls the mutant. When no copy can be made, the MUTANT GONE
  * line says why, and the restore writes over the edit all the same. A file it
- * cannot restore is named in a RESTORE FAILED line (exit 4). An edit undone before the suite is over goes unseen. A process the
- * suite starts in another group (Chromium) is ended by whatever started it, not
- * by this script. On Windows there are no process groups: the timeout and a
- * held signal end only `npx`, and what it started may outlive the script.
+ * cannot restore is named in a RESTORE FAILED line (exit 4). An edit undone
+ * before the suite is over goes unseen. A process the suite starts in another
+ * group (Chromium) is ended by whatever started it, not by this script. On
+ * Windows there are no process groups: the timeout and a held signal end only
+ * `npx`, and what it started may outlive the script.
  *
  * TEST-ONLY SEAM. `UI_BRIDGE_SCENE_MUTATION_TIMEOUT_MS`, a positive whole
  * number of milliseconds, replaces {@link RUN_TIMEOUT_MS}'s ten minutes. Only
@@ -154,7 +154,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -448,10 +448,19 @@ for (const { file } of mutant.sites) {
   if (files.has(file)) continue;
   /** @type {string} */
   let original;
+  /** @type {Buffer} */
+  let bytes;
   try {
-    original = readFileSync(join(PACKAGE_DIR, file), 'utf8');
+    bytes = readFileSync(join(PACKAGE_DIR, file));
   } catch (error) {
     fail(2, `cannot read ${file}, so nothing was mutated: ${reason(error)}`);
+  }
+  // Every hash the restore compares is of the file's bytes, and only bytes
+  // that are valid UTF-8 survive being read as text and written back.
+  try {
+    original = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    fail(2, `${file} is not valid UTF-8, so nothing was mutated`);
   }
   files.set(file, { original, sha: sha256(original), lines: original.split('\n') });
 }
@@ -549,7 +558,15 @@ function keepEdit(path, file, bytes) {
       return `kept it as ${kept}${mutant}`;
     } catch (error) {
       last = error;
-      if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'EEXIST') break;
+      if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'EEXIST') continue;
+      // A write that failed after the open (ENOSPC, EIO) left part of the
+      // edit under the name; with `wx`, that file is this call's own.
+      try {
+        unlinkSync(kept);
+      } catch {
+        // Never made, or not removable: the line below still says why.
+      }
+      break;
     }
   }
   return `it could not be kept, so the restore writes over it: ${reason(last)}`;
