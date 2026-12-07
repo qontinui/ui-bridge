@@ -33,60 +33,13 @@ const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TEST_CONFIG = 'tsconfig.test.json';
 const NATIVE_CONFIG = 'tsconfig.native.json';
 
-/**
- * PENDING_TYPECHECK — web test files that do NOT type-check yet, and are
- * therefore excluded from `tsconfig.test.json` one file at a time.
- *
- * THIS LIST ONLY SHRINKS. It is the set of web test files that failed to
- * type-check when the test program was widened to every test file (Phase 1 of
- * the plan above, measured at ui-bridge c4d413bb: 347 errors in these 85
- * files). Phases 2-5 fix them directory by directory and delete each entry as
- * they go; Phase 5 deletes the list. Never add a file here to get a red
- * typecheck green — fix the test's types. A new test file is type-checked the
- * day it lands.
- */
-const PENDING_TYPECHECK: readonly string[] = [
-  'src/contracts/executor.test.ts',
-  'src/debug/captures/console.test.ts',
-  'src/debug/captures/resource-status.test.ts',
-  'src/debug/error-impact.test.ts',
-  'src/density/__tests__/core-followups.test.ts',
-  'src/density/__tests__/measure.metamorphic.test.ts',
-  'src/density/__tests__/repeats.test.ts',
-  'src/idle/__tests__/idle-detection.test.ts',
-  'src/injected/content-dropped.arming.test.ts',
-  'src/injected/navigation-verbs.arming.test.tsx',
-  'src/network/__tests__/tracker.test.ts',
-  'src/react/__tests__/route-change.host-path.test.tsx',
-  'src/react/__tests__/useAutoRegister.explicit-role.test.tsx',
-  'src/react/__tests__/useAutoRegister.test.tsx',
-  'src/react/__tests__/useBuildIdWatcher.test.tsx',
-  'src/react/__tests__/useUIElement.slot-id-ownership.test.tsx',
-  'src/react/__tests__/useUIElement.unregister-at-commit.test.tsx',
-  'src/react/__tests__/useUIRelationship.test.tsx',
-  'src/react/commandHandlers.clickInteractionGuard.test.ts',
-  'src/react/commandHandlers.designEvaluate.test.ts',
-  'src/react/commandHandlers.inlineRedaction.test.ts',
-  'src/react/media-capture.test.ts',
-  'src/react/useCommandRelay.passiveCapture.entry.test.ts',
-  'src/recording/passive-capture.test.ts',
-  'src/scout-integration.test.ts',
-  'src/vision/dom-assertions.smoke.test.ts',
-];
-
-/**
- * The exact number of entries PENDING_TYPECHECK holds. Each phase that empties
- * a directory LOWERS this to the list's new length (the sentinel asserts
- * equality, so forgetting to lower it is red), and a change that appends to the
- * list to get green must also visibly raise this number.
- */
-const PENDING_TYPECHECK_CEILING = 26;
-
 /** The only `compilerOptions` keys tsconfig.test.json may set itself. */
 const TEST_CONFIG_OWN_OPTIONS = ['declaration', 'declarationMap', 'noEmit'];
 
 interface RawConfig {
   extends?: unknown;
+  include?: unknown;
+  exclude?: unknown;
   compilerOptions?: Record<string, unknown>;
 }
 
@@ -109,7 +62,12 @@ function readRawConfig(configPath: string): RawConfig {
   if (compilerOptions !== undefined && !isRecord(compilerOptions)) {
     throw new Error(`${configPath} compilerOptions is not an object`);
   }
-  return { extends: config.extends, compilerOptions };
+  return {
+    extends: config.extends,
+    include: config.include,
+    exclude: config.exclude,
+    compilerOptions,
+  };
 }
 
 function parseConfig(configName: string): ts.ParsedCommandLine {
@@ -179,24 +137,17 @@ describe('every test file is rooted by exactly one type-checked program', () => 
     expect(nativeProgram.filter((f) => !isNative(f) && /\.test\.tsx?$/.test(f))).toEqual([]);
   });
 
-  it('every web test is in the test program except exactly the PENDING_TYPECHECK files', () => {
+  it('every web test is in the test program: no web test file goes unchecked', () => {
     const webProgram = new Set(parseConfig(TEST_CONFIG).fileNames.map(packageRelative));
-    const missing = webTests.filter((f) => !webProgram.has(f));
-
-    // Excluded and not pending: a test file nothing type-checks.
-    expect(missing.filter((f) => !PENDING_TYPECHECK.includes(f))).toEqual([]);
-    // Pending but checked: the entry is stale — delete it (the list only shrinks).
-    expect(PENDING_TYPECHECK.filter((f) => webProgram.has(f))).toEqual([]);
-    // Pending but no such file: a renamed or deleted test — delete the entry.
-    expect(PENDING_TYPECHECK.filter((f) => !webTests.includes(f))).toEqual([]);
-    expect(missing).toEqual([...PENDING_TYPECHECK].sort());
+    // A web test outside the program is one nothing type-checks. There is no
+    // pending list: fix the file's types, never exclude it.
+    expect(webTests.filter((f) => !webProgram.has(f))).toEqual([]);
   });
 
-  it('PENDING_TYPECHECK only shrinks: its length equals the ceiling and it has no duplicates', () => {
-    // Equality, not at-most: a phase that fixes files must lower the ceiling with them,
-    // so the number only ever moves down and a re-added file needs a visible raise.
-    expect(PENDING_TYPECHECK.length).toBe(PENDING_TYPECHECK_CEILING);
-    expect(new Set(PENDING_TYPECHECK).size).toBe(PENDING_TYPECHECK.length);
+  it('tsconfig.test.json includes every test file and excludes only build output and the native tree', () => {
+    const raw = readRawConfig(join(PACKAGE_DIR, TEST_CONFIG));
+    expect(raw.include).toEqual(['src/**/*.d.ts', 'src/**/*.test.ts', 'src/**/*.test.tsx']);
+    expect(raw.exclude).toEqual(['node_modules', 'dist', 'src/native/**']);
   });
 });
 

@@ -1,5 +1,5 @@
 {
-  "//": "Type-checks every web test file (src/**/*.test.ts(x)), which tsconfig.json excludes and vitest strips without checking. Type-level assertions in a web *.test.ts(x) file (a ts-expect-error directive, or a value typed by a conditional type that is `never` when the assertion fails) are enforced for those files ONLY here (*.test-d.ts files are checked by tsconfig.json, native tests by tsconfig.native.json). src/native/** is excluded because React Native's globals.d.ts is program-wide (it re-types fetch/XMLHttpRequest over the DOM lib); native tests are checked by tsconfig.native.json instead. The per-file exclude entries after src/native/** are a RATCHET: the web test files that failed to type-check when this program was widened (plan 2026-12-06-ui-bridge-every-test-file-type-checks). The list only shrinks: src/test-type-gate.coverage.test.ts pins it as PENDING_TYPECHECK with a length ceiling, and the plan's Phase 5 empties it. Never add a file here; fix its types.",
+  "//": "Type-checks every web test file (src/**/*.test.ts(x)), which tsconfig.json excludes and vitest strips without checking. Type-level assertions in a web *.test.ts(x) file (a ts-expect-error directive, or a value typed by a conditional type that is `never` when the assertion fails) are enforced for those files ONLY here (*.test-d.ts files are checked by tsconfig.json, native tests by tsconfig.native.json). src/native/** is excluded because React Native's globals.d.ts is program-wide (it re-types fetch/XMLHttpRequest over the DOM lib); native tests are checked by tsconfig.native.json instead. There is no per-file exclude: src/test-type-gate.coverage.test.ts asserts every web test file is in this program and pins this include and exclude exactly. Never exclude a test file to get green; fix its types.",
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
@@ -7,35 +7,5 @@
     "declarationMap": false
   },
   "include": ["src/**/*.d.ts", "src/**/*.test.ts", "src/**/*.test.tsx"],
-  "exclude": [
-    "node_modules",
-    "dist",
-    "src/native/**",
-    "src/contracts/executor.test.ts",
-    "src/debug/captures/console.test.ts",
-    "src/debug/captures/resource-status.test.ts",
-    "src/debug/error-impact.test.ts",
-    "src/density/__tests__/core-followups.test.ts",
-    "src/density/__tests__/measure.metamorphic.test.ts",
-    "src/density/__tests__/repeats.test.ts",
-    "src/idle/__tests__/idle-detection.test.ts",
-    "src/injected/content-dropped.arming.test.ts",
-    "src/injected/navigation-verbs.arming.test.tsx",
-    "src/network/__tests__/tracker.test.ts",
-    "src/react/__tests__/route-change.host-path.test.tsx",
-    "src/react/__tests__/useAutoRegister.explicit-role.test.tsx",
-    "src/react/__tests__/useAutoRegister.test.tsx",
-    "src/react/__tests__/useBuildIdWatcher.test.tsx",
-    "src/react/__tests__/useUIElement.slot-id-ownership.test.tsx",
-    "src/react/__tests__/useUIElement.unregister-at-commit.test.tsx",
-    "src/react/__tests__/useUIRelationship.test.tsx",
-    "src/react/commandHandlers.clickInteractionGuard.test.ts",
-    "src/react/commandHandlers.designEvaluate.test.ts",
-    "src/react/commandHandlers.inlineRedaction.test.ts",
-    "src/react/media-capture.test.ts",
-    "src/react/useCommandRelay.passiveCapture.entry.test.ts",
-    "src/recording/passive-capture.test.ts",
-    "src/scout-integration.test.ts",
-    "src/vision/dom-assertions.smoke.test.ts"
-  ]
+  "exclude": ["node_modules", "dist", "src/native/**"]
 }
