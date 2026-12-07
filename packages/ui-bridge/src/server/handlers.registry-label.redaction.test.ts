@@ -224,7 +224,10 @@ describe('in-page dispatcher scrubs the registry label', () => {
       const wire = JSON.stringify(out);
       expect(wire).toContain(PUBLIC);
       expect(wire).toContain(REDACTED_VALUE);
-      expect(wire).not.toContain('4111');
+      // The secret is a card number with spaces; a bare '4111' can occur by chance in a
+      // timestamp or the random bookmark name (red main 2026-12-07), so match the secret itself.
+      expect(wire).not.toContain(SECRET);
+      expect(wire).not.toContain('4111 1111');
     } finally {
       getGlobalBookmarkStore().delete(name);
     }
