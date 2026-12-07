@@ -308,11 +308,17 @@ export async function primaryClick(
   const clicks = clickCountOf(options?.clickCount);
   const holdMs = perPressHoldMs(options?.holdDuration, clicks);
   for (let detail = 1; detail <= clicks; detail++) {
+    // A throw here stops the click before this press: nothing is left down.
     hooks?.beforeGroup?.();
     sdkDispatch(() => dispatchPrimaryPress(element, point, detail));
     if (holdMs > 0) await sleep(holdMs);
-    hooks?.beforeGroup?.();
-    sdkDispatch(() => dispatchPrimaryRelease(element, point, detail));
+    // A press that went out always gets its release, even when the hook
+    // throws; the throw then propagates and no further press is sent.
+    try {
+      hooks?.beforeGroup?.();
+    } finally {
+      sdkDispatch(() => dispatchPrimaryRelease(element, point, detail));
+    }
   }
 }
 
@@ -321,7 +327,10 @@ export interface PrimaryClickHooks {
   /**
    * Called immediately before each dispatched group: every press, and every
    * release (the group that carries `click`, and `dblclick` after the last),
-   * so after any hold the press waited. A throw stops the click there.
+   * so after any hold the press waited. A throw before a press stops the
+   * click with that press unsent. A throw before a release still sends that
+   * release (a press is never left down) and then stops the click: no later
+   * press is sent, and `primaryClick` rejects with the hook's error.
    */
   beforeGroup?: () => void;
 }

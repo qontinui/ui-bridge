@@ -672,20 +672,76 @@ describe('relay executeCommand — geometry pointer verbs', () => {
     });
   }
 
-  it('a held click runs the hook again after the hold, before the release', async () => {
-    const { mark, types } = withMarks(events);
+  it('a held click runs the hook again only after the hold has elapsed, before the release', async () => {
+    const HOLD = 40;
+    const at: Array<{ what: string; t: number }> = [];
     getGlobalRegistry().registerElement('plot-h', host, {
       geometry: () => reading(),
-      pointerTarget: () => ({ ok: true, ...POINTER_TARGET, beforeDispatch: mark }),
+      pointerTarget: () => ({
+        ok: true,
+        ...POINTER_TARGET,
+        beforeDispatch: () => at.push({ what: 'mark', t: performance.now() }),
+      }),
     });
+    host.addEventListener('pointerdown', () => at.push({ what: 'press', t: performance.now() }));
+    host.addEventListener('pointerup', () => at.push({ what: 'release', t: performance.now() }));
 
     const res = await run('executeElementAction', {
       id: 'plot-h',
-      request: { action: 'click', params: { holdDuration: 30 } },
+      request: { action: 'click', params: { holdDuration: HOLD } },
     });
 
     expect(res.success).toBe(true);
-    expect(types()).toEqual(MARKED_SEQUENCES.click);
+    expect(at.map((e) => e.what)).toEqual(['mark', 'press', 'mark', 'release']);
+    // The second mark came after the hold, not right after the press (a
+    // millisecond of slack for timer rounding).
+    expect(at[2].t - at[1].t).toBeGreaterThanOrEqual(HOLD - 1);
+  });
+
+  it('a hook that throws on the release call still sends the release, and the click fails', async () => {
+    let calls = 0;
+    getGlobalRegistry().registerElement('plot-tr', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: true,
+        ...POINTER_TARGET,
+        beforeDispatch: () => {
+          calls += 1;
+          if (calls === 2) throw new Error('scene gone');
+        },
+      }),
+    });
+
+    const res = await run('executeElementAction', {
+      id: 'plot-tr',
+      request: { action: 'doubleClick' },
+    });
+
+    expect(res.success).toBe(false);
+    // The first press got its release; no second press followed.
+    expect(events).toEqual(expectedAtTarget('click'));
+    expect(calls).toBe(2);
+  });
+
+  it('hoverClick with a hook that always throws sends the enter chain and no press, and fails', async () => {
+    getGlobalRegistry().registerElement('plot-ta', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: true,
+        ...POINTER_TARGET,
+        beforeDispatch: () => {
+          throw new Error('scene gone');
+        },
+      }),
+    });
+
+    const res = await run('executeElementAction', {
+      id: 'plot-ta',
+      request: { action: 'hoverClick', params: { holdMs: 1000 } },
+    });
+
+    expect(res.success).toBe(false);
+    expect(events).toEqual(expectedAtTarget('hover'));
   });
 
   for (const verb of ['hover', 'hoverClick'] as const) {
@@ -701,7 +757,7 @@ describe('relay executeCommand — geometry pointer verbs', () => {
         }),
       });
 
-      await await run('executeElementAction', {
+      await run('executeElementAction', {
         id: 'plot-t',
         request: { action: verb, params: { holdMs: 1000 } },
       });

@@ -1731,11 +1731,10 @@ export class DefaultActionExecutor implements ActionExecutor {
           notDispatched: (err) =>
             err instanceof ElementDisabledError ||
             err instanceof ElementNotVisibleError ||
+            // Also covers `GeometryPointerRefusalError` (a geometry reader
+            // refused the verb; nothing was dispatched, as on the relay),
+            // which subclasses it.
             err instanceof ActionValidationError ||
-            // A geometry reader refused the verb: nothing was dispatched, as
-            // on the relay. (It is an `ActionValidationError` too; named so
-            // the classification does not rest on the class hierarchy.)
-            err instanceof GeometryPointerRefusalError ||
             // A param-gate refusal: the handler never ran.
             err instanceof ParamGateRefusalError ||
             // An unknown verb is refused, not dispatched. Defensive today:
