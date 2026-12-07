@@ -7,8 +7,8 @@
 export { SceneBridge, useSceneRuntime } from './react/SceneBridge';
 export type { SceneBridgeProps } from './react/SceneBridge';
 export { useSceneEntity } from './react/useSceneEntity';
-export { useSceneBusy } from './react/useSceneBusy';
 export type { UseSceneEntityOptions } from './react/useSceneEntity';
+export { useSceneBusy } from './react/useSceneBusy';
 export { useGltfEntities } from './loaders/gltf-entities';
 export type {
   GltfEntitiesOptions,

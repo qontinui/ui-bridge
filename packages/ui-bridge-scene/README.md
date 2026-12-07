@@ -203,9 +203,10 @@ import type { SceneCameraFrameParams } from '@qontinui/ui-bridge-scene';
 ### Waiting for the scene to settle
 
 Each mounted scene registers an idle signal, `scene:<sceneId>`, on its
-registry (core's `registerIdleSignal`), so `GET /control/idle-status` lists it
-and an action's `waitAfter` waits for it, on the server handlers and on the
-relay alike. Its weight is `0.8`, which makes it critical: while it is busy
+registry (core's `registerIdleSignal`). On the server handlers,
+`GET /control/idle-status` lists it and an action's `waitAfter` waits for it;
+the relay lists it in its idle status and waits on it through
+`waitForSignalIdle` and `waitForIdle`. Its weight is `0.8`, which makes it critical: while it is busy
 the composite is not idle, whatever its score.
 
 It is busy while any of these holds:
@@ -215,9 +216,11 @@ It is busy while any of these holds:
   the loop renders by itself (R3F's `frameloop` is not `never`): a frozen
   scene renders only the frames `time.step` and `time.setWorldTime` run before
   they answer, so a camera move on a frozen scene does not read busy.
-  A mark that no frame clears within 1 s (a hidden tab pauses
-  `requestAnimationFrame`) expires, and the status reads
-  `pendingFrameExpired: true` until the next frame.
+  A mark that no frame clears within 1 s (the loop is not ticking; browsers
+  commonly throttle or pause `requestAnimationFrame` in a background tab)
+  expires, and the status reads `pendingFrameExpired: true` until the next
+  frame. A `waitAfter` that returns across an expiry does not say so: read
+  `GET /control/idle-status/scene:<sceneId>` when it matters.
 - **The entity set changed in the last 100 ms** (an entity registered or
   unregistered). The window is wall time, so it settles on a frozen scene too.
 - **The app holds it busy** with `useSceneBusy(active, reason)`. The bridge

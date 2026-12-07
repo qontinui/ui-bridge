@@ -254,6 +254,59 @@ describe('the scene idle signal', () => {
     expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
   });
 
+  it('an entity action that throws or rejects still marks a pending frame', async () => {
+    const s = runningScene();
+    s.runtime.registerEntity({
+      id: 'plot-1',
+      kind: 'plot',
+      label: 'Plot 1',
+      object: new Mesh(),
+      actions: [
+        {
+          id: 'fail',
+          effect: 'write',
+          paramSchema: { type: 'object', properties: {}, additionalProperties: false },
+          handler: () => {
+            throw new Error('half moved');
+          },
+        },
+        {
+          id: 'reject',
+          effect: 'write',
+          paramSchema: { type: 'object', properties: {}, additionalProperties: false },
+          handler: async () => {
+            throw new Error('half moved later');
+          },
+        },
+      ],
+    });
+    await quietWindow();
+    for (const action of ['fail', 'reject']) {
+      expect(await s.signal()).toMatchObject({ idle: true });
+      const answer = (await s.handlers.executeElementAction('scene:city:plot-1', {
+        action,
+        params: {},
+      })) as { data?: { success?: boolean } };
+      expect(answer.data?.success).toBe(false);
+      expect(await s.signal(), action).toMatchObject({ idle: false, pendingFrame: true });
+      s.renderFrame();
+    }
+  });
+
+  it('unmounting a scene with entities announces no busy transition', async () => {
+    const s = runningScene();
+    s.runtime.registerEntity({ id: 'a', kind: 'box', label: 'A', object: new Mesh() });
+    await quietWindow();
+    const signal = s.registry.getIdleSignals()[0];
+    const transitions: boolean[] = [];
+    signal?.onTransition((idle) => transitions.push(idle));
+
+    s.runtime.unmount();
+
+    expect(transitions).toEqual([]);
+    expect(s.registry.getIdleSignals()).toEqual([]);
+  });
+
   for (const frozen of [false, true]) {
     it(`a registration reads busy for the quiet window, then idle (${frozen ? 'frozen' : 'running'} scene)`, async () => {
       const s = runningScene({ timeControl: frozen });

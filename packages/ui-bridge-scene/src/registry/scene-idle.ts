@@ -36,8 +36,8 @@ export const SCENE_QUIET_MS = 100;
 
 /**
  * How long a pending frame may hold the signal busy, in ms. A loop that
- * renders by itself may still not tick (a hidden tab pauses
- * `requestAnimationFrame`, an offscreen canvas never draws), and an unbounded
+ * renders by itself may still not tick (browsers commonly throttle or pause
+ * `requestAnimationFrame` in a background tab), and an unbounded
  * mark would hold this critical signal, and so every composite wait, busy
  * until it times out. Past the ceiling the mark expires and the status says
  * so (`pendingFrameExpired`), so the expiry is never read as a rendered frame.

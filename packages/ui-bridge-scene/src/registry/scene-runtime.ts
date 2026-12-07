@@ -238,12 +238,14 @@ export class SceneRuntime implements MountedScene {
   /** Leave the registry: every entity row, the component, the extensions. */
   unmount(): void {
     if (!this.mounted) return;
+    // The signal goes first: tearing the entities down is not a registration
+    // change any detector should see as busy-then-idle.
+    this.idle?.dispose();
+    this.idle = null;
     for (const id of [...this.entities.keys()]) this.unregisterEntity(id);
     for (const ext of this.extensions.values()) ext.detach?.();
     this.extensions.clear();
     this.registry.unregisterComponent(this.componentId);
-    this.idle?.dispose();
-    this.idle = null;
     unmountScene(this);
     this.gpuWatch?.dispose();
     this.gpuWatch = null;
@@ -267,7 +269,11 @@ export class SceneRuntime implements MountedScene {
    * busy until it renders (D9). Marked only while the loop renders by
    * itself. A frozen scene renders only the frames the dev time control's
    * step and set-time actions run inside themselves, before they answer, so
-   * a mark there would read busy until the scene is resumed. (The time
+   * a mark there would read busy until the scene is resumed.
+   *
+   * Every bridge dispatch that moves the view or the world calls this. A
+   * pointer verb on an entity row will be one once core dispatches pointer
+   * verbs on geometry rows (plan 2026-12-06 Phase 1); it does not yet. (The time
    * control's action ids never appear in this entry: the production-exclusion
    * test counts them in its bundle.)
    */

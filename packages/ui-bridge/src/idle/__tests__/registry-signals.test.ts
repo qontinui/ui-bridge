@@ -106,6 +106,7 @@ async function listedSignals(handlers: ReturnType<typeof createHandlers>): Promi
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 afterEach(() => {
+  delete (globalThis as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
   __resetRelayForTest();
   resetGlobalRegistry();
   document.body.innerHTML = '';
@@ -240,6 +241,58 @@ describe('registered idle signals on the relay detector', () => {
       signals: Record<string, unknown>;
     };
     expect(Object.keys(after.signals)).not.toContain('scene:city');
+  });
+});
+
+describe('the relay detector across a rebuild and a registry replacement', () => {
+  /** The relay's `getIdleStatus` signal names. */
+  async function relaySignals(): Promise<string[]> {
+    const status = (await executeCommand('getIdleStatus', {}, emptyBridge)) as {
+      signals: Record<string, unknown>;
+    };
+    return Object.keys(status.signals);
+  }
+
+  it("the relay's rebuilt detector (its network source changed) still follows the signal", async () => {
+    const signal = new FakeSignal('scene:city', false);
+    getGlobalRegistry().registerIdleSignal(signal);
+    expect(await relaySignals()).toContain('scene:city');
+
+    // The app installs its own network tracker: the relay rebuilds its detector.
+    (globalThis as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = {
+      networkTracker: { onEvent: () => () => undefined },
+    };
+    expect(await relaySignals()).toContain('scene:city');
+
+    let settled = false;
+    const wait = (
+      executeCommand(
+        'waitForSignalIdle',
+        { signal: 'scene:city', timeout: 5000 },
+        emptyBridge
+      ) as Promise<unknown>
+    ).then((answer) => {
+      settled = true;
+      return answer;
+    });
+    for (let i = 0; i < 5; i++) await tick();
+    expect(settled).toBe(false);
+    signal.setIdle(true);
+    expect(await wait).toMatchObject({ idle: true, marker: 'scene:city' });
+    // The destroyed detector's view let go; only the live one listens.
+    expect(signal.listenerCount()).toBe(1);
+  });
+
+  it('the relay follows the new global registry when the old one is replaced', async () => {
+    getGlobalRegistry().registerIdleSignal(new FakeSignal('scene:old'));
+    expect(await relaySignals()).toContain('scene:old');
+
+    resetGlobalRegistry();
+    getGlobalRegistry().registerIdleSignal(new FakeSignal('scene:new'));
+
+    const names = await relaySignals();
+    expect(names).toContain('scene:new');
+    expect(names).not.toContain('scene:old');
   });
 });
 
