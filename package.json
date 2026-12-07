@@ -50,7 +50,6 @@
   "devDependencies": {
     "@eslint-react/eslint-plugin": "^5.7.2",
     "@eslint/js": "^10.0.1",
-    "@qontinui/ui-bridge-auto": "file:../ui-bridge-auto",
     "@types/node": "^20.10.0",
     "esbuild": "^0.27.4",
     "eslint": "^10.3.0",
@@ -64,6 +63,14 @@
     "typescript-eslint": "^8.58.2",
     "vitest": "^4.1.0",
     "yaml": "^2.8.4"
+  },
+  "peerDependencies": {
+    "@qontinui/ui-bridge-auto": "^0.4.0"
+  },
+  "peerDependenciesMeta": {
+    "@qontinui/ui-bridge-auto": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=20.0.0"
