@@ -19,8 +19,10 @@ import { trackElementBbox } from './bbox-tracker';
 import { classString } from '../core/class-name';
 import { computeElementFingerprint } from '../core/element-fingerprint';
 import { isBridgeInvisible } from '../core/registry';
+import { effectiveOpacity, paintParent } from '../core/composed-tree';
+import { visibilityPassOpacityMemo, withVisibilityPass } from '../core/element-state';
 import { isGeometryElement } from '../core/geometry-element';
-import { isInspectorPanelRecord } from '../core/inspector-panel';
+import { isInspectorPanelNode, isInspectorPanelRecord } from '../core/inspector-panel';
 import {
   hasRedactionBoundaryBelow,
   isContentRedacted,
@@ -306,11 +308,25 @@ function getAccessibleLabel(element: HTMLElement): string | undefined {
  * the visibility gate was only preventing legitimate elements from being
  * discoverable.
  *
- * What we still check:
- * - `display: none` — element is not rendered at all
- * - `visibility: hidden` — element is invisible
- * - `opacity: 0` — element is fully transparent
- * - zero width or height — element has no layout box
+ * What it reads, in this order (the first that fails refuses):
+ * - the element's own computed `display: none` — not rendered at all;
+ * - its own computed `visibility: hidden` — invisible. `visibility` is
+ *   inherited, so a `visibility: hidden` ancestor is read here too;
+ * - its own computed `opacity: 0` — fully transparent;
+ * - a zero-width or zero-height bounding box — no layout box. A
+ *   `display: none` ancestor gives the element one;
+ * - an ancestor at `opacity: 0` on its paint-parent chain
+ *   (`core/composed-tree.ts` `paintParent`: the composed, shadow- and
+ *   slot-aware tree) — the ancestor paints its whole subtree away while the
+ *   element's own opacity still reads 1, because `opacity` is not inherited.
+ *   A top-layer element (a modal `<dialog>`, an open popover, a fullscreen
+ *   element) has no paint parent: its ancestors' opacity does not fade it, so
+ *   it is exempt.
+ *
+ * The ancestor read is `computeVisibilityVerdict`'s ancestor arm
+ * (`core/element-state.ts`). Inside a visibility pass (`withVisibilityPass`)
+ * it shares the pass's memo, so each ancestor's style is read once per pass;
+ * outside one it is unmemoised.
  */
 function isElementVisible(element: HTMLElement): boolean {
   const style = window.getComputedStyle(element);
@@ -321,6 +337,20 @@ function isElementVisible(element: HTMLElement): boolean {
 
   const rect = element.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return false;
+
+  // After the cheap own checks, and from the paint parent so the own opacity is
+  // not read twice.
+  const parent = paintParent(element);
+  if (
+    parent &&
+    effectiveOpacity(
+      parent,
+      element.ownerDocument?.defaultView ?? window,
+      visibilityPassOpacityMemo()
+    ) === 0
+  ) {
+    return false;
+  }
 
   return true;
 }
@@ -1161,30 +1191,45 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         registry.getElement(id)?.element === element;
       const isSemantic = (element: HTMLElement) => element.matches(SEMANTIC_CONTENT_SELECTOR);
 
-      // 1. Rows a fresh scan would not register at all.
-      sweep(
-        registeredElementsRef,
-        (element, id) => stillHolds(element, id) && passesRegistrationGate(element),
-        true
-      );
-      sweep(
-        registeredContentElementsRef,
-        (element, id) =>
-          stillHolds(element, id) &&
-          (isSemantic(element) ||
-            (contentEnabled && shouldRegisterContent(element, contentDiscovery))),
-        false
-      );
-      sweep(
-        registeredMediaElementsRef,
-        (element, id) =>
-          stillHolds(element, id) &&
-          mediaEnabled &&
-          shouldRegisterMedia(element, mediaDiscovery, () => false) &&
-          (isMediaCandidate(element) ||
-            (mediaDiscovery?.includeBackgroundImages === true && hasBackgroundImage(element))),
-        false
-      );
+      // 1. Rows a fresh scan would not register at all. Every verdict is read
+      // in ONE visibility pass, and the releases run after it ends: a release
+      // emits `element:unregistered` to subscriber code, which must not run
+      // inside the pass (its memo would outlive a DOM change that code makes).
+      const refusedBy = (
+        ref: typeof registeredElementsRef,
+        keep: (element: HTMLElement, id: string) => boolean
+      ): Set<HTMLElement> => {
+        const refused = new Set<HTMLElement>();
+        ref.current.forEach((id, element) => {
+          if (!keep(element, id)) refused.add(element);
+        });
+        return refused;
+      };
+      const [interactiveRefused, contentRefused, mediaRefused] = withVisibilityPass(() => [
+        refusedBy(
+          registeredElementsRef,
+          (element, id) => stillHolds(element, id) && passesRegistrationGate(element)
+        ),
+        refusedBy(
+          registeredContentElementsRef,
+          (element, id) =>
+            stillHolds(element, id) &&
+            (isSemantic(element) ||
+              (contentEnabled && shouldRegisterContent(element, contentDiscovery)))
+        ),
+        refusedBy(
+          registeredMediaElementsRef,
+          (element, id) =>
+            stillHolds(element, id) &&
+            mediaEnabled &&
+            shouldRegisterMedia(element, mediaDiscovery, () => false) &&
+            (isMediaCandidate(element) ||
+              (mediaDiscovery?.includeBackgroundImages === true && hasBackgroundImage(element)))
+        ),
+      ]);
+      sweep(registeredElementsRef, (element) => !interactiveRefused.has(element), true);
+      sweep(registeredContentElementsRef, (element) => !contentRefused.has(element), false);
+      sweep(registeredMediaElementsRef, (element) => !mediaRefused.has(element), false);
 
       // 2. Rows filed under an id a fresh scan would not give them. Run after
       // step 1 so the holders that left are already gone, and to a fixed
@@ -1733,10 +1778,16 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   /**
    * Whether `element`, waiting for `id`, takes it once it is free — the same
    * tests the hand-over loop in {@link offerAwaitedIds} applies, without its
-   * side effects.
+   * side effects. `admits` is that offer's registration verdict for a stamped
+   * node never registered ({@link shouldRegister}, read in the offer's pass).
    */
   const waiterWouldTake = useCallback(
-    (element: HTMLElement, kind: 'content' | 'interactive', id: string): boolean => {
+    (
+      element: HTMLElement,
+      kind: 'content' | 'interactive',
+      id: string,
+      admits: (element: HTMLElement) => boolean
+    ): boolean => {
       if (kind === 'content') {
         // `registerSemanticContentElement` registers only a node not yet
         // registered whose attribute still names this id.
@@ -1751,11 +1802,11 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         return sameNodeAs(element, record.holderHash);
       }
       if (numbered === undefined && element.getAttribute('data-ui-bridge-id') === id) {
-        return shouldRegister(element);
+        return admits(element);
       }
       return false;
     },
-    [sameNodeAs, shouldRegister]
+    [sameNodeAs]
   );
 
   /**
@@ -1770,6 +1821,38 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   const offerAwaitedIds = useCallback((): void => {
     const registry = bridge?.registry;
     if (!registry || awaitingIdRef.current.size === 0) return;
+    // The registration verdict of each stamped waiter never registered, read in
+    // ONE visibility pass before any id changes hands: a hand-over emits
+    // registry events to subscriber code, which must not run inside the pass.
+    // Only ids a hand-over can reach this offer are read (free, or held by a
+    // node that left or by a scanner row that may be hidden offscreen), so an
+    // id a rendered `useUIElement` holds costs no read. A waiter the loop
+    // reaches without a verdict (its id freed during the offer, or a displaced
+    // holder that joined it) is read unmemoised.
+    const verdicts = withVisibilityPass(() => {
+      const read = new Map<HTMLElement, boolean>();
+      awaitingIdRef.current.forEach((waiters, id) => {
+        const holder = registry.getElement(id);
+        if (holder?.element?.isConnected && holder.origin !== 'auto') return;
+        waiters.forEach((kind, element) => {
+          if (
+            kind === 'interactive' &&
+            !read.has(element) &&
+            !registeredElementsRef.current.has(element) &&
+            element.getAttribute('data-ui-bridge-id') === id
+          ) {
+            read.set(element, passesRegistrationGate(element));
+          }
+        });
+      });
+      return read;
+    });
+    const admits = (element: HTMLElement): boolean => {
+      const verdict = verdicts.get(element);
+      return verdict === undefined
+        ? shouldRegister(element)
+        : verdict && !registeredElementsRef.current.has(element);
+    };
     for (const [id, waiters] of Array.from(awaitingIdRef.current)) {
       for (const [element, kind] of Array.from(waiters)) {
         const holds =
@@ -1795,7 +1878,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           releaseIfDisplaced(id, waiters.keys().next().value as HTMLElement);
         } else if (holder.origin === 'auto' && isOffscreenHidden(holderEl)) {
           for (const [element, kind] of waiters) {
-            if (!isOffscreenHidden(element) && waiterWouldTake(element, kind, id)) {
+            if (!isOffscreenHidden(element) && waiterWouldTake(element, kind, id, admits)) {
               taker = element;
               break;
             }
@@ -1860,7 +1943,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         if (numbered === undefined && element.getAttribute('data-ui-bridge-id') === id) {
           // Stamped with `id` and never registered: register it now, if it is
           // still one the scan would register (visible, not excluded).
-          if (!shouldRegister(element)) continue;
+          if (!admits(element)) continue;
           commitInteractiveRegistration(element, id, false);
           break;
         }
@@ -1874,6 +1957,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     waiterWouldTake,
     sameNodeAs,
     shouldRegister,
+    passesRegistrationGate,
     registerSemanticContentElement,
     commitInteractiveRegistration,
     onUnregister,
@@ -1885,12 +1969,14 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    */
   const processPendingRegistrations = useCallback(() => {
     flushGenRef.current++;
-    pendingRegistrationsRef.current.forEach((element) => {
-      if (shouldRegister(element)) {
-        registerElement(element);
-      }
-    });
+    const pending = Array.from(pendingRegistrationsRef.current);
     pendingRegistrationsRef.current.clear();
+    // Every verdict is read in ONE visibility pass, and the registrations run
+    // after it ends: a registration emits registry events to subscriber code,
+    // which must not run inside the pass (its memo would outlive a DOM change
+    // that code makes). `registerElement` re-checks "already registered".
+    const admitted = withVisibilityPass(() => pending.filter((element) => shouldRegister(element)));
+    admitted.forEach((element) => registerElement(element));
     // A holder its own component unregistered frees an id no removal batch here saw.
     offerAwaitedIds();
     // After registering a batch of elements, refresh ARIA/HTML relationships and drag-drop
@@ -2106,67 +2192,73 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // The prune can free ids live nodes are waiting for.
       offerAwaitedIds();
 
-      // Scan interactive elements
-      const elements = queryAutoRegisterCandidates(rootElement, includeSelectors);
+      // Every verdict below is read in ONE visibility pass (a shared
+      // ancestor's opacity is read once). It only queues: no registry event,
+      // and so no subscriber code, runs inside it. The prune and the offer
+      // above, which do emit, run before it.
+      withVisibilityPass(() => {
+        // Scan interactive elements
+        const elements = queryAutoRegisterCandidates(rootElement, includeSelectors);
 
-      elements.forEach((element) => {
-        if (shouldRegister(element)) {
-          queueRegistration(element);
+        elements.forEach((element) => {
+          if (shouldRegister(element)) {
+            queueRegistration(element);
+          }
+        });
+
+        // Scan content elements
+        if (contentEnabled) {
+          const contentElements = queryContentCandidates(
+            rootElement,
+            contentDiscovery?.includeContentSelectors
+          );
+
+          contentElements.forEach((element) => {
+            if (contentAwaitsRegistration(element)) {
+              queueContentRegistration(element);
+            }
+          });
         }
-      });
 
-      // Scan content elements
-      if (contentEnabled) {
-        const contentElements = queryContentCandidates(
-          rootElement,
-          contentDiscovery?.includeContentSelectors
-        );
-
-        contentElements.forEach((element) => {
-          if (contentAwaitsRegistration(element)) {
+        // Item 1: semantic plain-content elements (`data-ui-bridge-content`).
+        // Always scanned — the attribute is an explicit author opt-in, so it
+        // runs independently of the contentDiscovery flag that gates the
+        // heading/paragraph auto-discovery pass. The attribute value becomes
+        // the snapshot id verbatim inside registerSemanticContentElement.
+        const semanticContentElements =
+          rootElement.querySelectorAll<HTMLElement>(SEMANTIC_CONTENT_SELECTOR);
+        semanticContentElements.forEach((element) => {
+          if (!registeredContentElementsRef.current.has(element)) {
             queueContentRegistration(element);
           }
         });
-      }
 
-      // Item 1: semantic plain-content elements (`data-ui-bridge-content`).
-      // Always scanned — the attribute is an explicit author opt-in, so it
-      // runs independently of the contentDiscovery flag that gates the
-      // heading/paragraph auto-discovery pass. The attribute value becomes
-      // the snapshot id verbatim inside registerSemanticContentElement.
-      const semanticContentElements =
-        rootElement.querySelectorAll<HTMLElement>(SEMANTIC_CONTENT_SELECTOR);
-      semanticContentElements.forEach((element) => {
-        if (!registeredContentElementsRef.current.has(element)) {
-          queueContentRegistration(element);
-        }
-      });
+        // Scan media elements
+        if (mediaEnabled && includeMedia) {
+          const mediaElements = queryMediaCandidates(rootElement);
+          const isMediaRegistered = (el: HTMLElement) => registeredMediaElementsRef.current.has(el);
 
-      // Scan media elements
-      if (mediaEnabled && includeMedia) {
-        const mediaElements = queryMediaCandidates(rootElement);
-        const isMediaRegistered = (el: HTMLElement) => registeredMediaElementsRef.current.has(el);
+          mediaElements.forEach((element) => {
+            if (shouldRegisterMedia(element, mediaDiscovery, isMediaRegistered)) {
+              queueMediaRegistration(element);
+            }
+          });
 
-        mediaElements.forEach((element) => {
-          if (shouldRegisterMedia(element, mediaDiscovery, isMediaRegistered)) {
-            queueMediaRegistration(element);
-          }
-        });
-
-        // Scan CSS background images when enabled
-        if (mediaDiscovery?.includeBackgroundImages) {
-          const maxBg = Math.max(
-            0,
-            (mediaDiscovery.maxMediaElements ?? 200) - registeredMediaElementsRef.current.size
-          );
-          const bgElements = findBackgroundImageElements(rootElement, Math.min(maxBg, 50));
-          for (const el of bgElements) {
-            if (!isMediaRegistered(el)) {
-              queueMediaRegistration(el);
+          // Scan CSS background images when enabled
+          if (mediaDiscovery?.includeBackgroundImages) {
+            const maxBg = Math.max(
+              0,
+              (mediaDiscovery.maxMediaElements ?? 200) - registeredMediaElementsRef.current.size
+            );
+            const bgElements = findBackgroundImageElements(rootElement, Math.min(maxBg, 50));
+            for (const el of bgElements) {
+              if (!isMediaRegistered(el)) {
+                queueMediaRegistration(el);
+              }
             }
           }
         }
-      }
+      });
 
       // Every scan ends with a content pass either measured here or armed, so a
       // pending count (mount, or after a route-change reset) never waits forever.
@@ -2199,6 +2291,76 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   );
 
   /**
+   * Queue `target` and every candidate under it that a fresh scan would register
+   * now (interactive, discovered and semantic content, media). Two paths run it,
+   * each inside a visibility pass: the attribute arm of {@link handleMutations}
+   * (a class, style or `hidden` change may reveal them), and the end-of-fade
+   * rescan (an opacity transition or an animation ended on `target`). It only
+   * queues: no registry event is emitted.
+   */
+  const queueRevealed = useCallback(
+    (target: HTMLElement): void => {
+      // Rescan the target and its descendants for newly-visible interactive elements
+      if (shouldRegister(target)) {
+        queueRegistration(target);
+      }
+      const descendants = queryAutoRegisterCandidates(target, includeSelectors);
+      descendants.forEach((descendant) => {
+        if (shouldRegister(descendant)) {
+          queueRegistration(descendant);
+        }
+      });
+
+      // Content discovery for newly-visible elements
+      if (contentEnabled) {
+        if (contentAwaitsRegistration(target)) {
+          queueContentRegistration(target);
+        }
+        const contentDescendants = queryContentCandidates(
+          target,
+          contentDiscovery?.includeContentSelectors
+        );
+        contentDescendants.forEach((descendant) => {
+          if (contentAwaitsRegistration(descendant)) {
+            queueContentRegistration(descendant);
+          }
+        });
+      }
+
+      // Item 1 — semantic content (`data-ui-bridge-content`). Always
+      // scanned, independent of the contentDiscovery flag.
+      if (target.hasAttribute(UI_BRIDGE_CONTENT_ATTR)) {
+        if (!registeredContentElementsRef.current.has(target)) {
+          queueContentRegistration(target);
+        }
+      }
+      const semanticDescendants = target.querySelectorAll<HTMLElement>(SEMANTIC_CONTENT_SELECTOR);
+      semanticDescendants.forEach((descendant) => {
+        if (!registeredContentElementsRef.current.has(descendant)) {
+          queueContentRegistration(descendant);
+        }
+      });
+
+      // Media discovery for newly-visible elements (and a changed `src`,
+      // `srcset` or image-slot marker — see the observer's attributeFilter).
+      if (mediaEnabled) {
+        queueMediaSubtree(target);
+      }
+    },
+    [
+      shouldRegister,
+      queueRegistration,
+      includeSelectors,
+      contentEnabled,
+      contentAwaitsRegistration,
+      queueContentRegistration,
+      contentDiscovery,
+      mediaEnabled,
+      queueMediaSubtree,
+    ]
+  );
+
+  /**
    * Handle mutations
    */
   const handleMutations = useCallback(
@@ -2207,149 +2369,15 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       let contentRowsFreed = 0;
       let refusedRemoved = false;
       const dropped = droppedContentElementsRef.current;
+
+      // Removed nodes first, for the whole batch: an unregistration emits
+      // `element:unregistered` to subscriber code, which must not run inside
+      // the visibility pass below (its memo would outlive a DOM change that
+      // code makes). The observer delivers a batch after every change in it, so
+      // the arms below read the final DOM either way, and a node removed and
+      // re-added within the batch (a move) is still unregistered before the
+      // added arm queues it again.
       mutations.forEach((mutation) => {
-        // The debug inspector panel's own DOM (its root's `pointer-events`
-        // toggle, its re-renders) is not page activity: it never triggers a
-        // re-scan or a registration. Its removed nodes are still unregistered
-        // below, so the registry never keeps a detached element.
-        const panelRecord = isInspectorPanelRecord(mutation);
-        // Handle attribute changes that may reveal hidden elements
-        if (
-          !panelRecord &&
-          mutation.type === 'attributes' &&
-          mutation.target.nodeType === Node.ELEMENT_NODE
-        ) {
-          const target = mutation.target as HTMLElement;
-          // Rescan the target and its descendants for newly-visible interactive elements
-          if (shouldRegister(target)) {
-            queueRegistration(target);
-          }
-          const descendants = queryAutoRegisterCandidates(target, includeSelectors);
-          descendants.forEach((descendant) => {
-            if (shouldRegister(descendant)) {
-              queueRegistration(descendant);
-            }
-          });
-
-          // Content discovery for newly-visible elements
-          if (contentEnabled) {
-            if (contentAwaitsRegistration(target)) {
-              queueContentRegistration(target);
-            }
-            const contentDescendants = queryContentCandidates(
-              target,
-              contentDiscovery?.includeContentSelectors
-            );
-            contentDescendants.forEach((descendant) => {
-              if (contentAwaitsRegistration(descendant)) {
-                queueContentRegistration(descendant);
-              }
-            });
-          }
-
-          // Item 1 — semantic content (`data-ui-bridge-content`). Always
-          // scanned, independent of the contentDiscovery flag.
-          if (target.hasAttribute(UI_BRIDGE_CONTENT_ATTR)) {
-            if (!registeredContentElementsRef.current.has(target)) {
-              queueContentRegistration(target);
-            }
-          }
-          const semanticDescendants =
-            target.querySelectorAll<HTMLElement>(SEMANTIC_CONTENT_SELECTOR);
-          semanticDescendants.forEach((descendant) => {
-            if (!registeredContentElementsRef.current.has(descendant)) {
-              queueContentRegistration(descendant);
-            }
-          });
-
-          // Media discovery for newly-visible elements (and a changed `src`,
-          // `srcset` or image-slot marker — see the observer's attributeFilter).
-          if (mediaEnabled) {
-            queueMediaSubtree(target);
-          }
-        }
-
-        // Handle added nodes
-        mutation.addedNodes.forEach((node) => {
-          if (panelRecord) return;
-          if (node.nodeType === Node.ELEMENT_NODE) {
-            const element = node as HTMLElement;
-
-            // Check the element itself for interactive registration
-            if (shouldRegister(element)) {
-              queueRegistration(element);
-            }
-
-            // Check descendants for interactive registration
-            const descendants = queryAutoRegisterCandidates(element, includeSelectors);
-            descendants.forEach((descendant) => {
-              if (shouldRegister(descendant)) {
-                queueRegistration(descendant);
-              }
-            });
-
-            // Deferred re-scan for lazy-loaded subtrees: elements inside
-            // React.lazy/Suspense may not be visible during the initial mutation
-            // callback because layout hasn't been computed yet. Schedule re-scans
-            // after animation frames and a delayed scan to catch Suspense resolutions.
-            if (descendants.length > 0 || element.childElementCount > 3) {
-              const doRescan = () => {
-                const retryDescendants = queryAutoRegisterCandidates(element, includeSelectors);
-                retryDescendants.forEach((descendant) => {
-                  if (shouldRegister(descendant)) {
-                    queueRegistration(descendant);
-                  }
-                });
-              };
-              // Immediate rAF for fast mounts
-              requestAnimationFrame(doRescan);
-              // Delayed re-scan for Suspense boundaries that resolve after fallback
-              setTimeout(doRescan, 500);
-            }
-
-            // Content discovery for added nodes
-            if (contentEnabled) {
-              // Check the element itself
-              if (contentAwaitsRegistration(element)) {
-                queueContentRegistration(element);
-              }
-
-              // Check descendants
-              const contentDescendants = queryContentCandidates(
-                element,
-                contentDiscovery?.includeContentSelectors
-              );
-              contentDescendants.forEach((descendant) => {
-                if (contentAwaitsRegistration(descendant)) {
-                  queueContentRegistration(descendant);
-                }
-              });
-            }
-
-            // Item 1 — semantic content registration for added nodes.
-            // Always runs, independent of contentDiscovery.enabled.
-            if (element.hasAttribute(UI_BRIDGE_CONTENT_ATTR)) {
-              if (!registeredContentElementsRef.current.has(element)) {
-                queueContentRegistration(element);
-              }
-            }
-            const semanticContentDescendants =
-              element.querySelectorAll<HTMLElement>(SEMANTIC_CONTENT_SELECTOR);
-            semanticContentDescendants.forEach((descendant) => {
-              if (!registeredContentElementsRef.current.has(descendant)) {
-                queueContentRegistration(descendant);
-              }
-            });
-
-            // Media discovery for added nodes — the element itself and its
-            // subtree, background images included when enabled.
-            if (mediaEnabled) {
-              queueMediaSubtree(element);
-            }
-          }
-        });
-
-        // Handle removed nodes
         mutation.removedNodes.forEach((node) => {
           if (node.nodeType === Node.ELEMENT_NODE) {
             const element = node as HTMLElement;
@@ -2390,6 +2418,104 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         });
       });
 
+      // Every verdict the attribute and added arms read is read in ONE
+      // visibility pass (a shared ancestor's opacity is read once per batch).
+      // Both arms only queue.
+      withVisibilityPass(() => {
+        mutations.forEach((mutation) => {
+          // The debug inspector panel's own DOM (its root's `pointer-events`
+          // toggle, its re-renders) is not page activity: it never triggers a
+          // re-scan or a registration. Its removed nodes are still unregistered
+          // above, so the registry never keeps a detached element.
+          if (isInspectorPanelRecord(mutation)) return;
+          // Handle attribute changes that may reveal hidden elements
+          if (mutation.type === 'attributes' && mutation.target.nodeType === Node.ELEMENT_NODE) {
+            queueRevealed(mutation.target as HTMLElement);
+          }
+
+          // Handle added nodes
+          mutation.addedNodes.forEach((node) => {
+            if (node.nodeType === Node.ELEMENT_NODE) {
+              const element = node as HTMLElement;
+
+              // Check the element itself for interactive registration
+              if (shouldRegister(element)) {
+                queueRegistration(element);
+              }
+
+              // Check descendants for interactive registration
+              const descendants = queryAutoRegisterCandidates(element, includeSelectors);
+              descendants.forEach((descendant) => {
+                if (shouldRegister(descendant)) {
+                  queueRegistration(descendant);
+                }
+              });
+
+              // Deferred re-scan for lazy-loaded subtrees: elements inside
+              // React.lazy/Suspense may not be visible during the initial mutation
+              // callback because layout hasn't been computed yet. Schedule re-scans
+              // after animation frames and a delayed scan to catch Suspense resolutions.
+              // Each re-scan is its own visibility pass; it only queues.
+              if (descendants.length > 0 || element.childElementCount > 3) {
+                const doRescan = () =>
+                  withVisibilityPass(() => {
+                    const retryDescendants = queryAutoRegisterCandidates(element, includeSelectors);
+                    retryDescendants.forEach((descendant) => {
+                      if (shouldRegister(descendant)) {
+                        queueRegistration(descendant);
+                      }
+                    });
+                  });
+                // Immediate rAF for fast mounts
+                requestAnimationFrame(doRescan);
+                // Delayed re-scan for Suspense boundaries that resolve after fallback
+                setTimeout(doRescan, 500);
+              }
+
+              // Content discovery for added nodes
+              if (contentEnabled) {
+                // Check the element itself
+                if (contentAwaitsRegistration(element)) {
+                  queueContentRegistration(element);
+                }
+
+                // Check descendants
+                const contentDescendants = queryContentCandidates(
+                  element,
+                  contentDiscovery?.includeContentSelectors
+                );
+                contentDescendants.forEach((descendant) => {
+                  if (contentAwaitsRegistration(descendant)) {
+                    queueContentRegistration(descendant);
+                  }
+                });
+              }
+
+              // Item 1 — semantic content registration for added nodes.
+              // Always runs, independent of contentDiscovery.enabled.
+              if (element.hasAttribute(UI_BRIDGE_CONTENT_ATTR)) {
+                if (!registeredContentElementsRef.current.has(element)) {
+                  queueContentRegistration(element);
+                }
+              }
+              const semanticContentDescendants =
+                element.querySelectorAll<HTMLElement>(SEMANTIC_CONTENT_SELECTOR);
+              semanticContentDescendants.forEach((descendant) => {
+                if (!registeredContentElementsRef.current.has(descendant)) {
+                  queueContentRegistration(descendant);
+                }
+              });
+
+              // Media discovery for added nodes — the element itself and its
+              // subtree, background images included when enabled.
+              if (mediaEnabled) {
+                queueMediaSubtree(element);
+              }
+            }
+          });
+        });
+      });
+
       // A removal can free an id a live node is waiting for (ui-bridge#372).
       offerAwaitedIds();
 
@@ -2412,6 +2538,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       contentAwaitsRegistration,
       shouldRegister,
       queueRegistration,
+      queueRevealed,
       unregisterElement,
       includeSelectors,
       contentEnabled,
@@ -2481,6 +2608,29 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       attributeFilter: ['class', 'style', 'hidden', 'src', 'srcset', IMAGE_SLOT_ATTR],
     });
 
+    // End-of-fade rescan. The attribute arm reads style inside the observer's
+    // callback, where a CSS fade still reads `opacity: 0` (a transitioned
+    // reveal; a keyframe fade-in on mount reads 0 there and a frame later), so
+    // a control the fade reveals, its own opacity or an ancestor's, would wait
+    // for the next route change or forced hover. When an opacity transition or
+    // any animation ends, the element it ran on gets the attribute arm's
+    // rescan, in one visibility pass. The inspector panel's own nodes are
+    // skipped, as the attribute arm skips their records. Heard in the capture
+    // phase, so a handler below the root that stops the event's propagation (a
+    // React `onTransitionEnd` at the app's container) does not hide it.
+    const handleFadeEnd = (event: Event): void => {
+      if (event.type === 'transitionend' && (event as TransitionEvent).propertyName !== 'opacity') {
+        return;
+      }
+      const target = event.target as Node | null;
+      if (!target || target.nodeType !== Node.ELEMENT_NODE || isInspectorPanelNode(target)) {
+        return;
+      }
+      withVisibilityPass(() => queueRevealed(target as HTMLElement));
+    };
+    rootElement.addEventListener('transitionend', handleFadeEnd, true);
+    rootElement.addEventListener('animationend', handleFadeEnd, true);
+
     // Re-evaluate what THIS hook registered, then re-scan the whole tree. The
     // registry is never cleared here: rows other owners put there (a
     // `useUIElement`, the injected seeder, a second hook instance), components,
@@ -2543,6 +2693,8 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
 
     return () => {
       observer.disconnect();
+      rootElement.removeEventListener('transitionend', handleFadeEnd, true);
+      rootElement.removeEventListener('animationend', handleFadeEnd, true);
       window.removeEventListener('ui-bridge-auth-complete', handleAuthComplete);
       window.removeEventListener('ui-bridge-route-change', handleRouteChange);
       uninstallRescanner();
@@ -2615,6 +2767,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     scanAndRegister,
     revalidateOwnRows,
     handleMutations,
+    queueRevealed,
     flushPendingDiscovery,
   ]);
 }

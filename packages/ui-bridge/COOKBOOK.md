@@ -248,8 +248,10 @@ Conditions:
   what it revealed under `forcedHover`, and holds it until `unhover`, the next
   `hover`, a completed write-class action such as the `click`, or `holdMs`.
   A control hidden by its OWN style at rest (`opacity-0 group-hover:opacity-100`,
-  `hidden group-hover:block`) is not registered until then: the hover registers
-  it and lists it in `revealed` with `appeared: true` and the id to click.
+  `hidden group-hover:block`), or inside a container an `opacity-0` paints away
+  (a `group-hover:opacity-100` toolbar wrapper), is not registered until then:
+  the hover registers it and lists it in `revealed` with `appeared: true` and
+  the id to click.
 - `text-matches` — element exists AND its label/aria-label/title/textContent
   contains `text_match` (pass as a sibling field).
 
@@ -576,8 +578,8 @@ refused: what the hover reveals is then UNKNOWN-complete.
 
 **Controls the hover reveals are registered by it.** Discovery admits only an
 element that draws, so a control hidden by its own `opacity-0` / `hidden` /
-`invisible` has no id at rest, and a pure-CSS reveal changes nothing discovery
-watches. So the hover asks the registry for a discovery rescan twice: before it
+`invisible`, or by an `opacity-0` ancestor on its paint-parent chain, has no id
+at rest, and a pure-CSS reveal changes nothing discovery watches. So the hover asks the registry for a discovery rescan twice: before it
 reads the `before` values (everything admissible at rest joins the baseline and
 is never reported as revealed) and after the settle (what the hover made
 admissible is registered now). Such a control is in `revealed` with
@@ -616,8 +618,14 @@ like the other values (`drift` names it). The same product makes the canonical
 `state.visible` false (`visibilityReason: 'hidden'`) for such a control, so
 `find` with `include_hidden: false`, `waitFor visible` and the action `visible`
 wait no longer call it visible while it paints nothing. `opacityHidden` still
-means the element's OWN opacity is 0, discovery still admits on own opacity, and
-the action render check and the `clickable` condition stay opacity-blind. The
+means the element's OWN opacity is 0, and the action render check and the
+`clickable` condition stay opacity-blind. Discovery reads the same product: it
+refuses a control under an `opacity-0` ancestor on its paint-parent chain (a
+top-layer element exempt), registers it once that ancestor's opacity settles
+above 0 (an attribute change, the end of an opacity transition or of an
+animation, or a forced hover's rescan), and a persistent element
+(`persistWhileMounted`, `data-ui-bridge-persist="true"`) still bypasses the
+gate. The
 snapshot row's top-level `visible` is a bounding-box hint and is unchanged; read
 `state.visible`.
 
