@@ -16,7 +16,7 @@
  * does not resolve to the host canvas") is the `find()` test below.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import type { CustomAction, ElementState, GeometryReading } from '../core/types';
 import { READING_STATE_RECT, makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
@@ -646,33 +646,51 @@ describe('DefaultActionExecutor — geometry pointer verbs', () => {
     });
   }
 
-  it('a held click runs the hook again only after the hold has elapsed, before the release', async () => {
-    const HOLD = 40;
-    const at: Array<{ what: string; t: number }> = [];
-    registry.registerElement('plot-h', host, {
-      geometry: () => reading(),
-      pointerTarget: () => ({
-        ok: true,
-        ...POINTER_TARGET,
-        beforeDispatch: () => at.push({ what: 'mark', t: performance.now() }),
-      }),
-    });
-    host.addEventListener('pointerdown', () => at.push({ what: 'press', t: performance.now() }));
-    host.addEventListener('pointerup', () => at.push({ what: 'release', t: performance.now() }));
+  it('a held click runs the hook again only once the hold has elapsed, right before the release', async () => {
+    // Fake timers from the press on: the hold is the `setTimeout` scheduled
+    // right after it, so the order is decided by advancing virtual time,
+    // never by wall-clock slack. (Installed at the press, so the door's own
+    // pre-dispatch waits run on real timers.)
+    try {
+      const HOLD = 40;
+      const at: string[] = [];
+      registry.registerElement('plot-h', host, {
+        geometry: () => reading(),
+        pointerTarget: () => ({
+          ok: true,
+          ...POINTER_TARGET,
+          beforeDispatch: () => at.push('mark'),
+        }),
+      });
+      let pressed!: () => void;
+      const press = new Promise<void>((resolve) => (pressed = resolve));
+      host.addEventListener('pointerdown', () => {
+        at.push('press');
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        pressed();
+      });
+      host.addEventListener('pointerup', () => at.push('release'));
 
-    const res = await executor.executeAction('plot-h', {
-      action: 'click',
-      params: { holdDuration: HOLD },
-    });
+      const pending = executor.executeAction('plot-h', {
+        action: 'click',
+        params: { holdDuration: HOLD },
+      });
+      await press;
+      expect(at).toEqual(['mark', 'press']);
 
-    expect(res.success).toBe(true);
-    expect(at.map((e) => e.what)).toEqual(['mark', 'press', 'mark', 'release']);
-    // The second mark came after the hold, not right after the press (a
-    // millisecond of slack for timer rounding).
-    expect(at[2].t - at[1].t).toBeGreaterThanOrEqual(HOLD - 1);
+      await vi.advanceTimersByTimeAsync(HOLD - 1);
+      expect(at).toEqual(['mark', 'press']);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(at).toEqual(['mark', 'press', 'mark', 'release']);
+      await vi.runAllTimersAsync();
+      expect((await pending).success).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it('a hook that throws on the release call still sends the release, and the click fails', async () => {
+  it('a hook that throws before the first release sends only its button-up pair, and the click fails', async () => {
     let calls = 0;
     registry.registerElement('plot-tr', host, {
       geometry: () => reading(),
@@ -689,11 +707,42 @@ describe('DefaultActionExecutor — geometry pointer verbs', () => {
     const res = await executor.executeAction('plot-tr', { action: 'doubleClick' });
 
     expect(res.success).toBe(false);
-    // The first press got its release; no second press followed.
-    expect(events).toEqual(expectedAtTarget('click'));
+    // The press was not left down, nothing activated, no second press followed.
+    expect(events.map((e) => e.type)).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup']);
     expect(calls).toBe(2);
   });
 
+  it('a hook that throws before the second release sends the first click whole, then the second press and only its button-up pair', async () => {
+    let calls = 0;
+    registry.registerElement('plot-tr4', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: true,
+        ...POINTER_TARGET,
+        beforeDispatch: () => {
+          calls += 1;
+          if (calls === 4) throw new Error('scene gone');
+        },
+      }),
+    });
+
+    const res = await executor.executeAction('plot-tr4', { action: 'doubleClick' });
+
+    expect(res.success).toBe(false);
+    expect(events.map((e) => e.type)).toEqual([
+      ...POINTER_SEQUENCES.click,
+      'pointerdown',
+      'mousedown',
+      'pointerup',
+      'mouseup',
+    ]);
+    expect(events.filter((e) => e.type === 'click')).toHaveLength(1);
+    expect(events.some((e) => e.type === 'dblclick')).toBe(false);
+    expect(calls).toBe(4);
+  });
+
+  // A regression pin for the pre-press path: a hook throwing before the
+  // click's first press. It held before the release-path changes too.
   it('hoverClick with a hook that always throws sends the enter chain and no press, and fails', async () => {
     registry.registerElement('plot-ta', host, {
       geometry: () => reading(),

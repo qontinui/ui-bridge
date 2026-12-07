@@ -271,6 +271,18 @@ function dispatchPrimaryRelease(element: Element, point: ClientPoint, detail: nu
   if (detail === 2) element.dispatchEvent(createMouseEvent('dblclick', point, released));
 }
 
+/**
+ * Only the button-up pair of a release at `point` (`pointerup`, `mouseup`,
+ * `buttons: 0`), with no `click` and no `dblclick`: what an aborted click
+ * sends so a press it sent is not left down, without activating anything.
+ * Runs only inside `sdkDispatch` (SCOPED_ONLY_FUNCTIONS), as the release does.
+ */
+function dispatchPrimaryButtonUp(element: Element, point: ClientPoint, detail: number): void {
+  const released = { button: 0, buttons: 0, detail };
+  element.dispatchEvent(createPointerEvent('pointerup', point, released));
+  element.dispatchEvent(createMouseEvent('mouseup', point, released));
+}
+
 /** One click with no hold: the press and the release, back to back. Runs only inside `sdkDispatch`. */
 function dispatchPrimaryClick(element: Element, point: ClientPoint): void {
   dispatchPrimaryPress(element, point, 1);
@@ -312,13 +324,17 @@ export async function primaryClick(
     hooks?.beforeGroup?.();
     sdkDispatch(() => dispatchPrimaryPress(element, point, detail));
     if (holdMs > 0) await sleep(holdMs);
-    // A press that went out always gets its release, even when the hook
-    // throws; the throw then propagates and no further press is sent.
+    // A press that went out is never left down. When the hook throws here,
+    // only the button-up pair is sent (no `click`, no `dblclick`: the action
+    // fails, so nothing may have activated), and the throw propagates, so no
+    // further press is sent.
     try {
       hooks?.beforeGroup?.();
-    } finally {
-      sdkDispatch(() => dispatchPrimaryRelease(element, point, detail));
+    } catch (error) {
+      sdkDispatch(() => dispatchPrimaryButtonUp(element, point, detail));
+      throw error;
     }
+    sdkDispatch(() => dispatchPrimaryRelease(element, point, detail));
   }
 }
 
@@ -328,9 +344,11 @@ export interface PrimaryClickHooks {
    * Called immediately before each dispatched group: every press, and every
    * release (the group that carries `click`, and `dblclick` after the last),
    * so after any hold the press waited. A throw before a press stops the
-   * click with that press unsent. A throw before a release still sends that
-   * release (a press is never left down) and then stops the click: no later
-   * press is sent, and `primaryClick` rejects with the hook's error.
+   * click with that press unsent. A throw before a release sends only that
+   * release's button-up pair (`pointerup`, `mouseup`; no `click`, no
+   * `dblclick`, so nothing activates and a press is never left down) and
+   * then stops the click: no later press is sent, and `primaryClick` rejects
+   * with the hook's error.
    */
   beforeGroup?: () => void;
 }
