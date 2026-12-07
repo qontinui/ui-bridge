@@ -261,6 +261,8 @@ export interface ObserveOptions {
    * from the registry (not {@link SeedResult.registered}) so it reflects removals
    * too. Content rows do NOT count: a `<h1>Loading…</h1>` splash must not read as
    * the page having arrived, and a text-only page keeps its typed BLOCKED answer.
+   * Not called for a reseed only the blocker watch asked for that changed
+   * nothing (it seeded nothing, and the count is the one last reported).
    */
   onSeed?: (elementCount: number) => void;
 }
@@ -283,12 +285,17 @@ export function observeAndSeed(
   const debounceMs = options.debounceMs ?? 100;
   const onSeed = options.onSeed;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  // Whether the observer asked for the pending reseed (else only the watch did).
+  let observerAsked = false;
   const runReseed = () => {
     timer = null;
-    reseed();
+    const watchOnly = !observerAsked;
+    observerAsked = false;
+    reseed(watchOnly);
   };
   // The observer's debounce: each page change restarts it.
   const scheduleReseed = () => {
+    observerAsked = true;
     if (timer) clearTimeout(timer);
     timer = setTimeout(runReseed, debounceMs);
   };
@@ -305,9 +312,17 @@ export function observeAndSeed(
   // watch schedules.
   const watch = createBlockerWatch(root, scheduleWatchedReseed);
 
-  const reseed = () => {
+  let reportedCount: number | null = null;
+  const reseed = (watchOnly = false) => {
     const result = seedRegistryFromDom(registry, root, { tracked, watch });
-    onSeed?.(registry.getAllElements().filter((e) => e.category !== 'content').length);
+    const count = registry.getAllElements().filter((e) => e.category !== 'content').length;
+    // A reseed only the watch asked for that changed nothing is not page
+    // activity. Reported, it would restart the settle tracker's quiet window
+    // once per debounce for as long as a watched tree keeps changing (an
+    // attribute ticking in a shadow tree), holding settle to its cap.
+    if (watchOnly && result.registered === 0 && count === reportedCount) return result;
+    reportedCount = count;
+    onSeed?.(count);
     return result;
   };
 
