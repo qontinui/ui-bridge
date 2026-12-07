@@ -27,14 +27,24 @@ export interface SceneWorldClock {
 export type SceneActionEffect = 'read' | 'write' | 'destructive';
 
 /**
- * One custom action on a scene entity. `effect` is required by the type, so
- * every entity action reaches the wire with its safety class declared.
+ * One custom action on a scene entity. `effect` and `paramSchema` are required
+ * by the type, so every entity action reaches the wire with its safety class
+ * and its parameter contract declared.
  */
 export interface SceneEntityAction {
   id: string;
   label?: string;
   description?: string;
   effect: SceneActionEffect;
+  /**
+   * JSON Schema for the action's params. Required: an agent reads it on the
+   * entity's row (`GET /control/element/scene:<sceneId>:<entityId>`), and every
+   * door that dispatches the action validates the call against it before the
+   * handler runs, in the host's `paramValidation` mode (core's
+   * `gateActionParams`). A parameterless action declares
+   * `{ type: 'object', properties: {}, additionalProperties: false }`.
+   */
+  paramSchema: Record<string, unknown>;
   handler: (params?: unknown, options?: { signal?: AbortSignal }) => unknown | Promise<unknown>;
 }
 

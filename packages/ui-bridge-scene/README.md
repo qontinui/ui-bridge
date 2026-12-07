@@ -32,7 +32,15 @@ function Plot({ id, x }: { id: string; x: number }) {
     id,
     kind: 'plot',
     label: `Plot ${id}`,
-    actions: [{ id: 'inspect', effect: 'read', handler: () => ({ id }) }],
+    actions: [
+      {
+        id: 'inspect',
+        effect: 'read',
+        // A parameterless action still declares its (empty) params.
+        paramSchema: { type: 'object', properties: {}, additionalProperties: false },
+        handler: () => ({ id }),
+      },
+    ],
   });
   return (
     <mesh ref={ref} position={[x, 0.5, 0]}>
@@ -55,7 +63,17 @@ export function City() {
 ```
 
 Each entity is the element `scene:<sceneId>:<entityId>`. Every action's
-`effect` (`read`, `write` or `destructive`) is required.
+`effect` (`read`, `write` or `destructive`) and `paramSchema` are required.
+
+`paramSchema` is a JSON Schema for the action's params. It is served verbatim
+on the entity's row — `GET /control/element/scene:<sceneId>:<entityId>` lists
+each custom action with its `paramSchema` — so an agent reads the contract
+before it calls. Every door that dispatches the action (the HTTP element action
+and the relay) validates the call against it before the handler runs, in the
+host's param-validation mode (`setDefaultParamValidationMode` in
+`@qontinui/ui-bridge`; `warn` by default). Under `enforce`, an invalid call is
+refused with `UB-ACTION-REJECTED` and `failureDetails.invalidParams`, and the
+handler never runs. A changed schema re-registers the entity's row.
 
 ### Auto-registering loaded content
 

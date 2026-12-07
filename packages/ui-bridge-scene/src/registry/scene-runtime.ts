@@ -259,6 +259,7 @@ export class SceneRuntime implements MountedScene {
           label: a.label,
           description: a.description,
           effect: a.effect,
+          paramSchema: a.paramSchema,
           handler: a.handler,
         },
       ])
