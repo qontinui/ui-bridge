@@ -113,7 +113,8 @@ A node's `extras.bridge` may carry `id`, `kind` and `label`:
   stay), and they are cut to 200 characters.
 - **Actions.** `actions` (a list, or a function of the node) attaches custom
   actions to every auto entity. Only `effect: 'read'` actions may be attached;
-  any other throws. The walk validates every node before it registers any, so
+  any other throws. Each declares its `paramSchema`, as every entity action
+  does, and the schema reaches the auto entity's row. The walk validates every node before it registers any, so
   a throw (from an option, `select` or `actions`) leaves nothing registered.
 - **Rows** read `registration: 'auto'` in the `scenes` block, and
   `useSceneEntity` rows read `'declared'`.
