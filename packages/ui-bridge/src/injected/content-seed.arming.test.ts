@@ -200,6 +200,42 @@ it("a promotion removes only its own content row: another node's row that has si
   expect(tracked.get(th)).toBe('total-2');
 });
 
+it("an element whose held id now names another node's control, or no row, is seeded as new once it becomes a control", () => {
+  document.body.innerHTML =
+    '<div id="app"><table><tr>' +
+    '<th id="t" data-content-id="total">Total</th><th id="u" data-content-id="sum">Sum</th>' +
+    '</tr></table></div>';
+  const app = document.getElementById('app')!;
+  const [th, u] = ['t', 'u'].map((id) => document.getElementById(id)!);
+  const registry = new UIBridgeRegistry();
+  const tracked = new Map<HTMLElement, string>();
+  seedRegistryFromDom(registry, app, { tracked });
+  expect(registry.getElement('total')?.element).toBe(th);
+  expect(registry.getElement('sum')?.element).toBe(u);
+
+  // Another registrar gives `total` to a control outside the seeder's root, and
+  // removes `sum`'s row outright; this seeder's mappings still name both ids.
+  const control = document.createElement('button');
+  control.textContent = 'Recalculate';
+  document.body.appendChild(control);
+  registry.unregisterElement('total', undefined, th);
+  registry.registerElement('total', control, { label: 'Recalculate' });
+  registry.unregisterElement('sum', undefined, u);
+  for (const cell of [th, u]) {
+    cell.setAttribute('tabindex', '0');
+    cell.setAttribute('role', 'button');
+  }
+  seedRegistryFromDom(registry, app, { tracked });
+
+  const rowsOf = (element: HTMLElement) =>
+    registry.getAllElements().filter((e) => e.element === element);
+  expect(registry.getElement('total')?.element).toBe(control);
+  expect(rowsOf(th).map((e) => [e.id, e.category === 'content'])).toEqual([['total-2', false]]);
+  expect(rowsOf(u).map((e) => [e.id, e.category === 'content'])).toEqual([['sum', false]]);
+  expect(tracked.get(th)).toBe('total-2');
+  expect(tracked.get(u)).toBe('sum');
+});
+
 it('an authored content id does not rename a control that was never a content row', () => {
   const registry = seed(
     '<p data-content-id="total">$5</p><button data-content-id="total">Recalculate</button>'
