@@ -633,13 +633,29 @@ describe('relay executeCommand — geometry pointer verbs', () => {
 
   for (const verb of GEOMETRY_POINTER_VERBS) {
     it(`a geometry ${verb} with params.modifiers carries them on every dispatched event, at the reader's point`, async () => {
-      const seen: Array<{ type: string; x: number; y: number; shift: boolean; ctrl: boolean }> = [];
+      const seen: Array<{
+        type: string;
+        x: number;
+        y: number;
+        shift: boolean;
+        ctrl: boolean;
+        alt: boolean;
+        meta: boolean;
+      }> = [];
       // A type a verb repeats (doubleClick's two clicks) gets one listener.
       for (const type of new Set(POINTER_SEQUENCES[verb])) {
         host.addEventListener(type, (e) => {
           if (e.target !== host) return;
           const m = e as MouseEvent;
-          seen.push({ type, x: m.clientX, y: m.clientY, shift: m.shiftKey, ctrl: m.ctrlKey });
+          seen.push({
+            type,
+            x: m.clientX,
+            y: m.clientY,
+            shift: m.shiftKey,
+            ctrl: m.ctrlKey,
+            alt: m.altKey,
+            meta: m.metaKey,
+          });
         });
       }
       getGlobalRegistry().registerElement('plot-mod', host, {
@@ -653,7 +669,15 @@ describe('relay executeCommand — geometry pointer verbs', () => {
       });
 
       expect(res.success).toBe(true);
-      expect(seen).toEqual(expectedAtTarget(verb).map((e) => ({ ...e, shift: true, ctrl: false })));
+      expect(seen).toEqual(
+        expectedAtTarget(verb).map((e) => ({
+          ...e,
+          shift: true,
+          ctrl: false,
+          alt: false,
+          meta: false,
+        }))
+      );
     });
   }
 
