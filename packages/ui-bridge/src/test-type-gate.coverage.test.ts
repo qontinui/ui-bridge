@@ -47,25 +47,6 @@ const NATIVE_CONFIG = 'tsconfig.native.json';
  */
 const PENDING_TYPECHECK: readonly string[] = [
   'src/contracts/executor.test.ts',
-  'src/control/__tests__/effect-composition.test.ts',
-  'src/control/__tests__/effect-containment.test.ts',
-  'src/control/__tests__/effect-covered-by.test.ts',
-  'src/control/__tests__/effect-may-change.test.ts',
-  'src/control/__tests__/effect-scope.test.ts',
-  'src/control/__tests__/workflow-composition.test.ts',
-  'src/control/action-executor.redaction.test.ts',
-  'src/control/action-executor.registry-refresh.test.ts',
-  'src/control/effect-uncapped-containment.integration.test.ts',
-  'src/control/effect-verification.integration.test.ts',
-  'src/control/find-payload-custom-actions.test.ts',
-  'src/core/component-action-signature.phase5.test.ts',
-  'src/core/element-kind.naming.test.ts',
-  'src/core/find-filter.test.ts',
-  'src/core/find-filter.text-oracle.redaction.test.ts',
-  'src/core/geometry-element.test.ts',
-  'src/core/registry-enrichers.test.ts',
-  'src/core/registry.redaction.projection.test.ts',
-  'src/core/registry.test.ts',
   'src/debug/captures/console.test.ts',
   'src/debug/captures/resource-status.test.ts',
   'src/debug/error-impact.test.ts',
@@ -121,7 +102,7 @@ const PENDING_TYPECHECK: readonly string[] = [
  * equality, so forgetting to lower it is red), and a change that appends to the
  * list to get green must also visibly raise this number.
  */
-const PENDING_TYPECHECK_CEILING = 67;
+const PENDING_TYPECHECK_CEILING = 48;
 
 /** The only `compilerOptions` keys tsconfig.test.json may set itself. */
 const TEST_CONFIG_OWN_OPTIONS = ['declaration', 'declarationMap', 'noEmit'];
