@@ -204,10 +204,17 @@ import type { SceneCameraFrameParams } from '@qontinui/ui-bridge-scene';
 
 Each mounted scene registers an idle signal, `scene:<sceneId>`, on its
 registry (core's `registerIdleSignal`). On the server handlers,
-`GET /control/idle-status` lists it and an action's `waitAfter` waits for it;
-the relay lists it in its idle status and waits on it through
-`waitForSignalIdle` and `waitForIdle`. Its weight is `0.8`, which makes it critical: while it is busy
+`GET /control/idle-status` lists it and an element action's `waitAfter` (an
+entity's action on `scene:<sceneId>:<entityId>`) waits for it; the relay lists
+it in its idle status and waits on it through `waitForSignalIdle` and
+`waitForIdle`. Its weight is `0.8`, which makes it critical: while it is busy
 the composite is not idle, whatever its score.
+
+**A component action takes no `waitAfter`.** `camera.set` and `time.resume`
+are actions on the scene's component, and core's component-action request
+carries no wait. After one, wait explicitly:
+`POST /control/wait-for-idle/scene:<sceneId>` (relay: `waitForSignalIdle`),
+or the composite `POST /control/wait-for-idle`.
 
 It is busy while any of these holds:
 

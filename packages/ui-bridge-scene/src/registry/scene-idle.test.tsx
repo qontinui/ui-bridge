@@ -463,6 +463,31 @@ describe('useSceneBusy and the scene lifecycle', () => {
     expect(released.signals['scene:city']?.status).toMatchObject({ holders: [] });
   });
 
+  it('changing the reason while busy never lets the signal read idle in between', async () => {
+    mounted = await mount((registry) => (
+      <TenBoxes registry={registry} pose={POSE_A}>
+        <Busy active reason="loading terrain" />
+      </TenBoxes>
+    ));
+    await quietWindow();
+    const signal = mounted.registry.getIdleSignals()[0];
+    const transitions: boolean[] = [];
+    signal?.onTransition((idle) => transitions.push(idle));
+
+    await mounted.renderer.update(
+      <TenBoxes registry={mounted.registry} pose={POSE_A}>
+        <Busy active reason="tweening camera" />
+      </TenBoxes>
+    );
+
+    expect(transitions).toEqual([]);
+    const status = await mountedComposite(mounted);
+    expect(status.signals['scene:city']?.status).toMatchObject({
+      idle: false,
+      holders: [{ reason: 'tweening camera' }],
+    });
+  });
+
   it('unmount removes the signal from the registry and the idle routes', async () => {
     mounted = await mount((registry) => <TenBoxes registry={registry} pose={POSE_A} />);
     expect(mounted.registry.getIdleSignals().map((s) => s.name)).toEqual(['scene:city']);
