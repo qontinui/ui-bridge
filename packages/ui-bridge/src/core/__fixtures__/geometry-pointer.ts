@@ -53,14 +53,17 @@ export interface HostEvent {
 export interface HostRecord extends HostEvent {
   /** `MouseEvent.buttons`: 1 while the primary button is down, 0 once released. */
   buttons: number;
-  /** `UIEvent.detail`: the click count on a mouse event, 0 on a pointer event. */
+  /**
+   * `UIEvent.detail`: the click count on mousedown, mouseup, click and
+   * dblclick (0 on hover mouse events and on pointer events).
+   */
   detail: number;
 }
 
 /**
  * A host canvas at {@link POINTER_HOST_RECT}, the events it receives
- * (`events`: type and client point), and the same events with their
- * `buttons` and `detail` (`records`).
+ * (`events`: type and client point), and the same events (without
+ * {@link withMarks} marks) with their `buttons` and `detail` (`records`).
  */
 export function makePointerHost(): {
   host: HTMLCanvasElement;

@@ -631,6 +631,31 @@ describe('relay executeCommand — geometry pointer verbs', () => {
     expect(events).toEqual([]);
   });
 
+  for (const verb of ['click', 'hoverClick'] as const) {
+    it(`a geometry ${verb} with params.modifiers carries them on every dispatched event, at the reader's point`, async () => {
+      const seen: Array<{ type: string; x: number; y: number; shift: boolean; ctrl: boolean }> = [];
+      for (const type of POINTER_SEQUENCES[verb]) {
+        host.addEventListener(type, (e) => {
+          if (e.target !== host) return;
+          const m = e as MouseEvent;
+          seen.push({ type, x: m.clientX, y: m.clientY, shift: m.shiftKey, ctrl: m.ctrlKey });
+        });
+      }
+      getGlobalRegistry().registerElement('plot-mod', host, {
+        geometry: () => reading(),
+        pointerTarget: () => ({ ok: true, ...POINTER_TARGET }),
+      });
+
+      const res = await run('executeElementAction', {
+        id: 'plot-mod',
+        request: { action: verb, params: { holdMs: 1000, modifiers: { shift: true } } },
+      });
+
+      expect(res.success).toBe(true);
+      expect(seen).toEqual(expectedAtTarget(verb).map((e) => ({ ...e, shift: true, ctrl: false })));
+    });
+  }
+
   it("the reader's point overrides a caller-supplied position", async () => {
     getGlobalRegistry().registerElement('plot-pos', host, {
       geometry: () => reading(),
