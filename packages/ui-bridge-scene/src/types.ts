@@ -112,6 +112,19 @@ export interface SceneProvenance {
   worldTick: number | null;
   sunPosition: [number, number, number] | null;
   worldClockReason?: 'no-world-clock' | 'world-clock-unreadable';
+  /**
+   * True while the dev time control holds the scene frozen: R3F's frameloop
+   * is `never` and the world clock is frozen. It certifies the bridge's clock
+   * and the frameloop, not the app's shaders: a material that reads TSL `time`
+   * still moves (README "Freezing").
+   */
+  frozen: boolean;
+  /**
+   * The render loop clock's elapsed time, in seconds (R3F's
+   * `clock.elapsedTime`): what a `useFrame` reading the loop clock sees. Held
+   * while frozen; each `time.step` frame advances it by exactly 1/60.
+   */
+  sceneTime: number;
   /** Epoch milliseconds. */
   capturedAt: number;
 }

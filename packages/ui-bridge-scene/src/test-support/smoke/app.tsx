@@ -8,21 +8,140 @@
  * The canvas is 640 x 400 CSS px, the test renderer's 1280 x 800 aspect (so
  * both poses' expected lists hold), at (24, 16) in the page and drawn at the
  * page's device pixel ratio of 2: a readback region is offset AND scaled.
- * The loop runs on demand, so the page renders only when something changed
- * and the software rasteriser is not kept busy between steps.
+ * The loop runs on demand by default, so the page renders only when something
+ * changed and the software rasteriser is not kept busy between steps; a mount
+ * may ask for another frameloop.
+ *
+ * The time control is on, the way an app's dev build turns it on: core's
+ * dev-controls opt-in, then `enableSceneTimeControl` over the fixture clock.
+ * The bundle defines `process.env.NODE_ENV` as `"test"`, so its dev body is
+ * kept. A mount with `timeProbes` adds the freeze smoke's two probes
+ * (`TimeProbes`).
  */
+import { useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Canvas, type RootState } from '@react-three/fiber';
-import type { Mesh, MeshBasicMaterial } from 'three';
-import { WebGPURenderer } from 'three/webgpu';
-import { UIBridgeRegistry, createActionExecutor } from '@qontinui/ui-bridge';
+import { Canvas, useFrame, type RootState } from '@react-three/fiber';
+import { ShaderMaterial, type Material, type Mesh, type MeshBasicMaterial } from 'three';
+import { MeshBasicNodeMaterial, WebGPURenderer } from 'three/webgpu';
+import { float, fract, time, uniform, vec3 } from 'three/tsl';
+import { UIBridgeRegistry, createActionExecutor, enableDevControls } from '@qontinui/ui-bridge';
 import { createHandlers } from '@qontinui/ui-bridge/server/handlers';
-import { POSE_A, TenBoxes } from '../../fixtures/ten-boxes';
+import { enableSceneTimeControl } from '../../dev';
+import { POSE_A, TenBoxes, createFixtureClock } from '../../fixtures/ten-boxes';
+import { useSceneEntity } from '../../react/useSceneEntity';
 import type { SceneEntry } from '../../types';
-import type { ActionAnswer, ElementStateAnswer, LegId, SceneSmokeApi } from './smoke-api';
+import {
+  TIME_PROBES,
+  type ActionAnswer,
+  type ElementStateAnswer,
+  type LegId,
+  type MountOptions,
+  type SceneSmokeApi,
+} from './smoke-api';
+
+enableDevControls('explicit');
+const clock = createFixtureClock(0);
+const timeControl = enableSceneTimeControl('city', clock);
+if (!timeControl.enabled) throw new Error(`the time control is off: ${timeControl.error}`);
+
+/** Every `requestAnimationFrame` callback the page has run since it loaded. */
+let rafTicks = 0;
+const countRaf = () => {
+  rafTicks += 1;
+  requestAnimationFrame(countRaf);
+};
+requestAnimationFrame(countRaf);
 
 const registry = new UIBridgeRegistry();
 const handlers = createHandlers(registry, createActionExecutor(registry));
+
+/** How fast each probe's colour cycles, per second of its clock. */
+const CYCLES_PER_SECOND = 2;
+
+const PROBE_VERTEX = `
+void main() {
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+const PROBE_FRAGMENT = `
+uniform float uTime;
+void main() {
+  gl_FragColor = vec4(fract(uTime * ${CYCLES_PER_SECOND.toFixed(1)}), 0.3, 0.7, 1.0);
+}`;
+
+/**
+ * The material of the uniform-driven probe: its colour reads an app-owned
+ * uniform, never TSL `time` (the archipolis CP2 shader rule). GLSL on
+ * `WebGLRenderer`, a node material on `WebGPURenderer`, which runs no GLSL.
+ * `set` writes the uniform.
+ */
+function uniformMaterial(leg: LegId): { material: Material; set(seconds: number): void } {
+  if (leg === 'webgl') {
+    const material = new ShaderMaterial({
+      uniforms: { uTime: { value: 0 } },
+      vertexShader: PROBE_VERTEX,
+      fragmentShader: PROBE_FRAGMENT,
+    });
+    return { material, set: (seconds) => void (material.uniforms.uTime.value = seconds) };
+  }
+  const uTime = uniform(0);
+  const material = new MeshBasicNodeMaterial();
+  material.colorNode = vec3(fract(uTime.mul(CYCLES_PER_SECOND)), float(0.3), float(0.7));
+  return { material, set: (seconds) => void (uTime.value = seconds) };
+}
+
+/** The TSL `time` probe's material (`WebGPURenderer` only): the leak plan D6 measures. */
+function tslTimeMaterial(): Material {
+  const material = new MeshBasicNodeMaterial();
+  material.colorNode = vec3(fract(time.mul(CYCLES_PER_SECOND)), float(0.3), float(0.7));
+  return material;
+}
+
+/**
+ * The freeze smoke's probes, above the plots in pose A, clear of each other
+ * and of every other entity's region.
+ *
+ * `uniform-probe`: its uniform is set in `useFrame` from the loop clock's
+ * elapsed time, so it moves only when a frame runs.
+ */
+function UniformProbe({ leg }: { leg: LegId }) {
+  const probe = useMemo(() => uniformMaterial(leg), [leg]);
+  const ref = useSceneEntity<Mesh>({
+    id: TIME_PROBES.uniform,
+    kind: 'probe',
+    label: 'Uniform-driven probe',
+  });
+  useFrame((s) => probe.set(s.clock.elapsedTime));
+  return (
+    <mesh ref={ref} position={[2, 3, 0]} material={probe.material}>
+      <boxGeometry args={[1, 1, 1]} />
+    </mesh>
+  );
+}
+
+/** `tsl-time-probe` (`WebGPURenderer` legs): its colour reads TSL `time`, which the renderer advances itself. */
+function TslTimeProbe() {
+  const material = useMemo(() => tslTimeMaterial(), []);
+  const ref = useSceneEntity<Mesh>({
+    id: TIME_PROBES.tslTime,
+    kind: 'probe',
+    label: 'TSL time probe',
+  });
+  return (
+    <mesh ref={ref} position={[8, 3, 0]} material={material}>
+      <boxGeometry args={[1, 1, 1]} />
+    </mesh>
+  );
+}
+
+function TimeProbes({ leg }: { leg: LegId }) {
+  return (
+    <>
+      <UniformProbe leg={leg} />
+      {leg === 'webgl' ? null : <TslTimeProbe />}
+    </>
+  );
+}
 
 let mountedLeg: LegId | null = null;
 let rootState: RootState | null = null;
@@ -63,15 +182,23 @@ async function scenes(): Promise<SceneEntry[]> {
   return response.data.scenes;
 }
 
-async function mount(leg: LegId): ReturnType<SceneSmokeApi['mount']> {
+async function mount(
+  leg: LegId,
+  { frameloop = 'demand', timeProbes = false }: MountOptions = {}
+): ReturnType<SceneSmokeApi['mount']> {
   if (mountedLeg !== null) return { ok: false, error: `already mounted on ${mountedLeg}` };
   const stage = document.getElementById('stage');
   if (!stage) return { ok: false, error: 'the page has no #stage' };
+  // The ten-boxes fixture's 11 entities, plus a probe on every leg and the
+  // TSL probe on the WebGPURenderer legs.
+  const entityCount = 11 + (timeProbes ? (leg === 'webgl' ? 1 : 2) : 0);
   try {
     const created = new Promise<RootState>((done) => {
       createRoot(stage).render(
-        <Canvas gl={rendererFor(leg)} frameloop="demand" onCreated={done}>
-          <TenBoxes registry={registry} pose={POSE_A} />
+        <Canvas gl={rendererFor(leg)} frameloop={frameloop} onCreated={done}>
+          <TenBoxes registry={registry} pose={POSE_A} clock={clock}>
+            {timeProbes ? <TimeProbes leg={leg} /> : null}
+          </TenBoxes>
         </Canvas>
       );
     });
@@ -82,12 +209,12 @@ async function mount(leg: LegId): ReturnType<SceneSmokeApi['mount']> {
     for (let i = 0; i < 300; i++) {
       await nextFrame();
       const city = (await scenes()).find((s) => s.sceneId === 'city');
-      if (city && city.entities.length === 11 && city.provenance.frame > 0) {
+      if (city && city.entities.length === entityCount && city.provenance.frame > 0) {
         return { ok: true, leg };
       }
       rootState.invalidate();
     }
-    return { ok: false, error: 'the scene never reported its 11 entities and a frame' };
+    return { ok: false, error: `the scene never reported its ${entityCount} entities and a frame` };
   } catch (error) {
     return {
       ok: false,
@@ -170,6 +297,7 @@ const api: SceneSmokeApi = {
     };
   },
   loseGpu,
+  rafTicks: () => rafTicks,
   async loseGpuDuringReadback(entityId) {
     const { scene, gl } = state();
     const previous = scene.onBeforeRender;

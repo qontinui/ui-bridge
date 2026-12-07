@@ -1,12 +1,20 @@
 /**
- * Time control (5 of 6; the opt-in refusal is in
+ * Time control (11 of 12; the opt-in refusal is in
  * time-control.disabled.test.tsx, because the dev-controls opt-in lasts for
- * the life of the realm and this file opts in).
+ * the life of the realm and this file opts in). The last six are plan
+ * 2026-12-06-game-bridge-followups-scene-adapter Phase 2: the frozen flag
+ * and scene time in provenance, and a clock whose controls answer later.
  */
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { enableDevControls } from '@qontinui/ui-bridge';
-import { POSE_A, TenBoxes, createFixtureClock, type FixtureClock } from '../fixtures/ten-boxes';
-import type { SceneRuntime } from '../registry/scene-runtime';
+import {
+  POSE_A,
+  TenBoxes,
+  createAsyncFixtureClock,
+  createFixtureClock,
+  type FixtureClock,
+} from '../fixtures/ten-boxes';
+import { FRAME_SECONDS, type SceneRuntime } from '../registry/scene-runtime';
 import { invoke, mount, type Mounted } from '../test-support/mount';
 import { CaptureRuntime } from '../test-support/scene-parts';
 import { enableSceneTimeControl } from './index';
@@ -26,12 +34,13 @@ afterEach(async () => {
   mounted = null;
 });
 
-async function setup(): Promise<{
+async function setup<C extends FixtureClock = FixtureClock>(
+  clock: C = createFixtureClock(0) as C
+): Promise<{
   m: Mounted;
-  clock: FixtureClock;
+  clock: C;
   runtime: { current: SceneRuntime | null };
 }> {
-  const clock = createFixtureClock(0);
   control = enableSceneTimeControl('city', clock);
   const runtime: { current: SceneRuntime | null } = { current: null };
   mounted = await mount((registry) => (
@@ -114,5 +123,118 @@ describe('time control', () => {
     expect(runtime.current?.loop.frameloop()).toBe('never');
     await m.renderer.advanceFrames(4, 1 / 60);
     expect(frameAndTick(m)).toEqual([4, 4]);
+  });
+});
+
+/** `from` advanced by `n` frames the way `runFrames` advances it: one addition per frame. */
+function framesAfter(from: number, n: number): number {
+  let t = from;
+  for (let i = 0; i < n; i++) t += FRAME_SECONDS;
+  return t;
+}
+
+describe('time control: provenance and an asynchronous clock', () => {
+  it('provenance.frozen is true after time.freeze and false after time.resume', async () => {
+    const { m } = await setup();
+    expect(m.scene().provenance.frozen).toBe(false);
+    await invoke(m, 'scene:city', 'time.freeze');
+    expect(m.scene().provenance.frozen).toBe(true);
+    await invoke(m, 'scene:city', 'time.resume');
+    expect(m.scene().provenance.frozen).toBe(false);
+  });
+
+  it('sceneTime holds across snapshots while frozen and advances by exactly n frames on step', async () => {
+    const { m } = await setup();
+    const start = m.scene().provenance.sceneTime;
+    expect(typeof start).toBe('number');
+    await invoke(m, 'scene:city', 'time.freeze');
+    await invoke(m, 'scene:city', 'time.step', { n: 2 });
+    const before = m.scene().provenance.sceneTime;
+    expect(before).toBe(framesAfter(start, 2));
+    // A resume and a second freeze keep the loop clock's time, which R3F's
+    // own setFrameloop would zero.
+    await invoke(m, 'scene:city', 'time.resume');
+    await invoke(m, 'scene:city', 'time.freeze');
+    const frozen = m.scene().provenance.sceneTime;
+    expect(frozen).toBe(before);
+    await m.renderer.advanceFrames(4, 1 / 60);
+    expect(m.scene().provenance.sceneTime).toBe(frozen);
+    await invoke(m, 'scene:city', 'time.step', { n: 3 });
+    expect(m.scene().provenance.sceneTime).toBe(framesAfter(frozen, 3));
+  });
+
+  it('with a clock that answers after a timer, step({ n: 3 }) runs three frames and three ticks before it answers', async () => {
+    const { m, clock } = await setup(createAsyncFixtureClock(10));
+    const frozen = await invoke(m, 'scene:city', 'time.freeze');
+    expect(frozen.result).toMatchObject({ frozen: true, frame: 0, worldTick: 10 });
+    const answer = await invoke(m, 'scene:city', 'time.step', { n: 3 });
+    expect(answer.success).toBe(true);
+    expect(answer.result).toEqual({
+      frozen: true,
+      frame: 3,
+      worldTick: 13,
+      sunPosition: [13, 50, -13],
+    });
+    expect(clock.calls).toEqual(['freeze', 'step', 'step', 'step']);
+    // setWorldTime answers after the clock has set and its frame has rendered.
+    const set = await invoke(m, 'scene:city', 'time.setWorldTime', { t: 70 });
+    expect(set.result).toMatchObject({ frame: 4, worldTick: 70 });
+    const resumed = await invoke(m, 'scene:city', 'time.resume');
+    expect(resumed.result).toMatchObject({ frozen: false });
+    expect(clock.calls.at(-1)).toBe('resume');
+  });
+
+  it('refuses a second time action while a step is pending with time_control_busy', async () => {
+    const { m, clock } = await setup(createAsyncFixtureClock(0, { delayMs: 20 }));
+    await invoke(m, 'scene:city', 'time.freeze');
+    const stepping = invoke(m, 'scene:city', 'time.step', { n: 3 });
+    await vi.waitFor(() => expect(clock.calls).toContain('step'));
+    const second = await invoke(m, 'scene:city', 'time.resume');
+    expect([second.success, second.code]).toEqual([false, 'time_control_busy']);
+    expect(second.failureDetails?.context).toMatchObject({ pending: 'time.step' });
+    // The pending step is untouched by the refusal, and still frozen.
+    const answer = await stepping;
+    expect(answer.result).toMatchObject({ frozen: true, frame: 3, worldTick: 3 });
+    expect(m.scene().provenance.frozen).toBe(true);
+    // Once it has answered, the next action runs.
+    const after = await invoke(m, 'scene:city', 'time.resume');
+    expect(after.success).toBe(true);
+  });
+
+  it('refuses a step whose clock answers without advancing its tick with world_tick_mismatch', async () => {
+    const { m } = await setup(createAsyncFixtureClock(5, { ticksPerStep: 0 }));
+    await invoke(m, 'scene:city', 'time.freeze');
+    const answer = await invoke(m, 'scene:city', 'time.step', { n: 3 });
+    expect([answer.success, answer.code]).toEqual([false, 'world_tick_mismatch']);
+    expect(answer.failureDetails?.context).toMatchObject({
+      expectedTick: 6,
+      actualTick: 5,
+      framesRun: 0,
+    });
+    expect(m.scene().provenance.frame).toBe(0);
+  });
+
+  it('names the frames already run when a later step drops its tick', async () => {
+    // Steps 1 and 2 keep the contract; step 3 answers without advancing.
+    const clock = createFixtureClock(0);
+    let steps = 0;
+    const flaky: FixtureClock = {
+      ...clock,
+      step: () => {
+        steps++;
+        if (steps < 3) clock.step();
+        return Promise.resolve();
+      },
+    };
+    const { m } = await setup(flaky);
+    await invoke(m, 'scene:city', 'time.freeze');
+    const answer = await invoke(m, 'scene:city', 'time.step', { n: 5 });
+    expect([answer.success, answer.code]).toEqual([false, 'world_tick_mismatch']);
+    expect(answer.failureDetails?.context).toMatchObject({
+      expectedTick: 3,
+      actualTick: 2,
+      framesRun: 2,
+    });
+    expect(m.scene().provenance.frame).toBe(2);
   });
 });

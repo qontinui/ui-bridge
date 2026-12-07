@@ -363,6 +363,8 @@ function request(gl: FakeRenderer, overrides: Partial<ReadbackRequest> = {}): Re
     worldTick: null,
     sunPosition: null,
     worldClockReason: 'no-world-clock',
+    frozen: false,
+    sceneTime: 0,
     capturedAt: 0,
   };
   const host = document.createElement('div');

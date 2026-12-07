@@ -67,7 +67,15 @@ export function SceneBridge({ id, registry, host, world, children }: SceneBridge
         },
         loop: {
           frameloop: () => get().frameloop as Frameloop,
-          setFrameloop: (f) => get().setFrameloop(f),
+          // R3F's setFrameloop zeroes the loop clock; keep its elapsed time, so
+          // a freeze holds the scene time a `useFrame` reads and a step or a
+          // resume carries on from it rather than from zero.
+          setFrameloop: (f) => {
+            const { clock, setFrameloop } = get();
+            const elapsed = clock.elapsedTime;
+            setFrameloop(f);
+            clock.elapsedTime = elapsed;
+          },
           advance: (timestamp) => get().advance(timestamp, true),
           elapsed: () => get().clock.elapsedTime,
           invalidate: () => get().invalidate(),
