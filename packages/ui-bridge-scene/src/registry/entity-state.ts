@@ -34,7 +34,12 @@ function capString(s: string): { value: string; cut: boolean } {
  * serve it. Anything cut or dropped sets `truncated`.
  */
 export function storeEntityState(state: SceneEntityState): StoredEntityState {
-  const values: Record<string, SceneEntityValue> = {};
+  // No prototype: a key such as `__proto__` is stored as a key, never lost to
+  // the prototype setter.
+  const values: Record<string, SceneEntityValue> = Object.create(null) as Record<
+    string,
+    SceneEntityValue
+  >;
   let truncated = false;
   let kept = 0;
   for (const [rawKey, raw] of Object.entries(state.values ?? {})) {

@@ -42,6 +42,17 @@ function round3(n: number): number {
   return Object.is(r, -0) ? 0 : r;
 }
 
+/**
+ * An entity's served values as sorted `[key, value]` pairs, so the app's key
+ * order does not move the digest; a redacted entry's sentinel stays as it is.
+ */
+function sortedValues(values: Readonly<Record<string, unknown>> | string): unknown {
+  if (typeof values === 'string') return values;
+  return Object.keys(values)
+    .sort()
+    .map((k) => [k, values[k]]);
+}
+
 /** Scene `entry`'s semantic contribution. */
 export function sceneContribution(entry: SceneEntry): SemanticContribution {
   const { provenance: p, entities } = entry;
@@ -54,7 +65,7 @@ export function sceneContribution(entry: SceneEntry): SemanticContribution {
           e.occludedBy ?? null,
           e.transform.position.map(round3),
           e.kind,
-          e.state ? [e.state.enabled, e.state.values] : null,
+          e.state ? [e.state.enabled, sortedValues(e.state.values)] : null,
         ] as const
     )
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
