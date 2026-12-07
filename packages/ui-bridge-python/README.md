@@ -55,6 +55,7 @@ result = client.workflow("login-flow").run({
 client.click("btn")
 client.double_click("btn")
 client.right_click("btn")
+client.middle_click("btn")
 
 # Input actions
 client.type("input", "text")
