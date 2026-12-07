@@ -452,6 +452,7 @@ class StandardAction(str, Enum):
     HOVER_CLICK = "hoverClick"
     DOUBLE_CLICK = "doubleClick"
     RIGHT_CLICK = "rightClick"
+    MIDDLE_CLICK = "middleClick"
     TYPE = "type"
     CLEAR = "clear"
     SELECT = "select"
