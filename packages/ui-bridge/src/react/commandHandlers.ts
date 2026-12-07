@@ -265,7 +265,11 @@ import { createInstrumentUnavailable, noCapture } from '../core/instrument-unava
 class CommandDispatchError extends Error {
   constructor(
     message: string,
-    readonly code: 'UNSUPPORTED_ACTION' | 'ELEMENT_NOT_FOUND' | 'VALIDATION_ERROR'
+    readonly code:
+      | 'UNSUPPORTED_ACTION'
+      | 'ELEMENT_NOT_FOUND'
+      | 'VALIDATION_ERROR'
+      | 'SIGNAL_NOT_FOUND'
   ) {
     super(message);
     this.name = 'CommandDispatchError';
@@ -6235,7 +6239,17 @@ export async function executeCommand(
     case 'getIdleSignalStatus': {
       const detector = await getIdleDetector();
       if (!detector) return noIdleDetector();
-      return detector.getSignalStatus(payload.signal as string);
+      const status = detector.getSignalStatus(payload.signal as string);
+      // The direct route's refusal, so both transports agree: an unknown
+      // signal is SIGNAL_NOT_FOUND (UB-VALIDATION-ERROR), not a null result.
+      if (!status) {
+        const names = detector.getSignalNames?.() ?? [];
+        throw new CommandDispatchError(
+          `Signal not found: ${String(payload.signal)}. Available: ${names.join(', ')}`,
+          'SIGNAL_NOT_FOUND'
+        );
+      }
+      return status;
     }
 
     case 'waitForIdle': {
