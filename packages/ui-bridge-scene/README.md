@@ -330,8 +330,10 @@ the view can be trusted to show what the snapshot says.
   loss or a `destroy()`; a WebGPU device is never restored).
   `unwatched-renderer` means `unknown`: nothing watches this renderer. It is
   neither of three's renderers, it is a `WebGPURenderer` with no device yet
-  when the scene mounted, its canvas takes no listener, or the scene is not
-  mounted.
+  (each health read retries the watch, so it binds once the device exists),
+  its canvas takes no listener, or the scene is not mounted. `drawn` forgets
+  an entity once it is unregistered, so a re-registered one reads
+  `no-readback` until it is read back again.
 - `drawn`: the last completed `readback`, for the entity it read
   (`entityId`, `frame`, `visibility`, `differs`), and its `agreement` with
   the snapshot:
