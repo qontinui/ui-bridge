@@ -34,16 +34,18 @@ import {
   queryMediaCandidates,
   registerMediaInRegistry,
   shouldRegisterMedia,
+  mediaRefusedForOwnOpacityAlone,
 } from '../react/media-discovery';
 import { IMAGE_SLOT_ATTR } from '../react/media-capture';
 import { isInspectorPanelNode, withoutInspectorPanelRecords } from '../core/inspector-panel';
-import { composedAncestry, composedParent, opacityBlockers } from '../core/composed-tree';
+import { composedAncestry, opacityBlockers } from '../core/composed-tree';
 import { visibilityPassOpacityMemo, withVisibilityPass } from '../core/element-state';
 import { createBlockerWatch, isFadeEnd, type BlockerWatch } from '../react/blocker-watch';
 import {
   queryContentCandidates,
   registerContentInRegistry,
   shouldRegisterContent,
+  contentRefusedForOwnOpacityAlone,
 } from '../react/content-discovery';
 
 /** Most media elements the seeder registers, as `useAutoRegister`'s default. */
@@ -95,9 +97,10 @@ export interface OpacityRefusals {
   /** Each `opacity: 0` ancestor that painted a candidate away. */
   blockers: ReadonlySet<Element>;
   /**
-   * Each content or media candidate refused for its own `opacity: 0` (a
-   * heading with a delayed fade-in of its own). The gates refuse it before
-   * any ancestor is read, so no blocker above it is recorded.
+   * Each content or media candidate refused for its own `opacity: 0` alone
+   * (a heading with a delayed fade-in of its own): at any other opacity of its
+   * own it would register. Telling that reads its ancestors too, so a faded
+   * one above it is among {@link blockers}.
    */
   own: readonly Element[];
 }
@@ -105,11 +108,6 @@ export interface OpacityRefusals {
 /** True when the element type carries no actionable verbs worth registering. */
 function isActionable(item: DOMFallbackElementRef): boolean {
   return item.element.isConnected;
-}
-
-/** The test the content and media gates apply to an element's own opacity. */
-function ownOpacityIsZero(element: Element): boolean {
-  return parseFloat(window.getComputedStyle(element).opacity) === 0;
 }
 
 /**
@@ -148,10 +146,23 @@ export function seedRegistryFromDom(
 
   let registered = 0;
   for (const item of scanned) {
-    const heldId = tracked?.get(item.element);
+    let heldId = tracked?.get(item.element);
     if (heldId !== undefined) {
-      const held = registry.getElement(heldId);
-      if (held?.element === item.element) {
+      let held = registry.getElement(heldId);
+      if (held?.element !== item.element) {
+        // The mapping is stale: another registrar (the hook's content
+        // discovery, a live route's heading displacing a cached one) has given
+        // the id to another node, whose row stays and keeps its claim on the
+        // id, or the row is gone. A peer that holds this element under an id
+        // of its own keeps it, and the mapping follows that row: one node, one
+        // row. Otherwise this element is seeded as new.
+        held = registry.findByDOMElement(item.element);
+        if (held) {
+          heldId = held.id;
+          tracked?.set(item.element, heldId);
+        }
+      }
+      if (held) {
         // A row seeded as content that has since become interactive (a <th> a
         // table plugin gave a tabindex) is promoted: a content row has no
         // actions, so left alone it could never be clicked. Anything else this
@@ -159,10 +170,6 @@ export function seedRegistryFromDom(
         if (held.category !== 'content') continue;
         if (registry.unregisterElement(heldId, undefined, item.element)) usedIds.delete(heldId);
       }
-      // Otherwise the mapping is stale: another registrar (the hook's content
-      // discovery, a live route's heading displacing a cached one) has given
-      // the id to another node, whose row stays and keeps its claim on the id,
-      // or the row is gone. Either way this element is seeded as new.
       tracked?.delete(item.element);
     }
     if (!isActionable(item)) continue;
@@ -209,13 +216,20 @@ export function seedRegistryFromDom(
   const mediaRoot = root ?? document.body;
   const media = mediaRoot ? queryMediaCandidates(mediaRoot) : [];
   // An element counts as held only while the row under its held id is still
-  // its own, as in the loop above: when another registrar has taken that id or
-  // removed the row, the mapping is dropped and the element is judged as new.
+  // its own, as in the loop above. When another registrar has taken that id or
+  // removed the row, a peer row that holds the element under an id of its own
+  // keeps it, and the mapping follows that row: one node, one row. With no
+  // such row the mapping is dropped and the element is judged as new.
   const isRegistered = (el: HTMLElement): boolean => {
     if (!tracked) return registry.findByDOMElement(el) !== undefined;
     const heldId = tracked.get(el);
     if (heldId === undefined) return false;
     if (registry.getElement(heldId)?.element === el) return true;
+    const peer = registry.findByDOMElement(el);
+    if (peer) {
+      tracked.set(el, peer.id);
+      return true;
+    }
     tracked.delete(el);
     return false;
   };
@@ -233,7 +247,8 @@ export function seedRegistryFromDom(
       while (nextMedia < media.length && admitted.length < room) {
         const el = media[nextMedia++];
         if (shouldRegisterMedia(el, {}, isRegistered)) admitted.push(el);
-        else if (ownOpacity && !isRegistered(el) && ownOpacityIsZero(el)) ownOpacity.push(el);
+        else if (ownOpacity && mediaRefusedForOwnOpacityAlone(el, isRegistered))
+          ownOpacity.push(el);
       }
     });
     for (const el of admitted) {
@@ -269,7 +284,7 @@ export function seedRegistryFromDom(
       if (isRegistered(el)) continue;
       const verdict = shouldRegisterContent(el);
       read.set(el, verdict);
-      if (!verdict && ownOpacity && ownOpacityIsZero(el)) ownOpacity.push(el);
+      if (!verdict && ownOpacity && contentRefusedForOwnOpacityAlone(el)) ownOpacity.push(el);
     }
     return read;
   });
@@ -370,20 +385,13 @@ export function observeAndSeed(
   // watch schedules.
   const watch = createBlockerWatch(root, scheduleWatchedReseed);
   // What the last seed (each is a complete pass) refused for an opacity of 0:
-  // the blockers that painted a candidate away, and each candidate refused for
-  // its own opacity together with its composed ancestors.
+  // the blockers that painted a candidate away, and the candidates refused for
+  // their own opacity alone.
   let refusingBlockers: ReadonlySet<Element> = new Set();
-  let ownFadeHolders: ReadonlySet<Element> = new Set();
+  let ownFaded: ReadonlySet<Element> = new Set();
   const onOpacityRefusals = ({ blockers, own }: OpacityRefusals): void => {
     refusingBlockers = blockers;
-    const holders = new Set<Element>();
-    for (const element of own) {
-      // A chain already walked from another candidate holds the rest of this one.
-      for (let at: Element | null = element; at && !holders.has(at); at = composedParent(at)) {
-        holders.add(at);
-      }
-    }
-    ownFadeHolders = holders;
+    ownFaded = new Set(own);
   };
 
   let reportedCount: number | null = null;
@@ -457,24 +465,24 @@ export function observeAndSeed(
   // `opacity: 0` with fill-mode backwards), so its end can lift a refusal, as
   // `useAutoRegister`'s `handleFadeEnd` hears. Only a fade that could have
   // lifted one reseeds. Its target is, or lies inside, a blocker that refused
-  // something in the last seed; or it is, or holds, a candidate that seed
-  // refused for its own opacity (a heading with a delayed fade-in of its own,
-  // or the section around it). When a section and its heading fade in one
-  // after the other, the heading's end reseeds, and that reseed records the
-  // section as a blocker if it is still at 0, so its end is heard too. Any
-  // other fade end (a hover fade on a visible list item) costs nothing. Heard
+  // something in the last seed; or it is a candidate that seed refused for its
+  // own opacity alone (a heading with a delayed fade-in of its own). When a
+  // section and its heading fade in one after the other, the seed that refused
+  // the heading read the section too and recorded it as a blocker, so either
+  // end is heard. Any other fade end costs nothing: a hover fade on a visible
+  // list item, or on a card around text at `opacity: 0` it never reveals, or
+  // on an `aria-hidden` icon no fade could register. Heard
   // in the capture phase, so a handler below the root that stops the event
   // does not hide it. Through the watch's throttle: a stream of fade ends
   // cannot postpone a reseed, and one that changed nothing does not feed
   // settle.
   const handleRootFadeEnd = (event: Event): void => {
-    if (!isFadeEnd(event) || (refusingBlockers.size === 0 && ownFadeHolders.size === 0)) return;
+    if (!isFadeEnd(event) || (refusingBlockers.size === 0 && ownFaded.size === 0)) return;
     const target = event.target as Node | null;
     if (!target || target.nodeType !== Node.ELEMENT_NODE || isInspectorPanelNode(target)) return;
     const element = target as Element;
     const couldLift =
-      ownFadeHolders.has(element) ||
-      composedAncestry(element).some((el) => refusingBlockers.has(el));
+      ownFaded.has(element) || composedAncestry(element).some((el) => refusingBlockers.has(el));
     if (!couldLift) return;
     scheduleWatchedReseed();
   };

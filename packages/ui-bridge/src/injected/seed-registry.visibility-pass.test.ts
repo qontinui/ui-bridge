@@ -567,47 +567,83 @@ describe("observeAndSeed: a fade-in of a candidate's own opacity", () => {
     await waitForScan(() => expect(seeded(image)).toBe(true));
   });
 
-  it("a section and its heading fading in one after the other: the heading's end reseeds, and that seed hears the section's", async () => {
-    const sheet = rules('.section { opacity: 0; } .delayed { opacity: 0; }');
-    const section = document.createElement('section');
-    section.className = 'section';
-    document.body.appendChild(section);
-    const own = heading('Staggered heading', section);
-    own.className = 'delayed';
-    stop = observeAndSeed(registry, document.body, { debounceMs: 0 });
-    expect(seeded(own)).toBe(false);
+  it.each(['heading', 'section'] as const)(
+    'a section and its heading fading in one after the other, the %s first: the seed that refused the heading records the section, so the later end is heard',
+    async (first) => {
+      const sheet = rules('.section { opacity: 0; } .delayed { opacity: 0; }');
+      const section = document.createElement('section');
+      section.className = 'section';
+      document.body.appendChild(section);
+      const own = heading('Staggered heading', section);
+      own.className = 'delayed';
+      stop = observeAndSeed(registry, document.body, { debounceMs: 0 });
+      expect(seeded(own)).toBe(false);
 
-    // The heading's fade ends first: the section still paints it away.
-    sheet.textContent = '.section { opacity: 0; } .delayed { opacity: 1; }';
-    own.dispatchEvent(fadeEnd('animationend'));
-    await settle();
-    expect(seeded(own)).toBe(false);
+      // The first fade ends while the other element still holds the heading at 0.
+      sheet.textContent =
+        first === 'heading'
+          ? '.section { opacity: 0; } .delayed { opacity: 1; }'
+          : '.section { opacity: 1; } .delayed { opacity: 0; }';
+      (first === 'heading' ? own : section).dispatchEvent(fadeEnd('animationend'));
+      await settle();
+      expect(seeded(own)).toBe(false);
 
-    sheet.textContent = '.section { opacity: 1; } .delayed { opacity: 1; }';
-    section.dispatchEvent(fadeEnd('animationend'));
+      sheet.textContent = '.section { opacity: 1; } .delayed { opacity: 1; }';
+      (first === 'heading' ? section : own).dispatchEvent(fadeEnd('animationend'));
 
-    await waitForScan(() => expect(seeded(own)).toBe(true));
-  });
+      await waitForScan(() => expect(seeded(own)).toBe(true));
+    }
+  );
 
-  it("a fade end on the section around a heading refused for its own opacity reseeds, one on the heading's sibling does not", async () => {
-    // The heading's opacity follows the section's with no fade of its own.
+  it("a fade end on the section around a heading refused for its own opacity does not reseed; the heading's own does", async () => {
+    // A card's own hover fade around text it never reveals costs nothing.
     const sheet = rules('.reveal { opacity: 0; }');
     const section = document.createElement('section');
     document.body.appendChild(section);
     const own = heading('Revealed heading', section);
     own.className = 'reveal';
-    const sibling = document.createElement('div');
-    document.body.appendChild(sibling);
     stop = observeAndSeed(registry, document.body, { debounceMs: 0 });
     expect(seeded(own)).toBe(false);
 
     sheet.textContent = '.reveal { opacity: 1; }';
-    sibling.dispatchEvent(fadeEnd('transitionend'));
+    section.dispatchEvent(fadeEnd('transitionend'));
     await settle();
     expect(seeded(own)).toBe(false);
 
-    section.dispatchEvent(fadeEnd('transitionend'));
+    own.dispatchEvent(fadeEnd('transitionend'));
     await waitForScan(() => expect(seeded(own)).toBe(true));
+  });
+
+  it('a fade end on a hover-revealed aria-hidden icon or paragraph does not reseed: no fade of its own could register it', async () => {
+    // A heading under a rule-faded wrapper is the witness: only a reseed seeds it.
+    const sheet = rules('.icon { opacity: 0; } .fading { opacity: 0; }');
+    const icon = makeImage({
+      alt: '',
+      src: '/chevron.png',
+      natural: [16, 16],
+      attrs: { class: 'icon', 'aria-hidden': 'true' },
+    });
+    const note = document.createElement('p');
+    note.className = 'icon';
+    note.setAttribute('aria-hidden', 'true');
+    note.textContent = 'Decorative note';
+    document.body.appendChild(note);
+    const wrapper = document.createElement('div');
+    wrapper.className = 'fading';
+    document.body.appendChild(wrapper);
+    const witness = heading('Witness heading', wrapper);
+    stop = observeAndSeed(registry, document.body, { debounceMs: 0 });
+    expect(seeded(witness)).toBe(false);
+
+    sheet.textContent = '.icon { opacity: 1; } .fading { opacity: 1; }';
+    icon.dispatchEvent(fadeEnd('transitionend'));
+    note.dispatchEvent(fadeEnd('transitionend'));
+    await settle();
+    expect(seeded(witness)).toBe(false);
+    expect(seeded(icon) || seeded(note)).toBe(false);
+
+    wrapper.dispatchEvent(fadeEnd('transitionend'));
+    await waitForScan(() => expect(seeded(witness)).toBe(true));
   });
 });
 

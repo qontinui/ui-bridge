@@ -300,6 +300,39 @@ it('a content element or an image whose row another registrar took or removed is
   expect(registry.getElement('total')?.element).toBe(authored);
 });
 
+it.each([
+  [
+    'an interactive',
+    () => Object.assign(document.createElement('button'), { textContent: 'Recalculate' }),
+  ],
+  [
+    'a content',
+    () => Object.assign(document.createElement('h2'), { textContent: 'Quarterly results' }),
+  ],
+  ['a media', () => makeImage({ alt: 'Logo', src: '/logo.png', natural: [100, 100] })],
+] as const)(
+  '%s element a peer re-registers under an id of its own keeps that one row',
+  (_kind, make) => {
+    document.body.innerHTML = '<div id="app"></div>';
+    const app = document.getElementById('app')!;
+    const element = make();
+    app.appendChild(element);
+    const registry = new UIBridgeRegistry();
+    const tracked = new Map<HTMLElement, string>();
+    seedRegistryFromDom(registry, app, { tracked });
+    const seededId = tracked.get(element)!;
+    expect(registry.getElement(seededId)?.element).toBe(element);
+
+    registry.unregisterElement(seededId, undefined, element);
+    registry.registerElement('peer-row', element, { label: 'Peer' });
+    seedRegistryFromDom(registry, app, { tracked });
+    seedRegistryFromDom(registry, app, { tracked });
+
+    const rows = registry.getAllElements().filter((e) => e.element === element);
+    expect(rows.map((e) => e.id)).toEqual(['peer-row']);
+  }
+);
+
 it('an authored content id does not rename a control that was never a content row', () => {
   const registry = seed(
     '<p data-content-id="total">$5</p><button data-content-id="total">Recalculate</button>'
