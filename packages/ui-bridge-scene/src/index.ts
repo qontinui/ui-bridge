@@ -29,6 +29,13 @@ export type {
 } from './registry/scene-runtime';
 export { SceneActionRefusal } from './registry/refusal';
 export { SCENES_KEY } from './registry/runtimes';
+export type {
+  SceneExpectFailure,
+  SceneExpectParams,
+  SceneExpectPass,
+  SceneExpectPredicate,
+} from './registry/scene-expect';
+export type { SceneCameraFrameParams, SceneCameraFrameResult } from './registry/camera-frame';
 export type { SceneComponentAction } from './registry/runtimes';
 export type { PickResult } from './geometry/picking';
 export type {

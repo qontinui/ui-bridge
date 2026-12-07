@@ -139,6 +139,8 @@ describe('registry integration', () => {
       ['pick', 'read'],
       ['camera.set', 'read'],
       ['readback', 'read'],
+      ['expect', 'read'],
+      ['camera.frame', 'read'],
     ]);
   });
 
