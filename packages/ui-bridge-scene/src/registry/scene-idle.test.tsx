@@ -144,24 +144,37 @@ describe('the scene idle signal', () => {
     expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
   });
 
-  it('a pending frame the loop never renders expires at the ceiling, and says so', async () => {
+  it('an unrendered pending frame holds while the page is visible, and expires once it is hidden', async () => {
     const s = runningScene();
-    vi.useFakeTimers();
-    await s.invoke('camera.set', CAMERA_MOVE);
-    expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    try {
+      vi.useFakeTimers();
+      await s.invoke('camera.set', CAMERA_MOVE);
+      expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
 
-    vi.advanceTimersByTime(SCENE_FRAME_CEILING_MS - 1);
-    expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
-    vi.advanceTimersByTime(1);
-    expect(await s.signal()).toMatchObject({
-      idle: true,
-      pendingFrame: false,
-      pendingFrameExpired: true,
-    });
+      // A slow frame on a visible page: still busy, however long (D9).
+      vi.advanceTimersByTime(SCENE_FRAME_CEILING_MS * 5);
+      expect(await s.signal()).toMatchObject({
+        idle: false,
+        pendingFrame: true,
+        pendingFrameExpired: false,
+      });
 
-    // The next frame that does render clears the record of the expiry.
-    s.renderFrame();
-    expect(await s.signal()).toMatchObject({ pendingFrameExpired: false });
+      // The tab goes to the background: the next check expires the mark.
+      visibility.mockReturnValue('hidden');
+      vi.advanceTimersByTime(SCENE_FRAME_CEILING_MS);
+      expect(await s.signal()).toMatchObject({
+        idle: true,
+        pendingFrame: false,
+        pendingFrameExpired: true,
+      });
+
+      // The next frame that does render clears the record of the expiry.
+      s.renderFrame();
+      expect(await s.signal()).toMatchObject({ pendingFrameExpired: false });
+    } finally {
+      visibility.mockRestore();
+    }
   });
 
   it('a mount whose idle signal is refused leaves the scene unmounted, so it can mount later', async () => {

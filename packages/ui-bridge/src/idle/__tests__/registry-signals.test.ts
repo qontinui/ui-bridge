@@ -283,6 +283,27 @@ describe('the relay detector across a rebuild and a registry replacement', () =>
     expect(signal.listenerCount()).toBe(1);
   });
 
+  it("the relay's composite waitForIdle waits on a registered signal", async () => {
+    const signal = new FakeSignal('scene:city', false);
+    getGlobalRegistry().registerIdleSignal(signal);
+    let settled = false;
+    const wait = (
+      executeCommand('waitForIdle', { timeout: 5000, minStableMs: 0 }, emptyBridge) as Promise<{
+        idle: boolean;
+        signals: Record<string, unknown>;
+      }>
+    ).then((answer) => {
+      settled = true;
+      return answer;
+    });
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(settled).toBe(false);
+    signal.setIdle(true);
+    const answer = await wait;
+    expect(answer.idle).toBe(true);
+    expect(Object.keys(answer.signals)).toContain('scene:city');
+  });
+
   it('the relay follows the new global registry when the old one is replaced', async () => {
     getGlobalRegistry().registerIdleSignal(new FakeSignal('scene:old'));
     expect(await relaySignals()).toContain('scene:old');

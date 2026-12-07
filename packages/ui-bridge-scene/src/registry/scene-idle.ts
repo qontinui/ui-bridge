@@ -35,22 +35,30 @@ export const SCENE_IDLE_WEIGHT = 0.8;
 export const SCENE_QUIET_MS = 100;
 
 /**
- * How long a pending frame may hold the signal busy, in ms. A loop that
- * renders by itself may still not tick (browsers commonly throttle or pause
- * `requestAnimationFrame` in a background tab), and an unbounded
- * mark would hold this critical signal, and so every composite wait, busy
- * until it times out. Past the ceiling the mark expires and the status says
- * so (`pendingFrameExpired`), so the expiry is never read as a rendered frame.
+ * How often an unrendered pending frame checks whether the page is hidden,
+ * in ms. While the page is visible the mark holds until the frame renders,
+ * however slow that frame is (D9: busy until the frame after the action has
+ * rendered). A hidden page is the exception: browsers commonly throttle or
+ * pause `requestAnimationFrame` in a background tab, so the frame may never
+ * come, and this critical signal would hold every composite wait to its
+ * timeout. A mark still unrendered at a check while
+ * `document.visibilityState === 'hidden'` expires, and the status says so
+ * (`pendingFrameExpired`), so an expiry is never read as a rendered frame.
  */
 export const SCENE_FRAME_CEILING_MS = 1000;
+
+/** True when the page is known to be hidden; false when visible or unknown (no document). */
+function pageHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
 
 /** The scene signal's status, as `GET /control/idle-status/scene:<sceneId>` serves it. */
 export interface SceneIdleStatus extends SignalStatus {
   /** A frame a bridge action asked for has not rendered yet. */
   pendingFrame: boolean;
   /**
-   * The last frame a bridge action asked for did not render within
-   * `SCENE_FRAME_CEILING_MS` (the loop is not ticking), so its mark expired
+   * The last frame a bridge action asked for had not rendered while the page
+   * was hidden (a background tab's loop may not tick), so its mark expired
    * unrendered. Cleared by the next frame or the next mark.
    */
   pendingFrameExpired: boolean;
@@ -90,15 +98,24 @@ export class SceneIdleSignal implements IdleSignal<SceneIdleStatus> {
     if (this.disposed) return;
     this.pendingFrame = true;
     this.pendingFrameExpired = false;
+    this.scheduleFrameCheck();
+    this.changed();
+  }
+
+  /** Check the pending frame every ceiling: it expires only while the page is hidden. */
+  private scheduleFrameCheck(): void {
     if (this.frameTimer) clearTimeout(this.frameTimer);
     this.frameTimer = setTimeout(() => {
       this.frameTimer = null;
-      if (!this.pendingFrame) return;
+      if (!this.pendingFrame || this.disposed) return;
+      if (!pageHidden()) {
+        this.scheduleFrameCheck();
+        return;
+      }
       this.pendingFrame = false;
       this.pendingFrameExpired = true;
       this.changed();
     }, this.frameCeilingMs);
-    this.changed();
   }
 
   /** A frame rendered: any frame an action asked for has now been drawn. */

@@ -173,7 +173,10 @@ export class CompositeIdleDetector {
       const view = views.get(signal);
       if (!view) return;
       views.delete(signal);
+      // removeSignal destroys the view; a view whose slot a direct addSignal
+      // took over is destroyed here, so its subscription does not outlive it.
       if (this.signals.get(view.name) === view) this.removeSignal(view.name);
+      else view.destroy();
       this.evaluate();
     };
     const unsubscribe = registry.onIdleSignalsChanged((event) => {

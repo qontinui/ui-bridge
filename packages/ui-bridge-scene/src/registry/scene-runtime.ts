@@ -44,7 +44,7 @@ import type {
 import { cameraFrameActions } from './camera-frame';
 import { SceneActionRefusal, finiteParam, vec3Param } from './refusal';
 import { expectActions } from './scene-expect';
-import { attachSceneIdle, type SceneIdleAttachment, type SceneIdleStatus } from './scene-idle';
+import { attachSceneIdle, type SceneIdleAttachment } from './scene-idle';
 import {
   extensionsFor,
   mountScene,
@@ -311,11 +311,6 @@ export class SceneRuntime implements MountedScene {
     return [...this.busyHolds.values()];
   }
 
-  /** The scene's idle status, or `null` while the scene is not mounted. */
-  idleStatus(): SceneIdleStatus | null {
-    return this.idle?.signal.getStatus() ?? null;
-  }
-
   /**
    * Run `n` frames now, awaiting `beforeEach` before each one (the time
    * control advances its clock there, and a clock may answer later). Each
@@ -404,8 +399,10 @@ export class SceneRuntime implements MountedScene {
       this.markPendingFrame();
       throw error;
     }
-    if (result instanceof Promise) {
-      return result.finally(() => this.markPendingFrame());
+    // Any thenable, not only a native Promise: a handler's value from another
+    // realm or library is marked when it settles, not before.
+    if (result !== null && typeof (result as PromiseLike<unknown>)?.then === 'function') {
+      return Promise.resolve(result as PromiseLike<unknown>).finally(() => this.markPendingFrame());
     }
     this.markPendingFrame();
     return result;
