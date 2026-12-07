@@ -25,7 +25,8 @@
  *   SETTLE_BOUND_MS, below the 30 s hook timeout, so the teardown after it
  *   always runs — for the case's boots and calls to settle.
  *
- * Not fenced (each needs work to outlive the 20 s settle bound, or the relay):
+ * Not fenced (each needs work to outlive the 20 s settle bound, a body still
+ * running after its case settled, or the relay):
  * - an execute begun inside its case and still running past the bound keeps
  *   acting on the next case's DOM; only a warning says so (no cancellation
  *   path exists in executeCommand);
@@ -39,9 +40,11 @@
  *   case's runtime — by re-reading `window.__uiBridgeInjected`, or through a
  *   module-level `let api` / `let handlers` the next beforeEach reassigned (the
  *   three parity files). The refusal is keyed to the runtime's boot, not to
- *   the calling case, so it admits such a call; so is the in-process
- *   `handlers.*` path those files drive, which the fence never sees. Both need
- *   a stale body still running after its own case settled.
+ *   the calling case, so it admits such a call. The in-process `handlers.*`
+ *   path those files drive is not fenced at all: the fence never sees it.
+ *   Both need a stale body still running after its own case settled — e.g.
+ *   one parked on `whenSettled`, a timer or another import when it timed out,
+ *   none of which settle waits for.
  *
  * The import stays in the test file so the relative specifier resolves there.
  */
