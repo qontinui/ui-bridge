@@ -13,7 +13,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
-import { seedRegistryFromDom } from './seed-registry';
+import { observeAndSeed, seedRegistryFromDom } from './seed-registry';
 import { makeImage } from '../react/__tests__/media-fixture';
 
 const SIBLINGS = 5;
@@ -76,6 +76,20 @@ describe('seedRegistryFromDom: an opacity-0 ancestor', () => {
     expect(seeded(shownImage)).toBe(true);
     expect(seeded(fadedHeading)).toBe(false);
     expect(seeded(fadedImage)).toBe(false);
+  });
+
+  it('the observing seeder the bootstrap mounts refuses a heading under an opacity-0 wrapper on its first pass', () => {
+    const faded = wrapper('0');
+    const fadedHeading = heading('Faded heading', faded);
+    const shownHeading = heading('Shown heading', document.body);
+
+    const stop = observeAndSeed(registry, document.body);
+    try {
+      expect(seeded(shownHeading)).toBe(true);
+      expect(seeded(fadedHeading)).toBe(false);
+    } finally {
+      stop();
+    }
   });
 
   it('the content loop reads the wrapper of N sibling headings once, and seeds all N', () => {
