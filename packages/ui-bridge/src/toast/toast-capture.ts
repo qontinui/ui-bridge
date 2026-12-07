@@ -28,7 +28,8 @@
  * `visibility`) — which no `childList` record announces — is captured, and it
  * is cloned only once it is shown. Visibility is decided along the flat-tree
  * ancestry: an ancestor with `display: none`, or an effective opacity (the
- * product of the element's and every ancestor's) below 0.1, hides the element;
+ * product of the element's and every ancestor's, restarted at a top-layer
+ * element such as a modal dialog) below 0.1, hides the element;
  * each ancestor's style is read at most once per pass, and a match's own once
  * per visibility check (the scan's verdict seeds the tracking it starts).
  *
@@ -99,7 +100,7 @@ import {
   textExcludingBoundaries,
   truncateKeepingSentinel,
 } from '../core/redaction';
-import { composedAncestry } from '../core/composed-tree';
+import { composedAncestry, inTopLayer } from '../core/composed-tree';
 import { isHiddenVisibility } from '../core/element-state';
 import { AnnouncementBudgets } from './announcement-budget';
 
@@ -439,18 +440,37 @@ function stableKey(el: Element): string {
 }
 
 /**
- * A per-pass cache for `isElementVisible`'s ancestor walk: each node maps to
- * its effective opacity — its own opacity times every flat-tree ancestor's —
- * or `0` when it or a node above it hides its subtree: a computed
- * `display: none`, an own computed opacity below 0.1 (on a box that is not
- * `display: contents`), or an unslotted light child of an open shadow host.
- * Only those computed verdicts are recorded, and each agrees with the
- * below-0.1 verdict `subtreeFactor` derives (for an own opacity below 0.1
- * `subtreeFactor` yields that opacity, not 0), so a nested match's verdict
- * never depends on visit order. Sound only while no style can change, which
- * is why `runPass` creates one per pass and drops it after.
+ * A per-pass cache for `isElementVisible`'s ancestor walk. It holds TWO
+ * facts per node, in two maps, because they stop at different places:
+ *
+ * - `opacity`: the node's effective opacity — its own factor times its
+ *   ancestors', restarted at the nearest top-layer element (a modal
+ *   `<dialog>`, an open popover, a fullscreen element), which is painted
+ *   outside its ancestors' opacity — or `0` when it hides its subtree: a
+ *   computed `display: none`, an own computed opacity below 0.1 (on a box
+ *   that is not `display: contents`), or an unslotted light child of an open
+ *   shadow host. The below-0.1 verdicts agree with the one `visible` derives
+ *   from the product (for an own opacity below 0.1 the product is that
+ *   opacity, not 0), so a nested match's verdict never depends on visit
+ *   order.
+ * - `hidden`: whether the node or any node above it is `display: none` (or
+ *   an unslotted light child of an open shadow host). It is NOT restarted at
+ *   the top layer: a modal dialog inside a `display: none` container has no
+ *   box and is not painted (probed in Chromium 1255), so only opacity is
+ *   exempt.
+ *
+ * Only those computed verdicts are recorded. Sound only while no style can
+ * change, which is why `runPass` creates one per pass and drops it after.
  */
-type VisibilityMemo = Map<Element, number>;
+interface VisibilityMemo {
+  opacity: Map<Element, number>;
+  hidden: Map<Element, boolean>;
+}
+
+/** An empty {@link VisibilityMemo}. */
+function createVisibilityMemo(): VisibilityMemo {
+  return { opacity: new Map(), hidden: new Map() };
+}
 
 /** An opacity value as a factor in [0, 1]; unparseable (jsdom's `""`) is 1. */
 function opacityFactor(value: string): number {
@@ -460,46 +480,74 @@ function opacityFactor(value: string): number {
 }
 
 /**
- * `node`'s own contribution to its subtree's effective opacity: `0` when it
- * hides the subtree, else its opacity factor. A `display: contents` node has
+ * What `node` itself does to its subtree: `hides` when it removes the subtree
+ * from the page (a computed `display: none`, or an unslotted light child of an
+ * open shadow host), else its opacity `factor`. A `display: contents` node has
  * no box, so it adds no factor. A `getComputedStyle` that throws treats the
  * node as not hiding.
  */
-function subtreeFactor(node: Element): number {
+function subtreeEffect(node: Element): { hides: boolean; factor: number } {
   // An open shadow host renders only the light children its slots take.
-  if (node.parentElement?.shadowRoot && !node.assignedSlot) return 0;
+  if (node.parentElement?.shadowRoot && !node.assignedSlot) return { hides: true, factor: 0 };
   try {
     const computed = getComputedStyle(node);
-    if (computed.display === 'none') return 0;
-    if (computed.display === 'contents') return 1;
-    return opacityFactor(computed.opacity);
+    if (computed.display === 'none') return { hides: true, factor: 0 };
+    if (computed.display === 'contents') return { hides: false, factor: 1 };
+    return { hides: false, factor: opacityFactor(computed.opacity) };
   } catch {
-    return 1;
+    return { hides: false, factor: 1 };
   }
 }
 
 /**
- * The effective opacity `chain[1]` hands down to `chain[0]`: the product of
- * every ancestor's factor (`chain` is `composedAncestry(el)`, innermost
- * first). It stops at the nearest ancestor already in `memo` and records
- * every ancestor it computes, so each ancestor's style is read once per
- * pass.
+ * What `chain[1]` hands down to `chain[0]` (`chain` is `composedAncestry(el)`,
+ * innermost first): the effective opacity above it (every ancestor's factor,
+ * restarted at the nearest top-layer ancestor) and whether any ancestor
+ * hides the subtree (`display: none` or the slot rule, over the WHOLE chain).
+ * It stops at the nearest ancestor whose two facts are both in `memo` and
+ * records every ancestor it computes, so each ancestor's style is read once
+ * per pass — for both facts together (and not at all for a match already
+ * recorded as faded by its own opacity).
  */
-function ancestorOpacity(chain: Element[], memo?: VisibilityMemo | null): number {
+function ancestorState(
+  chain: Element[],
+  memo?: VisibilityMemo | null
+): { opacity: number; hidden: boolean } {
   let top = 1;
-  let inherited = 1;
+  let opacity = 1;
+  let hidden = false;
   for (; top < chain.length; top++) {
-    const known = memo?.get(chain[top]);
-    if (known !== undefined) {
-      inherited = known;
+    const knownOpacity = memo?.opacity.get(chain[top]);
+    const knownHidden = memo?.hidden.get(chain[top]);
+    if (knownOpacity !== undefined && knownHidden !== undefined) {
+      opacity = knownOpacity;
+      hidden = knownHidden;
       break;
     }
   }
   for (let i = top - 1; i >= 1; i--) {
-    if (inherited !== 0) inherited *= subtreeFactor(chain[i]);
-    memo?.set(chain[i], inherited);
+    const node = chain[i];
+    if (hidden) {
+      // Hidden from above: nothing below paints, whatever it sets, and no
+      // verdict reads this opacity.
+      opacity = 0;
+    } else if (memo?.opacity.has(node) && !memo.hidden.has(node)) {
+      // A match recorded as faded by its own computed opacity (`isElementVisible`
+      // records opacity alone for it): its own style is already read, and it
+      // does not hide the subtree by `display`. Only what lies above it is
+      // still unknown, and `hidden` carries that.
+      opacity = memo.opacity.get(node)!;
+    } else {
+      const { hides, factor } = subtreeEffect(node);
+      hidden = hides;
+      // A top-layer node is painted outside its ancestors' opacity, so the
+      // product restarts at it. The `hidden` flag above never does.
+      opacity = (inTopLayer(node) ? 1 : opacity) * factor;
+    }
+    memo?.opacity.set(node, opacity);
+    memo?.hidden.set(node, hidden);
   }
-  return inherited;
+  return { opacity, hidden };
 }
 
 /**
@@ -508,10 +556,21 @@ function ancestorOpacity(chain: Element[], memo?: VisibilityMemo | null): number
  * (`composedAncestry`: a slotted node's parent is its slot, a shadow root is
  * crossed to its host). An ancestor with `display: none` hides it, and so
  * does an effective opacity — the product of its own and every ancestor's —
- * below 0.1. `visibility` is not walked: it inherits, so the own computed
- * value already carries an ancestor's. The ancestor walk runs only for an
- * element that is itself visible; `memo` (one per pass) bounds it to one
+ * below 0.1. A top-layer element (a modal `<dialog>`, an open popover, a
+ * fullscreen element) is painted outside its ancestors' opacity, so the
+ * product restarts at the nearest one (`inTopLayer`, as core's `paintParent`
+ * does); its ancestors' `display: none` still hides it, because the browser
+ * paints no box for it then. `visibility` is not walked: it inherits, so the
+ * own computed value already carries an ancestor's; both `hidden` and
+ * `collapse` refuse (`isHiddenVisibility`). The ancestor walk runs only for
+ * an element that is itself visible; `memo` (one per pass) bounds it to one
  * style read per distinct ancestor.
+ *
+ * The walk is private rather than core's `effectiveOpacity`: that helper
+ * stops at the top layer for BOTH facts (it knows no `display: none` factor,
+ * so a `display: none` ancestor of a modal dialog would read as painted),
+ * and has neither the 0.1 threshold nor the unslotted-light-child rule this
+ * module applies.
  *
  * Still read as visible, because style alone does not say: an unslotted light
  * child of a host whose shadow root is CLOSED (`shadowRoot` is `null`, so the
@@ -525,17 +584,20 @@ function isElementVisible(el: Element, memo?: VisibilityMemo | null): boolean {
   // (no box, so its opacity paints nothing), which only the computed style
   // can tell; so an inline one is decided there when computed style exists.
   let inlineFaded = false;
-  // A computed `display: none` or own computed opacity below 0.1 hides every
-  // descendant too (an effective opacity only shrinks down the tree), so `el`
-  // is recorded as `0` for a nested match whose ancestor it is, sparing that
-  // match a second read of `el`'s style. Only those two COMPUTED exits record:
-  // an inline-only verdict (which `!important` can override) and a throwing
-  // `getComputedStyle` are not what `subtreeFactor` would derive for `el`, so
-  // recording them would make a nested match's verdict depend on visit order.
-  // `visibility: hidden` is not recorded either: a descendant can set
-  // `visibility: visible` and show through.
-  const hidesSubtree = (): false => {
-    memo?.set(el, 0);
+  // A computed `display: none` hides every descendant too, and an own computed
+  // opacity below 0.1 fades every descendant below the top layer (an effective
+  // opacity only shrinks down the tree), so `el` is recorded for a nested
+  // match whose ancestor it is, sparing that match a second read of `el`'s
+  // style: `display: none` as hidden with opacity 0, a faded `el` as opacity 0
+  // alone (what lies above it is not known here). Only those two COMPUTED
+  // exits record: an inline-only verdict (which `!important` can override) and
+  // a throwing `getComputedStyle` are not what `subtreeEffect` would derive
+  // for `el`, so recording them would make a nested match's verdict depend on
+  // visit order. `visibility: hidden` is not recorded either: a descendant can
+  // set `visibility: visible` and show through.
+  const hidesSubtree = (displayNone: boolean): false => {
+    memo?.opacity.set(el, 0);
+    if (displayNone) memo?.hidden.set(el, true);
     return false;
   };
   if (htmlEl.style) {
@@ -549,11 +611,11 @@ function isElementVisible(el: Element, memo?: VisibilityMemo | null): boolean {
   let ownFactor = 1;
   try {
     const computed = getComputedStyle(el);
-    if (computed.display === 'none') return hidesSubtree();
+    if (computed.display === 'none') return hidesSubtree(true);
     if (isHiddenVisibility(computed.visibility)) return false;
     if (computed.display !== 'contents') {
       const computedOpacity = parseFloat(computed.opacity);
-      if (!isNaN(computedOpacity) && computedOpacity < 0.1) return hidesSubtree();
+      if (!isNaN(computedOpacity) && computedOpacity < 0.1) return hidesSubtree(false);
       if (inlineFaded) return false;
       ownFactor = opacityFactor(computed.opacity);
     }
@@ -562,14 +624,23 @@ function isElementVisible(el: Element, memo?: VisibilityMemo | null): boolean {
     if (inlineFaded) return false;
   }
   if (el.parentElement?.shadowRoot && !el.assignedSlot) {
-    memo?.set(el, 0);
+    memo?.opacity.set(el, 0);
+    memo?.hidden.set(el, true);
     return false;
   }
-  const effective = ownFactor * ancestorOpacity(composedAncestry(el), memo);
+  const above = ancestorState(composedAncestry(el), memo);
+  if (above.hidden) {
+    memo?.opacity.set(el, 0);
+    memo?.hidden.set(el, true);
+    return false;
+  }
+  // `el` is itself in the top layer: its ancestors fade nothing of it.
+  const effective = ownFactor * (inTopLayer(el) ? 1 : above.opacity);
   // Recorded for a nested match whose ancestor `el` is. A visible verdict
   // means `el` passed its own `visibility` check too, which this value does
   // not carry — and need not, since `visibility` inherits through style.
-  memo?.set(el, effective);
+  memo?.opacity.set(el, effective);
+  memo?.hidden.set(el, false);
   return effective >= 0.1;
 }
 
@@ -1094,7 +1165,7 @@ export class ToastCapture {
     this.pendingEvents = queued;
     // Created after the reentrancy guard, so a nested call cannot replace or
     // drop the running pass's memo.
-    this.visibilityMemo = new Map();
+    this.visibilityMemo = createVisibilityMemo();
     try {
       pass();
     } finally {
