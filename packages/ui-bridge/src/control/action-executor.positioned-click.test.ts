@@ -282,7 +282,9 @@ describe('DefaultActionExecutor — a click lands where it was aimed', () => {
     });
 
     expect(result.success, String(result.error)).toBe(true);
-    expect(atGroup).toEqual(enterAt(AIMED));
+    // The ancestor gets `enter` only: the target's bubbling `over` is not
+    // addressed to it, so it sees one `over` per entry, from the target.
+    expect(atGroup).toEqual(enterAt(AIMED).filter((e) => !e.type.endsWith('over')));
     expect(atCanvas).toEqual([...enterAt(AIMED), ...moveAt(AIMED)]);
   });
 

@@ -192,7 +192,8 @@ describe('effect containment is uncapped', () => {
         disables(firstIds(20))
       );
 
-      expect(v?.observed.modified).toHaveLength(25);
+      // The click also focuses the trigger (a change no signature here names).
+      expect(v?.observed.modified.filter((m) => m.elementId !== 'trigger')).toHaveLength(25);
       expect(v?.outcome).toBe('Surprise');
     });
 
@@ -204,7 +205,8 @@ describe('effect containment is uncapped', () => {
           buttons[550].disabled = true;
         }, {});
 
-        expect(v?.observed.modified.map((m) => m.elementId)).toEqual(['item-550']);
+        const ids = v?.observed.modified.map((m) => m.elementId).filter((id) => id !== 'trigger');
+        expect(ids).toEqual(['item-550']);
         expect(v?.outcome).toBe('Surprise');
       },
       LARGE_PAGE_TIMEOUT_MS
