@@ -20,6 +20,7 @@ from .client import (
     ElementNotFoundError,
     UIBridgeError,
     action_failure_code,
+    pointer_params,
 )
 from .logging import (
     TraceContext,
@@ -267,11 +268,15 @@ class AsyncUIBridgeClient:
         wait_visible: bool = True,
         wait_enabled: bool = True,
         timeout: int | None = None,
+        position: tuple[float, float] | None = None,
+        click_count: int | None = None,
+        hold_duration: int | None = None,
     ) -> ActionResponse:
         """Click an element."""
         return await self._execute_action(
             element_id,
             "click",
+            params=pointer_params(position, click_count, hold_duration) or None,
             wait_visible=wait_visible,
             wait_enabled=wait_enabled,
             timeout=timeout,
@@ -284,11 +289,14 @@ class AsyncUIBridgeClient:
         wait_visible: bool = True,
         wait_enabled: bool = True,
         timeout: int | None = None,
+        position: tuple[float, float] | None = None,
+        hold_duration: int | None = None,
     ) -> ActionResponse:
         """Double-click an element."""
         return await self._execute_action(
             element_id,
             "doubleClick",
+            params=pointer_params(position, hold_duration=hold_duration) or None,
             wait_visible=wait_visible,
             wait_enabled=wait_enabled,
             timeout=timeout,
@@ -301,11 +309,13 @@ class AsyncUIBridgeClient:
         wait_visible: bool = True,
         wait_enabled: bool = True,
         timeout: int | None = None,
+        position: tuple[float, float] | None = None,
     ) -> ActionResponse:
         """Right-click an element."""
         return await self._execute_action(
             element_id,
             "rightClick",
+            params=pointer_params(position) or None,
             wait_visible=wait_visible,
             wait_enabled=wait_enabled,
             timeout=timeout,
@@ -318,11 +328,13 @@ class AsyncUIBridgeClient:
         wait_visible: bool = True,
         wait_enabled: bool = True,
         timeout: int | None = None,
+        position: tuple[float, float] | None = None,
     ) -> ActionResponse:
         """Middle-click (auxiliary button) an element."""
         return await self._execute_action(
             element_id,
             "middleClick",
+            params=pointer_params(position) or None,
             wait_visible=wait_visible,
             wait_enabled=wait_enabled,
             timeout=timeout,
@@ -410,6 +422,7 @@ class AsyncUIBridgeClient:
         *,
         hold_ms: int | None = None,
         settle_timeout_ms: int | None = None,
+        position: tuple[float, float] | None = None,
     ) -> ActionResponse:
         """
         Hover over an element: force its real CSS ``:hover`` state (and its
@@ -417,7 +430,7 @@ class AsyncUIBridgeClient:
 
         See :meth:`UIBridgeClient.hover` for how the hold is released.
         """
-        params: dict[str, Any] = {}
+        params: dict[str, Any] = pointer_params(position)
         if hold_ms is not None:
             params["holdMs"] = hold_ms
         if settle_timeout_ms is not None:
@@ -429,6 +442,9 @@ class AsyncUIBridgeClient:
         element_id: str,
         *,
         settle_timeout_ms: int | None = None,
+        position: tuple[float, float] | None = None,
+        click_count: int | None = None,
+        hold_duration: int | None = None,
     ) -> ActionResponse:
         """
         Force the CSS ``:hover`` state on a hover-revealed control, then click
@@ -436,7 +452,7 @@ class AsyncUIBridgeClient:
 
         See :meth:`UIBridgeClient.hover_click`.
         """
-        params: dict[str, Any] = {}
+        params: dict[str, Any] = pointer_params(position, click_count, hold_duration)
         if settle_timeout_ms is not None:
             params["settleTimeoutMs"] = settle_timeout_ms
         return await self._execute_action(element_id, "hoverClick", params=params or None)

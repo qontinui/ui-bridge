@@ -85,9 +85,7 @@ class TestUIBridgeClientActions:
         }
 
         with patch.object(client._client, "request", return_value=mock_response) as req:
-            result = client.execute_action(
-                "btn-1", "toggle", params={"x": 1}, verify_effect=False
-            )
+            result = client.execute_action("btn-1", "toggle", params={"x": 1}, verify_effect=False)
 
             assert req.call_args[1]["json"] == {
                 "action": "toggle",
@@ -96,9 +94,7 @@ class TestUIBridgeClientActions:
             }
             assert result.effect_outcome == "Failure"
 
-    def test_execute_action_and_verbs_omit_verify_effect_by_default(
-        self, client, mock_response
-    ):
+    def test_execute_action_and_verbs_omit_verify_effect_by_default(self, client, mock_response):
         mock_response.json.return_value = {
             "success": True,
             "data": {"success": True, "durationMs": 1.0, "timestamp": 1},
@@ -182,6 +178,48 @@ class TestUIBridgeClientActions:
 
             assert result.forced_hover["released"] == {"released": True, "restore": "verified"}
             assert req.call_args[1]["json"] == {"action": "hoverClick"}
+
+    def test_click_family_sends_pointer_params(self, client, mock_response):
+        mock_response.json.return_value = {
+            "success": True,
+            "data": {"success": True, "durationMs": 1.0, "timestamp": 1},
+        }
+        pos = {"x": 12, "y": 7}
+        cases = [
+            (
+                lambda: client.click("c", position=(12, 7), click_count=3, hold_duration=50),
+                "click",
+                {"position": pos, "clickCount": 3, "holdDuration": 50},
+            ),
+            (
+                lambda: client.double_click("c", position=(12, 7), hold_duration=5),
+                "doubleClick",
+                {"position": pos, "holdDuration": 5},
+            ),
+            (lambda: client.right_click("c", position=(12, 7)), "rightClick", {"position": pos}),
+            (lambda: client.middle_click("c", position=(12, 7)), "middleClick", {"position": pos}),
+            (lambda: client.hover("c", position=(12, 7)), "hover", {"position": pos}),
+            (
+                lambda: client.hover_click("c", position=(12, 7), click_count=2),
+                "hoverClick",
+                {"position": pos, "clickCount": 2},
+            ),
+        ]
+        for call, action, params in cases:
+            with patch.object(client._client, "request", return_value=mock_response) as req:
+                call()
+                body = req.call_args[1]["json"]
+                assert body["action"] == action
+                assert body["params"] == params
+
+    def test_click_without_pointer_params_sends_none(self, client, mock_response):
+        mock_response.json.return_value = {
+            "success": True,
+            "data": {"success": True, "durationMs": 1.0, "timestamp": 1},
+        }
+        with patch.object(client._client, "request", return_value=mock_response) as req:
+            client.click("c")
+            assert "params" not in req.call_args[1]["json"]
 
     def test_hover_reports_forced_hover(self, client, mock_response):
         mock_response.json.return_value = {
@@ -305,9 +343,7 @@ class TestUIBridgeClientFind:
 
         assert request.call_args.kwargs["json"] == {"mediaOnly": True, "oversizeThreshold": 2.0}
         assert result.unevaluated is not None
-        assert [(u.id, u.option) for u in result.unevaluated] == [
-            ("img-late", "oversizeThreshold")
-        ]
+        assert [(u.id, u.option) for u in result.unevaluated] == [("img-late", "oversizeThreshold")]
 
     def test_discover_deprecated(self, client, mock_response):
         """Test that deprecated discover() still works."""
@@ -383,9 +419,7 @@ class TestUIBridgeClientComponents:
             assert result.effect_verification == {"outcome": "Contradiction", "durationMs": 3}
             assert result.effect_outcome == "Contradiction"
 
-    def test_execute_component_action_omits_verify_effect_by_default(
-        self, client, mock_response
-    ):
+    def test_execute_component_action_omits_verify_effect_by_default(self, client, mock_response):
         mock_response.json.return_value = {
             "success": True,
             "data": {"success": True, "durationMs": 1.0, "timestamp": 1},
