@@ -7,7 +7,7 @@ import type { Group, Mesh, PerspectiveCamera } from 'three';
 import { useSceneEntity } from '../react/useSceneEntity';
 import { useSceneRuntime } from '../react/SceneBridge';
 import type { SceneRuntime } from '../registry/scene-runtime';
-import type { SceneEntityAction } from '../types';
+import type { SceneEntityAction, SceneEntityState } from '../types';
 
 /** Points the default perspective camera. */
 export function Cam({
@@ -44,6 +44,7 @@ export function Box({
   rotation = [0, 0, 0],
   visible = true,
   actions,
+  state,
 }: {
   id: string;
   position?: [number, number, number];
@@ -51,8 +52,9 @@ export function Box({
   rotation?: [number, number, number];
   visible?: boolean;
   actions?: SceneEntityAction[];
+  state?: SceneEntityState;
 }) {
-  const ref = useSceneEntity<Mesh>({ id, kind: 'box', label: `Box ${id}`, actions });
+  const ref = useSceneEntity<Mesh>({ id, kind: 'box', label: `Box ${id}`, actions, state });
   return (
     <mesh ref={ref} position={position} rotation={rotation} visible={visible}>
       <boxGeometry args={size} />

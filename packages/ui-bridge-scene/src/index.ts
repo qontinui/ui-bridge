@@ -29,6 +29,7 @@ export type {
   SceneView,
 } from './registry/scene-runtime';
 export { SceneActionRefusal } from './registry/refusal';
+export { SCENE_ENTITY_STATE_MAX_KEYS, SCENE_ENTITY_STATE_MAX_STRING } from './types';
 export type { SceneIdleStatus } from './registry/scene-idle';
 export { SCENES_KEY } from './registry/runtimes';
 export type {
@@ -50,6 +51,9 @@ export type {
   SceneEntityAction,
   SceneEntityEntry,
   SceneEntityRegistration,
+  SceneEntityState,
+  SceneEntityStateEntry,
+  SceneEntityValue,
   SceneEntry,
   SceneGpuHealth,
   SceneGpuReason,

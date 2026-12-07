@@ -54,6 +54,48 @@ export interface SceneEntityAction {
   handler: (params?: unknown, options?: { signal?: AbortSignal }) => unknown | Promise<unknown>;
 }
 
+/** One app value an entity carries (see {@link SceneEntityState}). */
+export type SceneEntityValue = string | number | boolean | null;
+
+/**
+ * An entity's domain state, read from the app state the component renders
+ * from: a value, never a reader callback (plan 2026-12-06 D12). Passed as
+ * `useSceneEntity({ state })`; each render that changes it updates the row
+ * without re-registering it.
+ *
+ * - `enabled: false` marks the entity unavailable: its element row reads
+ *   `enabled: false` / `disabled: true`, and every door refuses its custom
+ *   actions and pointer verbs as disabled before a handler runs. Absent reads
+ *   as enabled.
+ * - `values` are served as `scenes[].entities[].state.values`, at most
+ *   {@link SCENE_ENTITY_STATE_MAX_KEYS} keys with strings of at most
+ *   {@link SCENE_ENTITY_STATE_MAX_STRING} characters; anything past a cap is
+ *   cut, and the entry says `truncated: true`.
+ */
+export interface SceneEntityState {
+  enabled?: boolean;
+  values?: Readonly<Record<string, SceneEntityValue>>;
+}
+
+/** The most keys {@link SceneEntityState.values} keeps. */
+export const SCENE_ENTITY_STATE_MAX_KEYS = 32;
+
+/** The most characters (code points) a key or string value in {@link SceneEntityState.values} keeps. */
+export const SCENE_ENTITY_STATE_MAX_STRING = 256;
+
+/**
+ * An entity's state as the scenes block serves it: present only for an entity
+ * whose app passed a `state`. Inside a `data-bridge-redact` host, `values`
+ * reads `[REDACTED]` (the same verdict as `kind` and `label`); `enabled` is
+ * not content and is served as the element row serves it.
+ */
+export interface SceneEntityStateEntry {
+  enabled: boolean;
+  values: Readonly<Record<string, SceneEntityValue>> | '[REDACTED]';
+  /** Present when a cap cut the app's values (see {@link SceneEntityState}). */
+  truncated?: true;
+}
+
 /**
  * Where an entity stands this frame.
  *
@@ -107,6 +149,8 @@ export interface SceneEntityEntry {
    * or `auto` by `useGltfEntities` from a loaded asset's `extras.bridge`.
    */
   registration: SceneEntityRegistration;
+  /** The app's domain state for the entity; absent when the app passed none. */
+  state?: SceneEntityStateEntry;
 }
 
 /** How an entity was registered (see {@link SceneEntityEntry.registration}). */
