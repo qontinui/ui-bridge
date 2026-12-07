@@ -44,6 +44,7 @@ import type {
 import { cameraFrameActions } from './camera-frame';
 import { SceneActionRefusal, finiteParam, vec3Param } from './refusal';
 import { expectActions } from './scene-expect';
+import { attachSceneIdle, type SceneIdleAttachment, type SceneIdleStatus } from './scene-idle';
 import {
   extensionsFor,
   mountScene,
@@ -168,6 +169,10 @@ export class SceneRuntime implements MountedScene {
   private lastReadback: ReadbackOutcome | null = null;
   /** Counts mounts, so a readback that spans a remount records into neither. */
   private mountGeneration = 0;
+  /** The scene's idle signal while mounted (D9). */
+  private idle: SceneIdleAttachment | null = null;
+  /** The app's `useSceneBusy` holds, kept across a remount; each token is one hold. */
+  private readonly busyHolds = new Map<symbol, string>();
 
   /** Frames this bridge has seen since it mounted. */
   frame = 0;
@@ -198,6 +203,12 @@ export class SceneRuntime implements MountedScene {
     this.gpuWatch = watchGpu(view.gl, view.canvas);
     this.lastReadback = null;
     this.mountGeneration++;
+    // The claim anchor of plan 2026-12-06 Phase 4: the scene's idle signal
+    // joins every idle detector over this registry.
+    this.idle = attachSceneIdle(this, this.registry);
+    // Entities registered before the mount (child effects run first) are a
+    // registration change the detectors have not yet seen settle.
+    if (this.entities.size > 0) this.idle.signal.entitySetChanged();
     this.registry.registerComponent(this.componentId, {
       name: `Scene ${this.sceneId}`,
       description:
@@ -225,6 +236,8 @@ export class SceneRuntime implements MountedScene {
     for (const ext of this.extensions.values()) ext.detach?.();
     this.extensions.clear();
     this.registry.unregisterComponent(this.componentId);
+    this.idle?.dispose();
+    this.idle = null;
     unmountScene(this);
     this.gpuWatch?.dispose();
     this.gpuWatch = null;
@@ -238,6 +251,57 @@ export class SceneRuntime implements MountedScene {
     // not count where a real loop would have run none.
     if (this.frozen && !this.stepping) return;
     this.frame++;
+    this.idle?.signal.frameRendered();
+  }
+
+  // --------------------------------------------------------------------- idle
+
+  /**
+   * A bridge action moved the view or the world: ask for a frame, and read
+   * busy until it renders (D9). Marked only while the loop renders by
+   * itself. A frozen scene renders only the frames the dev time control's
+   * step and set-time actions run inside themselves, before they answer, so
+   * a mark there would read busy until the scene is resumed. (The time
+   * control's action ids never appear in this entry: the production-exclusion
+   * test counts them in its bundle.)
+   */
+  markPendingFrame(): void {
+    this.loop.invalidate();
+    if (this.loop.frameloop() === 'never') return;
+    this.idle?.signal.markPendingFrame();
+  }
+
+  /**
+   * The loop stopped (the time control froze it): a frame asked for and not
+   * yet rendered never will be, so the mark is dropped.
+   */
+  dropPendingFrame(): void {
+    this.idle?.signal.frameRendered();
+  }
+
+  /**
+   * Hold the scene busy for `reason` until the returned release is called
+   * (`useSceneBusy`). A hold taken before the scene mounts counts from the
+   * mount. The release is idempotent.
+   */
+  holdBusy(reason: string): () => void {
+    const token = Symbol(reason);
+    this.busyHolds.set(token, reason);
+    this.idle?.signal.holdsChanged();
+    return () => {
+      if (!this.busyHolds.delete(token)) return;
+      this.idle?.signal.holdsChanged();
+    };
+  }
+
+  /** The reasons the app holds the scene busy now, in the order taken. */
+  busyReasons(): string[] {
+    return [...this.busyHolds.values()];
+  }
+
+  /** The scene's idle status, or `null` while the scene is not mounted. */
+  idleStatus(): SceneIdleStatus | null {
+    return this.idle?.signal.getStatus() ?? null;
   }
 
   /**
@@ -270,6 +334,7 @@ export class SceneRuntime implements MountedScene {
     this.entities.set(entity.id, record);
     this.byObject.set(entity.object, entity.id);
     this.invalidateMeasurements();
+    this.idle?.signal.entitySetChanged();
     const customActions = Object.fromEntries(
       (entity.actions ?? []).map((a) => [
         a.id,
@@ -279,7 +344,8 @@ export class SceneRuntime implements MountedScene {
           description: a.description,
           effect: a.effect,
           paramSchema: a.paramSchema,
-          handler: a.handler,
+          handler: (params?: unknown, options?: { signal?: AbortSignal }) =>
+            this.afterWorldAction(() => a.handler(params, options)),
         },
       ])
     );
@@ -306,10 +372,31 @@ export class SceneRuntime implements MountedScene {
     // one (a glTF re-walk keeps its stable id) has not been read back yet.
     if (this.lastReadback?.entityId === id) this.lastReadback = null;
     this.invalidateMeasurements();
+    this.idle?.signal.entitySetChanged();
     this.registry.unregisterElement(record.elementId, undefined, undefined, {
       skipRemountCache: true,
     });
     this.publishElementIds();
+  }
+
+  /**
+   * Run an entity action's handler, then mark a pending frame once it has
+   * settled (resolved, rejected or thrown): the action may have moved the
+   * world, and the frame that shows it has not rendered yet.
+   */
+  private afterWorldAction(run: () => unknown): unknown {
+    let result: unknown;
+    try {
+      result = run();
+    } catch (error) {
+      this.markPendingFrame();
+      throw error;
+    }
+    if (result instanceof Promise) {
+      return result.finally(() => this.markPendingFrame());
+    }
+    this.markPendingFrame();
+    return result;
   }
 
   /** True when an entity with id `id` is registered. */
@@ -718,7 +805,7 @@ export class SceneRuntime implements MountedScene {
       controls.target.set(...target);
       controls.update?.();
     }
-    this.loop.invalidate();
+    this.markPendingFrame();
     return { camera: cameraProvenance(camera) };
   }
 }

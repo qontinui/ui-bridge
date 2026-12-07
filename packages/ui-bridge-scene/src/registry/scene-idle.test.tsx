@@ -1,0 +1,282 @@
+/**
+ * The scene settles through the idle detector — plan
+ * `2026-12-06-game-bridge-followups-scene-adapter`, Phase 4 (D9).
+ *
+ * The scene registers `scene:<sceneId>` on its registry, so the handlers'
+ * composite detector (the one `GET /control/idle-status` and the executor's
+ * `waitAfter` read) waits for it. A loop that renders by itself is driven by
+ * hand here (`runningScene`): R3F's test renderer runs `frameloop: 'never'`,
+ * and a real `requestAnimationFrame` loop would render frames the test does
+ * not control.
+ */
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Mesh, PerspectiveCamera, Scene } from 'three';
+import { UIBridgeRegistry, createActionExecutor, enableDevControls } from '@qontinui/ui-bridge';
+import { createHandlers } from '@qontinui/ui-bridge/server/handlers';
+import { POSE_A, TenBoxes, createFixtureClock } from '../fixtures/ten-boxes';
+import { useSceneBusy } from '../react/useSceneBusy';
+import { enableSceneTimeControl } from '../dev/index';
+import type { SceneTimeControl } from '../dev/types';
+import { mount, type Mounted } from '../test-support/mount';
+import { SceneRuntime, type Frameloop } from './scene-runtime';
+import { SCENE_QUIET_MS, type SceneIdleStatus } from './scene-idle';
+
+type Envelope = { success: boolean; data?: unknown; error?: string };
+type Composite = {
+  idle: boolean;
+  idleScore: number;
+  signals: Record<string, { idle: boolean; weight: number; status: unknown }>;
+};
+
+let control: SceneTimeControl | null = null;
+let mounted: Mounted | null = null;
+const runtimes: SceneRuntime[] = [];
+
+beforeAll(() => {
+  enableDevControls('explicit');
+});
+
+afterEach(async () => {
+  vi.useRealTimers();
+  for (const r of runtimes.splice(0)) r.unmount();
+  if (control?.enabled) control.dispose();
+  control = null;
+  await mounted?.renderer.unmount();
+  mounted = null;
+});
+
+/**
+ * A mounted scene over a hand-driven loop: `frameloop` starts `always`, and a
+ * frame renders only when the test calls `renderFrame`. The handlers over its
+ * registry carry the composite detector the idle routes and `waitAfter` read.
+ */
+function runningScene(options: { timeControl?: boolean } = {}) {
+  if (options.timeControl) control = enableSceneTimeControl('city', createFixtureClock(0));
+  const registry = new UIBridgeRegistry();
+  const scene = new Scene();
+  const camera = new PerspectiveCamera(60, 4 / 3, 0.1, 100);
+  const canvas = document.createElement('canvas');
+  let mode: Frameloop = 'always';
+  let elapsed = 0;
+  const invalidations = { count: 0 };
+  const runtime: SceneRuntime = new SceneRuntime({
+    sceneId: 'city',
+    registry,
+    host: canvas,
+    world: () => undefined,
+    view: () => ({
+      scene,
+      camera,
+      size: { width: 800, height: 600 },
+      dpr: 1,
+      gl: {},
+      controls: null,
+      canvas,
+    }),
+    loop: {
+      frameloop: () => mode,
+      setFrameloop: (f) => {
+        mode = f;
+      },
+      advance: (t) => {
+        elapsed = t;
+        runtime.onFrame();
+      },
+      elapsed: () => elapsed,
+      invalidate: () => {
+        invalidations.count++;
+      },
+    },
+  });
+  runtime.mount();
+  runtimes.push(runtime);
+  const handlers = createHandlers(registry, createActionExecutor(registry));
+  return {
+    registry,
+    runtime,
+    handlers,
+    invalidations,
+    /** One frame of the loop, as R3F's would run it while it renders by itself. */
+    renderFrame: () => runtime.onFrame(),
+    async invoke(actionId: string, body?: Record<string, unknown>) {
+      const response = (await handlers.invokeComponentAction('scene:city', actionId, body)) as {
+        success: boolean;
+        data?: { success: boolean; error?: string };
+      };
+      expect(response.success).toBe(true);
+      expect(response.data?.success, response.data?.error).toBe(true);
+      return response.data;
+    },
+    async composite(): Promise<Composite> {
+      const response = (await handlers.getIdleStatus()) as Envelope;
+      expect(response.success).toBe(true);
+      return response.data as Composite;
+    },
+    async signal(): Promise<SceneIdleStatus> {
+      const response = (await handlers.getIdleSignalStatus('scene:city')) as Envelope;
+      expect(response.success, response.error).toBe(true);
+      return response.data as SceneIdleStatus;
+    },
+  };
+}
+
+/** Waits out the quiet window in wall time. */
+const quietWindow = () => new Promise((resolve) => setTimeout(resolve, SCENE_QUIET_MS + 50));
+
+const CAMERA_MOVE = { position: [0, 5, 10], target: [0, 0, 0] };
+
+describe('the scene idle signal', () => {
+  it('after camera.set on a running scene, the composite reads busy until the next frame renders', async () => {
+    const s = runningScene();
+    expect((await s.composite()).idle).toBe(true);
+
+    await s.invoke('camera.set', CAMERA_MOVE);
+
+    const busy = await s.composite();
+    expect(busy.idle).toBe(false);
+    expect(busy.signals['scene:city']).toMatchObject({ idle: false, weight: 0.8 });
+    expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
+    expect(s.invalidations.count).toBeGreaterThan(0);
+
+    s.renderFrame();
+
+    expect((await s.composite()).idle).toBe(true);
+    expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+  });
+
+  it('after camera.set on a frozen scene, the signal stays idle', async () => {
+    const s = runningScene({ timeControl: true });
+    await s.invoke('time.freeze');
+
+    await s.invoke('camera.set', CAMERA_MOVE);
+
+    expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+    expect((await s.composite()).idle).toBe(true);
+  });
+
+  it('time.resume reads busy until the first frame after it renders', async () => {
+    const s = runningScene({ timeControl: true });
+    await s.invoke('time.freeze');
+    await s.invoke('time.resume');
+
+    expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
+    s.renderFrame();
+    expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+  });
+
+  it('an entity action on a running scene reads busy until the next frame renders', async () => {
+    const s = runningScene();
+    s.runtime.registerEntity({
+      id: 'plot-0',
+      kind: 'plot',
+      label: 'Plot 0',
+      object: new Mesh(),
+      actions: [
+        {
+          id: 'build',
+          effect: 'write',
+          paramSchema: { type: 'object', properties: {}, additionalProperties: false },
+          handler: () => ({ built: true }),
+        },
+      ],
+    });
+    await quietWindow();
+    expect(await s.signal()).toMatchObject({ idle: true });
+
+    const answer = (await s.handlers.executeElementAction('scene:city:plot-0', {
+      action: 'build',
+      params: {},
+    })) as Envelope;
+    expect(answer.success).toBe(true);
+
+    expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
+    s.renderFrame();
+    expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+  });
+
+  for (const frozen of [false, true]) {
+    it(`a registration reads busy for the quiet window, then idle (${frozen ? 'frozen' : 'running'} scene)`, async () => {
+      const s = runningScene({ timeControl: frozen });
+      if (frozen) await s.invoke('time.freeze');
+      const transitions: boolean[] = [];
+      s.registry.getIdleSignals()[0]?.onTransition((idle) => transitions.push(idle));
+      vi.useFakeTimers();
+
+      s.runtime.registerEntity({ id: 'a', kind: 'box', label: 'A', object: new Mesh() });
+
+      expect(await s.signal()).toMatchObject({ idle: false, entitySetSettled: false });
+      vi.advanceTimersByTime(SCENE_QUIET_MS - 1);
+      expect(await s.signal()).toMatchObject({ idle: false, entitySetSettled: false });
+      vi.advanceTimersByTime(1);
+      expect(await s.signal()).toMatchObject({ idle: true, entitySetSettled: true });
+      expect(transitions).toEqual([false, true]);
+
+      // An unregistration is a registration change too.
+      s.runtime.unregisterEntity('a');
+      expect(await s.signal()).toMatchObject({ idle: false, entitySetSettled: false });
+      vi.advanceTimersByTime(SCENE_QUIET_MS);
+      expect(await s.signal()).toMatchObject({ idle: true, entitySetSettled: true });
+    });
+  }
+});
+
+/** Holds the nearest scene busy while `active`. */
+function Busy({ active, reason }: { active: boolean; reason: string }) {
+  useSceneBusy(active, reason);
+  return null;
+}
+
+async function mountedComposite(m: Mounted): Promise<Composite> {
+  const response = (await m.handlers.getIdleStatus()) as Envelope;
+  expect(response.success).toBe(true);
+  return response.data as Composite;
+}
+
+describe('useSceneBusy and the scene lifecycle', () => {
+  it('useSceneBusy(true) makes the composite not idle while its idle score clears minIdleScore', async () => {
+    mounted = await mount((registry) => (
+      <TenBoxes registry={registry} pose={POSE_A}>
+        <Busy active reason="loading terrain" />
+      </TenBoxes>
+    ));
+    await quietWindow();
+
+    const status = await mountedComposite(mounted);
+    // network 0.9, dom 0.8, loading indicators 0.7 and form mutation 0.5 are
+    // idle; the scene's 0.8 is busy: 2.9 / 3.7 = 0.784, above the default
+    // minIdleScore of 0.7, yet the composite is not idle, because a busy
+    // signal of weight 0.8 is critical.
+    expect(status.idleScore).toBeCloseTo(2.9 / 3.7, 5);
+    expect(status.idleScore).toBeGreaterThanOrEqual(0.7);
+    expect(status.idle).toBe(false);
+    expect(status.signals['scene:city']?.status).toMatchObject({
+      idle: false,
+      pendingFrame: false,
+      entitySetSettled: true,
+      holders: [{ reason: 'loading terrain' }],
+    });
+
+    await mounted.renderer.update(
+      <TenBoxes registry={mounted.registry} pose={POSE_A}>
+        <Busy active={false} reason="loading terrain" />
+      </TenBoxes>
+    );
+    const released = await mountedComposite(mounted);
+    expect(released.idle).toBe(true);
+    expect(released.signals['scene:city']?.status).toMatchObject({ holders: [] });
+  });
+
+  it('unmount removes the signal from the registry and the idle routes', async () => {
+    mounted = await mount((registry) => <TenBoxes registry={registry} pose={POSE_A} />);
+    expect(mounted.registry.getIdleSignals().map((s) => s.name)).toEqual(['scene:city']);
+    expect(Object.keys((await mountedComposite(mounted)).signals)).toContain('scene:city');
+
+    await mounted.renderer.unmount();
+
+    expect(mounted.registry.getIdleSignals()).toEqual([]);
+    expect(Object.keys((await mountedComposite(mounted)).signals)).not.toContain('scene:city');
+    const one = (await mounted.handlers.getIdleSignalStatus('scene:city')) as Envelope;
+    expect(one.success).toBe(false);
+    mounted = null;
+  });
+});

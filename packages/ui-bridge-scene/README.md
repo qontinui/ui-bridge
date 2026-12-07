@@ -200,6 +200,42 @@ reached the inset. It refuses `entity_not_found`, `entity_hidden`,
 import type { SceneCameraFrameParams } from '@qontinui/ui-bridge-scene';
 ```
 
+### Waiting for the scene to settle
+
+Each mounted scene registers an idle signal, `scene:<sceneId>`, on its
+registry (core's `registerIdleSignal`), so `GET /control/idle-status` lists it
+and an action's `waitAfter` waits for it, on the server handlers and on the
+relay alike. Its weight is `0.8`, which makes it critical: while it is busy
+the composite is not idle, whatever its score.
+
+It is busy while any of these holds:
+
+- **A frame a bridge action asked for has not rendered yet.** `camera.set`,
+  `time.resume` and every entity action mark one. The mark is set only while
+  the loop renders by itself (R3F's `frameloop` is not `never`): a frozen
+  scene renders only the frames `time.step` and `time.setWorldTime` run before
+  they answer, so a camera move on a frozen scene does not read busy.
+- **The entity set changed in the last 100 ms** (an entity registered or
+  unregistered). The window is wall time, so it settles on a frozen scene too.
+- **The app holds it busy** with `useSceneBusy(active, reason)`. The bridge
+  never watches three's loaders; report loading or tweening yourself:
+
+```tsx
+import { useProgress } from '@react-three/drei';
+import { useSceneBusy } from '@qontinui/ui-bridge-scene';
+
+function LoadingReporter() {
+  const { active } = useProgress();
+  useSceneBusy(active, 'loading assets');
+  return null;
+}
+```
+
+`GET /control/idle-status/scene:<sceneId>` serves the signal's status,
+`SceneIdleStatus`: `{ idle, pendingFrame, entitySetSettled, holders: [{ reason }] }`.
+A "step until" is a client loop of `time.step` and a read; the bridge has no
+such action.
+
 ### Readback
 
 `readback` answers whether an entity put pixels on screen, from the GPU

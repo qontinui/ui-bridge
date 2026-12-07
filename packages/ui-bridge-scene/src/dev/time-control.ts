@@ -110,6 +110,8 @@ function timeActions(
     runtime.loop.setFrameloop(resumeTo ?? 'always');
     runtime.frozen = false;
     resumeTo = null;
+    // The world moves again: the idle signal waits for the first frame.
+    runtime.markPendingFrame();
   };
   /**
    * Restore the loop at once, then ask the clock to resume; answers the
@@ -136,6 +138,8 @@ function timeActions(
             resumeTo = runtime.loop.frameloop();
             runtime.loop.setFrameloop('never');
             runtime.frozen = true;
+            // A frame asked for before the freeze will not render now.
+            runtime.dropPendingFrame();
             try {
               await clock.freeze();
             } catch (error) {

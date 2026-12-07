@@ -7,6 +7,7 @@
 export { SceneBridge, useSceneRuntime } from './react/SceneBridge';
 export type { SceneBridgeProps } from './react/SceneBridge';
 export { useSceneEntity } from './react/useSceneEntity';
+export { useSceneBusy } from './react/useSceneBusy';
 export type { UseSceneEntityOptions } from './react/useSceneEntity';
 export { useGltfEntities } from './loaders/gltf-entities';
 export type {
@@ -28,6 +29,7 @@ export type {
   SceneView,
 } from './registry/scene-runtime';
 export { SceneActionRefusal } from './registry/refusal';
+export type { SceneIdleStatus } from './registry/scene-idle';
 export { SCENES_KEY } from './registry/runtimes';
 export type {
   SceneExpectFailure,
