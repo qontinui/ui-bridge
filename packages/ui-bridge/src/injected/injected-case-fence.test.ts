@@ -57,12 +57,11 @@ describe('injected case fence', () => {
     expect(acted).toEqual([]);
   });
 
-  it('settleInjectedCase waits for a boot still loading, so the next case starts after it', async () => {
-    const acted: string[] = [];
+  it('settleInjectedCase waits for a boot still loading, and that late boot stops its body', async () => {
     let finishBoot!: () => void;
     const booting = bootInjected(async () => {
       await new Promise<void>((r) => (finishBoot = r));
-      await fakeRuntime(acted, Promise.resolve())();
+      await fakeRuntime([], Promise.resolve())();
     });
     let settled = false;
     const settling = settleInjectedCase().then(() => (settled = true));
@@ -70,12 +69,12 @@ describe('injected case fence', () => {
     expect(settled).toBe(false);
 
     finishBoot();
-    await booting;
+    await expect(booting).rejects.toThrow(/after the case that started it ended/);
     await settling;
     expect(settled).toBe(true);
   });
 
-  it('a runtime whose boot outlived its case refuses the late case body, and never acts', async () => {
+  it('a runtime a late boot installed is fenced dead, so a stale caller holding it is refused', async () => {
     const acted: string[] = [];
     let finishBoot!: () => void;
     const booting = bootInjected(async () => {
@@ -84,30 +83,30 @@ describe('injected case fence', () => {
     });
     const settling = settleInjectedCase(); // the case timed out mid-import
     finishBoot();
-    await booting; // the timed-out body resumes here and reads window
+    await expect(booting).rejects.toThrow(/after the case/);
+    await settling;
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await expect(window.__uiBridgeInjected!.execute('controlBatch', {})).rejects.toThrow(
       /after the case/
     );
     warn.mockRestore();
-    await settling;
     expect(acted).toEqual([]);
   });
 
-  it("a boot that finishes after the next case booted leaves that case's runtime working", async () => {
-    // Mirrors bootstrap.ts: an import that finds a runtime on window installs nothing.
-    const guardedBoot = (acted: string[], gate: Promise<void>) => async () => {
-      await gate;
-      if (window.__uiBridgeInjected) return;
-      await fakeRuntime(acted, Promise.resolve())();
-    };
-    const lateActed: string[] = [];
+  // Mirrors bootstrap.ts: an import that finds a runtime on window installs nothing.
+  const guardedBoot = (acted: string[], gate: Promise<void>) => async () => {
+    await gate;
+    if (window.__uiBridgeInjected) return;
+    await fakeRuntime(acted, Promise.resolve())();
+  };
+
+  /** Case 1 starts a boot that is starved past the settle bound; its case ends. */
+  async function starvedCase(lateActed: string[]) {
     let finishLate!: () => void;
     const late = bootInjected(guardedBoot(lateActed, new Promise<void>((r) => (finishLate = r))));
-    // Case 1 times out; its settle gives up on the starved import.
+    const stopped = expect(late).rejects.toThrow(/after the case/);
     vi.useFakeTimers();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const settling = settleInjectedCase();
       await vi.advanceTimersByTimeAsync(20_000);
@@ -115,20 +114,42 @@ describe('injected case fence', () => {
     } finally {
       vi.useRealTimers();
     }
-    delete window.__uiBridgeInjected;
+    delete window.__uiBridgeInjected; // case 1's teardown / case 2's beforeEach
+    return { finishLate, stopped };
+  }
+
+  it('a boot landing after the next case booted stops its own body and leaves that case working', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const lateActed: string[] = [];
+    const { finishLate, stopped } = await starvedCase(lateActed);
 
     // Case 2 boots its own runtime; then case 1's import finally lands.
     const acted: string[] = [];
     await bootInjected(guardedBoot(acted, Promise.resolve()));
+    const live = window.__uiBridgeInjected!;
     finishLate();
-    await late;
+    await stopped; // the timed-out body never reaches its window read
 
-    await expect(window.__uiBridgeInjected!.execute('controlBatch', {})).resolves.toEqual({
-      success: true,
-    });
+    await expect(live.execute('controlBatch', {})).resolves.toEqual({ success: true });
     expect(acted).toEqual(['controlBatch']);
     expect(lateActed).toEqual([]);
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/left it alone/));
+    warn.mockRestore();
+  });
+
+  it("a late import landing before the next case's bootstrap fails that case loudly, naming why", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const lateActed: string[] = [];
+    const { finishLate, stopped } = await starvedCase(lateActed);
+
+    // Case 1's import lands in the gap, before case 2's bootstrap evaluates.
+    finishLate();
+    await stopped;
+    const acted: string[] = [];
+    await expect(bootInjected(guardedBoot(acted, Promise.resolve()))).rejects.toThrow(
+      /earlier case's late import/
+    );
+    expect(acted).toEqual([]);
+    expect(lateActed).toEqual([]);
     warn.mockRestore();
   });
 
