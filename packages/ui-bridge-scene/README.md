@@ -98,9 +98,10 @@ const ref = useSceneEntity({
   `hoverClick`) before a handler runs: `UB-ELEM-DISABLED` with
   `failureDetails.context.entityDisabled` on the HTTP element action,
   `ELEMENT_NOT_ENABLED` on the relay. Absent reads as enabled.
-- **`values`** are served as `scenes[].entities[].state.values`. At most 32
-  keys are kept, and keys and strings are cut to 256 characters; when a cap
-  cut anything the entry says `truncated: true`. Inside a `data-bridge-redact`
+- **`values`** are served as `scenes[].entities[].state.values`, a frozen
+  object in the app's key order. At most 32 keys are kept, and keys and
+  strings are cut to 256 characters; when a cap cut anything the entry says
+  `truncated: true`. Inside a `data-bridge-redact`
   boundary `values` reads `[REDACTED]`, as `kind` and `label` do.
 - A render that changes `state` updates the row in place; it never
   re-registers it. An entity given no `state` serves no `state` in its entry.
@@ -233,7 +234,8 @@ under `contributions['scene:<sceneId>']`:
 state)` tuples (position rounded to 1e-3; `state` is the entity's served
   `enabled` and `values`, or none), the camera pose and the world tick. So
   disabling an entity or changing its values changes it; a bare frame advance
-  does not;
+  does not, and neither does an app that only reorders its `values` keys
+  (they are hashed sorted by key);
 - `facts`: `sceneId`, `entities`, `disabled`, the count of each visibility,
   `frozen`, `worldTick`, `camera`, and `kind:<kind>` as `visible/total`.
 
