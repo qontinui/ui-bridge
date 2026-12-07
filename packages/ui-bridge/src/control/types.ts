@@ -497,6 +497,12 @@ export interface DiscoveredElement {
    * `"interactive"` otherwise. Mirrors `category`.
    */
   kind?: 'interactive' | 'content';
+  /**
+   * A geometry-backed element's domain kind (`plot`, `building`, …). §4.6
+   * CONTENT-bearing: `[REDACTED]` inside a `data-bridge-redact` host. Absent
+   * on DOM rows.
+   */
+  entityKind?: Scrubbed<string>;
   /** Normalized text content for data-ui-bridge-content elements. §4.6 CONTENT-bearing — `Scrubbed<string>`. */
   content?: Scrubbed<string>;
   /** CSS className attribute */
@@ -587,6 +593,12 @@ export interface FindRequest {
   contentOnly?: boolean;
   /** Only return content elements with this `contentMetadata.contentRole` */
   contentRole?: string;
+  /**
+   * Keep only geometry rows whose `entityKind` equals this exactly
+   * (case-sensitive). A row without `entityKind` (every DOM row) never
+   * matches, and neither does a row whose kind is redacted (§4.6).
+   */
+  entityKind?: string;
   /** Skip waiting for DOM to settle (default: false — endpoints wait by default) */
   skipSettle?: boolean;
   /** Max ms to wait for DOM settle (default: 500). Non-fatal on timeout. */
@@ -857,6 +869,12 @@ export interface ControlSnapshot {
      * endpoint to filter `kind: "content"` entries out.
      */
     kind?: 'interactive' | 'content';
+    /**
+     * A geometry-backed element's domain kind (`plot`, `building`, …). §4.6
+     * CONTENT-bearing: `[REDACTED]` inside a `data-bridge-redact` host.
+     * Absent on DOM rows.
+     */
+    entityKind?: Scrubbed<string>;
     /**
      * Normalized text content for semantic content elements tagged with
      * `data-ui-bridge-content` (whitespace-collapsed, trimmed). Lets tests
