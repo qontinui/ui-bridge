@@ -1755,7 +1755,9 @@ export interface ActionRequest {
      * Modifier keys held for the action. Read by every pointer verb (`click`,
      * `doubleClick`, `rightClick`, `middleClick`, `hover`, `hoverClick`) and by
      * `drag`: `ctrlKey`, `shiftKey`, `altKey` and `metaKey` are set on every
-     * pointer and mouse event it dispatches, and a flag not named is false.
+     * pointer and mouse event it dispatches (on `drag`, also on the HTML5
+     * `dragstart`/`dragover`/`drop`/`dragend` that `html5` adds), and a flag
+     * not named, or not exactly `true`, is false.
      */
     modifiers?: KeyModifiers;
     /** Additional custom parameters */

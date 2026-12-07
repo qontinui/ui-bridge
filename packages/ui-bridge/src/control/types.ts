@@ -1134,9 +1134,10 @@ export interface SendKeysAction {
  * Drag action parameters
  *
  * Drags the source element to a target element or position by dispatching
- * a sequence of mouse events: mousedown → mousemove × N → mouseup.
+ * pointer and mouse event pairs: pointerdown/mousedown → pointermove/mousemove
+ * × N → pointerup/mouseup (the pointer half only where `PointerEvent` exists).
  * Optionally dispatches HTML5 drag events (dragstart, dragover, drop, dragend)
- * for applications that listen to those instead of mouse events.
+ * for applications that listen to those instead.
  */
 export interface DragAction {
   /** Target element to drag to (resolved via registry or DOM query) */
@@ -1178,7 +1179,11 @@ export interface DragAction {
   holdDelay?: number;
   /** Delay in ms after mouseup (default: 50) */
   releaseDelay?: number;
-  /** Also dispatch HTML5 drag events (dragstart/dragover/drop/dragend) alongside mouse events (default: false) */
+  /**
+   * Also dispatch HTML5 drag events (dragstart/dragover/drop/dragend) alongside
+   * the pointer and mouse events (default: false). The React relay defaults it
+   * to true, so send `false` there to turn them off.
+   */
   html5?: boolean;
 }
 
