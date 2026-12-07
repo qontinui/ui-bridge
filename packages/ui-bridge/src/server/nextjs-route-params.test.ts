@@ -9,7 +9,7 @@
  * typed `context: { params: Record<string, string> }`, which is wrong on BOTH
  * halves of this package's declared `next` peer range (`>=13.0.0`):
  *
- *   - from Next 13.4 `params` is a PROMISE, so `next build` fails the
+ *   - from Next 15 `params` is a PROMISE, so `next build` fails the
  *     generated route validator in `.next/types/validator.ts` — a hard build
  *     failure, not a warning;
  *   - a catch-all segment yields `string[]`, never `string`, so the declared
@@ -41,7 +41,7 @@ describe('Next.js route params', () => {
   // Built per call so each test enters through the exported factory itself.
   const handler: NextRouteHandler = (req, context) => createUIBridgeHandler()(req, context);
 
-  it('resolves a catch-all path when params is a Promise (Next >= 13.4)', async () => {
+  it('resolves a catch-all path when params is a Promise (Next >= 15)', async () => {
     const res = await handler(request('/control/elements'), {
       params: Promise.resolve({ path: ['control', 'elements'] }),
     });
@@ -50,7 +50,7 @@ describe('Next.js route params', () => {
     expect(await res.json()).toMatchObject({ success: true });
   });
 
-  it('resolves the same path when params is a plain object (Next < 13.4)', async () => {
+  it('resolves the same path when params is a plain object (Next < 15)', async () => {
     const res = await handler(request('/control/elements'), {
       params: { path: ['control', 'elements'] },
     });
@@ -117,7 +117,7 @@ describe('Next.js granular route params', () => {
   /** The granular routes, built per test from the exported factory. */
   const controlRoutes = () => createControlHandlers(createHandlers(registry, executor));
 
-  it('reads the element id from a Promise params (Next >= 13.4)', async () => {
+  it('reads the element id from a Promise params (Next >= 15)', async () => {
     const res = await controlRoutes().element.GET(request('/control/element/el-1'), {
       params: Promise.resolve({ id: 'el-1' }),
     });
@@ -125,7 +125,7 @@ describe('Next.js granular route params', () => {
     expect(await res.json()).toMatchObject({ success: true, data: { id: 'el-1' } });
   });
 
-  it('reads the element id from a plain params object (Next < 13.4)', async () => {
+  it('reads the element id from a plain params object (Next < 15)', async () => {
     const res = await controlRoutes().element.GET(request('/control/element/el-1'), {
       params: { id: 'el-1' },
     });
