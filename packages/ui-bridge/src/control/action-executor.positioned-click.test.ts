@@ -26,7 +26,7 @@ import { render, cleanup } from '@testing-library/react';
 import { UIBridgeRegistry } from '../core/registry';
 import { isSdkDispatching } from '../core/sdk-dispatch';
 import { DefaultActionExecutor } from './action-executor';
-import { __resetForcedPseudoStateForTest } from './forced-hover';
+import { __resetForcedPseudoStateForTest, getForcedPseudoState } from './forced-hover';
 
 if (typeof globalThis.PointerEvent !== 'function') {
   class PointerEventPolyfill extends MouseEvent {
@@ -371,8 +371,9 @@ describe('DefaultActionExecutor — what a dispatched click must keep doing', ()
     executor = new DefaultActionExecutor(registry);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup();
+    await __resetForcedPseudoStateForTest();
     document.body.innerHTML = '';
   });
 
@@ -442,6 +443,35 @@ describe('DefaultActionExecutor — what a dispatched click must keep doing', ()
 
     expect(result.success, String(result.error)).toBe(true);
     expect(details.open).toBe(true);
+  });
+
+  it('hoverClick on a <details> with no <summary> is refused, naming toggle, before any hover is forced', async () => {
+    document.body.innerHTML = '<details id="bare">body</details>';
+    const details = document.getElementById('bare') as HTMLDetailsElement;
+    registry.registerElement('bare', details, { type: 'generic', label: 'Bare' });
+    const seen = record(details, [...HOVER_TYPES, ...CLICK_TYPES]);
+    // Every attribute write during the action, so a hover that was forced and
+    // then released still shows.
+    const mutations: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const r of records) if (r.attributeName) mutations.push(r.attributeName);
+    });
+    observer.observe(document.documentElement, { attributes: true, subtree: true });
+
+    const result = await executor.executeAction('bare', {
+      action: 'hoverClick',
+      params: { settleTimeoutMs: 0 },
+    });
+    mutations.push(...observer.takeRecords().map((r) => r.attributeName ?? ''));
+    observer.disconnect();
+
+    expect(result.success).toBe(false);
+    expect(String(result.error)).toMatch(/toggle/);
+    expect(result.forcedHover).toBeUndefined();
+    expect(getForcedPseudoState()).toBeNull();
+    expect(mutations.filter((name) => name.startsWith('data-ui-bridge-pseudo-'))).toEqual([]);
+    expect(details.open).toBe(false);
+    expect(seen).toEqual([]);
   });
 
   it('a disabled control is refused before anything is dispatched', async () => {

@@ -226,9 +226,12 @@ describe('pointer-input — clickCount and holdDuration', () => {
     const el = document.createElement('button');
     document.body.appendChild(el);
     const pointerIds: number[] = [];
+    // Recorded here and asserted after dispatch: an `expect` that threw inside
+    // the listener would go to jsdom's error reporting, not fail this test.
+    const isPointerEvent: boolean[] = [];
     for (const type of ['pointerdown', 'pointerup']) {
       el.addEventListener(type, (e) => {
-        expect(e).toBeInstanceOf(PointerEvent);
+        isPointerEvent.push(e instanceof PointerEvent);
         pointerIds.push((e as PointerEvent).pointerId);
       });
     }
@@ -237,6 +240,7 @@ describe('pointer-input — clickCount and holdDuration', () => {
     await primaryClick(el, { clickCount: 2 });
 
     // One click, then two: three presses and three releases.
+    expect(isPointerEvent).toEqual(Array(6).fill(true));
     expect(pointerIds).toHaveLength(6);
     expect(pointerIds).toEqual(Array(6).fill(MOUSE_POINTER_ID));
     expect(MOUSE_POINTER_ID).toBe(1);

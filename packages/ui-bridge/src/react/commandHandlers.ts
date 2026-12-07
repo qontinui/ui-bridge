@@ -2290,22 +2290,19 @@ export async function executeCommand(
             // hold is released when it completes (the `finally` after this
             // switch).
             const mouse = request.params as MouseAction | undefined;
+            // The click arm first, as the executor's `performHoverClick` takes
+            // it: a `<details>` is clicked through its `<summary>`, and refused
+            // without one. The refusal runs BEFORE the hover is forced, so it
+            // changes nothing on the page.
+            const clickArm = clickTargetArm(dom);
+            if (!clickArm.ok)
+              return refuse(createKindRefusalFailure(id, 'hoverClick', clickArm, startTime));
             const applied = await forcePseudoState(dom, 'hover', {
               ...forcedHoverTiming(request.params),
               registry: revealSource,
               afterMark: () => dispatchHoverEnterChain(dom, mouse?.position),
             });
             forcedHover = { applied };
-            // The click arm, as the executor's `performHoverClick` takes it
-            // through `performClick`: a `<details>` is clicked through its
-            // `<summary>`, and refused without one. The refusal touched
-            // nothing but the hover, which it reports and keeps.
-            const clickArm = clickTargetArm(dom);
-            if (!clickArm.ok)
-              return refuse({
-                ...createKindRefusalFailure(id, 'hoverClick', clickArm, startTime),
-                forcedHover,
-              });
             // The click is dispatched on the element, which a dispatched event
             // reaches whatever its `pointer-events` — the safety net for a
             // hover rule in a sheet the page cannot read.
