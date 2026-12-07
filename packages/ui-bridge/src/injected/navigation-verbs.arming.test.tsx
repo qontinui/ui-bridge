@@ -26,6 +26,7 @@ import { createRelayHandlers } from '../server/relay-handlers';
 import { createHandlers, type RegistryLike } from '../server/handlers';
 import { DefaultActionExecutor } from '../control/action-executor';
 import { UIBridgeProvider } from '../react/UIBridgeProvider';
+import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
 type Slots = { navigationAdapter?: NavigationAdapter; navigateHandler?: (url: string) => void };
 
@@ -37,7 +38,7 @@ function slots(): Slots {
 /** A fresh injected runtime over the current DOM. */
 async function bootRuntime() {
   vi.resetModules();
-  await import('./bootstrap');
+  await bootInjected(() => import('./bootstrap'));
   const api = window.__uiBridgeInjected!;
   expect(api.ready).toBe(true);
   return api;
@@ -51,7 +52,8 @@ beforeEach(() => {
   window.history.pushState(null, '', '/fleet?tab=2#top');
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await settleInjectedCase();
   cleanup();
   delete window.__uiBridgeInjected;
   delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;

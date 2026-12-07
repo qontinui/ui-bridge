@@ -22,11 +22,12 @@ import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/
 import { REDACTED_VALUE } from '../core/redaction';
 import { getGlobalEffectStore, resetGlobalEffectStore } from '../control/effect-store';
 import type { EffectRecordEntry } from '../control/effect-store';
+import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
 /** A fresh injected runtime over the current DOM. */
 async function bootRuntime() {
   vi.resetModules();
-  await import('./bootstrap');
+  await bootInjected(() => import('./bootstrap'));
   const api = window.__uiBridgeInjected!;
   expect(api.ready).toBe(true);
   return api;
@@ -104,7 +105,8 @@ beforeEach(() => {
   document.body.append(withBox(go), react, boundary, withBox(pw));
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await settleInjectedCase();
   delete window.__uiBridgeInjected;
   setGlobalRegistry(new UIBridgeRegistry());
   resetGlobalEffectStore();

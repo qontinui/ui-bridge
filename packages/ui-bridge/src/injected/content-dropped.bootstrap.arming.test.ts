@@ -14,6 +14,7 @@
  */
 
 import { it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
 beforeAll(() => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
@@ -29,7 +30,8 @@ beforeAll(() => {
   });
 });
 
-afterAll(() => {
+afterAll(async () => {
+  await settleInjectedCase();
   vi.restoreAllMocks();
   delete window.__uiBridgeInjectedConfig;
   delete window.__uiBridgeInjected;
@@ -52,7 +54,7 @@ it('the injected bootstrap serves registration.contentDropped = 11 for 510 cells
   // A driver that knows the page is content-only says what it waits for.
   window.__uiBridgeInjectedConfig = { expectSelector: 'h1' };
   // Loading the bundle's entry module is what injecting it does: it boots.
-  await import('./bootstrap');
+  await bootInjected(() => import('./bootstrap'));
   const runtime = window.__uiBridgeInjected!;
   expect(runtime.ready).toBe(true);
   // Bounded below the package's 30 s testTimeout, so a wedged settle fails on the
