@@ -10,7 +10,12 @@ import {
   isFindDebugEnabled,
 } from './search-engine';
 import type { DiscoveredElement } from '../control/types';
-import { trustDeveloperContent } from '../core/redaction';
+import { scrubContentByVerdict, scrubContentRequired, verdictOf } from '../core/redaction';
+
+// DOM-derived fixture fields (text, value, accessible name, label) are minted
+// through the real §4.6 scrubbers with the verdict an element outside any
+// redaction boundary gets, exactly as production mints them.
+const NOT_REDACTED = verdictOf(document.createElement('div'));
 
 // Helper to create mock discovered elements
 function createMockElement(
@@ -41,14 +46,14 @@ function createMockElement(
     label,
   } = options;
 
-  // Text fields stand for state that was already scrubbed upstream.
+  // DOM-derived fields are minted through the real scrubbers (NOT_REDACTED).
   return {
     id,
     type,
-    label: trustDeveloperContent(label || id),
+    label: scrubContentRequired(label || id, NOT_REDACTED),
     tagName,
     role,
-    accessibleName: trustDeveloperContent(accessibleName),
+    accessibleName: scrubContentByVerdict(accessibleName, NOT_REDACTED),
     actions: ['click'],
     state: {
       visible,
@@ -58,7 +63,7 @@ function createMockElement(
       ariaBusy: false,
       focused,
       checked: false,
-      textContent: trustDeveloperContent(textContent),
+      textContent: scrubContentRequired(textContent, NOT_REDACTED),
       rect: {
         ...rect,
         top: rect.y,
@@ -602,7 +607,7 @@ describe('SearchEngine — B2 source-side max guard', () => {
     const element: DiscoveredElement = {
       id: 'lonely-btn',
       type: 'button',
-      label: trustDeveloperContent('foo'),
+      label: scrubContentRequired('foo', NOT_REDACTED),
       tagName: 'button',
       role: 'button',
       accessibleName: undefined,
@@ -615,7 +620,7 @@ describe('SearchEngine — B2 source-side max guard', () => {
         ariaBusy: false,
         focused: false,
         checked: false,
-        textContent: trustDeveloperContent('foo'),
+        textContent: scrubContentRequired('foo', NOT_REDACTED),
         rect: { x: 0, y: 0, width: 100, height: 30, top: 0, right: 100, bottom: 30, left: 0 },
       },
       registered: false,
@@ -643,7 +648,10 @@ describe('SearchEngine — B2 source-side max guard', () => {
     const longDisclosure: DiscoveredElement = {
       id: 'long-disclosure',
       type: 'disclosure',
-      label: trustDeveloperContent('Advanced: per-stage controls — pick specific pages'),
+      label: scrubContentRequired(
+        'Advanced: per-stage controls — pick specific pages',
+        NOT_REDACTED
+      ),
       tagName: 'button',
       actions: ['click'],
       state: {
@@ -654,7 +662,10 @@ describe('SearchEngine — B2 source-side max guard', () => {
         ariaBusy: false,
         focused: false,
         checked: false,
-        textContent: trustDeveloperContent('Advanced: per-stage controls — pick specific pages'),
+        textContent: scrubContentRequired(
+          'Advanced: per-stage controls — pick specific pages',
+          NOT_REDACTED
+        ),
         rect: { x: 0, y: 0, width: 200, height: 30, top: 0, right: 200, bottom: 30, left: 0 },
       },
       registered: false,
@@ -664,7 +675,7 @@ describe('SearchEngine — B2 source-side max guard', () => {
     const distractor: DiscoveredElement = {
       id: 'cost-control',
       type: 'button',
-      label: trustDeveloperContent('Cost Control'),
+      label: scrubContentRequired('Cost Control', NOT_REDACTED),
       tagName: 'button',
       actions: ['click'],
       state: {
@@ -675,7 +686,7 @@ describe('SearchEngine — B2 source-side max guard', () => {
         ariaBusy: false,
         focused: false,
         checked: false,
-        textContent: trustDeveloperContent('Cost Control'),
+        textContent: scrubContentRequired('Cost Control', NOT_REDACTED),
         rect: { x: 0, y: 100, width: 100, height: 30, top: 100, right: 100, bottom: 130, left: 0 },
       },
       registered: false,
@@ -755,7 +766,7 @@ describe('SearchEngine — B3 token alignment scoring', () => {
     const element: DiscoveredElement = {
       id: 'long-disclosure',
       type: 'disclosure',
-      label: trustDeveloperContent('Advanced: per-stage controls'),
+      label: scrubContentRequired('Advanced: per-stage controls', NOT_REDACTED),
       tagName: 'button',
       actions: ['click'],
       state: {
@@ -766,7 +777,7 @@ describe('SearchEngine — B3 token alignment scoring', () => {
         ariaBusy: false,
         focused: false,
         checked: false,
-        textContent: trustDeveloperContent('Advanced: per-stage controls'),
+        textContent: scrubContentRequired('Advanced: per-stage controls', NOT_REDACTED),
         rect: { x: 0, y: 0, width: 200, height: 30, top: 0, right: 200, bottom: 30, left: 0 },
       },
       registered: false,
