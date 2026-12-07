@@ -85,6 +85,32 @@ class ActionFailedError(UIBridgeError):
         self.failure_details = failure_details
 
 
+def action_failure_code(exc: BaseException) -> str:
+    """
+    Classify an exception that ended an action for the ``action_fail`` record.
+
+    Only a transport failure is a network error. ``httpx.TimeoutException``
+    subclasses ``httpx.TransportError``, so it is tested first -- reversed,
+    every timeout would read ``NETWORK_ERROR``.
+
+    - ``UIBridgeError`` (the server answered ``success: false``): the server's
+      own ``code``, or ``"UNKNOWN"`` when it sent none.
+    - ``httpx.HTTPStatusError`` (the server answered an HTTP error): ``HTTP_<status>``.
+    - ``httpx.TimeoutException`` or a builtin ``TimeoutError``: ``"TIMEOUT"``.
+    - ``httpx.TransportError`` or a builtin ``ConnectionError``: ``"NETWORK_ERROR"``.
+    - anything else (a response that failed to parse, say): ``"CLIENT_ERROR"``.
+    """
+    if isinstance(exc, UIBridgeError):
+        return wire_error_code(exc.code) or "UNKNOWN"
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP_{exc.response.status_code}"
+    if isinstance(exc, httpx.TimeoutException | TimeoutError):
+        return "TIMEOUT"
+    if isinstance(exc, httpx.TransportError | ConnectionError):
+        return "NETWORK_ERROR"
+    return "CLIENT_ERROR"
+
+
 class UIBridgeClient:
     """
     UI Bridge HTTP client.
@@ -358,6 +384,23 @@ class UIBridgeClient:
         return self._execute_action(
             element_id,
             "rightClick",
+            wait_visible=wait_visible,
+            wait_enabled=wait_enabled,
+            timeout=timeout,
+        )
+
+    def middle_click(
+        self,
+        element_id: str,
+        *,
+        wait_visible: bool = True,
+        wait_enabled: bool = True,
+        timeout: int | None = None,
+    ) -> ActionResponse:
+        """Middle-click (auxiliary button) an element."""
+        return self._execute_action(
+            element_id,
+            "middleClick",
             wait_visible=wait_visible,
             wait_enabled=wait_enabled,
             timeout=timeout,
@@ -792,7 +835,7 @@ class UIBridgeClient:
                 self._logger.action_failed(
                     element_id,
                     action,
-                    error_code="NETWORK_ERROR",
+                    error_code=action_failure_code(e),
                     error_message=str(e),
                     duration_ms=duration_ms,
                     trace=self._active_trace,
