@@ -346,6 +346,7 @@ function request(gl: FakeRenderer, overrides: Partial<ReadbackRequest> = {}): Re
     projectedBounds: { ...BOUNDS },
     visibility: 'visible',
     domOcclusion: 'not-measured',
+    registration: 'declared',
   };
   const provenance: SceneProvenance = {
     renderer: 'Fake GPU',

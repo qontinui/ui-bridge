@@ -57,6 +57,64 @@ export function City() {
 Each entity is the element `scene:<sceneId>:<entityId>`. Every action's
 `effect` (`read`, `write` or `destructive`) is required.
 
+### Auto-registering loaded content
+
+A loaded glTF can register its own entities. `useGltfEntities(root, { assetId })`
+walks the loaded root once per `(root, assetId)` and registers each node whose
+glTF `extras` carry a `bridge` object (GLTFLoader copies `extras` into
+`userData`). No other node registers. Unmounting, or a new root or asset id,
+unregisters them all.
+
+```tsx
+import { useLoader } from '@react-three/fiber';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { useGltfEntities } from '@qontinui/ui-bridge-scene';
+
+function Town({ url }: { url: string }) {
+  const gltf = useLoader(GLTFLoader, url);
+  const { issues } = useGltfEntities(gltf.scene, { assetId: 'town' });
+  return <primitive object={gltf.scene} />;
+}
+```
+
+A node's `extras.bridge` may carry `id`, `kind` and `label`:
+
+- **Ids are stable across reloads.** None uses three.js's `id` or `uuid`, or a
+  child index. An authored `bridge.id` is used as given when it matches
+  `^[a-z0-9][a-z0-9._-]{0,127}$` (no `:` or `/`, since the id ends up in the
+  element id and in URL paths). An authored id outside that grammar is
+  refused, never replaced. A node with `bridge` but no `id` gets
+  `<assetId>.<path>`: the original glTF names from the root down to the node,
+  each slugified to `[a-z0-9_-]` and joined with `.` (unnamed nodes are
+  skipped). `assetId` must match the same grammar, or the hook throws.
+- **Kind** is `bridge.kind`, else `unclassified`. **Label** is `bridge.label`,
+  else the node's original name. Both are untrusted, so control characters are
+  stripped and they are cut to 200 characters.
+- **Actions.** `actions` (a list, or a function of the node) attaches custom
+  actions to every auto entity. Only `effect: 'read'` actions may be attached;
+  any other throws.
+- **Rows** read `registration: 'auto'` in the `scenes` block, and
+  `useSceneEntity` rows read `'declared'`.
+
+What the hook refuses is in its result's `issues` and in the scene entry's
+`registrationIssues`, as `{ code, id?, path?, count? }`:
+
+| Code                    | When                                                                                                                                    |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `duplicate_entity_id`   | the id is already registered (by this asset or the app); the first entity stays, the second is not registered                           |
+| `entity_cap_exceeded`   | past `cap` (default 256) entities; one issue, `count` nodes                                                                             |
+| `invalid_bridge_extras` | `bridge` is not an object, an authored id is outside the grammar (named in `id`), or a generated id is too long or has no name (`path`) |
+
+A declared entity registered after the walk under the same id replaces the
+auto one, and the hook's cleanup leaves it alone. `select(object)` overrides
+which nodes are candidates (default: those with a `bridge` key), so the asset
+convention can grow without a release; `cap`, `actions` and `select` are read
+at the walk.
+
+**Which nodes carry extras, the ids authors write and the upload rules are not
+this package's.** They belong to the asset convention of the app loading the
+content (for archipolis, its world client's CP2 convention).
+
 ### Scene component actions
 
 | Action       | Effect | Params                       | Answer                                                                    |

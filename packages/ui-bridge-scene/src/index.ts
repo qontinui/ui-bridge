@@ -8,6 +8,12 @@ export { SceneBridge, useSceneRuntime } from './react/SceneBridge';
 export type { SceneBridgeProps } from './react/SceneBridge';
 export { useSceneEntity } from './react/useSceneEntity';
 export type { UseSceneEntityOptions } from './react/useSceneEntity';
+export { useGltfEntities } from './loaders/gltf-entities';
+export type {
+  GltfEntitiesOptions,
+  GltfEntitiesResult,
+  GltfEntityNode,
+} from './loaders/gltf-entities';
 export {
   SceneRuntime,
   entityElementId,
@@ -31,6 +37,7 @@ export type {
   SceneCameraProvenance,
   SceneEntityAction,
   SceneEntityEntry,
+  SceneEntityRegistration,
   SceneEntry,
   SceneProvenance,
   SceneReadback,
@@ -38,6 +45,8 @@ export type {
   SceneReadbackRegion,
   SceneReadbackStability,
   SceneReadbackUnavailableReason,
+  SceneRegistrationIssue,
+  SceneRegistrationIssueCode,
   SceneVisibility,
   SceneWorldClock,
   ScreenRect,

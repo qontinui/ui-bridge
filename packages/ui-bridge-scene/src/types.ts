@@ -86,6 +86,33 @@ export interface SceneEntityEntry {
   occludedBy?: string;
   occludedPct?: number;
   domOcclusion: DomOcclusion;
+  /**
+   * How the entity was registered: `declared` by the app's `useSceneEntity`,
+   * or `auto` by `useGltfEntities` from a loaded asset's `extras.bridge`.
+   */
+  registration: SceneEntityRegistration;
+}
+
+/** How an entity was registered (see {@link SceneEntityEntry.registration}). */
+export type SceneEntityRegistration = 'declared' | 'auto';
+
+/** Why an auto-registration source left a node unregistered. */
+export type SceneRegistrationIssueCode =
+  | 'duplicate_entity_id'
+  | 'entity_cap_exceeded'
+  | 'invalid_bridge_extras';
+
+/**
+ * One node an auto-registration source (`useGltfEntities`) refused. `id` is
+ * the entity id it would have had (sanitised, when it came from the asset),
+ * `path` the node's slugified name path, and `count` how many nodes one
+ * `entity_cap_exceeded` issue stands for.
+ */
+export interface SceneRegistrationIssue {
+  code: SceneRegistrationIssueCode;
+  id?: string;
+  path?: string;
+  count?: number;
 }
 
 /** The camera as provenance. Numbers are rounded to 1e-6. */
@@ -123,6 +150,8 @@ export interface SceneEntry {
   viewport: { width: number; height: number; dpr: number };
   capabilities: { readback: boolean; timeControl: boolean };
   entities: SceneEntityEntry[];
+  /** What the scene's auto-registration sources refused; empty when nothing was. */
+  registrationIssues: SceneRegistrationIssue[];
 }
 
 /**
