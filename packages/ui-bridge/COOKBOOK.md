@@ -437,8 +437,9 @@ The step array is `actions` (alias `steps`); the stop flag is
 same body is served by the page (relay, `ui-bridge-inject --exec`) and
 in-process, through one implementation (`src/control/control-batch.ts`). The
 runner's own `/ui-bridge/control/batch-execute` is a separate implementation of
-the same grammar: it serves the `componentAction` step only on a runner build
-that carries it, and an older build fails that step with `Unknown step type:
+the same grammar, and no released runner serves the `componentAction` step yet:
+its twin of the step ships in a separate qontinui-runner change of the same
+plan, and a runner without it fails that step with `Unknown step type:
 componentAction`.
 
 Supported step types, each with an optional string `label` echoed on its
@@ -454,12 +455,17 @@ result:
   `paramSchema` advertises (an explicit `params` wins), and the request fields
   `requestId`, `timeoutMs` and `verifyEffect`, which reach the executor as they
   do over the route. `__callerUserId` never becomes a param, and neither do
-  `tabId` or `targetTabId` inside `params`. A step has no tab of its own: a
-  batch runs in one tab (on the relay, the one its request names with a
-  top-level `tabId` or `targetTabId`, or `?tabId=` / `X-UI-Bridge-Tab-Id`;
-  in-process and in `--exec` there is no tab to pick), so a step that carries
-  `tabId` or `targetTabId` itself, with any value, fails as that step and runs
-  nothing. Put the tab on the batch request. A param named `type`, `label`,
+  `tabId` or `targetTabId` inside `params`. A batch runs in one tab (on the
+  relay, the one its request names with a top-level `tabId` or `targetTabId`, or
+  `?tabId=` / `X-UI-Bridge-Tab-Id`; in-process and in `--exec` there is no tab
+  to pick), so a `componentAction` step that carries `tabId` or `targetTabId`
+  itself, with any value, fails as that step and runs nothing. Put the tab on
+  the batch request. The other step kinds take no tab either, and treat the key
+  differently: a `wait` or `snapshot` step refuses it as a key it does not read,
+  and an `action` step's tab key is read by nothing (a canonical `targetTabId`
+  is dropped, a flat one lands inside the request the executor receives, and a
+  canonical `tabId` is refused by the element reader), so an `action` step
+  always runs in the tab its batch was sent to. A param named `type`, `label`,
   `componentId` or `actionId` goes under `params`, since the step reads those
   keys itself. A refused action fails the step with its own answer in `data`
   and its own code, so a scene's `time.step` before `time.freeze` stops the
@@ -468,7 +474,10 @@ result:
   `UB-ELEM-NOT-FOUND` (the message lists the component's actions) and the
   in-process handlers `UB-UNSUPPORTED-ACTION`, so match `success: false` there,
   not the code. A component that is not registered reads `UB-ELEM-NOT-FOUND` on
-  both.
+  both. For either failure the message text and the step's `data` differ by
+  transport as well: the page answers a bare `{ success, error, timestamp }`,
+  and the in-process handlers also carry `failureDetails` with
+  `suggestedActions`.
 - `wait` — `{ type:"wait", ms }`. Plain `setTimeout`.
 - `snapshot` — `{ type:"snapshot" }`. Captures the current registry snapshot
   and returns it as that step's `data`.
@@ -514,9 +523,9 @@ if any step failed.
 
 Component actions batch with the reads around them. This freezes a scene,
 moves its camera, advances it three frames and reads it back, in one request.
-On the runner's own route it needs a runner build that carries the
-`componentAction` step; an older build fails the first step with `Unknown step
-type: componentAction` and, by default, stops there.
+On the runner's own route it needs a runner that serves the `componentAction`
+step, which no released runner does yet; a runner without it fails the first
+step with `Unknown step type: componentAction` and, by default, stops there.
 
 ```bash
 curl -s -X POST "$BASE/control/batch-execute" \
