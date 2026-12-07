@@ -15,7 +15,12 @@ from urllib.parse import urljoin
 
 import httpx
 
-from .client import ActionFailedError, ElementNotFoundError, UIBridgeError
+from .client import (
+    ActionFailedError,
+    ElementNotFoundError,
+    UIBridgeError,
+    action_failure_code,
+)
 from .logging import (
     TraceContext,
     UIBridgeLogger,
@@ -204,6 +209,11 @@ class AsyncUIBridgeClient:
             log.completed(status=response.status_code, duration_ms=duration_ms)
             return result.get("data")
 
+        except UIBridgeError:
+            # Raised by the ``success: false`` branch above, which has already
+            # logged the answer; the generic handler below would log it again.
+            raise
+
         except httpx.HTTPStatusError as e:
             log.failed(
                 error_message=str(e),
@@ -296,6 +306,23 @@ class AsyncUIBridgeClient:
         return await self._execute_action(
             element_id,
             "rightClick",
+            wait_visible=wait_visible,
+            wait_enabled=wait_enabled,
+            timeout=timeout,
+        )
+
+    async def middle_click(
+        self,
+        element_id: str,
+        *,
+        wait_visible: bool = True,
+        wait_enabled: bool = True,
+        timeout: int | None = None,
+    ) -> ActionResponse:
+        """Middle-click (auxiliary button) an element."""
+        return await self._execute_action(
+            element_id,
+            "middleClick",
             wait_visible=wait_visible,
             wait_enabled=wait_enabled,
             timeout=timeout,
@@ -641,7 +668,7 @@ class AsyncUIBridgeClient:
                 self._logger.action_failed(
                     element_id,
                     action,
-                    error_code="NETWORK_ERROR",
+                    error_code=action_failure_code(e),
                     error_message=str(e),
                     duration_ms=duration_ms,
                     trace=self._active_trace,

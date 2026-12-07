@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import warnings
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 
 from ui_bridge.async_client import (
@@ -467,6 +469,16 @@ class TestAsyncUIBridgeClientActions:
         assert result.success is True
         call_kwargs = client._request.call_args
         assert call_kwargs[1]["json"]["action"] == "rightClick"
+
+    @pytest.mark.asyncio
+    async def test_middle_click(self, client: AsyncUIBridgeClient) -> None:
+        client._request = AsyncMock(return_value=_action_data())  # type: ignore[method-assign]
+        result = await client.middle_click("btn-1")
+
+        assert result.success is True
+        call_kwargs = client._request.call_args
+        assert call_kwargs[1]["json"]["action"] == "middleClick"
+        assert not call_kwargs[1]["json"].get("params")
 
     @pytest.mark.asyncio
     async def test_check(self, client: AsyncUIBridgeClient) -> None:
@@ -1708,3 +1720,111 @@ class TestAsyncUIBridgeClientAIConvenience:
         ai1 = client.ai
         ai2 = client.ai
         assert ai1 is ai2
+
+
+# =============================================================================
+# Failure logging: one request_fail per request, action_fail classified by cause
+# =============================================================================
+
+
+def _response(status: int, body: dict[str, Any]) -> httpx.Response:
+    return httpx.Response(
+        status,
+        json=body,
+        request=httpx.Request("POST", "http://localhost:9876/ui-bridge/control"),
+    )
+
+
+class TestAsyncUIBridgeClientFailureLogging:
+    """A failed ``click()`` is logged once and classified by what actually failed."""
+
+    @pytest.fixture
+    def client(self) -> AsyncUIBridgeClient:
+        return AsyncUIBridgeClient(base_url="http://localhost:9876")
+
+    def _log(self, client: AsyncUIBridgeClient, tmp_path: Path) -> Path:
+        log_file = tmp_path / "ui-bridge.jsonl"
+        client.enable_logging(level="debug", file_path=log_file)
+        return log_file
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("code", "raised", "expected_code"),
+        [
+            (None, UIBridgeError, "UNKNOWN"),
+            ("NOT_FOUND", ElementNotFoundError, "NOT_FOUND"),
+            ("UB-ELEM-DISABLED", UIBridgeError, "UB-ELEM-DISABLED"),
+        ],
+        ids=["generic", "not-found", "server-code"],
+    )
+    async def test_success_false_answer(
+        self,
+        client: AsyncUIBridgeClient,
+        tmp_path: Path,
+        log_entries: Any,
+        code: str | None,
+        raised: type[Exception],
+        expected_code: str,
+    ) -> None:
+        log_file = self._log(client, tmp_path)
+        answer = _response(200, {"success": False, "error": "Internal server error", "code": code})
+        client._client.request = AsyncMock(return_value=answer)  # type: ignore[method-assign]
+
+        with pytest.raises(raised):
+            await client.click("btn-1")
+
+        failed = log_entries(log_file, "request_fail")
+        assert len(failed) == 1, failed
+        assert failed[0]["data"]["error"] == "Internal server error"
+        assert failed[0]["data"]["status"] == 200
+        actions = log_entries(log_file, "action_fail")
+        assert [a["data"]["error_code"] for a in actions] == [expected_code]
+
+    @pytest.mark.asyncio
+    async def test_http_error_status(
+        self, client: AsyncUIBridgeClient, tmp_path: Path, log_entries: Any
+    ) -> None:
+        log_file = self._log(client, tmp_path)
+        answer = _response(500, {"success": False, "error": "boom"})
+        client._client.request = AsyncMock(return_value=answer)  # type: ignore[method-assign]
+
+        with pytest.raises(httpx.HTTPStatusError):
+            await client.click("btn-1")
+
+        failed = log_entries(log_file, "request_fail")
+        assert len(failed) == 1, failed
+        assert failed[0]["data"]["status"] == 500
+        actions = log_entries(log_file, "action_fail")
+        assert [a["data"]["error_code"] for a in actions] == ["HTTP_500"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("exc", "expected_code"),
+        [
+            (httpx.ConnectError("connection refused"), "NETWORK_ERROR"),
+            # ReadTimeout is a TransportError too: pins the timeout-first order.
+            (httpx.ReadTimeout("read timed out"), "TIMEOUT"),
+            (TimeoutError("t"), "TIMEOUT"),
+            (ConnectionError("c"), "NETWORK_ERROR"),
+        ],
+        ids=["connect-error", "read-timeout", "builtin-timeout", "builtin-connection"],
+    )
+    async def test_transport_failure(
+        self,
+        client: AsyncUIBridgeClient,
+        tmp_path: Path,
+        log_entries: Any,
+        exc: Exception,
+        expected_code: str,
+    ) -> None:
+        log_file = self._log(client, tmp_path)
+        client._client.request = AsyncMock(side_effect=exc)  # type: ignore[method-assign]
+
+        with pytest.raises(type(exc)):
+            await client.click("btn-1")
+
+        failed = log_entries(log_file, "request_fail")
+        assert len(failed) == 1, failed
+        assert failed[0]["data"]["error"] == str(exc)
+        actions = log_entries(log_file, "action_fail")
+        assert [a["data"]["error_code"] for a in actions] == [expected_code]

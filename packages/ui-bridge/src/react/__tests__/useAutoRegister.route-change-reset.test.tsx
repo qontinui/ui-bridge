@@ -21,6 +21,7 @@ import { useUIElement } from '../useUIElement';
 import type { MediaDiscoveryOptions } from '../media-discovery';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
 import { makeImage, stubBox } from './media-fixture';
+import { waitForScan } from './scan-wait';
 
 let mockBridge: UIBridgeContextValue | null = null;
 vi.mock('../UIBridgeProvider', () => ({
@@ -120,8 +121,10 @@ function DevButton() {
 
 /**
  * Past both debounces (0 ms) and the observer's microtask, with headroom for a
- * loaded runner. A check that a registration DID happen waits for it with
- * `vi.waitFor` instead, so the wait is never the thing being tested.
+ * loaded runner. Only a STAYS-PUT check settles on it, or a step with no
+ * observable of its own: a check that a registration (or a release) DID happen
+ * waits for it with `waitForScan` (the family's rule and timeout,
+ * `./scan-wait`), so the wait is never the thing being tested.
  */
 const flush = () => new Promise((r) => setTimeout(r, 150));
 
@@ -184,11 +187,13 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
         <DevRegion />
       </>
     );
-    await flush();
     const node = view.getByTestId('dev-region');
-    expect(registry.getElement('shell.status')?.element).toBe(node);
+    await waitForScan(() => expect(registry.getElement('shell.status')?.element).toBe(node));
+    // The scanner's own record of the row has no observable, so its pass gets the flush.
+    await flush();
 
     routeChange();
+    // Stays put: the developer's row and fields survive the reset's pass.
     await flush();
 
     const entry = registry.getElement('shell.status');
@@ -206,11 +211,13 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
         <DevButton />
       </>
     );
-    await flush();
     const node = view.getByTestId('dev-button');
-    expect(registry.getElement('editor.save')?.origin).toBe('hook');
+    await waitForScan(() => expect(registry.getElement('editor.save')?.origin).toBe('hook'));
+    // The scanner's own record of the row has no observable, so its pass gets the flush.
+    await flush();
 
     routeChange();
+    // Stays put: the developer's row and fields survive the reset's pass.
     await flush();
 
     const entry = registry.getElement('editor.save');
@@ -223,17 +230,18 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
   it('R3 a registry.on listener added before the route change still hears later registrations', async () => {
     document.body.appendChild(button('page.first', 'First'));
     render(<AutoHarness />);
-    await flush();
+    await waitForScan(() => expect(registry.getElement('page.first')).toBeDefined());
     const spy = vi.fn();
     registry.on('element:registered', spy);
 
     routeChange();
+    // No observable (stays put): the reset's own rescan runs before the spy is cleared.
     await flush();
     spy.mockClear();
 
     document.body.appendChild(button('page.appended', 'Appended'));
 
-    await vi.waitFor(() => expect(registry.getElement('page.appended')).toBeDefined());
+    await waitForScan(() => expect(registry.getElement('page.appended')).toBeDefined());
     expect(ids(spy)).toContain('page.appended');
   });
 
@@ -247,9 +255,10 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     oldPage.appendChild(card);
     document.body.appendChild(oldPage);
     render(<AutoHarness />);
-    await flush();
-    expect(registry.getElement('out.a')).toBeDefined();
-    expect(registry.getElement('out.card')).toBeDefined();
+    await waitForScan(() => {
+      expect(registry.getElement('out.a')).toBeDefined();
+      expect(registry.getElement('out.card')).toBeDefined();
+    });
     const spy = vi.fn();
     registry.on('element:unregistered', spy);
 
@@ -258,8 +267,8 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     // prune) must emit the events, to a listener that is still subscribed.
     oldPage.remove();
     routeChange();
-    await flush();
-
+    // The reset's sweep releases synchronously inside routeChange(), so these
+    // hold at once; a wait here would pass before any rescan ran.
     expect(ids(spy)).toEqual(expect.arrayContaining(['out.a', 'out.b', 'out.card']));
     expect(registry.getElement('out.a')).toBeUndefined();
     expect(registry.getElement('out.b')).toBeUndefined();
@@ -272,9 +281,12 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     shell.appendChild(navLink);
     document.body.appendChild(shell);
     render(<AutoHarness />);
-    await flush();
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(navLink)
+    );
 
     routeChange();
+    // Stays put: the kept link is neither released nor re-reported by the reset's pass.
     await flush();
 
     expect(registry.getElement('shell.nav.link-products')?.element).toBe(navLink);
@@ -290,12 +302,14 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     seededNode.textContent = 'Seeded';
     document.body.appendChild(seededNode);
     render(<AutoHarness />);
+    // No observable: the first scan registers nothing here, and runs before the other registrar's rows arrive.
     await flush();
     registry.registerElement('seeded', seededNode, { origin: 'auto' });
     registry.registerComponent('comp.cart', { name: 'Cart' });
     registry.registerState({ id: 'state.checkout', name: 'Checkout', elements: [] });
 
     routeChange();
+    // Stays put: the other registrar's rows survive the reset's pass.
     await flush();
 
     expect(registry.getElement('seeded')?.element).toBe(seededNode);
@@ -310,12 +324,16 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
         <DevButton />
       </>
     );
-    await flush();
     const node = view.getByTestId('dev-button');
+    await waitForScan(() => expect(registry.getElement('editor.save')?.origin).toBe('hook'));
+    // The scanner's own record of the row has no observable, so its pass gets the flush.
+    await flush();
     node.style.display = 'none';
+    // No observable: the style change's pass runs before the reset.
     await flush();
 
     routeChange();
+    // Stays put: the hidden developer row survives the reset's pass.
     await flush();
 
     const entry = registry.getElement('editor.save');
@@ -332,19 +350,21 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     const classed = button('page.classed', 'Classed later');
     document.body.append(hidden, wrapper, classed);
     render(<AutoHarness excludeSelectors={EXCLUDE_EXCLUDED} />);
-    await flush();
-    expect(registry.getElement('page.hidden')?.element).toBe(hidden);
-    expect(registry.getElement('page.excluded')?.element).toBe(excluded);
-    expect(registry.getElement('page.classed')?.element).toBe(classed);
+    await waitForScan(() => {
+      expect(registry.getElement('page.hidden')?.element).toBe(hidden);
+      expect(registry.getElement('page.excluded')?.element).toBe(excluded);
+      expect(registry.getElement('page.classed')?.element).toBe(classed);
+    });
 
     hidden.style.display = 'none';
     wrapper.setAttribute('data-bridge-invisible', 'true');
     classed.classList.add('excluded');
+    // No observable: the changes' passes run before the reset (nothing is released yet).
     await flush();
 
     routeChange();
-    await flush();
-
+    // The reset's sweep (revalidateOwnRows) releases synchronously inside
+    // routeChange(), so the release is asserted at once, not waited for.
     expect(registry.getElement('page.hidden')).toBeUndefined();
     expect(registry.getElement('page.excluded')).toBeUndefined();
     expect(registry.getElement('page.classed')).toBeUndefined();
@@ -355,6 +375,11 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     expect(untrackerOf('page.hidden', hidden)).toHaveBeenCalled();
     expect(untrackerOf('page.excluded', excluded)).toHaveBeenCalled();
     expect(untrackerOf('page.classed', classed)).toHaveBeenCalled();
+    // Stays put: the reset's own rescan does not register the released rows again.
+    await flush();
+    expect(registry.getElement('page.hidden')).toBeUndefined();
+    expect(registry.getElement('page.excluded')).toBeUndefined();
+    expect(registry.getElement('page.classed')).toBeUndefined();
   });
 
   it('R10 a heading re-texted in place is re-registered under its current id', async () => {
@@ -362,15 +387,16 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     heading.textContent = 'Products';
     document.body.appendChild(heading);
     render(<AutoHarness contentEnabled />);
-    await flush();
-    expect(registry.getElement('heading-1-products')?.element).toBe(heading);
+    await waitForScan(() =>
+      expect(registry.getElement('heading-1-products')?.element).toBe(heading)
+    );
 
     heading.textContent = 'Orders';
     routeChange();
-    await flush();
-
-    expect(registry.getElement('heading-1-orders')?.element).toBe(heading);
-    expect(registry.getElement('heading-1-products')).toBeUndefined();
+    await waitForScan(() => {
+      expect(registry.getElement('heading-1-orders')?.element).toBe(heading);
+      expect(registry.getElement('heading-1-products')).toBeUndefined();
+    });
   });
 
   it('R11 a semantic content node whose authored id changed is re-registered under it', async () => {
@@ -379,15 +405,14 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     card.textContent = 'Card';
     document.body.appendChild(card);
     render(<AutoHarness />);
-    await flush();
-    expect(registry.getElement('a')?.element).toBe(card);
+    await waitForScan(() => expect(registry.getElement('a')?.element).toBe(card));
 
     card.setAttribute('data-ui-bridge-content', 'b');
     routeChange();
-    await flush();
-
-    expect(registry.getElement('b')?.element).toBe(card);
-    expect(registry.getElement('a')).toBeUndefined();
+    await waitForScan(() => {
+      expect(registry.getElement('b')?.element).toBe(card);
+      expect(registry.getElement('a')).toBeUndefined();
+    });
   });
 
   it('A1 R10 under preserveIdAcrossRemount: the re-texted heading moves, and holds one row', async () => {
@@ -396,13 +421,15 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     heading.textContent = 'Products';
     document.body.appendChild(heading);
     render(<AutoHarness contentEnabled />);
-    await flush();
-    expect(registry.getElement('heading-1-products')?.element).toBe(heading);
+    await waitForScan(() =>
+      expect(registry.getElement('heading-1-products')?.element).toBe(heading)
+    );
 
     heading.textContent = 'Orders';
     routeChange();
-    await flush();
+    await waitForScan(() => expect(registry.getElement('heading-1-orders')?.element).toBe(heading));
     routeChange();
+    // Stays put: a second reset leaves the heading with its one row.
     await flush();
 
     expect(registry.getElement('heading-1-orders')?.element).toBe(heading);
@@ -417,17 +444,19 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     card.textContent = 'Card';
     document.body.appendChild(card);
     render(<AutoHarness />);
-    await flush();
+    await waitForScan(() => expect(registry.getElement('a')?.element).toBe(card));
 
     card.setAttribute('data-ui-bridge-content', 'b');
     routeChange();
-    await flush();
-    expect(registry.getElement('b')?.element).toBe(card);
-    expect(registry.getElement('a')).toBeUndefined();
+    await waitForScan(() => {
+      expect(registry.getElement('b')?.element).toBe(card);
+      expect(registry.getElement('a')).toBeUndefined();
+    });
 
     const unregistered = vi.fn();
     registry.on('element:unregistered', unregistered);
     routeChange();
+    // Stays put: no churn once the second reset's pass has run.
     await flush();
 
     expect(registry.getElement('b')?.element).toBe(card);
@@ -445,16 +474,17 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     shell.appendChild(shellHeading);
     document.body.append(main, shell);
     render(<AutoHarness contentEnabled />);
-    await flush();
-    expect(registry.getElement('heading-2-featured')?.element).toBe(pageHeading);
-    expect(registry.getElement('heading-2-featured-2')?.element).toBe(shellHeading);
+    await waitForScan(() => {
+      expect(registry.getElement('heading-2-featured')?.element).toBe(pageHeading);
+      expect(registry.getElement('heading-2-featured-2')?.element).toBe(shellHeading);
+    });
 
     main.remove();
     routeChange();
-    await flush();
-
-    expect(registry.getElement('heading-2-featured')?.element).toBe(shellHeading);
-    expect(registry.getElement('heading-2-featured-2')).toBeUndefined();
+    await waitForScan(() => {
+      expect(registry.getElement('heading-2-featured')?.element).toBe(shellHeading);
+      expect(registry.getElement('heading-2-featured-2')).toBeUndefined();
+    });
   });
 
   it('A2 a heading whose new text derives an id it reads as a numbered form of moves to that base', async () => {
@@ -462,17 +492,16 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     heading.textContent = 'Step 2';
     document.body.appendChild(heading);
     render(<AutoHarness contentEnabled />);
-    await flush();
-    expect(registry.getElement('heading-2-step-2')?.element).toBe(heading);
+    await waitForScan(() => expect(registry.getElement('heading-2-step-2')?.element).toBe(heading));
 
     // `heading-2-step-2` reads as the numbered form `<base>-2` of the new base
     // `heading-2-step`, but nothing holds that base: a fresh scan gives it.
     heading.textContent = 'Step';
     routeChange();
-    await flush();
-
-    expect(registry.getElement('heading-2-step')?.element).toBe(heading);
-    expect(registry.getElement('heading-2-step-2')).toBeUndefined();
+    await waitForScan(() => {
+      expect(registry.getElement('heading-2-step')?.element).toBe(heading);
+      expect(registry.getElement('heading-2-step-2')).toBeUndefined();
+    });
   });
 
   it('A2 a numbered heading keeps its number while every lower id is still held', async () => {
@@ -482,10 +511,10 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     for (const h of [a, b, c]) h.textContent = 'Featured';
     document.body.append(a, b, c);
     render(<AutoHarness contentEnabled />);
-    await flush();
-    expect(registry.getElement('heading-2-featured-3')?.element).toBe(c);
+    await waitForScan(() => expect(registry.getElement('heading-2-featured-3')?.element).toBe(c));
 
     routeChange();
+    // Stays put: every heading keeps its number through the reset's pass.
     await flush();
 
     expect(registry.getElement('heading-2-featured')?.element).toBe(a);
@@ -503,16 +532,15 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     wrapB.appendChild(b);
     document.body.append(a, wrapB, c);
     render(<AutoHarness contentEnabled />);
-    await flush();
-    expect(registry.getElement('heading-2-featured-3')?.element).toBe(c);
+    await waitForScan(() => expect(registry.getElement('heading-2-featured-3')?.element).toBe(c));
 
     wrapB.remove();
     routeChange();
-    await flush();
-
-    expect(registry.getElement('heading-2-featured')?.element).toBe(a);
-    expect(registry.getElement('heading-2-featured-2')?.element).toBe(c);
-    expect(registry.getElement('heading-2-featured-3')).toBeUndefined();
+    await waitForScan(() => {
+      expect(registry.getElement('heading-2-featured')?.element).toBe(a);
+      expect(registry.getElement('heading-2-featured-2')?.element).toBe(c);
+      expect(registry.getElement('heading-2-featured-3')).toBeUndefined();
+    });
   });
 
   it('A2 releasing one row re-checks the rows checked before it (repeat until stable)', async () => {
@@ -524,18 +552,19 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     numbered.textContent = 'Featured';
     document.body.append(leavingWrap, numbered);
     render(<AutoHarness contentEnabled />);
-    await vi.waitFor(() =>
+    await waitForScan(() =>
       expect(registry.getElement('heading-2-featured-2')?.element).toBe(numbered)
     );
 
     // The base holder leaves and a new node takes the base, so the hook now
     // holds the numbered row BEFORE the base row.
     leavingWrap.remove();
-    await flush();
+    // The base row has left before the new holder arrives.
+    await waitForScan(() => expect(registry.getElement('heading-2-featured')).toBeUndefined());
     const newHolder = document.createElement('h2');
     newHolder.textContent = 'Featured';
     document.body.prepend(newHolder);
-    await vi.waitFor(() =>
+    await waitForScan(() =>
       expect(registry.getElement('heading-2-featured')?.element).toBe(newHolder)
     );
 
@@ -543,7 +572,7 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     newHolder.textContent = 'Other';
     routeChange();
 
-    await vi.waitFor(() => {
+    await waitForScan(() => {
       expect(registry.getElement('heading-2-featured')?.element).toBe(numbered);
       expect(registry.getElement('heading-2-featured-2')).toBeUndefined();
       expect(registry.getElement('heading-2-other')?.element).toBe(newHolder);
@@ -558,17 +587,18 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     heading.textContent = 'Featured';
     document.body.appendChild(heading);
     render(<AutoHarness contentEnabled />);
-    await flush();
-    expect(registry.getElement('heading-2-featured-2')?.element).toBe(heading);
+    await waitForScan(() =>
+      expect(registry.getElement('heading-2-featured-2')?.element).toBe(heading)
+    );
 
     // Not this hook's row, so nothing here unregisters it when it leaves; the
     // content registration takes such an id over.
     departed.remove();
     routeChange();
-    await flush();
-
-    expect(registry.getElement('heading-2-featured')?.element).toBe(heading);
-    expect(registry.getElement('heading-2-featured-2')).toBeUndefined();
+    await waitForScan(() => {
+      expect(registry.getElement('heading-2-featured')?.element).toBe(heading);
+      expect(registry.getElement('heading-2-featured-2')).toBeUndefined();
+    });
   });
 
   it('A3 a useUIElement row keeps the route its component registered it on', async () => {
@@ -579,11 +609,13 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
         <DevButton />
       </>
     );
+    await waitForScan(() => expect(registry.getElement('editor.save')?.route).toBe('/products'));
+    // The scanner's own record of the row has no observable, so its pass gets the flush.
     await flush();
-    expect(registry.getElement('editor.save')?.route).toBe('/products');
 
     window.history.pushState(null, '', '/orders');
     routeChange();
+    // Stays put: the developer row keeps its own route through the reset's pass.
     await flush();
 
     expect(registry.getElement('editor.save')?.origin).toBe('hook');
@@ -595,11 +627,12 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     const shellButton = button('shell.search', 'Search');
     document.body.appendChild(shellButton);
     render(<AutoHarness />);
-    await flush();
-    expect(registry.getElement('shell.search')?.route).toBe('/products');
+    await waitForScan(() => expect(registry.getElement('shell.search')?.route).toBe('/products'));
 
     window.history.pushState(null, '', '/orders');
     routeChange();
+    await waitForScan(() => expect(registry.getElement('shell.search')?.route).toBe('/orders'));
+    // Stays put: still one row, on one route, once the reset's pass has run.
     await flush();
 
     expect(registry.getElement('shell.search')?.element).toBe(shellButton);
@@ -615,8 +648,7 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     root.appendChild(inside);
     document.body.appendChild(root);
     render(<AutoHarness root={root} />);
-    await flush();
-    expect(registry.getElement('root.inside')?.element).toBe(inside);
+    await waitForScan(() => expect(registry.getElement('root.inside')?.element).toBe(inside));
 
     // Still connected, no longer under the root. Asserted before the
     // observer's microtask, whose removal handler would unregister it anyway.
@@ -624,6 +656,7 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     routeChange();
 
     expect(registry.getElement('root.inside')).toBeUndefined();
+    // Stays put: not registered again once the reset's pass has run.
     await flush();
     expect(registry.getElement('root.inside')).toBeUndefined();
   });
@@ -639,21 +672,23 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     stubBox(banner, 600, 200);
     document.body.appendChild(banner);
     render(<AutoHarness media={MEDIA_WITH_BACKGROUNDS} />);
-    await flush();
-    expect(registry.getElement('img-logo')?.element).toBe(img);
-    expect(registry.getElement('img-badge')?.element).toBe(badge);
-    expect(registry.getElement('hero-banner')?.element).toBe(banner);
+    await waitForScan(() => {
+      expect(registry.getElement('img-logo')?.element).toBe(img);
+      expect(registry.getElement('img-badge')?.element).toBe(badge);
+      expect(registry.getElement('hero-banner')?.element).toBe(banner);
+    });
 
     img.setAttribute('alt', 'Brand');
     badge.style.display = 'none';
     banner.style.backgroundImage = '';
+    // No observable: the changes' passes run before the reset (nothing is released yet).
     await flush();
     routeChange();
-    await flush();
-
-    expect(registry.getElement('img-brand')?.element).toBe(img);
-    expect(registry.getElement('img-logo')).toBeUndefined();
-    expect(registry.getElement('img-badge')).toBeUndefined();
-    expect(registry.getElement('hero-banner')).toBeUndefined();
+    await waitForScan(() => {
+      expect(registry.getElement('img-brand')?.element).toBe(img);
+      expect(registry.getElement('img-logo')).toBeUndefined();
+      expect(registry.getElement('img-badge')).toBeUndefined();
+      expect(registry.getElement('hero-banner')).toBeUndefined();
+    });
   });
 });

@@ -143,12 +143,28 @@ describe('registerWaitActions — dispatch wiring', () => {
   });
 
   it('sleep pauses for the requested duration and reports it', async () => {
-    const registry = new HandlerRegistry();
-    registerWaitActions(registry);
-    const startedAt = Date.now();
-    const result = await registry.dispatch('sleep', { ms: 30 }, {});
-    expect(result).toEqual({ slept: 30 });
-    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(25);
+    // Fake time, not wall-clock time, decides when the sleep ends: it is one
+    // `setTimeout`, so a loaded machine cannot move this result. Only the
+    // timer the sleep uses is faked.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const registry = new HandlerRegistry();
+      registerWaitActions(registry);
+      let settled = false;
+      const pending = registry.dispatch('sleep', { ms: 30 }, {}).then((result) => {
+        settled = true;
+        return result;
+      });
+      // Still sleeping 1 ms short of the requested 30 ms.
+      await vi.advanceTimersByTimeAsync(29);
+      expect(settled).toBe(false);
+      // Done at 30 ms, reporting the duration it slept.
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toBe(true);
+      expect(await pending).toEqual({ slept: 30 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('neither wait result trips the returned-failure predicate', async () => {
