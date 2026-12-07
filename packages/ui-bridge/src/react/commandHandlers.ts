@@ -82,8 +82,9 @@ import {
   dispatchHoverEnterChain,
   dispatchMiddleClick,
   dispatchRightClick,
+  focusClickTarget,
+  focusedPrimaryClickSync,
   primaryClick,
-  primaryClickSync,
 } from '../control/pointer-input';
 import {
   forcePseudoState,
@@ -1148,34 +1149,6 @@ async function awaitDOMSettledRelay(
   } catch {
     /* timeout — return whatever is registered now */
   }
-}
-
-/**
- * Focus a click's target first, as a real press does (its mousedown focuses
- * the target) and as the relay always has, inside the SDK's scope: a blur this
- * focus causes can fire a trusted `change` on the previously focused field,
- * and that is the SDK's doing, not a human's (core/sdk-dispatch.ts).
- */
-function focusForClick(el: Element): void {
-  sdkDispatch(() => {
-    try {
-      (el as HTMLElement).focus?.();
-    } catch {
-      /* focus can throw on detached / non-focusable nodes — ignore */
-    }
-  });
-}
-
-/**
- * The relay's click for a caller that must return `void` (the page
- * primitives' `doClick` adapter for `clickByText` / `clickBySelector`): the
- * focus, then ONE primary click at the element's centre, delivered by the time
- * this returns (`control/pointer-input.ts`, the sequence every executor, relay
- * and combobox click shares).
- */
-function relayClickSync(el: HTMLElement): void {
-  focusForClick(el);
-  primaryClickSync(el);
 }
 
 // Annotation store singleton (lazy-initialized)
@@ -2369,7 +2342,7 @@ export async function executeCommand(
             // The shared primary-click sequence (`control/pointer-input.ts`) at
             // `params.position` (the centre when unset), after the relay's
             // focus — the executor's click, plus the focus a real press gives.
-            focusForClick(clickArm.target);
+            focusClickTarget(clickArm.target);
             await primaryClick(clickArm.target, request.params as MouseAction | undefined);
             break;
           }
@@ -2403,7 +2376,7 @@ export async function executeCommand(
             // The click is dispatched on the element, which a dispatched event
             // reaches whatever its `pointer-events` — the safety net for a
             // hover rule in a sheet the page cannot read.
-            focusForClick(clickArm.target);
+            focusClickTarget(clickArm.target);
             await primaryClick(clickArm.target, mouse);
             break;
           }
@@ -2597,7 +2570,7 @@ export async function executeCommand(
             const clickArm = clickTargetArm(dom);
             if (!clickArm.ok)
               return refuse(createKindRefusalFailure(id, 'doubleClick', clickArm, startTime));
-            focusForClick(clickArm.target);
+            focusClickTarget(clickArm.target);
             await primaryClick(clickArm.target, {
               ...(request.params as MouseAction | undefined),
               clickCount: 2,
@@ -3021,23 +2994,32 @@ export async function executeCommand(
     // their bodies with the standalone server dispatcher (`server/handlers.ts`)
     // via `server/page-primitives` (browser-safe, zero-dependency), so the
     // §4.6 redaction gates exist exactly once. This relay path supplies only
-    // its side-effect adapter (`relayClickSync` — the shared primary-click
-    // sequence at the element's centre, after the relay's focus — and
-    // `reactAwareFill`) and returns the bare data object (or
+    // its side-effect adapter (`focusedPrimaryClickSync` — the focus, then the
+    // shared primary-click sequence at `position`, the centre when unset, the
+    // same adapter the standalone server passes — and `reactAwareFill`) and returns the bare data object (or
     // `{ success: false, error }`) that `relayCommand` re-wraps.
     case 'clickByText': {
-      const { text, tag, exact } = payload as {
+      const { text, tag, exact, position } = payload as {
         text?: string;
         tag?: string;
         exact?: boolean;
+        position?: MouseAction['position'];
       };
-      const r = clickByTextPrimitive(text, { tag, exact }, relayClickSync);
+      const r = clickByTextPrimitive(text, { tag, exact }, (el) =>
+        focusedPrimaryClickSync(el, position)
+      );
       return r.ok ? r.data : { success: false, error: r.error };
     }
 
     case 'clickBySelector': {
-      const { selector, index } = payload as { selector?: string; index?: number };
-      const r = clickBySelectorPrimitive(selector, index, relayClickSync);
+      const { selector, index, position } = payload as {
+        selector?: string;
+        index?: number;
+        position?: MouseAction['position'];
+      };
+      const r = clickBySelectorPrimitive(selector, index, (el) =>
+        focusedPrimaryClickSync(el, position)
+      );
       return r.ok ? r.data : { success: false, error: r.error };
     }
 
@@ -3647,7 +3629,7 @@ export async function executeCommand(
           case 'click':
             // The shared primary-click sequence after the relay's focus, at the
             // centre: an NL instruction names no point.
-            focusForClick(dom);
+            focusClickTarget(dom);
             await primaryClick(dom);
             break;
           case 'type':

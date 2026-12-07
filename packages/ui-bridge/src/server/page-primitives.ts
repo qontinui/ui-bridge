@@ -21,13 +21,12 @@
  * `server/handlers.ts` (see the comment near `server/handlers.ts` re
  * `./component-not-found`).
  *
- * The two dispatch paths differ ONLY in their side-effect adapters:
- *   - click mechanism: `el.click()` (standalone server) vs `relayClickSync` —
- *     a focus, then the shared primary-click sequence of
- *     `control/pointer-input.ts` at the element's centre (React relay), and
- *   - fill mechanism:  inline value mutation + input/change events (standalone
- *     server) vs `reactAwareFill` (React relay).
- * Each primitive takes that adapter as a callback. ALL validation, element
+ * Both dispatch paths click the same way: `focusedPrimaryClickSync`
+ * (`control/pointer-input.ts`), a focus and then the shared positioned
+ * primary-click sequence at the request's `position` (the element's centre
+ * when unset). They differ ONLY in their fill adapter: inline value mutation +
+ * input/change events (standalone server) vs `reactAwareFill` (React relay).
+ * Each primitive takes its adapter as a callback. ALL validation, element
  * resolution, §4.6 redaction gating, and echo construction live here, once;
  * the dispatchers supply only their thin adapter and wrap the result in their
  * own response shape (`success(...)` / `error(...)` for the standalone server,
@@ -346,8 +345,8 @@ export function findByTextPrimitive(
 /**
  * `clickByText` — click the first element whose visible text matches, then
  * echo a redaction-safe descriptor of it. The caller supplies the click
- * mechanism (`el.click()` for the standalone server, a synthesized real click
- * for the React relay).
+ * mechanism; both dispatchers pass `focusedPrimaryClickSync`
+ * (`control/pointer-input.ts`) at the request's `position`.
  */
 export function clickByTextPrimitive(
   text: string | undefined,
