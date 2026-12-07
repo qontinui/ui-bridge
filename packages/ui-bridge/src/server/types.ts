@@ -1547,6 +1547,11 @@ export interface UIBridgeServerHandlers {
       text: string;
       tag?: string;
       exact?: boolean;
+      /**
+       * Where to click, in CSS px from the matched element's border-box
+       * top-left; its centre when unset (the verb table's `position`).
+       */
+      position?: { x: number; y: number };
       /** Target a runner pop-out window discoverable via `listWindows()`; omit → main window. Read from the body. */
       windowLabel?: string;
     },
@@ -1557,6 +1562,11 @@ export interface UIBridgeServerHandlers {
     request: {
       selector: string;
       index?: number;
+      /**
+       * Where to click, in CSS px from the matched element's border-box
+       * top-left; its centre when unset (the verb table's `position`).
+       */
+      position?: { x: number; y: number };
       /** Target a runner pop-out window discoverable via `listWindows()`; omit → main window. Read from the body. */
       windowLabel?: string;
     },
