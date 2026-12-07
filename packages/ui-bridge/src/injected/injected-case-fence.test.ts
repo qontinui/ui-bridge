@@ -4,7 +4,7 @@
  * made after its case ended never reaches the page. Finding ac099467.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
 import type { InjectedRuntimeApi } from './types';
 
@@ -50,24 +50,48 @@ describe('injected case fence', () => {
     const stale = window.__uiBridgeInjected!;
     await settleInjectedCase();
 
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await expect(stale.execute('controlBatch', {})).rejects.toThrow(/after the case/);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/refused/));
+    warn.mockRestore();
     expect(acted).toEqual([]);
   });
 
-  it('a runtime whose boot outlived its case is refused too', async () => {
+  it('settleInjectedCase waits for a boot still loading, so the next case starts after it', async () => {
     const acted: string[] = [];
     let finishBoot!: () => void;
     const booting = bootInjected(async () => {
       await new Promise<void>((r) => (finishBoot = r));
       await fakeRuntime(acted, Promise.resolve())();
     });
-    await settleInjectedCase(); // the case times out while its import is pending
+    let settled = false;
+    const settling = settleInjectedCase().then(() => (settled = true));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
     finishBoot();
     await booting;
+    await settling;
+    expect(settled).toBe(true);
+  });
 
-    await expect(window.__uiBridgeInjected!.execute('controlBatch', {})).rejects.toThrow(
-      /after the case/
-    );
-    expect(acted).toEqual([]);
+  it('a call that never settles is waited on only up to the bound, so teardown still runs', async () => {
+    vi.useFakeTimers();
+    try {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      await bootInjected(fakeRuntime([], new Promise<void>(() => undefined)));
+      void window.__uiBridgeInjected!.execute('controlBatch', {});
+
+      const settling = settleInjectedCase();
+      await vi.advanceTimersByTimeAsync(20_000);
+      await settling;
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/still pending/));
+
+      // The hung call was dropped: the next case settles at once.
+      await expect(settleInjectedCase()).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
   });
 });

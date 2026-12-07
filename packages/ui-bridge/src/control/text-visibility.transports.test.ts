@@ -16,6 +16,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bootInjected, settleInjectedCase } from '../injected/injected-case-fence';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { enableDevControls, resetDevControlsForTest } from '../core/dev-controls';
 import { createHandlers } from '../server/handlers';
@@ -41,7 +42,8 @@ beforeEach(() => {
   document.body.innerHTML = PAGE;
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await settleInjectedCase();
   resetTextVisibilityForTest();
   resetDevControlsForTest();
   document.body.innerHTML = '';
@@ -171,7 +173,7 @@ describe('the Node-side direct handlers', () => {
 
 describe('the injected runtime', () => {
   it('opts in by itself and serves the control through its execute()', async () => {
-    await import('../injected/bootstrap');
+    await bootInjected(() => import('../injected/bootstrap'));
     const api = window.__uiBridgeInjected!;
     expect(api.ready).toBe(true);
     expect(await api.execute('textVisibility', { hidden: true })).toMatchObject({
