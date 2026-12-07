@@ -201,6 +201,7 @@ export function discardRest(
     req.removeListener('data', onData);
     req.removeListener('end', onEnd);
     req.removeListener('close', stop);
+    socket.removeListener('close', stop);
   };
   const trip = () => {
     stop();
@@ -223,6 +224,11 @@ export function discardRest(
   req.on('data', onData);
   req.once('end', onEnd);
   req.once('close', stop);
+  // Node emits no 'close' on a request whose response has finished when the
+  // socket then dies (a client that read its 413 and dropped mid-upload), so
+  // stop on the socket's own 'close' too; `stop` removes this listener, so a
+  // kept connection carries none into its next request.
+  socket.once('close', stop);
   if (!owned) {
     res.once('finish', () => {
       owned = true;
