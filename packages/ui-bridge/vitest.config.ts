@@ -1,4 +1,32 @@
 import { defineConfig } from 'vitest/config';
+
+/**
+ * The injected-runtime test files that boot `src/injected/bootstrap` cold: each
+ * case runs `vi.resetModules()` and re-imports the whole dispatcher graph. Run
+ * among the bulk suite on a fully parallel CI runner, those imports starved and
+ * timed out (finding ac099467). They run as their own project instead — after
+ * the bulk suite (`sequence.groupOrder`) and on at most two workers — so each
+ * cold import gets a quiet machine. A new file that boots the runtime cold
+ * belongs on this list.
+ */
+const INJECTED_COLD_BOOT = [
+  'src/core/navigation-url.test.ts',
+  'src/injected/bootstrap.capture.test.ts',
+  'src/injected/content-dropped.bootstrap.arming.test.ts',
+  'src/injected/control-batch.arming.test.ts',
+  'src/injected/control-batch.parity.test.ts',
+  'src/injected/element-action-history.parity.test.ts',
+  'src/injected/element-state-aria-busy.arming.test.ts',
+  'src/injected/execute-element-action-payload.arming.test.ts',
+  'src/injected/execute-with-diff-timeline.arming.test.ts',
+  'src/injected/get-element.arming.test.ts',
+  'src/injected/navigation-verbs.arming.test.tsx',
+  'src/injected/read-verbs.arming.test.ts',
+  'src/injected/read-verbs.parity.test.ts',
+];
+
+const TEST_FILES = ['src/**/*.test.ts', 'src/**/*.test.tsx'];
+const NEVER_TESTED = ['node_modules', '.worktrees', 'dist'];
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const pkg = require('./package.json') as { version: string };
 
@@ -13,7 +41,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test-setup.ts'],
-    // The suite is ~390 files under jsdom, and many tests dynamically import
+    // The suite is ~600 files under jsdom, and many tests dynamically import
     // the provider/handler tree on first use. On a loaded CI runner that cold
     // import alone has taken 5-10 s, so vitest's 5 s test / 10 s hook defaults
     // failed main on timing, not behavior (e.g. 8 timeouts across 7 files on
@@ -21,8 +49,30 @@ export default defineConfig({
     // generous ceiling keeps a genuinely hung test bounded.
     testTimeout: 30_000,
     hookTimeout: 30_000,
-    include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
-    exclude: ['node_modules', '.worktrees', 'dist'],
+    // No root include/exclude: `extends: true` CONCATENATES array options, so
+    // a root include would be added to each project's own and every project
+    // would run every file. Each project names its files.
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          include: TEST_FILES,
+          exclude: [...NEVER_TESTED, ...INJECTED_COLD_BOOT],
+          sequence: { groupOrder: 0 },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'injected-cold-boot',
+          include: INJECTED_COLD_BOOT,
+          exclude: NEVER_TESTED,
+          sequence: { groupOrder: 1 },
+          maxWorkers: 2,
+        },
+      },
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],

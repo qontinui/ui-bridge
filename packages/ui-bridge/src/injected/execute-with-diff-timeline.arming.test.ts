@@ -17,6 +17,7 @@
 import { it, expect, afterEach, beforeEach } from 'vitest';
 import { setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import { __resetRelayForTest } from '../react/commandHandlers';
+import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
 beforeEach(() => {
   __resetRelayForTest();
@@ -33,7 +34,8 @@ beforeEach(() => {
   document.body.appendChild(button);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await settleInjectedCase();
   __resetRelayForTest();
   delete window.__uiBridgeInjected;
   setGlobalRegistry(new UIBridgeRegistry());
@@ -42,7 +44,7 @@ afterEach(() => {
 
 it('injected execute("executeWithDiff") answers timeline.summary as Observations by default', async () => {
   // Running the bootstrap module installs the runtime on window.
-  await import('./bootstrap');
+  await bootInjected(() => import('./bootstrap'));
   const api = window.__uiBridgeInjected!;
   expect(api).toBeDefined();
   expect(api.ready).toBe(true);

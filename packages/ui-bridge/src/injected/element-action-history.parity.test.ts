@@ -21,6 +21,7 @@ import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/
 import { DefaultActionExecutor } from '../control/action-executor';
 import { createHandlers, type RegistryLike } from '../server/handlers';
 import type { ControlActionRequest } from '../control/types';
+import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
 const SECRET = 'app-return-value-7f3a';
 const KEYS_SECRET = 'MyPassw0rd';
@@ -54,7 +55,7 @@ beforeEach(async () => {
   document.body.append(withBox(go));
 
   vi.resetModules();
-  await import('./bootstrap');
+  await bootInjected(() => import('./bootstrap'));
   api = window.__uiBridgeInjected!;
   expect(api.ready).toBe(true);
   const registry = getGlobalRegistry();
@@ -79,7 +80,8 @@ beforeEach(async () => {
   });
 }, 30_000);
 
-afterEach(() => {
+afterEach(async () => {
+  await settleInjectedCase();
   delete window.__uiBridgeInjected;
   setGlobalRegistry(new UIBridgeRegistry());
   document.body.innerHTML = '';
