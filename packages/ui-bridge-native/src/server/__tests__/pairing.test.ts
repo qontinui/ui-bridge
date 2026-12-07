@@ -2962,6 +2962,24 @@ describe('the header-only preflight', () => {
     expect(hook!(head({ method: 'GET', rawTarget: '/ui-bridge/health' }))).toBeNull();
   });
 
+  it('takes the preflight off the adapter at stop, but never a later server\'s', async () => {
+    const { server, adapter } = await started({ pairingStore: memoryStore(TOKEN) });
+    await server.stop();
+    expect(adapter.onNetworkRequestHead).toBeUndefined();
+
+    const first = await started({ pairingStore: memoryStore(TOKEN) });
+    const second = new NativeUIBridgeServer(new NativeUIBridgeRegistry(), stubExecutor as never, {
+      appInfo: APP_INFO,
+      deviceId: DEVICE_ID,
+      pairingStore: memoryStore(TOKEN),
+    });
+    second.setAdapter(first.adapter);
+    await second.start();
+    const secondHook = first.adapter.onNetworkRequestHead;
+    await first.server.stop();
+    expect(first.adapter.onNetworkRequestHead).toBe(secondHook);
+  });
+
   it('refuses with PAIRING_UNCONFIGURED when no store is configured', async () => {
     const { server } = await started({});
     expect(json(server.preflightNetworkRequest(head())!).code).toBe('PAIRING_UNCONFIGURED');

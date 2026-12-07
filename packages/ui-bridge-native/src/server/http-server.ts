@@ -699,6 +699,8 @@ export class NativeUIBridgeServer {
   private config: NativeServerConfig;
   /** Absent when the app configured no store: non-loopback callers then have no way in. */
   private pairing?: PairingAuthority;
+  /** The preflight this server put on its adapter at `start()`, so `stop()` removes only its own. */
+  private preflightHook?: (head: NetworkRequestHead) => HTTPResponse | null;
   /** Whether this run's adapter has called `onWebSocketUpgrade` at all. */
   private upgradeGateSeen = false;
   /** Warned once per run rather than per request, which would flood the error ring. */
@@ -1099,11 +1101,29 @@ export class NativeUIBridgeServer {
       );
     }
 
-    this.adapter.onNetworkRequestHead = (head) => this.preflightNetworkRequest(head);
-    await this.adapter.start(this.config.serverPort!, this.handleNetworkRequest.bind(this));
+    const preflight = (head: NetworkRequestHead) => this.preflightNetworkRequest(head);
+    this.preflightHook = preflight;
+    this.adapter.onNetworkRequestHead = preflight;
+    try {
+      await this.adapter.start(this.config.serverPort!, this.handleNetworkRequest.bind(this));
+    } catch (err) {
+      this.releasePreflightHook();
+      throw err;
+    }
     this.running = true;
 
     console.log(`[ui-bridge-native] HTTP server started on port ${this.config.serverPort}`);
+  }
+
+  /**
+   * Take this server's preflight off the adapter, unless a later server has
+   * already put its own there: the provider reuses one adapter across servers.
+   */
+  private releasePreflightHook(): void {
+    if (this.adapter && this.adapter.onNetworkRequestHead === this.preflightHook) {
+      this.adapter.onNetworkRequestHead = undefined;
+    }
+    this.preflightHook = undefined;
   }
 
   /**
@@ -1116,6 +1136,7 @@ export class NativeUIBridgeServer {
 
     await this.adapter.stop();
     this.running = false;
+    this.releasePreflightHook();
 
     // Restore the original globals; idempotent if never installed.
     this.consoleErrorBuffer.uninstall();
@@ -2422,6 +2443,7 @@ export function createNativeServer(
  *
  * This library hands over the request with its body already read, so it cannot
  * refuse on headers. An adapter over a raw socket should call
- * `server.preflightNetworkRequest(head)` once the header block is complete, and
+ * `server.preflightNetworkRequest(head)` once the header block is complete (or
+ * `this.onNetworkRequestHead?.(head)` when `UIBridgeNativeProvider` hosts it), and
  * answer a non-null result without reading the body (see the package README).
  */
