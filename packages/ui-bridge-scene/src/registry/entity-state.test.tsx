@@ -250,4 +250,18 @@ describe('entity domain state', () => {
     const redacted = await world(undefined, undefined, host);
     expect(row('scene:city:plot-3', redacted)?.entityKind).toBe(REDACTED_VALUE);
   });
+
+  it('keeps a value keyed __proto__ as a value, not lost to the prototype setter', async () => {
+    const values = JSON.parse('{"__proto__":"a","b":1}') as Record<string, string | number>;
+    const m = await world({ values });
+    expect(Object.keys(entityState(m)?.values as object).sort()).toEqual(['__proto__', 'b']);
+    expect(entityState(m)?.truncated).toBeUndefined();
+  });
+
+  it('does not move the digest when the app only reorders its value keys', async () => {
+    const m = await world({ values: { a: 1, b: 2 } });
+    const first = await digest(m);
+    await m.renderer.update(<World registry={m.registry} state={{ values: { b: 2, a: 1 } }} />);
+    expect((await digest(m)).digest).toBe(first.digest);
+  });
 });

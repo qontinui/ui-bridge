@@ -415,8 +415,10 @@ export function geometryDropTargetRefusal(id: string): ElementKindRefusal {
  *   a `click` there would click the canvas, not the entity.
  * - An entity its app marks disabled (`getState().enabled === false`, the
  *   overlay `refreshElement` keeps) refuses its custom actions and the
- *   pointer verbs as disabled before any handler runs. A not-rendered entity
- *   answers not-rendered first, as a DOM node's gate reads visibility first.
+ *   pointer verbs as disabled before any handler runs. For a custom action a
+ *   not-rendered entity answers not-rendered first, as a DOM node's gate reads
+ *   visibility first; a pointer verb on a disabled entity answers disabled
+ *   whatever its visibility (an enabled one gets the element-kind refusal).
  */
 export function geometryElementArm(
   entry: GeometryRegisteredElement,
