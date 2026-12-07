@@ -15,6 +15,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { observeAndSeed, seedRegistryFromDom } from './seed-registry';
 import { createSettleTracker } from './settle';
+import { INSPECTOR_PANEL_ATTR } from '../core/inspector-panel';
 import { makeImage } from '../react/__tests__/media-fixture';
 import { waitForScan } from '../react/__tests__/scan-wait';
 
@@ -349,6 +350,13 @@ describe('observeAndSeed: a stream of changes in a watched tree', () => {
   });
 });
 
+/** A bubbling fade-end event; jsdom implements neither `TransitionEvent` nor `AnimationEvent`. */
+const fadeEnd = (type: 'transitionend' | 'animationend', propertyName = 'opacity'): Event => {
+  const event = new Event(type, { bubbles: true });
+  Object.defineProperty(event, 'propertyName', { value: propertyName });
+  return event;
+};
+
 /**
  * A fade under the seeder's own root that ends with no DOM mutation (the
  * wrapper's opacity comes from a rule, as a transition's end value or an
@@ -359,12 +367,6 @@ describe('observeAndSeed: a fade end under its root', () => {
   let stop: (() => void) | null = null;
   const seeded = (element: Element) =>
     registry.getAllElements().some((entry) => entry.element === element);
-  /** A bubbling fade-end event; jsdom implements neither `TransitionEvent` nor `AnimationEvent`. */
-  const fadeEnd = (type: 'transitionend' | 'animationend', propertyName = 'opacity'): Event => {
-    const event = new Event(type, { bubbles: true });
-    Object.defineProperty(event, 'propertyName', { value: propertyName });
-    return event;
-  };
   /** A heading under an in-root wrapper a `<head>` rule holds at 0, refused at rest; then the rule lifts. */
   const ruleFadedHeading = () => {
     const sheet = document.createElement('style');
@@ -430,6 +432,55 @@ describe('observeAndSeed: a fade end under its root', () => {
     await waitForScan(() => expect(seeded(faded)).toBe(true));
   });
 
+  it('a fade end on an element no blocker holds does not reseed; one on the refusing blocker does', async () => {
+    // A visible list item a hover fade runs on, present before the first seed.
+    const item = document.createElement('li');
+    item.textContent = 'Hover me';
+    document.body.appendChild(item);
+    const { wrapper, faded } = ruleFadedHeading();
+
+    item.dispatchEvent(fadeEnd('transitionend'));
+    // Stays put (scan-wait.ts): a reseed would have seeded the lifted heading.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(seeded(faded)).toBe(false);
+
+    wrapper.dispatchEvent(fadeEnd('transitionend'));
+    await waitForScan(() => expect(seeded(faded)).toBe(true));
+  });
+
+  it('a fade end inside the inspector panel does not reseed, though the panel lies inside the refusing blocker', async () => {
+    const sheet = document.createElement('style');
+    sheet.textContent = 'body { opacity: 0; }';
+    document.head.appendChild(sheet);
+    const faded = heading('Faded heading', document.body);
+    const panel = document.createElement('div');
+    panel.setAttribute(INSPECTOR_PANEL_ATTR, '');
+    const readout = document.createElement('span');
+    panel.appendChild(readout);
+    document.body.appendChild(panel);
+
+    stop = observeAndSeed(registry, document.body, { debounceMs: 0 });
+    expect(seeded(faded)).toBe(false);
+    sheet.textContent = 'body { opacity: 1; }';
+
+    readout.dispatchEvent(fadeEnd('transitionend'));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(seeded(faded)).toBe(false);
+
+    // The same blocker, outside the panel: heard.
+    faded.dispatchEvent(fadeEnd('transitionend'));
+    await waitForScan(() => expect(seeded(faded)).toBe(true));
+  });
+
+  it('a fade end a handler below the root stops is still heard: the listeners are in the capture phase', async () => {
+    const { wrapper, faded } = ruleFadedHeading();
+    wrapper.addEventListener('transitionend', (event) => event.stopPropagation());
+
+    wrapper.dispatchEvent(fadeEnd('transitionend'));
+
+    await waitForScan(() => expect(seeded(faded)).toBe(true));
+  });
+
   it('the function it returns removes both fade-end listeners', () => {
     const listen = vi.spyOn(document.body, 'addEventListener');
     const unlisten = vi.spyOn(document.body, 'removeEventListener');
@@ -443,5 +494,99 @@ describe('observeAndSeed: a fade end under its root', () => {
 
     expect(unlisten.mock.calls.filter(isFade)).toEqual(expect.arrayContaining(added));
     expect(unlisten.mock.calls.filter(isFade)).toHaveLength(added.length);
+  });
+});
+
+describe('observeAndSeed: fade ends under its root, over time', () => {
+  const DEBOUNCE_MS = 100;
+  let registry: UIBridgeRegistry;
+  let stop: (() => void) | null = null;
+  const seeded = (element: Element) =>
+    registry.getAllElements().some((entry) => entry.element === element);
+  /** A heading under an in-root wrapper a `<head>` rule holds at 0. */
+  const ruleFaded = () => {
+    const sheet = document.createElement('style');
+    sheet.textContent = '.fading { opacity: 0; }';
+    document.head.appendChild(sheet);
+    const wrapper = document.createElement('div');
+    wrapper.className = 'fading';
+    document.body.appendChild(wrapper);
+    return { sheet, wrapper, faded: heading('Faded heading', wrapper) };
+  };
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 100, 20)
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  });
+
+  afterEach(() => {
+    try {
+      stop?.();
+    } finally {
+      stop = null;
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      document.body.innerHTML = '';
+      document.head.innerHTML = '';
+    }
+  });
+
+  it('a stream of fade ends faster than the debounce does not postpone a reseed past one debounce', async () => {
+    const STREAM_MS = 20;
+    const { sheet, wrapper, faded } = ruleFaded();
+    stop = observeAndSeed(registry, document.body, { debounceMs: DEBOUNCE_MS });
+    expect(seeded(faded)).toBe(false);
+
+    const streaming = setInterval(() => wrapper.dispatchEvent(fadeEnd('transitionend')), STREAM_MS);
+    try {
+      await vi.advanceTimersByTimeAsync(5 * STREAM_MS);
+      // The fade lands with no mutation the seeder hears.
+      sheet.textContent = '.fading { opacity: 1; }';
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + STREAM_MS);
+
+      expect(seeded(faded)).toBe(true);
+    } finally {
+      clearInterval(streaming);
+    }
+  });
+
+  it('fade-end reseeds that change nothing do not feed settle: the page settles quietly within the quiet window plus one debounce', async () => {
+    const QUIET_MS = 300;
+    const CAP_MS = 2_000;
+    const SPACING_MS = 150;
+    const { wrapper } = ruleFaded();
+    const control = document.createElement('button');
+    control.textContent = 'Control';
+    document.body.appendChild(control);
+
+    const settle = createSettleTracker({ quietMs: QUIET_MS, timeoutMs: CAP_MS });
+    settle.start();
+    let reports = 0;
+    stop = observeAndSeed(registry, document.body, {
+      debounceMs: DEBOUNCE_MS,
+      onSeed: (count) => {
+        reports++;
+        settle.noteSeed(count);
+      },
+    });
+    let fades = 0;
+    const fading = setInterval(() => {
+      fades++;
+      wrapper.dispatchEvent(fadeEnd('transitionend'));
+    }, SPACING_MS);
+    try {
+      await vi.advanceTimersByTimeAsync(QUIET_MS + DEBOUNCE_MS);
+
+      expect(fades).toBeGreaterThan(1);
+      expect(reports).toBe(1);
+      expect(settle.settled).toBe(true);
+      expect(settle.settledByTimeout).toBe(false);
+    } finally {
+      clearInterval(fading);
+      settle.dispose();
+    }
   });
 });

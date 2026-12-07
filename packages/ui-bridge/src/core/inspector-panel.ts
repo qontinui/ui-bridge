@@ -14,7 +14,8 @@
  * `render-log/dom-capture.ts` (`DOMChangeObserver`), `ai/change-tracker.ts`
  * and `react/commandHandlers.ts` (the change buffer and `waitForChange`).
  * A record on the panel's parent (the panel mounting or unmounting) is kept.
- * `useAutoRegister`'s end-of-fade rescan drops a `transitionend` /
+ * `useAutoRegister`'s end-of-fade rescan, and the injected seeder's end-of-fade
+ * reseed (`observeAndSeed`'s `handleRootFadeEnd`), drop a `transitionend` /
  * `animationend` on the panel's own nodes the same way.
  */
 
@@ -33,8 +34,9 @@ export function isInspectorPanelRecord(record: MutationRecord): boolean {
 /**
  * True when `node` is an inspector panel root or lies inside one: the test
  * {@link isInspectorPanelRecord} applies to a record's target, for an observer
- * that sees a node without a record (`useAutoRegister`'s end-of-fade rescan,
- * which hears `transitionend` / `animationend`).
+ * that sees a node without a record (`useAutoRegister`'s end-of-fade rescan
+ * and the injected seeder's end-of-fade reseed, which hear `transitionend` /
+ * `animationend`).
  */
 export function isInspectorPanelNode(node: Node): boolean {
   const element =

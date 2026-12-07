@@ -652,10 +652,11 @@ control again, and registers it once that ancestor's opacity is above 0, on:
   animation in it. Text and other node changes there are not heard;
 - a forced hover's rescan, a route change or an auth-complete event.
 
-The injected runtime's seeder (`observeAndSeed`) reseeds on the same fade ends
-under its root (capture phase, opacity transitions and animations only), and on
-the same `<head>`, above-root and shadow-tree changes, besides its own
-observer's.
+The injected runtime's seeder (`observeAndSeed`) reseeds on a fade end under
+its root (capture phase, opacity transitions and animations only) whose target
+is, or lies inside, an ancestor that refused something in its last seed, so a
+hover fade elsewhere costs it nothing. It also reseeds on the same `<head>`,
+above-root and shadow-tree changes, besides its own observer's.
 
 A Web Animations API fade (`element.animate(...)`) is not heard: its `finish`
 event fires on the Animation object, not on the element or the document, so

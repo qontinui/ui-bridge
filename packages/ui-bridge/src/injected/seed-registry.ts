@@ -37,6 +37,7 @@ import {
 } from '../react/media-discovery';
 import { IMAGE_SLOT_ATTR } from '../react/media-capture';
 import { isInspectorPanelNode, withoutInspectorPanelRecords } from '../core/inspector-panel';
+import { composedAncestry, opacityBlockers } from '../core/composed-tree';
 import { visibilityPassOpacityMemo, withVisibilityPass } from '../core/element-state';
 import { createBlockerWatch, isFadeEnd, type BlockerWatch } from '../react/blocker-watch';
 import {
@@ -124,15 +125,19 @@ export function seedRegistryFromDom(
   for (const item of scanned) {
     const heldId = tracked?.get(item.element);
     if (heldId !== undefined) {
-      // A row seeded as content that has since become interactive (a <th> a table
-      // plugin gave a tabindex) is promoted: a content row has no actions, so left
-      // alone it could never be clicked. Anything else held stays as it is.
-      if (registry.getElement(heldId)?.category !== 'content') continue;
-      // Only this element's own row is removed. Another registrar (the hook's
-      // content discovery, a live route's heading displacing a cached one) may
-      // have given the id to another node since: that row stays, and so does its
-      // claim on the id. Either way this element's mapping is spent.
-      if (registry.unregisterElement(heldId, undefined, item.element)) usedIds.delete(heldId);
+      const held = registry.getElement(heldId);
+      if (held?.element === item.element) {
+        // A row seeded as content that has since become interactive (a <th> a
+        // table plugin gave a tabindex) is promoted: a content row has no
+        // actions, so left alone it could never be clicked. Anything else this
+        // element holds stays as it is.
+        if (held.category !== 'content') continue;
+        if (registry.unregisterElement(heldId, undefined, item.element)) usedIds.delete(heldId);
+      }
+      // Otherwise the mapping is stale: another registrar (the hook's content
+      // discovery, a live route's heading displacing a cached one) has given
+      // the id to another node, whose row stays and keeps its claim on the id,
+      // or the row is gone. Either way this element is seeded as new.
       tracked?.delete(item.element);
     }
     if (!isActionable(item)) continue;
@@ -315,7 +320,17 @@ export function observeAndSeed(
   // the observer below cannot hear (a class on `<html>`, a `<style>` removed
   // from `<head>`, a fade inside a shadow tree) is read again by a reseed the
   // watch schedules.
-  const watch = createBlockerWatch(root, scheduleWatchedReseed);
+  const blockerWatch = createBlockerWatch(root, scheduleWatchedReseed);
+  // The opacity blockers that refused something in the last complete seed
+  // (each seed is one), read from the memo the watch is handed.
+  let refusingBlockers: ReadonlySet<Element> = new Set();
+  const watch: BlockerWatch = {
+    note(memo, complete) {
+      if (complete) refusingBlockers = new Set(memo ? opacityBlockers(memo) : []);
+      blockerWatch.note(memo, complete);
+    },
+    dispose: () => blockerWatch.dispose(),
+  };
 
   let reportedCount: number | null = null;
   const reseed = (watchOnly = false) => {
@@ -385,24 +400,28 @@ export function observeAndSeed(
 
   // A fade under the root can end with no mutation the observer hears (an
   // opacity transition whose end value comes from a rule, a CSS animation from
-  // `opacity: 0` with fill-mode backwards), so its end reseeds, as
-  // `useAutoRegister`'s `handleFadeEnd` rescans. Heard in the capture phase,
-  // so a handler below the root that stops the event does not hide it. Through
-  // the watch's throttle: a stream of fade ends cannot postpone a reseed, and
-  // one that changed nothing does not feed settle.
-  const handleFadeEnd = (event: Event): void => {
-    if (!isFadeEnd(event)) return;
+  // `opacity: 0` with fill-mode backwards), so its end can lift a refusal, as
+  // `useAutoRegister`'s `handleFadeEnd` hears. Only a fade that could have
+  // lifted one reseeds: its target is, or lies inside, a blocker that refused
+  // something in the last seed. Any other fade end (a hover fade on a visible
+  // list item) costs nothing. Heard in the capture phase, so a handler below
+  // the root that stops the event does not hide it. Through the watch's
+  // throttle: a stream of fade ends cannot postpone a reseed, and one that
+  // changed nothing does not feed settle.
+  const handleRootFadeEnd = (event: Event): void => {
+    if (!isFadeEnd(event) || refusingBlockers.size === 0) return;
     const target = event.target as Node | null;
     if (!target || target.nodeType !== Node.ELEMENT_NODE || isInspectorPanelNode(target)) return;
+    if (!composedAncestry(target as Element).some((el) => refusingBlockers.has(el))) return;
     scheduleWatchedReseed();
   };
-  root.addEventListener('transitionend', handleFadeEnd, true);
-  root.addEventListener('animationend', handleFadeEnd, true);
+  root.addEventListener('transitionend', handleRootFadeEnd, true);
+  root.addEventListener('animationend', handleRootFadeEnd, true);
 
   return () => {
     observer.disconnect();
-    root.removeEventListener('transitionend', handleFadeEnd, true);
-    root.removeEventListener('animationend', handleFadeEnd, true);
+    root.removeEventListener('transitionend', handleRootFadeEnd, true);
+    root.removeEventListener('animationend', handleRootFadeEnd, true);
     watch.dispose();
     if (timer) {
       clearTimeout(timer);
