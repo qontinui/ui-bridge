@@ -182,6 +182,10 @@ export const INTERNAL_CODE_TO_CANONICAL: Readonly<Record<string, UiBridgeErrorCo
   NOT_FOUND: 'UB-ELEM-NOT-FOUND',
   ELEMENT_NOT_FOUND: 'UB-ELEM-NOT-FOUND',
   COMPONENT_NOT_FOUND: 'UB-ELEM-NOT-FOUND',
+  // `GET /control/idle-status/:signal` naming no registered idle signal: the
+  // request's parameter names nothing, which is a validation failure the
+  // caller fixes, not a missing element to wait or scroll for.
+  SIGNAL_NOT_FOUND: 'UB-VALIDATION-ERROR',
   INVALID_REQUEST: 'UB-VALIDATION-ERROR',
   VALIDATION_ERROR: 'UB-VALIDATION-ERROR',
   // The navigation URL gate's refusals (`../core/navigation-url.ts`): a
