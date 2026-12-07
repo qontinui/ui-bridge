@@ -15,6 +15,8 @@ import { isContentRedacted, textExcludingBoundaries } from '../core/redaction';
 import type { UIBridgeRegistry } from '../core/registry';
 import { explicitAriaRole, hasExplicitAriaRole } from '../core/aria-role';
 import { INTERACTIVE_ROLES, queryByNonRoleOrRole } from '../core/interactive';
+import { effectiveOpacity, paintParent } from '../core/composed-tree';
+import { visibilityPassOpacityMemo } from '../core/element-state';
 import { isOffscreenHidden } from './offscreen-hidden';
 
 // ============================================================================
@@ -185,7 +187,23 @@ export function isNoise(element: HTMLElement): boolean {
 }
 
 /**
- * Check if an element is visible
+ * Whether a content element is visible — the same rule as `useAutoRegister`'s
+ * interactive gate (`isElementVisible`). What it reads, in this order (the
+ * first that fails refuses):
+ * - the element's own computed `display: none`;
+ * - its own computed `visibility: hidden`. `visibility` is inherited, so a
+ *   `visibility: hidden` ancestor is read here too;
+ * - its own computed `opacity: 0`;
+ * - a zero-width or zero-height bounding box (a `display: none` ancestor
+ *   gives the element one);
+ * - an ancestor at `opacity: 0` on its paint-parent chain
+ *   (`core/composed-tree.ts` `paintParent`), which paints the element away
+ *   while its own opacity still reads 1 (`opacity` is not inherited). A
+ *   top-layer element (a modal `<dialog>`, an open popover, a fullscreen
+ *   element) is exempt from its ancestors' opacity.
+ *
+ * The ancestor read shares the memo of the visibility pass in progress
+ * (`withVisibilityPass`), and is unmemoised outside one.
  */
 function isContentVisible(element: HTMLElement): boolean {
   const style = window.getComputedStyle(element);
@@ -196,7 +214,16 @@ function isContentVisible(element: HTMLElement): boolean {
     return false;
   }
   const rect = element.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0;
+  if (!(rect.width > 0 && rect.height > 0)) return false;
+  const parent = paintParent(element);
+  return !(
+    parent &&
+    effectiveOpacity(
+      parent,
+      element.ownerDocument?.defaultView ?? window,
+      visibilityPassOpacityMemo()
+    ) === 0
+  );
 }
 
 /**

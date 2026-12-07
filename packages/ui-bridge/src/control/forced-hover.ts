@@ -1178,7 +1178,14 @@ function rescanVerdict(baseline: RescanOutcome, postSettle: RescanOutcome): Resc
 
 /**
  * The discovery visibility test (`useAutoRegister`'s `isElementVisible`): an
- * element that fails it is not drawn, and discovery would not admit it.
+ * element that fails it is not drawn, and discovery would not admit it. Both
+ * read the element's own `display: none`, `visibility: hidden` (inherited, so
+ * an ancestor's counts) and `opacity: 0`, the effective opacity of its
+ * paint-parent chain (an `opacity: 0` ancestor refuses; a top-layer element is
+ * exempt from its ancestors' opacity), and a zero-width or zero-height box.
+ * Here the style comes from `values` ({@link readRevealValues}: `opacity`, and
+ * {@link EFFECTIVE_OPACITY_KEY}, the product from the element itself up that
+ * chain), and only the box is read live.
  */
 function drawsNothing(element: Element, values: RevealValues): boolean {
   if (values.display === 'none' || values.visibility === 'hidden') return true;

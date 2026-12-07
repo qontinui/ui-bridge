@@ -290,10 +290,14 @@ describe('useAutoRegister — persistWhileMounted', () => {
   });
 
   /**
-   * Make opacity the only reason the visibility gate refuses `el`. The gate
-   * reads the element's OWN computed opacity, and opacity is not inherited, so
-   * a child of an `opacity: 0` container reads as visible there; and jsdom lays
-   * out nothing, so without a box every element is refused for its 0×0 size.
+   * Make `el`'s OWN opacity the only reason the visibility gate refuses it. The
+   * gate reads the element's own computed `display`, `visibility` and
+   * `opacity`, its box, and then the effective opacity of its paint-parent
+   * chain (an `opacity: 0` ancestor refuses too, since `opacity` is not
+   * inherited; a top-layer element is exempt). jsdom lays out nothing, so
+   * without a box every element is refused for its 0×0 size. A test that
+   * proves the OWN-opacity read keeps `el`'s ancestors opaque: under an
+   * `opacity: 0` ancestor the ancestor arm would refuse it by itself.
    */
   function opacityZeroWithBox(el: HTMLElement): void {
     el.style.opacity = '0';
@@ -326,9 +330,9 @@ describe('useAutoRegister — persistWhileMounted', () => {
 
   it('registers individual opacity-0 elements carrying data-ui-bridge-persist', async () => {
     // Per-element opt-in: global flag stays off, but a single element marks
-    // itself persistent. The other opacity-0 sibling still gets rejected.
+    // itself persistent. The other opacity-0 sibling still gets rejected. The
+    // fixture is opaque, so the sibling is refused for its OWN opacity alone.
     const fixture = document.createElement('div');
-    fixture.style.opacity = '0';
     const persistent = document.createElement('button');
     persistent.type = 'button';
     persistent.textContent = 'Keep me';
@@ -401,9 +405,9 @@ describe('useAutoRegister — persistWhileMounted', () => {
   it('keeps legacy behavior when the flag is off and element is not marked', async () => {
     // Baseline: opacity-0 element with no persist marker stays out of the
     // registry when the hook option is default-off. Protects the current
-    // behavior consumers rely on.
+    // behavior consumers rely on. The fixture is opaque, so the button is
+    // refused for its OWN opacity alone.
     const fixture = document.createElement('div');
-    fixture.style.opacity = '0';
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = 'Should skip';
