@@ -128,14 +128,19 @@ export function seedRegistryFromDom(
       // plugin gave a tabindex) is promoted: a content row has no actions, so left
       // alone it could never be clicked. Anything else held stays as it is.
       if (registry.getElement(heldId)?.category !== 'content') continue;
-      registry.unregisterElement(heldId);
-      usedIds.delete(heldId);
+      // Only this element's own row is removed. Another registrar (the hook's
+      // content discovery, a live route's heading displacing a cached one) may
+      // have given the id to another node since: that row stays, and so does its
+      // claim on the id. Either way this element's mapping is spent.
+      if (registry.unregisterElement(heldId, undefined, item.element)) usedIds.delete(heldId);
       tracked?.delete(item.element);
     }
     if (!isActionable(item)) continue;
 
     // A promoted row keeps an id its author chose: an assertion may name it. Only
     // a promoted row: everything else this scan finds keeps the id it always had.
+    // When another node's row has taken that id, the promoted node still carries
+    // the author's id, disambiguated below, and the holder keeps the bare one.
     const authored = heldId !== undefined ? item.element.getAttribute('data-content-id') : null;
     let id = authored || item.id;
     if (usedIds.has(id)) {

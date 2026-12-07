@@ -15,7 +15,8 @@
 
 import { it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
-import { observeAndSeed } from './seed-registry';
+import { observeAndSeed, seedRegistryFromDom } from './seed-registry';
+import { registerContentInRegistry } from '../react/content-discovery';
 
 let stop: (() => void) | undefined;
 
@@ -167,6 +168,37 @@ it('a promoted row keeps an id its author chose', async () => {
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(registry.getElement('total')?.element).toBe(th);
   expect(registry.getElement('total')?.category).not.toBe('content');
+});
+
+it("a promotion removes only its own content row: another node's row that has since taken the id stays", () => {
+  document.body.innerHTML =
+    '<table><tr><th id="t" data-content-id="total">Total</th></tr></table>';
+  const th = document.getElementById('t')!;
+  const registry = new UIBridgeRegistry();
+  const tracked = new Map<HTMLElement, string>();
+  seedRegistryFromDom(registry, document.body, { tracked });
+  expect(registry.getElement('total')?.element).toBe(th);
+
+  // Another registrar gives the id to another node; this seeder's mapping still names it.
+  const other = document.createElement('p');
+  other.setAttribute('data-content-id', 'total');
+  other.textContent = '$5';
+  document.body.appendChild(other);
+  registry.unregisterElement('total', undefined, th);
+  expect(registerContentInRegistry(registry, other)).toBe('total');
+  expect(tracked.get(th)).toBe('total');
+
+  th.setAttribute('tabindex', '0');
+  th.setAttribute('role', 'button');
+  seedRegistryFromDom(registry, document.body, { tracked });
+
+  expect(registry.getElement('total')?.element).toBe(other);
+  expect(registry.getElement('total')?.category).toBe('content');
+  const promoted = registry.getAllElements().filter((e) => e.element === th);
+  expect(promoted).toHaveLength(1);
+  expect(promoted[0].id).toBe('total-2');
+  expect(promoted[0].category).not.toBe('content');
+  expect(tracked.get(th)).toBe('total-2');
 });
 
 it('an authored content id does not rename a control that was never a content row', () => {
