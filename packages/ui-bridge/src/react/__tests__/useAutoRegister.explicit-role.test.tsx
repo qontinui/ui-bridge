@@ -18,6 +18,7 @@ import { render, cleanup } from '@testing-library/react';
 import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { waitForScan } from './scan-wait';
 
 let mockBridge: UIBridgeContextValue | null = null;
 vi.mock('../UIBridgeProvider', () => ({
@@ -59,12 +60,13 @@ describe('useAutoRegister — explicit roles by the ARIA token rule', () => {
     });
 
     render(<AutoRegisterHarness />);
-    await new Promise((r) => setTimeout(r, 5));
 
-    const registered = registry.getAllElements().map((e) => e.element);
-    for (const div of divs) {
-      expect(registered).toContain(div);
-      expect(div.getAttribute('data-ui-bridge-id')).toBeTruthy();
-    }
+    await waitForScan(() => {
+      const registered = registry.getAllElements().map((e) => e.element);
+      for (const div of divs) {
+        expect(registered).toContain(div);
+        expect(div.getAttribute('data-ui-bridge-id')).toBeTruthy();
+      }
+    });
   });
 });
