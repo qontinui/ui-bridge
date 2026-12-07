@@ -247,8 +247,13 @@ export class SceneRuntime implements MountedScene {
     // The scene's digest in the semantic snapshot and its diff (D10).
     this.disposeDigest = registerSceneDigest(this.registry, this.sceneId, () => this.batchEntry());
     // The claim anchor of plan 2026-12-06 Phase 11: a human's click on the
-    // canvas is recorded against the entity under the pointer.
-    this.disposePointResolver = this.registry.registerPointResolver(this.host, (x, y) =>
+    // canvas is recorded against the entity under the pointer. Registered on
+    // the canvas itself, which is the host unless the app passed a wrapper:
+    // a wrapper's position is never read (geometry is placed by the canvas's
+    // own rect), and it may also hold DOM the scene does not draw, so only a
+    // click on the canvas is the scene's to attribute, and its `point` is
+    // measured from the canvas's border box.
+    this.disposePointResolver = this.registry.registerPointResolver(view.canvas, (x, y) =>
       this.entityAtPoint(x, y)
     );
     // Entities may have registered before the scene mounted (child effects
@@ -502,7 +507,6 @@ export class SceneRuntime implements MountedScene {
     });
   }
 
-  /** The registered entity `object` belongs to (itself or an ancestor), or `null`. */
   /**
    * The element id of the entity drawn at a viewport CSS-pixel point, by
    * `pick`'s rule (the nearest surface under the point), or `null` for the
@@ -526,6 +530,7 @@ export class SceneRuntime implements MountedScene {
     return picked.entityId === null ? null : entityElementId(this.sceneId, picked.entityId);
   }
 
+  /** The registered entity `object` belongs to (itself or an ancestor), or `null`. */
   entityOf(object: Object3D): string | null {
     for (let o: Object3D | null = object; o; o = o.parent) {
       const id = this.byObject.get(o);

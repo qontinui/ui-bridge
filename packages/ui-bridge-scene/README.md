@@ -421,16 +421,18 @@ up to one second: a loss inside that bound reads `context-lost`, and
 ### Recording a scene
 
 A human's click on the canvas is recorded against the entity drawn under the
-pointer. At mount the scene registers a point resolver on its host
+pointer. At mount the scene registers a point resolver on its canvas
 (`registry.registerPointResolver`), and core's interaction recorder asks it
-for every click inside the host, in a `RecordingSessionManager` session and in
-passive capture's relayed interaction alike.
+for every click on the canvas, in a `RecordingSessionManager` session and in
+passive capture's relayed interaction alike. When the app passes a wrapper as
+`<SceneBridge host>`, a registered DOM control inside the wrapper (a HUD
+button over the canvas) keeps its own attribution.
 
 - The rule is `pick`'s: the nearest surface under the pointer. A click on
   `plot-3` records `targetElementId: 'scene:city:plot-3'`; a click on a wall
   standing in front of `plot-7` records the wall, never `plot-7` behind it.
 - The recorded interaction also carries `point`, the click in canvas-relative
-  CSS px from the host's border box. An entity row has no fingerprint, so its
+  CSS px from the canvas's border box. An entity row has no fingerprint, so its
   `targetFingerprint` is `null` and `targetElementId` is its stable identifier.
 - A click on no entity (the ground, the sky) falls back to today's
   attribution: the host's own registration or its nearest registered

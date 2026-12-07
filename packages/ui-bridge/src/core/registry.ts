@@ -856,7 +856,9 @@ export class UIBridgeRegistry {
   /**
    * Answer, for a pointer event inside `host`, which geometry row is drawn at
    * the event's client point: `resolve(clientX, clientY)` returns that row's
-   * id, or `null` for "no entity here". The interaction recorder asks it for a
+   * id, or `null` for "no entity here". The row must be drawn in `host` (its
+   * `element` is `host` or an ancestor of it); a click on a registered DOM
+   * control inside `host` keeps that control's attribution. The interaction recorder asks it for a
    * click whose target sits inside `host`, so a human's click on a canvas is
    * recorded against the entity under the pointer rather than the canvas.
    *

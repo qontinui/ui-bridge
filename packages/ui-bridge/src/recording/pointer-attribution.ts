@@ -8,14 +8,18 @@
  * entities registers a point resolver on its host
  * (`UIBridgeRegistry.registerPointResolver`); this asks it first.
  *
- * Its answer is accepted only when it names a registered GEOMETRY row, so a
- * resolver cannot attribute input to a DOM row. A `null`, a throw or any other
+ * Its answer is accepted only when it names a registered GEOMETRY row drawn
+ * in that host (the row's host is the resolver's host or holds it), so a
+ * resolver cannot attribute input to a DOM row or to another host's entity.
+ * A click on a registered DOM control inside the host keeps that control's
+ * attribution. A `null`, a throw or any other
  * id falls through to the DOM walk. A throw is counted, never rethrown into
  * the page.
  */
 
 import type { UIBridgeRegistry } from '../core/registry';
 import { isGeometryElement } from '../core/geometry-element';
+import { findNearestRegisteredElement } from '../core/element-fingerprint';
 
 /** A click attributed to a geometry row. */
 export interface PointerAttribution {
@@ -47,6 +51,15 @@ export function resolvePointerTarget(
   if (typeof Node === 'undefined' || !(target instanceof Node)) return null;
   const found = registry.getPointResolverFor(target);
   if (!found) return null;
+  // A registered DOM control inside the host (a HUD button over the canvas)
+  // keeps its own attribution: the resolver speaks only for what the host
+  // draws, never for the DOM it also holds.
+  if (target !== found.host && target instanceof HTMLElement) {
+    const nearest = findNearestRegisteredElement(target, registry);
+    if (nearest && nearest.element !== found.host && found.host.contains(nearest.element)) {
+      return null;
+    }
+  }
 
   let id: string | null;
   try {
@@ -58,6 +71,10 @@ export function resolvePointerTarget(
   if (typeof id !== 'string') return null;
   const row = registry.getElement(id);
   if (!isGeometryElement(row)) return null;
+  // The row must be drawn in this host (its host is the resolver's, or holds
+  // it): a resolver cannot attribute a click to another host's entity, whose
+  // redaction verdict is read from a different node.
+  if (!row.element.contains(found.host)) return null;
 
   const box = found.host.getBoundingClientRect();
   return {

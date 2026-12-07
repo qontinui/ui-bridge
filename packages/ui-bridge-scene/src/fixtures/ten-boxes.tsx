@@ -174,6 +174,8 @@ export interface TenBoxesProps {
   plotActions?: SceneEntityAction[];
   /** How many plots to mount (10 by default); fewer unmounts the last ones. */
   plots?: number;
+  /** The scene's host, when it is not the canvas (`<SceneBridge host>`). */
+  host?: HTMLElement;
   children?: ReactNode;
 }
 
@@ -185,13 +187,14 @@ export function TenBoxes({
   clock,
   plotActions,
   plots = 10,
+  host,
   children,
 }: TenBoxesProps) {
   return (
     <>
       <Pose pose={pose} />
       {clock ? <ClockDriver clock={clock} /> : null}
-      <SceneBridge id={sceneId} registry={registry} world={clock}>
+      <SceneBridge id={sceneId} registry={registry} world={clock} host={host}>
         <Ground />
         <Wall />
         {Array.from({ length: plots }, (_, i) => (

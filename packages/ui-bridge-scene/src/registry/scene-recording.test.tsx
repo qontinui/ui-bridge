@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { UIBridgeWSHandler, type WebSocketLike } from '@qontinui/ui-bridge/server';
 import { POSE_A, TenBoxes } from '../fixtures/ten-boxes';
-import { mount, type Mounted } from '../test-support/mount';
+import { mount, rectAt, type Mounted } from '../test-support/mount';
 
 let mounted: Mounted | null = null;
 
@@ -138,6 +138,56 @@ describe('recording a scene', () => {
     expect((await session.stop()).map((r) => r.targetElementId)).toEqual([
       'scene:city:occluder-wall',
     ]);
+  });
+
+  it('measures the point from the canvas, not from a wrapper host that sits elsewhere', async () => {
+    // The app passes a wrapper as the host; the canvas inside it sits at
+    // (30, 40), and the wrapper's own position is never read.
+    const wrapper = document.createElement('div');
+    document.body.append(wrapper);
+    mounted = await mount(
+      (registry) => <TenBoxes registry={registry} pose={POSE_A} host={wrapper} />,
+      {
+        beforeReturn: (canvas) => {
+          wrapper.append(canvas);
+          canvas.getBoundingClientRect = () => rectAt(30, 40, 1280, 800);
+        },
+      }
+    );
+    mounted.registry.registerElement('city-wrapper', wrapper);
+    const canvas = wrapper.querySelector('canvas');
+    if (!canvas) throw new Error('the canvas is not inside the wrapper');
+    const session = recorder(mounted);
+    await session.start();
+    const at = centreOf(mounted, 'plot-3');
+    clickAt(canvas, at);
+
+    expect(await session.stop()).toEqual([
+      {
+        actionType: 'click',
+        targetElementId: 'scene:city:plot-3',
+        targetFingerprint: null,
+        point: { x: at.x - 30, y: at.y - 40 },
+      },
+    ]);
+  });
+
+  it('keeps a registered DOM control inside a wrapper host as the target of its own click', async () => {
+    const wrapper = document.createElement('div');
+    document.body.append(wrapper);
+    mounted = await mount(
+      (registry) => <TenBoxes registry={registry} pose={POSE_A} host={wrapper} />,
+      { beforeReturn: (canvas) => void wrapper.append(canvas) }
+    );
+    const hud = document.createElement('button');
+    wrapper.append(hud);
+    mounted.registry.registerElement('hud-buy', hud);
+    const session = recorder(mounted);
+    await session.start();
+    // At plot-3's centre, where the canvas would attribute the click to plot-3.
+    clickAt(hud, centreOf(mounted, 'plot-3'));
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual(['hud-buy']);
   });
 
   it('removes its point resolver when the scene unmounts', async () => {

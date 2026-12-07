@@ -229,6 +229,32 @@ describe('InteractionInterceptor pointer attribution (a click on a canvas entity
     expect(recorded()).toEqual([{ actionType: 'click', targetElementId: 'scene-host' }]);
   });
 
+  it("ignores a resolver's answer that names another host's geometry row", () => {
+    const other = hostCanvas();
+    entity('scene:other:plot-1', other);
+    withResolver(canvas, () => 'scene:other:plot-1');
+    clickAt(canvas, 130, 85);
+
+    expect(recorded()).toEqual([{ actionType: 'click', targetElementId: 'scene-host' }]);
+  });
+
+  it('keeps a registered DOM control inside the host as the target of its own click', () => {
+    // A wrapper host holding an unregistered drawing surface and a
+    // registered HUD button over it.
+    const wrapper = document.createElement('div');
+    const surface = document.createElement('canvas');
+    const button = document.createElement('button');
+    wrapper.append(surface, button);
+    document.body.append(wrapper);
+    entity('scene:hud:plot-3', wrapper);
+    registry.registerElement('hud-buy', button);
+    withResolver(wrapper, () => 'scene:hud:plot-3');
+    clickAt(button, 130, 85);
+    clickAt(surface, 130, 85);
+
+    expect(recorded().map((e) => e.targetElementId)).toEqual(['hud-buy', 'scene:hud:plot-3']);
+  });
+
   it('restores the host attribution once the resolver is disposed', () => {
     const dispose = withResolver(canvas, () => 'scene:city:plot-3');
     clickAt(canvas, 130, 85);
