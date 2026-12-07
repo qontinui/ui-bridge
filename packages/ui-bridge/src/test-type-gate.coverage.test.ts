@@ -46,24 +46,6 @@ const NATIVE_CONFIG = 'tsconfig.native.json';
  * day it lands.
  */
 const PENDING_TYPECHECK: readonly string[] = [
-  'src/ai/__tests__/background-observer.test.ts',
-  'src/ai/__tests__/bookmarks.test.ts',
-  'src/ai/__tests__/design-inspector.test.ts',
-  'src/ai/__tests__/design-structure.test.ts',
-  'src/ai/__tests__/form-discovery.redaction.test.ts',
-  'src/ai/__tests__/form-integration.test.ts',
-  'src/ai/__tests__/wait-for-element.test.ts',
-  'src/ai/assertion-failure-code.phase1.test.ts',
-  'src/ai/assertions.test.ts',
-  'src/ai/change-tracker.test.ts',
-  'src/ai/find.alignment-gate.test.ts',
-  'src/ai/find.test.ts',
-  'src/ai/focus-visible.smoke.test.ts',
-  'src/ai/integration.test.ts',
-  'src/ai/search-engine.redaction.test.ts',
-  'src/ai/search-engine.test.ts',
-  'src/ai/semantic-snapshot.page-context.test.ts',
-  'src/ai/timeline.phase4.test.ts',
   'src/contracts/executor.test.ts',
   'src/control/__tests__/effect-composition.test.ts',
   'src/control/__tests__/effect-containment.test.ts',
@@ -139,7 +121,7 @@ const PENDING_TYPECHECK: readonly string[] = [
  * equality, so forgetting to lower it is red), and a change that appends to the
  * list to get green must also visibly raise this number.
  */
-const PENDING_TYPECHECK_CEILING = 85;
+const PENDING_TYPECHECK_CEILING = 67;
 
 /** The only `compilerOptions` keys tsconfig.test.json may set itself. */
 const TEST_CONFIG_OWN_OPTIONS = ['declaration', 'declarationMap', 'noEmit'];
