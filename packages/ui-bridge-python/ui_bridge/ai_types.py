@@ -794,6 +794,7 @@ class ParsedAction(BaseModel):
         "clear",
         "doubleClick",
         "rightClick",
+        "middleClick",
     ]
     target_description: str = Field(alias="targetDescription")
     value: str | None = None

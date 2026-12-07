@@ -58,6 +58,9 @@ describe('discardRest', () => {
   const sockets: Socket[] = [];
 
   afterEach(async () => {
+    // Unconditional: a wait that hangs ends its test by timeout, and its own
+    // `finally` never runs, so fake timers would otherwise leak into the next.
+    vi.useRealTimers();
     for (const socket of sockets.splice(0)) socket.destroy();
     if (server) {
       const closed = new Promise<void>((resolve) => server!.close(() => resolve()));
@@ -183,19 +186,88 @@ describe('discardRest', () => {
     await expect.poll(() => c.received(), { timeout: 3000 }).toContain('again');
   });
 
+  /**
+   * Settles once `ready()` holds, checked now and on each `event`: a wait on
+   * I/O, no timer. Rejects, naming the wait, if `closer` (by default the
+   * emitter) is already destroyed or closes first. A request whose response
+   * has finished never emits 'close' when its socket dies, so a wait on such a
+   * request passes its socket as `closer`.
+   */
+  const when = (
+    emitter: NodeJS.EventEmitter,
+    event: string,
+    ready: () => boolean,
+    closer: NodeJS.EventEmitter & { destroyed?: boolean } = emitter
+  ) =>
+    new Promise<void>((resolve, reject) => {
+      if (closer.destroyed) {
+        reject(new Error(`already closed before waiting on '${event}'`));
+        return;
+      }
+      const off = () => {
+        emitter.off(event, check);
+        closer.off('close', closed);
+      };
+      const check = () => {
+        if (!ready()) return;
+        off();
+        resolve();
+      };
+      const closed = () => {
+        off();
+        reject(new Error(`closed while waiting on '${event}'`));
+      };
+      emitter.on(event, check);
+      closer.on('close', closed);
+      check();
+    });
+
   it('cuts off a trickling client once the time cap passes', async () => {
-    const port = await serve(refuse({ maxBytes: 1024 * 1024, maxMs: 200 }));
-    const c = client(port);
-    c.socket.write(head(1024 * 1024));
-    const trickle = setInterval(() => c.socket.writable && c.socket.write('x'.repeat(10)), 50);
+    // The time cap is discardRest's `maxMs` setTimeout, so fake time decides
+    // when it fires. Only setTimeout/clearTimeout are faked: the cap is the
+    // test's to advance while Node's socket I/O stays real. Every wait below
+    // is on that I/O, never a poll: `vi.waitFor` and `expect.poll` advance a
+    // fake clock on each retry, which could pass the cap before `maxMs - 1`.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const started = Date.now();
-      expect(await within(c.ended, 3000)).toBe(true);
-      expect(Date.now() - started).toBeLessThan(2000);
+      const maxMs = 200;
+      const refuseUpload = refuse({ maxBytes: 1024 * 1024, maxMs });
+      let request: IncomingMessage | undefined;
+      let finished: Promise<void> | undefined;
+      let read = 0;
+      const port = await serve((req, res) => {
+        request = req;
+        finished = new Promise((resolve) => res.once('finish', () => resolve()));
+        req.on('data', (chunk: Buffer) => (read += chunk.length));
+        refuseUpload(req, res);
+      });
+      const c = client(port);
+      // 1 MB declared, within the byte cap: only the time cap ends this upload.
+      c.socket.write(head(1024 * 1024));
+      await when(c.socket, 'data', () => c.received().includes('413'));
+      await finished;
+      // The one faked timer armed is the cap, so advancing fake time drives it.
+      expect(vi.getTimerCount()).toBe(1);
+      const serverSocket = request!.socket;
+      /** One trickled write, once the server has read it. */
+      const trickle = async () => {
+        const target = read + 10;
+        c.socket.write('x'.repeat(10));
+        await when(request!, 'data', () => read >= target, serverSocket);
+      };
+      await trickle();
+      await vi.advanceTimersByTimeAsync(maxMs - 1);
+      // 1 ms short of the cap, the connection is kept, and the client still
+      // trickles into it.
+      expect(serverSocket.writableEnded).toBe(false);
+      await trickle();
+      await vi.advanceTimersByTimeAsync(1);
+      // At the cap it is ended (FIN after the 413), trickle or not.
+      expect(serverSocket.writableEnded).toBe(true);
+      await c.ended;
     } finally {
-      clearInterval(trickle);
+      vi.useRealTimers();
     }
-    expect(c.received()).toContain('413');
   });
 
   it('cuts off a chunked upload that sends more than the byte cap', async () => {
@@ -203,6 +275,9 @@ describe('discardRest', () => {
     const c = client(port);
     c.socket.write('POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n');
     await expect.poll(() => c.received(), { timeout: 3000 }).toContain('413');
+    // A stays-put check, so its fixed wait stays: an end that must not come is
+    // given 300 ms to come anyway. Load only slows such an end, which can hide
+    // a wrong one but never fails a right one.
     expect(await within(c.ended, 300)).toBe(false);
     c.socket.write('20000\r\n' + 'x'.repeat(0x20000) + '\r\n');
     expect(await within(c.ended, 3000)).toBe(true);

@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, cleanup, act } from '@testing-library/react';
+import { render, cleanup, waitFor } from '@testing-library/react';
 import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import { registerContentInRegistry } from '../content-discovery';
@@ -23,6 +23,7 @@ import { registerMediaInRegistry } from '../media-discovery';
 import { observeAndSeed } from '../../injected/seed-registry';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
 import { makeImage } from './media-fixture';
+import { SCAN_WAIT_TIMEOUT_MS } from './scan-wait';
 
 let mockBridge: UIBridgeContextValue | null = null;
 vi.mock('../UIBridgeProvider', () => ({
@@ -40,7 +41,13 @@ function Harness() {
   return null;
 }
 
-const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+/**
+ * Poll `assertion` until the debounced scan (or the seeder) has produced what
+ * it checks. Every check in this file is positive, so none rests on a fixed
+ * sleep (see `./scan-wait`). RTL `waitFor`, as the file drove the hook inside
+ * `act` before.
+ */
+const scanned = (assertion: () => void) => waitFor(assertion, { timeout: SCAN_WAIT_TIMEOUT_MS });
 
 const PARA = 'content-paragraph-feed-0';
 const PARA_REQUESTED = 'content-paragraph-feed-1';
@@ -119,35 +126,34 @@ describe('the discovery helpers return the id the registry kept', () => {
   it('useAutoRegister records the kept content id, so the removal leaves no row', async () => {
     mountFeed(0);
     render(<Harness />);
-    await settle();
-    expect(registry.getElement(PARA)).toBeDefined();
+    await scanned(() => expect(registry.getElement(PARA)).toBeDefined());
 
     document.body.querySelector('[data-testid="feed"]')!.remove();
-    await settle();
+    // The row has left (recording its fingerprint) before the remount.
+    await scanned(() => expect(registry.getElement(PARA)).toBeUndefined());
     const again = mountFeed(1);
-    await settle();
-    expect(registry.getElement(PARA)?.element).toBe(again);
+    await scanned(() => expect(registry.getElement(PARA)?.element).toBe(again));
 
     again.parentElement!.remove();
-    await settle();
-    expect(rowsFor(registry, again)).toEqual([]);
+    await scanned(() => expect(rowsFor(registry, again)).toEqual([]));
   });
 
   it('useAutoRegister records the kept media id, so the removal leaves no row', async () => {
     mountGallery(2);
     render(<Harness />);
-    await settle();
-    expect(registry.getElement('img-logo-2')).toBeDefined();
+    await scanned(() => expect(registry.getElement('img-logo-2')).toBeDefined());
 
     document.body.querySelector('[data-testid="gallery"]')!.remove();
-    await settle();
+    // Both rows have left (recording their fingerprint) before the remount.
+    await scanned(() => {
+      expect(registry.getElement('img-logo')).toBeUndefined();
+      expect(registry.getElement('img-logo-2')).toBeUndefined();
+    });
     const [again] = mountGallery(1);
-    await settle();
-    expect(registry.getElement('img-logo-2')?.element).toBe(again);
+    await scanned(() => expect(registry.getElement('img-logo-2')?.element).toBe(again));
 
     again.parentElement!.remove();
-    await settle();
-    expect(rowsFor(registry, again)).toEqual([]);
+    await scanned(() => expect(rowsFor(registry, again)).toEqual([]));
   });
 
   it('the injected seeder records the kept content id, so the removal leaves no row', async () => {
@@ -156,14 +162,13 @@ describe('the discovery helpers return the id the registry kept', () => {
     try {
       expect(registry.getElement(PARA)).toBeDefined();
       document.body.querySelector('[data-testid="feed"]')!.remove();
-      await settle();
+      // The row has left (recording its fingerprint) before the remount.
+      await scanned(() => expect(registry.getElement(PARA)).toBeUndefined());
       const again = mountFeed(1);
-      await settle();
-      expect(registry.getElement(PARA)?.element).toBe(again);
+      await scanned(() => expect(registry.getElement(PARA)?.element).toBe(again));
 
       again.parentElement!.remove();
-      await settle();
-      expect(rowsFor(registry, again)).toEqual([]);
+      await scanned(() => expect(rowsFor(registry, again)).toEqual([]));
     } finally {
       stop();
     }
@@ -175,14 +180,16 @@ describe('the discovery helpers return the id the registry kept', () => {
     try {
       expect(registry.getElement('img-logo-2')).toBeDefined();
       document.body.querySelector('[data-testid="gallery"]')!.remove();
-      await settle();
+      // Both rows have left (recording their fingerprint) before the remount.
+      await scanned(() => {
+        expect(registry.getElement('img-logo')).toBeUndefined();
+        expect(registry.getElement('img-logo-2')).toBeUndefined();
+      });
       const [again] = mountGallery(1);
-      await settle();
-      expect(registry.getElement('img-logo-2')?.element).toBe(again);
+      await scanned(() => expect(registry.getElement('img-logo-2')?.element).toBe(again));
 
       again.parentElement!.remove();
-      await settle();
-      expect(rowsFor(registry, again)).toEqual([]);
+      await scanned(() => expect(rowsFor(registry, again)).toEqual([]));
     } finally {
       stop();
     }

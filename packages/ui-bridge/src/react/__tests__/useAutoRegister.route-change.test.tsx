@@ -19,6 +19,7 @@ import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import { registerContentInRegistry } from '../content-discovery';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { waitForScan } from './scan-wait';
 
 let mockBridge: UIBridgeContextValue | null = null;
 vi.mock('../UIBridgeProvider', () => ({
@@ -43,10 +44,18 @@ function Harness({ writeStableAttribute }: { writeStableAttribute?: boolean }) {
 }
 
 /**
- * Past both debounces (0 ms) and the observer's microtask. 150 ms rather than
- * 20: each step relies on the previous step's debounced registration having
- * landed, and 20 ms lost that race on a loaded runner (T3, T3d and T7 failed
- * under load at eac92178).
+ * Past both debounces (0 ms) and the observer's microtask, with headroom. Only a
+ * STAYS-PUT check settles on it (a holder keeps its id, a waiter waits), or a
+ * step with no observable of its own. A step that relies on the previous step's
+ * registration having landed waits for it with `waitForScan` (the family's rule
+ * and timeout, `./scan-wait`): a fixed sleep lost that race on a loaded runner,
+ * at 20 ms (T3, T3d and T7 at eac92178); the same family's 150 ms settle later
+ * failed in useAutoRegister.content-duplicates.
+ *
+ * An incoming page here is an added subtree holding a candidate, so the hook's
+ * 500 ms deferred rescan also re-queues it: a wait for its link proves EVENTUAL
+ * registration, not the first pass's. No test here claims the first pass; T5's
+ * "first sight" is the mount scan, which schedules no deferred rescan.
  */
 const flush = () => new Promise((r) => setTimeout(r, 150));
 
@@ -97,19 +106,21 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
-    expect(registry.getElement('shell.header.product')?.element).toBe(outgoing);
+    await waitForScan(() =>
+      expect(registry.getElement('shell.header.product')?.element).toBe(outgoing)
+    );
 
     // The incoming page mounts and flushes while the outgoing one is still up.
     const incoming = header('Products');
     document.body.appendChild(page(incoming));
+    // Stays put: the incoming header waits while the outgoing one holds the id.
     await flush();
     oldPage.remove();
-    await flush();
-
-    const entry = registry.getElement('shell.header.product');
-    expect(entry?.element).toBe(incoming);
-    expect(incoming.isConnected).toBe(true);
+    await waitForScan(() => {
+      const entry = registry.getElement('shell.header.product');
+      expect(entry?.element).toBe(incoming);
+      expect(incoming.isConnected).toBe(true);
+    });
   });
 
   it('T2 the ui-bridge-route-change sequence: rescan, overlap, then the outgoing page leaves', async () => {
@@ -117,20 +128,24 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
+    await waitForScan(() =>
+      expect(registry.getElement('shell.header.product')?.element).toBe(outgoing)
+    );
 
     window.dispatchEvent(new Event('ui-bridge-route-change'));
+    // Stays put: the reset keeps the still-mounted outgoing header's row.
     await flush();
     // The rescan registered the outgoing page again: it is still mounted.
     expect(registry.getElement('shell.header.product')?.element).toBe(outgoing);
 
     const incoming = header('Products');
     document.body.appendChild(page(incoming));
+    // Stays put: the incoming header waits while the outgoing one holds the id.
     await flush();
     oldPage.remove();
-    await flush();
-
-    expect(registry.getElement('shell.header.product')?.element).toBe(incoming);
+    await waitForScan(() =>
+      expect(registry.getElement('shell.header.product')?.element).toBe(incoming)
+    );
   });
 
   it('T3 interactive, unstamped: the numbered nav link moves back to the plain id', async () => {
@@ -138,39 +153,48 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(outgoing);
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(outgoing)
+    );
 
     const incoming = navLink();
     document.body.appendChild(page(incoming));
-    await flush();
-    expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(incoming);
-    expect(incoming.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products-1');
+    await waitForScan(() => {
+      expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(incoming);
+      expect(incoming.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products-1');
+    });
 
     onRegister.mockClear();
     onUnregister.mockClear();
     oldPage.remove();
-    await flush();
-
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(incoming);
-    expect(registry.getElement('shell.nav.link-products-1')).toBeUndefined();
-    expect(incoming.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products');
-    expect(onUnregister).toHaveBeenCalledWith('shell.nav.link-products-1');
-    expect(onRegister).toHaveBeenCalledWith('shell.nav.link-products', incoming);
+    await waitForScan(() => {
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(incoming);
+      expect(registry.getElement('shell.nav.link-products-1')).toBeUndefined();
+      expect(incoming.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products');
+      expect(onUnregister).toHaveBeenCalledWith('shell.nav.link-products-1');
+      expect(onRegister).toHaveBeenCalledWith('shell.nav.link-products', incoming);
+    });
   });
 
   it('T3b with stamping off, the move writes no stamp', async () => {
     const oldPage = page(navLink());
     document.body.appendChild(oldPage);
     render(<Harness writeStableAttribute={false} />);
-    await flush();
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(
+        oldPage.firstElementChild
+      )
+    );
     const incoming = navLink();
     document.body.appendChild(page(incoming));
-    await flush();
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(incoming)
+    );
     oldPage.remove();
-    await flush();
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(incoming);
-    expect(incoming.hasAttribute('data-ui-bridge-id')).toBe(false);
+    await waitForScan(() => {
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(incoming);
+      expect(incoming.hasAttribute('data-ui-bridge-id')).toBe(false);
+    });
   });
 
   it('T4 interactive, stamped: a node stamped with an id a detached node holds gets registered', async () => {
@@ -181,9 +205,9 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     document.body.appendChild(page(live));
 
     render(<Harness />);
-    await flush();
-
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(live);
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(live)
+    );
   });
 
   it('T4b a node stamped with an id a CONNECTED node holds is not recorded as registered; it takes the id when that node leaves', async () => {
@@ -196,6 +220,7 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     document.body.appendChild(page(live));
 
     render(<Harness />);
+    // Stays put: the connected holder keeps the id, and the stamped node is not recorded.
     await flush();
     expect(registry.getElement('shell.nav.link-products')?.element).toBe(holder);
 
@@ -203,8 +228,9 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     registry.unregisterElement('shell.nav.link-products', undefined, holder);
     // Any later pass offers the freed id.
     document.body.appendChild(document.createElement('span'));
-    await flush();
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(live);
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(live)
+    );
   });
 
   it('T5 a disconnected scanner registration is replaced on first sight, with no number', async () => {
@@ -216,11 +242,11 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     document.body.appendChild(page(liveLink));
 
     render(<Harness />);
-    await flush();
-
-    expect(registry.getElement('shell.header.product')?.element).toBe(liveHeader);
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(liveLink);
-    expect(registry.getElement('shell.nav.link-products-1')).toBeUndefined();
+    await waitForScan(() => {
+      expect(registry.getElement('shell.header.product')?.element).toBe(liveHeader);
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(liveLink);
+      expect(registry.getElement('shell.nav.link-products-1')).toBeUndefined();
+    });
   });
 
   it("T5b a disconnected useUIElement registration is its component's to remove: never replaced", async () => {
@@ -228,6 +254,7 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     registry.registerElement('shell.header.product', detached, { origin: 'hook' });
     document.body.appendChild(page(header('live')));
     render(<Harness />);
+    // Stays put: the detached hook row is never replaced.
     await flush();
     expect(registry.getElement('shell.header.product')?.element).toBe(detached);
   });
@@ -238,8 +265,11 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     document.body.appendChild(first);
     document.body.appendChild(second);
     render(<Harness />);
+    await waitForScan(() =>
+      expect(registry.getElement('shell.header.product')?.element).toBe(first)
+    );
+    // Stays put: the second node still has no row once the passes have run.
     await flush();
-    expect(registry.getElement('shell.header.product')?.element).toBe(first);
     expect(registry.getAllElements().filter((e) => e.element === second)).toHaveLength(0);
   });
 
@@ -250,13 +280,16 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     list.append(rowA, rowB);
     document.body.appendChild(list);
     render(<Harness />);
-    await flush();
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(rowA);
-    expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(rowB);
+    await waitForScan(() => {
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(rowA);
+      expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(rowB);
+    });
 
     rowA.remove();
-    await flush();
+    await waitForScan(() => expect(registry.getElement('shell.nav.link-products')).toBeUndefined());
     // Beta is not Alpha re-rendered: its id does not change under a consumer.
+    // Stays put: Beta keeps its number once the passes have run.
+    await flush();
     expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(rowB);
     expect(registry.getElement('shell.nav.link-products')).toBeUndefined();
   });
@@ -267,15 +300,22 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     const oldPage = page(navLink());
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(
+        oldPage.firstElementChild
+      )
+    );
     const incoming = navLink();
     document.body.appendChild(page(incoming));
-    await flush();
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(incoming)
+    );
     oldPage.remove();
-    await flush();
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(incoming);
-    expect(registry.getElement('shell.nav.link-products-1')).toBeUndefined();
-    expect(incoming.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products');
+    await waitForScan(() => {
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(incoming);
+      expect(registry.getElement('shell.nav.link-products-1')).toBeUndefined();
+      expect(incoming.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products');
+    });
   });
 
   it("T3d preserveIdAcrossRemount: after a move, the next page's copy of the link gets the plain id, not the old number", async () => {
@@ -291,24 +331,34 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     const firstPage = page(navLink());
     document.body.appendChild(firstPage);
     render(<Harness />);
-    await flush();
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(
+        firstPage.firstElementChild
+      )
+    );
     const secondPage = page(navLink());
     document.body.appendChild(secondPage);
-    await flush();
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(
+        secondPage.firstElementChild
+      )
+    );
     firstPage.remove();
-    await flush();
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(
-      secondPage.firstElementChild
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(
+        secondPage.firstElementChild
+      )
     );
 
     // A second navigation with no overlap: the base id is free.
     secondPage.remove();
-    await flush();
+    await waitForScan(() => expect(registry.getElement('shell.nav.link-products')).toBeUndefined());
     const third = navLink();
     document.body.appendChild(page(third));
-    await flush();
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(third);
-    expect(third.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products');
+    await waitForScan(() => {
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(third);
+      expect(third.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products');
+    });
   });
 
   it('T3e an exit-animation swap inside one container: the incoming sibling still takes the plain id', async () => {
@@ -317,15 +367,19 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     container.appendChild(outgoing);
     document.body.appendChild(container);
     render(<Harness />);
-    await flush();
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(outgoing)
+    );
     // The incoming node renders beside the outgoing one, in a later flush.
     const incoming = navLink();
     container.appendChild(incoming);
-    await flush();
-    expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(incoming);
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(incoming)
+    );
     outgoing.remove();
-    await flush();
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(incoming);
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(incoming)
+    );
   });
 
   it('T6c direct siblings rendered together with the same name and id are duplicates: the second keeps its number', async () => {
@@ -335,9 +389,11 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     list.append(first, second);
     document.body.appendChild(list);
     render(<Harness />);
-    await flush();
-    expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(second);
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(second)
+    );
     first.remove();
+    // Stays put: the second keeps its number once the removal's passes have run.
     await flush();
     expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(second);
   });
@@ -347,13 +403,15 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     const rowB = page(navLink('Edit'));
     document.body.append(rowA, rowB);
     render(<Harness />);
-    await flush();
     const second = rowB.firstElementChild as HTMLElement;
-    expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(second);
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(second)
+    );
     rowA.remove();
-    await flush();
     // Pinned on purpose: the fingerprint carries no sibling index.
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(second);
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(second)
+    );
   });
 
   it('a stamped waiter that became excluded is not registered when the id frees', async () => {
@@ -365,11 +423,13 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     live.setAttribute('data-ui-bridge-id', 'shell.nav.link-products');
     document.body.appendChild(page(live));
     render(<Harness />);
+    // No observable: the stamped node waits while the holder holds the id.
     await flush();
     live.setAttribute('data-bridge-invisible', 'true');
     holderPage.remove();
     registry.unregisterElement('shell.nav.link-products', undefined, holder);
     document.body.appendChild(document.createElement('span'));
+    // Stays put: the excluded waiter is still not registered once the passes have run.
     await flush();
     expect(registry.getElement('shell.nav.link-products')).toBeUndefined();
   });
@@ -380,15 +440,19 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     list.appendChild(first);
     document.body.appendChild(list);
     render(<Harness />);
-    await flush();
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(first)
+    );
     const appended = navLink('Edit');
     list.appendChild(appended);
-    await flush();
-    expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(appended);
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products-1')?.element).toBe(appended)
+    );
     first.remove();
-    await flush();
     // Pinned on purpose: same label, same id, later flush reads as T3e's swap.
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(appended);
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(appended)
+    );
   });
 
   it('T7 a numbered stamp the hook wrote takes its base id back after a route-change reset', async () => {
@@ -396,20 +460,23 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
+    await waitForScan(() =>
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(outgoing)
+    );
     const incoming = navLink();
     document.body.appendChild(page(incoming));
-    await flush();
-    expect(incoming.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products-1');
+    await waitForScan(() =>
+      expect(incoming.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products-1')
+    );
 
     // The outgoing page leaves with the observer blind to it, then a reset.
     oldPage.remove();
     window.dispatchEvent(new Event('ui-bridge-route-change'));
-    await flush();
-
-    expect(registry.getElement('shell.nav.link-products')?.element).toBe(incoming);
-    expect(registry.getElement('shell.nav.link-products-1')).toBeUndefined();
-    expect(incoming.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products');
+    await waitForScan(() => {
+      expect(registry.getElement('shell.nav.link-products')?.element).toBe(incoming);
+      expect(registry.getElement('shell.nav.link-products-1')).toBeUndefined();
+      expect(incoming.getAttribute('data-ui-bridge-id')).toBe('shell.nav.link-products');
+    });
   });
 
   it('a waiter that leaves the page is not offered the id later', async () => {
@@ -417,14 +484,20 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     const holderPage = page(holder);
     document.body.appendChild(holderPage);
     render(<Harness />);
-    await flush();
+    await waitForScan(() =>
+      expect(registry.getElement('shell.header.product')?.element).toBe(holder)
+    );
     const waiterPage = page(header('B'));
     document.body.appendChild(waiterPage);
+    // Stays put: the waiter waits while the holder holds the id.
     await flush();
 
     waiterPage.remove();
+    // No observable: the waiter's removal is handled before the holder leaves.
     await flush();
     holderPage.remove();
+    await waitForScan(() => expect(registry.getElement('shell.header.product')).toBeUndefined());
+    // Stays put: the departed waiter is not offered the freed id.
     await flush();
     expect(registry.getElement('shell.header.product')).toBeUndefined();
   });
@@ -436,18 +509,22 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);
     render(<Harness />);
-    await flush();
+    await waitForScan(() =>
+      expect(registry.getElement('shell.header.product')?.element).toBe(outgoing)
+    );
     const incoming = header('Products');
     document.body.appendChild(page(incoming));
+    // Stays put: the incoming header waits while the outgoing one holds the id.
     await flush();
     oldPage.remove();
-    await flush();
-    const entry = registry.getAllElements().find((e) => e.element === incoming);
-    expect(entry).toBeDefined();
+    await waitForScan(() =>
+      expect(registry.getAllElements().find((e) => e.element === incoming)).toBeDefined()
+    );
     // Leaving the page unregisters whatever id the row was registered under.
     incoming.parentElement!.remove();
-    await flush();
-    expect(registry.getAllElements().find((e) => e.element === incoming)).toBeUndefined();
+    await waitForScan(() =>
+      expect(registry.getAllElements().find((e) => e.element === incoming)).toBeUndefined()
+    );
   });
 });
 

@@ -20,6 +20,7 @@ describe('relay pageScroll · scroll container', () => {
   const nativeScrollBy = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollBy');
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     for (const el of [document.documentElement, document.body]) {
       el.style.overflowX = '';
@@ -76,6 +77,10 @@ describe('relay pageScroll · scroll container', () => {
   });
 
   it("waits for the body's own scrollend on a smooth body scroll, not the 500 ms fallback", async () => {
+    // Fake time, not wall-clock time, decides which signal ended the wait: the
+    // wait is a `scrollend` listener plus a 500 ms `setTimeout` fallback, with
+    // no animation frame, so a loaded machine cannot move this result.
+    vi.useFakeTimers();
     document.documentElement.style.overflowX = 'hidden';
     document.documentElement.style.overflowY = 'hidden';
     document.body.style.overflowX = 'auto';
@@ -85,15 +90,22 @@ describe('relay pageScroll · scroll container', () => {
     stubElementScrollBy().mockImplementation(function (this: HTMLElement) {
       setTimeout(() => this.dispatchEvent(new Event('scrollend')), 10);
     });
-    const t0 = performance.now();
-    const result = (await executeCommand(
-      'pageScroll',
-      { top: 300, smooth: true },
-      emptyBridge
-    )) as Record<string, unknown>;
+    let settled = false;
+    const pending = executeCommand('pageScroll', { top: 300, smooth: true }, emptyBridge).then(
+      (result) => {
+        settled = true;
+        return result as Record<string, unknown>;
+      }
+    );
+    // Still waiting just before the body's scrollend: the relay does wait.
+    await vi.advanceTimersByTimeAsync(9);
+    expect(settled).toBe(false);
+    // Settled the moment scrollend fires at 10 ms, 490 ms before the fallback.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toBe(true);
+    const result = await pending;
     expect(result.success).toBe(true);
     expect(result.container).toBe('body');
-    expect(performance.now() - t0).toBeLessThan(400);
   });
 });
 

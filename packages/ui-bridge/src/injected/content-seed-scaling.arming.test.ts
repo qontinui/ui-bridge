@@ -4,19 +4,50 @@
  * Enters where the injected runtime's population enters: `observeAndSeed`.
  * Seeding one `<tr>` of N cells was quadratic, because content discovery found
  * each cell's column with `Array.from(row.children).indexOf(cell)` — twice per
- * cell, once for its id and once for its `structuralContext`. Measured under
- * jsdom at vet (plan 2026-12-01-ui-bridge-dom-seed-cost-grows-with-page-size):
- * 197 / 805 / 5397 / 20351 ms at N = 100 / 250 / 500 / 1000. With `cellIndex`
- * it is linear: 145 / 348 / 628 / 1072 ms.
+ * cell, once for its id and once for its `structuralContext`.
+ * `cellColumnIndex` (react/content-discovery.ts) now reads
+ * `HTMLTableCellElement.cellIndex`, which copies no child list. `cellIndex` is
+ * itself an O(column) lookup per cell (jsdom: `tr.cells.indexOf(this)`; Blink
+ * walks the previous siblings), with no allocation: so the sentinel pins the
+ * absence of a per-cell copy of the row's child list made through `.children`,
+ * not a linear seed.
  *
- * The first test pins the growth: a row eight times as wide must cost well
- * under sixteen times as much. Measured in this harness, 250 -> 2000 cells:
- * about 6x with `cellIndex`, about 30x with `indexOf` (a 4x spread separated
- * them by too little: 3.5x against 8.9x). The second pins what the fix must not
- * change: the column a cell's id and `structuralContext` carry.
+ * The sentinel counts operations, not time (plan
+ * 2026-12-06-ui-bridge-remaining-wall-clock-test-bounds: the wall-clock ratio
+ * it replaces goes red on a loaded box, and that red is not a code error). Over
+ * N = 50 and 4N = 200 cells in one `<tr>`, it counts calls of the row's
+ * child-list getter (`Element.prototype.children` with `this` the `<tr>`)
+ * during one `observeAndSeed`, and requires the two counts to be EQUAL. Each
+ * getter call is O(1) in jsdom (a cached live collection); the copy is the
+ * `Array.from` around it. So equal counts are sufficient, not necessary, for
+ * the absence of the copy: one O(1) `.children.length` read per cell would also
+ * turn the count red. The seed takes no snapshot, so the per-pass sibling index
+ * (plan 2026-12-01-ui-bridge-create-snapshot-cost-over-500-content-rows) adds
+ * none.
+ * Measured 2026-12-07 (jsdom 23.2, ui-bridge f6eea0bd):
+ *   `cellIndex` (head)                                    N=50: 0    N=200: 0
+ *   reverted: `Array.from(element.parentElement!.children)
+ *     .indexOf(element)`                                  N=50: 100  N=200: 400
+ *   reverted: `Array.from(element.closest('tr')!.children)
+ *     .indexOf(element)`, equivalent in reads to the
+ *     pre-ddd933c6 `Array.from(row.children)` with
+ *     `row = element.closest('tr')`                       N=50: 100  N=200: 400
+ * Reverted, each cell reads the row twice, so the count grows with N. Because
+ * the head count is zero, each run also proves the seam is live: a read of the
+ * row's child list made in the test is counted. The sentinel sees ONLY
+ * lookups made through `.children`: a column found by a `previousElementSibling`
+ * walk, `row.cells`, `querySelectorAll(':scope > td, :scope > th')` or
+ * `childNodes` keeps both counts equal while the seed goes quadratic. A change
+ * that routes the column lookup another way must move this sentinel to that
+ * seam.
  *
- * It imports only modules that exist without the change, so with the production
- * hunk reverted it fails on its assertion, never on an import.
+ * The second and third tests pin what the fix must not change: the column a
+ * cell's id and `structuralContext` carry, and -1 for a non-cell. Both pass
+ * under the faithful revert (the second "reverted:" row above); the first
+ * row's `parentElement` form also fails the third test, because a span's
+ * `parentElement` is its `<td>`. The file imports only modules that exist
+ * without the change, so with the hunk reverted the FIRST test fails on its
+ * assertion (100 vs 400), never on an import.
  */
 
 import { it, expect, afterEach, beforeEach, vi } from 'vitest';
@@ -47,38 +78,46 @@ afterEach(() => {
 const row = (n: number) =>
   `<table><tr>${Array.from({ length: n }, (_, i) => `<td>Cell ${i}</td>`).join('')}</tr></table>`;
 
-/** Wall time of one synchronous seed of a single row of `n` cells. */
-function seedMs(n: number): number {
-  document.body.innerHTML = row(n);
-  const registry = new UIBridgeRegistry();
-  const start = performance.now();
-  const stop = observeAndSeed(registry, document.body);
-  const elapsed = performance.now() - start;
-  stop();
-  return elapsed;
-}
+/** Fan-out of the sentinel's narrower row; the wider is 4N. */
+const N = 50;
 
 /**
- * The fastest of `runs` seeds: the uncontended cost. Vitest runs files in
- * parallel workers, and a minimum is not pulled up by contention that hits only
- * some of the runs, as a median of few samples can be.
+ * How many times one `observeAndSeed` over a single row of `n` cells reads that
+ * row's child list (the `Element.prototype.children` getter with `this` the
+ * `<tr>`).
  */
-function minSeedMs(n: number, runs = 3): number {
-  return Math.min(...Array.from({ length: runs }, () => seedMs(n)));
+function rowChildListReads(n: number): number {
+  document.body.innerHTML = row(n);
+  const tr = document.querySelector('tr')!;
+  const cells = Array.from(tr.querySelectorAll('td'));
+  const registry = new UIBridgeRegistry();
+  const reads = vi.spyOn(Element.prototype, 'children', 'get');
+  let stop: (() => void) | undefined;
+  try {
+    const readsOfRow = () => reads.mock.contexts.filter((self) => self === tr).length;
+    stop = observeAndSeed(registry, document.body);
+    const seeded = readsOfRow();
+    // Not vacuous: this seam sees the read the pre-`cellIndex` lookup made per
+    // cell (probed before anything else runs under the spy) ...
+    expect(Array.from(tr.children).indexOf(cells[1])).toBe(1);
+    expect(readsOfRow()).toBe(seeded + 1);
+    // ... and the seed registered every cell, so each was discovered.
+    for (const cell of cells) expect(registry.findByDOMElement(cell)).toBeDefined();
+    return seeded;
+  } finally {
+    reads.mockRestore();
+    stop?.();
+  }
 }
 
-// The bound is generous for the linear path (under ten seconds) and lets the
-// quadratic one (about a minute) reach its assertion rather than time out.
-it('seeding a row eight times as wide costs well under sixteen times as much', () => {
-  minSeedMs(100); // warm the code paths so the first timed run is not the JIT's
-  const narrow = minSeedMs(250);
-  const wide = minSeedMs(2000);
-  const ratio = wide / narrow;
-  console.info(
-    `content seed scaling: t(250)=${narrow.toFixed(0)}ms t(2000)=${wide.toFixed(0)}ms ratio=${ratio.toFixed(2)}`
+// A plain literal on the `it(` line, so tooling that names this test finds it.
+it('seeding a row four times as wide reads its child list no more often', () => {
+  const counts = [N, 4 * N].map((n) => rowChildListReads(n));
+  process.stdout.write(
+    `[content-seed-scaling] <tr> child-list reads: N=${N} ${counts[0]} | N=${4 * N} ${counts[1]}\n`
   );
-  expect(ratio).toBeLessThan(16);
-}, 180_000);
+  expect(counts[1]).toBe(counts[0]);
+});
 
 it('a cell id and structuralContext carry its column, at 0, 1 and 509', () => {
   document.body.innerHTML = row(510);
