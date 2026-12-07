@@ -216,6 +216,7 @@ async function mount(
       );
     });
     rootState = await created;
+    contextLostSeen = false;
     rootState.gl.domElement.addEventListener('webglcontextlost', () => {
       contextLostSeen = true;
     });

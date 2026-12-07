@@ -370,8 +370,10 @@ the view can be trusted to show what the snapshot says.
   `WebGPURenderer` on its WebGL2 backend) and no `webglcontextrestored`
   since; `device-lost` means the WebGPU device's `lost` promise settled (a
   loss or a `destroy()`; a WebGPU device is never restored).
-  `unwatched-renderer` means `unknown`: the renderer is neither of three's
-  renderers, or its canvas takes no listener.
+  `unwatched-renderer` means `unknown`: nothing watches this renderer. It is
+  neither of three's renderers, it is a `WebGPURenderer` with no device yet
+  when the scene mounted, its canvas takes no listener, or the scene is not
+  mounted.
 - `drawn`: the last completed `readback`, for the entity it read
   (`entityId`, `frame`, `visibility`, `differs`), and its `agreement` with
   the snapshot:

@@ -225,6 +225,10 @@ function timeActions(
             resuming = true;
             try {
               await clock.resume();
+            } catch (error) {
+              // A detach skipped its own ask on this one: ask again for it.
+              if (detached) unanswered(() => clock.resume());
+              throw error;
             } finally {
               resuming = false;
             }
