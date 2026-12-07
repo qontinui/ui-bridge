@@ -259,7 +259,9 @@ asynchronous clock:
   sent while one is pending, is refused, naming the pending one (`pending`)
   and when it started (`startedAt`, epoch ms). The guard is per clock, so a
   remount or a re-enable over the same clock does not lift it. A step has no
-  cancel of its own: disposing the control ends it at its next frame.
+  cancel of its own: disposing the control ends it at the clock's next
+  answer. A clock that never answers (a dead worker) keeps the guard; give
+  the time control a new clock object.
 - `world_tick_mismatch`: `step()` is exactly one tick. After each awaited
   `step()`, `tick()` must read one more than before; otherwise the step stops
   and is refused with `expectedTick`, `actualTick` and `framesRun`, the
