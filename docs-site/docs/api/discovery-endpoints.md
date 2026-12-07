@@ -38,6 +38,7 @@ Scan the DOM for controllable elements.
 | `includeContent`    | boolean  | `true`     | Content rows are included unless this is `false`                                         |
 | `contentOnly`       | boolean  | `false`    | Only content rows                                                                        |
 | `contentRole`       | string   | none       | Only content rows with this content role                                                 |
+| `entityKind`        | string   | none       | Only geometry rows (3D entities) whose `entityKind` equals this exactly; never DOM rows  |
 | `includeMedia`      | boolean  | `true`     | Media rows are included unless this is `false`                                           |
 | `mediaOnly`         | boolean  | `false`    | Only media rows (images, picture, video, SVG, canvas, background images)                 |
 | `mediaType`         | string   | none       | Only media of this type (`image`, `picture`, `video`, `svg`, …)                          |

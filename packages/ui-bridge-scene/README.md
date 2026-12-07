@@ -77,6 +77,39 @@ host's param-validation mode (`setDefaultParamValidationMode` in
 refused with `UB-ACTION-REJECTED` and `failureDetails.invalidParams`, and the
 handler never runs. A changed schema re-registers the entity's row.
 
+### Entity state and kind
+
+`useSceneEntity({ state })` takes the entity's domain state, read from the app
+state the component renders from — a value, never a reader callback:
+
+```tsx
+const ref = useSceneEntity({
+  id,
+  kind: 'plot',
+  label: `Plot ${id}`,
+  state: { enabled: plot.forSale, values: { owner: plot.owner, price: plot.price } },
+  actions,
+});
+```
+
+- **`enabled: false`** makes the entity's row read `enabled: false` /
+  `disabled: true`, and every door refuses its custom actions and its pointer
+  verbs (`click`, `doubleClick`, `rightClick`, `middleClick`, `hover`,
+  `hoverClick`) before a handler runs: `UB-ELEM-DISABLED` with
+  `failureDetails.context.entityDisabled` on the HTTP element action,
+  `ELEMENT_NOT_ENABLED` on the relay. Absent reads as enabled.
+- **`values`** are served as `scenes[].entities[].state.values`. At most 32
+  keys are kept, and keys and strings are cut to 256 characters; when a cap
+  cut anything the entry says `truncated: true`. Inside a `data-bridge-redact`
+  boundary `values` reads `[REDACTED]`, as `kind` and `label` do.
+- A render that changes `state` updates the row in place; it never
+  re-registers it. An entity given no `state` serves no `state` in its entry.
+
+The entity's `kind` is also its row's `entityKind` (the row's own `kind` field
+means interactive or content). `POST /control/find` with `{ "entityKind":
+"plot" }` returns exactly the rows of that kind; a DOM row never matches, and
+inside a redaction boundary the row carries `[REDACTED]` and matches no kind.
+
 ### Auto-registering loaded content
 
 A loaded glTF can register its own entities. `useGltfEntities(root, { assetId })`
@@ -194,20 +227,23 @@ Each mounted scene registers a semantic contributor, `scene:<sceneId>`, on its
 registry (core's `registerSemanticContributor`). `GET /ai/snapshot` carries it
 under `contributions['scene:<sceneId>']`:
 
-- `summary`: visible and total entities per kind, the camera, the tick and
-  whether the scene is frozen;
-- `digest`: a hash of the sorted `(id, visibility, occludedBy, position)`
-  tuples (position rounded to 1e-3), the camera pose and the world tick. A
-  bare frame advance does not change it;
-- `facts`: `sceneId`, `entities`, the count of each visibility, `frozen`,
-  `worldTick`, `camera`, and `kind:<kind>` as `visible/total`.
+- `summary`: visible and total entities per kind, how many are disabled, the
+  camera, the tick and whether the scene is frozen;
+- `digest`: a hash of the sorted `(id, visibility, occludedBy, position, kind,
+state)` tuples (position rounded to 1e-3; `state` is the entity's served
+  `enabled` and `values`, or none), the camera pose and the world tick. So
+  disabling an entity or changing its values changes it; a bare frame advance
+  does not;
+- `facts`: `sceneId`, `entities`, `disabled`, the count of each visibility,
+  `frozen`, `worldTick`, `camera`, and `kind:<kind>` as `visible/total`.
 
 `GET /ai/diff` lists `contributionChanges: [{ name, before, after, changedFacts }]`
 when the digest changed between its two reads (on the in-process and
 `@qontinui/ui-bridge-server` routes; the relay's `getSemanticDiff` computes no
 diff, so compare two relay snapshots' digests there). Both are built from the scene's
-snapshot entry, so inside a `data-bridge-redact` boundary kinds read
-`[REDACTED]` and no label is ever read.
+snapshot entry, so inside a `data-bridge-redact` boundary kinds and state
+values read `[REDACTED]` (a change to a redacted value does not move the
+digest) and no label is ever read.
 
 ### Expect and frame
 
