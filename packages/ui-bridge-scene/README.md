@@ -149,13 +149,13 @@ content (for archipolis, its world client's CP2 convention).
 
 ### Scene component actions
 
-| Action         | Effect | Params                                         | Answer                                                                                               |
-| -------------- | ------ | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `pick`         | `read` | `{ x, y }` viewport CSS px                     | `{ entityId \| null, distance?, point? }`; refuses `point_outside_canvas`                            |
-| `camera.set`   | `read` | `{ position, target, fov? }`                   | `{ camera }`; also moves R3F's default controls' target                                              |
-| `camera.frame` | `read` | `{ entityId, padding? }`                       | `{ camera, projectedBounds, visibility, padding, fills }`; see [Expect and frame](#expect-and-frame) |
-| `readback`     | `read` | `{ entityId }`                                 | `{ sha256, backgroundSha256, differs, … }`; see [Readback](#readback)                                |
-| `expect`       | `read` | `{ entityId, …predicates, timeout?, pollMs? }` | `{ passed: true, frame }`; refuses `expectation_failed`; see [Expect and frame](#expect-and-frame)   |
+| Action         | Effect | Params                                         | Answer                                                                                                    |
+| -------------- | ------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `pick`         | `read` | `{ x, y }` viewport CSS px                     | `{ entityId \| null, distance?, point? }`; refuses `point_outside_canvas`                                 |
+| `camera.set`   | `read` | `{ position, target, fov? }`                   | `{ camera }`; also moves R3F's default controls' target                                                   |
+| `camera.frame` | `read` | `{ entityId, padding? }`                       | `{ camera, projectedBounds, visibility, padding, fills }`; see [Expect and frame](#expect-and-frame)      |
+| `readback`     | `read` | `{ entityId }`                                 | `{ sha256, backgroundSha256, differs, … }`; see [Readback](#readback)                                     |
+| `expect`       | `read` | `{ entityId, …predicates, timeout?, pollMs? }` | `{ passed: true, frame, token }`; refuses `expectation_failed`; see [Expect and frame](#expect-and-frame) |
 
 Every scene component action, the time control's and any extension's
 included, also takes an optional `ifToken` (see

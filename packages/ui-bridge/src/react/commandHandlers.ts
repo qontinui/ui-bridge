@@ -6243,9 +6243,8 @@ export async function executeCommand(
       // The direct route's refusal, so both transports agree: an unknown
       // signal is SIGNAL_NOT_FOUND (UB-VALIDATION-ERROR), not a null result.
       if (!status) {
-        const names = detector.getSignalNames?.() ?? [];
         throw new CommandDispatchError(
-          `Signal not found: ${String(payload.signal)}. Available: ${names.join(', ')}`,
+          `Signal not found: ${String(payload.signal)}. Available: ${detector.getSignalNames().join(', ')}`,
           'SIGNAL_NOT_FOUND'
         );
       }
