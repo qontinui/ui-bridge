@@ -16,6 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { ESLint } from 'eslint';
 import tseslint from 'typescript-eslint';
 import { describe, expect, it } from 'vitest';
 // A static relative import, so the real-browser placement check can follow it.
@@ -23,52 +24,14 @@ import guardReach from '../../../../scripts/lib/redaction-guard-reach.cjs';
 import liveConfig from '../../../../eslint.config.js';
 
 type Block = Record<string, unknown>;
-type Sanctioned = {
-  layer1Files: string[];
-  layer1Ignores: string[];
-  projectionFiles: string[];
-  projectionIgnores: string[];
-};
-type Tracked = { rel: string; text: string };
-type SuppressionInputs = {
-  suppressionFiles: Tracked[];
-  packageFiles: Tracked[];
-  workflowFiles?: Tracked[];
-  ciTomlFiles?: Tracked[];
-  srcPrefix: string;
-};
+type Sanctioned = guardReach.Sanctioned;
 const {
   guardReachProblems,
   suppressionProblems,
   trackedSuppressionInputs,
   CANARY,
   INLINE_DIRECTIVE_CONTROLS,
-} = guardReach as {
-  suppressionProblems: (opts: SuppressionInputs) => string[];
-  trackedSuppressionInputs: (cwd: string, srcPrefix: string) => Required<SuppressionInputs>;
-  guardReachProblems: (opts: {
-    configs: unknown[];
-    cwd: string;
-    sdkFiles: string[];
-    sanctioned: Sanctioned;
-    lintOptions?: Record<string, unknown>;
-    rootConfigFile?: string;
-    readSource?: (relFile: string) => string;
-    suppressionInputs?: SuppressionInputs;
-    additiveScopes?: string[];
-  }) => Promise<{
-    problems: string[];
-    sourceBypassProblems: string[];
-    checkProblems: string[];
-    guardedFiles: string[];
-    ignoredSdkFiles: string[];
-    layer1Selectors: string[];
-    projectionSelectors: string[];
-    inlineDirectiveControls: string[];
-  }>;
-  CANARY: string;
-  INLINE_DIRECTIVE_CONTROLS: string[];
-};
+} = guardReach;
 
 const ROOT = join(__dirname, '..', '..', '..', '..');
 const SRC = 'packages/ui-bridge/src/';
@@ -211,9 +174,15 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
   });
 
   it('refuses a parser that yields an empty program for SDK files', async () => {
+    // `tseslint.parser`'s compatibility type declares only the one-argument
+    // form; the parser itself takes the options ESLint passes as the second.
+    const parseForESLint: (
+      code: string,
+      options: Record<string, unknown>
+    ) => ReturnType<typeof tseslint.parser.parseForESLint> = tseslint.parser.parseForESLint;
     const empty = {
       parseForESLint: (_code: string, options: Record<string, unknown>) =>
-        tseslint.parser.parseForESLint('', options),
+        parseForESLint('', options),
     };
     const out = await problemsOf([
       ...BASE,
@@ -442,7 +411,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
     const { ESLint: RealESLint } = await import('eslint');
     const stubbed = (rewrite: (r: Record<string, unknown>) => Record<string, unknown>) =>
       class extends RealESLint {
-        async lintText(...args: Parameters<RealESLint['lintText']>) {
+        async lintText(...args: Parameters<ESLint['lintText']>) {
           const results = await super.lintText(...args);
           return results.map((r) => rewrite(r as unknown as Record<string, unknown>)) as never;
         }
@@ -493,7 +462,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
     // parse"), but no directive was SEEN, so the control must report blindness.
     const { ESLint: RealESLint } = await import('eslint');
     class Unparseable extends RealESLint {
-      async lintText(...args: Parameters<RealESLint['lintText']>) {
+      async lintText(...args: Parameters<ESLint['lintText']>) {
         const results = await super.lintText(...args);
         return results.map((r) => ({
           ...r,
@@ -518,7 +487,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
   it('reports a blind positive control under checkProblems, never as a bypass', async () => {
     const { ESLint: RealESLint } = await import('eslint');
     class Blind extends RealESLint {
-      async lintText(...args: Parameters<RealESLint['lintText']>) {
+      async lintText(...args: Parameters<ESLint['lintText']>) {
         const results = await super.lintText(...args);
         return results.map((r) => {
           const probe = [...r.messages, ...(r.suppressedMessages ?? [])].find(
@@ -639,7 +608,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
     const seen = new Map<string, number>();
     const { ESLint: RealESLint } = await import('eslint');
     class Counting extends RealESLint {
-      async lintText(...args: Parameters<RealESLint['lintText']>) {
+      async lintText(...args: Parameters<ESLint['lintText']>) {
         const [text, opts] = args;
         if (text.includes(MARK) && opts?.filePath) {
           const rel = opts.filePath

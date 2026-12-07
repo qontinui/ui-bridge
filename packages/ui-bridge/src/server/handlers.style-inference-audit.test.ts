@@ -9,6 +9,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHandlers, type RegistryLike } from './handlers';
 import { STYLE_GUIDE_VERSION, type StyleGuideConfig } from '../specs/style-types';
+import type { DesignAuditResponse, StyleGuideDesignAuditReport } from '../specs/design-audit-core';
+
+/** The style-guide report a guided audit answers; any other answer fails the test. */
+function styleGuideReport(data: DesignAuditResponse | undefined): StyleGuideDesignAuditReport {
+  if (data?.mode !== 'style-guide') {
+    throw new Error(`expected a style-guide audit report, got ${String(data?.mode)}`);
+  }
+  return data;
+}
 
 function registryOf(elements: Array<{ id: string; element: HTMLElement }>): RegistryLike {
   return {
@@ -65,8 +74,8 @@ describe('createHandlers style routes', () => {
     const handlers = createHandlers(registryOf([{ id: 'a', element: div }]), {} as never);
     const report = await handlers.runDesignAudit!({ guide });
     expect(report.success).toBe(true);
-    expect(report.data!.failedCount).toBe(0);
-    expect(report.data!.passedCount).toBe(1);
+    expect(styleGuideReport(report.data).failedCount).toBe(0);
+    expect(styleGuideReport(report.data).passedCount).toBe(1);
   });
 
   it('a caller-supplied rootFontSizePx wins over the measured one', async () => {
@@ -76,7 +85,7 @@ describe('createHandlers style routes', () => {
     document.body.appendChild(div);
     const handlers = createHandlers(registryOf([{ id: 'a', element: div }]), {} as never);
     const report = await handlers.runDesignAudit!({ guide, rootFontSizePx: 16 });
-    expect(report.data!.failedCount).toBe(1);
+    expect(styleGuideReport(report.data).failedCount).toBe(1);
   });
 });
 

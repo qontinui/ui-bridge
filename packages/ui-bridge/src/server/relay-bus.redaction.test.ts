@@ -227,10 +227,13 @@ describe('RedisRelayBus with the real ioredis (tripwire)', () => {
     it(`prints no credential for a password containing a reserved character (${pw.slice(0, 4)})`, async () => {
       let thrown: unknown;
       const summaries: RelayBusErrorSummary[] = [];
-      let bus: Awaited<ReturnType<typeof createRedisRelayBus>> = null;
+      // A holder rather than a `let`: the bus is assigned inside the callback,
+      // which control-flow narrowing does not see, so a `let` initialised to
+      // `null` reads as `never` after it.
+      const opened: { bus: Awaited<ReturnType<typeof createRedisRelayBus>> } = { bus: null };
       const printed = await captureOutput(async () => {
         try {
-          bus = await createRedisRelayBus(`default:${pw}@127.0.0.1:6399`, {
+          opened.bus = await createRedisRelayBus(`default:${pw}@127.0.0.1:6399`, {
             Redis,
             onError: (s) => summaries.push(s),
           });
@@ -239,7 +242,7 @@ describe('RedisRelayBus with the real ioredis (tripwire)', () => {
           thrown = e;
         }
       });
-      await bus?.close().catch(() => undefined);
+      await opened.bus?.close().catch(() => undefined);
       // control: the URL really was refused (or reported), so an empty capture cannot pass
       expect(thrown !== undefined || summaries.length > 0).toBe(true);
       expect(thrown).toBeInstanceOf(Error);

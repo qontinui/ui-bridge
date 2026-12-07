@@ -268,7 +268,24 @@ export interface PageEvaluateRequest {
   [key: string]: unknown;
 }
 
-export interface RenderLogQuery {
+/**
+ * The per-tab routing keys the relay reads off a request's query or body
+ * (`RELAY_ROUTING_KEYS` / `extractTabRouting` in `relay-handlers.ts`): the tab
+ * to dispatch to, under either spelling. The adapters splice the pin they read
+ * from `?tabId=` / `?targetTabId=` or the `X-UI-Bridge-Tab-Id` header into the
+ * query or body of a route that takes one, and an in-process caller may set it
+ * directly. When both are set, `targetTabId` wins. The relay's third routing
+ * key, the reserved caller identity, is deliberately absent: request data
+ * never carries it (`reserved-caller.ts`).
+ */
+export interface RelayTabRouting {
+  /** Pin the request to this tab (the public spelling). */
+  tabId?: string;
+  /** Pin the request to this tab (the relay's internal spelling). */
+  targetTabId?: string;
+}
+
+export interface RenderLogQuery extends RelayTabRouting {
   /** Filter by entry type */
   type?: RenderLogEntryType;
   /** Filter entries since timestamp */
@@ -477,10 +494,8 @@ export type ElementStateResponse = Partial<ElementState> & {
  * opts in to reading the owning component's (fail-closed scrubbed) props;
  * absent or anything else answers `props: null` without reading them.
  */
-export interface ComponentCaptureQuery {
+export interface ComponentCaptureQuery extends RelayTabRouting {
   props?: string | boolean;
-  /** Per-tab routing, as on every queried route. */
-  tabId?: string;
 }
 
 /**
@@ -558,7 +573,7 @@ export interface UIBridgeServerHandlers {
 
   // Control endpoints
   getElements: (
-    options?: {
+    options?: RelayTabRouting & {
       recency?: string;
       /** Case-insensitive substring filter on the element's title DOM attribute */
       title?: string;
@@ -599,7 +614,7 @@ export interface UIBridgeServerHandlers {
   listWindows: (context?: HandlerContext) => Promise<APIResponse<RunnerWindowsList>>;
   getElement: (
     id: string,
-    options?: { recency?: string },
+    options?: RelayTabRouting & { recency?: string },
     context?: HandlerContext
   ) => Promise<APIResponse<ControlSnapshot['elements'][0]>>;
   /**
@@ -652,7 +667,7 @@ export interface UIBridgeServerHandlers {
    * scoring model.
    */
   rankElements: (
-    request: {
+    request: RelayTabRouting & {
       text?: string;
       type?: string;
       variant?: string;
@@ -681,14 +696,14 @@ export interface UIBridgeServerHandlers {
   // the runner's direct `/ui-bridge/control/components` route and aligns with
   // every other rich endpoint convention (object-shaped `data`).
   getComponents: (
-    options?: {
+    options?: RelayTabRouting & {
       recency?: string;
     },
     context?: HandlerContext
   ) => Promise<APIResponse<{ components: ControlSnapshot['components'] }>>;
   getComponent: (
     id: string,
-    options?: { recency?: string },
+    options?: RelayTabRouting & { recency?: string },
     context?: HandlerContext
   ) => Promise<APIResponse<ControlSnapshot['components'][0]>>;
   getComponentState: (
@@ -766,8 +781,7 @@ export interface UIBridgeServerHandlers {
     context?: HandlerContext
   ) => Promise<APIResponse<FindResponse>>;
   getControlSnapshot: (
-    request?: {
-      targetTabId?: string;
+    request?: RelayTabRouting & {
       url?: string;
       skipSettle?: boolean | string;
       settleTimeout?: number | string;
@@ -850,7 +864,7 @@ export interface UIBridgeServerHandlers {
 
   // Workflow endpoints
   getWorkflows: (
-    options?: {
+    options?: RelayTabRouting & {
       recency?: string;
     },
     context?: HandlerContext
@@ -881,7 +895,7 @@ export interface UIBridgeServerHandlers {
   highlightElement: (id: string, context?: HandlerContext) => Promise<APIResponse<void>>;
   getElementTree: (context?: HandlerContext) => Promise<APIResponse<unknown>>;
   getConsoleErrors: (
-    params?: {
+    params?: RelayTabRouting & {
       since?: number;
       /**
        * Monotonic id cursor — return only entries with `id > sinceId`.
@@ -945,7 +959,7 @@ export interface UIBridgeServerHandlers {
     context?: HandlerContext
   ) => Promise<APIResponse<BatchAssertionResult>>;
   getSemanticSnapshot: (
-    options?: {
+    options?: RelayTabRouting & {
       includeForms?: string | boolean;
     },
     context?: HandlerContext
@@ -1440,7 +1454,7 @@ export interface UIBridgeServerHandlers {
   // neither answers "is a floating widget hiding something?", which needs
   // the occluder -> occluded relation rather than a per-element boolean.
   visibility: (
-    params?: {
+    params?: RelayTabRouting & {
       minRatio?: number;
       includeExpected?: boolean;
       /** Relay only: how fresh the underlying snapshot must be. */
@@ -1865,7 +1879,7 @@ export interface RouteDefinition {
   method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
   path: string;
   handler: string; // Key in UIBridgeServerHandlers
-  params?: string[]; // URL params to extract, in handler-argument order
+  params?: readonly string[]; // URL params to extract, in handler-argument order
   /** The handler takes the request body as its argument after the URL params. */
   bodyRequired?: boolean;
   /**
