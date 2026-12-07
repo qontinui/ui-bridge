@@ -7,7 +7,8 @@
  * `window.__uiBridgeInjected.execute(...)`. When a case times out, vitest moves
  * on but the case's body keeps running: its still-pending
  * `execute('controlBatch', …)` then clicks the NEXT case's freshly-built DOM,
- * and that case fails on a count it never caused (finding ac099467 —
+ * and that case fails on a count it never caused (finding ac099467, as read
+ * by plan 2026-12-07-ui-bridge-injected-arming-tests-time-out-under-ci-load:
  * `control-batch.arming.test.ts` saw `clicks === 1` where it asserted 0).
  *
  * Two parts, one per file:
@@ -17,15 +18,23 @@
  *   its import still loading. It wraps the runtime's `execute` in place (so
  *   `window.__uiBridgeInjected!.execute` is the wrapped one too): every call is
  *   tracked until it settles, and a call made after its case ended is refused
- *   without touching the page.
+ *   without touching the page. A boot that finishes after its case ended
+ *   rejects, so the timed-out body stops at its `await`.
  * - `await settleInjectedCase()` FIRST in the file's `afterEach`, before the
  *   runtime or the DOM is torn down. It ends the case, then waits — at most
  *   SETTLE_BOUND_MS, below the 30 s hook timeout, so the teardown after it
  *   always runs — for the case's boots and calls to settle.
  *
- * Not fenced: an execute the bootstrap's own relay client makes (it captures
- * `api.execute` during the import, before the wrap). No fenced file drives the
- * relay today.
+ * Not fenced (each needs work to outlive the 20 s settle bound, or the relay):
+ * - an execute begun inside its case and still running past the bound keeps
+ *   acting on the next case's DOM; only a warning says so (no cancellation
+ *   path exists in executeCommand);
+ * - the side effects of a late bootstrap that lands on an empty window —
+ *   setGlobalRegistry, the MutationObserver seeding document.body, the console
+ *   / network capture — carry into the next case;
+ * - an execute the bootstrap's own relay client makes (it captures
+ *   `api.execute` during the import, before the wrap). No fenced file drives
+ *   the relay today.
  *
  * The import stays in the test file so the relative specifier resolves there.
  */
@@ -35,8 +44,28 @@ const SETTLE_BOUND_MS = 20_000;
 
 let caseEpoch = 0;
 const pending = new Set<Promise<unknown>>();
-/** Runtimes a boot has already fenced: each is fenced once, by its own boot. */
-const fenced = new WeakSet<object>();
+/** The case epoch each runtime was fenced for: each is fenced once, by the boot whose import installed it. */
+const fencedIn = new WeakMap<object, number>();
+
+function fence(api: NonNullable<Window['__uiBridgeInjected']>, bootedIn: number): void {
+  fencedIn.set(api, bootedIn);
+  const execute = api.execute;
+  api.execute = (action: string, payload?: unknown) => {
+    if (bootedIn !== caseEpoch) {
+      const message = `injected execute('${action}') called after the case that booted this runtime ended`;
+      console.warn(`[injected-case-fence] refused: ${message}`);
+      const refused = Promise.reject(new Error(message));
+      // Handled here so a fire-and-forget stale call is not an unhandled
+      // rejection blamed on whichever case is running; an awaiting caller
+      // still sees the rejection.
+      refused.catch(() => undefined);
+      return refused;
+    }
+    const call = execute(action, payload);
+    track(call);
+    return call;
+  };
+}
 
 /**
  * Held until the case settles. No handler is attached here: a fire-and-forget
@@ -53,40 +82,28 @@ export function bootInjected(load: () => Promise<unknown>): Promise<void> {
   const boot = (async () => {
     await load();
     const api = window.__uiBridgeInjected;
-    if (!api) return;
-    // A runtime another boot already fenced is not this boot's: the
-    // bootstrap's idempotence guard (bootstrap.ts) skipped because a later
-    // case had booted first. Leave it alone — re-wrapping it with this boot's
-    // dead epoch would refuse that case's own calls.
-    if (fenced.has(api)) {
-      if (bootedIn !== caseEpoch) {
-        console.warn(
-          "[injected-case-fence] a boot finished after its case ended and found a later case's runtime on window; left it alone"
-        );
-      }
-      return;
+    if (api && !fencedIn.has(api)) {
+      // This boot's import installed it. Fenced with this case's epoch even
+      // when the boot outlived its case, so a stale caller is refused.
+      fence(api, bootedIn);
     }
-    // Otherwise this boot's import installed it, and it is wrapped even when
-    // the boot outlived its case: the timed-out case body resumes right after
-    // this and reads it from window. Wrapped with the case's own epoch, every
-    // call that body makes is refused rather than reaching the page raw.
-    fenced.add(api);
-    const execute = api.execute;
-    api.execute = (action: string, payload?: unknown) => {
-      if (bootedIn !== caseEpoch) {
-        const message = `injected execute('${action}') called after the case that booted this runtime ended`;
-        console.warn(`[injected-case-fence] refused: ${message}`);
-        const refused = Promise.reject(new Error(message));
-        // Handled here so a fire-and-forget stale call is not an unhandled
-        // rejection blamed on whichever case is running; an awaiting caller
-        // still sees the rejection.
-        refused.catch(() => undefined);
-        return refused;
-      }
-      const call = execute(action, payload);
-      track(call);
-      return call;
-    };
+    if (bootedIn !== caseEpoch) {
+      // The case ended while its import was loading. Reject, so the timed-out
+      // body throws at its `await` and never reads window — which by now may
+      // hold a LATER case's runtime (the bootstrap's idempotence guard leaves
+      // it there), and that one must neither be driven nor re-wrapped.
+      throw new Error(
+        'injected boot finished after the case that started it ended; its body is stopped here'
+      );
+    }
+    if (api && fencedIn.get(api) !== bootedIn) {
+      // A late import from an earlier, timed-out case installed this runtime
+      // between this case's teardown and its own bootstrap, and the guard kept
+      // it. This case cannot get a fresh runtime, so fail loudly and say why.
+      throw new Error(
+        "injected runtime on window was installed by an earlier case's late import, not this case's boot (that case timed out mid-import)"
+      );
+    }
   })();
   track(boot);
   return boot;
