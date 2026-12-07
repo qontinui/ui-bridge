@@ -21,6 +21,7 @@ import { DefaultActionExecutor } from '../control/action-executor';
 import { getGlobalEffectStore, resetGlobalEffectStore } from '../control/effect-store';
 import type { EffectRecordEntry } from '../control/effect-store';
 import { createHandlers, type RegistryLike } from '../server/handlers';
+import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
 function SaveButton() {
   return null;
@@ -83,14 +84,15 @@ beforeEach(async () => {
   document.body.append(withBox(go), react);
 
   vi.resetModules();
-  await import('./bootstrap');
+  await bootInjected(() => import('./bootstrap'));
   api = window.__uiBridgeInjected!;
   expect(api.ready).toBe(true);
   // The in-process server over the SAME registry the page just populated.
   handlers = handlersOver(getGlobalRegistry());
 }, 30_000);
 
-afterEach(() => {
+afterEach(async () => {
+  await settleInjectedCase();
   delete window.__uiBridgeInjected;
   setGlobalRegistry(new UIBridgeRegistry());
   resetGlobalEffectStore();

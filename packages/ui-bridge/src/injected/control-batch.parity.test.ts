@@ -28,6 +28,7 @@ import { DefaultActionExecutor } from '../control/action-executor';
 import { createHandlers, type RegistryLike } from '../server/handlers';
 import type { ControlBatchResponse } from '../control/control-batch';
 import type { EffectSignature, PredictedDelta } from '../control/effect-types';
+import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
 const GO = 'dom-go';
 const BOX = { x: 10, y: 20, width: 96, height: 32 };
@@ -212,7 +213,7 @@ beforeEach(async () => {
   });
 
   vi.resetModules();
-  await import('./bootstrap');
+  await bootInjected(() => import('./bootstrap'));
   api = window.__uiBridgeInjected!;
   expect(api.ready).toBe(true);
   // The in-process server over the SAME registry the page just populated.
@@ -223,7 +224,8 @@ beforeEach(async () => {
   );
 }, 30_000);
 
-afterEach(() => {
+afterEach(async () => {
+  await settleInjectedCase();
   delete window.__uiBridgeInjected;
   setGlobalRegistry(new UIBridgeRegistry());
   document.body.innerHTML = '';

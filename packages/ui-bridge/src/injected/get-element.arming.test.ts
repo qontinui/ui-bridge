@@ -20,6 +20,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
+import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
 const GO = 'dom-go';
 const BUSY = 'dom-busy';
@@ -42,7 +43,7 @@ function withBox<T extends HTMLElement>(el: T): T {
 /** A fresh injected runtime over the current DOM. */
 async function bootRuntime() {
   vi.resetModules();
-  await import('./bootstrap');
+  await bootInjected(() => import('./bootstrap'));
   const api = window.__uiBridgeInjected!;
   expect(api.ready).toBe(true);
   return api;
@@ -78,7 +79,8 @@ beforeEach(() => {
   document.body.append(withBox(go), withBox(busy));
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await settleInjectedCase();
   delete window.__uiBridgeInjected;
   setGlobalRegistry(new UIBridgeRegistry());
   document.body.innerHTML = '';
