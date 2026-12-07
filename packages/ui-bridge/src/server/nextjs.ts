@@ -94,8 +94,9 @@ function jsonResponse(data: unknown, status = 200): Response {
  * The second argument Next.js passes to an App Router route handler.
  *
  * `params` is a PLAIN OBJECT in Next 13.2-14 and a PROMISE from Next 15 onward
- * (v15.0.0-RC made it a Promise; route handlers exist from 13.2). This package's `next` peer range is
- * `>=13.0.0`, so a handler typed against either shape alone fails Next's
+ * (v15.0.0-RC made it a Promise; route handlers exist from 13.2). This
+ * package's `next` peer range is `>=13.0.0`, so a handler typed against either
+ * shape alone fails Next's
  * generated route validator (`.next/types/validator.ts`) on the other half of
  * that range — and `next build` runs the validator, so the build FAILS.
  * Accepting the union, and `await`ing `params` (awaiting a non-Promise is a
