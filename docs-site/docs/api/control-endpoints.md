@@ -306,6 +306,11 @@ smaller by the border width (`clientLeft` / `clientTop`). On a `<details>`, `cli
 aims at the `<details>` itself.
 `drag` takes `sourceOffset` / `targetOffset`, measured from the same top-left
 origin, and `params.offset` is not a click point: no pointer verb reads it.
+`drag` also reads `html5`, which adds the HTML5 `dragstart`, `dragover`, `drop`
+and `dragend` to its pointer and mouse events where the page has `DragEvent`.
+Unset or `null`, the HTTP executor leaves them out and the React relay adds
+them. Any other value decides on both, by JavaScript truthiness: `true` adds
+them and `false` leaves them out.
 
 `scroll` also reads `params.position`, with an unrelated meaning: it is not an
 aim point and not measured from the element's top-left. Over the HTTP executor

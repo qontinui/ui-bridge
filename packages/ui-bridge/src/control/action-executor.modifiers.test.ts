@@ -143,3 +143,12 @@ it('only a modifier that is exactly true is held', async () => {
   expect(types).toContain('click');
   expect([...flags]).toEqual(['---m']);
 });
+
+it('only a modifier that is exactly true is held on drag, HTML5 events included', async () => {
+  const { types, flags } = await run('drag', {
+    html5: true,
+    modifiers: { ctrl: 1, shift: 'true', alt: false, meta: true },
+  });
+  for (const t of ['mousedown', 'dragstart', 'drop', 'dragend']) expect(types).toContain(t);
+  expect([...flags]).toEqual(['---m']);
+});
