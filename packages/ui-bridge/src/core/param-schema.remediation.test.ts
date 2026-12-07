@@ -358,16 +358,15 @@ describe('the validator returns a verdict, it never throws or hangs (review #9)'
     // because the engine never returns. The only defence is not to compile it,
     // so the keyword must be IGNORED — which is what this pins. (How long any
     // particular engine takes on any particular input is not the contract; not
-    // running it is.)
-    const started = Date.now();
+    // running it is.) The input does not match the pattern, so `valid: true`
+    // is only possible if the pattern never ran; it is short, so a guard that
+    // lets the pattern run fails at once on `valid: false` instead of hanging.
     const result = validateActionParams(
       { type: 'object', properties: { s: { pattern: '(a+)+$' } } },
-      { s: `${'a'.repeat(30)}!` }
+      { s: 'aaaa!' }
     );
-    const elapsed = Date.now() - started;
 
     expect(result).toEqual({ valid: true, issues: [] });
-    expect(elapsed).toBeLessThan(1000);
   });
 
   it('ignores an over-long pattern', () => {
