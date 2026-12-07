@@ -5,6 +5,7 @@
  */
 
 import { hasExplicitAriaRole } from '../core/aria-role';
+import type { KeyModifiers } from '../core/key-events';
 import { MOUSE_POINTER_ID } from './pointer-input';
 import type { DragAction } from './types';
 
@@ -23,6 +24,24 @@ function elementFromPointSafe(x: number, y: number): HTMLElement | null {
   return null;
 }
 
+/** The four modifier flags of a MouseEvent init, all false unless the request held them. */
+interface ModifierFlags {
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly metaKey: boolean;
+}
+
+/** `DragAction.modifiers` as event init flags: held only when exactly `true`. */
+function modifierFlagsOf(modifiers: KeyModifiers | undefined): ModifierFlags {
+  return {
+    ctrlKey: modifiers?.ctrl === true,
+    shiftKey: modifiers?.shift === true,
+    altKey: modifiers?.alt === true,
+    metaKey: modifiers?.meta === true,
+  };
+}
+
 /**
  * Create a mouse event at absolute client coordinates
  */
@@ -30,7 +49,8 @@ function createMouseEventAt(
   type: string,
   clientX: number,
   clientY: number,
-  buttons = 0
+  buttons: number,
+  modifiers: ModifierFlags
 ): MouseEvent {
   return new MouseEvent(type, {
     bubbles: true,
@@ -39,6 +59,7 @@ function createMouseEventAt(
     buttons,
     clientX,
     clientY,
+    ...modifiers,
   });
 }
 
@@ -54,7 +75,8 @@ function createPointerEventAt(
   type: string,
   clientX: number,
   clientY: number,
-  buttons: number
+  buttons: number,
+  modifiers: ModifierFlags
 ): Event | null {
   if (typeof PointerEvent !== 'function') return null;
   // No `view: window` — see the jsdom note at pointer-input's createMouseEvent.
@@ -72,6 +94,7 @@ function createPointerEventAt(
     pointerId: MOUSE_POINTER_ID,
     pointerType: 'mouse',
     isPrimary: true,
+    ...modifiers,
   });
 }
 
@@ -82,11 +105,12 @@ function dispatchDragPair(
   mouseType: 'mousedown' | 'mousemove' | 'mouseup',
   clientX: number,
   clientY: number,
-  buttons: number
+  buttons: number,
+  modifiers: ModifierFlags
 ): void {
-  const pointer = createPointerEventAt(pointerType, clientX, clientY, buttons);
+  const pointer = createPointerEventAt(pointerType, clientX, clientY, buttons, modifiers);
   if (pointer) target.dispatchEvent(pointer);
-  target.dispatchEvent(createMouseEventAt(mouseType, clientX, clientY, buttons));
+  target.dispatchEvent(createMouseEventAt(mouseType, clientX, clientY, buttons, modifiers));
 }
 
 /**
@@ -108,6 +132,7 @@ export async function performDragSequence(
   options: DragAction | undefined,
   resolveTarget: (target: NonNullable<DragAction['target']>) => HTMLElement | null
 ): Promise<{ warning?: string }> {
+  const modifiers = modifierFlagsOf(options?.modifiers);
   // Check if element appears to be draggable
   const computedStyle = window.getComputedStyle(sourceElement);
   const isDraggable =
@@ -158,7 +183,7 @@ export async function performDragSequence(
   const stepDelay = options?.stepDelay ?? 0;
 
   // 1. Dispatch pointerdown + mousedown on source (primary button held)
-  dispatchDragPair(sourceElement, 'pointerdown', 'mousedown', sourceX, sourceY, 1);
+  dispatchDragPair(sourceElement, 'pointerdown', 'mousedown', sourceX, sourceY, 1, modifiers);
 
   // 2. Optionally dispatch dragstart (HTML5 mode, requires DragEvent support)
   const canHTML5 = options?.html5 && typeof DragEvent !== 'undefined';
@@ -192,7 +217,7 @@ export async function performDragSequence(
       (i === steps ? targetElement : null) ||
       sourceElement;
 
-    dispatchDragPair(dispatchTarget, 'pointermove', 'mousemove', currentX, currentY, 1);
+    dispatchDragPair(dispatchTarget, 'pointermove', 'mousemove', currentX, currentY, 1, modifiers);
 
     if (canHTML5) {
       dispatchTarget.dispatchEvent(
@@ -218,7 +243,7 @@ export async function performDragSequence(
   // viewport) a named target element is the honest fallback, not the source.
   const dropTarget = elementFromPointSafe(targetX, targetY) || targetElement || sourceElement;
 
-  dispatchDragPair(dropTarget, 'pointerup', 'mouseup', targetX, targetY, 0);
+  dispatchDragPair(dropTarget, 'pointerup', 'mouseup', targetX, targetY, 0, modifiers);
 
   // 6. Optionally dispatch drop + dragend (HTML5 mode)
   if (canHTML5) {

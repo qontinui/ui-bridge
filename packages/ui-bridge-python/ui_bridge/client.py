@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 import warnings
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin
@@ -31,6 +32,7 @@ from .types import (
     ElementAnnotation,
     ElementState,
     FindResponse,
+    Modifier,
     NavigationResult,
     PathResult,
     PerformanceMetrics,
@@ -42,6 +44,7 @@ from .types import (
     UIStateGroup,
     UITransition,
     WorkflowRunResponse,
+    modifier_params,
     wire_error_code,
 )
 
@@ -54,6 +57,7 @@ def pointer_params(
     position: tuple[float, float] | None = None,
     click_count: int | None = None,
     hold_duration: int | None = None,
+    modifiers: Sequence[Modifier] | None = None,
 ) -> dict[str, Any]:
     """
     Build the pointer ``params`` of a click-family action.
@@ -62,7 +66,8 @@ def pointer_params(
     when unset); ``click_count`` (1..10) is read by ``click`` and
     ``hover_click``; ``hold_duration`` (0..10000 ms) is how long each press is
     held before its release. The server clamps and ignores what a verb does
-    not read, so nothing is validated here.
+    not read, so nothing is validated here. ``modifiers`` names the keys held
+    for every event of the action (see :func:`ui_bridge.types.modifier_params`).
     """
     params: dict[str, Any] = {}
     if position is not None:
@@ -71,6 +76,9 @@ def pointer_params(
         params["clickCount"] = click_count
     if hold_duration is not None:
         params["holdDuration"] = hold_duration
+    flags = modifier_params(modifiers)
+    if flags:
+        params["modifiers"] = flags
     return params
 
 
@@ -361,6 +369,7 @@ class UIBridgeClient:
         position: tuple[float, float] | None = None,
         click_count: int | None = None,
         hold_duration: int | None = None,
+        modifiers: Sequence[Modifier] | None = None,
     ) -> ActionResponse:
         """
         Click an element.
@@ -377,7 +386,8 @@ class UIBridgeClient:
         return self._execute_action(
             element_id,
             "click",
-            params=pointer_params(position, click_count, hold_duration) or None,
+            params=pointer_params(position, click_count, hold_duration, modifiers=modifiers)
+            or None,
             wait_visible=wait_visible,
             wait_enabled=wait_enabled,
             timeout=timeout,
@@ -392,12 +402,14 @@ class UIBridgeClient:
         timeout: int | None = None,
         position: tuple[float, float] | None = None,
         hold_duration: int | None = None,
+        modifiers: Sequence[Modifier] | None = None,
     ) -> ActionResponse:
         """Double-click an element."""
         return self._execute_action(
             element_id,
             "doubleClick",
-            params=pointer_params(position, hold_duration=hold_duration) or None,
+            params=pointer_params(position, hold_duration=hold_duration, modifiers=modifiers)
+            or None,
             wait_visible=wait_visible,
             wait_enabled=wait_enabled,
             timeout=timeout,
@@ -411,12 +423,13 @@ class UIBridgeClient:
         wait_enabled: bool = True,
         timeout: int | None = None,
         position: tuple[float, float] | None = None,
+        modifiers: Sequence[Modifier] | None = None,
     ) -> ActionResponse:
         """Right-click an element."""
         return self._execute_action(
             element_id,
             "rightClick",
-            params=pointer_params(position) or None,
+            params=pointer_params(position, modifiers=modifiers) or None,
             wait_visible=wait_visible,
             wait_enabled=wait_enabled,
             timeout=timeout,
@@ -430,12 +443,13 @@ class UIBridgeClient:
         wait_enabled: bool = True,
         timeout: int | None = None,
         position: tuple[float, float] | None = None,
+        modifiers: Sequence[Modifier] | None = None,
     ) -> ActionResponse:
         """Middle-click (auxiliary button) an element."""
         return self._execute_action(
             element_id,
             "middleClick",
-            params=pointer_params(position) or None,
+            params=pointer_params(position, modifiers=modifiers) or None,
             wait_visible=wait_visible,
             wait_enabled=wait_enabled,
             timeout=timeout,
@@ -551,6 +565,7 @@ class UIBridgeClient:
         hold_ms: int | None = None,
         settle_timeout_ms: int | None = None,
         position: tuple[float, float] | None = None,
+        modifiers: Sequence[Modifier] | None = None,
     ) -> ActionResponse:
         """
         Hover over an element: force its real CSS ``:hover`` state (and its
@@ -561,7 +576,7 @@ class UIBridgeClient:
         (default 30 000, ceiling 300 000). The response's ``forced_hover``
         reports what the hover revealed.
         """
-        params: dict[str, Any] = pointer_params(position)
+        params: dict[str, Any] = pointer_params(position, modifiers=modifiers)
         if hold_ms is not None:
             params["holdMs"] = hold_ms
         if settle_timeout_ms is not None:
@@ -576,6 +591,7 @@ class UIBridgeClient:
         position: tuple[float, float] | None = None,
         click_count: int | None = None,
         hold_duration: int | None = None,
+        modifiers: Sequence[Modifier] | None = None,
     ) -> ActionResponse:
         """
         Click a control that is only clickable while hovered (e.g. a
@@ -587,7 +603,9 @@ class UIBridgeClient:
         click completes; ``forced_hover`` carries both ``applied`` and
         ``released``.
         """
-        params: dict[str, Any] = pointer_params(position, click_count, hold_duration)
+        params: dict[str, Any] = pointer_params(
+            position, click_count, hold_duration, modifiers=modifiers
+        )
         if settle_timeout_ms is not None:
             params["settleTimeoutMs"] = settle_timeout_ms
         return self._execute_action(element_id, "hoverClick", params=params or None)

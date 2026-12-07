@@ -22,6 +22,7 @@ import type { AccessibleNameSource } from './a11y';
 import type { SnapshotUndoContext } from '../undo/types';
 import type { SnapshotShortcutContext } from '../shortcuts/types';
 import type { Scrubbed } from './redaction';
+import type { KeyModifiers } from './key-events';
 import type { Observation } from '../observation/observation';
 import type { DensityLandmark } from '../density/schema';
 // Snapshot identity (plan `2026-08-20-ui-bridge-snapshot-identity-and-selector-candidates`
@@ -1750,13 +1751,13 @@ export interface ActionRequest {
     holdDuration?: number;
     /** Scroll offset. Not a click point: no pointer verb reads it (they read `position`). */
     offset?: { x: number; y: number };
-    /** Key modifiers */
-    modifiers?: {
-      ctrl?: boolean;
-      shift?: boolean;
-      alt?: boolean;
-      meta?: boolean;
-    };
+    /**
+     * Modifier keys held for the action. Read by every pointer verb (`click`,
+     * `doubleClick`, `rightClick`, `middleClick`, `hover`, `hoverClick`) and by
+     * `drag`: `ctrlKey`, `shiftKey`, `altKey` and `metaKey` are set on every
+     * pointer and mouse event it dispatches, and a flag not named is false.
+     */
+    modifiers?: KeyModifiers;
     /** Additional custom parameters */
     [key: string]: unknown;
   };

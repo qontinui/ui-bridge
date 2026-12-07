@@ -3260,11 +3260,11 @@ export class DefaultActionExecutor implements ActionExecutor {
     element: HTMLElement,
     params?: Record<string, unknown>
   ): Promise<ForcedHoverResult> {
-    const position = (params as MouseAction | undefined)?.position;
+    const aim = params as MouseAction | undefined;
     const applied = await forcePseudoState(element, 'hover', {
       ...forcedHoverTiming(params),
       registry: this.revealSource(),
-      afterMark: () => dispatchHoverEnterChain(element, position),
+      afterMark: () => dispatchHoverEnterChain(element, aim),
     });
     return { forcedHover: { applied } };
   }
@@ -3315,7 +3315,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     const applied = await forcePseudoState(element, 'hover', {
       ...forcedHoverTiming(params),
       registry: this.revealSource(),
-      afterMark: () => dispatchHoverEnterChain(clickArm.target, options?.position),
+      afterMark: () => dispatchHoverEnterChain(clickArm.target, options),
     });
     try {
       await this.performClick(element, options);

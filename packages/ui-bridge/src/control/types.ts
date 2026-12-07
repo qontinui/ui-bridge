@@ -32,6 +32,7 @@ import type {
   ComponentActionPredictResponse,
 } from './effect-predict';
 import type { Scrubbed } from '../core/redaction';
+import type { KeyModifiers } from '../core/key-events';
 import type { SnapshotSignature } from '../core/snapshot-signature';
 // Phase 2 (plan 2026-08-20-ui-bridge-action-declaration-shape).
 import type { ParamValidationMode } from '../core/param-schema';
@@ -1159,6 +1160,12 @@ export interface DragAction {
    * `targetPosition` is given.
    */
   targetOffset?: { x: number; y: number };
+  /**
+   * Modifier keys held for the whole drag: set on every pointer and mouse
+   * event of the sequence (a shift-drag, a ctrl-drag that copies). The HTML5
+   * `dragstart`/`dragover`/`drop`/`dragend` events do not carry them.
+   */
+  modifiers?: KeyModifiers;
   /** Number of intermediate move steps — each is a pointermove + mousemove pair (default: 10) */
   steps?: number;
   /**
@@ -1183,11 +1190,14 @@ export interface DragAction {
  */
 export interface MouseAction {
   /**
-   * Not read: the verb names the button. `click`, `doubleClick` and
-   * `hoverClick` press the primary, `rightClick` the secondary and
-   * `middleClick` the auxiliary.
+   * Modifier keys held for the whole action: `ctrlKey`, `shiftKey`, `altKey`
+   * and `metaKey` are set on every pointer and mouse event it dispatches, and
+   * every flag not named here is false. Read by every pointer verb. Which
+   * button is pressed is the verb's: `click`, `doubleClick` and `hoverClick`
+   * press the primary, `rightClick` the secondary and `middleClick` the
+   * auxiliary.
    */
-  button?: 'left' | 'right' | 'middle';
+  modifiers?: KeyModifiers;
   /**
    * How many primary clicks `click` and `hoverClick` dispatch: a whole number
    * from 1 to 10 (rounded, and a larger value is held to 10; absent, below 1 or
