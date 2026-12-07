@@ -32,12 +32,17 @@ import type { SceneTimeClock, SceneTimeControl } from './types';
 export const MAX_STEP_FRAMES = 100_000;
 
 /**
- * A clock answer no caller waits on (a resume on detach, or the roll-back of
- * a failed freeze): its rejection has no one to report to, and is dropped
- * rather than left unhandled.
+ * A clock call no caller waits on (a resume on detach, or the roll-back of a
+ * failed freeze): its failure, thrown or rejected, has no one to report to,
+ * and is dropped rather than left to escape an unmount or go unhandled.
  */
-function unanswered(answer: void | Promise<void>): void {
-  if (answer) answer.catch(() => undefined);
+function unanswered(call: () => void | Promise<void>): void {
+  try {
+    const answer = call();
+    if (answer) answer.catch(() => undefined);
+  } catch {
+    // Dropped: see above.
+  }
 }
 
 /**
@@ -67,7 +72,8 @@ function timeActions(
    * Run `body` as the one time action in flight on this clock, or refuse
    * `time_control_busy`, naming the pending action and when it started (a
    * caller tells a slow action from a stuck one; disposing the control ends
-   * a pending step at its next frame).
+   * a pending step at the clock's next answer; a clock that never answers
+   * keeps the guard, so a dead worker is replaced with a new clock).
    */
   const exclusive = async <T>(actionId: string, body: () => Promise<T>): Promise<T> => {
     const busy = inFlight.get(clock);
@@ -123,13 +129,11 @@ function timeActions(
               // The clock did not freeze: give the loop back, so the scene is
               // not left half frozen. The freeze's own error is the answer,
               // whatever the roll-back's resume does.
-              try {
-                unanswered(unfreeze());
-              } catch {
-                // Dropped: the freeze error below is what the caller needs.
-              }
+              unanswered(unfreeze);
               throw error;
             }
+            // A detach while the clock froze has already resumed the scene.
+            ensureAttached('time.freeze');
           }
           return state();
         }),
@@ -209,7 +213,7 @@ function timeActions(
   // Nothing waits on a detach to answer it: the loop is restored at once.
   const detach = () => {
     detached = true;
-    unanswered(unfreeze());
+    unanswered(unfreeze);
   };
   return { actions, detach };
 }

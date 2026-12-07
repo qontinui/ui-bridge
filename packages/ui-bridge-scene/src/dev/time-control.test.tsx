@@ -1,7 +1,7 @@
 /**
- * Time control (14 of 15; the opt-in refusal is in
+ * Time control (17 of 18; the opt-in refusal is in
  * time-control.disabled.test.tsx, because the dev-controls opt-in lasts for
- * the life of the realm and this file opts in). The last nine are plan
+ * the life of the realm and this file opts in). The last twelve are plan
  * 2026-12-06-game-bridge-followups-scene-adapter Phase 2: the frozen flag
  * and scene time in provenance, and a clock whose controls answer later.
  */
@@ -285,5 +285,52 @@ describe('time control: provenance and an asynchronous clock', () => {
     expect(runtime.current?.loop.frameloop()).toBe('never');
     await m.renderer.advanceFrames(2, 1 / 60);
     expect(m.scene().provenance.frame).toBe(2);
+  });
+
+  it('keeps the freeze error when the roll-back resume throws synchronously', async () => {
+    const clock = createFixtureClock(0);
+    const failing: FixtureClock = {
+      ...clock,
+      freeze: () => Promise.reject(new Error('the kernel refused to freeze')),
+      resume: () => {
+        throw new Error('resume threw');
+      },
+    };
+    const { m } = await setup(failing);
+    const answer = await invoke(m, 'scene:city', 'time.freeze');
+    expect(answer.success).toBe(false);
+    expect(answer.error).toContain('the kernel refused to freeze');
+    expect(m.scene().provenance.frozen).toBe(false);
+  });
+
+  it('detaches cleanly from a frozen scene whose clock resume throws synchronously', async () => {
+    const clock = createFixtureClock(0);
+    const throwing: FixtureClock = {
+      ...clock,
+      resume: () => {
+        throw new Error('resume threw');
+      },
+    };
+    const { m } = await setup(throwing);
+    await invoke(m, 'scene:city', 'time.freeze');
+    expect(m.scene().provenance.frozen).toBe(true);
+    if (control?.enabled) control.dispose();
+    control = null;
+    expect([m.scene().capabilities.timeControl, m.scene().provenance.frozen]).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  it('refuses a freeze with time_control_detached when the control is disposed while the clock freezes', async () => {
+    const clock = createAsyncFixtureClock(0, { delayMs: 20 });
+    const { m } = await setup(clock);
+    const freezing = invoke(m, 'scene:city', 'time.freeze');
+    await vi.waitFor(() => expect(clock.calls).toContain('freeze'));
+    if (control?.enabled) control.dispose();
+    control = null;
+    const answer = await freezing;
+    expect([answer.success, answer.code]).toEqual([false, 'time_control_detached']);
+    expect(m.scene().provenance.frozen).toBe(false);
   });
 });
