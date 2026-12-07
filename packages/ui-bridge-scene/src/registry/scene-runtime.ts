@@ -37,12 +37,14 @@ import type {
   SceneEntityAction,
   SceneEntityEntry,
   SceneEntityRegistration,
+  SceneEntityState,
   SceneEntry,
   SceneHealth,
   SceneRegistrationIssue,
   SceneWorldClock,
 } from '../types';
 import { cameraFrameActions } from './camera-frame';
+import { storeEntityState, type StoredEntityState } from './entity-state';
 import { SceneActionRefusal, finiteParam, vec3Param } from './refusal';
 import { expectActions } from './scene-expect';
 import { registerSceneDigest } from './scene-digest';
@@ -108,10 +110,14 @@ export interface EntityRegistration {
   actions?: readonly SceneEntityAction[];
   /** `declared` (the default) or `auto`, as the scenes block serves it. */
   registration?: SceneEntityRegistration;
+  /** The app's domain state (D12); change it later with `setEntityState`. */
+  state?: SceneEntityState;
 }
 
-interface EntityRecord extends EntityRegistration {
+interface EntityRecord extends Omit<EntityRegistration, 'state'> {
   elementId: string;
+  /** The app's state as stored (capped); absent when the app passed none. */
+  stored?: StoredEntityState;
 }
 
 /** The element id of entity `entityId` in scene `sceneId`. */
@@ -355,7 +361,12 @@ export class SceneRuntime implements MountedScene {
   registerEntity(entity: EntityRegistration): string {
     if (this.entities.has(entity.id)) this.unregisterEntity(entity.id);
     const elementId = entityElementId(this.sceneId, entity.id);
-    const record: EntityRecord = { ...entity, elementId };
+    const { state, ...registration } = entity;
+    const record: EntityRecord = {
+      ...registration,
+      elementId,
+      ...(state ? { stored: storeEntityState(state) } : {}),
+    };
     this.entities.set(entity.id, record);
     this.byObject.set(entity.object, entity.id);
     this.invalidateMeasurements();
@@ -377,14 +388,41 @@ export class SceneRuntime implements MountedScene {
     this.registry.registerElement(elementId, this.host, {
       type: 'custom',
       label: entity.label,
+      // Passed raw, as `label` is: core scrubs it by the host's verdict
+      // wherever it leaves the registry (D12).
+      entityKind: entity.kind,
       actions: [],
       customActions,
       category: 'interactive',
       ownedByComponent: this.componentId,
       geometry: () => this.reading(entity.id),
     });
+    if (record.stored) this.applyEnabled(record);
     this.publishElementIds();
     return elementId;
+  }
+
+  /**
+   * Replace entity `id`'s domain state (D12) without re-registering its row:
+   * `enabled` goes to the row through core's state overlay, and `values` are
+   * served by the next snapshot's scenes block. `undefined` clears it, and the
+   * row reads enabled again. Returns `false` when no such entity is registered.
+   */
+  setEntityState(id: string, state: SceneEntityState | undefined): boolean {
+    const record = this.entities.get(id);
+    if (!record) return false;
+    if (state) record.stored = storeEntityState(state);
+    else delete record.stored;
+    this.applyEnabled(record);
+    // A scenes entry built earlier in this tick no longer says what the app does.
+    this.tickEntry = null;
+    return true;
+  }
+
+  /** Push `record`'s `enabled` onto its element row (core's `refreshElement` overlay). */
+  private applyEnabled(record: EntityRecord): void {
+    const enabled = record.stored?.enabled ?? true;
+    this.registry.refreshElement(record.elementId, { enabled, disabled: !enabled });
   }
 
   /** Remove an entity and its element row. */
@@ -628,6 +666,15 @@ export class SceneRuntime implements MountedScene {
         domOcclusion: measurement.domOcclusion,
         registration: record.registration ?? 'declared',
       };
+      if (record.stored) {
+        // `values` are the app's content, under the same verdict as `kind`
+        // and `label`; `enabled` is the row's own state, never content.
+        row.state = {
+          enabled: record.stored.enabled,
+          values: redacted ? REDACTED_VALUE : record.stored.values,
+          ...(record.stored.truncated ? { truncated: true as const } : {}),
+        };
+      }
       if (measurement.occludedBy !== undefined) row.occludedBy = measurement.occludedBy;
       if (measurement.occludedPct !== undefined) row.occludedPct = measurement.occludedPct;
       entities.push(row);

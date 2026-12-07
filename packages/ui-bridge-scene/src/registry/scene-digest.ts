@@ -6,9 +6,13 @@
  * - a summary: visible and total entities per kind, the camera, the tick and
  *   whether the scene is frozen;
  * - a digest over the sorted `(id, visibility, occludedBy, position rounded to
- *   1e-3)` tuples, the camera pose and the world tick, so the diff reports a
- *   change exactly when an entity appears, moves, or changes visibility or
- *   occluder, the camera moves, or the tick advances (never on a bare frame);
+ *   1e-3, kind, state)` tuples, the camera pose and the world tick, so the
+ *   diff reports a change exactly when an entity appears, moves, changes
+ *   visibility, occluder or kind, is enabled or disabled, or its app values
+ *   change, the camera moves, or the tick advances (never on a bare frame).
+ *   The kind and state come from the redacted entry, so a redacting host's
+ *   values reach the digest only as `[REDACTED]`, and a change to them is not
+ *   reported (Phase 7, D12);
  * - scalar facts the diff names when they change.
  *
  * Everything is built from the scene's snapshot entry, which is already
@@ -43,7 +47,15 @@ export function sceneContribution(entry: SceneEntry): SemanticContribution {
   const { provenance: p, entities } = entry;
   const tuples = entities
     .map(
-      (e) => [e.id, e.visibility, e.occludedBy ?? null, e.transform.position.map(round3)] as const
+      (e) =>
+        [
+          e.id,
+          e.visibility,
+          e.occludedBy ?? null,
+          e.transform.position.map(round3),
+          e.kind,
+          e.state ? [e.state.enabled, e.state.values] : null,
+        ] as const
     )
     .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   const digest = hash64(
@@ -58,9 +70,11 @@ export function sceneContribution(entry: SceneEntry): SemanticContribution {
   );
 
   const byVisibility = new Map<SceneVisibility, number>();
+  let disabled = 0;
   const byKind = new Map<string, { visible: number; total: number }>();
   for (const e of entities) {
     byVisibility.set(e.visibility, (byVisibility.get(e.visibility) ?? 0) + 1);
+    if (e.state?.enabled === false) disabled++;
     const k = byKind.get(e.kind) ?? { visible: 0, total: 0 };
     k.total++;
     if (e.visibility === 'visible') k.visible++;
@@ -75,6 +89,7 @@ export function sceneContribution(entry: SceneEntry): SemanticContribution {
   const summary =
     `Scene ${entry.sceneId}: ${visible} of ${entities.length} entities visible` +
     (kinds ? ` (${kinds})` : '') +
+    (disabled > 0 ? `; ${disabled} disabled` : '') +
     `; ${p.camera.type} at [${cam}]` +
     `; tick ${p.worldTick === null ? 'none' : p.worldTick}` +
     (p.frozen ? '; frozen' : '') +
@@ -83,6 +98,7 @@ export function sceneContribution(entry: SceneEntry): SemanticContribution {
   const facts: SemanticContribution['facts'] = {
     sceneId: entry.sceneId,
     entities: entities.length,
+    disabled,
     frozen: p.frozen,
     worldTick: p.worldTick,
     camera: JSON.stringify([p.camera.position, p.camera.quaternion]),

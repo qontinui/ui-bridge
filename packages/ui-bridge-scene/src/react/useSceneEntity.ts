@@ -6,10 +6,14 @@
  * the row goes. Each action's `effect` and `paramSchema` are required by the
  * type: an action with no declared safety class would resolve to unknown, and
  * one with no schema would leave an agent guessing its params.
+ *
+ * `state` is the entity's domain state, read from the app state the component
+ * renders from (plan 2026-12-06 D12). A render that changes it updates the
+ * row in place, never re-registering it.
  */
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { Object3D } from 'three';
-import type { SceneEntityAction } from '../types';
+import type { SceneEntityAction, SceneEntityState } from '../types';
 import { useSceneRuntime } from './SceneBridge';
 
 export interface UseSceneEntityOptions {
@@ -20,6 +24,11 @@ export interface UseSceneEntityOptions {
   /** The name a reader knows it by. */
   label: string;
   actions?: readonly SceneEntityAction[];
+  /**
+   * The entity's domain state: whether it is available (`enabled`) and its
+   * app values. A value, not a reader callback; see {@link SceneEntityState}.
+   */
+  state?: SceneEntityState;
 }
 
 export function useSceneEntity<T extends Object3D = Object3D>({
@@ -27,6 +36,7 @@ export function useSceneEntity<T extends Object3D = Object3D>({
   kind,
   label,
   actions,
+  state,
 }: UseSceneEntityOptions): RefObject<T | null> {
   const ref = useRef<T | null>(null);
   const runtime = useSceneRuntime();
@@ -46,6 +56,12 @@ export function useSceneEntity<T extends Object3D = Object3D>({
     ])
   );
 
+  // The state is read through a box too: a changed state is applied in place
+  // by the effect below, so it never joins the registration's dependencies.
+  const [stateBox] = useState(() => ({ current: state }));
+  stateBox.current = state;
+  const stateKey = valueKey(state);
+
   useLayoutEffect(() => {
     const object = ref.current;
     if (!runtime || !object) return;
@@ -59,6 +75,7 @@ export function useSceneEntity<T extends Object3D = Object3D>({
       kind,
       label,
       object,
+      state: stateBox.current,
       actions: declared.map(([actionId, actionLabel, description, effect]) => ({
         id: actionId,
         label: actionLabel ?? undefined,
@@ -78,9 +95,26 @@ export function useSceneEntity<T extends Object3D = Object3D>({
       })),
     });
     return () => runtime.unregisterEntity(id);
-  }, [runtime, id, kind, label, shape, handlers]);
+  }, [runtime, id, kind, label, shape, handlers, stateBox]);
+
+  // Declared after the registration, so on a mount it runs second and finds
+  // the row registered. A changed state only updates the row (D12).
+  useLayoutEffect(() => {
+    if (!runtime || !ref.current) return;
+    runtime.setEntityState(id, stateBox.current);
+  }, [runtime, id, stateKey, stateBox]);
 
   return ref;
+}
+
+/** A state's change key. A state `JSON.stringify` cannot write is keyed by identity. */
+function valueKey(value: unknown): string | null {
+  if (value === undefined) return null;
+  try {
+    return JSON.stringify(value) ?? null;
+  } catch {
+    return schemaKey(value);
+  }
 }
 
 /** Stable ids for schemas `JSON.stringify` cannot write, per object. */

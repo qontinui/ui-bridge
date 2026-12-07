@@ -52,7 +52,7 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@qontinui/ui-bridge": ">=0.81.0 <1",
+    "@qontinui/ui-bridge": ">=0.82.0 <1",
     "@react-three/fiber": ">=9.0.0 <10",
     "@types/three": ">=0.187.0 <1",
     "react": ">=19.0.0 <20",
