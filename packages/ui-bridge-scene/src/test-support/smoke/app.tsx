@@ -158,6 +158,8 @@ let rootState: RootState | null = null;
 let panel: HTMLElement | null = null;
 let stopFlicker: (() => void) | null = null;
 const restoreDraw: Array<() => void> = [];
+/** Whether the canvas has fired `webglcontextlost` since mount (the WebGL legs). */
+let contextLostSeen = false;
 
 const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
 
@@ -214,6 +216,9 @@ async function mount(
       );
     });
     rootState = await created;
+    rootState.gl.domElement.addEventListener('webglcontextlost', () => {
+      contextLostSeen = true;
+    });
     mountedLeg = leg;
     // The scene mounts in effects after the root is created: wait for its
     // entities and a rendered frame.
@@ -327,7 +332,14 @@ const api: SceneSmokeApi = {
   },
   loseGpu,
   async gpuLossReported(timeoutMs) {
-    if (mountedLeg !== 'webgpu') return true;
+    if (mountedLeg !== 'webgpu') {
+      // The canvas fires `webglcontextlost` from a task queued by `loseContext()`.
+      const deadline = performance.now() + timeoutMs;
+      while (!contextLostSeen && performance.now() < deadline) {
+        await new Promise((done) => setTimeout(done, 5));
+      }
+      return contextLostSeen;
+    }
     const device = (state().gl as unknown as { backend?: { device?: { lost: Promise<unknown> } } })
       .backend?.device;
     if (!device) return false;

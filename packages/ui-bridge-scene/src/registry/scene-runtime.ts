@@ -166,6 +166,8 @@ export class SceneRuntime implements MountedScene {
   private gpuWatch: GpuWatch | null = null;
   /** The last readback that completed since mount, for health. */
   private lastReadback: ReadbackOutcome | null = null;
+  /** Counts mounts, so a readback that spans a remount records into neither. */
+  private mountGeneration = 0;
 
   /** Frames this bridge has seen since it mounted. */
   frame = 0;
@@ -195,6 +197,7 @@ export class SceneRuntime implements MountedScene {
     const view = this.view();
     this.gpuWatch = watchGpu(view.gl, view.canvas);
     this.lastReadback = null;
+    this.mountGeneration++;
     this.registry.registerComponent(this.componentId, {
       name: `Scene ${this.sceneId}`,
       description:
@@ -613,6 +616,7 @@ export class SceneRuntime implements MountedScene {
           // the region is scaled by the drawing buffer itself (`region.ts`),
           // never by the view's dpr.
           const view = this.view();
+          const generation = this.mountGeneration;
           return readback({
             entityId,
             entity: this.measure(entityId) ?? undefined,
@@ -624,7 +628,7 @@ export class SceneRuntime implements MountedScene {
             gl: view.gl,
             canvas: this.canvasFrame(view),
             record: (outcome) => {
-              this.lastReadback = outcome;
+              if (this.mounted && this.mountGeneration === generation) this.lastReadback = outcome;
             },
           });
         },

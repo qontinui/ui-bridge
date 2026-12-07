@@ -160,8 +160,9 @@ export interface SceneProvenance {
 /**
  * Whether the scene's GPU can draw: `ok`, `lost` (with `gpuReason`), or
  * `unknown` when the renderer is not one the bridge watches (a renderer that
- * is neither a three.js `WebGLRenderer` nor a `WebGPURenderer`, or a canvas
- * that takes no event listener).
+ * is neither a three.js `WebGLRenderer` nor a `WebGPURenderer`, a
+ * `WebGPURenderer` with no device yet when the scene mounted, or a canvas that
+ * takes no event listener), or the scene is not mounted.
  */
 export type SceneGpuHealth = 'ok' | 'lost' | 'unknown';
 
@@ -172,7 +173,8 @@ export type SceneGpuHealth = 'ok' | 'lost' | 'unknown';
  *   since;
  * - `device-lost`: the WebGPU device's `lost` promise settled (a loss, or a
  *   `destroy()`); a WebGPU device is never restored;
- * - `unwatched-renderer`: `gpu` is `unknown`.
+ * - `unwatched-renderer`: `gpu` is `unknown`: nothing is watching this
+ *   renderer (one the bridge does not watch, or a scene not mounted).
  */
 export type SceneGpuReason = 'context-lost' | 'device-lost' | 'unwatched-renderer';
 

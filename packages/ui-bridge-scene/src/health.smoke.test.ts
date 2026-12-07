@@ -39,7 +39,7 @@ const MESH = 'plot-mesh-3';
 
 const NO_READBACK = { agreement: 'unknown', unknownReason: 'no-readback' };
 
-/** How long H-2 waits for the browser to report a WebGPU device's loss: `readback/gpu.ts` LOSS_SETTLE_MS. */
+/** How long H-2 waits for the browser to report the loss: `readback/gpu.ts` LOSS_SETTLE_MS. */
 const LOSS_REPORT_MS = 1000;
 
 let server: FixtureServer | undefined;
@@ -103,14 +103,15 @@ for (const lane of LANES.lanes) {
             expect(lost).toMatch(
               leg.expect.backend === 'webgpu' ? /destroyed/ : /isContextLost: true/
             );
-            // A WebGPU device's `lost` settles after `destroy()` returns: the
-            // bridge can know of the loss once the browser has reported it.
+            // The browser reports a loss after the call that caused it (the
+            // WebGL event from a queued task; a WebGPU device's `lost` on the
+            // content timeline): the bridge can know of it once reported.
             expect(await own.gpuLossReported(LOSS_REPORT_MS)).toBe(true);
             const city = await own.city();
             expect(city.health, `${lost} | ${own.errors.join(' | ')}`).toEqual({
               gpu: 'lost',
               gpuReason: leg.expect.backend === 'webgpu' ? 'device-lost' : 'context-lost',
-              // No readback was requested: none has completed.
+              // This case asks for no readback, and none has completed.
               drawn: NO_READBACK,
             });
           } finally {
