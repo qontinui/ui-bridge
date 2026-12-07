@@ -197,6 +197,7 @@
  * rendered text does not show. Geometry, colours and ids are not content.
  */
 
+import { isHiddenVisibility } from '../core/element-state';
 import {
   Observation,
   type ObservationProducer,
@@ -2219,7 +2220,7 @@ class TabMeasurement {
     this.canvasPaint();
     const paintsBackground =
       this.canvasFrom !== layer &&
-      st.visibility !== 'hidden' &&
+      !isHiddenVisibility(st.visibility) &&
       st.display !== 'contents' &&
       this.boxHolds(layer, st, p);
     const clip =
@@ -2241,7 +2242,7 @@ class TabMeasurement {
     }
     // Over its background a box paints its frame: a border, a scrollbar, an
     // inset box-shadow.
-    if (st.visibility !== 'hidden' && st.display !== 'contents') {
+    if (!isHiddenVisibility(st.visibility) && st.display !== 'contents') {
       const frame = this.frameOf(layer, st, p);
       if (frame) return stop(`with its ${frame}`);
     }
@@ -2391,7 +2392,7 @@ class TabMeasurement {
       });
     }
     const bs = getComputedStyle(el, '::backdrop');
-    if (bs.visibility === 'hidden' || Number(bs.opacity) === 0) return items;
+    if (isHiddenVisibility(bs.visibility) || Number(bs.opacity) === 0) return items;
     const label = `${name}::backdrop`;
     const filter = bs.getPropertyValue('backdrop-filter').trim();
     if (filter !== '' && filter !== 'none') {
@@ -2693,7 +2694,7 @@ class TabMeasurement {
       return null;
     }
     const bs = getComputedStyle(el, '::backdrop');
-    if (bs.visibility === 'hidden' || Number(bs.opacity) === 0) return null;
+    if (isHiddenVisibility(bs.visibility) || Number(bs.opacity) === 0) return null;
     const bg = parseColor(bs.backgroundColor);
     const image = bs.backgroundImage !== 'none' && bs.backgroundImage !== '';
     const filter = bs.getPropertyValue('backdrop-filter').trim();
@@ -3267,7 +3268,7 @@ class TabMeasurement {
     // `display: contents` element has no box to paint one on.
     this.canvasPaint();
     const propagated = this.canvasFrom === layer;
-    if (!propagated && st.visibility !== 'hidden' && st.display !== 'contents') {
+    if (!propagated && !isHiddenVisibility(st.visibility) && st.display !== 'contents') {
       if (layer !== owner && isReplaced(layer)) {
         items.push({ color: null, owner: layer, label: `the pixels of ${name}` });
       } else if (!isOwnerOrAncestor && st.filter && st.filter !== 'none') {
@@ -3300,7 +3301,7 @@ class TabMeasurement {
     }
     // Over its background a box paints its frame — a border, a scrollbar,
     // an inset box-shadow — which is not composited.
-    if (st.visibility !== 'hidden' && st.display !== 'contents') {
+    if (!isHiddenVisibility(st.visibility) && st.display !== 'contents') {
       const frame = this.frameOf(layer, st, p);
       if (frame) items.push({ color: null, owner: layer, label: `the ${frame} of ${name}` });
     }

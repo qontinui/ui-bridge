@@ -8,6 +8,7 @@
  * only when the DOM changes, rather than polling.
  */
 
+import { isHiddenVisibility } from '../core/element-state';
 import type {
   IdleSignal,
   LoadingIndicatorSignalStatus,
@@ -340,7 +341,7 @@ export class LoadingIndicatorDetector implements IdleSignal<LoadingIndicatorSign
     if (rect.width === 0 || rect.height === 0) return false;
     const style = getComputedStyle(el);
     if (style.display === 'none') return false;
-    if (style.visibility === 'hidden') return false;
+    if (isHiddenVisibility(style.visibility)) return false;
     if (parseFloat(style.opacity) === 0) return false;
     return true;
   }

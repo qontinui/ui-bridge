@@ -6,6 +6,7 @@
  * and waited on independently through getSignal().
  */
 
+import { isHiddenVisibility } from '../core/element-state';
 import type {
   IdleSignal,
   SignalStatus,
@@ -456,6 +457,6 @@ export class CompositeIdleDetector {
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return false;
     const style = getComputedStyle(el);
-    return style.display !== 'none' && style.visibility !== 'hidden';
+    return style.display !== 'none' && !isHiddenVisibility(style.visibility);
   }
 }
