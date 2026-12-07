@@ -57,14 +57,15 @@ const handlers = createHandlers(registry, createActionExecutor(registry));
 
 /**
  * How fast each probe's red and green cycle, per second of its clock. Each
- * period (2 s and about 2.7 s) is longer than the gap between two compared
- * readbacks, and the two share no common period shorter than 200 s, so two
+ * period (about 1.82 s and 2.7 s) is longer than the gap between two compared
+ * readbacks, and the two share no common period shorter than 100 s, so two
  * captures a real gap apart never hash alike by wrapping round. One 1/60 s
- * step moves red by about 2.1 and green by about 1.6 8-bit levels before
- * output encoding; an sRGB output compresses that near full brightness, but
- * not on both channels at once at any phase a short run reaches.
+ * step moves red by about 2.3 8-bit levels before output encoding, and by at
+ * least one level after sRGB encoding at any phase (the encoding's smallest
+ * slope, at full brightness, is about 0.44), so a single step always changes
+ * red; green moves by about 1.6 levels before encoding.
  */
-const RED_RATE = 0.5;
+const RED_RATE = 0.55;
 const GREEN_RATE = 0.37;
 
 const PROBE_VERTEX = `
