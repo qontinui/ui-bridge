@@ -355,6 +355,34 @@ it. See **scroll** below.
 absolute scroll offset over the HTTP executor, as described under **click**;
 the React relay ignores it.
 
+### Click by Text / Selector
+
+```
+POST /control/page/click-by-text
+POST /control/page/click-by-selector
+```
+
+Clicks the first element whose visible text matches (`text`, with optional
+`tag` and `exact`), or the element a CSS `selector` matches (`index` picks
+among several), and echoes a descriptor of it. Neither needs a registered
+element.
+
+```json
+{ "text": "Publish", "exact": true, "position": { "x": 30, "y": 40 } }
+```
+
+```json
+{ "selector": "#publish", "position": { "x": 30, "y": 40 } }
+```
+
+The click is the `click` verb's: the target is focused, then `pointerdown`,
+`mousedown`, `pointerup`, `mouseup` and a dispatched `click` are sent at
+`position`, in CSS px from the matched element's border-box top-left, or at its
+centre when `position` is unset (an axis that is not a finite number falls back
+to the centre on its own). The standalone server and the React relay send the
+same sequence. Before this, the standalone server called the element's native
+`click()`, whose event carries `clientX` / `clientY` 0 and no pointer events.
+
 ## Components
 
 ### List Components

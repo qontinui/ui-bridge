@@ -2,13 +2,10 @@
  * The pointer input the SDK synthesizes: ONE positioned primary-click sequence
  * for every click, the secondary- and middle-button clicks, and the JS half of
  * a hover. `DefaultActionExecutor` (`action-executor.ts`), the React relay
- * (`react/commandHandlers.ts`) and the combobox trigger (`combobox-select.ts`)
- * all call it, so a click lands the same way through each of those doors. One
- * door does NOT: the standalone server's `clickByText` / `clickBySelector`
- * (`server/handlers.ts`) still click with a native `el.click()`, whose event
- * carries clientX/clientY 0 and no pointer events. That is recorded as
- * plan-library follow-up edge 2f7009a5-3135-45ef-aeb5-ddd24ea6b10c, not
- * covered by this module.
+ * (`react/commandHandlers.ts`), the combobox trigger (`combobox-select.ts`)
+ * and the standalone server's `clickByText` / `clickBySelector`
+ * (`server/handlers.ts`, through {@link focusedPrimaryClickSync}) all call it,
+ * so a click lands the same way through each of those doors.
  *
  * ## The click
  *
@@ -47,10 +44,14 @@
  *
  * - {@link primaryClickSync}: one click, no hold, in ONE scope. It returns
  *   `void` with the whole sequence delivered, for a caller that must itself
- *   return `void` (the relay's `clickByText` / `clickBySelector` adapters).
+ *   return `void`: {@link focusedPrimaryClickSync}, the `clickByText` /
+ *   `clickBySelector` adapter of both the relay and the standalone server.
  * - {@link primaryClick}: any `clickCount` and `holdDuration`. Every press and
  *   every release is its own scope, and the hold is awaited BETWEEN them, never
  *   inside one. Callers await it.
+ *
+ * The relay and the server focus the target first ({@link focusClickTarget}),
+ * as a real press does; the executor does not.
  *
  * Positions are CSS px from the element's border-box top-left, the same origin
  * as the drag offsets (`drag-sequence.ts`). The `offsetX` / `offsetY` a canvas
@@ -244,6 +245,38 @@ function dispatchPrimaryClick(element: Element, point: ClientPoint): void {
 export function primaryClickSync(element: Element, position?: MouseAction['position']): void {
   const point = clientPointOf(element, position);
   sdkDispatch(() => dispatchPrimaryClick(element, point));
+}
+
+/**
+ * Focus a click's target, as a real press does (its mousedown focuses the
+ * target), inside the SDK's scope: a blur this focus causes can fire a trusted
+ * `change` on the previously focused field, and that is the SDK's doing, not a
+ * human's (`core/sdk-dispatch.ts`). A node that cannot take focus, or throws
+ * on it (detached), is left as it is.
+ */
+export function focusClickTarget(element: Element): void {
+  sdkDispatch(() => {
+    try {
+      (element as HTMLElement).focus?.();
+    } catch {
+      /* focus can throw on detached / non-focusable nodes — ignore */
+    }
+  });
+}
+
+/**
+ * {@link focusClickTarget}, then {@link primaryClickSync} at `position` (the
+ * centre when unset): the one synchronous, `void` click the relay's and the
+ * standalone server's `clickByText` / `clickBySelector` pass the page
+ * primitives as their `doClick` adapter (`server/page-primitives.ts`). Each
+ * half owns its own `sdkDispatch` scope, so a caller adds none.
+ */
+export function focusedPrimaryClickSync(
+  element: Element,
+  position?: MouseAction['position']
+): void {
+  focusClickTarget(element);
+  primaryClickSync(element, position);
 }
 
 /**

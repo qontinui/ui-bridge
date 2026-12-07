@@ -319,6 +319,7 @@ import { evaluateVisionAssertions } from '../vision/dom-assertions';
 import { VisionAssertRequestError } from '../vision/assertion-request';
 import { pageViewportContext } from '../control/page-scroll-container';
 import { sdkDispatch } from '../core/sdk-dispatch';
+import { focusedPrimaryClickSync } from '../control/pointer-input';
 
 /**
  * Minimal structural type for the optional `@qontinui/ui-bridge-headless`
@@ -3643,18 +3644,22 @@ export function createHandlers(
     // and are shared verbatim with the React relay dispatcher
     // (`react/commandHandlers.ts`) so the §4.6 redaction gates — and every
     // other line — exist exactly once. This dispatcher supplies only its
-    // side-effect adapter (`el.click()`, inline value mutation) and wraps the
-    // neutral primitive result in `success(...)` / `error(...)`.
+    // side-effect adapters and wraps the neutral primitive result in
+    // `success(...)` / `error(...)`. Its click adapter is the relay's:
+    // `focusedPrimaryClickSync` (`control/pointer-input.ts`), the focus and
+    // then the shared positioned primary-click sequence at `position` (the
+    // centre when unset), which owns its own `sdkDispatch` scopes.
     clickByText: async (request: {
       text: string;
       tag?: string;
       exact?: boolean;
+      position?: { x: number; y: number };
     }): Promise<APIResponse<{ clicked: boolean; element?: unknown }>> => {
       try {
         const r = clickByTextPrimitive(
           request.text,
           { tag: request.tag, exact: request.exact },
-          (el) => sdkDispatch(() => el.click())
+          (el) => focusedPrimaryClickSync(el, request.position)
         );
         return r.ok ? success(r.data) : error(r.error, r.code);
       } catch (err) {
@@ -3665,10 +3670,11 @@ export function createHandlers(
     clickBySelector: async (request: {
       selector: string;
       index?: number;
+      position?: { x: number; y: number };
     }): Promise<APIResponse<{ clicked: boolean; element?: unknown }>> => {
       try {
         const r = clickBySelectorPrimitive(request.selector, request.index, (el) =>
-          sdkDispatch(() => el.click())
+          focusedPrimaryClickSync(el, request.position)
         );
         return r.ok ? success(r.data) : error(r.error, r.code);
       } catch (err) {
