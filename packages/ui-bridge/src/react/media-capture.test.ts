@@ -235,12 +235,60 @@ describe('loading, decoding, fetchpriority and reserved dimensions', () => {
   });
 });
 
-describe('weight: encodedBodySize keyed on currentSrc', () => {
-  function stubResourceEntries(entries: Record<string, Partial<PerformanceResourceTiming>>) {
-    vi.spyOn(performance, 'getEntriesByName').mockImplementation(((name: string) =>
-      entries[name] ? [entries[name] as PerformanceEntry] : []) as never);
-  }
+/**
+ * The fields a stub sets; every other field takes its no-timing-data value.
+ * `contentType` is a Resource Timing Level 3 field this TypeScript DOM lib does
+ * not declare yet; media-capture.ts reads it the same way (as an optional extra).
+ */
+type ResourceSizes = Pick<PerformanceResourceTiming, 'encodedBodySize'> &
+  Partial<Pick<PerformanceResourceTiming, 'transferSize' | 'decodedBodySize'>> & {
+    contentType?: string;
+  };
 
+/**
+ * A complete resource-timing entry, as the browser hands it to
+ * `performance.getEntriesByName`. The capture reads its size fields; every
+ * other field holds the value an entry with no timing data carries.
+ */
+function resourceEntry(name: string, sizes: ResourceSizes): PerformanceResourceTiming {
+  const entry = {
+    name,
+    entryType: 'resource',
+    startTime: 0,
+    duration: 0,
+    initiatorType: 'img',
+    nextHopProtocol: '',
+    workerStart: 0,
+    redirectStart: 0,
+    redirectEnd: 0,
+    fetchStart: 0,
+    domainLookupStart: 0,
+    domainLookupEnd: 0,
+    connectStart: 0,
+    connectEnd: 0,
+    secureConnectionStart: 0,
+    requestStart: 0,
+    responseStart: 0,
+    responseEnd: 0,
+    responseStatus: 200,
+    transferSize: 0,
+    decodedBodySize: 0,
+    serverTiming: [],
+    ...sizes,
+    toJSON: () => ({ name, ...sizes }),
+  };
+  return entry;
+}
+
+/** Answer `getEntriesByName` from a URL -> sizes table. */
+function stubResourceEntries(entries: Record<string, ResourceSizes>) {
+  vi.spyOn(performance, 'getEntriesByName').mockImplementation((name: string) => {
+    const sizes = entries[name];
+    return sizes === undefined ? [] : [resourceEntry(name, sizes)];
+  });
+}
+
+describe('weight: encodedBodySize keyed on currentSrc', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('reads the entry for the URL actually displayed (currentSrc), not the src attribute', () => {
@@ -296,7 +344,7 @@ describe('weight: encodedBodySize keyed on currentSrc', () => {
       'http://localhost:3000/_next/image?url=%2Fhero.png&w=640&q=75': {
         encodedBodySize: 900,
         contentType: 'image/webp',
-      } as Partial<PerformanceResourceTiming>,
+      },
     });
     const img = makeImage({
       alt: 'h',
@@ -402,12 +450,11 @@ describe('a broken image', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('has no resolution, format or weight — the bytes were an error page, not an image', () => {
-    // An error page's resource entry: only the field the capture reads is set.
-    const errorPage: Partial<PerformanceResourceTiming> = { encodedBodySize: 335 };
-    vi.spyOn(performance, 'getEntriesByName').mockImplementation((() => [
-      // As in stubResourceEntries: getEntriesByName is declared to return PerformanceEntry[].
-      errorPage as PerformanceEntry,
-    ]) as never);
+    // An error page's resource entry (335 bytes that are not an image), answered
+    // for whatever URL the capture asks about.
+    vi.spyOn(performance, 'getEntriesByName').mockImplementation((name: string) => [
+      resourceEntry(name, { encodedBodySize: 335 }),
+    ]);
     const obs = captureMediaMetadata(makeImage({ alt: 'gone', src: '/gone.png', natural: [0, 0] }));
     const facts = measured(obs);
 
