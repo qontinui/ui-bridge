@@ -27,10 +27,10 @@
  * Request grammar — the spellings the runner's own `/control/batch-execute`
  * accepts (`resolve_batch_steps`, `batch_stop_on_error` in qontinui-runner
  * `src-tauri/src/mcp/ui_bridge/capabilities.rs`), so one body works on either
- * surface, except for the `componentAction` step: the runner's own
- * `/ui-bridge/control/batch-execute` serves it only on a runner build that
- * carries it, and an older build fails that step with `Unknown step type:
- * componentAction`:
+ * surface, except for the `componentAction` step: no released runner serves it
+ * yet. Its twin on the runner's own `/ui-bridge/control/batch-execute` ships in
+ * a separate qontinui-runner change of the same plan, and a runner without it
+ * fails that step with `Unknown step type: componentAction`:
  *
  *   - the step array is `actions`, or its alias `steps` (`actions` wins when
  *     both are present). Neither → refused. A key that is present but not an
@@ -64,11 +64,16 @@
  *   - a tab is picked for a whole batch, never for a step. The relay queues a
  *     batch to the one tab its REQUEST names with a top-level `tabId` or
  *     `targetTabId` (or `?tabId=` / `X-UI-Bridge-Tab-Id` on the route), and the
- *     steps ride inside it unread; in-process there is no tab. So a
+ *     steps ride inside it unread; in-process there is no tab. A
  *     `componentAction` step carrying `tabId` or `targetTabId` of its own, with
  *     any value, is refused as that step and runs nothing, where the route
- *     would have routed on it. Inside its `params` they are stripped, as on the
- *     route;
+ *     would have routed on it; inside its `params` they are stripped, as on the
+ *     route. A `wait` or `snapshot` step refuses the key as it refuses any key
+ *     it does not read. An `action` step's tab key is read by nothing: a
+ *     canonical `targetTabId` is dropped, a flat one lands inside the request
+ *     the executor receives and is not read, and a canonical `tabId` is refused
+ *     by the element reader. So an `action` step always runs in the tab its
+ *     batch was sent to;
  *   - the action runs through the executor every other component-action door
  *     runs through, so its effect class, any dev-controls refusal its handler
  *     answers and `effectVerification` apply unchanged, and a refused action
@@ -313,6 +318,10 @@ export const MAX_BATCH_WAIT_MS = 60_000;
  * many capped waits sleep without bound. The planned total is checked before
  * any step runs. (The relay's own command budget, `CommandRelay.commandBudgetMs`,
  * is per relay and is not visible in the page, so this is the page's bound.)
+ * The cap covers `wait` steps only: an `action` or `componentAction` step adds
+ * nothing to it, and a `componentAction` step's own `timeoutMs` is bounded only
+ * by the executor's clamp (`MAX_ACTION_TIMEOUT_MS`, `core/abortable.ts`) or left
+ * out, so a batch of such steps can still hold its tab for as long as they run.
  */
 export const MAX_BATCH_TOTAL_WAIT_MS = 60_000;
 

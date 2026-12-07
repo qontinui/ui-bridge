@@ -873,7 +873,10 @@ function recoveryPayloadProblem(request: unknown): string | null {
 
 /**
  * Whether a recovery suggestion carries a command to run: a string with
- * non-whitespace content. The payload check only requires `command` to be a
+ * content, where "blank" means empty after `String.prototype.trim`, which
+ * strips ECMAScript white space and line terminators (U+0085 and the zero-width
+ * space U+200B are not stripped, so they are content: a command of only those
+ * is sent as written). The payload check only requires `command` to be a
  * string, so a blank one reaches the handler, and a blank string is truthy.
  * It is no command: the suggestion then reads exactly as a commandless one,
  * running the original instruction (at most once) and sorting with the advice

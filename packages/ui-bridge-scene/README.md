@@ -105,9 +105,10 @@ The snapshot step reads the scene after the three steps before it. A refusal
 fails its step with its own typed code and, under the default `stop_on_error`,
 stops the batch: `time.step` before `time.freeze` ends it with `time_not_frozen`.
 
-The runner's own `/ui-bridge/control/batch-execute` serves the step only on a
-runner build that carries it; an older build fails it with `Unknown step type:
-componentAction`.
+No released runner serves the step on its own
+`/ui-bridge/control/batch-execute` yet: its twin of the step ships in a separate
+qontinui-runner change of the same plan, and a runner without it fails the step
+with `Unknown step type: componentAction`.
 
 ## Time control (development only)
 
