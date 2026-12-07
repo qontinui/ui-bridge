@@ -157,6 +157,7 @@ let mountedLeg: LegId | null = null;
 let rootState: RootState | null = null;
 let panel: HTMLElement | null = null;
 let stopFlicker: (() => void) | null = null;
+const restoreDraw: Array<() => void> = [];
 
 const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
 
@@ -306,7 +307,35 @@ const api: SceneSmokeApi = {
       material.color.setHex(original);
     };
   },
+  suppressDraw(meshName) {
+    if (meshName === null) {
+      for (const restore of restoreDraw.splice(0)) restore();
+      return;
+    }
+    const mesh = state().scene.getObjectByName(meshName) as Mesh | undefined;
+    if (!mesh) throw new Error(`no mesh named "${meshName}"`);
+    const material = mesh.material as Material;
+    const { colorWrite, depthWrite } = material;
+    material.colorWrite = false;
+    material.depthWrite = false;
+    material.needsUpdate = true;
+    restoreDraw.push(() => {
+      material.colorWrite = colorWrite;
+      material.depthWrite = depthWrite;
+      material.needsUpdate = true;
+    });
+  },
   loseGpu,
+  async gpuLossReported(timeoutMs) {
+    if (mountedLeg !== 'webgpu') return true;
+    const device = (state().gl as unknown as { backend?: { device?: { lost: Promise<unknown> } } })
+      .backend?.device;
+    if (!device) return false;
+    return Promise.race([
+      device.lost.then(() => true),
+      new Promise<boolean>((done) => setTimeout(() => done(false), timeoutMs)),
+    ]);
+  },
   rafTicks: () => rafTicks,
   async loseGpuDuringReadback(entityId) {
     const { scene, gl } = state();

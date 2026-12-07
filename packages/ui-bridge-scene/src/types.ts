@@ -157,12 +157,87 @@ export interface SceneProvenance {
   capturedAt: number;
 }
 
+/**
+ * Whether the scene's GPU can draw: `ok`, `lost` (with `gpuReason`), or
+ * `unknown` when the renderer is not one the bridge watches (a renderer that
+ * is neither a three.js `WebGLRenderer` nor a `WebGPURenderer`, or a canvas
+ * that takes no event listener).
+ */
+export type SceneGpuHealth = 'ok' | 'lost' | 'unknown';
+
+/**
+ * Why `gpu` reads what it does:
+ * - `context-lost`: the canvas fired `webglcontextlost` (a `WebGLRenderer`, or
+ *   a `WebGPURenderer` on its WebGL2 backend), and no `webglcontextrestored`
+ *   since;
+ * - `device-lost`: the WebGPU device's `lost` promise settled (a loss, or a
+ *   `destroy()`); a WebGPU device is never restored;
+ * - `unwatched-renderer`: `gpu` is `unknown`.
+ */
+export type SceneGpuReason = 'context-lost' | 'device-lost' | 'unwatched-renderer';
+
+/**
+ * Whether the last completed readback agrees with what the snapshot said
+ * about the entity it read:
+ * - `agrees`: the snapshot called it `visible` and it drew in its region, or
+ *   `occluded` and it drew nothing there;
+ * - `disagrees`: the snapshot called it `visible`, and it drew nothing in its
+ *   region (`differs: false`): the view does not show what the snapshot says;
+ * - `unknown`: no readback has completed, the readback was unstable (never
+ *   `disagrees`), or the snapshot made no claim the reading can check
+ *   (`unknownReason`).
+ */
+export type SceneDrawnAgreement = 'agrees' | 'disagrees' | 'unknown';
+
+/** Why `drawn.agreement` reads `unknown`. */
+export type SceneDrawnUnknownReason =
+  /** No readback has completed on this scene since it mounted. */
+  | 'no-readback'
+  /** The readback's own stability control failed (`verdict: 'unknown'`). */
+  | 'unstable'
+  /**
+   * The entity was `occluded` and still drew: occlusion is measured at sample
+   * points, so a sliver between them may show, and a drawn pixel does not
+   * contradict it.
+   */
+  | 'occlusion-is-sampled'
+  /** The entity was `unmeasured` or `sub-pixel`: the snapshot claimed nothing to check. */
+  | 'no-visibility-claim';
+
+/** The last completed readback, as health keeps it. */
+export interface SceneDrawnHealth {
+  agreement: SceneDrawnAgreement;
+  unknownReason?: SceneDrawnUnknownReason;
+  /** The entity the readback read; absent before any readback completed. */
+  entityId?: string;
+  /** The scene's frame (provenance `frame`) the readback was taken at. */
+  frame?: number;
+  /** What the snapshot called the entity when the readback measured it. */
+  visibility?: SceneVisibility;
+  /** The readback's `differs`: `true` drawn, `false` undrawn, `null` unstable. */
+  differs?: boolean | null;
+}
+
+/**
+ * Whether the scene's view can be trusted to show what its snapshot says.
+ * It is read from passive watchers installed at mount (the canvas's WebGL
+ * context events, the WebGPU device's `lost` promise) and from the readbacks
+ * an agent asked for: health itself never renders and never reads pixels.
+ */
+export interface SceneHealth {
+  gpu: SceneGpuHealth;
+  gpuReason?: SceneGpuReason;
+  drawn: SceneDrawnHealth;
+}
+
 /** One mounted scene, as the `scenes` snapshot key carries it. */
 export interface SceneEntry {
   sceneId: string;
   provenance: SceneProvenance;
   viewport: { width: number; height: number; dpr: number };
   capabilities: { readback: boolean; timeControl: boolean };
+  /** GPU loss and undrawn entities (README "Health"). */
+  health: SceneHealth;
   entities: SceneEntityEntry[];
   /** What the scene's auto-registration sources refused; empty when nothing was. */
   registrationIssues: SceneRegistrationIssue[];

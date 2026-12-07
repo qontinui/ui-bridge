@@ -25,8 +25,15 @@ import {
 import { UIBridgeRegistry, createActionExecutor, hashPixelRegion } from '@qontinui/ui-bridge';
 import { createHandlers } from '@qontinui/ui-bridge/server/handlers';
 import { SceneRuntime } from '../registry/scene-runtime';
-import type { SceneEntityEntry, SceneProvenance, SceneReadback, ScreenRect } from '../types';
+import type {
+  SceneEntityEntry,
+  SceneHealth,
+  SceneProvenance,
+  SceneReadback,
+  ScreenRect,
+} from '../types';
 import { LOSS_SETTLE_MS, readbackDriver } from './gpu';
+import { drawnHealth } from './health';
 import { readback, readbackAvailable, type ReadbackRequest } from './readback';
 
 /** The drawing buffer, in device pixels. */
@@ -983,5 +990,240 @@ describe('readbackDriver and readbackAvailable', () => {
     ).toBe(false);
     expect(readbackAvailable({}, { renderer: 'Fake GPU', backend: 'webgl2' })).toBe(false);
     expect(readbackAvailable(gl, { renderer: 'Fake GPU', backend: 'none' })).toBe(false);
+  });
+});
+
+/**
+ * Scene health (plan 2026-12-06-game-bridge-followups-scene-adapter Phase 9,
+ * D14), against the same fakes: the GPU watchers are passive and installed at
+ * mount, so a lost WebGL context (the canvas's own `webglcontextlost` event,
+ * dispatched by jsdom here) or a lost WebGPU device (its `lost` promise,
+ * settled by hand) reads `gpu: 'lost'` with no readback and no render; and
+ * each completed readback is kept as `drawn`, whose agreement with the
+ * snapshot is never `disagrees` for an unstable reading.
+ */
+describe('scene health', () => {
+  type Make = (entity: Object3D, paint: Painter) => FakeRenderer;
+  type BoxPainter = (visible: boolean, index: number, box: typeof BOX) => Uint8Array;
+
+  interface HealthScene {
+    gl: FakeRenderer;
+    canvas: HTMLCanvasElement;
+    runtime: SceneRuntime;
+    health(): SceneHealth;
+    readback(): Promise<{ success: boolean; code?: string; result?: SceneReadback }>;
+  }
+
+  const opened: Array<() => void> = [];
+  afterEach(() => {
+    for (const close of opened.splice(0)) close();
+  });
+
+  /**
+   * A 20 x 15 CSS canvas drawn at ratio 2 (the fakes' 40 x 30 buffer) holding
+   * one box in front of the camera, mounted as scene `health`. The painter
+   * draws into the box's real region, found once the box is measured.
+   */
+  function healthScene(
+    make: Make,
+    paint: BoxPainter = (visible, _index, box) => image(visible ? RED : null, box)
+  ): HealthScene {
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(50, CANVAS.width / CANVAS.height, 0.1, 100);
+    camera.position.set(0, 0, 5);
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+    const box = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    scene.add(box);
+    const canvas = document.createElement('canvas');
+    document.body.appendChild(canvas);
+    const registry = new UIBridgeRegistry();
+    let real = BOX;
+    const gl = make(box, (visible, index) => paint(visible, index, real));
+    const runtime = new SceneRuntime({
+      sceneId: 'health',
+      registry,
+      host: canvas,
+      view: () => ({
+        scene,
+        camera,
+        size: { width: CANVAS.width, height: CANVAS.height },
+        dpr: DPR,
+        gl,
+        controls: null,
+        canvas,
+      }),
+      loop: {
+        frameloop: () => 'always',
+        setFrameloop: () => {},
+        advance: () => {},
+        elapsed: () => 0,
+        invalidate: () => {},
+      },
+      world: () => undefined,
+    });
+    runtime.mount();
+    runtime.registerEntity({ id: 'box', kind: 'box', label: 'Box', object: box });
+    opened.push(() => {
+      runtime.unmount();
+      canvas.remove();
+    });
+    const bounds = runtime.measure('box')?.projectedBounds as ScreenRect;
+    const x0 = Math.floor(bounds.x * DPR);
+    const y0 = Math.floor(bounds.y * DPR);
+    real = {
+      x: x0,
+      y: y0,
+      width: Math.ceil((bounds.x + bounds.width) * DPR) - x0,
+      height: Math.ceil((bounds.y + bounds.height) * DPR) - y0,
+    };
+    const handlers = createHandlers(registry, createActionExecutor(registry));
+    return {
+      gl,
+      canvas,
+      runtime,
+      health: () => runtime.entry().health,
+      readback: async () => {
+        const response = (await handlers.invokeComponentAction('scene:health', 'readback', {
+          entityId: 'box',
+        })) as {
+          data?: { success: boolean; code?: string; result?: SceneReadback };
+        };
+        if (!response.data) throw new Error('the readback route answered no data');
+        return response.data;
+      },
+    };
+  }
+
+  const NO_READBACK = { agreement: 'unknown', unknownReason: 'no-readback' };
+
+  it.each([
+    ['WebGLRenderer', (e: Object3D, p: Painter) => new FakeWebGL(e, p)],
+    ['WebGPURenderer (WebGL2)', (e: Object3D, p: Painter) => new FakeWebGPUOnWebGL(e, p)],
+  ] as Array<[string, Make]>)(
+    '%s: webglcontextlost reads gpu lost (context-lost) with no readback, and a restore reads ok',
+    (_name, make) => {
+      const s = healthScene(make);
+      expect(s.health()).toEqual({ gpu: 'ok', drawn: NO_READBACK });
+      s.canvas.dispatchEvent(new Event('webglcontextlost'));
+      expect(s.health()).toEqual({ gpu: 'lost', gpuReason: 'context-lost', drawn: NO_READBACK });
+      // Passive: nothing rendered, nothing read.
+      expect(s.gl.renders).toHaveLength(0);
+      expect(s.gl.log.filter((e) => e.startsWith('read'))).toEqual([]);
+      s.canvas.dispatchEvent(new Event('webglcontextrestored'));
+      expect(s.health()).toEqual({ gpu: 'ok', drawn: NO_READBACK });
+    }
+  );
+
+  it('WebGPURenderer (WebGPU): a device loss reads gpu lost (device-lost) with no readback', async () => {
+    const s = healthScene((e, p) => new FakeWebGPU(e, p));
+    const gl = s.gl as FakeWebGPU;
+    expect(s.health()).toEqual({ gpu: 'ok', drawn: NO_READBACK });
+    gl.loseDevice({ reason: 'unknown', message: 'gone' });
+    // The `lost` handler runs on the microtask turn after the promise settles.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(s.health()).toEqual({ gpu: 'lost', gpuReason: 'device-lost', drawn: NO_READBACK });
+    expect(gl.renders).toHaveLength(0);
+    // The readback's own loss record is the same one: it refuses at once.
+    const driver = readbackDriver(gl);
+    expect(driver?.unreadable()).toMatch(/the WebGPU device is lost \(unknown: gone\)/);
+  });
+
+  it('a renderer it does not watch reads gpu unknown', () => {
+    const s = healthScene((e, p) => {
+      const gl = new FakeWebGL(e, p);
+      Object.defineProperty(gl, 'isWebGLRenderer', { value: false });
+      return gl;
+    });
+    expect(s.health()).toEqual({
+      gpu: 'unknown',
+      gpuReason: 'unwatched-renderer',
+      drawn: NO_READBACK,
+    });
+  });
+
+  it('a readback of a visible entity that drew reads agrees, naming it', async () => {
+    const s = healthScene((e, p) => new FakeWebGL(e, p));
+    const answer = await s.readback();
+    expect([answer.success, answer.result?.verdict]).toEqual([true, 'differs']);
+    expect(s.health().drawn).toEqual({
+      agreement: 'agrees',
+      entityId: 'box',
+      frame: 0,
+      visibility: 'visible',
+      differs: true,
+    });
+  });
+
+  it('a readback of a visible entity that drew nothing reads disagrees, naming it', async () => {
+    const s = healthScene(
+      (e, p) => new FakeWebGL(e, p),
+      () => image(null)
+    );
+    expect(s.runtime.entry().entities[0].visibility).toBe('visible');
+    const answer = await s.readback();
+    expect([answer.success, answer.result?.verdict]).toEqual([true, 'equal']);
+    expect(s.health().drawn).toEqual({
+      agreement: 'disagrees',
+      entityId: 'box',
+      frame: 0,
+      visibility: 'visible',
+      differs: false,
+    });
+  });
+
+  it('an unstable readback reads unknown, never disagrees', async () => {
+    // Every render draws its own colour: the repeat never hashes as the first.
+    const s = healthScene(
+      (e, p) => new FakeWebGL(e, p),
+      (_visible, index, box) => image([index * 60, 10, 10, 255], box)
+    );
+    const answer = await s.readback();
+    expect([answer.success, answer.result?.verdict]).toEqual([true, 'unknown']);
+    expect(s.health().drawn).toEqual({
+      agreement: 'unknown',
+      unknownReason: 'unstable',
+      entityId: 'box',
+      frame: 0,
+      visibility: 'visible',
+      differs: null,
+    });
+  });
+
+  it('a refused readback leaves drawn as it was', async () => {
+    const s = healthScene((e, p) => new FakeWebGL(e, p));
+    await s.readback();
+    const before = s.health().drawn;
+    s.gl.lost = true;
+    const answer = await s.readback();
+    expect([answer.success, answer.code]).toEqual([false, 'readback_unavailable']);
+    expect(s.health().drawn).toEqual(before);
+  });
+
+  it('maps every readback outcome, and never reads an unstable one as disagrees', () => {
+    const at = { entityId: 'e', frame: 7 };
+    const visibilities = ['visible', 'occluded', 'unmeasured', 'sub-pixel'] as const;
+    const table = visibilities.flatMap((visibility) =>
+      ([true, false, null] as const).map((differs) => {
+        const d = drawnHealth({ ...at, visibility, differs });
+        return [visibility, differs, d.agreement, d.unknownReason ?? null];
+      })
+    );
+    expect(table).toEqual([
+      ['visible', true, 'agrees', null],
+      ['visible', false, 'disagrees', null],
+      ['visible', null, 'unknown', 'unstable'],
+      ['occluded', true, 'unknown', 'occlusion-is-sampled'],
+      ['occluded', false, 'agrees', null],
+      ['occluded', null, 'unknown', 'unstable'],
+      ['unmeasured', true, 'unknown', 'no-visibility-claim'],
+      ['unmeasured', false, 'unknown', 'no-visibility-claim'],
+      ['unmeasured', null, 'unknown', 'unstable'],
+      ['sub-pixel', true, 'unknown', 'no-visibility-claim'],
+      ['sub-pixel', false, 'unknown', 'no-visibility-claim'],
+      ['sub-pixel', null, 'unknown', 'unstable'],
+    ]);
+    expect(drawnHealth(null)).toEqual(NO_READBACK);
   });
 });
