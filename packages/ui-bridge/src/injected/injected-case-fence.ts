@@ -34,7 +34,14 @@
  *   / network capture — carry into the next case;
  * - an execute the bootstrap's own relay client makes (it captures
  *   `api.execute` during the import, before the wrap). No fenced file drives
- *   the relay today.
+ *   the relay today;
+ * - a stale body that resumes after the next case booted and reaches THAT
+ *   case's runtime — by re-reading `window.__uiBridgeInjected`, or through a
+ *   module-level `let api` / `let handlers` the next beforeEach reassigned (the
+ *   three parity files). The refusal is keyed to the runtime's boot, not to
+ *   the calling case, so it admits such a call; so is the in-process
+ *   `handlers.*` path those files drive, which the fence never sees. Both need
+ *   a stale body still running after its own case settled.
  *
  * The import stays in the test file so the relative specifier resolves there.
  */
@@ -83,8 +90,12 @@ export function bootInjected(load: () => Promise<unknown>): Promise<void> {
     await load();
     const api = window.__uiBridgeInjected;
     if (api && !fencedIn.has(api)) {
-      // This boot's import installed it. Fenced with this case's epoch even
-      // when the boot outlived its case, so a stale caller is refused.
+      // Attributed to this boot's import: the first boot continuation to see
+      // an unfenced runtime is taken to be the one whose import installed it.
+      // That holds while a late import's continuation (microtasks only) runs
+      // before a newer case's, which must first evaluate its own module graph.
+      // Fenced with this case's epoch even when the boot outlived its case,
+      // so a stale caller is refused.
       fence(api, bootedIn);
     }
     if (bootedIn !== caseEpoch) {
@@ -96,7 +107,14 @@ export function bootInjected(load: () => Promise<unknown>): Promise<void> {
         'injected boot finished after the case that started it ended; its body is stopped here'
       );
     }
-    if (api && fencedIn.get(api) !== bootedIn) {
+    if (!api) {
+      // The bootstrap installs synchronously whenever it evaluates, so no
+      // runtime means the import was served from the module cache.
+      throw new Error(
+        'no injected runtime on window after the bootstrap import (module cached? call vi.resetModules() before booting)'
+      );
+    }
+    if (fencedIn.get(api) !== bootedIn) {
       // A late import from an earlier, timed-out case installed this runtime
       // between this case's teardown and its own bootstrap, and the guard kept
       // it. This case cannot get a fresh runtime, so fail loudly and say why.
