@@ -22,10 +22,14 @@
 
 import { describe, it, expect } from 'vitest';
 import ts from 'typescript';
-import { readdirSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const PACKAGE_DIR = process.cwd();
+// This file sits in `src/`, so the package directory is its parent. Anchored on
+// the file rather than the cwd, so the sentinel reads the same configs however
+// vitest is launched.
+const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TEST_CONFIG = 'tsconfig.test.json';
 const NATIVE_CONFIG = 'tsconfig.native.json';
 
@@ -139,15 +143,31 @@ const PENDING_TYPECHECK_CEILING = 85;
 /** The only `compilerOptions` keys tsconfig.test.json may set itself. */
 const TEST_CONFIG_OWN_OPTIONS = ['declaration', 'declarationMap', 'noEmit'];
 
-function readRawConfig(configPath: string): { compilerOptions?: Record<string, unknown> } {
+interface RawConfig {
+  extends?: unknown;
+  compilerOptions?: Record<string, unknown>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readRawConfig(configPath: string): RawConfig {
   const read = ts.readConfigFile(configPath, ts.sys.readFile);
   if (read.error) {
     throw new Error(ts.flattenDiagnosticMessageText(read.error.messageText, '\n'));
   }
-  // `ts.readConfigFile` types its result as `any`; this file reads only
-  // `compilerOptions` from it, as an object of unknown values.
-  const config: { compilerOptions?: Record<string, unknown> } = read.config;
-  return config;
+  // `ts.readConfigFile` types its result as `any`: narrow it at runtime so the
+  // shape this file reads (`extends`, `compilerOptions`) is checked, not assumed.
+  const config: unknown = read.config;
+  if (!isRecord(config)) {
+    throw new Error(`${configPath} is not a JSON object`);
+  }
+  const { compilerOptions } = config;
+  if (compilerOptions !== undefined && !isRecord(compilerOptions)) {
+    throw new Error(`${configPath} compilerOptions is not an object`);
+  }
+  return { extends: config.extends, compilerOptions };
 }
 
 function parseConfig(configName: string): ts.ParsedCommandLine {
@@ -196,6 +216,14 @@ describe('every test file is rooted by exactly one type-checked program', () => 
   const webTests = allTests.filter((f) => !isNative(f));
   const nativeTests = allTests.filter(isNative);
 
+  it('the package typecheck script runs the web test program', () => {
+    // The assertions below prove what tsconfig.test.json roots; this one proves
+    // `npm run typecheck` (what CI runs) actually checks that program.
+    const pkg: unknown = JSON.parse(readFileSync(join(PACKAGE_DIR, 'package.json'), 'utf8'));
+    const scripts = isRecord(pkg) && isRecord(pkg.scripts) ? pkg.scripts : {};
+    expect(scripts.typecheck).toMatch(/(^|&& )tsc -p tsconfig\.test\.json --noEmit( &&|$)/);
+  });
+
   it('found the test population at all (no vacuous pass)', () => {
     expect(webTests.length).toBeGreaterThan(400);
     expect(nativeTests.length).toBeGreaterThan(10);
@@ -236,5 +264,9 @@ describe('the web test program is as strict as the production program', () => {
   it(`sets only ${TEST_CONFIG_OWN_OPTIONS.join(', ')} in its own compilerOptions`, () => {
     const raw = readRawConfig(join(PACKAGE_DIR, TEST_CONFIG));
     expect(Object.keys(raw.compilerOptions ?? {}).sort()).toEqual(TEST_CONFIG_OWN_OPTIONS);
+  });
+
+  it('extends the production tsconfig.json, so it inherits every production check', () => {
+    expect(readRawConfig(join(PACKAGE_DIR, TEST_CONFIG)).extends).toBe('./tsconfig.json');
   });
 });
