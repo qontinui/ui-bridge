@@ -291,6 +291,13 @@ What each verb dispatches at that point:
 | `hover`       | Forces the CSS `:hover` state; `pointerover`, `mouseover`, `pointerenter`, `mouseenter` (on the nearest hover-revealing ancestor, if there is one, then on the element), then `pointermove`, `mousemove` |
 | `hoverClick`  | The hover, then the click, at the same point                                                                                                                                                             |
 
+Both clicks of `doubleClick` are full, activating clicks, as a browser's
+double-click is: a checkbox toggles twice, and a link or a submit button
+activates twice. Like `click`, it lands on a `<details>`'s `<summary>` and is
+refused on a `<details>` that has none (use `toggle`). Before 0.84.0 the React
+relay's `doubleClick` dispatched a lone `dblclick` on the element itself: no
+clicks, so no activation, and no retargeting or refusal.
+
 Every pointer event carries `pointerId: 1`, Chromium's always-active mouse id,
 which `setPointerCapture` accepts (so a handler that captures the pointer on
 `pointerdown` does not throw), and `buttons` is `0` from the release on. The
