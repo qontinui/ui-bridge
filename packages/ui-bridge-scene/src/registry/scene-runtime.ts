@@ -11,11 +11,19 @@ import {
   REDACTED_VALUE,
   describeOccluder,
   verdictOf,
+  type GeometryPointerTarget,
+  type GeometryPointerVerb,
   type GeometryReading,
   type UIBridgeRegistry,
 } from '@qontinui/ui-bridge';
 import type { Camera, Object3D } from 'three';
 import { pickAt } from '../geometry/picking';
+import {
+  pointerTargetActions,
+  pointerTargetFor,
+  type PointerRefusal,
+  type ScenePointerTarget,
+} from '../geometry/pointer-target';
 import { updateWorld, type CanvasFrame } from '../geometry/scene-graph';
 import {
   measureEntity,
@@ -290,9 +298,12 @@ export class SceneRuntime implements MountedScene {
    *
    * Every bridge dispatch that moves the view or the world calls this:
    * `camera.set` and `camera.frame` through `setCamera`, the time control's
-   * resume, and every entity action. `pick` and `expect` only read, so they
-   * do not. A pointer verb on an entity row will be one once core dispatches
-   * pointer verbs on geometry rows (plan 2026-12-06 Phase 1); it does not yet.
+   * resume, every entity action, and a pointer verb on an entity row (core
+   * dispatches it on the canvas, and the R3F handler it reaches may move the
+   * world). The pointer verb marks from the row's `pointerTarget` reader when
+   * it answers a point, because core dispatches synchronously after that
+   * answer; a refusal dispatches nothing and marks nothing. `pick`, `expect`
+   * and the `pointerTarget` read action only read, so they do not.
    * (The time control's action ids never appear in this entry: the
    * production-exclusion test counts them in its bundle.)
    */
@@ -391,11 +402,13 @@ export class SceneRuntime implements MountedScene {
       // Passed raw, as `label` is: core scrubs it by the host's verdict
       // wherever it leaves the registry (D12).
       entityKind: entity.kind,
-      actions: [],
+      // No `actions`: with a `pointerTarget` reader, core advertises the six
+      // pointer verbs on the row.
       customActions,
       category: 'interactive',
       ownedByComponent: this.componentId,
       geometry: () => this.reading(entity.id),
+      pointerTarget: (verb) => this.pointerTarget(entity.id, verb),
     });
     if (record.stored) this.applyEnabled(record);
     this.publishElementIds();
@@ -615,6 +628,51 @@ export class SceneRuntime implements MountedScene {
     if (!m)
       return { rect: null, visible: false, inViewport: false, visibilityReason: 'unmeasured' };
     return toReading(m);
+  }
+
+  /**
+   * Where a pointer verb on entity `id` lands now (D5), with the frame it was
+   * chosen at, or why it cannot land; `null` when no such entity is
+   * registered. Reads only: marks nothing.
+   */
+  locatePointer(
+    id: string
+  ): { ok: true; target: ScenePointerTarget } | { ok: false; refusal: PointerRefusal } | null {
+    const record = this.entities.get(id);
+    if (!record) return null;
+    const set = this.measurementSet();
+    const found = pointerTargetFor(set.ctx, record.object, this.measureIn(set, id, record), id);
+    if (!found.ok) return found;
+    return { ok: true, target: { ...found.target, frame: this.frame } };
+  }
+
+  /**
+   * The `pointerTarget` reader of entity `id`'s element row: the point core
+   * dispatches `verb` at, in CSS px from the HOST's border-box top-left (the
+   * origin of core's `params.position`; the host may wrap the canvas), with
+   * the {@link ScenePointerTarget} as its `detail`. Core dispatches
+   * synchronously after an `ok` answer, so a pending frame is marked here and
+   * only here; a refusal dispatches nothing and marks nothing.
+   */
+  pointerTarget(id: string, verb: GeometryPointerVerb): GeometryPointerTarget {
+    const found = this.locatePointer(id);
+    if (found === null) {
+      return {
+        ok: false,
+        code: 'entity_not_found',
+        message: `no entity "${id}" in this scene`,
+        fields: { entityId: id },
+      };
+    }
+    if (!found.ok) return { ok: false, ...found.refusal };
+    const host = this.host.getBoundingClientRect();
+    this.markPendingFrame();
+    return {
+      ok: true,
+      x: found.target.client.x - host.left,
+      y: found.target.client.y - host.top,
+      detail: { ...found.target, verb },
+    };
   }
 
   /**
@@ -892,6 +950,7 @@ export class SceneRuntime implements MountedScene {
         measure: (id) => this.measure(id),
         canvasFrame: () => this.canvasFrame(),
       }),
+      ...pointerTargetActions({ locate: (id) => this.locatePointer(id) }),
     ];
   }
 

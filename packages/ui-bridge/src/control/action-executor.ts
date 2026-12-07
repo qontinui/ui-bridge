@@ -44,6 +44,7 @@ import type {
   ActionErrorDiff,
   FillResult,
   FillFieldResult,
+  GeometryPointerVerb,
   RegisteredElement,
 } from '../core/types';
 import type { CapturedError, AnyCapturedEvent } from '../debug/browser-capture-types';
@@ -231,6 +232,7 @@ import {
   type ElementKindRefusal,
   geometryDropTargetRefusal,
   geometryElementArm,
+  type GeometryPointerRefusal,
 } from './element-arms';
 
 /**
@@ -734,6 +736,25 @@ export class ElementKindRefusalError extends ActionValidationError {
   constructor(refusal: ElementKindRefusal) {
     super(refusal.message);
     this.name = 'ElementKindRefusalError';
+  }
+}
+
+/**
+ * A geometry element's `pointerTarget` reader refused a pointer verb
+ * (`entity_occluded`, `entity_offscreen`, …): nothing was dispatched. The
+ * outer catch in `executeAction` hoists `code` to the response's `code`, as a
+ * component refusal's is, and puts `fields` in `failureDetails.context`.
+ */
+export class GeometryPointerRefusalError extends ActionValidationError {
+  readonly refusal = 'geometry-pointer' as const;
+  readonly code: string;
+  readonly fields: Record<string, unknown>;
+
+  constructor(refusal: GeometryPointerRefusal) {
+    super(refusal.message);
+    this.name = 'GeometryPointerRefusalError';
+    this.code = refusal.code;
+    this.fields = refusal.fields ?? {};
   }
 }
 
@@ -1636,10 +1657,13 @@ export class DefaultActionExecutor implements ActionExecutor {
       // throws in its own pre-observation never reached the page, and must not
       // release a held hover.
       let reachedDispatch = false;
+      let pointerTarget: ControlActionResponse['pointerTarget'];
       const dispatch = (): Promise<unknown> => {
         reachedDispatch = true;
         return isGeometryTarget(target)
-          ? this.performGeometryAction(target, request.action, actionParams)
+          ? this.performGeometryAction(target, request.action, actionParams, (p) => {
+              pointerTarget = p;
+            })
           : this.performAction(target, request.action, actionParams, registered, {
               pageSentinel,
             });
@@ -1817,6 +1841,8 @@ export class DefaultActionExecutor implements ActionExecutor {
         elementResolution,
         snapshotFreshness,
         ...(forcedHover ? { forcedHover } : {}),
+        // Where a geometry element's pointer verb landed (its reader's point).
+        ...(pointerTarget ? { pointerTarget } : {}),
         durationMs: performance.now() - startTime,
         timestamp: Date.now(),
         requestId,
@@ -1907,6 +1933,20 @@ export class DefaultActionExecutor implements ActionExecutor {
           request.action,
           startTime
         );
+      } else if (error instanceof GeometryPointerRefusalError) {
+        // A geometry element's pointer reader refused the verb (`entity_occluded`,
+        // …): nothing was dispatched. Its code is hoisted below; its fields
+        // ride in `context` beside the `geometry-pointer` marker.
+        failureDetails = buildActionFailureDetails('UB-ACTION-FAILED', message, {
+          elementId,
+          context: {
+            action: request.action,
+            refusal: error.refusal,
+            code: error.code,
+            ...error.fields,
+          },
+          durationMs: performance.now() - startTime,
+        });
       } else if (error instanceof ElementKindRefusalError) {
         // The marker survives the flattening to `UB-ACTION-FAILED`: a caller
         // keys on `context.refusal`, never on the message.
@@ -1943,6 +1983,7 @@ export class DefaultActionExecutor implements ActionExecutor {
         // executors do. Omitted entirely for untyped errors.
         ...(handlerError ? { code: handlerError.code } : {}),
         ...(error instanceof ParamGateRefusalError ? { code: error.refusal.errorCode } : {}),
+        ...(error instanceof GeometryPointerRefusalError ? { code: error.code } : {}),
         failureDetails,
         stack: error instanceof Error ? error.stack : undefined,
         elementState,
@@ -3012,15 +3053,20 @@ export class DefaultActionExecutor implements ActionExecutor {
 
   /**
    * Dispatch `action` on a geometry element through {@link geometryElementArm}:
-   * its own custom action runs its handler; a built-in verb is the typed
+   * its own custom action runs its handler; a pointer verb on an entity with a
+   * `pointerTarget` reader runs this door's own DOM verb on the host canvas at
+   * the reader's point (`params.position`, the caller's other params kept),
+   * and `onPointer` receives that point for the response; a reader refusal is
+   * {@link GeometryPointerRefusalError}; any other built-in verb is the typed
    * element-kind refusal; a custom action on an entity whose reading says
-   * `hidden` is refused as not visible. Nothing is dispatched against the
-   * host node, and the preconditions come from the reading, never the host.
+   * `hidden` is refused as not visible. The preconditions come from the
+   * reading, never the host.
    */
   private async performGeometryAction(
     entry: GeometryRegisteredElement,
     action: string,
-    params?: Record<string, unknown>
+    params: Record<string, unknown> | undefined,
+    onPointer: (target: NonNullable<ControlActionResponse['pointerTarget']>) => void
   ): Promise<unknown> {
     const arm = geometryElementArm(entry, action);
     if (!arm.ok) {
@@ -3028,7 +3074,21 @@ export class DefaultActionExecutor implements ActionExecutor {
         throw new ElementNotVisibleError(arm.message, arm.visibilityReason);
       }
       if (arm.refusal === 'disabled') throw new ElementDisabledError(arm.message, null);
+      if (arm.refusal === 'geometry-pointer') throw new GeometryPointerRefusalError(arm);
       throw new ElementKindRefusalError(arm);
+    }
+    if ('pointer' in arm) {
+      const { host, position, target } = arm.pointer;
+      onPointer(target);
+      // From the reader's answer to the first dispatched event nothing waits
+      // on a timer or a frame for the four clicks: the scene marks a pending
+      // frame when its reader answers, and a frame in between would clear it.
+      // `hover` / `hoverClick` that REPLACE a held hover first release it,
+      // which waits a frame (`forced-hover.ts` `settleAfter`).
+      return this.performPointerVerb(host, action as GeometryPointerVerb, {
+        ...params,
+        position,
+      });
     }
     assertParamsPassGate(arm, action, params, entry.id);
     return arm.handler(params, { signal: inertAbortSignal() });
@@ -3115,16 +3175,8 @@ export class DefaultActionExecutor implements ActionExecutor {
       return customAction.handler(params, { signal: inertAbortSignal() });
     }
 
-    // `hoverClick` is a SDK-native composite action (hover-reveal → click).
-    if (action === 'hoverClick') {
-      return this.performHoverClick(element, params);
-    }
-
-    // `hover` / `unhover` force and release the real CSS `:hover` state
+    // `unhover` releases the real CSS `:hover` state `hover` forced
     // (`forced-hover.ts`).
-    if (action === 'hover') {
-      return this.performForcedHover(element, params);
-    }
     if (action === 'unhover') {
       const released = await releaseForcedPseudoState('explicit');
       const out: ForcedHoverResult = { forcedHover: { released } };
@@ -3136,14 +3188,15 @@ export class DefaultActionExecutor implements ActionExecutor {
     // `hoverClick`), which forces the real CSS state instead of guessing at
     // a parent.
     switch (action as StandardAction) {
+      // The pointer verbs: one path, shared with a geometry element's pointer
+      // arm (`performGeometryAction`).
       case 'click':
-        return this.performClick(element, params as MouseAction);
       case 'doubleClick':
-        return this.performDoubleClick(element, params as MouseAction);
       case 'rightClick':
-        return this.performRightClick(element, params as MouseAction);
       case 'middleClick':
-        return this.performMiddleClick(element, params as MouseAction);
+      case 'hover':
+      case 'hoverClick':
+        return this.performPointerVerb(element, action as GeometryPointerVerb, params);
       case 'type':
         return this.performType(element, params as unknown as TypeAction);
       case 'sendKeys':
@@ -3216,6 +3269,35 @@ export class DefaultActionExecutor implements ActionExecutor {
         );
         throw new UnknownActionError(hint);
       }
+    }
+  }
+
+  /**
+   * The six pointer verbs on `element`, at `params.position` (its centre when
+   * unset): `hoverClick` and `hover` force the CSS `:hover` state
+   * (`forced-hover.ts`) and send the hover chain; the clicks run the shared
+   * sequences of `pointer-input.ts`. A DOM element's `performAction` and a
+   * geometry element's pointer arm both dispatch through here.
+   */
+  private async performPointerVerb(
+    element: HTMLElement,
+    action: GeometryPointerVerb,
+    params?: Record<string, unknown>
+  ): Promise<unknown> {
+    switch (action) {
+      // `hoverClick` is a SDK-native composite action (hover-reveal → click).
+      case 'hoverClick':
+        return this.performHoverClick(element, params);
+      case 'hover':
+        return this.performForcedHover(element, params);
+      case 'click':
+        return this.performClick(element, params as MouseAction);
+      case 'doubleClick':
+        return this.performDoubleClick(element, params as MouseAction);
+      case 'rightClick':
+        return this.performRightClick(element, params as MouseAction);
+      case 'middleClick':
+        return this.performMiddleClick(element, params as MouseAction);
     }
   }
 

@@ -66,3 +66,12 @@ export const POSE_B = {
     offscreen: ['plot-0', 'plot-1', 'plot-2', 'plot-3'],
   },
 } as const satisfies CameraPose & { expected: Record<string, readonly string[]> };
+
+/**
+ * A wall placement (the fixture's `wallPosition`) that, in pose A, covers
+ * `plot-5`'s centre and part of it, and leaves the rest of `plot-5` and every
+ * other plot uncovered: the pointer target's centre is blocked and a grid
+ * point beside it is not (plan 2026-12-06-game-bridge-followups-scene-adapter
+ * Phase 1, P-4).
+ */
+export const WALL_OVER_PLOT_5_CENTRE: [number, number, number] = [10.4, 1.5, 1];

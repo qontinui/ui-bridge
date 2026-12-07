@@ -41,6 +41,28 @@ export interface MountOptions {
   frameloop?: 'always' | 'demand' | 'never';
   /** Add the freeze smoke's probes ({@link TIME_PROBES}). */
   timeProbes?: boolean;
+  /** Where the fixture's wall stands (`ten-boxes.tsx` `WALL_POSITION` by default). */
+  wallPosition?: [number, number, number];
+}
+
+/**
+ * One R3F pointer event a fixture mesh received (`ten-boxes.tsx`
+ * `FixtureEvent`): the handler (`onClick`, `onPointerOver`, …), the object it
+ * fired on, and the world point R3F's raycast hit.
+ */
+export interface RecordedEvent {
+  type: string;
+  object: string;
+  point: [number, number, number];
+}
+
+/** An element action's answer: the action response, unwrapped from the route envelope on the executor door. */
+export interface ElementActionAnswer {
+  success: boolean;
+  error?: string;
+  code?: string;
+  pointerTarget?: { x: number; y: number; detail?: Record<string, unknown> };
+  failureDetails?: { errorCode?: string; context?: Record<string, unknown> };
 }
 
 export type MountResult = { ok: true; leg: LegId } | { ok: false; error: string };
@@ -58,6 +80,13 @@ export interface SceneSmokeApi {
     actionId: string,
     params?: Record<string, unknown>
   ): Promise<ActionAnswer>;
+  /** An element action through the executor door (`executeElementAction` route). */
+  act(id: string, request: Record<string, unknown>): Promise<ElementActionAnswer>;
+  /** An element action through the relay door (core's `executeCommand('executeElementAction', …)`). */
+  relay(id: string, request: Record<string, unknown>): Promise<ElementActionAnswer>;
+  /** Every R3F pointer event the fixture's meshes received since the last {@link clearEvents}, in order. */
+  events(): RecordedEvent[];
+  clearEvents(): void;
   /** Put an opaque DOM panel, `data-ui-bridge-id="info-panel"`, over `rect` (viewport CSS px). */
   openPanel(rect: ScreenRect): void;
   closePanel(): void;

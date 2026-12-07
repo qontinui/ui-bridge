@@ -91,11 +91,13 @@ import {
   releaseForcedPseudoState,
   revealSourceOf,
   type ForcedHoverActionReport,
+  type ForcedPseudoElementSource,
   type ForcedPseudoReleaseReport,
+  type ForcedPseudoReport,
 } from '../control/forced-hover';
 import { captureStateVariations, INTERACTION_STATES } from '../ai/design-inspector';
 import { invalidStatesMessage } from '../ai/interaction-states';
-import type { InteractionStateName } from '../core/types';
+import type { GeometryPointerVerb, InteractionStateName } from '../core/types';
 import { inertAbortSignal } from '../core/abortable';
 import type {
   AutocompleteAction,
@@ -119,6 +121,7 @@ import {
   geometryDropTargetRefusal,
   geometryElementArm,
   type ElementKindRefusal,
+  type GeometryPointerArm,
 } from '../control/element-arms';
 import {
   GEOMETRY_TAG_NAME,
@@ -765,13 +768,96 @@ function ownNodeOf(el: RegisteredElement): HTMLElement | null {
 }
 
 /**
+ * The relay's six pointer verbs on `dom`, at `params.position` (its centre
+ * when unset) — the same primitives as the executor's `performPointerVerb`.
+ * A DOM element's `executeElementAction` and a geometry element's pointer arm
+ * (`executeGeometryElementAction`) both dispatch through here, so a click on
+ * an entity is the relay's click on its host canvas.
+ *
+ * - `click` / `doubleClick`: behind the click arm (a `<details>` is clicked
+ *   through its `<summary>`, refused without one), after the focus a real
+ *   press gives, the shared primary-click sequence (`control/pointer-input.ts`);
+ *   `doubleClick` is that sequence with a click count of 2.
+ * - `hoverClick`: composite reveal-then-click for a control whose
+ *   interactivity is gated behind a CSS `:hover` / Tailwind `group-hover` rule
+ *   (the runner's `ZoneHoverActions` toolbar is the canonical case). The click
+ *   arm first, so a refusal changes nothing; then the real CSS `:hover` is
+ *   forced on the target and its ancestors (`forced-hover.ts`) with the enter
+ *   events and the pointer move, the transitions it started are awaited, and
+ *   the click is dispatched at the same point — on the element, which a
+ *   dispatched event reaches whatever its `pointer-events`.
+ * - `hover`: forces the real CSS `:hover` and HOLDS it (until `unhover`, the
+ *   next hover, a dispatched write-class action, or `holdMs`); the enter
+ *   events and the pointer move cover JS-driven reveals and canvas handlers.
+ * - `rightClick` / `middleClick`: the secondary and auxiliary clicks.
+ *
+ * `onHoverApplied` receives the forced hover's report as soon as it is
+ * applied, so a click that then throws still reports it. A refusal touched
+ * nothing on the page.
+ */
+async function dispatchRelayPointerVerb(
+  dom: HTMLElement,
+  action: GeometryPointerVerb,
+  params: Record<string, unknown> | undefined,
+  revealSource: ForcedPseudoElementSource,
+  onHoverApplied: (applied: ForcedPseudoReport) => void
+): Promise<{ ok: true } | { ok: false; refusal: ElementKindRefusal }> {
+  const mouse = params as MouseAction | undefined;
+  switch (action) {
+    case 'click':
+    case 'doubleClick': {
+      const clickArm = clickTargetArm(dom);
+      if (!clickArm.ok) return { ok: false, refusal: clickArm };
+      focusForClick(clickArm.target);
+      await primaryClick(
+        clickArm.target,
+        action === 'doubleClick' ? { ...mouse, clickCount: 2 } : mouse
+      );
+      return { ok: true };
+    }
+    case 'hoverClick': {
+      const clickArm = clickTargetArm(dom);
+      if (!clickArm.ok) return { ok: false, refusal: clickArm };
+      const applied = await forcePseudoState(dom, 'hover', {
+        ...forcedHoverTiming(params),
+        registry: revealSource,
+        afterMark: () => dispatchHoverEnterChain(clickArm.target, mouse),
+      });
+      onHoverApplied(applied);
+      focusForClick(clickArm.target);
+      await primaryClick(clickArm.target, mouse);
+      return { ok: true };
+    }
+    case 'hover': {
+      const applied = await forcePseudoState(dom, 'hover', {
+        ...forcedHoverTiming(params),
+        registry: revealSource,
+        afterMark: () => dispatchHoverEnterChain(dom, mouse),
+      });
+      onHoverApplied(applied);
+      return { ok: true };
+    }
+    case 'rightClick':
+      dispatchRightClick(dom, mouse);
+      return { ok: true };
+    case 'middleClick':
+      dispatchMiddleClick(dom, mouse);
+      return { ok: true };
+  }
+}
+
+/**
  * The relay's `executeElementAction` arm for a geometry element, through the
  * SAME {@link geometryElementArm} the executor uses: its own custom action
- * runs its handler; a built-in verb is the typed element-kind refusal; a
- * custom action on an entity whose reading says `hidden` is refused as not
- * visible. The preconditions come from the reading — the host canvas's
- * visibility and disabled state are never consulted, and nothing is ever
- * dispatched against it.
+ * runs its handler; a pointer verb on an entity with a `pointerTarget` reader
+ * runs the relay's own pointer verb on the host canvas at the reader's point
+ * (`params.position`, the caller's other params kept) and reports that point
+ * as `pointerTarget`; a reader refusal answers `success: false` with the
+ * reader's `code` hoisted and nothing dispatched; any other built-in verb is
+ * the typed element-kind refusal; a custom action on an entity whose reading
+ * says `hidden` is refused as not visible. The preconditions come from the
+ * reading — the host canvas's visibility and disabled state are never
+ * consulted.
  */
 async function executeGeometryElementAction(
   id: string,
@@ -779,10 +865,24 @@ async function executeGeometryElementAction(
   action: string,
   params: Record<string, unknown> | undefined,
   startTime: number,
-  snapshotFreshness: SnapshotFreshness | undefined
+  snapshotFreshness: SnapshotFreshness | undefined,
+  revealSource: ForcedPseudoElementSource
 ) {
   const arm = geometryElementArm(el, action);
   if (!arm.ok) {
+    if (arm.refusal === 'geometry-pointer') {
+      // The reader's own code (`entity_occluded`, …), hoisted as a component
+      // refusal's is; its fields ride in `context`. Nothing was dispatched.
+      const failure = createActionFailure(id, 'ACTION_REJECTED', arm.message, startTime);
+      return {
+        ...failure,
+        code: arm.code,
+        failureDetails: {
+          ...failure.failureDetails,
+          context: { action, refusal: arm.refusal, code: arm.code, ...arm.fields },
+        },
+      };
+    }
     if (arm.refusal === 'not-rendered') {
       return createActionFailure(
         id,
@@ -802,6 +902,17 @@ async function executeGeometryElementAction(
       );
     }
     return createKindRefusalFailure(id, action, arm, startTime);
+  }
+  if ('pointer' in arm) {
+    return executeGeometryPointerArm(
+      id,
+      action as GeometryPointerVerb,
+      arm.pointer,
+      params,
+      startTime,
+      snapshotFreshness,
+      revealSource
+    );
   }
   const gate = gateActionParams(arm.paramSchema, params, getDefaultParamValidationMode(), {
     action,
@@ -844,6 +955,62 @@ async function executeGeometryElementAction(
       ...released,
     };
   }
+}
+
+/**
+ * A geometry element's pointer arm on the relay: the verb on the host canvas
+ * at the reader's point, through {@link dispatchRelayPointerVerb}. From the
+ * reader's answer to the first dispatched event nothing waits on a timer or a
+ * frame for the four clicks; `hover` / `hoverClick` that REPLACE a held hover
+ * first release it, which waits a frame (`forced-hover.ts` `settleAfter`).
+ */
+async function executeGeometryPointerArm(
+  id: string,
+  action: GeometryPointerVerb,
+  pointer: GeometryPointerArm['pointer'],
+  params: Record<string, unknown> | undefined,
+  startTime: number,
+  snapshotFreshness: SnapshotFreshness | undefined,
+  revealSource: ForcedPseudoElementSource
+) {
+  let forcedHover: ForcedHoverActionReport | undefined;
+  const released = async () => {
+    const heldRelease = await releaseHeldAfterDispatch(action);
+    if (heldRelease) forcedHover = { ...forcedHover, released: heldRelease };
+  };
+  try {
+    const out = await dispatchRelayPointerVerb(
+      pointer.host,
+      action,
+      { ...params, position: pointer.position },
+      revealSource,
+      (applied) => {
+        forcedHover = { applied };
+      }
+    );
+    // A refusal touched nothing, so it keeps a held hover.
+    if (!out.ok) return createKindRefusalFailure(id, action, out.refusal, startTime);
+  } catch (err) {
+    await released();
+    const failure = createActionFailure(
+      id,
+      'ACTION_REJECTED',
+      `Action failed: ${(err as Error).message}`,
+      startTime
+    );
+    return { ...failure, ...(forcedHover ? { forcedHover } : {}) };
+  }
+  await released();
+  return {
+    success: true,
+    action,
+    elementId: id,
+    snapshotFreshness,
+    ...(forcedHover ? { forcedHover } : {}),
+    pointerTarget: pointer.target,
+    durationMs: performance.now() - startTime,
+    timestamp: Date.now(),
+  };
 }
 
 /**
@@ -2201,7 +2368,8 @@ export async function executeCommand(
             request.action,
             request.params,
             startTime,
-            snapshotFreshness
+            snapshotFreshness,
+            revealSourceOf(registry)
           );
         }
         const domEl = (el.element ?? null) as HTMLElement | null;
@@ -2360,51 +2528,25 @@ export async function executeCommand(
         }
 
         switch (request.action) {
-          case 'click': {
-            // A `<details>` toggles only through its `<summary>`. A refusal
-            // touched nothing, so it keeps a held hover, as the executor's does.
-            const clickArm = clickTargetArm(dom);
-            if (!clickArm.ok)
-              return refuse(createKindRefusalFailure(id, 'click', clickArm, startTime));
-            // The shared primary-click sequence (`control/pointer-input.ts`) at
-            // `params.position` (the centre when unset), after the relay's
-            // focus — the executor's click, plus the focus a real press gives.
-            focusForClick(clickArm.target);
-            await primaryClick(clickArm.target, request.params as MouseAction | undefined);
-            break;
-          }
-          case 'hoverClick': {
-            // Composite reveal-then-click for a control whose interactivity is
-            // gated behind a CSS `:hover` / Tailwind `group-hover` rule (the
-            // runner's `ZoneHoverActions` toolbar is the canonical case: its
-            // buttons are `pointer-events:none` until a `.group` ancestor is
-            // hovered). The same primitive as the executor's
-            // `performHoverClick`: force the real CSS `:hover` state on the
-            // target and its ancestors (`forced-hover.ts`), send the enter
-            // events and the pointer move for JS-driven reveals, wait for the
-            // transitions it started, then click as `click` does — the hover
-            // and the click at one point. `hoverClick` is write-class, so the
-            // hold is released when it completes (the `finally` after this
-            // switch).
-            const mouse = request.params as MouseAction | undefined;
-            // The click arm first, as the executor's `performHoverClick` takes
-            // it: a `<details>` is clicked through its `<summary>`, and refused
-            // without one. The refusal runs BEFORE the hover is forced, so it
-            // changes nothing on the page.
-            const clickArm = clickTargetArm(dom);
-            if (!clickArm.ok)
-              return refuse(createKindRefusalFailure(id, 'hoverClick', clickArm, startTime));
-            const applied = await forcePseudoState(dom, 'hover', {
-              ...forcedHoverTiming(request.params),
-              registry: revealSource,
-              afterMark: () => dispatchHoverEnterChain(clickArm.target, mouse),
-            });
-            forcedHover = { applied };
-            // The click is dispatched on the element, which a dispatched event
-            // reaches whatever its `pointer-events` — the safety net for a
-            // hover rule in a sheet the page cannot read.
-            focusForClick(clickArm.target);
-            await primaryClick(clickArm.target, mouse);
+          case 'click':
+          case 'hoverClick':
+          case 'hover':
+          case 'doubleClick':
+          case 'rightClick':
+          case 'middleClick': {
+            // The six pointer verbs, one path shared with a geometry element's
+            // pointer arm (`dispatchRelayPointerVerb`).
+            const out = await dispatchRelayPointerVerb(
+              dom,
+              request.action,
+              request.params,
+              revealSource,
+              (applied) => {
+                forcedHover = { applied };
+              }
+            );
+            if (!out.ok)
+              return refuse(createKindRefusalFailure(id, request.action, out.refusal, startTime));
             break;
           }
           case 'focus': {
@@ -2433,21 +2575,6 @@ export async function executeCommand(
           case 'blur':
             dom.blur();
             break;
-          case 'hover': {
-            // Force the real CSS `:hover` state and HOLD it (until `unhover`,
-            // the next hover, a dispatched write-class action, or `holdMs`);
-            // the enter events and the pointer move, at `params.position` (the
-            // centre when unset), cover JS-driven reveals and canvas hover
-            // handlers. Same primitive as the executor's `hover`.
-            const aim = request.params as MouseAction | undefined;
-            const applied = await forcePseudoState(dom, 'hover', {
-              ...forcedHoverTiming(request.params),
-              registry: revealSource,
-              afterMark: () => dispatchHoverEnterChain(dom, aim),
-            });
-            forcedHover = { applied };
-            break;
-          }
           case 'unhover':
             // Releases the single forced hover, whichever element it names;
             // `released: false` when nothing was held.
@@ -2589,27 +2716,6 @@ export async function executeCommand(
             arm.apply();
             break;
           }
-          case 'doubleClick': {
-            // Two clicks (`detail` 1, then 2) and the `dblclick` after the
-            // second, at `params.position`: the click sequence with a click
-            // count of 2, as the executor's `performDoubleClick`, behind the
-            // same click arm.
-            const clickArm = clickTargetArm(dom);
-            if (!clickArm.ok)
-              return refuse(createKindRefusalFailure(id, 'doubleClick', clickArm, startTime));
-            focusForClick(clickArm.target);
-            await primaryClick(clickArm.target, {
-              ...(request.params as MouseAction | undefined),
-              clickCount: 2,
-            });
-            break;
-          }
-          case 'rightClick':
-            dispatchRightClick(dom, request.params as MouseAction | undefined);
-            break;
-          case 'middleClick':
-            dispatchMiddleClick(dom, request.params as MouseAction | undefined);
-            break;
           case 'type': {
             const arm = typeArm(dom);
             if (!arm.ok)

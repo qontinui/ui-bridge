@@ -18,6 +18,14 @@ import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { enableDevControls, resetDevControlsForTest } from '../core/dev-controls';
 import type { CustomAction } from '../core/types';
 import { READING_STATE_RECT, makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
+import { GEOMETRY_POINTER_VERBS } from '../core/geometry-element';
+import { __resetForcedPseudoStateForTest } from '../control/forced-hover';
+import {
+  POINTER_TARGET,
+  expectedAtTarget,
+  makePointerHost,
+  type HostEvent,
+} from '../core/__fixtures__/geometry-pointer';
 
 /** What `getPageSummary` handed the summary generator, per call: id and tag. */
 const { summaryInputs } = vi.hoisted(() => ({
@@ -492,5 +500,109 @@ describe('relay executeCommand — geometry-backed elements', () => {
         matchedId(await wait({ selector: { id: 'plot-noclick' }, condition: 'clickable' }))
       ).toBeNull();
     });
+  });
+});
+
+/**
+ * Pointer verbs on an entity row through the relay (plan
+ * `2026-12-06-game-bridge-followups-scene-adapter` Phase 1, D4): the relay's own
+ * pointer verbs on the host canvas at the reader's point.
+ */
+describe('relay executeCommand — geometry pointer verbs', () => {
+  let host: HTMLCanvasElement;
+  let events: HostEvent[];
+
+  beforeEach(() => {
+    resetGlobalRegistry();
+    ({ host, events } = makePointerHost());
+  });
+
+  afterEach(async () => {
+    await __resetForcedPseudoStateForTest();
+    resetGlobalRegistry();
+    document.body.innerHTML = '';
+  });
+
+  for (const verb of GEOMETRY_POINTER_VERBS) {
+    it(`${verb} delivers its sequence on the host at the reader's point and reports it`, async () => {
+      const asked: string[] = [];
+      getGlobalRegistry().registerElement('plot-p', host, {
+        geometry: () => reading(),
+        pointerTarget: (v) => {
+          asked.push(v);
+          return { ok: true, ...POINTER_TARGET, detail: { sample: 'grid', index: 3 } };
+        },
+      });
+
+      const res = await run('executeElementAction', {
+        id: 'plot-p',
+        request: { action: verb, params: { holdMs: 1000 } },
+      });
+
+      expect(res.success).toBe(true);
+      expect(asked).toEqual([verb]);
+      expect(events).toEqual(expectedAtTarget(verb));
+      expect(res.pointerTarget).toEqual({
+        ...POINTER_TARGET,
+        detail: { sample: 'grid', index: 3 },
+      });
+    });
+  }
+
+  it("a reader refusal answers success: false with the reader's code, and dispatches nothing", async () => {
+    getGlobalRegistry().registerElement('plot-r', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: false,
+        code: 'entity_offscreen',
+        message: 'the entity is outside the camera frustum',
+      }),
+    });
+
+    const res = await run('executeElementAction', { id: 'plot-r', request: { action: 'click' } });
+
+    expect(res.success).toBe(false);
+    expect(res.code).toBe('entity_offscreen');
+    expect(res.error).toBe('the entity is outside the camera frustum');
+    expect(res.failureDetails?.context).toMatchObject({
+      refusal: 'geometry-pointer',
+      code: 'entity_offscreen',
+    });
+    expect(res.pointerTarget).toBeUndefined();
+    expect(events).toEqual([]);
+  });
+
+  it('a custom action named click still runs its handler, and the reader is never asked', async () => {
+    const calls: unknown[] = [];
+    let asked = 0;
+    getGlobalRegistry().registerElement('plot-c', host, {
+      geometry: () => reading(),
+      customActions: { click: recordingAction('click', calls, { handled: true }) },
+      pointerTarget: () => {
+        asked += 1;
+        return { ok: true, ...POINTER_TARGET };
+      },
+    });
+
+    const res = await run('executeElementAction', {
+      id: 'plot-c',
+      request: { action: 'click', params: { a: 1 } },
+    });
+
+    expect(res.success).toBe(true);
+    expect(res.result).toEqual({ handled: true });
+    expect(calls).toEqual([{ a: 1 }]);
+    expect(asked).toBe(0);
+    expect(events).toEqual([]);
+  });
+
+  it('a row without a reader keeps the element-kind refusal', async () => {
+    getGlobalRegistry().registerElement('plot-n', host, { geometry: () => reading() });
+
+    const res = await run('executeElementAction', { id: 'plot-n', request: { action: 'click' } });
+
+    expect(res.success).toBe(false);
+    expect(res.failureDetails?.context?.refusal).toBe('element-kind');
+    expect(events).toEqual([]);
   });
 });

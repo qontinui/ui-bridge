@@ -41,6 +41,7 @@ export type {
 export type { SceneCameraFrameParams, SceneCameraFrameResult } from './registry/camera-frame';
 export type { SceneComponentAction } from './registry/runtimes';
 export type { PickResult } from './geometry/picking';
+export type { ScenePointerTarget } from './geometry/pointer-target';
 export type {
   DomOcclusion,
   SceneActionEffect,

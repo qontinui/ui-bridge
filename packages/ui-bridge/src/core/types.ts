@@ -975,6 +975,47 @@ export interface GeometryReading {
 }
 
 /**
+ * The pointer verbs a geometry-backed element with a
+ * {@link RegisteredElement.pointerTarget} reader dispatches on its host, at
+ * the point the reader answers (plan
+ * `2026-12-06-game-bridge-followups-scene-adapter` D4).
+ */
+export type GeometryPointerVerb =
+  | 'click'
+  | 'doubleClick'
+  | 'rightClick'
+  | 'middleClick'
+  | 'hover'
+  | 'hoverClick';
+
+/**
+ * What a geometry-backed element's pointer reader answers for one verb.
+ *
+ * - `ok: true`: dispatch at `(x, y)`, in CSS px from the HOST's border-box
+ *   top-left (the origin of `params.position`). `detail` is the reader's own
+ *   account of the point, returned to the caller as given.
+ * - `ok: false`: nothing is dispatched; the action answers `success: false`
+ *   with `code` hoisted to the response's `code` and `fields` beside it in
+ *   `failureDetails.context`.
+ *
+ * @example
+ * ```ts
+ * import type { GeometryPointerTarget } from '@qontinui/ui-bridge';
+ *
+ * const hit: GeometryPointerTarget = { ok: true, x: 120, y: 65, detail: { sample: 'centre' } };
+ * const miss: GeometryPointerTarget = {
+ *   ok: false,
+ *   code: 'entity_occluded',
+ *   message: 'every candidate point is covered',
+ *   fields: { by: 'occluder-wall' },
+ * };
+ * ```
+ */
+export type GeometryPointerTarget =
+  | { ok: true; x: number; y: number; detail?: Record<string, unknown> }
+  | { ok: false; code: string; message: string; fields?: Record<string, unknown> };
+
+/**
  * A UI element registered with the bridge
  */
 export interface RegisteredElement {
@@ -995,6 +1036,15 @@ export interface RegisteredElement {
    * replace every measurement of {@link RegisteredElement.element}.
    */
   geometry?: () => GeometryReading;
+  /**
+   * The pointer reader of a geometry-backed element: where on its host a
+   * pointer verb ({@link GeometryPointerVerb}) lands, or why it cannot. Present
+   * only beside {@link RegisteredElement.geometry}. With it, the six pointer
+   * verbs dispatch on the host canvas at the point it answers; without it they
+   * are the element-kind refusal. Called once per dispatched verb, immediately
+   * before the dispatch.
+   */
+  pointerTarget?: (verb: GeometryPointerVerb) => GeometryPointerTarget;
   /**
    * What a geometry-backed element is in its app's domain (`plot`,
    * `building`, …), as registered. Stored RAW: it is §4.6 content-bearing and
@@ -1855,6 +1905,13 @@ export interface ActionResponse {
    * See `core/snapshot-signature.ts`.
    */
   snapshotFreshness?: SnapshotFreshness;
+  /**
+   * Where a pointer verb on a geometry-backed element landed: the point its
+   * `pointerTarget` reader answered, in CSS px from the host's border-box
+   * top-left, plus the reader's `detail`. Present only on a pointer verb
+   * dispatched through that reader.
+   */
+  pointerTarget?: { x: number; y: number; detail?: Record<string, unknown> };
 }
 
 /**

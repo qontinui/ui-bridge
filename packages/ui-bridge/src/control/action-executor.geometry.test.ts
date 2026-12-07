@@ -21,6 +21,14 @@ import { UIBridgeRegistry } from '../core/registry';
 import type { CustomAction, ElementState, GeometryReading } from '../core/types';
 import { READING_STATE_RECT, makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
 import { DefaultActionExecutor } from './action-executor';
+import { GEOMETRY_POINTER_VERBS } from '../core/geometry-element';
+import { __resetForcedPseudoStateForTest } from './forced-hover';
+import {
+  POINTER_TARGET,
+  expectedAtTarget,
+  makePointerHost,
+  type HostEvent,
+} from '../core/__fixtures__/geometry-pointer';
 import type { FindRequest } from './types';
 
 /** A custom action whose handler records its params and answers `answer`. */
@@ -456,5 +464,132 @@ describe('geometry readings the executor reports are never defaults', () => {
       rect: { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 },
       visibilityReason: 'unmeasured',
     });
+  });
+});
+
+/**
+ * Pointer verbs on an entity row (plan
+ * `2026-12-06-game-bridge-followups-scene-adapter` Phase 1, D4): a row whose
+ * registration carries a `pointerTarget` reader takes the six pointer verbs on
+ * its host canvas, at the point the reader answers, through the executor's own
+ * DOM verb path; a reader refusal dispatches nothing.
+ */
+describe('DefaultActionExecutor — geometry pointer verbs', () => {
+  let registry: UIBridgeRegistry;
+  let executor: DefaultActionExecutor;
+  let host: HTMLCanvasElement;
+  let events: HostEvent[];
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    executor = new DefaultActionExecutor(registry);
+    ({ host, events } = makePointerHost());
+  });
+
+  afterEach(async () => {
+    await __resetForcedPseudoStateForTest();
+    document.body.innerHTML = '';
+  });
+
+  for (const verb of GEOMETRY_POINTER_VERBS) {
+    it(`${verb} delivers its sequence on the host at the reader's point and reports it`, async () => {
+      const asked: string[] = [];
+      registry.registerElement('plot-p', host, {
+        geometry: () => reading(),
+        pointerTarget: (v) => {
+          asked.push(v);
+          return { ok: true, ...POINTER_TARGET, detail: { sample: 'centre' } };
+        },
+      });
+
+      const res = await executor.executeAction('plot-p', {
+        action: verb,
+        params: { holdMs: 1000 },
+      });
+
+      expect(res.success).toBe(true);
+      expect(asked).toEqual([verb]);
+      expect(events).toEqual(expectedAtTarget(verb));
+      expect(res.pointerTarget).toEqual({ ...POINTER_TARGET, detail: { sample: 'centre' } });
+    });
+  }
+
+  it("a reader refusal answers success: false with the reader's code, and dispatches nothing", async () => {
+    registry.registerElement('plot-r', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: false,
+        code: 'entity_occluded',
+        message: 'every candidate point is covered',
+        fields: { by: 'occluder-wall' },
+      }),
+    });
+
+    const res = await executor.executeAction('plot-r', { action: 'click' });
+
+    expect(res.success).toBe(false);
+    expect(res.code).toBe('entity_occluded');
+    expect(res.error).toBe('every candidate point is covered');
+    expect(res.failureDetails?.context).toMatchObject({
+      refusal: 'geometry-pointer',
+      code: 'entity_occluded',
+      by: 'occluder-wall',
+    });
+    expect(res.pointerTarget).toBeUndefined();
+    expect(events).toEqual([]);
+  });
+
+  it('a custom action named click still runs its handler, and the reader is never asked', async () => {
+    const calls: unknown[] = [];
+    let asked = 0;
+    registry.registerElement('plot-c', host, {
+      geometry: () => reading(),
+      customActions: { click: recordingAction('click', calls, { handled: true }) },
+      pointerTarget: () => {
+        asked += 1;
+        return { ok: true, ...POINTER_TARGET };
+      },
+    });
+
+    const res = await executor.executeAction('plot-c', { action: 'click', params: { a: 1 } });
+
+    expect(res.success).toBe(true);
+    expect(res.result).toEqual({ handled: true });
+    expect(calls).toEqual([{ a: 1 }]);
+    expect(asked).toBe(0);
+    expect(events).toEqual([]);
+  });
+
+  it('a row without a reader keeps the element-kind refusal', async () => {
+    registry.registerElement('plot-n', host, { geometry: () => reading() });
+
+    const res = await executor.executeAction('plot-n', { action: 'click' });
+
+    expect(res.success).toBe(false);
+    expect(res.failureDetails?.context?.refusal).toBe('element-kind');
+    expect(events).toEqual([]);
+  });
+
+  it('a row registered with a reader and no actions advertises the six pointer verbs', () => {
+    const withReader = registry.registerElement('plot-a', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({ ok: true, ...POINTER_TARGET }),
+    });
+    const without = registry.registerElement('plot-b', host, { geometry: () => reading() });
+
+    expect(withReader.actions).toEqual([
+      'click',
+      'doubleClick',
+      'rightClick',
+      'middleClick',
+      'hover',
+      'hoverClick',
+    ]);
+    expect(without.actions).toEqual([]);
+    expect(() =>
+      registry.registerElement('dom-x', document.createElement('div'), {
+        pointerTarget: () => ({ ok: true, x: 0, y: 0 }),
+      })
+    ).toThrow(/pass it with geometry/);
   });
 });

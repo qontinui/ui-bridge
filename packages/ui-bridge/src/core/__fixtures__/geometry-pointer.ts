@@ -1,0 +1,79 @@
+/**
+ * Test-only: the pointer half of a geometry scene (plan
+ * `2026-12-06-game-bridge-followups-scene-adapter`, Phase 1). A host canvas
+ * whose rect is NOT at the origin, so a point read off the wrong origin shows,
+ * a recorder of every pointer and mouse event the host receives with its
+ * client point, and the sequence each pointer verb delivers there.
+ */
+
+import type { GeometryPointerVerb } from '../types';
+import { makeSceneHost } from './geometry-scene';
+
+/** The pointer host's rect: offset from the viewport origin. */
+export const POINTER_HOST_RECT = { x: 30, y: 20, width: 800, height: 600 } as const;
+
+/** The point every reader in these tests answers, from the host's top-left. */
+export const POINTER_TARGET = { x: 60, y: 40 } as const;
+
+/** {@link POINTER_TARGET} in viewport coordinates: the host's top-left plus the point. */
+export const POINTER_CLIENT = {
+  x: POINTER_HOST_RECT.x + POINTER_TARGET.x,
+  y: POINTER_HOST_RECT.y + POINTER_TARGET.y,
+} as const;
+
+/** The events a pointer verb delivers to the host, in order (`control/pointer-input.ts`). */
+const CLICK = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+const HOVER = [
+  'pointerover',
+  'mouseover',
+  'pointerenter',
+  'mouseenter',
+  'pointermove',
+  'mousemove',
+];
+export const POINTER_SEQUENCES: Record<GeometryPointerVerb, string[]> = {
+  click: CLICK,
+  doubleClick: [...CLICK, ...CLICK, 'dblclick'],
+  rightClick: ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'contextmenu'],
+  middleClick: ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'auxclick'],
+  hover: HOVER,
+  hoverClick: [...HOVER, ...CLICK],
+};
+
+const RECORDED = [...new Set(Object.values(POINTER_SEQUENCES).flat())];
+
+/** One event the host received: its type and client point. */
+export interface HostEvent {
+  type: string;
+  x: number;
+  y: number;
+}
+
+/** A host canvas at {@link POINTER_HOST_RECT}, and the events it receives. */
+export function makePointerHost(): { host: HTMLCanvasElement; events: HostEvent[] } {
+  const host = makeSceneHost();
+  const r = POINTER_HOST_RECT;
+  host.getBoundingClientRect = () =>
+    ({
+      ...r,
+      top: r.y,
+      left: r.x,
+      right: r.x + r.width,
+      bottom: r.y + r.height,
+      toJSON: () => ({}),
+    }) as DOMRect;
+  const events: HostEvent[] = [];
+  for (const type of RECORDED) {
+    host.addEventListener(type, (e) => {
+      if (e.target !== host) return;
+      const m = e as MouseEvent;
+      events.push({ type, x: m.clientX, y: m.clientY });
+    });
+  }
+  return { host, events };
+}
+
+/** The events `verb` delivers at {@link POINTER_CLIENT}. */
+export function expectedAtTarget(verb: GeometryPointerVerb): HostEvent[] {
+  return POINTER_SEQUENCES[verb].map((type) => ({ type, ...POINTER_CLIENT }));
+}
