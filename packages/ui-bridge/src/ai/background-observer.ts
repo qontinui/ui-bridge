@@ -164,7 +164,9 @@ export class BackgroundObserver {
         // Uncapped: concurrent attribution must see every change, not the
         // first 20 the display cap keeps.
         const diff = computeDiff(this.lastSnapshot, snapshot, { maxModifications: Infinity });
-        isSignificant = hasSignificantChanges(diff);
+        // A contributor's digest (a running scene's ticks) is not a change an
+        // action window is attributed to.
+        isSignificant = hasSignificantChanges(diff, { contributions: false });
         isRealChange = isSignificant;
         if (isRealChange) changes = concurrentChangesOf(diff, this.lastSnapshot, snapshot);
       } else {

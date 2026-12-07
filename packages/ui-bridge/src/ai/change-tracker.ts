@@ -38,6 +38,13 @@ import type {
 } from './types';
 import type { ControlSnapshot } from '../control/types';
 import { computeDiff, hasSignificantChanges } from './semantic-diff';
+
+/**
+ * Semantic contribution changes do not count here: a running scene's digest
+ * moves on every tick, and counting it would keep an action from settling.
+ * `GET /ai/diff` reports them.
+ */
+const ELEMENTS_ONLY = { contributions: false } as const;
 import { truncateCodePoints } from '../core/text';
 import { answersToNamedType } from '../core/element-kind';
 import type { SemanticDiffConfig } from './semantic-diff';
@@ -616,7 +623,7 @@ export class ChangeTracker {
   private matchesPredicate(diff: SemanticDiff, predicate: ChangePredicate): boolean {
     // anySignificantChange
     if (predicate.anySignificantChange) {
-      if (hasSignificantChanges(diff)) return true;
+      if (hasSignificantChanges(diff, ELEMENTS_ONLY)) return true;
     }
 
     // elementAppeared
@@ -832,7 +839,7 @@ export class ChangeTracker {
         ? this.computeScopedDiff(lastSnapshot, currentSnapshot, scope)
         : computeDiff(lastSnapshot, currentSnapshot, this.config.diffConfig);
 
-      if (hasSignificantChanges(incrementalDiff)) {
+      if (hasSignificantChanges(incrementalDiff, ELEMENTS_ONLY)) {
         stableMs = 0;
         const { appeared, disappeared, modified } = incrementalDiff.changes;
 
@@ -939,7 +946,7 @@ export class ChangeTracker {
     };
 
     // No changes at all
-    if (!hasSignificantChanges(diff)) {
+    if (!hasSignificantChanges(diff, ELEMENTS_ONLY)) {
       return {
         category: 'no-op',
         confidence: 1.0,

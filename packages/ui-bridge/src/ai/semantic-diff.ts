@@ -502,14 +502,25 @@ export function createDiffManager(config?: Partial<SemanticDiffConfig>): Semanti
 }
 
 /**
- * Utility: Check if any significant changes occurred
+ * Utility: Check if any significant changes occurred.
+ *
+ * A semantic contribution change counts unless `options.contributions` is
+ * `false`. The settle and attribution loops (`ChangeTracker`,
+ * `BackgroundObserver`) pass `false`: a contributor such as a running 3D scene
+ * changes its digest on every tick by design, and counting that would keep an
+ * action from ever settling. `GET /ai/diff` counts it.
  */
-export function hasSignificantChanges(diff: SemanticDiff): boolean {
+export function hasSignificantChanges(
+  diff: SemanticDiff,
+  options: { contributions?: boolean } = {}
+): boolean {
   if (diff.changes.appeared.length > 0) return true;
   if (diff.changes.disappeared.length > 0) return true;
   if (diff.changes.modified.some((m) => m.significant)) return true;
   if (diff.pageChanges?.urlChanged) return true;
-  if ((diff.contributionChanges?.length ?? 0) > 0) return true;
+  if (options.contributions !== false && (diff.contributionChanges?.length ?? 0) > 0) {
+    return true;
+  }
   if (diff.contentChanges) {
     const cc = diff.contentChanges;
     if (cc.textChanges.length > 0) return true;

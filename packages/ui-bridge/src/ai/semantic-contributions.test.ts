@@ -13,6 +13,8 @@ import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { computeDiff, describeDiff, hasSignificantChanges } from './semantic-diff';
 import { SemanticSnapshotManager } from './semantic-snapshot';
 import type { SemanticContribution, SemanticSnapshot } from './types';
+import { ChangeTracker, type ChangeTrackerDeps } from './change-tracker';
+import type { ControlSnapshot } from '../control/types';
 
 type Envelope<T> = { success: boolean; data?: T; error?: string };
 
@@ -183,5 +185,41 @@ describe('contributionChanges in the semantic diff', () => {
 
     expect(unchanged.data).not.toHaveProperty('contributionChanges');
     expect(changed.data?.contributionChanges?.map((c) => c.name)).toEqual(['scene:city']);
+  });
+});
+
+describe('contribution changes do not hold an action unsettled', () => {
+  it('hasSignificantChanges ignores them when asked to, and counts them by default', () => {
+    const diff = computeDiff(
+      snapshotWith({ 'scene:city': contribution('d1') }),
+      snapshotWith({ 'scene:city': contribution('d2') })
+    );
+    expect(hasSignificantChanges(diff)).toBe(true);
+    expect(hasSignificantChanges(diff, { contributions: false })).toBe(false);
+  });
+
+  it('executeWithDiff settles while a contributor changes its digest on every snapshot', async () => {
+    // A running scene: its digest carries the world tick, so it moves on
+    // every read, while no element changes.
+    let tick = 0;
+    const tracker = new ChangeTracker({
+      snapshotManager: {
+        createSnapshot: () => snapshotWith({ 'scene:city': contribution(`tick-${tick++}`) }),
+      } as unknown as SemanticSnapshotManager,
+      idleDetector: null,
+      createControlSnapshot: () => ({}) as ControlSnapshot,
+      executeElementAction: async () => ({ success: true }),
+      executeNLAction: async () => ({ success: true }),
+      refreshElements: () => undefined,
+    } as unknown as ChangeTrackerDeps);
+    const result = await tracker.executeWithDiff({
+      elementAction: { elementId: 'save', action: 'click' },
+      settleMinStable: 20,
+      timelineInterval: 5,
+      settleTimeout: 1000,
+    });
+    expect(tick).toBeGreaterThan(3);
+    expect(result.settleTimedOut).toBeFalsy();
+    expect(result.timeline!.summary.settleMs.status).toBe('measured');
   });
 });

@@ -79,7 +79,11 @@ manager you build yourself reads them only when given a `contributionSource`:
 The key is absent when no contributor answered; a contributor that throws is
 left out. The diff lists `contributionChanges: [{ name, before, after, changedFacts }]`
 for each contributor whose `digest` changed (or that appeared or disappeared),
-and `hasSignificantChanges` counts them. Core serves what a contributor
+and `hasSignificantChanges` counts them unless called with
+`{ contributions: false }`. The change tracker (action settle, `waitForChange`,
+the timeline) and the background observer pass `false`: a running scene's
+digest moves every tick, and counting it would keep an action from settling.
+Core serves what a contributor
 returns: redacting its own content is the contributor's job.
 
 Transports: the in-process server (`createHandlers`, `createAIHandlers`) and
