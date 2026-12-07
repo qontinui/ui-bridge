@@ -18,6 +18,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bootInjected, settleInjectedCase } from '../injected/injected-case-fence';
 import {
   checkNavigationTarget,
   checkNavigationUrl,
@@ -274,7 +275,8 @@ function tab(relay: CommandRelay, answer: unknown) {
 const NAVIGATED = { navigated: true, route: { name: 'Settings', path: '/settings' } };
 
 describe('the relay pageNavigate (its relay-only FORMAT rule kept)', () => {
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     for (const relay of relays.splice(0)) relay.destroy();
   });
 
@@ -300,7 +302,8 @@ describe('the relay pageNavigate (its relay-only FORMAT rule kept)', () => {
 });
 
 describe('the relay navigateByAdapter (refuses before relaying)', () => {
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     for (const relay of relays.splice(0)) relay.destroy();
   });
 
@@ -356,7 +359,8 @@ describe("the page's navigateByAdapter (exec mode) and the in-process handler", 
     delete window.__uiBridgeInjectedConfig;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     delete window.__uiBridgeInjected;
     delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
     setGlobalRegistry(new UIBridgeRegistry());
@@ -370,7 +374,7 @@ describe("the page's navigateByAdapter (exec mode) and the in-process handler", 
         navigationAdapter: adapter,
       };
       vi.resetModules();
-      await import('../injected/bootstrap');
+      await bootInjected(() => import('../injected/bootstrap'));
       const answer = await window.__uiBridgeInjected!.execute('navigateByAdapter', { page: url });
       if (withAdapter !== undefined) {
         expect(answer).toMatchObject({
@@ -466,7 +470,8 @@ describe('pageNavigate on the page (exec mode) and in-process: one gate', () => 
     delete window.__uiBridgeInjectedConfig;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     location?.restore();
     location = undefined;
     delete window.__uiBridgeInjected;
@@ -476,7 +481,7 @@ describe('pageNavigate on the page (exec mode) and in-process: one gate', () => 
 
   async function pageExecute(url: string) {
     vi.resetModules();
-    await import('../injected/bootstrap');
+    await bootInjected(() => import('../injected/bootstrap'));
     return window.__uiBridgeInjected!.execute('pageNavigate', { url });
   }
 
@@ -644,7 +649,8 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
     delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     location?.restore();
     location = undefined;
     delete window.__uiBridgeInjected;
@@ -657,7 +663,7 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
     async (base) => {
       location = stubLocation(base);
       vi.resetModules();
-      await import('../injected/bootstrap');
+      await bootInjected(() => import('../injected/bootstrap'));
       const api = window.__uiBridgeInjected!;
       expect(await api.execute('navigateByAdapter', { page: 'settings' })).toMatchObject({
         navigated: true,
@@ -700,7 +706,7 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
     async (base) => {
       location = stubLocation(base);
       vi.resetModules();
-      await import('../injected/bootstrap');
+      await bootInjected(() => import('../injected/bootstrap'));
       expect(
         await window.__uiBridgeInjected!.execute('navigateByAdapter', { page: 'httpbin' })
       ).toMatchObject({ navigated: true });
@@ -723,7 +729,7 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
     async (base) => {
       location = stubLocation(base);
       vi.resetModules();
-      await import('../injected/bootstrap');
+      await bootInjected(() => import('../injected/bootstrap'));
       const registry = new UIBridgeRegistry();
       const handlers = createHandlers(
         registry as unknown as RegistryLike,
@@ -750,7 +756,7 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
         navigationAdapter: adapter,
       };
       vi.resetModules();
-      await import('../injected/bootstrap');
+      await bootInjected(() => import('../injected/bootstrap'));
       const api = window.__uiBridgeInjected!;
       expect(await api.execute('navigateByAdapter', { page: 'settings' })).toEqual(NAVIGATED);
       expect(await api.execute('navigateByAdapter', { page: 'javascript:x' })).toMatchObject({
@@ -801,7 +807,8 @@ const PAGE_REFUSAL = 'navigateByAdapter: "page" must be a non-empty string';
 describe('navigateByAdapter: a whitespace-only page is the payload error, on every site', () => {
   const pages = [' ', '   ', TAB, ` ${TAB} `];
 
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     delete window.__uiBridgeInjected;
     delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
     setGlobalRegistry(new UIBridgeRegistry());
@@ -812,7 +819,7 @@ describe('navigateByAdapter: a whitespace-only page is the payload error, on eve
     'page (exec mode): %j',
     async (page) => {
       vi.resetModules();
-      await import('../injected/bootstrap');
+      await bootInjected(() => import('../injected/bootstrap'));
       expect(await window.__uiBridgeInjected!.execute('navigateByAdapter', { page })).toMatchObject(
         {
           success: false,
@@ -877,7 +884,8 @@ describe('pageNavigate never hands on a derived path that changes origin', () =>
   const EVIL = '/x/..//evil.test/p';
   let location: ReturnType<typeof stubLocation> | undefined;
 
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     location?.restore();
     location = undefined;
     delete window.__uiBridgeInjected;
@@ -890,7 +898,7 @@ describe('pageNavigate never hands on a derived path that changes origin', () =>
       (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = { navigateHandler };
     }
     vi.resetModules();
-    await import('../injected/bootstrap');
+    await bootInjected(() => import('../injected/bootstrap'));
     return window.__uiBridgeInjected!;
   }
 
@@ -961,7 +969,8 @@ describe('pageNavigate never hands on a derived path that changes origin', () =>
 
 describe('WindowLocationAdapter.navigate runs the gate', () => {
   let location: ReturnType<typeof stubLocation> | undefined;
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     location?.restore();
     location = undefined;
   });
@@ -984,7 +993,8 @@ describe('WindowLocationAdapter.navigate runs the gate', () => {
 });
 
 describe('the adapter gets the target as gated: cleaned, unprefixed', () => {
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     delete window.__uiBridgeInjected;
     delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
     setGlobalRegistry(new UIBridgeRegistry());
@@ -997,7 +1007,7 @@ describe('the adapter gets the target as gated: cleaned, unprefixed', () => {
       navigationAdapter: adapter,
     };
     vi.resetModules();
-    await import('../injected/bootstrap');
+    await bootInjected(() => import('../injected/bootstrap'));
     await window.__uiBridgeInjected!.execute('navigateByAdapter', { page });
     const registry = new UIBridgeRegistry();
     await createHandlers(
@@ -1033,7 +1043,8 @@ describe('softNavigationPath', () => {
 
 describe('soft pageNavigate refuses another origin (page and in-process)', () => {
   const CROSS = 'https://example.test/a';
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     delete window.__uiBridgeInjected;
     delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
     setGlobalRegistry(new UIBridgeRegistry());
@@ -1043,7 +1054,7 @@ describe('soft pageNavigate refuses another origin (page and in-process)', () =>
     const handler = vi.fn();
     (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = { navigateHandler: handler };
     vi.resetModules();
-    await import('../injected/bootstrap');
+    await bootInjected(() => import('../injected/bootstrap'));
     const pushState = vi.spyOn(window.history, 'pushState');
     try {
       expect(
@@ -1079,7 +1090,8 @@ describe('soft pageNavigate refuses another origin (page and in-process)', () =>
 describe('pageNavigate: a whitespace-only url is INVALID_REQUEST (page and in-process)', () => {
   const urls = [' ', TAB, ` ${TAB} `];
   let location: ReturnType<typeof stubLocation> | undefined;
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     location?.restore();
     location = undefined;
     delete window.__uiBridgeInjected;
@@ -1091,7 +1103,7 @@ describe('pageNavigate: a whitespace-only url is INVALID_REQUEST (page and in-pr
     async (url) => {
       location = stubLocation();
       vi.resetModules();
-      await import('../injected/bootstrap');
+      await bootInjected(() => import('../injected/bootstrap'));
       expect(await window.__uiBridgeInjected!.execute('pageNavigate', { url })).toMatchObject({
         success: false,
         failureDetails: { errorCode: 'INVALID_REQUEST' },
@@ -1115,7 +1127,8 @@ describe('pageNavigate: a whitespace-only url is INVALID_REQUEST (page and in-pr
 
 describe('in-process hard pageNavigate decides on the normalized form', () => {
   let location: ReturnType<typeof stubLocation> | undefined;
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     location?.restore();
     location = undefined;
   });
@@ -1158,7 +1171,8 @@ const ADAPTER_REFUSED = [
 
 describe('an adapter is a soft navigator: only a same-origin path (or a bare name) reaches it', () => {
   let location: ReturnType<typeof stubLocation> | undefined;
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     location?.restore();
     location = undefined;
     delete window.__uiBridgeInjected;
@@ -1190,7 +1204,7 @@ describe('an adapter is a soft navigator: only a same-origin path (or a bare nam
           navigationAdapter: adapter,
         };
         vi.resetModules();
-        await import('../injected/bootstrap');
+        await bootInjected(() => import('../injected/bootstrap'));
         expect(
           await window.__uiBridgeInjected!.execute('navigateByAdapter', { page })
         ).toMatchObject({
@@ -1224,7 +1238,7 @@ describe('an adapter is a soft navigator: only a same-origin path (or a bare nam
         navigationAdapter: adapter,
       };
       vi.resetModules();
-      await import('../injected/bootstrap');
+      await bootInjected(() => import('../injected/bootstrap'));
       await window.__uiBridgeInjected!.execute('navigateByAdapter', { page: 'settings' });
       await window.__uiBridgeInjected!.execute('navigateByAdapter', { page: '/a/../fleet' });
       expect(navigate.mock.calls).toEqual([['settings'], ['/fleet']]);
@@ -1235,7 +1249,8 @@ describe('an adapter is a soft navigator: only a same-origin path (or a bare nam
 
 describe('soft navigation resolves against the origin root', () => {
   const original = window.location.pathname;
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     window.history.pushState(null, '', original);
     delete window.__uiBridgeInjected;
     delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
@@ -1254,7 +1269,7 @@ describe('soft navigation resolves against the origin root', () => {
     const handler = vi.fn();
     (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = { navigateHandler: handler };
     vi.resetModules();
-    await import('../injected/bootstrap');
+    await bootInjected(() => import('../injected/bootstrap'));
     expect(
       await window.__uiBridgeInjected!.execute('pageNavigate', { url: 'settings', mode: 'soft' })
     ).toMatchObject({ success: true, url: '/settings' });
@@ -1266,7 +1281,7 @@ describe('soft navigation resolves against the origin root', () => {
     const handler = vi.fn();
     (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = { navigateHandler: handler };
     vi.resetModules();
-    await import('../injected/bootstrap');
+    await bootInjected(() => import('../injected/bootstrap'));
     await window.__uiBridgeInjected!.execute('pageNavigate', { url: 'settings' });
     expect(handler.mock.calls).toEqual([['/settings']]);
   }, 30_000);
@@ -1293,7 +1308,8 @@ describe('soft navigation resolves against the origin root', () => {
 
 describe('in-process hard pageNavigate: a tab ID is decided before the URL gate', () => {
   let location: ReturnType<typeof stubLocation> | undefined;
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     location?.restore();
     location = undefined;
   });
@@ -1393,7 +1409,8 @@ describe('adapterNavigationTarget', () => {
 
 describe('a router adapter gets relative references unchanged (page and in-process)', () => {
   let location: ReturnType<typeof stubLocation> | undefined;
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     location?.restore();
     location = undefined;
     delete window.__uiBridgeInjected;
@@ -1408,7 +1425,7 @@ describe('a router adapter gets relative references unchanged (page and in-proce
       navigationAdapter: adapter,
     };
     vi.resetModules();
-    await import('../injected/bootstrap');
+    await bootInjected(() => import('../injected/bootstrap'));
     const registry = new UIBridgeRegistry();
     const handlers = createHandlers(
       registry as unknown as RegistryLike,
@@ -1447,7 +1464,8 @@ const DEEP_REFUSED: Array<[string, string]> = [
 
 describe('an adapter target with an empty path segment is refused at any depth', () => {
   let location: ReturnType<typeof stubLocation> | undefined;
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     location?.restore();
     location = undefined;
     delete window.__uiBridgeInjected;
@@ -1480,7 +1498,7 @@ describe('an adapter target with an empty path segment is refused at any depth',
           navigationAdapter: adapter,
         };
         vi.resetModules();
-        await import('../injected/bootstrap');
+        await bootInjected(() => import('../injected/bootstrap'));
         expect(
           await window.__uiBridgeInjected!.execute('navigateByAdapter', { page })
         ).toMatchObject({
@@ -1513,7 +1531,7 @@ describe('an adapter target with an empty path segment is refused at any depth',
       navigationAdapter: adapter,
     };
     vi.resetModules();
-    await import('../injected/bootstrap');
+    await bootInjected(() => import('../injected/bootstrap'));
     const registry = new UIBridgeRegistry();
     const handlers = createHandlers(
       registry as unknown as RegistryLike,
@@ -1546,7 +1564,8 @@ describe('an adapter target with an empty path segment is refused at any depth',
 describe('in-process, no adapter, on /app/page: a relative reference navigates', () => {
   const BASE = 'http://localhost:3000/app/page';
   let location: ReturnType<typeof stubLocation> | undefined;
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     location?.restore();
     location = undefined;
   });
@@ -1614,7 +1633,8 @@ describe('with a navigateHandler on /app/page, non-bare targets resolve against 
     ['settings', '/settings'],
   ];
 
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     window.history.pushState(null, '', original);
     delete window.__uiBridgeInjected;
     delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
@@ -1626,7 +1646,7 @@ describe('with a navigateHandler on /app/page, non-bare targets resolve against 
     const handler = vi.fn();
     (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = { navigateHandler: handler };
     vi.resetModules();
-    await import('../injected/bootstrap');
+    await bootInjected(() => import('../injected/bootstrap'));
     return { api: window.__uiBridgeInjected!, handler };
   }
 
@@ -1682,7 +1702,8 @@ describe('with a navigateHandler on /app/page, non-bare targets resolve against 
 
 describe('page pageNavigate, hard, no navigateHandler, on /app/page', () => {
   let location: ReturnType<typeof stubLocation> | undefined;
-  afterEach(() => {
+  afterEach(async () => {
+    await settleInjectedCase();
     location?.restore();
     location = undefined;
     delete window.__uiBridgeInjected;
@@ -1702,7 +1723,7 @@ describe('page pageNavigate, hard, no navigateHandler, on /app/page', () => {
     async (url, assigned) => {
       location = stubLocation('http://localhost:3000/app/page');
       vi.resetModules();
-      await import('../injected/bootstrap');
+      await bootInjected(() => import('../injected/bootstrap'));
       expect(await window.__uiBridgeInjected!.execute('pageNavigate', { url })).toMatchObject({
         success: true,
         hard: true,
