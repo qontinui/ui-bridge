@@ -90,12 +90,16 @@ class ResultStore {
 }
 
 /**
- * Strip control characters (Cc) and invisible format characters (Cf: bidi
- * overrides, zero-width marks) and cut to `max` characters (whole code
- * points).
+ * Strip control characters (Cc), bidi controls (U+202A-U+202E,
+ * U+2066-U+2069, U+200E/U+200F, U+061C) and invisible zero-width marks
+ * (U+200B, U+2060, U+FEFF), and cut to `max` characters (whole code points).
+ * ZWJ and ZWNJ stay: scripts and emoji sequences need them.
  */
 export function sanitizeText(value: string, max: number): string {
-  const stripped = value.replace(/[\p{Cc}\p{Cf}]/gu, '');
+  const stripped = value.replace(
+    /[\p{Cc}\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\u200b\u2060\ufeff]/gu,
+    ''
+  );
   const chars = Array.from(stripped);
   return chars.length > max ? chars.slice(0, max).join('') : stripped;
 }
