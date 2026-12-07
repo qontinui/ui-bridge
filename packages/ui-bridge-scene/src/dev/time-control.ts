@@ -63,6 +63,8 @@ function timeActions(
   let resumeTo: Frameloop | null = null;
   /** Set once the extension detaches (the scene unmounted or the control was disposed). */
   let detached = false;
+  /** True while `time.resume` awaits the clock's resume: a detach then asks it no second time. */
+  let resuming = false;
   const state = () => ({
     frozen: runtime.frozen,
     frame: runtime.frame,
@@ -117,6 +119,8 @@ function timeActions(
   const unfreeze = (): void | Promise<void> => {
     if (!runtime.frozen) return;
     restoreLoop();
+    // A resume already pending is the clock's answer to this one too.
+    if (resuming) return;
     return clock.resume();
   };
   const actions: SceneComponentAction[] = [
@@ -218,8 +222,15 @@ function timeActions(
             // The clock answers first: until it has resumed, the scene stays
             // frozen and says so, and a resume it refuses leaves it frozen,
             // so a retry asks the clock again.
-            await clock.resume();
-            // A detach while the clock answered has already given the loop back.
+            resuming = true;
+            try {
+              await clock.resume();
+            } finally {
+              resuming = false;
+            }
+            // A detach while the clock answered has already given the loop
+            // back, and the scene may since be another control's to hold.
+            ensureAttached('time.resume');
             if (runtime.frozen) restoreLoop();
           }
           return state();
