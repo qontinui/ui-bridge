@@ -57,7 +57,11 @@ describe('DefaultActionExecutor — params.modifiers reach every event', () => {
         flags.add(flagsOf(e));
       });
     }
-    const result = await executor.executeAction('b', { action, params } as never);
+    const result = await executor.executeAction('b', {
+      action,
+      params:
+        action === 'drag' ? { targetPosition: { x: 40, y: 40 }, html5: false, ...params } : params,
+    } as never);
     expect(result.success, String(result.error)).toBe(true);
     return { types, flags };
   }
@@ -69,6 +73,7 @@ describe('DefaultActionExecutor — params.modifiers reach every event', () => {
     ['middleClick', 'auxclick'],
     ['hover', 'mousemove'],
     ['hoverClick', 'click'],
+    ['drag', 'mouseup'],
   ])('%s with ctrl+shift carries exactly those flags on every event', async (action, last) => {
     const { types, flags } = await run(action, { modifiers: { ctrl: true, shift: true } });
     expect(types).toContain(last);
