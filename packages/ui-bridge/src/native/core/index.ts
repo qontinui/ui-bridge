@@ -27,6 +27,8 @@ export type {
   ParamValidationResult,
   ParamValidationMode,
 } from '../../core/param-schema';
+export { gateActionParams, ParamGateRefusalError } from '../../core/param-gate';
+export type { ParamGateSubject, ParamGateVerdict, ParamGateRefusal } from '../../core/param-gate';
 export {
   runAbortable,
   inertAbortSignal,

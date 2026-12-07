@@ -545,9 +545,9 @@ export class DefaultNativeActionExecutor implements NativeActionExecutor {
 
       // Phase 2: `paramSchema` is published to agents, so it has to mean
       // something. Validate BEFORE the handler runs — a rejection after a
-      // side-effect is not a rejection. Prose `error` plus the gate's `code`
-      // rather than structured `failureDetails` — this tree's response type
-      // has no such field. See `ComponentActionInvokeOptions.paramValidation`.
+      // side-effect is not a rejection. Prose `error` rather than structured
+      // `failureDetails` — this tree's response type has no such field. See
+      // `ComponentActionInvokeOptions.paramValidation`.
       const gate = gateActionParams(
         action.paramSchema,
         request.params,

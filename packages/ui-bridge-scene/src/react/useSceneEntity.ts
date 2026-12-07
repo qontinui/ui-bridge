@@ -68,7 +68,9 @@ export function useSceneEntity<T extends Object3D = Object3D>({
         label: actionLabel ?? undefined,
         description: description ?? undefined,
         effect,
-        paramSchema,
+        // `JSON.stringify` writes an absent schema (an untyped caller's) as
+        // `null`; put it back to absent so the row never publishes `null`.
+        paramSchema: paramSchema ?? undefined,
         handler: (params, options) => {
           const current = handlers.current.find((a) => a.id === actionId);
           if (!current) throw new Error(`action "${actionId}" is no longer declared on "${id}"`);

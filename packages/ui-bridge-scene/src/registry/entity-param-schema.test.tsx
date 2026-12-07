@@ -97,6 +97,17 @@ describe('entity actions publish and enforce a paramSchema', () => {
     expect(res.data?.customActions?.[0]?.paramSchema).toEqual(wider);
   });
 
+  it('leaves paramSchema ABSENT on the row when an untyped caller omits it, never null', async () => {
+    // A JavaScript caller the type cannot reach: the row must not publish `null`.
+    const { paramSchema: _omitted, ...untyped } = selectAction([]);
+    const m = await city([untyped as SceneEntityAction]);
+
+    const res = (await m.handlers.getElement('scene:city:plot-3')) as ElementAnswer;
+
+    expect(res.data?.customActions).toEqual([{ id: 'select', label: 'Select', effect: 'write' }]);
+    expect(res.data?.customActions?.[0]).not.toHaveProperty('paramSchema');
+  });
+
   it('under enforce, refuses an invalid call before the handler runs', async () => {
     setDefaultParamValidationMode('enforce');
     const calls: unknown[] = [];
