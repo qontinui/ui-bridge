@@ -3305,6 +3305,11 @@ export class DefaultActionExecutor implements ActionExecutor {
     params?: Record<string, unknown>
   ): Promise<ForcedHoverResult> {
     const options = params as MouseAction | undefined;
+    // The click arm before the hover: a `<details>` with no `<summary>` is
+    // refused before anything on the page changes (`performClick` re-takes the
+    // arm, which is idempotent).
+    const clickArm = clickTargetArm(element);
+    if (!clickArm.ok) throw new ElementKindRefusalError(clickArm);
     const applied = await forcePseudoState(element, 'hover', {
       ...forcedHoverTiming(params),
       registry: this.revealSource(),

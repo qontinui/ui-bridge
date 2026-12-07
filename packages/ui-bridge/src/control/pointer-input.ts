@@ -6,8 +6,9 @@
  * all call it, so a click lands the same way through each of those doors. One
  * door does NOT: the standalone server's `clickByText` / `clickBySelector`
  * (`server/handlers.ts`) still click with a native `el.click()`, whose event
- * carries clientX/clientY 0 and no pointer events. That is a recorded
- * follow-up, not covered by this module.
+ * carries clientX/clientY 0 and no pointer events. That is recorded as
+ * plan-library follow-up edge 2f7009a5-3135-45ef-aeb5-ddd24ea6b10c, not
+ * covered by this module.
  *
  * ## The click
  *
@@ -52,8 +53,10 @@
  *   inside one. Callers await it.
  *
  * Positions are CSS px from the element's border-box top-left, the same origin
- * as the drag offsets (`drag-sequence.ts`) and as the `offsetX` / `offsetY` a
- * canvas library raycasts from.
+ * as the drag offsets (`drag-sequence.ts`). The `offsetX` / `offsetY` a canvas
+ * library raycasts from are measured from the PADDING edge, so the two agree
+ * only when the element has no border; on a bordered element they differ by
+ * the border width (`clientLeft` / `clientTop`).
  *
  * Plan: 2026-12-06-ui-bridge-positioned-click-never-reaches-a-canvas-handler
  */
