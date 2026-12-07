@@ -36,10 +36,13 @@ const SETTLE_BOUND_MS = 20_000;
 let caseEpoch = 0;
 const pending = new Set<Promise<unknown>>();
 
+/**
+ * Held until the case settles. No handler is attached here: a fire-and-forget
+ * call that rejects inside its own case still surfaces as an unhandled
+ * rejection, as it would without the fence.
+ */
 function track(work: Promise<unknown>): void {
   pending.add(work);
-  const forget = () => pending.delete(work);
-  work.then(forget, forget);
 }
 
 /** Boot the injected runtime for the current case and fence its `execute`. */
@@ -48,9 +51,11 @@ export function bootInjected(load: () => Promise<unknown>): Promise<void> {
   const boot = (async () => {
     await load();
     const api = window.__uiBridgeInjected;
-    // A boot that outlived its case wraps nothing: whatever is on window now
-    // is not this case's to fence.
-    if (!api || bootedIn !== caseEpoch) return;
+    // Wrapped even when this boot outlived its case: the bootstrap has already
+    // put its runtime on window, and the timed-out case body resumes right
+    // after this and reads it from there. Wrapped with the case's own epoch,
+    // every call it makes is refused rather than reaching the page raw.
+    if (!api) return;
     const execute = api.execute;
     api.execute = (action: string, payload?: unknown) => {
       if (bootedIn !== caseEpoch) {
