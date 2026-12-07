@@ -14,6 +14,8 @@
  * `render-log/dom-capture.ts` (`DOMChangeObserver`), `ai/change-tracker.ts`
  * and `react/commandHandlers.ts` (the change buffer and `waitForChange`).
  * A record on the panel's parent (the panel mounting or unmounting) is kept.
+ * `useAutoRegister`'s end-of-fade rescan drops a `transitionend` /
+ * `animationend` on the panel's own nodes the same way.
  */
 
 /** Attribute carried by the inspector's info-panel root. */
@@ -25,7 +27,16 @@ export const INSPECTOR_PANEL_ATTR = 'data-ui-bridge-inspector';
  * its root's `pointer-events` toggle included.
  */
 export function isInspectorPanelRecord(record: MutationRecord): boolean {
-  const node = record.target;
+  return isInspectorPanelNode(record.target);
+}
+
+/**
+ * True when `node` is an inspector panel root or lies inside one: the test
+ * {@link isInspectorPanelRecord} applies to a record's target, for an observer
+ * that sees a node without a record (`useAutoRegister`'s end-of-fade rescan,
+ * which hears `transitionend` / `animationend`).
+ */
+export function isInspectorPanelNode(node: Node): boolean {
   const element =
     node.nodeType === 1 /* Node.ELEMENT_NODE */ ? (node as Element) : node.parentElement;
   return !!element?.closest(`[${INSPECTOR_PANEL_ATTR}]`);

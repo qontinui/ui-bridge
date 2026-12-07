@@ -171,26 +171,48 @@ beforeAll(async () => {
 
         // A queue row as qontinui-web's SortableQueueItem draws it: a visible
         // drag handle, and an own-opacity-0 group-hover:opacity-100 button.
-        function QueueRow({ transition }) {
+        // wrapped: the reveal classes sit on a WRAPPER (#reveal) around the
+        // button instead, whose own opacity stays 1.
+        function QueueRow({ transition, wrapped }) {
           const reveal = 'opacity-0 group-hover:opacity-100' +
             (transition ? ' transition-opacity duration-150' : '');
+          const schedule = (
+            <button type="button" id="schedule" aria-label="Schedule"
+              className={wrapped ? undefined : reveal}
+              onClick={() => { scheduleClicks += 1; }}>schedule</button>
+          );
           return (
             <div className="group" id="row">
               <button type="button" id="handle" aria-label="Drag to reorder">drag</button>
               <span>Nightly build</span>
-              <button type="button" id="schedule" aria-label="Schedule" className={reveal}
-                onClick={() => { scheduleClicks += 1; }}>schedule</button>
+              {wrapped ? <span id="reveal" className={reveal}>{schedule}</span> : schedule}
             </div>
           );
         }
 
         /** Mount the row under the real providers: discovery is useAutoRegister's own. */
-        export function mountQueueRow(container, transition) {
+        export function mountQueueRow(container, transition, wrapped = false) {
           scheduleClicks = 0;
           createRoot(container).render(
             <UIBridgeProvider>
               <AutoRegisterProvider enabled>
-                <QueueRow transition={transition} />
+                <QueueRow transition={transition} wrapped={wrapped} />
+              </AutoRegisterProvider>
+            </UIBridgeProvider>
+          );
+        }
+
+        /**
+         * Mount the real providers around one visible button, #sentinel, for a
+         * fixture in the page's own HTML: discovery observes document.body, so
+         * its mount scan registers or refuses the fixture in the pass that
+         * registers the sentinel.
+         */
+        export function mountDiscovery(container) {
+          createRoot(container).render(
+            <UIBridgeProvider>
+              <AutoRegisterProvider enabled>
+                <button type="button" id="sentinel">ready</button>
               </AutoRegisterProvider>
             </UIBridgeProvider>
           );
@@ -755,14 +777,14 @@ const DURATION_150_CSS = `.duration-150 { --tw-duration: 150ms; transition-durat
  * is in place BEFORE the mount, so the schedule button's first style is
  * opacity 0 and no rest-state fade runs.
  */
-async function openQueueRow(transition: boolean): Promise<Page> {
+async function openQueueRow(transition: boolean, wrapped = false): Promise<Page> {
   const page = await openPage(`<div id="app"></div>`);
   await page.addStyleTag({ content: TAILWIND_V4_BUILD_CSS });
   await page.addStyleTag({ content: DURATION_150_CSS });
-  await page.evaluate(
-    (t) => window.FH.mountQueueRow(document.getElementById('app'), t),
-    transition
-  );
+  await page.evaluate(([t, w]) => window.FH.mountQueueRow(document.getElementById('app'), t, w), [
+    transition,
+    wrapped,
+  ] as const);
   await page.waitForFunction(
     () => document.getElementById('handle')?.hasAttribute('data-ui-bridge-id') === true,
     null,
@@ -911,6 +933,148 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         await page.close();
       }, 30_000);
     }
+  }
+);
+
+/** Whether discovery has registered the element `selector` names (any row, any id). */
+const registered = (page: Page, selector: string): Promise<boolean> =>
+  page.evaluate((sel) => {
+    const element = document.querySelector(sel);
+    return window.FH.getGlobalRegistry()
+      .getAllElements()
+      .some((entry: { element?: Element }) => entry.element === element);
+  }, selector);
+
+/**
+ * Open `html` beside #app with `css` in place, mount the real providers into
+ * #app, and wait until discovery has registered #sentinel: the mount scan's one
+ * pass, which registers or refuses the fixture in `html` with it. `beforeMount`
+ * runs in the page first (e.g. a `showModal()` the scan must find open).
+ */
+async function openWithDiscovery(
+  html: string,
+  css: string,
+  beforeMount: () => void = () => undefined
+): Promise<Page> {
+  const page = await openPage(`<div id="app"></div>${html}`);
+  if (css) await page.addStyleTag({ content: css });
+  await page.waitForFunction(() => document.getAnimations().length === 0);
+  await page.evaluate(beforeMount);
+  await page.evaluate(() => window.FH.mountDiscovery(document.getElementById('app')));
+  await page.waitForFunction(
+    () => document.getElementById('sentinel')?.hasAttribute('data-ui-bridge-id') === true,
+    null,
+    { timeout: 10_000 }
+  );
+  return page;
+}
+
+/**
+ * Plan 2026-12-07-ui-bridge-auto-register-gate-admits-a-control-under-an-opacity-0-ancestor,
+ * Phase 2 (e): discovery refuses a control an ANCESTOR's opacity 0 paints away,
+ * admits it once the fade lands, and exempts a top-layer element. jsdom has no
+ * `:hover`, no transitions and no top layer: Chromium only.
+ */
+describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
+  'discovery refuses a control under an opacity-0 ancestor (real Chromium, real React)',
+  () => {
+    it('(e1) a button inside an opacity-0 group-hover:opacity-100 WRAPPER: not registered at rest; hover reports it appeared, a click by its new id dispatches, release verifies pass', async () => {
+      const page = await openQueueRow(false, true);
+      // The premise: the button's OWN opacity is 1; only its wrapper's is 0.
+      expect((await read(page, '#schedule')).opacity).toBe('1');
+      expect((await read(page, '#reveal')).opacity).toBe('0');
+      expect(await scheduleRegistered(page)).toBe(false);
+
+      const out = await page.evaluate(async () => {
+        const executor = new window.FH.DefaultActionExecutor(window.FH.getGlobalRegistry());
+        const handleId = document.getElementById('handle')!.getAttribute('data-ui-bridge-id');
+        const hover = await executor.executeAction(handleId, { action: 'hover' });
+        const scheduleId = document.getElementById('schedule')!.getAttribute('data-ui-bridge-id');
+        const entry = hover.forcedHover?.applied?.revealed?.find(
+          (r: { id: string }) => r.id === scheduleId
+        );
+        const click = await executor.executeAction(scheduleId, { action: 'click' });
+        return {
+          hoverSuccess: hover.success,
+          scheduleId,
+          entry,
+          clickSuccess: click.success,
+          clickError: click.error,
+          clicks: window.FH.scheduleClickCount(),
+          released: click.forcedHover?.released,
+          held: window.FH.getForcedPseudoState(),
+        };
+      });
+      expect(out.hoverSuccess).toBe(true);
+      expect(out.scheduleId).toBeTruthy();
+      expect(out.entry).toMatchObject({ appeared: true });
+      expect(out.clickError).toBeUndefined();
+      expect(out.clickSuccess).toBe(true);
+      expect(out.clicks).toBe(1);
+      expect(out.released).toMatchObject({
+        released: true,
+        reason: 'next-action',
+        restore: 'verified',
+        drift: [],
+      });
+      expect(out.released.checked).toEqual(
+        expect.arrayContaining([{ id: out.scheduleId, appeared: true, verdict: 'pass' }])
+      );
+      expect(out.held).toBeNull();
+      expect((await read(page, '#reveal')).opacity).toBe('0');
+      await page.close();
+    }, 30_000);
+
+    it('(e2) a wrapper with transition: opacity 150ms, revealed by a class change, registers its child once the fade ends', async () => {
+      const page = await openWithDiscovery(
+        `<div class="fade" id="fade"><button type="button" id="kid">kid</button></div>`,
+        `.fade { opacity: 0; transition: opacity 150ms; } .fade.shown { opacity: 1; }`
+      );
+      expect(await registered(page, '#kid')).toBe(false);
+
+      // The class change is the only mutation, and at mutation time the
+      // transitioned wrapper still reads opacity 0: the attribute arm refuses
+      // the child, and only the end-of-fade rescan can register it.
+      const atMutation = await page.evaluate(() => {
+        const fade = document.getElementById('fade')!;
+        fade.classList.add('shown');
+        return getComputedStyle(fade).opacity;
+      });
+      expect(atMutation).toBe('0');
+
+      await page.waitForFunction(
+        () => document.getElementById('kid')?.hasAttribute('data-ui-bridge-id') === true,
+        null,
+        { timeout: 5_000 }
+      );
+      expect(await registered(page, '#kid')).toBe(true);
+      expect((await read(page, '#fade')).opacity).toBe('1');
+      await page.close();
+    }, 30_000);
+
+    it('(e3) a button in a showModal() dialog inside an opacity-0 container IS registered; its sibling outside the dialog is not', async () => {
+      const page = await openWithDiscovery(
+        `<div id="faded" style="opacity: 0">` +
+          `<button type="button" id="outside">outside</button>` +
+          `<dialog id="dlg"><button type="button" id="inside">inside</button></dialog>` +
+          `</div>`,
+        '',
+        () => (document.getElementById('dlg') as HTMLDialogElement).showModal()
+      );
+      // The premise: the dialog is in the top layer, so the container's opacity
+      // does not fade it; the core verdict already reads its button visible.
+      const premise = await page.evaluate(() => ({
+        modal: document.getElementById('dlg')!.matches(':modal'),
+        insideVisible: window.FH.getElementState(document.getElementById('inside')).visible,
+        outsideVisible: window.FH.getElementState(document.getElementById('outside')).visible,
+      }));
+      expect(premise).toEqual({ modal: true, insideVisible: true, outsideVisible: false });
+
+      // Both were scanned in the pass that registered the sentinel.
+      expect(await registered(page, '#inside')).toBe(true);
+      expect(await registered(page, '#outside')).toBe(false);
+      await page.close();
+    }, 30_000);
   }
 );
 

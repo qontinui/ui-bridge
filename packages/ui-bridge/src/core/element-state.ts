@@ -168,6 +168,18 @@ export function withVisibilityPass<T>(fn: () => T): T {
   }
 }
 
+/**
+ * The effective-opacity memo of the visibility pass in progress, or undefined
+ * outside one: what a visibility read outside this module hands to
+ * `effectiveOpacity` (the discovery gates in `react/useAutoRegister.ts`,
+ * `react/content-discovery.ts` and `react/media-discovery.ts`), so it shares
+ * the pass's memo and reads unmemoised outside a pass. See
+ * {@link withVisibilityPass}.
+ */
+export function visibilityPassOpacityMemo(): Map<Element, number> | undefined {
+  return activeOpacityMemo;
+}
+
 function readLayout(element: HTMLElement): LayoutReads {
   const rect = element.getBoundingClientRect();
   const computedStyle = window.getComputedStyle(element);
