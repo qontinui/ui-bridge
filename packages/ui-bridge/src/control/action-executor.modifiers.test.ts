@@ -65,17 +65,45 @@ async function run(
   return { types, flags };
 }
 
-it.each([
-  ['click', 'click'],
-  ['doubleClick', 'dblclick'],
-  ['rightClick', 'contextmenu'],
-  ['middleClick', 'auxclick'],
-  ['hover', 'mousemove'],
-  ['hoverClick', 'click'],
-  ['drag', 'mouseup'],
-])('%s with ctrl+shift carries exactly those flags on every event', async (action, last) => {
-  const { types, flags } = await run(action, { modifiers: { ctrl: true, shift: true } });
-  expect(types).toContain(last);
+it('click with ctrl+shift carries exactly those flags on every event', async () => {
+  const { types, flags } = await run('click', { modifiers: { ctrl: true, shift: true } });
+  expect(types).toContain('click');
+  expect([...flags]).toEqual(['cs--']);
+});
+
+it('doubleClick with ctrl+shift carries exactly those flags on every event', async () => {
+  const { types, flags } = await run('doubleClick', { modifiers: { ctrl: true, shift: true } });
+  expect(types).toContain('dblclick');
+  expect([...flags]).toEqual(['cs--']);
+});
+
+it('rightClick with ctrl+shift carries exactly those flags on every event', async () => {
+  const { types, flags } = await run('rightClick', { modifiers: { ctrl: true, shift: true } });
+  expect(types).toContain('contextmenu');
+  expect([...flags]).toEqual(['cs--']);
+});
+
+it('middleClick with ctrl+shift carries exactly those flags on every event', async () => {
+  const { types, flags } = await run('middleClick', { modifiers: { ctrl: true, shift: true } });
+  expect(types).toContain('auxclick');
+  expect([...flags]).toEqual(['cs--']);
+});
+
+it('hover with ctrl+shift carries exactly those flags on every event', async () => {
+  const { types, flags } = await run('hover', { modifiers: { ctrl: true, shift: true } });
+  expect(types).toContain('mousemove');
+  expect([...flags]).toEqual(['cs--']);
+});
+
+it('hoverClick with ctrl+shift carries exactly those flags on every event', async () => {
+  const { types, flags } = await run('hoverClick', { modifiers: { ctrl: true, shift: true } });
+  expect(types).toContain('click');
+  expect([...flags]).toEqual(['cs--']);
+});
+
+it('drag with ctrl+shift carries exactly those flags on every event', async () => {
+  const { types, flags } = await run('drag', { modifiers: { ctrl: true, shift: true } });
+  expect(types).toContain('mouseup');
   expect([...flags]).toEqual(['cs--']);
 });
 
