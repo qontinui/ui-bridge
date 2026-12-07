@@ -14,6 +14,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { observeAndSeed, seedRegistryFromDom } from './seed-registry';
+import { createSettleTracker } from './settle';
 import { makeImage } from '../react/__tests__/media-fixture';
 import { waitForScan } from '../react/__tests__/scan-wait';
 
@@ -255,6 +256,46 @@ describe('observeAndSeed: a stream of changes in a watched tree', () => {
       expect(seeded(fresh)).toBe(true);
     } finally {
       clearInterval(ticking);
+    }
+  });
+
+  it('the same ticking does not hold the settle tracker to its cap: the page settles quietly within the quiet window plus one debounce', async () => {
+    const QUIET_MS = 300;
+    const CAP_MS = 2_000;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<span id="tick"></span><div style="opacity: 0"><slot></slot></div>';
+    heading('Slotted heading', host);
+    const tick = shadow.getElementById('tick') as HTMLElement;
+    const control = document.createElement('button');
+    control.textContent = 'Control';
+    document.body.appendChild(control);
+
+    const settle = createSettleTracker({ quietMs: QUIET_MS, timeoutMs: CAP_MS });
+    settle.start();
+    let reports = 0;
+    stop = observeAndSeed(registry, document.body, {
+      debounceMs: DEBOUNCE_MS,
+      onSeed: (count) => {
+        reports++;
+        settle.noteSeed(count);
+      },
+    });
+    let n = 0;
+    const ticking = setInterval(() => tick.setAttribute('data-n', String(++n)), TICK_MS);
+    try {
+      await vi.advanceTimersByTimeAsync(QUIET_MS + DEBOUNCE_MS);
+
+      // The watch's reseeds ran (the ticks are heard) and changed nothing, so
+      // only the initial pass reported.
+      expect(n).toBeGreaterThan(QUIET_MS / TICK_MS);
+      expect(reports).toBe(1);
+      expect(settle.settled).toBe(true);
+      expect(settle.settledByTimeout).toBe(false);
+    } finally {
+      clearInterval(ticking);
+      settle.dispose();
     }
   });
 });
