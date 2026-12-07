@@ -13,6 +13,10 @@
  *   persist) keeps its fixed flush, with a comment saying so: a wait on it would
  *   pass before the debounce ran.
  * - `outsideAct().until()` is never used for either: it is for preconditions only.
+ * - A remove-and-remount that must land inside one debounce window runs on fake
+ *   `setTimeout`/`clearTimeout` and asserts synchronously after
+ *   `vi.advanceTimersByTime`, with no wait: one tick short of the window, then
+ *   the tick that runs the pass.
  *
  * The hook's 500 ms deferred rescan (`useAutoRegister.ts`, the added-subtree
  * branch) re-queues INTERACTIVE registration, so a positive wait on an added

@@ -13,11 +13,12 @@
  * 4. Hidden inputs are excluded (the tightened selector).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { waitForScan } from './scan-wait';
 
 // Build a minimal-but-realistic bridge context: the hook only needs
 // `registry`, plus optional `relationshipTracker`/`dragDropDetector`
@@ -39,6 +40,34 @@ let mockBridge: UIBridgeContextValue | null = null;
 vi.mock('../UIBridgeProvider', () => ({
   useUIBridgeOptional: () => mockBridge,
 }));
+
+/**
+ * The debounce window the remove-and-remount tests run inside. Their timers are
+ * fake, so the window is never outrun however slowly the steps run.
+ */
+const REMOUNT_WINDOW_MS = 400;
+
+/** The interactive pass waits {@link REMOUNT_WINDOW_MS}. */
+function SlowHarness() {
+  useAutoRegister({
+    enabled: true,
+    debounceMs: REMOUNT_WINDOW_MS,
+    contentDiscovery: { enabled: false },
+    mediaDiscovery: { enabled: false },
+  });
+  return null;
+}
+
+/** The content pass waits {@link REMOUNT_WINDOW_MS}. */
+function SlowContentHarness() {
+  useAutoRegister({
+    enabled: true,
+    debounceMs: 0,
+    contentDiscovery: { contentDebounceMs: REMOUNT_WINDOW_MS },
+    mediaDiscovery: { enabled: false },
+  });
+  return null;
+}
 
 function AutoRegisterHarness() {
   useAutoRegister({
@@ -82,21 +111,19 @@ describe('useAutoRegister — attribute stamping', () => {
 
     render(<AutoRegisterHarness />);
 
-    // debounceMs=0 flushes on the next tick.
-    await new Promise((r) => setTimeout(r, 5));
-
     const button = fixture.querySelector('button')!;
     const input = fixture.querySelector('input')!;
     const link = fixture.querySelector('a')!;
 
-    // Every interactive element got the fallback attribute.
-    expect(button.getAttribute('data-ui-bridge-id')).toBeTruthy();
-    expect(input.getAttribute('data-ui-bridge-id')).toBeTruthy();
-    expect(link.getAttribute('data-ui-bridge-id')).toBeTruthy();
-
-    // Three registrations landed in the registry.
+    await waitForScan(() => {
+      // Every interactive element got the fallback attribute.
+      expect(button.getAttribute('data-ui-bridge-id')).toBeTruthy();
+      expect(input.getAttribute('data-ui-bridge-id')).toBeTruthy();
+      expect(link.getAttribute('data-ui-bridge-id')).toBeTruthy();
+      // Three registrations landed in the registry.
+      expect(registry.getAllElements().length).toBeGreaterThanOrEqual(3);
+    });
     const elements = registry.getAllElements();
-    expect(elements.length).toBeGreaterThanOrEqual(3);
 
     // All scanner-discovered elements are tagged origin='auto' so downstream
     // consumers can filter them out of hook-only snapshots.
@@ -114,7 +141,9 @@ describe('useAutoRegister — attribute stamping', () => {
     document.body.appendChild(fixture);
 
     render(<AutoRegisterHarness />);
-    await new Promise((r) => setTimeout(r, 5));
+    // The pass registers the button under the id it already carries; the
+    // attribute is read only once that pass has run.
+    await waitForScan(() => expect(registry.getElement('caller-assigned-id')?.element).toBe(btn));
 
     // Attribute survives — the scanner must never clobber a consumer-set id.
     expect(btn.getAttribute('data-ui-bridge-id')).toBe('caller-assigned-id');
@@ -140,19 +169,22 @@ describe('useAutoRegister — attribute stamping', () => {
     document.body.appendChild(fixture);
 
     render(<AutoRegisterHarness />);
-    await new Promise((r) => setTimeout(r, 5));
 
-    // The section itself must be in the registry under the author-supplied id.
-    const elements = registry.getAllElements();
-    const tagged = elements.find((e) => e.id === 'productivity.coord-recommendations');
-    expect(tagged).toBeDefined();
+    const refreshButton = fixture.querySelector('button')!;
+    const [tagged, refresh] = await waitForScan(() => {
+      // The section itself must be in the registry under the author-supplied id.
+      const row = registry.getElement('productivity.coord-recommendations');
+      expect(row).toBeDefined();
+      // The interactive child is still picked up alongside.
+      const child = registry.getAllElements().find((e) => e.element === refreshButton);
+      expect(child).toBeDefined();
+      return [row, child] as const;
+    });
     expect(tagged?.origin).toBe('auto');
     // No type clobbering — section falls through to 'generic' since
     // role="region" isn't in the type roleMap.
     expect(tagged?.type).toBe('generic');
-    // The interactive child is still picked up alongside.
-    const refresh = elements.find((e) => e.label === 'Refresh');
-    expect(refresh).toBeDefined();
+    expect(refresh?.label).toBe('Refresh');
   });
 
   it('excludes hidden inputs from auto-registration', async () => {
@@ -164,16 +196,16 @@ describe('useAutoRegister — attribute stamping', () => {
     document.body.appendChild(fixture);
 
     render(<AutoRegisterHarness />);
-    await new Promise((r) => setTimeout(r, 5));
 
     const hidden = fixture.querySelector('input[type="hidden"]') as HTMLInputElement;
     const visible = fixture.querySelector('input[type="text"]') as HTMLInputElement;
 
+    // Visible text input gets stamped as normal. The pass that stamps it is
+    // the one that would have stamped the hidden input, so it settles both.
+    await waitForScan(() => expect(visible.getAttribute('data-ui-bridge-id')).toBeTruthy());
     // Hidden inputs never appear in the snapshot — they have no
     // visual representation for a runner to grounding-click.
     expect(hidden.getAttribute('data-ui-bridge-id')).toBeNull();
-    // Visible text input gets stamped as normal.
-    expect(visible.getAttribute('data-ui-bridge-id')).toBeTruthy();
   });
 });
 
@@ -224,10 +256,13 @@ describe('useAutoRegister — id stability', () => {
     document.body.appendChild(fixture);
 
     render(<AutoRegisterHarness />);
-    await new Promise((r) => setTimeout(r, 5));
 
     const tablist = fixture.querySelector<HTMLElement>('[role="tablist"]')!;
-    const registered = registry.findByDOMElement(tablist);
+    const registered = await waitForScan(() => {
+      const row = registry.findByDOMElement(tablist);
+      expect(row).toBeDefined();
+      return row;
+    });
     expect(registered?.type).toBe('generic');
     expect(registered?.id).toMatch(/^generic-/);
     expect(tablist.getAttribute('data-ui-bridge-id')).toMatch(/^generic-/);
@@ -243,15 +278,33 @@ describe('useAutoRegister — persistWhileMounted', () => {
   });
 
   afterEach(() => {
-    cleanup();
-    mockBridge = null;
-    document.body.innerHTML = '';
+    // The restore must run even when cleanup() throws, or it leaks into the
+    // file's next test.
+    try {
+      cleanup();
+    } finally {
+      vi.useRealTimers();
+      mockBridge = null;
+      document.body.innerHTML = '';
+    }
   });
 
+  /**
+   * Make opacity the only reason the visibility gate refuses `el`. The gate
+   * reads the element's OWN computed opacity, and opacity is not inherited, so
+   * a child of an `opacity: 0` container reads as visible there; and jsdom lays
+   * out nothing, so without a box every element is refused for its 0×0 size.
+   */
+  function opacityZeroWithBox(el: HTMLElement): void {
+    el.style.opacity = '0';
+    el.getBoundingClientRect = () => new DOMRect(0, 0, 10, 10);
+  }
+
   it('registers opacity-0 elements when the hook option is set', async () => {
-    // Element is styled exactly like the runner's NavGroup collapsed state:
-    // opacity:0 + max-height:0. Without persistWhileMounted, isElementVisible
-    // rejects it. With the flag, registration proceeds.
+    // The group is styled like the runner's NavGroup collapsed state:
+    // opacity:0 + max-height:0. The button has a box and its own opacity: 0, so
+    // isElementVisible would refuse it for its opacity alone; persistWhileMounted
+    // is what lets it past.
     const fixture = document.createElement('div');
     fixture.style.opacity = '0';
     fixture.style.maxHeight = '0';
@@ -259,14 +312,16 @@ describe('useAutoRegister — persistWhileMounted', () => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = 'Settings';
+    opacityZeroWithBox(btn);
     fixture.appendChild(btn);
     document.body.appendChild(fixture);
 
     render(<PersistHarness persistWhileMounted />);
-    await new Promise((r) => setTimeout(r, 5));
 
-    expect(btn.getAttribute('data-ui-bridge-id')).toBeTruthy();
-    expect(registry.getAllElements().length).toBeGreaterThanOrEqual(1);
+    await waitForScan(() => {
+      expect(btn.getAttribute('data-ui-bridge-id')).toBeTruthy();
+      expect(registry.getAllElements().length).toBeGreaterThanOrEqual(1);
+    });
   });
 
   it('registers individual opacity-0 elements carrying data-ui-bridge-persist', async () => {
@@ -278,17 +333,20 @@ describe('useAutoRegister — persistWhileMounted', () => {
     persistent.type = 'button';
     persistent.textContent = 'Keep me';
     persistent.setAttribute('data-ui-bridge-persist', 'true');
+    opacityZeroWithBox(persistent);
     const skipped = document.createElement('button');
     skipped.type = 'button';
     skipped.textContent = 'Skip me';
+    opacityZeroWithBox(skipped);
     fixture.appendChild(persistent);
     fixture.appendChild(skipped);
     document.body.appendChild(fixture);
 
     render(<PersistHarness />);
-    await new Promise((r) => setTimeout(r, 5));
 
-    expect(persistent.getAttribute('data-ui-bridge-id')).toBeTruthy();
+    await waitForScan(() => expect(persistent.getAttribute('data-ui-bridge-id')).toBeTruthy());
+    // The sibling was refused by the same mount scan, so the pass that stamped
+    // `persistent` had nothing queued for it.
     expect(skipped.getAttribute('data-ui-bridge-id')).toBeNull();
   });
 
@@ -296,17 +354,9 @@ describe('useAutoRegister — persistWhileMounted', () => {
     // A table header button marked persistent is queued, then the table
     // unmounts (a loading state) and remounts within one debounce window.
     // Only the connected button may hold the test id; no `-1` twin appears.
-    function SlowHarness() {
-      useAutoRegister({
-        enabled: true,
-        // Wide enough that the remove-and-remount below lands inside one
-        // window even on a loaded machine.
-        debounceMs: 400,
-        contentDiscovery: { enabled: false },
-        mediaDiscovery: { enabled: false },
-      });
-      return null;
-    }
+    // The debounce runs on fake time, so the remove-and-remount lands inside
+    // its window however long the steps between take.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const persistentButton = () => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -316,21 +366,36 @@ describe('useAutoRegister — persistWhileMounted', () => {
       return btn;
     };
     render(<SlowHarness />);
-    await new Promise((r) => setTimeout(r, 5));
+    // Every node handed to the registry. The final holder alone cannot show the
+    // detached node was refused: had it been registered, the hook's
+    // `releaseIfDisplaced` would release it and the live node would take its id
+    // within the same pass.
+    const registerElement = vi.spyOn(registry, 'registerElement');
 
     const first = persistentButton();
     document.body.appendChild(first);
-    await new Promise((r) => setTimeout(r, 5));
+    // The observer's callback is a microtask: it queues `first` while it is
+    // still connected. No fake time passes.
+    await Promise.resolve();
     first.remove();
     const second = persistentButton();
     document.body.appendChild(second);
-    await new Promise((r) => setTimeout(r, 600));
+    await Promise.resolve();
+
+    // One tick short of the window, the debounced pass has not run.
+    vi.advanceTimersByTime(REMOUNT_WINDOW_MS - 1);
+    expect(registry.getAllElements()).toHaveLength(0);
+    vi.advanceTimersByTime(1);
 
     expect(registry.getElement('documents.list.sort-type')?.element).toBe(second);
     expect(registry.getElement('documents.list.sort-type-1')).toBeUndefined();
     expect(
       registry.getAllElements().filter((e) => e.id.startsWith('documents.list.sort-type'))
     ).toHaveLength(1);
+    // The live node was registered; the detached one never was.
+    const registeredNodes = registerElement.mock.calls.map(([, element]) => element);
+    expect(registeredNodes).toContain(second);
+    expect(registeredNodes).not.toContain(first);
   });
 
   it('keeps legacy behavior when the flag is off and element is not marked', async () => {
@@ -342,10 +407,16 @@ describe('useAutoRegister — persistWhileMounted', () => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = 'Should skip';
+    opacityZeroWithBox(btn);
     fixture.appendChild(btn);
     document.body.appendChild(fixture);
 
     render(<PersistHarness />);
+    // Stays put: the mount scan refuses the button at the visibility gate and
+    // queues nothing, so no debounced pass can register it later; a wait for
+    // its absence would pass at once, so this keeps a fixed flush. The flush is
+    // not vacuous: it outlasts the 0 ms debounce a regressed mount scan would
+    // arm before it, so a gate regression is caught.
     await new Promise((r) => setTimeout(r, 5));
 
     expect(btn.getAttribute('data-ui-bridge-id')).toBeNull();
@@ -369,21 +440,21 @@ describe('useAutoRegister — data-ui-bridge-content (Item 1)', () => {
   });
 
   afterEach(() => {
-    cleanup();
-    mockBridge = null;
-    document.body.innerHTML = '';
+    // The restore must run even when cleanup() throws, or it leaks into the
+    // file's next test.
+    try {
+      cleanup();
+    } finally {
+      vi.useRealTimers();
+      mockBridge = null;
+      document.body.innerHTML = '';
+    }
   });
 
   it('never registers a detached content node: a card remounted inside one debounce window keeps its id on the live node', async () => {
-    function SlowContentHarness() {
-      useAutoRegister({
-        enabled: true,
-        debounceMs: 0,
-        contentDiscovery: { contentDebounceMs: 400 },
-        mediaDiscovery: { enabled: false },
-      });
-      return null;
-    }
+    // The content debounce runs on fake time, so the remove-and-remount lands
+    // inside its window however long the steps between take.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const card = (text: string) => {
       const div = document.createElement('div');
       div.setAttribute('data-ui-bridge-content', 'documents.list.card-1');
@@ -391,19 +462,33 @@ describe('useAutoRegister — data-ui-bridge-content (Item 1)', () => {
       return div;
     };
     render(<SlowContentHarness />);
-    await new Promise((r) => setTimeout(r, 5));
+    // Every node handed to the registry. The final holder alone cannot show the
+    // detached node was refused: had it been registered, the live node would
+    // take its id over within the same pass.
+    const registerElement = vi.spyOn(registry, 'registerElement');
 
     const first = card('alt');
     document.body.appendChild(first);
-    await new Promise((r) => setTimeout(r, 5));
+    // The observer's callback is a microtask: it queues `first` while it is
+    // still connected. No fake time passes.
+    await Promise.resolve();
     first.remove();
     const second = card('neu');
     document.body.appendChild(second);
-    await new Promise((r) => setTimeout(r, 600));
+    await Promise.resolve();
 
-    const registered = registry.getElement('documents.list.card-1');
-    expect(registered?.element).toBe(second);
-    expect(registered?.content).toBe('neu');
+    // One tick short of the window, the debounced content pass has not run.
+    vi.advanceTimersByTime(REMOUNT_WINDOW_MS - 1);
+    expect(registry.getAllElements()).toHaveLength(0);
+    vi.advanceTimersByTime(1);
+
+    const row = registry.getElement('documents.list.card-1');
+    expect(row?.element).toBe(second);
+    expect(row?.content).toBe('neu');
+    // The live node was registered; the detached one never was.
+    const registeredNodes = registerElement.mock.calls.map(([, element]) => element);
+    expect(registeredNodes).toContain(second);
+    expect(registeredNodes).not.toContain(first);
   });
 
   it('registers a data-ui-bridge-content element as kind: "content" with normalized text', async () => {
@@ -420,11 +505,12 @@ describe('useAutoRegister — data-ui-bridge-content (Item 1)', () => {
     document.body.appendChild(fixture);
 
     render(<AutoRegisterHarness />);
-    // Content has its own debounce (~250ms); give it two ticks.
-    await new Promise((r) => setTimeout(r, 300));
-
-    const registered = registry.getElement('registered-app:supervisor');
-    expect(registered).toBeDefined();
+    // Content has its own debounce (250 ms by default).
+    const registered = await waitForScan(() => {
+      const row = registry.getElement('registered-app:supervisor');
+      expect(row).toBeDefined();
+      return row;
+    });
     expect(registered?.category).toBe('content');
     expect(registered?.actions).toEqual([]);
     // Whitespace is collapsed and trimmed.
@@ -443,7 +529,15 @@ describe('useAutoRegister — data-ui-bridge-content (Item 1)', () => {
     document.body.appendChild(fixture);
 
     render(<AutoRegisterHarness />);
-    await new Promise((r) => setTimeout(r, 300));
+    const interactButton = fixture.querySelector('button')!;
+    // The card registers on the content pass, the button on the interactive one.
+    const interactRow = await waitForScan(() => {
+      expect(registry.getElement('card:a')).toBeDefined();
+      const row = registry.getAllElements().find((e) => e.element === interactButton);
+      expect(row).toBeDefined();
+      return row;
+    });
+    expect((interactRow?.label ?? '').toLowerCase()).toBe('interact');
 
     const snapshot = registry.createSnapshot();
     const card = snapshot.elements.find((e) => e.id === 'card:a');
@@ -452,7 +546,7 @@ describe('useAutoRegister — data-ui-bridge-content (Item 1)', () => {
     expect(card?.category).toBe('content');
     expect(card?.content).toBe('Card A body');
 
-    const btn = snapshot.elements.find((e) => (e.label ?? '').toLowerCase() === 'interact');
+    const btn = snapshot.elements.find((e) => e.id === interactRow?.id);
     expect(btn?.kind).toBe('interactive');
   });
 });
@@ -488,11 +582,13 @@ describe('useAutoRegister — <details> auto-register (Item 2)', () => {
     document.body.appendChild(fixture);
 
     render(<AutoRegisterHarness />);
-    await new Promise((r) => setTimeout(r, 20));
 
     const id = 'details-advanced-per-stage-controls';
-    const registered = registry.getElement(id);
-    expect(registered).toBeDefined();
+    const registered = await waitForScan(() => {
+      const row = registry.getElement(id);
+      expect(row).toBeDefined();
+      return row;
+    });
     expect(registered?.actions).toContain('toggle');
     expect(registered?.origin).toBe('auto');
   });
@@ -506,10 +602,11 @@ describe('useAutoRegister — <details> auto-register (Item 2)', () => {
     document.body.appendChild(fixture);
 
     render(<AutoRegisterHarness />);
-    await new Promise((r) => setTimeout(r, 20));
 
-    expect(registry.getElement('details-stage-config')).toBeDefined();
-    expect(registry.getElement('details-stage-config-1')).toBeDefined();
+    await waitForScan(() => {
+      expect(registry.getElement('details-stage-config')).toBeDefined();
+      expect(registry.getElement('details-stage-config-1')).toBeDefined();
+    });
   });
 });
 
@@ -542,11 +639,11 @@ describe('useAutoRegister — data-ui-bridge-test-id alias (Item 10)', () => {
     document.body.appendChild(fixture);
 
     render(<AutoRegisterHarness />);
-    await new Promise((r) => setTimeout(r, 20));
 
     // Alias id wins.
-    expect(registry.getElement('discovery-port-input')).toBeDefined();
-    // The would-be derived id never lands in the registry.
+    await waitForScan(() => expect(registry.getElement('discovery-port-input')).toBeDefined());
+    // The would-be derived id never lands in the registry: the input's one
+    // registration is the alias row above.
     expect(registry.getElement('input-eg-7000')).toBeUndefined();
   });
 
@@ -560,9 +657,8 @@ describe('useAutoRegister — data-ui-bridge-test-id alias (Item 10)', () => {
     document.body.appendChild(fixture);
 
     render(<AutoRegisterHarness />);
-    await new Promise((r) => setTimeout(r, 20));
 
     // Whitespace-only attribute falls through to the slug derivation.
-    expect(registry.getElement('button-save-settings')).toBeDefined();
+    await waitForScan(() => expect(registry.getElement('button-save-settings')).toBeDefined());
   });
 });
