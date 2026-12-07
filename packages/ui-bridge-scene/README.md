@@ -201,7 +201,9 @@ under `contributions['scene:<sceneId>']`:
   `worldTick`, `camera`, and `kind:<kind>` as `visible/total`.
 
 `GET /ai/diff` lists `contributionChanges: [{ name, before, after, changedFacts }]`
-when the digest changed between its two reads. Both are built from the scene's
+when the digest changed between its two reads (on the in-process and
+`@qontinui/ui-bridge-server` routes; the relay's `getSemanticDiff` computes no
+diff, so compare two relay snapshots' digests there). Both are built from the scene's
 snapshot entry, so inside a `data-bridge-redact` boundary kinds read
 `[REDACTED]` and no label is ever read.
 

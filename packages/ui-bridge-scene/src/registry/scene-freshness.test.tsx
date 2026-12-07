@@ -24,7 +24,8 @@ import type { SceneTimeControl } from '../dev/types';
 import { SceneBridge } from '../react/SceneBridge';
 import { invoke, mount, type Mounted } from '../test-support/mount';
 import { Box, Cam, CaptureRuntime } from '../test-support/scene-parts';
-import { registerSceneExtension } from './runtimes';
+import { registerSceneExtension, type SceneComponentAction } from './runtimes';
+import { withFreshness } from './scene-freshness';
 import type { SceneRuntime } from './scene-runtime';
 
 let mounted: Mounted[] = [];
@@ -216,6 +217,32 @@ describe('ifToken', () => {
   });
 });
 
+describe('withFreshness', () => {
+  it('returns an already-wrapped action as it is, so a second wrap adds no second check', () => {
+    const handler = vi.fn(() => 'ran');
+    const action = {
+      id: 'probe.read',
+      effect: 'read',
+      paramSchema: { type: 'object', properties: {}, additionalProperties: false },
+      handler,
+    } as unknown as SceneComponentAction;
+    const current = vi.fn(() => 'aaaaaaaaaaaaaaaa');
+    const once = withFreshness(action, current);
+    expect(once).not.toBe(action);
+    expect(withFreshness(once, current)).toBe(once);
+    expect(withFreshness(once, () => 'other')).toBe(once);
+
+    // A double wrap would strip ifToken in the outer layer and check nothing
+    // in the inner one; the guard means a stale token is still refused.
+    const twice = withFreshness(withFreshness(action, current), current);
+    expect(() => twice.handler({ ifToken: 'ffffffffffffffff' }, {} as never)).toThrow(
+      /scene moved since token/
+    );
+    expect(current).toHaveBeenCalledTimes(1);
+    expect(handler).not.toHaveBeenCalled();
+  });
+});
+
 describe('the kernel-hash slot', () => {
   it('is null with no-kernel-hash when the clock has no stateHash', async () => {
     const m = await city(createFixtureClock(0));
@@ -314,6 +341,22 @@ describe('the scene digest', () => {
     expect(text).not.toContain('Box secret');
     expect(text).not.toMatch(/\bbox\b/);
     expect(c.summary).toContain('[REDACTED]');
+  });
+
+  it('names the kinds of a host that does not redact (control)', async () => {
+    const m = await mount((registry) => (
+      <>
+        <Cam position={[0, 0, 6]} />
+        <SceneBridge id="open" registry={registry}>
+          <Box id="secret" />
+        </SceneBridge>
+      </>
+    ));
+    mounted.push(m);
+
+    const c = await contribution(m, 'scene:open');
+    expect(c.facts).toHaveProperty('kind:box');
+    expect(c.summary).not.toContain('[REDACTED]');
   });
 
   it('leaves the semantic snapshot when the scene unmounts', async () => {
