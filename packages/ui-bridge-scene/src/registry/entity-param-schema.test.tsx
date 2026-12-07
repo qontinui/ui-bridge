@@ -112,6 +112,25 @@ describe('entity actions publish and enforce a paramSchema', () => {
     expect(res.data?.customActions?.[0]).not.toHaveProperty('paramSchema');
   });
 
+  it('mounts and registers a schema JSON cannot write, instead of throwing in render', async () => {
+    setDefaultParamValidationMode('enforce');
+    const calls: unknown[] = [];
+    const cyclic: Record<string, unknown> = { type: 'object' };
+    cyclic.self = cyclic;
+    const m = await city([selectAction(calls, cyclic as typeof SELECT_SCHEMA)]);
+
+    // The row carries the author's object, and the gate evaluates it.
+    expect(m.registry.getElement('scene:city:plot-3')?.customActions?.select?.paramSchema).toBe(
+      cyclic
+    );
+    const ok = (await m.handlers.executeElementAction('scene:city:plot-3', {
+      action: 'select',
+      params: {},
+    })) as ActionAnswer;
+    expect(ok.success).toBe(true);
+    expect(calls).toEqual([{}]);
+  });
+
   it('under enforce, refuses an invalid call before the handler runs', async () => {
     setDefaultParamValidationMode('enforce');
     const calls: unknown[] = [];

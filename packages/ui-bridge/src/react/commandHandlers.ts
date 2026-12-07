@@ -649,6 +649,8 @@ function createParamGateFailure(
   const failure = createActionFailure(id, refusal.errorCode, refusal.message, startTime);
   return {
     ...failure,
+    // Hoisted like the executor's and both native executors' refusal.
+    code: refusal.errorCode,
     failureDetails: {
       ...failure.failureDetails,
       ...(refusal.errorCode === 'UB-ACTION-REJECTED'
