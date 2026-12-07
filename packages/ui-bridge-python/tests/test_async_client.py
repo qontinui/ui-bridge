@@ -1804,8 +1804,10 @@ class TestAsyncUIBridgeClientFailureLogging:
             (httpx.ConnectError("connection refused"), "NETWORK_ERROR"),
             # ReadTimeout is a TransportError too: pins the timeout-first order.
             (httpx.ReadTimeout("read timed out"), "TIMEOUT"),
+            (TimeoutError("t"), "TIMEOUT"),
+            (ConnectionError("c"), "NETWORK_ERROR"),
         ],
-        ids=["connect-error", "read-timeout"],
+        ids=["connect-error", "read-timeout", "builtin-timeout", "builtin-connection"],
     )
     async def test_transport_failure(
         self,

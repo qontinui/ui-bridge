@@ -591,8 +591,10 @@ class TestUIBridgeClientErrors:
             (httpx.ConnectError("connection refused"), "NETWORK_ERROR"),
             # ReadTimeout is a TransportError too: pins the timeout-first order.
             (httpx.ReadTimeout("read timed out"), "TIMEOUT"),
+            (TimeoutError("t"), "TIMEOUT"),
+            (ConnectionError("c"), "NETWORK_ERROR"),
         ],
-        ids=["connect-error", "read-timeout"],
+        ids=["connect-error", "read-timeout", "builtin-timeout", "builtin-connection"],
     )
     def test_action_fail_names_a_transport_failure(
         self, client, tmp_path, log_entries, exc, expected
