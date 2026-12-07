@@ -68,7 +68,8 @@ import type {
 } from '../ai/types';
 import { stateSourceFromRegistry, type StateRegistryLike } from '../ai/timeline-recorder';
 import { computeFingerprint, extractSourceLocation } from '../debug/error-fingerprint';
-import { hasNestedQuantifiers } from '../core/param-schema';
+import { hasNestedQuantifiers, getDefaultParamValidationMode } from '../core/param-schema';
+import { gateActionParams, type ParamGateRefusal } from '../core/param-gate';
 import {
   dispatchHoverEnterChain,
   forcedHoverTiming,
@@ -634,6 +635,33 @@ function createKindRefusalFailure(
 }
 
 /**
+ * The relay's envelope for a param-gate refusal (`core/param-gate.ts`): the
+ * gate's own `errorCode` (`UB-ACTION-REJECTED` or `UB-VALIDATION-ERROR`, the
+ * codes the executor answers on every door), with `invalidParams` or the
+ * schema fault beside it. Nothing was dispatched.
+ */
+function createParamGateFailure(
+  id: string,
+  action: string,
+  refusal: ParamGateRefusal,
+  startTime: number
+) {
+  const failure = createActionFailure(id, refusal.errorCode, refusal.message, startTime);
+  return {
+    ...failure,
+    failureDetails: {
+      ...failure.failureDetails,
+      ...(refusal.errorCode === 'UB-ACTION-REJECTED'
+        ? {
+            invalidParams: refusal.invalidParams,
+            context: { action, invalidParams: refusal.invalidParams },
+          }
+        : { context: { action, paramSchemaFault: refusal.paramSchemaFault } }),
+    },
+  };
+}
+
+/**
  * Finish an `INVALID_REQUEST` failure for a payload the element-command
  * grammar refused (`./element-command-payload.ts`): `failureDetails` gains the
  * shape the command expects and the keys it received, and the first suggested
@@ -754,6 +782,12 @@ async function executeGeometryElementAction(
     }
     return createKindRefusalFailure(id, action, arm, startTime);
   }
+  const gate = gateActionParams(arm.paramSchema, params, getDefaultParamValidationMode(), {
+    action,
+    ownerKind: 'element',
+    ownerId: id,
+  });
+  if (!gate.ok) return createParamGateFailure(id, action, gate, startTime);
   let heldRelease: ForcedPseudoReleaseReport | undefined;
   try {
     const result = await arm.handler(params, { signal: inertAbortSignal() });
@@ -2324,6 +2358,16 @@ export async function executeCommand(
         // catch, which preserves its typed `code`.
         const customAction = registered?.customActions?.[request.action];
         if (customAction) {
+          // The action's published `paramSchema` is validated first — the ONE
+          // gate every custom-action door calls (`core/param-gate.ts`). A
+          // refusal never reached the handler, so it keeps a held hover.
+          const gate = gateActionParams(
+            customAction.paramSchema,
+            request.params,
+            getDefaultParamValidationMode(),
+            { action: request.action, ownerKind: 'element', ownerId: id }
+          );
+          if (!gate.ok) return refuse(createParamGateFailure(id, request.action, gate, startTime));
           const handlerResult = await customAction.handler(request.params, {
             signal: inertAbortSignal(),
           });

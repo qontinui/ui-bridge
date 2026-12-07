@@ -396,7 +396,12 @@ export function geometryElementArm(
   entry: GeometryRegisteredElement,
   action: string
 ):
-  | { readonly ok: true; readonly handler: CustomAction['handler'] }
+  | {
+      readonly ok: true;
+      readonly handler: CustomAction['handler'];
+      /** The action's published schema, which each door gates on before `handler` runs. */
+      readonly paramSchema?: CustomAction['paramSchema'];
+    }
   | ElementKindRefusal
   | GeometryNotRenderedRefusal {
   const custom = entry.customActions?.[action];
@@ -419,5 +424,5 @@ export function geometryElementArm(
       message: `element is not visible (hidden); ${action} was not dispatched`,
     };
   }
-  return { ok: true, handler: custom.handler };
+  return { ok: true, handler: custom.handler, paramSchema: custom.paramSchema };
 }

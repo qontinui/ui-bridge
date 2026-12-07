@@ -93,8 +93,9 @@ export type IREffect = 'read' | 'write' | 'destructive';
  * canonical `qontinui-types::ui_bridge::ElementActionInfo`. KEEP IN SYNC.
  *
  * `id` is the REGISTRY KEY — the name a caller must send, since the executor
- * dispatches by key. `paramSchema` exists for parity with the canonical struct
- * and is never emitted: {@link CustomAction} declares no such field.
+ * dispatches by key. `paramSchema` is echoed verbatim from
+ * {@link CustomAction.paramSchema} when the action declares one, and absent
+ * otherwise (plan `2026-12-06-game-bridge-followups-scene-adapter`, Phase 3).
  */
 export interface SerializedElementAction {
   id: string;
@@ -142,6 +143,13 @@ export interface CustomAction<TParams = unknown, TResult = unknown> {
    * policy `operating-rules` `what-makes-an-action-destructive`.
    */
   effect?: IREffect;
+  /**
+   * JSON Schema for the action's params. Emitted verbatim on the element's row
+   * (`core/element-actions.ts`) and validated before the handler runs
+   * (`core/param-gate.ts`). Optional; absent stays absent on the wire. Plan
+   * `2026-12-06-game-bridge-followups-scene-adapter`, Phase 3.
+   */
+  paramSchema?: Record<string, unknown>;
   handler: ActionHandler<TParams, TResult>;
 }
 

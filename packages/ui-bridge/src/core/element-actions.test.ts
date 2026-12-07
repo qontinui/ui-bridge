@@ -104,6 +104,28 @@ describe('serializeElementCustomActions', () => {
     });
     expect(out).toEqual([{ id: 'real' }]);
   });
+
+  // Plan 2026-12-06-game-bridge-followups-scene-adapter, Phase 3: the schema an
+  // action declares reaches the row, so an agent can read its params contract.
+  it('carries a declared `paramSchema` through verbatim', () => {
+    const paramSchema = {
+      type: 'object',
+      properties: { amount: { type: 'integer' } },
+      required: ['amount'],
+      additionalProperties: false,
+    };
+    const out = serializeElementCustomActions({
+      pay: customAction({ id: 'pay', effect: 'write', paramSchema }),
+    });
+    expect(out).toEqual([{ id: 'pay', effect: 'write', paramSchema }]);
+    expect(out![0].paramSchema).toBe(paramSchema);
+  });
+
+  it('leaves `paramSchema` ABSENT when the action declared none — never manufactures `{}`', () => {
+    const out = serializeElementCustomActions({ pay: customAction({ id: 'pay' }) });
+    expect('paramSchema' in out![0]).toBe(false);
+    expect(JSON.parse(JSON.stringify(out))).toEqual([{ id: 'pay' }]);
+  });
 });
 
 describe('serializeRegisteredElement custom-action projection', () => {

@@ -25,7 +25,7 @@ import type { CustomAction, SerializedElementAction } from './types';
 
 type ProjectableCustomActions = Record<
   string,
-  Pick<CustomAction, 'label' | 'description' | 'effect'> | undefined
+  Pick<CustomAction, 'label' | 'description' | 'effect' | 'paramSchema'> | undefined
 >;
 
 /**
@@ -52,6 +52,8 @@ export function serializeElementCustomActions(
     if (action.description !== undefined) entry.description = action.description;
     // Undefaulted — see the module header. `undefined` stays `undefined`.
     if (action.effect !== undefined) entry.effect = action.effect;
+    // Verbatim, and absent stays absent: no `{}` is manufactured.
+    if (action.paramSchema !== undefined) entry.paramSchema = action.paramSchema;
     out.push(entry);
   }
   return out;
