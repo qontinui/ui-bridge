@@ -153,6 +153,10 @@ describe('injected case fence', () => {
     warn.mockRestore();
   });
 
+  it('a boot whose import installs nothing fails naming the module cache', async () => {
+    await expect(bootInjected(async () => undefined)).rejects.toThrow(/module cached/);
+  });
+
   it('a fire-and-forget call that rejects in its own case is still an unhandled rejection', async () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
