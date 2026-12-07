@@ -25,7 +25,7 @@
  * for, up to {@link LOSS_SETTLE_MS}, before the failure is named anything else.
  *
  * {@link watchGpu} is the scene health's passive watch on the same GPU,
- * installed at mount: the canvas's WebGL context events, and the WebGPU
+ * installed at mount and retried on each health read until it binds: the canvas's WebGL context events, and the WebGPU
  * device's `lost` promise through the loss record the readback reads.
  */
 import {
@@ -206,7 +206,8 @@ const UNWATCHED: GpuHealthReading = { gpu: 'unknown', gpuReason: 'unwatched-rend
  * - Anything else reads `unknown`.
  *
  * Installed at mount, so a snapshot over a lost context or device says so
- * without any readback having been asked for.
+ * without any readback having been asked for; a watch that could not bind
+ * then (no WebGPU device yet) is retried on each health read.
  */
 export function watchGpu(gl: unknown, canvas: unknown): GpuWatch {
   if (!gl || typeof gl !== 'object') return { read: () => UNWATCHED, dispose: () => {} };

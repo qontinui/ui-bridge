@@ -464,7 +464,8 @@ export class SceneRuntime implements MountedScene {
   }
 
   /**
-   * The scene's health: the GPU as the mount-time watchers last saw it, and
+   * The scene's health: the GPU as the watchers last saw it (installed at
+   * mount, retried on each read until they bind), and
    * the last completed readback against the snapshot's visibility claim.
    * Reads nothing from the GPU and renders nothing.
    */
@@ -634,10 +635,11 @@ export class SceneRuntime implements MountedScene {
           // never by the view's dpr.
           const view = this.view();
           const generation = this.mountGeneration;
+          const asked = this.entities.get(entityId);
           return readback({
             entityId,
             entity: this.measure(entityId) ?? undefined,
-            object: this.entities.get(entityId)?.object,
+            object: asked?.object,
             host: this.host,
             provenance: { ...rendererIdentity(view.gl), frame: this.frame },
             scene: view.scene,
@@ -645,7 +647,16 @@ export class SceneRuntime implements MountedScene {
             gl: view.gl,
             canvas: this.canvasFrame(view),
             record: (outcome) => {
-              if (this.mounted && this.mountGeneration === generation) this.lastReadback = outcome;
+              // Only while the entity read is still the one registered: an
+              // unregister (or a re-register under the same id, as a glTF
+              // re-walk does) during the readback leaves `drawn` as it is.
+              if (
+                this.mounted &&
+                this.mountGeneration === generation &&
+                this.entities.get(entityId) === asked
+              ) {
+                this.lastReadback = outcome;
+              }
             },
           });
         },
