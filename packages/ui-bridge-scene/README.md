@@ -219,7 +219,8 @@ or the composite `POST /control/wait-for-idle`.
 It is busy while any of these holds:
 
 - **A frame a bridge action asked for has not rendered yet.** `camera.set`,
-  `time.resume` and every entity action mark one. The mark is set only while
+  `camera.frame`, `time.resume` and every entity action mark one; `pick` and
+  `expect` only read, so they mark none. The mark is set only while
   the loop renders by itself (R3F's `frameloop` is not `never`): a frozen
   scene renders only the frames `time.step` and `time.setWorldTime` run before
   they answer, so a camera move on a frozen scene does not read busy.

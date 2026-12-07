@@ -10,7 +10,7 @@
  * not control.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Mesh, PerspectiveCamera, Scene } from 'three';
+import { BoxGeometry, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene } from 'three';
 import { UIBridgeRegistry, createActionExecutor, enableDevControls } from '@qontinui/ui-bridge';
 import { createHandlers } from '@qontinui/ui-bridge/server/handlers';
 import { POSE_A, TenBoxes, createFixtureClock } from '../fixtures/ten-boxes';
@@ -144,6 +144,41 @@ describe('the scene idle signal', () => {
     expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
   });
 
+  it('after camera.frame on a running scene, the composite reads busy until the next frame renders', async () => {
+    const s = runningScene();
+    s.runtime.registerEntity({
+      id: 'tower',
+      kind: 'building',
+      label: 'Tower',
+      object: new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial()),
+    });
+    await quietWindow();
+    expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+
+    await s.invoke('camera.frame', { entityId: 'tower' });
+
+    expect((await s.composite()).idle).toBe(false);
+    expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
+    s.renderFrame();
+    expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+  });
+
+  it('after camera.frame on a frozen scene, the signal stays idle', async () => {
+    const s = runningScene({ timeControl: true });
+    s.runtime.registerEntity({
+      id: 'tower',
+      kind: 'building',
+      label: 'Tower',
+      object: new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial()),
+    });
+    await quietWindow();
+    await s.invoke('time.freeze');
+
+    await s.invoke('camera.frame', { entityId: 'tower' });
+
+    expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+  });
+
   it('an unrendered pending frame holds while the page is visible, and expires once it is hidden', async () => {
     const s = runningScene();
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
@@ -195,9 +230,16 @@ describe('the scene idle signal', () => {
       registry: s.registry,
       host: document.createElement('canvas'),
       world: () => undefined,
-      view: () => {
-        throw new Error('not read');
-      },
+      // Read at mount since scene health (Phase 9) installs its GPU watch there.
+      view: () => ({
+        scene: new Scene(),
+        camera: new PerspectiveCamera(),
+        size: { width: 800, height: 600 },
+        dpr: 1,
+        gl: {},
+        controls: null,
+        canvas: document.createElement('canvas'),
+      }),
       loop: {
         frameloop: () => 'never',
         setFrameloop: () => undefined,

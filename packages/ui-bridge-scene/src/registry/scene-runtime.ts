@@ -271,11 +271,13 @@ export class SceneRuntime implements MountedScene {
    * step and set-time actions run inside themselves, before they answer, so
    * a mark there would read busy until the scene is resumed.
    *
-   * Every bridge dispatch that moves the view or the world calls this. A
-   * pointer verb on an entity row will be one once core dispatches pointer
-   * verbs on geometry rows (plan 2026-12-06 Phase 1); it does not yet. (The time
-   * control's action ids never appear in this entry: the production-exclusion
-   * test counts them in its bundle.)
+   * Every bridge dispatch that moves the view or the world calls this:
+   * `camera.set` and `camera.frame` through `setCamera`, the time control's
+   * resume, and every entity action. `pick` and `expect` only read, so they
+   * do not. A pointer verb on an entity row will be one once core dispatches
+   * pointer verbs on geometry rows (plan 2026-12-06 Phase 1); it does not yet.
+   * (The time control's action ids never appear in this entry: the
+   * production-exclusion test counts them in its bundle.)
    */
   markPendingFrame(): void {
     this.loop.invalidate();
