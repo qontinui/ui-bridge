@@ -84,6 +84,12 @@ export class SceneIdleSignal implements IdleSignal<SceneIdleStatus> {
     sceneId: string,
     /** The reasons the app holds the scene busy, read live. */
     private readonly holds: () => readonly string[],
+    /**
+     * Whether the loop still renders by itself, read live. A pending frame
+     * whose loop the app stopped (R3F `frameloop: 'never'`) is dropped at the
+     * next check: no frame will come to clear it.
+     */
+    private readonly loopRuns: () => boolean = () => true,
     private readonly quietMs: number = SCENE_QUIET_MS,
     private readonly frameCeilingMs: number = SCENE_FRAME_CEILING_MS
   ) {
@@ -102,12 +108,19 @@ export class SceneIdleSignal implements IdleSignal<SceneIdleStatus> {
     this.changed();
   }
 
-  /** Check the pending frame every ceiling: it expires only while the page is hidden. */
+  /**
+   * Check the pending frame every ceiling: it is dropped once the loop no
+   * longer renders by itself, and expires only while the page is hidden.
+   */
   private scheduleFrameCheck(): void {
     if (this.frameTimer) clearTimeout(this.frameTimer);
     this.frameTimer = setTimeout(() => {
       this.frameTimer = null;
       if (!this.pendingFrame || this.disposed) return;
+      if (!this.loopRuns()) {
+        this.dropPendingFrame();
+        return;
+      }
       if (!pageHidden()) {
         this.scheduleFrameCheck();
         return;
@@ -125,6 +138,19 @@ export class SceneIdleSignal implements IdleSignal<SceneIdleStatus> {
     this.pendingFrame = false;
     if (this.frameTimer) clearTimeout(this.frameTimer);
     this.frameTimer = null;
+    this.changed();
+  }
+
+  /**
+   * The loop stopped (a freeze, or the app set `frameloop: 'never'`): a frame
+   * asked for and not yet rendered never will be, so the mark is dropped. An
+   * earlier expiry's record is kept: no frame has rendered since.
+   */
+  dropPendingFrame(): void {
+    if (this.frameTimer) clearTimeout(this.frameTimer);
+    this.frameTimer = null;
+    if (!this.pendingFrame) return;
+    this.pendingFrame = false;
     this.changed();
   }
 
@@ -254,6 +280,8 @@ export interface SceneIdleHost {
   readonly sceneId: string;
   /** The reasons the app holds the scene busy now. */
   busyReasons(): readonly string[];
+  /** Whether the loop renders by itself now (R3F's `frameloop` is not `never`). */
+  loopRuns(): boolean;
 }
 
 /**
@@ -264,7 +292,11 @@ export function attachSceneIdle(
   runtime: SceneIdleHost,
   registry: UIBridgeRegistry
 ): SceneIdleAttachment {
-  const signal = new SceneIdleSignal(runtime.sceneId, () => runtime.busyReasons());
+  const signal = new SceneIdleSignal(
+    runtime.sceneId,
+    () => runtime.busyReasons(),
+    () => runtime.loopRuns()
+  );
   const unregister = registry.registerIdleSignal(signal);
   let disposed = false;
   return {

@@ -288,7 +288,12 @@ export class SceneRuntime implements MountedScene {
    * yet rendered never will be, so the mark is dropped.
    */
   dropPendingFrame(): void {
-    this.idle?.signal.frameRendered();
+    this.idle?.signal.dropPendingFrame();
+  }
+
+  /** Whether the loop renders by itself now: R3F's `frameloop` is not `never`. */
+  loopRuns(): boolean {
+    return this.loop.frameloop() !== 'never';
   }
 
   /**

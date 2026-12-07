@@ -227,6 +227,77 @@ describe('the scene idle signal', () => {
     expect((await s.composite()).idle).toBe(true);
   });
 
+  it('a freeze while a frame is pending drops the mark: the frozen scene reads idle', async () => {
+    const s = runningScene({ timeControl: true });
+    await s.invoke('camera.set', CAMERA_MOVE);
+    expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
+
+    await s.invoke('time.freeze');
+
+    expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+    expect((await s.composite()).idle).toBe(true);
+  });
+
+  it('a pending frame whose loop the app stops is dropped at the next check, on a visible page', async () => {
+    const s = runningScene();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    try {
+      vi.useFakeTimers();
+      await s.invoke('camera.set', CAMERA_MOVE);
+      // The app itself sets R3F's frameloop to never, outside the time control.
+      s.runtime.loop.setFrameloop('never');
+      expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
+
+      vi.advanceTimersByTime(SCENE_FRAME_CEILING_MS);
+
+      expect(await s.signal()).toMatchObject({
+        idle: true,
+        pendingFrame: false,
+        pendingFrameExpired: false,
+      });
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  it('an entity action returning a non-native thenable marks the frame when it settles', async () => {
+    const s = runningScene();
+    let settle: (value: unknown) => void = () => undefined;
+    const thenable = {
+      then(onFulfilled: (value: unknown) => unknown, onRejected?: (reason: unknown) => unknown) {
+        return new Promise((resolve) => {
+          settle = resolve;
+        }).then(onFulfilled, onRejected);
+      },
+    };
+    s.runtime.registerEntity({
+      id: 'plot-2',
+      kind: 'plot',
+      label: 'Plot 2',
+      object: new Mesh(),
+      actions: [
+        {
+          id: 'slow',
+          effect: 'write',
+          paramSchema: { type: 'object', properties: {}, additionalProperties: false },
+          handler: () => thenable,
+        },
+      ],
+    });
+    await quietWindow();
+
+    const pending = s.handlers.executeElementAction('scene:city:plot-2', {
+      action: 'slow',
+      params: {},
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+
+    settle({ done: true });
+    await pending;
+    expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
+  });
+
   it('time.resume reads busy until the first frame after it renders', async () => {
     const s = runningScene({ timeControl: true });
     await s.invoke('time.freeze');

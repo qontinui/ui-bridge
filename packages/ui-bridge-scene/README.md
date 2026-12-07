@@ -222,6 +222,8 @@ It is busy while any of these holds:
   at a 1 s check expires, and the status reads `pendingFrameExpired: true`
   until the next frame. A `waitAfter` that returns across an expiry does not
   say so: read `GET /control/idle-status/scene:<sceneId>` when it matters.
+  A mark whose loop stops before its frame renders (a freeze, or the app
+  setting `frameloop` to `never`) is dropped, since no frame will come.
 - **The entity set changed in the last 100 ms** (an entity registered or
   unregistered). The window is wall time, so it settles on a frozen scene too.
 - **The app holds it busy** with `useSceneBusy(active, reason)`. The bridge
