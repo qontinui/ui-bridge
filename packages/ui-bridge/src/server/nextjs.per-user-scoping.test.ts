@@ -518,11 +518,9 @@ describe('Next.js · GET /health is scoped per-user (§4.2 · U2 regression)', (
     // out its per-tab probe. Each replaces its tab's stream, which resumes
     // the tab, so the global primary stays bob's.
     for (const tabId of ['tab-alice', 'tab-bob']) {
-      relay.subscribeToCommands(
-        (command) =>
-          relay.resolveCommand(command.commandId, { url: `https://app.local/${tabId}` }, tabId),
-        tabId
-      );
+      relay.subscribeToCommands((command) => {
+        void relay.resolveCommand(command.commandId, { url: `https://app.local/${tabId}` }, tabId);
+      }, tabId);
     }
     expect(relay.getTransportDiagnostics().primaryTabId).toBe('tab-bob');
 

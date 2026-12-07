@@ -91,11 +91,33 @@ function jsonResponse(data: unknown, status = 200): Response {
 }
 
 /**
+ * The second argument Next.js passes to an App Router route handler.
+ *
+ * `params` is a PLAIN OBJECT in Next 13.0-13.3 and a PROMISE from 13.4 onward
+ * (it is a Promise in 15 and 16). This package's `next` peer range is
+ * `>=13.0.0`, so a handler typed against either shape alone fails Next's
+ * generated route validator (`.next/types/validator.ts`) on the other half of
+ * that range — and `next build` runs the validator, so the build FAILS.
+ * Accepting the union, and `await`ing `params` (awaiting a non-Promise is a
+ * no-op), is what makes one handler satisfy the whole declared range.
+ *
+ * The value type is `string | string[]` because a catch-all segment
+ * (`[...path]`) yields an array — the catch-all handler below has always
+ * branched on `Array.isArray`, so the previous `Record<string, string>`
+ * contradicted its own implementation. Ported from
+ * `packages/ui-bridge-server/src/nextjs.ts` (0c7a01ff), where the same type
+ * was fixed first.
+ */
+export type NextRouteContext<P = Record<string, string | string[]>> = {
+  params: P | Promise<P>;
+};
+
+/**
  * Route handler factory for Next.js App Router
  */
 export type NextRouteHandler = (
   request: NextRequest,
-  context: { params: Record<string, string> }
+  context: NextRouteContext
 ) => Promise<Response>;
 
 /**
@@ -124,10 +146,7 @@ export function createNextRouteHandlers(
   const authenticate = config.authenticate;
   const cdp = new CDPTabDiscovery();
 
-  async function handleRequest(
-    request: NextRequest,
-    context: { params: Record<string, string> }
-  ): Promise<Response> {
+  async function handleRequest(request: NextRequest, context: NextRouteContext): Promise<Response> {
     try {
       // Authentication
       if (authenticate) {
@@ -137,8 +156,9 @@ export function createNextRouteHandlers(
         }
       }
 
-      // Extract path from catch-all route
-      const pathParam = context.params.path;
+      // Extract path from catch-all route. `params` is a Promise on Next
+      // >= 13.4 and a plain object before it; awaiting covers both.
+      const pathParam = (await context.params).path;
       const path = Array.isArray(pathParam) ? '/' + pathParam.join('/') : '/' + pathParam;
       const method = request.method;
 
@@ -485,18 +505,22 @@ export function createControlHandlers(handlers: UIBridgeServerHandlers) {
       },
     },
     element: {
-      async GET(request: NextRequest, context: { params: { id: string } }): Promise<Response> {
-        const result = await handlers.getElement(context.params.id, {}, callerContextOf(request));
+      async GET(
+        request: NextRequest,
+        context: NextRouteContext<{ id: string }>
+      ): Promise<Response> {
+        const { id } = await context.params;
+        const result = await handlers.getElement(id, {}, callerContextOf(request));
         return jsonResponse(result);
       },
-      async POST(request: NextRequest, context: { params: { id: string } }): Promise<Response> {
+      async POST(
+        request: NextRequest,
+        context: NextRouteContext<{ id: string }>
+      ): Promise<Response> {
         const body = await bodyOf<ControlActionRequest>(request);
         if (body instanceof Response) return body;
-        const result = await handlers.executeElementAction(
-          context.params.id,
-          body,
-          callerContextOf(request)
-        );
+        const { id } = await context.params;
+        const result = await handlers.executeElementAction(id, body, callerContextOf(request));
         return jsonResponse(result);
       },
     },
@@ -507,21 +531,26 @@ export function createControlHandlers(handlers: UIBridgeServerHandlers) {
       },
     },
     component: {
-      async GET(request: NextRequest, context: { params: { id: string } }): Promise<Response> {
-        const result = await handlers.getComponent(context.params.id, {}, callerContextOf(request));
+      async GET(
+        request: NextRequest,
+        context: NextRouteContext<{ id: string }>
+      ): Promise<Response> {
+        const { id } = await context.params;
+        const result = await handlers.getComponent(id, {}, callerContextOf(request));
         return jsonResponse(result);
       },
       // The same handler the catch-all route uses: the body becomes the
       // action request, and routing fields never become params.
       async POST(
         request: NextRequest,
-        context: { params: { id: string; actionId: string } }
+        context: NextRouteContext<{ id: string; actionId: string }>
       ): Promise<Response> {
         const body = await bodyOf<Record<string, unknown>>(request);
         if (body instanceof Response) return body;
+        const { id, actionId } = await context.params;
         const result = await handlers.invokeComponentAction(
-          context.params.id,
-          context.params.actionId,
+          id,
+          actionId,
           body,
           callerContextOf(request)
         );
@@ -543,13 +572,14 @@ export function createControlHandlers(handlers: UIBridgeServerHandlers) {
     componentActionPredict: {
       async POST(
         request: NextRequest,
-        context: { params: { id: string; actionId: string } }
+        context: NextRouteContext<{ id: string; actionId: string }>
       ): Promise<Response> {
         const body = await bodyOf<Record<string, unknown>>(request);
         if (body instanceof Response) return body;
+        const { id, actionId } = await context.params;
         const result = await handlers.predictComponentAction(
-          context.params.id,
-          context.params.actionId,
+          id,
+          actionId,
           body,
           callerContextOf(request)
         );
@@ -595,14 +625,14 @@ export function createControlHandlers(handlers: UIBridgeServerHandlers) {
       },
     },
     workflow: {
-      async POST(request: NextRequest, context: { params: { id: string } }): Promise<Response> {
+      async POST(
+        request: NextRequest,
+        context: NextRouteContext<{ id: string }>
+      ): Promise<Response> {
         const body = await bodyOf<WorkflowRunRequest>(request);
         if (body instanceof Response) return body;
-        const result = await handlers.runWorkflow(
-          context.params.id,
-          body,
-          callerContextOf(request)
-        );
+        const { id } = await context.params;
+        const result = await handlers.runWorkflow(id, body, callerContextOf(request));
         return jsonResponse(result);
       },
     },
@@ -628,8 +658,12 @@ export function createDebugHandlers(handlers: UIBridgeServerHandlers) {
       },
     },
     highlight: {
-      async POST(request: NextRequest, context: { params: { id: string } }): Promise<Response> {
-        const result = await handlers.highlightElement(context.params.id, callerContextOf(request));
+      async POST(
+        request: NextRequest,
+        context: NextRouteContext<{ id: string }>
+      ): Promise<Response> {
+        const { id } = await context.params;
+        const result = await handlers.highlightElement(id, callerContextOf(request));
         return jsonResponse(result);
       },
     },

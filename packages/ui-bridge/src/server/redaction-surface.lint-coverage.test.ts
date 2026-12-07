@@ -15,14 +15,7 @@ import { describe, expect, it } from 'vitest';
 // A static relative import, so the real-browser placement check can follow it.
 import lintCoverage from '../../../../scripts/lib/lint-coverage.cjs';
 
-const { lintCoverageProblems } = lintCoverage as {
-  lintCoverageProblems: (opts: {
-    guardedFiles: string[];
-    packageJson: string;
-    workflow: { rel: string; text: string };
-    job: string;
-  }) => string[];
-};
+const { lintCoverageProblems } = lintCoverage;
 
 const ROOT = join(__dirname, '..', '..', '..', '..');
 const GUARDED = [

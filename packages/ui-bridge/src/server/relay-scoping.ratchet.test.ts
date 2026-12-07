@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
 import { createNextRouteHandlers } from './nextjs';
-import { UI_BRIDGE_ROUTES, type UIBridgeServerHandlers } from './types';
+import { UI_BRIDGE_ROUTES, type RouteDefinition, type UIBridgeServerHandlers } from './types';
 
 const BASE = '/api/ui-bridge';
 
@@ -111,7 +111,7 @@ async function rig(): Promise<Rig> {
 }
 
 interface Case {
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method: RouteDefinition['method'];
   path: string;
 }
 
@@ -142,6 +142,9 @@ async function callAsUserB(handlers: UIBridgeServerHandlers, relay: CommandRelay
   };
   if (c.method === 'POST' || c.method === 'PUT') init.body = '{}';
   const request = Object.assign(new Request(url, init), { nextUrl });
+  // The route table admits PATCH; the Next.js adapter exports no PATCH
+  // handler, so a PATCH route would be unreachable there — say so, loudly.
+  if (c.method === 'PATCH') throw new Error(`PATCH ${c.path}: the Next.js adapter serves no PATCH`);
   const response = await routes[c.method](request, {
     params: { path: nextUrl.pathname.slice(BASE.length + 1) },
   });

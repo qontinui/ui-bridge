@@ -15,9 +15,7 @@ import { describe, expect, it } from 'vitest';
 // A static relative import, so the real-browser placement check can follow it.
 import additiveGuard from '../../../../scripts/lib/additive-guard-block.cjs';
 
-const { additiveGuardBlockProblems } = additiveGuard as {
-  additiveGuardBlockProblems: (source: string) => string[];
-};
+const { additiveGuardBlockProblems } = additiveGuard;
 const ROOT = join(__dirname, '..', '..', '..', '..');
 
 const LIVE = readFileSync(join(ROOT, 'eslint.config.js'), 'utf8');

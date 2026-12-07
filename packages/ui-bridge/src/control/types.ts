@@ -922,6 +922,13 @@ export interface ControlSnapshot {
      * §4.6 CONTENT-bearing — `Scrubbed<string>`.
      */
     text?: Scrubbed<string>;
+    /**
+     * The element's own `title` attribute, for attribute-level filtering
+     * (`GET /control/elements?title=`). Emitted by `materializeElements`
+     * (`server/materialize-elements.ts`); absent on a geometry row, which has
+     * no node of its own. §4.6 CONTENT-bearing — `Scrubbed<string>`.
+     */
+    title?: Scrubbed<string>;
     contentMetadata?: ContentMetadata;
     /** §4.6-scrubbed media observation (see {@link MediaObservation}). */
     mediaMetadata?: Scrubbed<MediaObservation>;
