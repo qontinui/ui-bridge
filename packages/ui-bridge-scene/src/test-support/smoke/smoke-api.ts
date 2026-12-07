@@ -43,6 +43,14 @@ export interface MountOptions {
   timeProbes?: boolean;
 }
 
+/** One interaction a recording session recorded (`RecordedInteraction`, the fields the smoke reads). */
+export interface RecordedClick {
+  actionType: string;
+  targetElementId: string | null;
+  targetFingerprint: string | null;
+  point?: { x: number; y: number };
+}
+
 export type MountResult = { ok: true; leg: LegId } | { ok: false; error: string };
 
 export interface SceneSmokeApi {
@@ -58,6 +66,13 @@ export interface SceneSmokeApi {
     actionId: string,
     params?: Record<string, unknown>
   ): Promise<ActionAnswer>;
+  /** Start a recording session (core's `RecordingSessionManager`) over the fixture's registry. */
+  startRecording(): Promise<void>;
+  /**
+   * Wait until the session's settle window has passed, stop it, and answer
+   * what it recorded.
+   */
+  stopRecording(): Promise<RecordedClick[]>;
   /** Put an opaque DOM panel, `data-ui-bridge-id="info-panel"`, over `rect` (viewport CSS px). */
   openPanel(rect: ScreenRect): void;
   closePanel(): void;

@@ -9,7 +9,7 @@ import type { CameraPose } from '../../fixtures/poses';
 import type { SceneEntityEntry, SceneEntry, SceneReadback, ScreenRect } from '../../types';
 import { DEVICE_SCALE_FACTOR, PAGE_VIEWPORT } from './fixture-server';
 import { laneLaunch, type LaneSpec, type LegSpec, type RenderLaneFile } from './lanes';
-import type { ActionAnswer, ElementStateAnswer, MountOptions } from './smoke-api';
+import type { ActionAnswer, ElementStateAnswer, MountOptions, RecordedClick } from './smoke-api';
 
 /** One capture as the smoke report records it (vitest `task.meta.captures`). */
 export interface CaptureRecord {
@@ -166,6 +166,14 @@ export class LegPage {
       region: reading.region,
     });
     return reading;
+  }
+
+  startRecording(): Promise<void> {
+    return this.page.evaluate(() => window.SceneSmoke.startRecording());
+  }
+
+  stopRecording(): Promise<RecordedClick[]> {
+    return this.page.evaluate(() => window.SceneSmoke.stopRecording());
   }
 
   openPanel(rect: ScreenRect): Promise<void> {

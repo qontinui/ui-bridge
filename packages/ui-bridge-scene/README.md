@@ -416,6 +416,27 @@ reads lost, so after a render or read failed the readback waits for the loss,
 up to one second: a loss inside that bound reads `context-lost`, and
 `render-failed` or `read-failed` means no loss was seen by then.
 
+### Recording a scene
+
+A human's click on the canvas is recorded against the entity drawn under the
+pointer. At mount the scene registers a point resolver on its host
+(`registry.registerPointResolver`), and core's interaction recorder asks it
+for every click inside the host, in a `RecordingSessionManager` session and in
+passive capture's relayed interaction alike.
+
+- The rule is `pick`'s: the nearest surface under the pointer. A click on
+  `plot-3` records `targetElementId: 'scene:city:plot-3'`; a click on a wall
+  standing in front of `plot-7` records the wall, never `plot-7` behind it.
+- The recorded interaction also carries `point`, the click in canvas-relative
+  CSS px from the host's border box. An entity row has no fingerprint, so its
+  `targetFingerprint` is `null` and `targetElementId` is its stable identifier.
+- A click on no entity (the ground, the sky) falls back to today's
+  attribution: the host's own registration or its nearest registered
+  ancestor, with no `point`.
+- Passive capture still records only a human's input: a click the SDK
+  dispatches on the same point is suppressed, as any SDK dispatch is.
+- The resolver goes with the scene at unmount.
+
 ## Time control (development only)
 
 ```ts
@@ -584,16 +605,17 @@ presents a frame first.
 A smoke skips when no Playwright Chromium is installed
 (`npx playwright install chromium`), unless `UI_BRIDGE_REQUIRE_CHROMIUM=1`,
 which makes the missing browser a failure. `npm run test:smoke` fails on any
-skipped test and below 104 passed (27 cases on each of the three legs, plus
+skipped test and below 110 passed (27 cases on each of the three legs, plus
 the freeze smoke's 11: T-1 to T-3 on each leg, T-4 on the two
-`WebGPURenderer` legs, plus the health smoke's 12: H-1 to H-4 on each leg),
+`WebGPURenderer` legs, plus the health smoke's 12: H-1 to H-4 on each leg,
+plus the recording smoke's 6: R-1 and R-2 on each leg),
 so a run that reached fewer legs or cases is never green. CI's `Scene Bridge`
 workflow sets the variable on the hosted runner (plan D3), holds the smokes to
 that floor, and runs `scripts/mutation-check.mjs readback-ablation`, which
 shows they fail when the readback stops hiding the entity: a mutant counts as
 killed only when a test it names in `scripts/mutants.mjs` fails, never on
 another failure. ci.yml's `browser-smokes` job is the second place the smokes
-run, under the same variable and the same 104-passed floor and inside ci.yml's
+run, under the same variable and the same 110-passed floor and inside ci.yml's
 own verdict. It is routed: to the self-hosted pool only on a first attempt of
 a push, dispatch or same-repo PR run when `UIBRIDGE_CI_LINUX_LANE` (or its
 `auto` router) says so, else to the hosted floor.
