@@ -29,12 +29,15 @@ import {
   worldClockReading,
   worldTransform,
 } from '../provenance/provenance';
+import { watchGpu, type GpuWatch } from '../readback/gpu';
+import { drawnHealth, type ReadbackOutcome } from '../readback/health';
 import { readback, readbackAvailable } from '../readback/readback';
 import type {
   SceneEntityAction,
   SceneEntityEntry,
   SceneEntityRegistration,
   SceneEntry,
+  SceneHealth,
   SceneRegistrationIssue,
   SceneWorldClock,
 } from '../types';
@@ -157,6 +160,10 @@ export class SceneRuntime implements MountedScene {
   private readonly registrationIssues = new Map<object, readonly SceneRegistrationIssue[]>();
   private mounted = false;
   private measurements: MeasurementSet | null = null;
+  /** The passive GPU watch health reads, installed at mount (plan D14). */
+  private gpuWatch: GpuWatch | null = null;
+  /** The last readback that completed since mount, for health. */
+  private lastReadback: ReadbackOutcome | null = null;
 
   /** Frames this bridge has seen since it mounted. */
   frame = 0;
@@ -181,6 +188,11 @@ export class SceneRuntime implements MountedScene {
     if (this.mounted) return;
     mountScene(this);
     this.mounted = true;
+    // Health's GPU watchers go in at mount, never at the first readback: a
+    // snapshot over a lost context or device says so with no readback asked.
+    const view = this.view();
+    this.gpuWatch = watchGpu(view.gl, view.canvas);
+    this.lastReadback = null;
     this.registry.registerComponent(this.componentId, {
       name: `Scene ${this.sceneId}`,
       description:
@@ -209,6 +221,8 @@ export class SceneRuntime implements MountedScene {
     this.extensions.clear();
     this.registry.unregisterComponent(this.componentId);
     unmountScene(this);
+    this.gpuWatch?.dispose();
+    this.gpuWatch = null;
     this.mounted = false;
   }
 
@@ -441,6 +455,19 @@ export class SceneRuntime implements MountedScene {
     return toReading(m);
   }
 
+  /**
+   * The scene's health: the GPU as the mount-time watchers last saw it, and
+   * the last completed readback against the snapshot's visibility claim.
+   * Reads nothing from the GPU and renders nothing.
+   */
+  health(): SceneHealth {
+    const gpu = this.gpuWatch?.read() ?? {
+      gpu: 'unknown' as const,
+      gpuReason: 'unwatched-renderer' as const,
+    };
+    return { ...gpu, drawn: drawnHealth(this.lastReadback) };
+  }
+
   /** The scene's snapshot entry. */
   entry(): SceneEntry {
     const { view, m } = this.measureAll();
@@ -487,6 +514,7 @@ export class SceneRuntime implements MountedScene {
         readback: readbackAvailable(view.gl, identity),
         timeControl: this.extensions.has('time'),
       },
+      health: this.health(),
       entities,
       // An issue's `id` and `path` come from the asset's names, as a label
       // does, so a redacting host serves only the code and count.
@@ -593,6 +621,9 @@ export class SceneRuntime implements MountedScene {
             camera: view.camera,
             gl: view.gl,
             canvas: this.canvasFrame(view),
+            record: (outcome) => {
+              this.lastReadback = outcome;
+            },
           });
         },
       },

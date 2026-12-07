@@ -313,6 +313,42 @@ three 0.187), with R3F's frameloop `always`:
   300 ms apart on both `WebGPURenderer` legs (`webgpu` and `webgpu-gl`), while
   `frozen` reads true. The leak is measured, not only derived.
 
+## Health
+
+Every snapshot's `scenes[]` entry carries `health` (`SceneHealth`): whether
+the view can be trusted to show what the snapshot says.
+
+- `gpu`: `ok`, `lost` or `unknown`, with `gpuReason`. `context-lost` means
+  the canvas fired `webglcontextlost` (a `WebGLRenderer`, or a
+  `WebGPURenderer` on its WebGL2 backend) and no `webglcontextrestored`
+  since; `device-lost` means the WebGPU device's `lost` promise settled (a
+  loss or a `destroy()`; a WebGPU device is never restored).
+  `unwatched-renderer` means `unknown`: the renderer is neither of three's
+  renderers, or its canvas takes no listener.
+- `drawn`: the last completed `readback`, for the entity it read
+  (`entityId`, `frame`, `visibility`, `differs`), and its `agreement` with
+  the snapshot:
+  - `agrees`: the snapshot called the entity `visible` and it drew in its
+    region, or `occluded` and it drew nothing there;
+  - `disagrees`: the snapshot called it `visible`, and it drew nothing in its
+    region (`differs: false`). The view does not show what the snapshot
+    says: a journey can fail on it;
+  - `unknown`, with `unknownReason`: `no-readback` (none since mount),
+    `unstable` (the readback's stability control failed; an unstable reading
+    is never `disagrees`), `occlusion-is-sampled` (an `occluded` entity that
+    still drew: occlusion is measured at sample points, so a sliver between
+    them may show) or `no-visibility-claim` (`unmeasured` or `sub-pixel`).
+
+Health is passive. The GPU watchers are installed when the scene mounts, not
+at the first readback, so a snapshot over a lost context or device says so
+with no readback asked for. They are event listeners and the device's `lost`
+promise: no error scope is put on your GPU calls, and health never renders or
+reads a pixel. `drawn` keeps only the readbacks an agent asked for; a refused
+readback leaves it as it was. A WebGPU device's loss reaches the page a little
+after `destroy()` returns, so `gpu` reads `lost` once the browser has
+reported it. `readback` refuses `readback_unavailable` from the same loss
+record.
+
 ## Tests
 
 `npm test` runs the unit suite: React Three Fiber's test renderer, and fake
@@ -336,16 +372,16 @@ presents a frame first.
 A smoke skips when no Playwright Chromium is installed
 (`npx playwright install chromium`), unless `UI_BRIDGE_REQUIRE_CHROMIUM=1`,
 which makes the missing browser a failure. `npm run test:smoke` fails on any
-skipped test and below 92 passed (27 cases on each of the three legs, plus
+skipped test and below 104 passed (27 cases on each of the three legs, plus
 the freeze smoke's 11: T-1 to T-3 on each leg, T-4 on the two
-`WebGPURenderer` legs), so a
-run that reached fewer legs or cases is never green. CI's `Scene Bridge`
+`WebGPURenderer` legs, plus the health smoke's 12: H-1 to H-4 on each leg),
+so a run that reached fewer legs or cases is never green. CI's `Scene Bridge`
 workflow sets the variable on the hosted runner (plan D3), holds the smokes to
 that floor, and runs `scripts/mutation-check.mjs readback-ablation`, which
 shows they fail when the readback stops hiding the entity: a mutant counts as
 killed only when a test it names in `scripts/mutants.mjs` fails, never on
 another failure. ci.yml's `browser-smokes` job is the second place the smokes
-run, under the same variable and the same 92-passed floor and inside ci.yml's
+run, under the same variable and the same 104-passed floor and inside ci.yml's
 own verdict. It is routed: to the self-hosted pool only on a first attempt of
 a push, dispatch or same-repo PR run when `UIBRIDGE_CI_LINUX_LANE` (or its
 `auto` router) says so, else to the hosted floor.

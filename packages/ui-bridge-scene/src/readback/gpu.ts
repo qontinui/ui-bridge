@@ -23,6 +23,10 @@
  * never an empty region — a WebGL read three.js returned from without reading
  * included (`webglDriver`). After a failure, a WebGPU device's loss is waited
  * for, up to {@link LOSS_SETTLE_MS}, before the failure is named anything else.
+ *
+ * {@link watchGpu} is the scene health's passive watch on the same GPU,
+ * installed at mount: the canvas's WebGL context events, and the WebGPU
+ * device's `lost` promise through the loss record the readback reads.
  */
 import {
   RenderTarget,
@@ -33,7 +37,7 @@ import {
   type Camera,
   type Object3D,
 } from 'three';
-import type { SceneReadbackRegion } from '../types';
+import type { SceneGpuHealth, SceneGpuReason, SceneReadbackRegion } from '../types';
 
 /** Samples per pixel of the offscreen target: S1 measured exact hashes at 4x MSAA. */
 export const READBACK_SAMPLES = 4;
@@ -171,6 +175,86 @@ function watchDevice(device: GPUDeviceLike): void {
       deviceLoss.set(device, 'the WebGPU device is lost');
     }
   );
+}
+
+/** What {@link watchGpu} reads: health's `gpu` and `gpuReason`. */
+export interface GpuHealthReading {
+  gpu: SceneGpuHealth;
+  gpuReason?: SceneGpuReason;
+}
+
+/** A passive watch on one renderer's GPU, installed when a scene mounts. */
+export interface GpuWatch {
+  /** The GPU's state as the watchers last saw it. Reads nothing from the GPU. */
+  read(): GpuHealthReading;
+  /** Remove the canvas listeners. A device's `lost` handler cannot be removed and needs no removal. */
+  dispose(): void;
+}
+
+const UNWATCHED: GpuHealthReading = { gpu: 'unknown', gpuReason: 'unwatched-renderer' };
+
+/**
+ * Watch `gl`'s GPU from now on, passively (plan D14): no render, no read, no
+ * error scope on any of the app's GPU calls.
+ *
+ * - A `WebGPURenderer` on its WebGPU backend: its device's `lost` promise,
+ *   through the same {@link watchDevice} record the readback refuses
+ *   `readback_unavailable` from, so health and the readback name one loss.
+ * - A `WebGLRenderer`, or a `WebGPURenderer` on its WebGL2 backend: the
+ *   canvas's `webglcontextlost` and `webglcontextrestored` events. A context
+ *   already lost when the watch starts reads lost.
+ * - Anything else reads `unknown`.
+ *
+ * Installed at mount, so a snapshot over a lost context or device says so
+ * without any readback having been asked for.
+ */
+export function watchGpu(gl: unknown, canvas: unknown): GpuWatch {
+  if (!gl || typeof gl !== 'object') return { read: () => UNWATCHED, dispose: () => {} };
+  const renderer = gl as Partial<WebGLRendererLike> & Partial<WebGPURendererLike>;
+  if (renderer.isWebGPURenderer === true && renderer.backend?.isWebGPUBackend) {
+    const device = renderer.backend.device;
+    if (!device || typeof device.lost?.then !== 'function') {
+      return { read: () => UNWATCHED, dispose: () => {} };
+    }
+    watchDevice(device);
+    return {
+      read: () =>
+        deviceLoss.has(device) ? { gpu: 'lost', gpuReason: 'device-lost' } : { gpu: 'ok' },
+      dispose: () => {},
+    };
+  }
+  let context: WebGLContextLike | undefined;
+  if (renderer.isWebGPURenderer === true && renderer.backend?.isWebGLBackend) {
+    context = renderer.backend.gl;
+  } else if (renderer.isWebGLRenderer === true && typeof renderer.getContext === 'function') {
+    context = renderer.getContext();
+  } else {
+    return { read: () => UNWATCHED, dispose: () => {} };
+  }
+  const target = canvas as Partial<EventTarget> | null;
+  if (
+    !target ||
+    typeof target.addEventListener !== 'function' ||
+    typeof target.removeEventListener !== 'function'
+  ) {
+    return { read: () => UNWATCHED, dispose: () => {} };
+  }
+  let lost = typeof context?.isContextLost === 'function' && context.isContextLost() === true;
+  const onLost = () => {
+    lost = true;
+  };
+  const onRestored = () => {
+    lost = false;
+  };
+  target.addEventListener('webglcontextlost', onLost);
+  target.addEventListener('webglcontextrestored', onRestored);
+  return {
+    read: () => (lost ? { gpu: 'lost', gpuReason: 'context-lost' } : { gpu: 'ok' }),
+    dispose: () => {
+      target.removeEventListener?.('webglcontextlost', onLost);
+      target.removeEventListener?.('webglcontextrestored', onRestored);
+    },
+  };
 }
 
 /** Settles when `device`'s `lost` promise settles, or after `ms`, whichever is first. */

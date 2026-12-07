@@ -51,6 +51,9 @@
  *   `crypto.subtle`). A lost context reads back zeros, and zeros would read as
  *   `differs: false`.
  *
+ * Each completed readback, `unknown` included, is told to `request.record`:
+ * the scene's health keeps the last one (`health.ts`). A refusal is not.
+ *
  * `capabilities.readback` (`readbackAvailable`) is `true` wherever a WebGL2 or
  * WebGPU renderer that identifies itself is present.
  */
@@ -67,6 +70,7 @@ import type {
   SceneReadbackUnavailableReason,
 } from '../types';
 import { readbackDriver, renderAblation, type ReadbackDriver } from './gpu';
+import type { ReadbackOutcome } from './health';
 import { bufferScale, targetRegion } from './region';
 
 /** Whether readback can run on `gl`: a WebGL2 or WebGPU renderer that identifies itself. */
@@ -94,6 +98,11 @@ export interface ReadbackRequest {
   gl: unknown;
   /** The canvas: its top-left corner in viewport CSS pixels, and its CSS size. */
   canvas: { left: number; top: number; width: number; height: number };
+  /**
+   * Told each COMPLETED readback (a verdict, `unknown` included; never a
+   * refusal), for the scene's health (`health.ts`).
+   */
+  record?: (outcome: ReadbackOutcome) => void;
 }
 
 /**
@@ -261,11 +270,18 @@ export async function readback(request: ReadbackRequest): Promise<SceneReadback>
       frame: provenance.frame,
       stability: { stable, repeatSha256: repeat },
     };
-    if (!stable)
-      return { ...reading, verdict: 'unknown', differs: null, unknownReason: 'unstable' };
-    return withEntity !== ablation
-      ? { ...reading, verdict: 'differs', differs: true }
-      : { ...reading, verdict: 'equal', differs: false };
+    const answer: SceneReadback = !stable
+      ? { ...reading, verdict: 'unknown', differs: null, unknownReason: 'unstable' }
+      : withEntity !== ablation
+        ? { ...reading, verdict: 'differs', differs: true }
+        : { ...reading, verdict: 'equal', differs: false };
+    request.record?.({
+      entityId,
+      frame: provenance.frame,
+      visibility: entity.visibility,
+      differs: answer.differs,
+    });
+    return answer;
   } finally {
     target.dispose();
   }

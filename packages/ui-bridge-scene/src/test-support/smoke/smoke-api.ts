@@ -67,11 +67,26 @@ export interface SceneSmokeApi {
    */
   flicker(meshName: string | null): void;
   /**
+   * Make the mesh named `meshName` draw nothing while staying a surface to the
+   * raycast: its material's `colorWrite` and `depthWrite` go `false`, and its
+   * `visible` flags stay as they were, so the snapshot still calls it visible
+   * (`null` restores every suppressed mesh). The health smoke's undrawn entity.
+   */
+  suppressDraw(meshName: string | null): void;
+  /**
    * Make the renderer's GPU unreadable the way the leg can lose it: a WebGL
    * context lost through `WEBGL_lose_context`, or the WebGPU device destroyed.
    * Answers what was done.
    */
   loseGpu(): string;
+  /**
+   * Wait, up to `timeoutMs`, until the browser has reported a {@link loseGpu}
+   * loss: on the WebGPU leg, until the device's `lost` promise settles, which
+   * it does on the content timeline after `destroy()` returns (`readback/gpu.ts`
+   * LOSS_SETTLE_MS); on the WebGL legs at once, since `isContextLost()` reads
+   * true when `loseContext()` returns. Answers whether it was reported.
+   */
+  gpuLossReported(timeoutMs: number): Promise<boolean>;
   /** How many `requestAnimationFrame` callbacks the page has run since it loaded. */
   rafTicks(): number;
   /**

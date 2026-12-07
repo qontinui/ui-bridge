@@ -180,8 +180,16 @@ export class LegPage {
     return this.page.evaluate((name) => window.SceneSmoke.flicker(name), meshName);
   }
 
+  suppressDraw(meshName: string | null): Promise<void> {
+    return this.page.evaluate((name) => window.SceneSmoke.suppressDraw(name), meshName);
+  }
+
   loseGpu(): Promise<string> {
     return this.page.evaluate(() => window.SceneSmoke.loseGpu());
+  }
+
+  gpuLossReported(timeoutMs: number): Promise<boolean> {
+    return this.page.evaluate((ms) => window.SceneSmoke.gpuLossReported(ms), timeoutMs);
   }
 
   rafTicks(): Promise<number> {
