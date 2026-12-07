@@ -74,10 +74,10 @@ function Pages() {
 
 /**
  * Wait until each control on the page now showing has a registry row that holds
- * that control. A
- * positive check under the family's rule and timeout (`./scan-wait`): the fixed
- * 300 ms sleep that stood here lost the race on a loaded machine, so
- * `orders.refresh` was still unregistered when the test asserted it.
+ * that control. A positive check under the family's rule and timeout
+ * (`./scan-wait`): the fixed 300 ms sleep that stood here lost the race on a
+ * loaded machine, so `orders.refresh` was still unregistered when the test
+ * asserted it.
  *
  * The incoming page is an added subtree, so the hook's 500 ms deferred rescan
  * also re-queues it: this proves eventual registration, not the first pass's.
