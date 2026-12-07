@@ -456,9 +456,10 @@ for (const { file } of mutant.sites) {
     fail(2, `cannot read ${file}, so nothing was mutated: ${reason(error)}`);
   }
   // Every hash the restore compares is of the file's bytes, and only bytes
-  // that are valid UTF-8 survive being read as text and written back.
+  // that are valid UTF-8 survive being read as text and written back. A BOM
+  // is kept in the text, so the text written back is the file's bytes.
   try {
-    original = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    original = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     fail(2, `${file} is not valid UTF-8, so nothing was mutated`);
   }
