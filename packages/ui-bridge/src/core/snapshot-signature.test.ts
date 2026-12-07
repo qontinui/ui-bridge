@@ -13,6 +13,10 @@
  * bug.
  */
 
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { describe, it, expect } from 'vitest';
 import {
   computeSnapshotSignature,
@@ -27,6 +31,9 @@ import {
   type SignatureElementLike,
 } from './snapshot-signature';
 import golden from './__fixtures__/snapshot-signature-golden.json';
+
+/** Opt-in: the cost block below runs only with `UIB_MEASURE_SIGNATURE_COST=1`. */
+const MEASURE = process.env.UIB_MEASURE_SIGNATURE_COST === '1';
 
 interface GoldenCase {
   elements: SignatureElementLike[];
@@ -280,12 +287,112 @@ describe('computeMountFold', () => {
   });
 });
 
-describe('snapshot signature — cost', () => {
+/**
+ * Identifiers whose appearance in the module's source means a BigInt or a
+ * per-byte encoder is back in the fold: the BigInt constructor, the two
+ * 64-bit typed arrays and the DataView accessors (`getBigInt64`,
+ * `getBigUint64` and their setters) that produce a bigint without naming one,
+ * and `TextEncoder`, the per-byte allocation the module header says the fold
+ * avoids.
+ */
+const FORBIDDEN_IDENTIFIER =
+  /^(BigInt|BigInt64Array|BigUint64Array|[gs]etBig(Int|Uint)64|TextEncoder)$/;
+
+describe('snapshot signature — no BigInt or TextEncoder in the fold', () => {
+  // The cheap half of the cost regression the measurement below watches for
+  // has a mechanism after all: what it would reintroduce is a token in this
+  // module's source. The module header promises "no `BigInt` anywhere in this
+  // file" (the 64-bit multiply is `Math.imul` on two 32-bit halves) and folds
+  // the bytes in place rather than through `TextEncoder`, so a `BigInt(...)`
+  // call, a `123n` literal, a `bigint` type, a 64-bit typed array or DataView
+  // accessor, or a `TextEncoder` coming back is visible in the parsed source,
+  // whatever the box's load. Parsed, not grepped: comments and strings (the
+  // file's comments name BigInt twice and TextEncoder twice) are not tokens,
+  // so they cannot trip it. And anchored: the guard also requires the fold's
+  // `Math.imul` multiply in the file it parses, and nothing that loads code
+  // from another module (an import or `export … from` that is not type-only, a
+  // dynamic `import()` or a `require()`), so moving the fold elsewhere fails it
+  // rather than leaving it to pass on an empty file. A type-only import loads
+  // no code and is allowed: `import type …`, `export type … from …`, or a
+  // declaration whose every named specifier is an inline `type`
+  // (`import { type X } from …`), which the compiler drops. A default,
+  // namespace or value specifier beside them is still a load.
+  it('uses no BigInt producer, bigint literal or type, and no TextEncoder', () => {
+    const file = resolve(dirname(fileURLToPath(import.meta.url)), 'snapshot-signature.ts');
+    const source = ts.createSourceFile(
+      file,
+      readFileSync(file, 'utf8'),
+      ts.ScriptTarget.Latest,
+      true
+    );
+    const found: string[] = [];
+    const loads: string[] = [];
+    let imulCount = 0;
+    const allTypeSpecifiers = (
+      specifiers: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier>
+    ): boolean => specifiers.length > 0 && specifiers.every((s) => s.isTypeOnly);
+    const loadsNoCode = (node: ts.ImportDeclaration | ts.ExportDeclaration): boolean => {
+      if (ts.isExportDeclaration(node)) {
+        const clause = node.exportClause;
+        return (
+          node.isTypeOnly ||
+          (!!clause && ts.isNamedExports(clause) && allTypeSpecifiers(clause.elements))
+        );
+      }
+      const clause = node.importClause;
+      if (!clause) return false; // `import './x'` runs the module
+      if (clause.isTypeOnly) return true;
+      const named = clause.namedBindings;
+      return (
+        !clause.name && !!named && ts.isNamedImports(named) && allTypeSpecifiers(named.elements)
+      );
+    };
+    const visit = (node: ts.Node): void => {
+      if (
+        (ts.isImportDeclaration(node) && !loadsNoCode(node)) ||
+        (ts.isExportDeclaration(node) && !!node.moduleSpecifier && !loadsNoCode(node)) ||
+        (ts.isCallExpression(node) &&
+          (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+            (ts.isIdentifier(node.expression) && node.expression.text === 'require')))
+      ) {
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+        loads.push(`snapshot-signature.ts:${line + 1}: ${node.getText(source)}`);
+      }
+      if (
+        ts.isPropertyAccessExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'Math' &&
+        node.name.text === 'imul'
+      ) {
+        imulCount += 1;
+      }
+      if (
+        ts.isBigIntLiteral(node) ||
+        node.kind === ts.SyntaxKind.BigIntKeyword ||
+        (ts.isIdentifier(node) && FORBIDDEN_IDENTIFIER.test(node.text))
+      ) {
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+        found.push(`snapshot-signature.ts:${line + 1}: ${node.getText(source)}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    expect(found).toEqual([]);
+    expect(imulCount, 'the fold is no longer in the file this guard parses').toBeGreaterThan(0);
+    expect(loads, 'the fold now loads code from a module this guard does not parse').toEqual([]);
+  });
+});
+
+describe.skipIf(!MEASURE)('snapshot signature — cost (measurement)', () => {
   // Phase 1's falsification check: snapshots are taken constantly, so a fold
   // that is expensive regresses every inspection. This is a floor, not a
-  // benchmark — the real numbers are in the phase report. It exists so a
-  // future change that reintroduces BigInt or a per-byte allocation fails
-  // here rather than silently costing every snapshot.
+  // benchmark — the real numbers are in the phase report. Its BigInt and
+  // TextEncoder halves are guarded above, always on, by parsing the source. A
+  // per-byte allocation by any other route has no counter, so the guard for it
+  // is this opt-in measurement: a wall-clock ceiling on a shared, loaded box
+  // goes red with no code error, so it never gates by default. Run:
+  //   UIB_MEASURE_SIGNATURE_COST=1 npx vitest run src/core/snapshot-signature.test.ts
+  // Each case prints its per-snapshot time and checks it against its ceiling.
   function syntheticElements(n: number): SignatureElementLike[] {
     return Array.from({ length: n }, (_, i) => ({
       id: `el_${i}_button_primary`,
@@ -305,6 +412,7 @@ describe('snapshot signature — cost', () => {
     const start = performance.now();
     for (let i = 0; i < runs; i++) computeSnapshotSignature(elements);
     const perSnapshot = (performance.now() - start) / runs;
+    process.stdout.write(`[snapshot-signature] 200 elements: ${perSnapshot.toFixed(3)} ms\n`);
     // Generous ceiling: measured ~0.2 ms, and CI machines are noisy. The
     // assertion is "not pathological", not "fast".
     expect(perSnapshot).toBeLessThan(5);
@@ -317,6 +425,7 @@ describe('snapshot signature — cost', () => {
     const start = performance.now();
     for (let i = 0; i < runs; i++) computeSnapshotSignature(elements);
     const perSnapshot = (performance.now() - start) / runs;
+    process.stdout.write(`[snapshot-signature] 1000 elements: ${perSnapshot.toFixed(3)} ms\n`);
     expect(perSnapshot).toBeLessThan(25);
   });
 });
