@@ -2954,6 +2954,14 @@ describe('the header-only preflight', () => {
     expect(server.preflightNetworkRequest(head({ rawTarget: '/ui-bridge/pair' }))).toBeNull();
   });
 
+  it('hands the preflight to the adapter at start, so a provider-hosted adapter can reach it', async () => {
+    const { adapter } = await started({ pairingStore: memoryStore(TOKEN) });
+    const hook = adapter.onNetworkRequestHead;
+    expect(hook).toBeTypeOf('function');
+    expect(json(hook!(head())!).code).toBe('PAIRING_REQUIRED');
+    expect(hook!(head({ method: 'GET', rawTarget: '/ui-bridge/health' }))).toBeNull();
+  });
+
   it('refuses with PAIRING_UNCONFIGURED when no store is configured', async () => {
     const { server } = await started({});
     expect(json(server.preflightNetworkRequest(head())!).code).toBe('PAIRING_UNCONFIGURED');

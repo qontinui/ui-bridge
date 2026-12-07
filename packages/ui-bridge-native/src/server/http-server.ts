@@ -613,6 +613,15 @@ export interface ServerAdapter {
   stop(): Promise<void>;
   /** Check if server is running */
   isRunning(): boolean;
+  /**
+   * Set by `NativeUIBridgeServer.start()` before `start` is called, so an adapter
+   * hosted by `UIBridgeNativeProvider` (which keeps the server to itself) can reach
+   * `preflightNetworkRequest`. An adapter that reads the socket itself calls it once
+   * the header block is complete, and on a non-null result writes that response
+   * and closes without reading the body. `null` is not admission: read the body
+   * and call the handler, which runs the whole gate.
+   */
+  onNetworkRequestHead?: (head: NetworkRequestHead) => HTTPResponse | null;
 }
 
 /**
@@ -1090,6 +1099,7 @@ export class NativeUIBridgeServer {
       );
     }
 
+    this.adapter.onNetworkRequestHead = (head) => this.preflightNetworkRequest(head);
     await this.adapter.start(this.config.serverPort!, this.handleNetworkRequest.bind(this));
     this.running = true;
 
