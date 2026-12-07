@@ -42,6 +42,51 @@ describe('RecordingSessionManager', () => {
     expect(result.variables).toEqual([]);
   });
 
+  it('records a click on a canvas entity against the entity, with no fingerprint', async () => {
+    // Plan 2026-12-06-game-bridge-followups-scene-adapter, Phase 11.
+    vi.useFakeTimers();
+    const registry = new UIBridgeRegistry();
+    const canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    registry.registerElement('scene-host', canvas);
+    registry.registerElement('scene:city:plot-3', canvas, {
+      geometry: () => ({
+        rect: { x: 100, y: 50, width: 40, height: 30 },
+        visible: true,
+        inViewport: true,
+      }),
+    } as Parameters<UIBridgeRegistry['registerElement']>[2]);
+    (
+      registry as unknown as {
+        registerPointResolver?: (h: HTMLElement, r: (x: number, y: number) => string) => void;
+      }
+    ).registerPointResolver?.(canvas, () => 'scene:city:plot-3');
+
+    const session = new RecordingSessionManager(registry);
+    session.start();
+    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 120, clientY: 70 }));
+    await vi.advanceTimersByTimeAsync(1000);
+    const result = session.stop();
+
+    expect(
+      // `?.`: a base without `interactions` on the result reads undefined, not a throw.
+      result.interactions?.map((i) => ({
+        actionType: i.actionType,
+        targetElementId: i.targetElementId,
+        targetFingerprint: i.targetFingerprint,
+        point: i.point,
+      }))
+    ).toEqual([
+      {
+        actionType: 'click',
+        targetElementId: 'scene:city:plot-3',
+        targetFingerprint: null,
+        point: { x: 120, y: 70 },
+      },
+    ]);
+    expect(result.exportData.transitions.map((t) => t.targetFingerprint)).toEqual([null]);
+  });
+
   // ---- recorder name chain: what a typed input is called ------------------
   // Each case builds the DOM, types into the input through the real
   // interceptor path, and reads the stored variable's `label` and

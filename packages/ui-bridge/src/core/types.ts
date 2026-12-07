@@ -2590,6 +2590,13 @@ export type SnapshotEnricher = (ctx: {
 }) => Record<string, unknown>;
 
 /**
+ * A producer's answer to "which of my geometry rows is drawn at this client
+ * point" (viewport CSS px): the row's id, or `null` for no entity there.
+ * Registered with `UIBridgeRegistry.registerPointResolver`.
+ */
+export type PointResolver = (clientX: number, clientY: number) => string | null;
+
+/**
  * Event types emitted by the bridge
  */
 export type BridgeEventType =

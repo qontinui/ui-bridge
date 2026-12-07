@@ -35,6 +35,7 @@ import type {
   ElementLogEntry,
   SnapshotEnrichers,
   SnapshotEnricher,
+  PointResolver,
   ElementBbox,
   IREffect,
 } from './types';
@@ -639,6 +640,16 @@ export class UIBridgeRegistry {
   private idleSignals = new Map<string, IdleSignal>();
   private idleSignalListeners = new Set<IdleSignalRegistryListener>();
 
+  // ── Point resolvers ───────────────────────────────────────────────────────
+  // What a producer that draws its own entities (a 3D scene, say) answers for
+  // "which of my geometry rows is drawn at this client point", keyed by the
+  // host node the entities are drawn in. The interaction recorder asks it for
+  // a click inside the host (`recording/pointer-attribution.ts`). One wrapper
+  // per registration, so a later registration on the same host wins and each
+  // disposer removes only its own. Like the idle signals, NOT reset by
+  // `clear()`: the producer that registered one owns its life.
+  private pointResolvers: Array<{ host: HTMLElement; resolve: PointResolver }> = [];
+
   constructor(options: RegistryOptions = {}) {
     this.options = options;
     this.__instanceTag = Math.random().toString(36).slice(2, 8);
@@ -836,6 +847,53 @@ export class UIBridgeRegistry {
       this.idleSignals.delete(signal.name);
       this.notifyIdleSignalListeners({ type: 'unregistered', signal });
     };
+  }
+
+  // ============================================================================
+  // Point resolvers
+  // ============================================================================
+
+  /**
+   * Answer, for a pointer event inside `host`, which geometry row is drawn at
+   * the event's client point: `resolve(clientX, clientY)` returns that row's
+   * id, or `null` for "no entity here". The interaction recorder asks it for a
+   * click whose target sits inside `host`, so a human's click on a canvas is
+   * recorded against the entity under the pointer rather than the canvas.
+   *
+   * Several hosts may register; the innermost host that contains the event
+   * target wins, and on one host the latest registration wins. Returns the
+   * unregistration, which is idempotent and removes only this registration.
+   *
+   * @example
+   * ```ts
+   * const dispose = registry.registerPointResolver(canvas, (x, y) =>
+   *   pickEntityAt(x, y) // 'scene:city:plot-3' or null
+   * );
+   * ```
+   */
+  registerPointResolver(host: HTMLElement, resolve: PointResolver): () => void {
+    const entry = { host, resolve };
+    this.pointResolvers.push(entry);
+    return () => {
+      const i = this.pointResolvers.indexOf(entry);
+      if (i >= 0) this.pointResolvers.splice(i, 1);
+    };
+  }
+
+  /**
+   * The point resolver for an event whose target is `target`: the one
+   * registered on the innermost host that contains it (the target itself
+   * included), the latest on that host, or `undefined` when no host with a
+   * resolver contains it.
+   */
+  getPointResolverFor(target: Node): { host: HTMLElement; resolve: PointResolver } | undefined {
+    if (this.pointResolvers.length === 0) return undefined;
+    for (let node: Node | null = target; node; node = node.parentNode) {
+      for (let i = this.pointResolvers.length - 1; i >= 0; i--) {
+        if (this.pointResolvers[i].host === node) return this.pointResolvers[i];
+      }
+    }
+    return undefined;
   }
 
   /** The idle signals registered on this registry, in registration order. */
