@@ -14,12 +14,13 @@
  */
 
 import { it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, cleanup, act } from '@testing-library/react';
+import { render, cleanup, waitFor } from '@testing-library/react';
 import { UIBridgeProvider } from '../UIBridgeProvider';
 import { AutoRegisterProvider } from '../AutoRegisterProvider';
 import { useUIBridge } from '../useUIBridge';
 import { resetGlobalRegistry } from '../../core/registry';
 import type { BridgeSnapshot } from '../../core/types';
+import { SCAN_WAIT_TIMEOUT_MS } from './scan-wait';
 
 beforeEach(() => {
   resetGlobalRegistry();
@@ -76,11 +77,19 @@ it('a host page past the 200-row content cap serves registration.contentDropped 
       </AutoRegisterProvider>
     </UIBridgeProvider>
   );
-  // The hosts leave the content debounce at its 250 ms default.
-  await act(() => new Promise((resolve) => setTimeout(resolve, 800)));
-
-  const registration = takeSnapshot!().registration;
-  const contentRows = takeSnapshot!().elements.filter((e) => e.category === 'content');
-  expect(contentRows).toHaveLength(200);
-  expect(registration.contentDropped).toBe(30);
+  // The hosts leave the content debounce at its 250 ms default. Wait for the
+  // content scan's result rather than sleeping past it: a positive check under
+  // the family's rule and timeout (`./scan-wait`), because a fixed sleep cannot
+  // bound the scan on a loaded machine. Each poll takes one snapshot and compares
+  // numbers, so a poll that fails is cheap (a failed `toHaveLength` would format
+  // up to 200 snapshot rows into its message on every retry).
+  await waitFor(
+    () => {
+      const snapshot = takeSnapshot!();
+      const contentRows = snapshot.elements.filter((e) => e.category === 'content');
+      expect(contentRows.length).toBe(200);
+      expect(snapshot.registration.contentDropped).toBe(30);
+    },
+    { timeout: SCAN_WAIT_TIMEOUT_MS }
+  );
 }, 60_000);
