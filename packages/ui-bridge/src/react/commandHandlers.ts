@@ -1775,8 +1775,8 @@ async function buildRelayChangeTracker(
     // verb. The one field lifted out of the bag is `fromSnapshotId`: it is a
     // request field, which the stale-snapshot gate reads at the request root
     // and never in `params`, and a ChangeTracker request carries it as a param.
-    executeElementAction: async (elementId, request) =>
-      executeCommand(
+    executeElementAction: async (elementId, request) => {
+      return executeCommand(
         'executeElementAction',
         {
           id: elementId,
@@ -1790,7 +1790,8 @@ async function buildRelayChangeTracker(
           skipSettle: true,
         },
         bridgeNow()
-      ),
+      );
+    },
     // The same tracker the idle detector listens on, minus relay traffic.
     subscribeNetworkEvents: (callback) =>
       network.onEvent((event) =>

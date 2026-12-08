@@ -29,7 +29,7 @@ import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { CommandRelay } from '../server/command-relay';
 import { createRelayHandlers } from '../server/relay-handlers';
-import { DefaultActionExecutor } from './action-executor';
+import { createActionExecutor, DefaultActionExecutor } from './action-executor';
 import { performDragSequence } from './drag-sequence';
 import { innerScrollFixture } from './scroll-test-fixture';
 
@@ -190,6 +190,44 @@ describe('a drag reads its flat fields one way on both doors', () => {
       expect(outcomes).toEqual({ executor: refused, relay: refused });
     }
   );
+});
+
+// One door at a time, each reached through an entry point that predates the
+// shared reader, with none of the comparison helpers above: a regression on
+// either door fails a test that names that door alone.
+describe('each door alone, through an entry point that predates the shared reader', () => {
+  it('createActionExecutor runs a drag with the stepDelay sent at the request root', async () => {
+    // `stepDelay` is not a declared root field of the request type; a JSON
+    // caller sends it there anyway, and `as never` does the same here.
+    const result = await createActionExecutor(getGlobalRegistry()).executeAction('drag-src', {
+      action: 'drag',
+      stepDelay: 7,
+      params: { targetPosition: { x: 5, y: 5 }, ...QUICK },
+    } as never);
+
+    expect(result.success, String(result.error)).toBe(true);
+    expect(vi.mocked(performDragSequence)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(performDragSequence).mock.calls[0]?.[1]).toMatchObject({ stepDelay: 7 });
+  });
+
+  it('executeCommand runs a drag with the html5 sent in params over a different root html5', async () => {
+    const result = (await executeCommand(
+      'executeElementAction',
+      {
+        id: 'drag-src',
+        request: {
+          action: 'drag',
+          html5: false,
+          params: { html5: true, targetPosition: { x: 40, y: 40 }, ...QUICK },
+        },
+      },
+      emptyBridge
+    )) as { success?: boolean; error?: string };
+
+    expect(result.success, String(result.error)).toBe(true);
+    expect(vi.mocked(performDragSequence)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(performDragSequence).mock.calls[0]?.[1]).toMatchObject({ html5: true });
+  });
 });
 
 describe('the value and text verbs read params first on both doors', () => {
