@@ -78,6 +78,9 @@ import {
   getClickRefusal,
   refusedWhenNativelyDisabled,
   requestFormSubmit,
+  SELECT_VALUE_REQUIRED_MESSAGE,
+  SEND_KEYS_KEYS_REQUIRED_MESSAGE,
+  SET_VALUE_REQUIRED_MESSAGE,
   typeTextRequiredMessage,
 } from '../control/action-executor';
 import {
@@ -2764,7 +2767,9 @@ export async function executeCommand(
                   startTime
                 )
               );
-            arm.apply(text, Boolean(request.params?.clear));
+            // Cleared first only on `clear === true`, as on the executor: a
+            // truthy `"true"` or `1` used to clear here and append there.
+            arm.apply(text, request.params?.clear === true);
             break;
           }
           case 'clear': {
@@ -2780,7 +2785,14 @@ export async function executeCommand(
             const arm = setValueArm(dom);
             if (!arm.ok)
               return refuse(createKindRefusalFailure(id, request.action, arm, startTime));
-            arm.apply((request.params?.value as string) || '');
+            // No `value` is refused, as on the executor and with its message:
+            // writing '' in its place answered success.
+            const value = request.params?.value as string | undefined;
+            if (value === undefined)
+              return refuse(
+                createActionFailure(id, 'INVALID_PARAMS', SET_VALUE_REQUIRED_MESSAGE, startTime)
+              );
+            arm.apply(value);
             break;
           }
           case 'autocomplete': {
@@ -2811,8 +2823,15 @@ export async function executeCommand(
             const arm = selectArm(dom);
             if (!arm.ok)
               return refuse(createKindRefusalFailure(id, request.action, arm, startTime));
+            // No `value` is refused before either arm, as on the executor and
+            // with its message: a native <select> used to be set to '' and
+            // answer success.
+            if (request.params?.value === undefined || request.params.value === null)
+              return refuse(
+                createActionFailure(id, 'INVALID_PARAMS', SELECT_VALUE_REQUIRED_MESSAGE, startTime)
+              );
             if (arm.arm === 'native') {
-              arm.control.value = (request.params?.value as string) || '';
+              arm.control.value = (request.params.value as string) || '';
               arm.control.dispatchEvent(new Event('change', { bubbles: true }));
             } else {
               // A Radix/shadcn `<SelectTrigger>` is a `<button role="combobox">`.
@@ -2871,6 +2890,26 @@ export async function executeCommand(
           }
           case 'sendKeys': {
             const rawKeys = request.params?.keys;
+            // The characters this door's string spelling sends: a `keys`
+            // string, else a `text`.
+            const characters = typeof rawKeys === 'string' ? rawKeys : request.params?.text;
+            // Nothing to send is refused before anything is dispatched, as on
+            // the executor and with its message: an empty `keys` array (once
+            // refused in words of its own), or no `keys` array and no
+            // characters (once answered with a success that sent nothing).
+            if (
+              Array.isArray(rawKeys)
+                ? rawKeys.length === 0
+                : typeof characters !== 'string' || characters === ''
+            )
+              return refuse(
+                createActionFailure(
+                  id,
+                  'INVALID_PARAMS',
+                  SEND_KEYS_KEYS_REQUIRED_MESSAGE,
+                  startTime
+                )
+              );
             // Normalize an array through the ONE shared key grammar before
             // anything is dispatched: a bare string is shorthand for
             // `{ key }`, and any other malformed element fails the action.
@@ -2927,10 +2966,9 @@ export async function executeCommand(
                 );
               }
             } else {
-              // Legacy: string of characters (from text param or keys-as-string)
-              const text =
-                (typeof rawKeys === 'string' ? rawKeys : (request.params?.text as string)) || '';
-              for (const char of text) {
+              // Legacy: string of characters (from text param or keys-as-string),
+              // a non-empty string by the check above.
+              for (const char of characters as string) {
                 dom.dispatchEvent(
                   new KeyboardEvent('keydown', buildKeyboardEventInit(char, {}, 'keydown'))
                 );

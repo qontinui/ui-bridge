@@ -990,6 +990,20 @@ export function typeTextRequiredMessage(params: unknown): string {
   return `Type action requires a 'text' string parameter (the characters to type into the field).${hint}`;
 }
 
+// The refusals below are the executor's, and the React relay answers the same
+// requests with the same words, so the two doors refuse one request one way.
+
+/** Why a `select` cannot run: it names no option `value`. */
+export const SELECT_VALUE_REQUIRED_MESSAGE =
+  "select action requires a 'value' parameter (string or string[]) — the option value(s) to select.";
+
+/** Why a `setValue` cannot run: it carries no `value`. */
+export const SET_VALUE_REQUIRED_MESSAGE = 'setValue requires a "value" parameter';
+
+/** Why a `sendKeys` cannot run: it carries no non-empty `keys` array. */
+export const SEND_KEYS_KEYS_REQUIRED_MESSAGE =
+  "sendKeys action requires a non-empty 'keys' array of {key: '<KeyName>', modifiers?} descriptors or key-name strings. (Example: { keys: [{ key: 'Enter' }] } or { keys: ['Enter'] }.)";
+
 /**
  * Whether an action target is a geometry element (a 3D entity drawn in a
  * canvas) rather than a DOM node.
@@ -3551,9 +3565,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     // caller forgot the array (or sent it as `value: "Enter"` — a common
     // mistake), making the misuse undebuggable.
     if (!Array.isArray(options?.keys) || options.keys.length === 0) {
-      throw new ActionValidationError(
-        "sendKeys action requires a non-empty 'keys' array of {key: '<KeyName>', modifiers?} descriptors or key-name strings. (Example: { keys: [{ key: 'Enter' }] } or { keys: ['Enter'] }.)"
-      );
+      throw new ActionValidationError(SEND_KEYS_KEYS_REQUIRED_MESSAGE);
     }
 
     // Normalize through the ONE shared key grammar (`core/key-events`), the
@@ -3624,9 +3636,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     // matches no <option>, and the action returns success with the select
     // unchanged — an invisible failure mode.
     if (options?.value === undefined || options.value === null) {
-      throw new ActionValidationError(
-        "select action requires a 'value' parameter (string or string[]) — the option value(s) to select."
-      );
+      throw new ActionValidationError(SELECT_VALUE_REQUIRED_MESSAGE);
     }
 
     // Handle Radix/headless combobox elements (render as <button> with
@@ -3897,7 +3907,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     if (!arm.ok) throw new ElementKindRefusalError(arm);
     const value = params?.value as string | undefined;
     if (value === undefined) {
-      throw new ActionValidationError('setValue requires a "value" parameter');
+      throw new ActionValidationError(SET_VALUE_REQUIRED_MESSAGE);
     }
     arm.apply(value);
   }
