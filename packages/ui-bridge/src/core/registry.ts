@@ -10,6 +10,8 @@ import type {
   RegisteredComponent,
   Workflow,
   ElementState,
+  GeometryPointerTarget,
+  GeometryPointerVerb,
   GeometryReading,
   ElementType,
   StandardAction,
@@ -96,6 +98,7 @@ import {
 } from './a11y';
 import { serializeElementCustomActions } from './element-actions';
 import {
+  GEOMETRY_POINTER_VERBS,
   GEOMETRY_TAG_NAME,
   geometryBbox,
   geometryElementState,
@@ -1443,10 +1446,19 @@ export class UIBridgeRegistry {
        * state read. Nothing about the element is read off the host except
        * the §4.6 redaction boundary it sits in: its `tagName`, identifier,
        * stable ref, role and accessible name come from `id`, `label` and
-       * `role`; its type defaults to `'custom'` and its verbs to none.
+       * `role`; its type defaults to `'custom'` and its verbs to none (the
+       * six pointer verbs when `pointerTarget` is given).
        * Unregister it with `skipRemountCache: true`.
        */
       geometry?: () => GeometryReading;
+      /**
+       * The pointer reader of a geometry-backed element (see
+       * {@link RegisteredElement.pointerTarget}): where on the host each
+       * pointer verb lands, or why it cannot. Only with `geometry`; passing it
+       * without one throws. With it, and no declared `actions`, the row
+       * advertises the six pointer verbs instead of none.
+       */
+      pointerTarget?: (verb: GeometryPointerVerb) => GeometryPointerTarget;
       /**
        * What a geometry-backed element is in its app's domain (`plot`,
        * `building`, …). Read only with `geometry`; ignored on a DOM row.
@@ -1465,6 +1477,12 @@ export class UIBridgeRegistry {
     // its identifier, its state or its remount fingerprint. Its verbs default
     // to none: a host-inferred list would advertise the canvas's DOM verbs.
     const geometry = options.geometry;
+    const pointerTarget = options.pointerTarget;
+    if (pointerTarget && !geometry) {
+      throw new Error(
+        `registerElement(${id}): pointerTarget is a geometry element's pointer reader; pass it with geometry`
+      );
+    }
     const type = options.type ?? (geometry ? 'custom' : inferElementType(element));
     // A declared list is served as declared. An inferred one is re-inferred on
     // every read (the `actions` accessor below), because the verbs follow the
@@ -1472,7 +1490,14 @@ export class UIBridgeRegistry {
     // a late-enabled widget) makes `focus` dispatch, and the runner refuses any
     // verb a row does not advertise before the SDK sees it. Frozen at
     // registration, the row would lose a verb that works.
-    let declaredActions = options.actions ?? (geometry ? [] : undefined);
+    // A geometry row with a pointer reader advertises the six verbs it
+    // dispatches at the reader's point (plan
+    // 2026-12-06-game-bridge-followups-scene-adapter D4), so the runner does
+    // not refuse them before the SDK sees them; without one it dispatches
+    // none of them.
+    let declaredActions =
+      options.actions ??
+      (geometry ? (pointerTarget ? [...GEOMETRY_POINTER_VERBS] : []) : undefined);
 
     // Resolve the owning window. Default ("main") elements leave the
     // serialized `windowLabel` undefined so single-window snapshots are
@@ -1567,6 +1592,7 @@ export class UIBridgeRegistry {
         ? () => geometryIdentifier(registered.id)
         : () => createElementIdentifier(element),
       ...(geometry ? { geometry } : {}),
+      ...(pointerTarget ? { pointerTarget } : {}),
       ...(geometry && options.entityKind !== undefined ? { entityKind: options.entityKind } : {}),
       registeredAt: Date.now(),
       mounted: true,

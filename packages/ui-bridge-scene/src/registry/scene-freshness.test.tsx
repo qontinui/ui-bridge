@@ -187,6 +187,7 @@ describe('ifToken', () => {
       'readback',
       'expect',
       'camera.frame',
+      'pointerTarget',
       'time.freeze',
       'time.step',
       'time.setWorldTime',

@@ -24,9 +24,30 @@ import type {
   ElementBbox,
   ElementIdentifier,
   ElementState,
+  GeometryPointerVerb,
   GeometryReading,
   RegisteredElement,
 } from './types';
+
+/**
+ * The pointer verbs a geometry element with a `pointerTarget` reader
+ * dispatches on its host, at the reader's point (plan
+ * 2026-12-06-game-bridge-followups-scene-adapter D4). Such a row advertises
+ * them when it declares no `actions` of its own.
+ */
+export const GEOMETRY_POINTER_VERBS: readonly GeometryPointerVerb[] = [
+  'click',
+  'doubleClick',
+  'rightClick',
+  'middleClick',
+  'hover',
+  'hoverClick',
+];
+
+/** Whether `action` is one of the {@link GEOMETRY_POINTER_VERBS}. */
+export function isGeometryPointerVerb(action: string): action is GeometryPointerVerb {
+  return (GEOMETRY_POINTER_VERBS as readonly string[]).includes(action);
+}
 
 /**
  * The `tagName` a geometry-backed element's row carries. It has no node, so it

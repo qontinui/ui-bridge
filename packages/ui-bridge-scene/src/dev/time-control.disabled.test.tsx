@@ -35,6 +35,7 @@ describe('time control without the dev-controls opt-in', () => {
       'readback',
       'expect',
       'camera.frame',
+      'pointerTarget',
     ]);
     expect(mounted.scene().capabilities.timeControl).toBe(false);
     const answer = await invoke(mounted, 'scene:city', 'time.freeze');

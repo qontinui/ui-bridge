@@ -16,7 +16,7 @@
  * readback's drawn truth compares an entity's region with and without it.
  */
 import { useLayoutEffect, type ReactNode } from 'react';
-import { useFrame, useThree } from '@react-three/fiber';
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import type { Mesh } from 'three';
 import type { UIBridgeRegistry } from '@qontinui/ui-bridge';
 import { SceneBridge } from '../react/SceneBridge';
@@ -27,7 +27,7 @@ import { COLORS, POSE_A, type CameraPose } from './poses';
 
 // The literals live in `poses.ts`, which imports nothing, so a test outside
 // the page reads the very lists this fixture mounts against.
-export { CANVAS, COLORS, POSE_A, POSE_B, type CameraPose } from './poses';
+export { CANVAS, COLORS, POSE_A, POSE_B, WALL_OVER_PLOT_5_CENTRE, type CameraPose } from './poses';
 
 /** A scripted world clock: a tick counter that advances once per frame unless frozen. */
 export interface FixtureClock extends SceneTimeClock {
@@ -126,7 +126,57 @@ export function Pose({ pose }: { pose: CameraPose }) {
   return null;
 }
 
-export function Plot({ index, actions }: { index: number; actions?: SceneEntityAction[] }) {
+/**
+ * One R3F pointer event a fixture mesh received: the handler's name
+ * (`onClick`, `onPointerOver`, …), the object it fired on (`plot-3`,
+ * `occluder-wall`, `ground`) and the world point R3F's raycast hit.
+ */
+export interface FixtureEvent {
+  type: string;
+  object: string;
+  point: [number, number, number];
+}
+
+/** Receives every {@link FixtureEvent}; the fixture's meshes carry handlers only when one is passed. */
+export type FixtureEventRecorder = (event: FixtureEvent) => void;
+
+/** The R3F handlers the recorder listens through: none at all without a recorder. */
+const RECORDED_HANDLERS = [
+  'onClick',
+  'onDoubleClick',
+  'onContextMenu',
+  'onPointerDown',
+  'onPointerUp',
+  'onPointerOver',
+  'onPointerMove',
+] as const;
+
+function recorderHandlers(
+  object: string,
+  record: FixtureEventRecorder | undefined
+): Partial<Record<(typeof RECORDED_HANDLERS)[number], (e: ThreeEvent<MouseEvent>) => void>> {
+  if (!record) return {};
+  return Object.fromEntries(
+    RECORDED_HANDLERS.map((type) => [
+      type,
+      (e: ThreeEvent<MouseEvent>) =>
+        record({ type, object, point: [e.point.x, e.point.y, e.point.z] }),
+    ])
+  );
+}
+
+/** Where the wall stands by default: between the pose-A camera and `plot-7`. */
+export const WALL_POSITION: [number, number, number] = [12.1, 1.5, 3];
+
+export function Plot({
+  index,
+  actions,
+  onEvent,
+}: {
+  index: number;
+  actions?: SceneEntityAction[];
+  onEvent?: FixtureEventRecorder;
+}) {
   const ref = useSceneEntity<Mesh>({
     id: `plot-${index}`,
     kind: 'plot',
@@ -134,26 +184,42 @@ export function Plot({ index, actions }: { index: number; actions?: SceneEntityA
     actions,
   });
   return (
-    <mesh ref={ref} position={[index * 2, 0.5, 0]} name={`plot-mesh-${index}`}>
+    <mesh
+      ref={ref}
+      position={[index * 2, 0.5, 0]}
+      name={`plot-mesh-${index}`}
+      {...recorderHandlers(`plot-${index}`, onEvent)}
+    >
       <boxGeometry args={[1, 1, 1]} />
       <meshBasicMaterial color={COLORS.plots[index % COLORS.plots.length]} />
     </mesh>
   );
 }
 
-export function Wall() {
+export function Wall({
+  position = WALL_POSITION,
+  onEvent,
+}: {
+  position?: [number, number, number];
+  onEvent?: FixtureEventRecorder;
+}) {
   const ref = useSceneEntity<Mesh>({ id: 'occluder-wall', kind: 'wall', label: 'Occluder wall' });
   return (
-    <mesh ref={ref} position={[12.1, 1.5, 3]}>
+    <mesh ref={ref} position={position} {...recorderHandlers('occluder-wall', onEvent)}>
       <boxGeometry args={[1.6, 3, 0.2]} />
       <meshBasicMaterial color={COLORS.wall} />
     </mesh>
   );
 }
 
-export function Ground() {
+export function Ground({ onEvent }: { onEvent?: FixtureEventRecorder }) {
   return (
-    <mesh name="ground" position={[9, -0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+    <mesh
+      name="ground"
+      position={[9, -0.01, 0]}
+      rotation={[-Math.PI / 2, 0, 0]}
+      {...recorderHandlers('ground', onEvent)}
+    >
       <planeGeometry args={[60, 60]} />
       <meshBasicMaterial color={COLORS.ground} />
     </mesh>
@@ -174,6 +240,12 @@ export interface TenBoxesProps {
   plotActions?: SceneEntityAction[];
   /** How many plots to mount (10 by default); fewer unmounts the last ones. */
   plots?: number;
+  /** Records the R3F pointer events of every plot, the wall and the ground; without it they carry no handlers. */
+  onPointerEvent?: FixtureEventRecorder;
+  /** Where the wall stands ({@link WALL_POSITION} by default). */
+  wallPosition?: [number, number, number];
+  /** The scene's host element (`SceneBridge` `host`); the canvas when unset. */
+  host?: HTMLElement;
   children?: ReactNode;
 }
 
@@ -185,17 +257,20 @@ export function TenBoxes({
   clock,
   plotActions,
   plots = 10,
+  onPointerEvent,
+  wallPosition,
+  host,
   children,
 }: TenBoxesProps) {
   return (
     <>
       <Pose pose={pose} />
       {clock ? <ClockDriver clock={clock} /> : null}
-      <SceneBridge id={sceneId} registry={registry} world={clock}>
-        <Ground />
-        <Wall />
+      <SceneBridge id={sceneId} registry={registry} world={clock} host={host}>
+        <Ground onEvent={onPointerEvent} />
+        <Wall position={wallPosition} onEvent={onPointerEvent} />
         {Array.from({ length: plots }, (_, i) => (
-          <Plot key={i} index={i} actions={plotActions} />
+          <Plot key={i} index={i} actions={plotActions} onEvent={onPointerEvent} />
         ))}
         {children}
       </SceneBridge>

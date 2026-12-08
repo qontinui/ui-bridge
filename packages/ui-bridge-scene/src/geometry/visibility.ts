@@ -88,12 +88,18 @@ export interface EntityMeasurement {
   sampled: 'grid' | 'centroids' | 'none';
 }
 
-type PointResult = { kind: 'miss' } | { kind: 'visible' } | { kind: 'blocked'; by: Object3D };
+/** What a ray through one canvas point says about an entity. */
+export type PointResult =
+  | { kind: 'miss' }
+  | { kind: 'visible' }
+  | { kind: 'blocked'; by: Object3D };
 
 /**
- * What a ray through canvas point (`sx`, `sy`) says about `root`.
+ * What a ray through canvas point (`sx`, `sy`) says about `root`. Shared by
+ * the visibility measurement and the pointer target (`pointer-target.ts`), so
+ * one rule answers "can it be seen here?" and "can it be clicked here?".
  */
-function classifyPoint(
+export function classifyPoint(
   ctx: MeasureContext,
   root: Object3D,
   sx: number,
@@ -108,8 +114,8 @@ function classifyPoint(
   return blocked && otherHit ? { kind: 'blocked', by: otherHit.object } : { kind: 'visible' };
 }
 
-/** The grid points (cell centres) over a canvas-relative rect. */
-function gridPoints(rect: ScreenRect): Array<{ x: number; y: number }> {
+/** The grid points (cell centres) over a canvas-relative rect, row by row. */
+export function gridPoints(rect: ScreenRect): Array<{ x: number; y: number }> {
   const points: Array<{ x: number; y: number }> = [];
   for (let row = 0; row < GRID; row++) {
     for (let col = 0; col < GRID; col++) {
@@ -139,7 +145,10 @@ interface CentroidSource {
  * Canvas-relative screen positions of the centroids of `root`'s visible
  * triangles, at most {@link MAX_CENTROIDS}, sampled evenly.
  */
-function centroidPoints(ctx: MeasureContext, root: Object3D): Array<{ x: number; y: number }> {
+export function centroidPoints(
+  ctx: MeasureContext,
+  root: Object3D
+): Array<{ x: number; y: number }> {
   const centroids: Vector3[] = [];
   const a = new Vector3();
   const b = new Vector3();

@@ -46,8 +46,9 @@
  * Passive capture tells the SDK's events from a human's by the synchronous
  * `sdkDispatch` scope (`core/sdk-dispatch.ts`), and code after an `await` runs
  * outside it. So the functions that dispatch are synchronous and run only
- * inside the scope: {@link dispatchPrimaryPress}, {@link dispatchPrimaryRelease}
- * and {@link dispatchPrimaryClick}, named in the ratchet's
+ * inside the scope: {@link dispatchPrimaryPress}, {@link dispatchPrimaryRelease},
+ * {@link dispatchPrimaryButtonUp} and {@link dispatchPrimaryClick}, named in
+ * the ratchet's
  * `SCOPED_ONLY_FUNCTIONS` (`core/sdk-dispatch.scan.test.ts`), which checks it.
  * The two entries own the scopes:
  *
@@ -271,6 +272,18 @@ function dispatchPrimaryRelease(element: Element, point: ClientPoint, detail: nu
   if (detail === 2) element.dispatchEvent(createMouseEvent('dblclick', point, released));
 }
 
+/**
+ * Only the button-up pair of a release at `point` (`pointerup`, `mouseup`,
+ * `buttons: 0`), with no `click` and no `dblclick`: what an aborted click
+ * sends so a press it sent is not left down, without activating anything.
+ * Runs only inside `sdkDispatch` (SCOPED_ONLY_FUNCTIONS), as the release does.
+ */
+function dispatchPrimaryButtonUp(element: Element, point: ClientPoint, detail: number): void {
+  const released = { button: 0, buttons: 0, detail };
+  element.dispatchEvent(createPointerEvent('pointerup', point, released));
+  element.dispatchEvent(createMouseEvent('mouseup', point, released));
+}
+
 /** One click with no hold: the press and the release, back to back. Runs only inside `sdkDispatch`. */
 function dispatchPrimaryClick(element: Element, point: ClientPoint): void {
   dispatchPrimaryPress(element, point, 1);
@@ -299,15 +312,46 @@ export function primaryClickSync(element: Element, aim?: PointerAim): void {
  * event of every click. Which button is pressed is the verb's: this is the
  * primary click; `rightClick` and `middleClick` are verbs of their own.
  */
-export async function primaryClick(element: Element, options?: MouseAction): Promise<void> {
+export async function primaryClick(
+  element: Element,
+  options?: MouseAction,
+  hooks?: PrimaryClickHooks
+): Promise<void> {
   const point = clientPointOf(element, options);
   const clicks = clickCountOf(options?.clickCount);
   const holdMs = perPressHoldMs(options?.holdDuration, clicks);
   for (let detail = 1; detail <= clicks; detail++) {
+    // A throw here stops the click before this press: nothing is left down.
+    hooks?.beforeGroup?.();
     sdkDispatch(() => dispatchPrimaryPress(element, point, detail));
     if (holdMs > 0) await sleep(holdMs);
+    // A press that went out is never left down. When the hook throws here,
+    // only the button-up pair is sent (no `click`, no `dblclick`: the action
+    // fails, so nothing may have activated), and the throw propagates, so no
+    // further press is sent.
+    try {
+      hooks?.beforeGroup?.();
+    } catch (error) {
+      sdkDispatch(() => dispatchPrimaryButtonUp(element, point, detail));
+      throw error;
+    }
     sdkDispatch(() => dispatchPrimaryRelease(element, point, detail));
   }
+}
+
+/** Optional hooks into {@link primaryClick}'s dispatch. */
+export interface PrimaryClickHooks {
+  /**
+   * Called immediately before each dispatched group: every press, and every
+   * release (the group that carries `click`, and `dblclick` after the last),
+   * so after any hold the press waited. A throw before a press stops the
+   * click with that press unsent. A throw before a release sends only that
+   * release's button-up pair (`pointerup`, `mouseup`; no `click`, no
+   * `dblclick`, so nothing activates and a press is never left down) and
+   * then stops the click: no later press is sent, and `primaryClick` rejects
+   * with the hook's error.
+   */
+  beforeGroup?: () => void;
 }
 
 /**

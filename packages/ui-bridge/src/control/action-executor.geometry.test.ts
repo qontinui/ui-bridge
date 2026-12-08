@@ -16,11 +16,27 @@
  * does not resolve to the host canvas") is the `find()` test below.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import type { CustomAction, ElementState, GeometryReading } from '../core/types';
 import { READING_STATE_RECT, makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
 import { DefaultActionExecutor } from './action-executor';
+import { GEOMETRY_POINTER_VERBS } from '../core/geometry-element';
+import { __resetForcedPseudoStateForTest, getForcedPseudoState } from './forced-hover';
+import {
+  type HostRecord,
+  buttonUpRecords,
+  pressRecords,
+  recordAt,
+  CLASHING_FIELDS,
+  MARKED_SEQUENCES,
+  POINTER_SEQUENCES,
+  POINTER_TARGET,
+  expectedAtTarget,
+  withMarks,
+  makePointerHost,
+  type HostEvent,
+} from '../core/__fixtures__/geometry-pointer';
 import type { FindRequest } from './types';
 
 /** A custom action whose handler records its params and answers `answer`. */
@@ -456,5 +472,421 @@ describe('geometry readings the executor reports are never defaults', () => {
       rect: { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 },
       visibilityReason: 'unmeasured',
     });
+  });
+});
+
+/**
+ * Pointer verbs on an entity row (plan
+ * `2026-12-06-game-bridge-followups-scene-adapter` Phase 1, D4): a row whose
+ * registration carries a `pointerTarget` reader takes the six pointer verbs on
+ * its host canvas, at the point the reader answers, through the executor's own
+ * DOM verb path; a reader refusal dispatches nothing.
+ */
+describe('DefaultActionExecutor — geometry pointer verbs', () => {
+  let registry: UIBridgeRegistry;
+  let executor: DefaultActionExecutor;
+  let host: HTMLCanvasElement;
+  let events: HostEvent[];
+  let records: HostRecord[];
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    executor = new DefaultActionExecutor(registry);
+    ({ host, events, records } = makePointerHost());
+  });
+
+  afterEach(async () => {
+    // Backstop: a held-click test installs fake timers at the press.
+    vi.useRealTimers();
+    await __resetForcedPseudoStateForTest();
+    document.body.innerHTML = '';
+  });
+
+  for (const verb of GEOMETRY_POINTER_VERBS) {
+    it(`${verb} delivers its sequence on the host at the reader's point and reports it`, async () => {
+      const asked: string[] = [];
+      registry.registerElement('plot-p', host, {
+        geometry: () => reading(),
+        pointerTarget: (v) => {
+          asked.push(v);
+          return { ok: true, ...POINTER_TARGET, detail: { sample: 'centre' } };
+        },
+      });
+
+      const res = await executor.executeAction('plot-p', {
+        action: verb,
+        params: { holdMs: 1000 },
+      });
+
+      expect(res.success).toBe(true);
+      expect(asked).toEqual([verb]);
+      expect(events).toEqual(expectedAtTarget(verb));
+      expect(res.pointerTarget).toEqual({ ...POINTER_TARGET, detail: { sample: 'centre' } });
+    });
+  }
+
+  it("a reader refusal answers success: false with the reader's code, and dispatches nothing", async () => {
+    registry.registerElement('plot-r', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: false,
+        code: 'entity_occluded',
+        message: 'every candidate point is covered',
+        fields: { by: 'occluder-wall' },
+      }),
+    });
+
+    const res = await executor.executeAction('plot-r', { action: 'click' });
+
+    expect(res.success).toBe(false);
+    expect(res.code).toBe('entity_occluded');
+    expect(res.error).toBe('every candidate point is covered');
+    expect(res.failureDetails?.context).toMatchObject({
+      refusal: 'geometry-pointer',
+      code: 'entity_occluded',
+      by: 'occluder-wall',
+    });
+    expect(res.pointerTarget).toBeUndefined();
+    expect(events).toEqual([]);
+  });
+
+  it('a custom action named click still runs its handler, and the reader is never asked', async () => {
+    const calls: unknown[] = [];
+    let asked = 0;
+    registry.registerElement('plot-c', host, {
+      geometry: () => reading(),
+      customActions: { click: recordingAction('click', calls, { handled: true }) },
+      pointerTarget: () => {
+        asked += 1;
+        return { ok: true, ...POINTER_TARGET };
+      },
+    });
+
+    const res = await executor.executeAction('plot-c', { action: 'click', params: { a: 1 } });
+
+    expect(res.success).toBe(true);
+    expect(res.result).toEqual({ handled: true });
+    expect(calls).toEqual([{ a: 1 }]);
+    expect(asked).toBe(0);
+    expect(events).toEqual([]);
+  });
+
+  it('a row without a reader keeps the element-kind refusal', async () => {
+    registry.registerElement('plot-n', host, { geometry: () => reading() });
+
+    const res = await executor.executeAction('plot-n', { action: 'click' });
+
+    expect(res.success).toBe(false);
+    expect(res.failureDetails?.context?.refusal).toBe('element-kind');
+    expect(events).toEqual([]);
+  });
+
+  it("a reader field named action, refusal or code never overwrites the door's own marker", async () => {
+    registry.registerElement('plot-x', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: false,
+        code: 'entity_occluded',
+        message: 'every candidate point is covered',
+        fields: { ...CLASHING_FIELDS },
+      }),
+    });
+
+    const res = await executor.executeAction('plot-x', { action: 'click' });
+
+    expect(res.success).toBe(false);
+    expect(res.code).toBe('entity_occluded');
+    expect(res.failureDetails?.context).toMatchObject({
+      action: 'click',
+      refusal: 'geometry-pointer',
+      code: 'entity_occluded',
+      by: 'occluder-wall',
+    });
+    expect(events).toEqual([]);
+  });
+
+  for (const verb of GEOMETRY_POINTER_VERBS) {
+    it(`a geometry ${verb} with params.modifiers carries them on every dispatched event, at the reader's point`, async () => {
+      const seen: Array<{
+        type: string;
+        x: number;
+        y: number;
+        shift: boolean;
+        ctrl: boolean;
+        alt: boolean;
+        meta: boolean;
+      }> = [];
+      // A type a verb repeats (doubleClick's two clicks) gets one listener.
+      for (const type of new Set(POINTER_SEQUENCES[verb])) {
+        host.addEventListener(type, (e) => {
+          if (e.target !== host) return;
+          const m = e as MouseEvent;
+          seen.push({
+            type,
+            x: m.clientX,
+            y: m.clientY,
+            shift: m.shiftKey,
+            ctrl: m.ctrlKey,
+            alt: m.altKey,
+            meta: m.metaKey,
+          });
+        });
+      }
+      registry.registerElement('plot-mod', host, {
+        geometry: () => reading(),
+        pointerTarget: () => ({ ok: true, ...POINTER_TARGET }),
+      });
+
+      const res = await executor.executeAction('plot-mod', {
+        action: verb,
+        params: { holdMs: 1000, modifiers: { shift: true } },
+      });
+
+      expect(res.success).toBe(true);
+      expect(seen).toEqual(
+        expectedAtTarget(verb).map((e) => ({
+          ...e,
+          shift: true,
+          ctrl: false,
+          alt: false,
+          meta: false,
+        }))
+      );
+    });
+  }
+
+  it("the reader's point overrides a caller-supplied position", async () => {
+    registry.registerElement('plot-pos', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({ ok: true, ...POINTER_TARGET }),
+    });
+
+    const res = await executor.executeAction('plot-pos', {
+      action: 'click',
+      params: { position: { x: 1, y: 1 } },
+    });
+
+    expect(res.success).toBe(true);
+    expect(events).toEqual(expectedAtTarget('click'));
+  });
+
+  it("the caller's other params are kept: click with clickCount 2 sends the dblclick", async () => {
+    registry.registerElement('plot-cc', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({ ok: true, ...POINTER_TARGET }),
+    });
+
+    const res = await executor.executeAction('plot-cc', {
+      action: 'click',
+      params: { clickCount: 2 },
+    });
+
+    expect(res.success).toBe(true);
+    expect(events).toEqual(expectedAtTarget('doubleClick'));
+  });
+
+  for (const verb of GEOMETRY_POINTER_VERBS) {
+    it(`${verb} runs the reader's beforeDispatch immediately before each event group it dispatches`, async () => {
+      const { mark, types } = withMarks(events);
+      registry.registerElement('plot-m', host, {
+        geometry: () => reading(),
+        pointerTarget: () => ({ ok: true, ...POINTER_TARGET, beforeDispatch: mark }),
+      });
+
+      const res = await executor.executeAction('plot-m', {
+        action: verb,
+        params: { holdMs: 1000 },
+      });
+
+      expect(res.success).toBe(true);
+      expect(types()).toEqual(MARKED_SEQUENCES[verb]);
+    });
+  }
+
+  it('a held click runs the hook again only once the hold has elapsed, right before the release', async () => {
+    // Fake timers installed at the press, so only the hold is virtual: the
+    // hold is the `setTimeout` scheduled right after the press, and the order
+    // is decided by advancing virtual time, never by wall-clock slack.
+    try {
+      const HOLD = 40;
+      const at: string[] = [];
+      registry.registerElement('plot-h', host, {
+        geometry: () => reading(),
+        pointerTarget: () => ({
+          ok: true,
+          ...POINTER_TARGET,
+          beforeDispatch: () => at.push('mark'),
+        }),
+      });
+      let pressed!: () => void;
+      const press = new Promise<void>((resolve) => (pressed = resolve));
+      host.addEventListener('pointerdown', () => {
+        at.push('press');
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        pressed();
+      });
+      host.addEventListener('pointerup', () => at.push('release'));
+
+      const pending = executor.executeAction('plot-h', {
+        action: 'click',
+        params: { holdDuration: HOLD },
+      });
+      await press;
+      expect(at).toEqual(['mark', 'press']);
+
+      await vi.advanceTimersByTimeAsync(HOLD - 1);
+      expect(at).toEqual(['mark', 'press']);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(at).toEqual(['mark', 'press', 'mark', 'release']);
+      await vi.runAllTimersAsync();
+      expect((await pending).success).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a hook that throws before the first release sends only its button-up pair, and the click fails', async () => {
+    let calls = 0;
+    registry.registerElement('plot-tr', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: true,
+        ...POINTER_TARGET,
+        beforeDispatch: () => {
+          calls += 1;
+          if (calls === 2) throw new Error('scene gone');
+        },
+      }),
+    });
+
+    const res = await executor.executeAction('plot-tr', { action: 'doubleClick' });
+
+    expect(res.success).toBe(false);
+    // The press was not left down, nothing activated, no second press followed.
+    expect(records).toEqual([...pressRecords(1), ...buttonUpRecords(1)]);
+    expect(calls).toBe(2);
+  });
+
+  it('a hook that throws before the second release sends the first click whole, then the second press and only its button-up pair', async () => {
+    let calls = 0;
+    registry.registerElement('plot-tr4', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: true,
+        ...POINTER_TARGET,
+        beforeDispatch: () => {
+          calls += 1;
+          if (calls === 4) throw new Error('scene gone');
+        },
+      }),
+    });
+
+    const res = await executor.executeAction('plot-tr4', { action: 'doubleClick' });
+
+    expect(res.success).toBe(false);
+    expect(records).toEqual([
+      ...pressRecords(1),
+      recordAt('pointerup', 0, 0),
+      recordAt('mouseup', 0, 1),
+      recordAt('click', 0, 1),
+      ...pressRecords(2),
+      ...buttonUpRecords(2),
+    ]);
+    expect(events.filter((e) => e.type === 'click')).toHaveLength(1);
+    expect(events.some((e) => e.type === 'dblclick')).toBe(false);
+    expect(calls).toBe(4);
+  });
+
+  // A regression pin for the pre-press path: a hook throwing before the
+  // click's first press. It held before the release-path changes too.
+  it('hoverClick with a hook that always throws sends the enter chain and no press, and fails', async () => {
+    registry.registerElement('plot-ta', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: true,
+        ...POINTER_TARGET,
+        beforeDispatch: () => {
+          throw new Error('scene gone');
+        },
+      }),
+    });
+
+    const res = await executor.executeAction('plot-ta', {
+      action: 'hoverClick',
+      params: { holdMs: 1000 },
+    });
+
+    expect(res.success).toBe(false);
+    expect(events).toEqual(expectedAtTarget('hover'));
+  });
+
+  for (const verb of ['hover', 'hoverClick'] as const) {
+    it(`${verb} with a throwing beforeDispatch still sends the enter chain`, async () => {
+      registry.registerElement('plot-t', host, {
+        geometry: () => reading(),
+        pointerTarget: () => ({
+          ok: true,
+          ...POINTER_TARGET,
+          beforeDispatch: () => {
+            throw new Error('scene gone');
+          },
+        }),
+      });
+
+      await executor.executeAction('plot-t', { action: verb, params: { holdMs: 1000 } });
+
+      expect(events.slice(0, POINTER_SEQUENCES.hover.length)).toEqual(expectedAtTarget('hover'));
+    });
+  }
+
+  it('a reader refusal keeps a held hover', async () => {
+    registry.registerElement('plot-held', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({ ok: true, ...POINTER_TARGET }),
+    });
+    registry.registerElement('plot-refused', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: false,
+        code: 'entity_occluded',
+        message: 'every candidate point is covered',
+      }),
+    });
+    const hovered = await executor.executeAction('plot-held', {
+      action: 'hover',
+      params: { holdMs: 5000 },
+    });
+    expect(hovered.success).toBe(true);
+    const held = getForcedPseudoState();
+    expect(held).not.toBeNull();
+
+    const res = await executor.executeAction('plot-refused', { action: 'click' });
+
+    expect([res.success, res.code]).toEqual([false, 'entity_occluded']);
+    expect(getForcedPseudoState()?.holdId).toBe(held?.holdId);
+  });
+
+  it('a row registered with a reader and no actions advertises the six pointer verbs', () => {
+    const withReader = registry.registerElement('plot-a', host, {
+      geometry: () => reading(),
+      pointerTarget: () => ({ ok: true, ...POINTER_TARGET }),
+    });
+    const without = registry.registerElement('plot-b', host, { geometry: () => reading() });
+
+    expect(withReader.actions).toEqual([
+      'click',
+      'doubleClick',
+      'rightClick',
+      'middleClick',
+      'hover',
+      'hoverClick',
+    ]);
+    expect(without.actions).toEqual([]);
+    expect(() =>
+      registry.registerElement('dom-x', document.createElement('div'), {
+        pointerTarget: () => ({ ok: true, x: 0, y: 0 }),
+      })
+    ).toThrow(/pass it with geometry/);
   });
 });
