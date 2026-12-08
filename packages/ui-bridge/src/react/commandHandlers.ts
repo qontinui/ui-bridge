@@ -109,6 +109,7 @@ import type {
 } from '../control/types';
 import { autocompleteSelect, comboboxSelect } from '../control/combobox-select';
 import { selectNativeOptions } from '../control/native-select';
+import { findScrollToElement } from '../control/scroll-to-element';
 import {
   checkArm,
   clearArm,
@@ -2702,17 +2703,12 @@ export async function executeCommand(
             // an unset `amount`.
             let revealed = false;
             if (scrollParams?.toElement) {
-              const target = document.querySelector<HTMLElement>(scrollParams.toElement);
-              if (!target)
+              const lookup = findScrollToElement(scrollParams.toElement);
+              if (!lookup.ok)
                 return refuse(
-                  createActionFailure(
-                    id,
-                    'UB-ACTION-FAILED',
-                    `scroll toElement: no element matches "${scrollParams.toElement}"`,
-                    startTime
-                  )
+                  createActionFailure(id, 'UB-ACTION-FAILED', lookup.message, startTime)
                 );
-              const r = await scrollIntoViewVerified(target, {
+              const r = await scrollIntoViewVerified(lookup.target, {
                 smooth: behavior === 'smooth',
                 block: 'start',
               });
