@@ -30,6 +30,10 @@ import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { CommandRelay } from '../server/command-relay';
 import { createRelayHandlers } from '../server/relay-handlers';
 import { createActionExecutor, DefaultActionExecutor } from './action-executor';
+import {
+  resetDefaultParamValidationMode,
+  setDefaultParamValidationMode,
+} from '../core/param-schema';
 import { performDragSequence } from './drag-sequence';
 import { innerScrollFixture } from './scroll-test-fixture';
 
@@ -315,6 +319,52 @@ describe('the value and text verbs read params first on both doors', () => {
       error: relayed.error,
       value: field.value,
     }).toEqual({ success: true, value: 'hi' });
+  });
+});
+
+// The settle keys (`settleTimeout`, `skipSettle`) are read by the dispatcher
+// before a command runs, never by an action, so the fold leaves them out on
+// both doors: a custom action with a strict `paramSchema` would otherwise be
+// refused for a key it never declared.
+describe('the settle keys are never params', () => {
+  it('settleTimeout and skipSettle at the request root reach no action params on either door', async () => {
+    setDefaultParamValidationMode('enforce');
+    try {
+      const seen: unknown[] = [];
+      getGlobalRegistry().registerElement('gated', visible(document.createElement('div')), {
+        type: 'generic',
+        customActions: {
+          go: {
+            id: 'go',
+            paramSchema: {
+              type: 'object',
+              properties: { n: { type: 'number' } },
+              additionalProperties: false,
+            },
+            handler: (params: unknown) => {
+              seen.push(params);
+              return 'went';
+            },
+          },
+        },
+      });
+
+      const ran = await onBothDoors(async (door) => {
+        seen.length = 0;
+        const result = await DOORS[door]('gated', {
+          action: 'go',
+          settleTimeout: 50,
+          skipSettle: true,
+          params: { n: 1 },
+        });
+        return { success: result.success, error: result.error, params: [...seen] };
+      });
+
+      const went = { success: true, params: [{ n: 1 }] };
+      expect(ran).toEqual({ executor: went, relay: went });
+    } finally {
+      resetDefaultParamValidationMode();
+    }
   });
 });
 

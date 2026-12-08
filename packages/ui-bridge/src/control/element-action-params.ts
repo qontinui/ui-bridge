@@ -22,6 +22,8 @@
  *   - a routing key ({@link ROUTING_FIELDS}) or an addressing key
  *     ({@link ID_KEYS}) says where the request goes, not what the action does,
  *     and is never a param;
+ *   - a settle key ({@link SETTLE_KEYS}) is read by the dispatcher before the
+ *     command runs, and is never a param;
  *   - every other root key is a param, and a key `params` defines keeps its
  *     `params` value: `params` is the documented spelling, so a root field
  *     only fills in what `params` leaves out or leaves `undefined`.
@@ -48,6 +50,15 @@ export type RoutingField = (typeof ROUTING_FIELDS)[number];
 export const ID_KEYS: ReadonlySet<string> = new Set(['id', 'elementId']);
 
 const ROUTING_KEYS: ReadonlySet<string> = new Set<string>(ROUTING_FIELDS);
+
+/**
+ * The settle keys: the relay's dispatcher reads them before a command runs
+ * (the pre-read settle), and the relay's flat reader tolerates them at the top
+ * of a payload for that reason (`../react/element-command-payload.ts`). No
+ * action reads either, so neither is folded: a custom action with a strict
+ * `paramSchema` would be refused for a key it never declared.
+ */
+const SETTLE_KEYS: ReadonlySet<string> = new Set(['settleTimeout', 'skipSettle']);
 
 /**
  * Whether `key` is a request field. Read by own key, at call time, so a
@@ -82,7 +93,11 @@ export function elementActionParams(request: object): Record<string, unknown> | 
   const fields = request as Record<string, unknown>;
   const flat = Object.entries(fields).filter(
     ([key, value]) =>
-      value !== undefined && !isRequestField(key) && !ROUTING_KEYS.has(key) && !ID_KEYS.has(key)
+      value !== undefined &&
+      !isRequestField(key) &&
+      !ROUTING_KEYS.has(key) &&
+      !ID_KEYS.has(key) &&
+      !SETTLE_KEYS.has(key)
   );
   const params = fields.params;
   if (flat.length === 0) return params as Record<string, unknown> | undefined;
