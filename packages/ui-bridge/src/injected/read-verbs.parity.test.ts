@@ -203,19 +203,22 @@ describe('getElementHistory · one command on the page and in-process', () => {
 
   it('a registry built without an event log: UB-CAPABILITY-UNAVAILABLE on both, never []', async ({
     api,
+    fenceHandlers,
   }) => {
     const noLog = new UIBridgeRegistry();
     setGlobalRegistry(noLog);
     const page = await api.execute('getElementHistory', { elementId: 'dom-go' });
     expect(page).toMatchObject(CAPABILITY_UNAVAILABLE);
 
-    const envelope = await handlersOver(noLog).getElementHistory('dom-go');
+    const envelope = await fenceHandlers(handlersOver(noLog)).getElementHistory('dom-go');
     expect(envelope).toMatchObject(CAPABILITY_UNAVAILABLE);
     expect(envelope.error).toBe((page as { error: string }).error);
     expect(typeof envelope.timestamp).toBe('number');
   });
 
-  it('a registry with no getElementHistory at all answers the same envelope in-process', async () => {
+  it('a registry with no getElementHistory at all answers the same envelope in-process', async ({
+    fenceHandlers,
+  }) => {
     const registry = getGlobalRegistry();
     const bare = {
       getElement: (id: string) => registry.getElement(id),
@@ -224,7 +227,7 @@ describe('getElementHistory · one command on the page and in-process', () => {
       getAllWorkflows: () => registry.getAllWorkflows(),
       createSnapshot: () => registry.createSnapshot(),
     } as unknown as RegistryLike;
-    const envelope = await handlersOver(bare).getElementHistory('dom-go');
+    const envelope = await fenceHandlers(handlersOver(bare)).getElementHistory('dom-go');
     expect(envelope).toEqual({
       ...CAPABILITY_UNAVAILABLE,
       error: expect.stringContaining('keeps no element history'),

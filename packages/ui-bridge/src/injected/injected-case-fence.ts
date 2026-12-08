@@ -36,7 +36,7 @@
  *   never caused. Test: "a call still running past the bound refuses the next
  *   boot" (injected-case-fence.test.ts).
  * - A late import that lands on an empty window after its case ended is
- *   disposed by its own boot (`api.dispose()`: observer, settle timers,
+ *   disposed by its own boot (`api.dispose()`: observer, the settle tracker's quiet and cap timers,
  *   capture and its `consoleCapture` alias, relay client, global registry) and
  *   taken off window before that boot rejects, so the next case starts clean.
  *   Tests: "a late import's observer, capture, relay and registry are gone
