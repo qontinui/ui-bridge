@@ -24,7 +24,9 @@
  *                  repository, git error) · 4 refused (a version not above the
  *                  package's highest existing tag, a conflicting local tag, or
  *                  an untagged version set by a `chore(release):` commit whose
- *                  tree is not apply(parent))
+ *                  tree is not apply(parent) and that no later reproducible
+ *                  release of that package supersedes; refused per package,
+ *                  so other packages are still tagged, then the run exits 4)
  *                  · 5 read-back timed out (UNKNOWN: published or not)
  *                  · 6 nothing to tag
  *
@@ -459,7 +461,7 @@ function assertCleanPaths(root, rels) {
  * All-or-nothing: every input is read, validated and rendered before the
  * first write, so a refusal leaves the tree exactly as it was.
  */
-export function applyRelease(root) {
+export function applyRelease(root, { checkClean = true } = {}) {
   assertNotShallow(root);
   const plan = computePlan(root);
   if (plan.fragments.length === 0) throw new ReleaseError(3, 'no fragment pending in .changeset/');
@@ -520,7 +522,7 @@ export function applyRelease(root) {
     writes.set(`${r.dir}/CHANGELOG.md`, changelogText(root, plan, r, shas));
   }
 
-  assertCleanPaths(root, [...writes.keys(), ...deletes]);
+  if (checkClean) assertCleanPaths(root, [...writes.keys(), ...deletes]);
 
   for (const [rel, text] of writes) writeFileSync(path.join(root, rel), text);
   for (const rel of deletes) unlinkSync(path.join(root, rel));
@@ -597,7 +599,7 @@ function classifyReleaseCommit(root, commit) {
   try {
     let plan;
     try {
-      plan = applyRelease(wt);
+      plan = applyRelease(wt, { checkClean: false }); // a fresh worktree is clean
     } catch (e) {
       if (e instanceof ReleaseError) return { kind: 'unreproducible', parent: p };
       throw e;
@@ -668,18 +670,20 @@ export async function tagReleases(root, opts) {
     .map((l) => l.split('\t'))
     .filter(([, subject]) => RELEASE_SUBJECT.test(subject));
   const produced = new Map(); // tag -> entry
-  const unreproducible = []; // { sha, tags: [tag set by it] }
+  const unreproducible = []; // { sha, index, sets: [{ tag, dir, version }] }
   let order = 0;
-  for (const [sha] of commits) {
+  for (const [index, [sha]] of commits.entries()) {
     const verdict = classifyReleaseCommit(root, sha);
     if (verdict.kind === 'none') continue;
     if (verdict.kind === 'unreproducible') {
-      const tags = [];
+      const sets = [];
       for (const p of pkgs) {
         const v = versionAt(root, sha, p);
-        if (v && v !== versionAt(root, verdict.parent, p)) tags.push(`${tagDir(p.dir)}-v${v}`);
+        if (v && v !== versionAt(root, verdict.parent, p)) {
+          sets.push({ tag: `${tagDir(p.dir)}-v${v}`, dir: p.dir, version: v });
+        }
       }
-      unreproducible.push({ sha, tags });
+      unreproducible.push({ sha, index, sets });
       continue;
     }
     const { plan } = verdict;
@@ -693,36 +697,63 @@ export async function tagReleases(root, opts) {
           python: r.python,
           version: r.to,
           sha,
+          index,
           order: order++,
         });
     }
   }
 
-  const toTag = [...produced.values()].filter((e) => !remoteTags.has(e.tag));
+  // An untagged version set by an unreproducible commit is refused for its
+  // package only, until a later reproducible release sets that package higher.
+  const standing = []; // { tag, dir, sha }
+  const superseded = []; // { tag, by }
+  for (const u of unreproducible) {
+    for (const set of u.sets) {
+      if (remoteTags.has(set.tag)) continue;
+      const by = [...produced.values()].find(
+        (e) => e.dir === set.dir && e.index > u.index && semver.gt(e.version, set.version)
+      );
+      if (by) superseded.push({ tag: set.tag, by: by.tag });
+      else standing.push({ tag: set.tag, dir: set.dir, sha: u.sha });
+    }
+  }
+  const refusedDirs = new Set(standing.map((r) => r.dir));
+  const toTag = [...produced.values()]
+    .filter((e) => !remoteTags.has(e.tag))
+    .filter((e) => !refusedDirs.has(e.dir));
   const preCutover = [];
   for (const p of pkgs) {
     const v = versionAt(root, ref, p);
     if (!v) continue;
     const tag = `${tagDir(p.dir)}-v${v}`;
-    const setByUnreproducible = unreproducible.some((u) => u.tags.includes(tag));
+    const setByUnreproducible = unreproducible.some((u) => u.sets.some((x) => x.tag === tag));
     if (!remoteTags.has(tag) && !produced.has(tag) && !setByUnreproducible) preCutover.push(tag);
   }
   for (const t of preCutover)
     console.log(`untagged-pre-cutover  ${t}  (no release commit produced it; left alone)`);
   for (const u of unreproducible) {
+    const sets = u.sets.map((x) => x.tag);
     console.log(
-      `release-commit-not-reproducible ${u.sha.slice(0, 12)} (tree != apply(parent)); not tagged${u.tags.length ? `: sets ${u.tags.join(', ')}` : ''}`
+      `release-commit-not-reproducible ${u.sha.slice(0, 12)} (tree != apply(parent)); not tagged${sets.length ? `: sets ${sets.join(', ')}` : ''}`
     );
   }
-  const refusedUntagged = unreproducible.flatMap((u) => u.tags.filter((t) => !remoteTags.has(t)));
-  if (refusedUntagged.length) {
-    console.error(
-      `refused: ${refusedUntagged.join(', ')} ${refusedUntagged.length === 1 ? 'is' : 'are'} set only by a chore(release) commit that is not apply(parent); cut a fresh release with "npm run release:apply" on current main`
-    );
-    return 4;
+  for (const x of superseded) {
+    console.log(`superseded-unreproducible ${x.tag} (superseded by ${x.by})`);
   }
+  const reportRefusals = () => {
+    for (const r of standing) {
+      const name = pkgs.find((p) => p.dir === r.dir)?.name ?? r.dir;
+      console.error(
+        `refused: ${r.tag} is set only by ${r.sha.slice(0, 12)}, a chore(release) commit that is not apply(parent). Recover: add a .changeset fragment naming "${name}" (a patch is fine) and cut a fresh release with "npm run release:apply" on current main; its reproducible release supersedes ${r.tag}`
+      );
+    }
+  };
 
   if (toTag.length === 0) {
+    if (standing.length) {
+      reportRefusals();
+      return 4;
+    }
     console.log('nothing to tag: every version a release commit set already has its tag');
     return 6;
   }
@@ -759,7 +790,8 @@ export async function tagReleases(root, opts) {
 
   if (opts.dryRun) {
     for (const e of ordered) console.log(`would tag  ${e.tag}  at ${e.sha.slice(0, 12)}`);
-    return 0;
+    reportRefusals();
+    return standing.length ? 4 : 0;
   }
 
   const byName = new Map(ordered.map((e) => [e.name, e]));
@@ -804,7 +836,11 @@ export async function tagReleases(root, opts) {
   console.log('\nsummary (paste into the package-publish notification):');
   for (const s of summary) console.log(`  ${s}`);
   for (const t of preCutover) console.log(`  ${t}: untagged-pre-cutover, left alone`);
-  return unknown ? 5 : 0;
+  for (const x of superseded) console.log(`  ${x.tag}: superseded-unreproducible, by ${x.by}`);
+  for (const r of standing) console.log(`  ${r.tag}: REFUSED (unreproducible release commit)`);
+  reportRefusals();
+  // A read-back UNKNOWN outranks a refusal: it is the state that needs a look first.
+  return unknown ? 5 : standing.length ? 4 : 0;
 }
 
 // ---------------------------------------------------------------- main

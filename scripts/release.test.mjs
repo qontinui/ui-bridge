@@ -544,7 +544,9 @@ function tagFixture(name, { extraTags = [], lateFragment = false, extraEdit = fa
   sh(root, 'git', ['checkout', '-q', 'main']);
   writeFileSync(path.join(root, 'NOTES.md'), 'unrelated\n');
   commitAll(root, 'docs: an unrelated land');
-  if (lateFragment) fragment(root, 'late.md', ['"@qontinui/ui-bridge": patch']);
+  // The late fragment names a package the release does not touch, so the
+  // recovery below can release it alone.
+  if (lateFragment) fragment(root, 'late.md', ['"ui-bridge-python": patch']);
   sh(root, 'git', ['cherry-pick', head]);
   const landed = gitOut(root, 'rev-parse', 'HEAD');
   sh(root, 'git', ['push', '-q', 'origin', 'main']);
@@ -561,6 +563,16 @@ function tagFixture(name, { extraTags = [], lateFragment = false, extraEdit = fa
     RELEASE_WAIT_SECS: '5',
   };
   return { root, remote, head, landed, env };
+}
+
+/** The stub-registry env for a tag fixture already built at `root`. */
+function fx9env() {
+  return {
+    RELEASE_NPM_VIEW: `${process.execPath} ${path.join(TMP, 'fake-view.mjs')}`,
+    RELEASE_PYPI_VIEW: `${process.execPath} ${path.join(TMP, 'fake-view.mjs')}`,
+    RELEASE_POLL_SECS: '0',
+    RELEASE_WAIT_SECS: '5',
+  };
 }
 
 function remoteTags(remote) {
@@ -639,8 +651,62 @@ test(
         `${label}: the unreproducible release commit is not named`
       );
       assert.doesNotMatch(out.stdout, /untagged-pre-cutover {2}ui-bridge-v0\.85\.0/);
+      assert.match(out.stderr, /add a \.changeset fragment naming "@qontinui\/ui-bridge"/);
       assert.deepEqual(remoteTags(fx.remote), tagsAt, `${label}: a tag was pushed`);
     }
+
+    // Recovery, on the late-fragment fixture. The refusal is per package:
+    // (1) a fresh reproducible release of an unrelated package is tagged,
+    // while the stuck packages stay refused (exit 4).
+    const late = path.join(TMP, 'case9-late');
+    const landRelease = (subject) => {
+      apply(late);
+      const sha = commitAll(late, `chore(release): ${subject}`);
+      sh(late, 'git', ['push', '-q', 'origin', 'main']);
+      return sha;
+    };
+    const lateRemote = path.join(TMP, 'case9-late-origin.git');
+    const pyRelease = landRelease('ui-bridge-python@0.5.1');
+    const one = release(late, ['tag'], fx9env());
+    assert.equal(one.status, 4, `recovery 1: exit ${one.status}: ${one.stderr}${one.stdout}`);
+    let lateTags = remoteTags(lateRemote);
+    assert.equal(
+      lateTags.get('ui-bridge-python-v0.5.1'),
+      pyRelease,
+      'the unrelated release was not tagged'
+    );
+    assert.equal(lateTags.has('ui-bridge-v0.85.0'), false);
+    assert.match(
+      one.stdout,
+      /ui-bridge-python-v0\.5\.1 at [0-9a-f]{12}: ui-bridge-python@0\.5\.1 read back on PyPI/
+    );
+    assert.match(one.stderr, /refused: ui-bridge-v0\.85\.0 /);
+
+    // (2) a fresh release naming the stuck packages supersedes their
+    // unreproducible versions: the new versions are tagged, exit 0.
+    fragment(late, 'recover.md', [
+      '"@qontinui/ui-bridge": patch',
+      '"@qontinui/ui-bridge-headless": patch',
+      '"@qontinui/ui-bridge-server": patch',
+    ]);
+    const recovery = landRelease('recover');
+    const two = release(late, ['tag'], fx9env());
+    assert.equal(two.status, 0, `recovery 2: exit ${two.status}: ${two.stderr}${two.stdout}`);
+    lateTags = remoteTags(lateRemote);
+    // ui-bridge is 0.86.0, not 0.85.1: F2 raises its peer floor on headless,
+    // which lifts it to its breaking level (minor on 0.x).
+    for (const t of [
+      'ui-bridge-v0.86.0',
+      'ui-bridge-headless-v0.10.1',
+      'ui-bridge-server-v0.10.2',
+    ]) {
+      assert.equal(lateTags.get(t), recovery, `${t} is not at the recovery release`);
+    }
+    assert.match(
+      two.stdout,
+      /superseded-unreproducible ui-bridge-v0\.85\.0 \(superseded by ui-bridge-v0\.86\.0\)/
+    );
+    assert.equal(lateTags.has('ui-bridge-v0.85.0'), false, 'a superseded version was tagged');
   }
 );
 
