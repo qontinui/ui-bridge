@@ -1773,9 +1773,8 @@ async function buildRelayChangeTracker(
     // handler receives the bag itself, so nothing else needs to be at the
     // request root. Nothing is spread there either, so a param named `params`
     // cannot replace the bag and a param named `action` cannot retarget the
-    // verb. The one field lifted out of the bag is `fromSnapshotId`: it is a
-    // request field, which the stale-snapshot gate reads at the request root
-    // and never in `params`, and a ChangeTracker request carries it as a param.
+    // verb. `fromSnapshotId` arrives at the root already, lifted out of the
+    // bag by ChangeTracker itself (`../ai/change-tracker`), and is passed on.
     executeElementAction: async (elementId, request) => {
       return executeCommand(
         'executeElementAction',
@@ -1784,8 +1783,8 @@ async function buildRelayChangeTracker(
           request: {
             action: request.action,
             ...(request.params !== undefined ? { params: request.params } : {}),
-            ...(request.params?.fromSnapshotId !== undefined
-              ? { fromSnapshotId: request.params.fromSnapshotId }
+            ...(request.fromSnapshotId !== undefined
+              ? { fromSnapshotId: request.fromSnapshotId }
               : {}),
           },
           skipSettle: true,
