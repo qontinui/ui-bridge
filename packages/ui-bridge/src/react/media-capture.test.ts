@@ -270,7 +270,7 @@ function resourceEntry(name: string, sizes: ResourceSizes): PerformanceResourceT
     requestStart: 0,
     responseStart: 0,
     responseEnd: 0,
-    responseStatus: 200,
+    responseStatus: 0,
     transferSize: 0,
     decodedBodySize: 0,
     serverTiming: [],
