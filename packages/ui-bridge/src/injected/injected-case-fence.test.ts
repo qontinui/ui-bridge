@@ -8,22 +8,32 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
 import type { InjectedRuntimeApi } from './types';
 
+/** Runtimes the stand-in installed, in order, and whether each was disposed. */
+const installed: Array<{ api: InjectedRuntimeApi; disposed: number }> = [];
+
 /** Install a stand-in runtime whose `execute` records each call it ACTS on. */
 function fakeRuntime(acted: string[], release: Promise<void>): () => Promise<void> {
   return async () => {
-    window.__uiBridgeInjected = {
+    const entry = { api: undefined as unknown as InjectedRuntimeApi, disposed: 0 };
+    entry.api = {
       execute: async (action: string) => {
         await release;
         acted.push(action);
         return { success: true };
       },
+      dispose: () => {
+        entry.disposed++;
+      },
     } as unknown as InjectedRuntimeApi;
+    installed.push(entry);
+    window.__uiBridgeInjected = entry.api;
   };
 }
 
 afterEach(async () => {
   await settleInjectedCase();
   delete window.__uiBridgeInjected;
+  installed.length = 0;
 });
 
 describe('injected case fence', () => {
@@ -74,7 +84,7 @@ describe('injected case fence', () => {
     expect(settled).toBe(true);
   });
 
-  it('a runtime a late boot installed is fenced dead, so a stale caller holding it is refused', async () => {
+  it('a runtime a late boot installed is disposed, taken off window and fenced dead', async () => {
     const acted: string[] = [];
     let finishBoot!: () => void;
     const booting = bootInjected(async () => {
@@ -86,10 +96,12 @@ describe('injected case fence', () => {
     await expect(booting).rejects.toThrow(/after the case/);
     await settling;
 
+    expect(installed).toHaveLength(1);
+    expect(installed[0].disposed).toBe(1);
+    expect(window.__uiBridgeInjected).toBeUndefined();
+    // A stale caller that kept the runtime is still refused.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await expect(window.__uiBridgeInjected!.execute('controlBatch', {})).rejects.toThrow(
-      /after the case/
-    );
+    await expect(installed[0].api.execute('controlBatch', {})).rejects.toThrow(/after the case/);
     warn.mockRestore();
     expect(acted).toEqual([]);
   });
@@ -133,10 +145,15 @@ describe('injected case fence', () => {
     await expect(live.execute('controlBatch', {})).resolves.toEqual({ success: true });
     expect(acted).toEqual(['controlBatch']);
     expect(lateActed).toEqual([]);
+    // The late import installed nothing (window was taken), so the live
+    // runtime — the only one — is not disposed.
+    expect(installed).toHaveLength(1);
+    expect(installed[0].disposed).toBe(0);
+    expect(window.__uiBridgeInjected).toBe(live);
     warn.mockRestore();
   });
 
-  it("a late import landing before the next case's bootstrap fails that case loudly, naming why", async () => {
+  it("a late import landing before the next case's bootstrap is torn down, and that case boots its own runtime", async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const lateActed: string[] = [];
     const { finishLate, stopped } = await starvedCase(lateActed);
@@ -144,11 +161,17 @@ describe('injected case fence', () => {
     // Case 1's import lands in the gap, before case 2's bootstrap evaluates.
     finishLate();
     await stopped;
+    expect(installed).toHaveLength(1);
+    const late = installed[0];
+    expect(late.disposed).toBe(1);
+    expect(window.__uiBridgeInjected).toBeUndefined();
+
     const acted: string[] = [];
-    await expect(bootInjected(guardedBoot(acted, Promise.resolve()))).rejects.toThrow(
-      /earlier case's late import/
-    );
-    expect(acted).toEqual([]);
+    await bootInjected(guardedBoot(acted, Promise.resolve()));
+    const live = window.__uiBridgeInjected!;
+    expect(live).not.toBe(late.api);
+    await expect(live.execute('controlBatch', {})).resolves.toEqual({ success: true });
+    expect(acted).toEqual(['controlBatch']);
     expect(lateActed).toEqual([]);
     warn.mockRestore();
   });

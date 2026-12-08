@@ -3801,3 +3801,13 @@ export function resetGlobalRegistry(): void {
   current?.clear();
   slot[REGISTRY_KEY] = null;
 }
+
+/**
+ * Reset the global registry only while it is still `registry`, so an owner
+ * tearing itself down never clears a successor's. Returns whether it reset.
+ */
+export function resetGlobalRegistryIfOwnedBy(registry: UIBridgeRegistry): boolean {
+  if ((getRegistrySlot()[REGISTRY_KEY] ?? null) !== registry) return false;
+  resetGlobalRegistry();
+  return true;
+}

@@ -31,12 +31,13 @@
  *   case fails on the cause rather than on a count it never caused.
  *
  * The bootstrap's relay client calls `api.execute` late-bound, so a relayed
- * command goes through the wrap above too.
+ * command goes through the wrap above too. A late import that lands on an
+ * empty window after its case ended is disposed by its own boot
+ * (`api.dispose()`: observer, settle timers, capture and its `consoleCapture`
+ * alias, relay client, global registry) and taken off window before that boot
+ * rejects, so the next case starts clean.
  *
  * Not fenced (each needs a body still running after its case settled):
- * - the side effects of a late bootstrap that lands on an empty window —
- *   setGlobalRegistry, the MutationObserver seeding document.body, the console
- *   / network capture — carry into the next case;
  * - a stale body that resumes after the next case booted and reaches THAT
  *   case's runtime — by re-reading `window.__uiBridgeInjected`, or through a
  *   module-level `let api` / `let handlers` the next beforeEach reassigned (the
@@ -114,7 +115,8 @@ export function bootInjected(load: () => Promise<unknown>): Promise<void> {
   const boot = (async () => {
     await load();
     const api = window.__uiBridgeInjected;
-    if (api && !fencedIn.has(api)) {
+    const installedByThisBoot = api !== undefined && !fencedIn.has(api);
+    if (api && installedByThisBoot) {
       // Attributed to this boot's import: the first boot continuation to see
       // an unfenced runtime is taken to be the one whose import installed it.
       // That holds while a late import's continuation (microtasks only) runs
@@ -128,6 +130,17 @@ export function bootInjected(load: () => Promise<unknown>): Promise<void> {
       // body throws at its `await` and never reads window — which by now may
       // hold a LATER case's runtime (the bootstrap's idempotence guard leaves
       // it there), and that one must neither be driven nor re-wrapped.
+      if (api && installedByThisBoot) {
+        // This late import landed on an empty window, so nothing booted after
+        // its case yet: tear down what it installed (observer, capture, relay,
+        // global registry) and take it off window, so the next case boots its
+        // own runtime on a clean page.
+        try {
+          api.dispose();
+        } finally {
+          if (window.__uiBridgeInjected === api) delete window.__uiBridgeInjected;
+        }
+      }
       throw new Error(
         'injected boot finished after the case that started it ended; its body is stopped here'
       );
@@ -141,8 +154,9 @@ export function bootInjected(load: () => Promise<unknown>): Promise<void> {
     }
     if (fencedIn.get(api) !== bootedIn) {
       // A late import from an earlier, timed-out case installed this runtime
-      // between this case's teardown and its own bootstrap, and the guard kept
-      // it. This case cannot get a fresh runtime, so fail loudly and say why.
+      // and its own continuation has not yet disposed it (it runs first while
+      // the attribution above holds). This case cannot get a fresh runtime, so
+      // fail loudly and say why.
       throw new Error(
         "injected runtime on window was installed by an earlier case's late import, not this case's boot (that case timed out mid-import)"
       );
