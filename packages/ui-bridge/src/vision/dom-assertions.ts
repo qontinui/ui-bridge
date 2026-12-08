@@ -2589,10 +2589,9 @@ class TabMeasurement {
    * Every element of the page that the hit test cannot see (it computes
    * `pointer-events: none`) and that paints, with what it paints at a
    * point: unless it is `visibility: hidden` or `collapse`, a background
-   * colour or image
-   * or replaced content anywhere in its box, else its border, a scrollbar or
-   * an inset box-shadow where that frame lies ({@link frameOf}) and its own
-   * text where that text lies; every `::before` / `::after` that computes
+   * colour or image or replaced content anywhere in its box, else its
+   * border, a scrollbar or an inset box-shadow where that frame lies
+   * ({@link frameOf}) and its own text where that text lies; every `::before` / `::after` that computes
    * `pointer-events: none` and paints ({@link hitHiddenPseudo}), whatever
    * its element computes; and an open popover's `::backdrop` ({@link
    * popoverBackdrop}). One walk of the composed tree per request, open
@@ -2713,8 +2712,8 @@ class TabMeasurement {
   /**
    * `el`'s `::before` / `::after` as a layer the hit test cannot see: one
    * that computes `pointer-events: none`, is not `visibility: hidden` or
-   * `collapse` or at `opacity: 0`, and paints a background colour or image, glyphs or a
-   * frame ({@link hasFrame}). Where the computed style pins its box down (a
+   * `collapse` or at `opacity: 0`, and paints a background colour or
+   * image, glyphs or a frame ({@link hasFrame}). Where the computed style pins its box down (a
    * 2D transform included) it is read in that box, at the point `p` maps to
    * — a frame alone only where it lies there. One in normal flow is read
    * where it can reach ({@link flowReach}); elsewhere anywhere in `el`'s
