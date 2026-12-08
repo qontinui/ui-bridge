@@ -10,7 +10,7 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
+import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
 const RELAY_BASE = 'http://127.0.0.1:9876/ui-bridge';
@@ -81,5 +81,90 @@ describe('injected case fence · the real bootstrap', () => {
       /after the case that booted this runtime ended/
     );
     warn.mockRestore();
+  });
+
+  it("a late import's observer, capture, relay and registry are gone before the next case boots", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let finishLate!: () => void;
+    const gate = new Promise<void>((r) => (finishLate = r));
+    let late:
+      | { api: unknown; registry: UIBridgeRegistry; capture: unknown; relayStop: RelayStub['stop'] }
+      | undefined;
+    // Case 1's import is starved past the settle bound; its case ends.
+    const lateBoot = bootInjected(async () => {
+      await gate;
+      await import('./bootstrap');
+      late = {
+        api: window.__uiBridgeInjected,
+        registry: getGlobalRegistry(),
+        capture: realmOf()?.browserCapture,
+        relayStop: relay.stop,
+      };
+    });
+    const stopped = expect(lateBoot).rejects.toThrow(/after the case that started it ended/);
+    vi.useFakeTimers();
+    try {
+      const settling = settleInjectedCase();
+      await vi.advanceTimersByTimeAsync(20_000);
+      await settling;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // The import lands on the empty window, before case 2's bootstrap.
+    finishLate();
+    await stopped;
+    expect(late?.api).toBeDefined();
+    expect(late?.capture).toBeDefined();
+
+    expect(window.__uiBridgeInjected).toBeUndefined();
+    expect(late!.relayStop).toHaveBeenCalledTimes(1);
+    expect(realmOf()?.browserCapture).toBeUndefined();
+    expect(realmOf()?.consoleCapture).toBeUndefined();
+    expect(realmOf()?.injectedBrowserCapture).toBeUndefined();
+    expect(getGlobalRegistry()).not.toBe(late!.registry);
+    // The observer is disconnected: new DOM reaches the late registry no more.
+    const extra = document.createElement('button');
+    extra.textContent = 'Later';
+    document.body.append(extra);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(late!.registry.getAllElements()).toHaveLength(0);
+
+    // Case 2 boots its own runtime, with its own capture and relay.
+    vi.resetModules();
+    stubRelay();
+    await bootInjected(() => import('./bootstrap'));
+    const live = window.__uiBridgeInjected!;
+    expect(live).not.toBe(late!.api);
+    expect(live.ready).toBe(true);
+    expect(realmOf()?.browserCapture).toBeDefined();
+    expect(realmOf()?.browserCapture).not.toBe(late!.capture);
+    expect(getGlobalRegistry()).not.toBe(late!.registry);
+    expect(relay.stop).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('dispose is idempotent, and leaves a provider capture that replaced the injected one', async () => {
+    await bootInjected(() => import('./bootstrap'));
+    const api = window.__uiBridgeInjected!;
+    const realm = realmOf()!;
+    const injectedCapture = realm.browserCapture as { uninstall: () => void };
+    expect(injectedCapture).toBeDefined();
+    // A provider mounted later: it retired the injected capture and published its own.
+    const { retireInjectedCapture } = await import('../debug/injected-capture');
+    retireInjectedCapture();
+    const providerCapture = { uninstall: vi.fn() };
+    realm.browserCapture = providerCapture;
+    realm.consoleCapture = providerCapture;
+
+    api.dispose();
+    api.dispose();
+    expect(relay.stop).toHaveBeenCalledTimes(1);
+    expect(window.__uiBridgeInjected).toBeUndefined();
+    expect(realm.browserCapture).toBe(providerCapture);
+    expect(realm.consoleCapture).toBe(providerCapture);
+    expect(providerCapture.uninstall).not.toHaveBeenCalled();
+    delete realm.browserCapture;
+    delete realm.consoleCapture;
   });
 });

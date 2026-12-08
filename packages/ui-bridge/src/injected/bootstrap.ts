@@ -20,6 +20,9 @@
  *   5. (Relay variant) `startRelayClient(...)` when the driver injected a
  *      `window.__uiBridgeInjectedConfig.uiBridgeBase`.
  *
+ * `dispose()` undoes 1, 2, 4 and 5 (each only while it is still this
+ * runtime's), so a runtime can be removed from a page it should not stay on.
+ *
  * Init-scripts run at document_start — before `<body>` exists — so seeding is
  * deferred to DOM-ready. `execute` is wired immediately; `ready` flips true
  * once the registry is populated; `settled` flips true once the DOM goes quiet
@@ -27,13 +30,17 @@
  * since on a client-rendered SPA the registry is empty at `ready`).
  */
 
-import { UIBridgeRegistry, setGlobalRegistry } from '../core/registry';
+import {
+  UIBridgeRegistry,
+  resetGlobalRegistryIfOwnedBy,
+  setGlobalRegistry,
+} from '../core/registry';
 import { ElementEventLog } from '../debug/element-event-log';
 import { enableDevControls } from '../core/dev-controls';
 import { executeCommand } from '../react/commandHandlers';
 import { BrowserEventCapture } from '../debug/browser-capture';
-import { publishInjectedCapture } from '../debug/injected-capture';
-import { startRelayClient } from '../relay/relay-client';
+import { publishInjectedCapture, retireInjectedCapture } from '../debug/injected-capture';
+import { startRelayClient, type RelayClientHandle } from '../relay/relay-client';
 import { isRelayOwnTraffic, registerRelayTrafficBase } from '../relay/relay-traffic';
 import { observeAndSeed } from './seed-registry';
 import { createSettleTracker } from './settle';
@@ -93,6 +100,8 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     string,
     unknown
   >;
+  // The capture this runtime installed, for `dispose` to retire.
+  let ownCapture: BrowserEventCapture | null = null;
   if (!realm.browserCapture) {
     // The SDK's own traffic is not the page's: the relay client's result POSTs
     // and heartbeats go to `uiBridgeBase` (often `127.0.0.1:9876`, which the
@@ -117,6 +126,7 @@ function isSdkDiagnostic(args: unknown[]): boolean {
       /* no instrument on this page */
     }
     if (installed) {
+      ownCapture = capture;
       realm.browserCapture = capture;
       // A provider that mounts later retires this capture before installing its
       // own (`retireInjectedCapture`), so the page is never wrapped twice.
@@ -155,6 +165,38 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     api.expectSatisfied = settle.expectSatisfied;
   };
 
+  let disposed = false;
+  let disconnectObserver: (() => void) | null = null;
+  let relay: RelayClientHandle | undefined;
+
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    if (typeof document !== 'undefined') document.removeEventListener('DOMContentLoaded', start);
+    disconnectObserver?.();
+    disconnectObserver = null;
+    settle.dispose();
+    relay?.stop();
+    relay = undefined;
+    if (ownCapture) {
+      const capture = ownCapture;
+      ownCapture = null;
+      if (realm.injectedBrowserCapture === capture) {
+        // Uninstalls it and clears every slot (the `consoleCapture` alias
+        // included) that still names it.
+        retireInjectedCapture();
+      } else {
+        // A provider already retired it (uninstall is idempotent); only slots
+        // that still name it are cleared, never a provider's.
+        capture.uninstall();
+        if (realm.browserCapture === capture) delete realm.browserCapture;
+        if (realm.consoleCapture === capture) delete realm.consoleCapture;
+      }
+    }
+    resetGlobalRegistryIfOwnedBy(registry);
+    if (window.__uiBridgeInjected === api) delete window.__uiBridgeInjected;
+  };
+
   const api: InjectedRuntimeApi = {
     ready: false,
     settled: false,
@@ -166,10 +208,12 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     whenSettled: (timeoutMs?: number) => settle.whenSettled(timeoutMs),
     execute: (action: string, payload?: unknown) =>
       Promise.resolve(executeCommand(action, payload as Record<string, unknown>, bridge)),
+    dispose,
   };
   window.__uiBridgeInjected = api;
 
-  const start = () => {
+  function start(): void {
+    if (disposed) return;
     // Begin the settle hard-timeout cap as soon as observation starts.
     settle.start();
     // Populate + keep the registry live from the bare DOM. Each seed pass feeds
@@ -178,7 +222,7 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     // an expected-selector gate is set, a pass is only "satisfied" once that
     // selector matches — so settle waits for the TARGET control, not just any
     // content.
-    observeAndSeed(registry, document.body, {
+    disconnectObserver = observeAndSeed(registry, document.body, {
       onSeed: (elementCount) => {
         api.elementCount = elementCount;
         settle.noteSeed(elementCount, expectSelector ? expectMatches() : undefined);
@@ -193,7 +237,7 @@ function isSdkDiagnostic(args: unknown[]): boolean {
 
     // Variant B — register as a relay tab when a base was injected.
     if (cfg?.uiBridgeBase) {
-      startRelayClient({
+      relay = startRelayClient({
         basePath: cfg.uiBridgeBase,
         // Resolved at call time, not captured now: whatever wraps `api.execute`
         // after the import (the test fixture's case fence) is the one a relayed
@@ -210,7 +254,7 @@ function isSdkDiagnostic(args: unknown[]): boolean {
         version: api.version,
       });
     }
-  };
+  }
 
   if (document.body) {
     start();
