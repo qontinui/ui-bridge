@@ -94,7 +94,7 @@ describe('relay drag → pointer + mouse sequence', () => {
     expect(order).toContain('mouseup');
   });
 
-  it('keeps emitting HTML5 drag events by default and drops on a targetId', async () => {
+  it('keeps emitting HTML5 drag events by default and drops on a named target', async () => {
     const target = document.createElement('div');
     document.body.appendChild(target);
     getGlobalRegistry().registerElement('el-target', target, { type: 'generic' });
@@ -117,7 +117,12 @@ describe('relay drag → pointer + mouse sequence', () => {
           id: 'el-handle',
           request: {
             action: 'drag',
-            params: { targetId: 'el-target', steps: 1, holdDelay: 0, releaseDelay: 0 },
+            params: {
+              target: { elementId: 'el-target' },
+              steps: 1,
+              holdDelay: 0,
+              releaseDelay: 0,
+            },
           },
         },
         emptyBridge
