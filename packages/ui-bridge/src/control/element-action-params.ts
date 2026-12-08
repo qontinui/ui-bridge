@@ -13,10 +13,13 @@
  * decided differently on the two doors, and a field one list missed
  * (`stepDelay`, `modifiers`) worked on one door or on neither.
  *
- * The rule is the one the runner's control route
- * (`action_wire::control_element_action`) applies to element actions and
- * `componentActionInvocation` applies to component actions, over the same
- * compiler-checked field list:
+ * Two parts of the rule are the runner's control route's
+ * (`action_wire::control_element_action`), over the same compiler-checked
+ * field list: a request field is never a param, and `params` wins over the
+ * root. The runner folds every other root key into `params`, the routing,
+ * addressing and settle keys included; these doors leave those out.
+ * `componentActionInvocation` shares {@link ROUTING_FIELDS} for component
+ * actions. In full:
  *   - a request field, a key of {@link CONTROL_ACTION_REQUEST_FIELDS}, is read
  *     by its own name and is never a param;
  *   - a routing key ({@link ROUTING_FIELDS}) or an addressing key
