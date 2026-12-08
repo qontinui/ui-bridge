@@ -400,16 +400,21 @@ export async function primaryClick(
   const point = clientPointOf(element, options);
   const clicks = clickCountOf(options?.clickCount);
   const holdMs = perPressHoldMs(options?.holdDuration, clicks);
+  // Only a target that was on the page when the action began can leave it: a
+  // node that was never connected (an off-document canvas a scene renders
+  // into) is clicked as before.
+  const wasConnected = element.isConnected;
+  const detached = (): boolean => wasConnected && !element.isConnected;
   for (let detail = 1; detail <= clicks; detail++) {
     // A target a handler detached stops the action: the clicks that follow
     // would land on a node no longer on the page and still report success.
-    if (detail > 1 && !element.isConnected) throw new DetachedClickTargetError(detail - 1, clicks);
+    if (detail > 1 && detached()) throw new DetachedClickTargetError(detail - 1, clicks);
     // A throw here stops the click before this press: nothing is left down.
     hooks?.beforeGroup?.();
     const mouseCompat = sdkDispatch(() => dispatchPrimaryPress(element, point, detail));
     if (holdMs > 0) {
       await sleep(holdMs);
-      if (!element.isConnected) throw new DetachedClickTargetError(detail - 1, clicks);
+      if (detached()) throw new DetachedClickTargetError(detail - 1, clicks);
     }
     // A press that went out is never left down. When the hook throws here,
     // only the button-up pair is sent (no `click`, no `dblclick`: the action
