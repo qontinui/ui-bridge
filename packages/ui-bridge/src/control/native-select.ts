@@ -19,6 +19,14 @@
  * changes. A select that matched nothing used to answer success, either
  * leaving the selection empty or letting the browser fall back to the first
  * option.
+ *
+ * What a refusal echoes. `react/element-command-payload.ts` refuses a payload
+ * naming keys and the KIND of a value, never its content, because a typed
+ * value can be a secret. A select refusal is the exception: it names the
+ * values the caller sent, since a value that matches no option is only
+ * diagnosable by seeing it. It echoes at most the first 64 characters of each
+ * value, ending a longer one in `…`, and it never names the options: inside a
+ * `data-bridge-redact` boundary every read scrubs them.
  */
 import { readLiveValue } from './value-mutation';
 
@@ -139,13 +147,25 @@ function notAStringMessage(unreadable: readonly unknown[]): string {
   return `select action's value must be a string or a number, or an array of them, but it was sent ${sent}, so the selection was left as it was.`;
 }
 
+/** The most characters of one sent value a refusal echoes (module header). */
+const SENT_ECHO_LIMIT = 64;
+
 /**
  * A value the caller sent, as a refusal names it. A number that is not finite
- * is named as written (`NaN`, `Infinity`): JSON renders it as `null`.
+ * is named as written (`NaN`, `Infinity`): JSON renders it as `null`. A string
+ * longer than `SENT_ECHO_LIMIT` characters is cut there and ends in `…`, as is
+ * any other rendering that long.
  */
 function describeSent(value: unknown): string {
   if (typeof value === 'number' && !Number.isFinite(value)) return String(value);
-  return JSON.stringify(value) ?? String(value);
+  if (typeof value === 'string') return JSON.stringify(capped(value));
+  return capped(JSON.stringify(value) ?? String(value));
+}
+
+/** `text` cut to its first `SENT_ECHO_LIMIT` characters, then `…`. */
+function capped(text: string): string {
+  const chars = Array.from(text);
+  return chars.length > SENT_ECHO_LIMIT ? `${chars.slice(0, SENT_ECHO_LIMIT).join('')}…` : text;
 }
 
 /**
