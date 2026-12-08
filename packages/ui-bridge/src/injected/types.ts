@@ -73,7 +73,7 @@ export interface InjectedRuntimeApi {
   execute(action: string, payload?: unknown): Promise<unknown>;
   /**
    * Tear down what this runtime installed on the page: the MutationObserver
-   * keeping the registry live, the settle timers, the console / network
+   * keeping the registry live, the settle tracker's quiet and cap timers, the console / network
    * capture it put in an empty slot (and the `consoleCapture` alias, when that
    * still names it), the relay client, and the global registry while it is
    * still this runtime's. Removes `window.__uiBridgeInjected` when that is this
