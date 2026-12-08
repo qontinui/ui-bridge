@@ -2967,6 +2967,7 @@ export async function executeCommand(
                 )
               );
             dom.focus();
+            const keyDelay = (request.params?.delay as number | undefined) || 0;
             // A key edits the value of a text field only, with the helper the
             // executor's sendKeys uses (`applyKeyToTextField`): this door used
             // to dispatch the key events alone, so the value never changed.
@@ -2998,6 +2999,10 @@ export async function executeCommand(
               dom.dispatchEvent(
                 new KeyboardEvent('keyup', buildKeyboardEventInit(key, mods, 'keyup'))
               );
+              // `delay` ms after each key, read as the executor's sendKeys
+              // reads it. This door did not read `delay` and sent every key at
+              // once.
+              if (keyDelay > 0) await new Promise((r) => setTimeout(r, keyDelay));
             }
             break;
           }
