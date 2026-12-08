@@ -385,7 +385,7 @@ The refusal names each value sent, up to its first 64 characters.
 
 Both doors read the same params, in this order: `toElement` (a CSS selector;
 the element it matches is scrolled into view, and a selector that matches
-nothing is refused), else `position` (`{ "x", "y" }`, the absolute scroll
+nothing or is not a valid CSS selector is refused), else `position` (`{ "x", "y" }`, the absolute scroll
 offset described under **click**), else `deltaX` / `deltaY`, else `direction`
 and `amount` (100 when unset).
 

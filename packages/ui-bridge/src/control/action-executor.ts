@@ -53,6 +53,7 @@ import { classifyEvent, filterBySeverity } from '../debug/error-severity';
 import { computeFingerprint, extractSourceLocation } from '../debug/error-fingerprint';
 import { fillSingleField } from './fill-form';
 import { selectNativeOptions } from './native-select';
+import { findScrollToElement } from './scroll-to-element';
 import { autocompleteSelect, comboboxSelect } from './combobox-select';
 import {
   canonicalLabelFromName,
@@ -3739,13 +3740,9 @@ export class DefaultActionExecutor implements ActionExecutor {
     let revealed = false;
 
     if (options?.toElement) {
-      const target = document.querySelector<HTMLElement>(options.toElement);
-      if (!target) {
-        throw new ActionValidationError(
-          `scroll toElement: no element matches "${options.toElement}"`
-        );
-      }
-      const r = await scrollIntoViewVerified(target, { smooth: isSmooth, block: 'start' });
+      const lookup = findScrollToElement(options.toElement);
+      if (!lookup.ok) throw new ActionValidationError(lookup.message);
+      const r = await scrollIntoViewVerified(lookup.target, { smooth: isSmooth, block: 'start' });
       revealed = r.alreadyVisible || r.scrolled;
     } else if (options?.position) {
       scrollTarget.scrollTo({

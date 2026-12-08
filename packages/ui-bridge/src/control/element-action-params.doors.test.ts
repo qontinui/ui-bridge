@@ -1257,6 +1257,35 @@ describe('scroll reads toElement, position and amount one way on both doors', ()
     };
     expect(scrolled).toEqual({ executor: refused, relay: refused });
   });
+
+  it.each(['#', 'div[', '::nope'])(
+    'scroll: a toElement %j that is not a valid CSS selector is refused on both doors with one message',
+    async (selector) => {
+      const { container: box } = scrollBox('scrolls');
+
+      const scrolled = await onBothDoors(async (door) => {
+        box.scrollTop = 0;
+        const result = await DOORS[door]('box', {
+          action: 'scroll',
+          params: { toElement: selector, direction: 'down' },
+        });
+        return {
+          success: result.success,
+          error: result.error,
+          ...codesOf(result),
+          scrollTop: box.scrollTop,
+        };
+      });
+
+      const refused = {
+        success: false,
+        errorCode: 'UB-ACTION-FAILED',
+        error: `scroll toElement: "${selector}" is not a valid CSS selector`,
+        scrollTop: 0,
+      };
+      expect(scrolled).toEqual({ executor: refused, relay: refused });
+    }
+  );
 });
 
 // `scrollIntoView` reads `smooth` as the executor reads it: truthy is smooth,
