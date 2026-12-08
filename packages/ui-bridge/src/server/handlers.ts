@@ -131,7 +131,11 @@ import {
 import { computeVisibleText, isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
 import { queryByNonRoleOrRole } from '../core/interactive';
 import { readElementVisibility } from '../core/element-state';
-import { getClickVisibilityReason } from '../control/action-wait';
+import {
+  MAX_ACTION_WAIT_TIMEOUT_MS,
+  getClickVisibilityReason,
+  readWaitOptions,
+} from '../control/action-wait';
 import {
   geometryNoNodeMessage,
   isGeometryElement,
@@ -2199,6 +2203,32 @@ export function createHandlers(
      */
     executeElementAction: async (id: string, request: ControlActionRequest) => {
       const startTime = Date.now();
+      // `waitOptions` from the wire, checked as the relay checks it — bound to
+      // what the runner's command budget leaves a wait — before anything else
+      // runs. The executor checks its shape again, uncapped, for in-process
+      // callers.
+      const waitOptionsReading = readWaitOptions(request?.waitOptions, {
+        maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS,
+      });
+      if (!waitOptionsReading.ok) {
+        const message = waitOptionsReading.message;
+        return {
+          success: false,
+          error: message,
+          code: 'UB-VALIDATION-ERROR',
+          data: {
+            success: false,
+            error: message,
+            failureDetails: createFailureDetails('UB-VALIDATION-ERROR', message, {
+              elementId: id,
+              durationMs: Date.now() - startTime,
+            }),
+            durationMs: Date.now() - startTime,
+            timestamp: Date.now(),
+          },
+          timestamp: Date.now(),
+        } as unknown as APIResponse<ControlActionResponse>;
+      }
       try {
         // Settle before reading the registry — same pattern as
         // getControlSnapshot and the primary aiFind. Without this, a hard

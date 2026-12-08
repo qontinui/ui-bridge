@@ -213,15 +213,16 @@ describe('POST /control/element/:id/action waitOptions on state.ariaBusy termina
 });
 
 describe('POST /control/element/:id/action checks waitOptions as the relay does', () => {
-  it('refuses a timeout past the action-wait bound, before acting', async () => {
+  it('refuses a timeout past the wire bound, before acting', async () => {
     const response = await handlers.executeElementAction('save', {
       action: 'blur',
-      waitOptions: { visible: true, timeout: 30000 },
+      waitOptions: { visible: true, timeout: 29001 },
     });
     const data = response.data as ControlActionResponse;
 
+    expect(response.success).toBe(false);
     expect(data.success).toBe(false);
-    expect(data.error).toBe('waitOptions.timeout must be between 0 and 29000 ms');
+    expect(data.error).toBe('waitOptions.timeout must be at most 29000 ms');
     expect(data.failureDetails?.errorCode).toBe('UB-VALIDATION-ERROR');
     expect(data.waitDurationMs).toBeUndefined();
   });

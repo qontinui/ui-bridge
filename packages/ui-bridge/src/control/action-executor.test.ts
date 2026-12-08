@@ -698,6 +698,48 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     expect(result.waitDurationMs).toBe(200);
   });
 
+  it('accepts an in-process timeout past the wire cap: only the wire doors cap it', async () => {
+    const details = document.createElement('details');
+    details.appendChild(document.createElement('summary'));
+    container.appendChild(details);
+    stubRect(details, { x: 50, y: 50, width: 200, height: 24 });
+    registry.registerElement('details-long', details, { type: 'generic', actions: ['toggle'] });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('details-long', {
+        action: 'toggle',
+        waitOptions: { visible: true, timeout: 40000 },
+      })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+    expect(result.success).toBe(true);
+  });
+
+  it('acts at once on an unhover of a hidden target: its gate refuses nothing', async () => {
+    const button = document.createElement('button');
+    button.style.display = 'none';
+    container.appendChild(button);
+    registry.registerElement('hidden-unhover', button, { type: 'button' });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('hidden-unhover', {
+        action: 'unhover',
+        waitOptions: { visible: true, enabled: true, timeout: 1000 },
+      })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+    expect(result.success).toBe(true);
+    expect(result.waitDurationMs).toBe(0);
+  });
+
   it('waits on a click-like target with an inline zero size until it gains size, then acts', async () => {
     // The executor's click gate refuses an inline zero size (`no-layout`), so
     // the wait's `visible` must not pass before that gate would.

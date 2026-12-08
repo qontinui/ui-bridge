@@ -22,8 +22,37 @@ describe('readWaitOptions', () => {
       timeout: MAX_ACTION_WAIT_TIMEOUT_MS,
       interval: 1,
     };
-    expect(readWaitOptions(waitOptions)).toEqual({ ok: true, waitOptions });
+    expect(readWaitOptions(waitOptions, { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS })).toEqual({
+      ok: true,
+      waitOptions,
+    });
     expect(readWaitOptions({ timeout: 0 })).toEqual({ ok: true, waitOptions: { timeout: 0 } });
+  });
+
+  it('caps the timeout only when the caller passes a cap: an in-process caller keeps any finite timeout', () => {
+    expect(readWaitOptions({ timeout: 40000 })).toEqual({
+      ok: true,
+      waitOptions: { timeout: 40000 },
+    });
+    expect(
+      readWaitOptions({ timeout: 29001 }, { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS })
+    ).toEqual({
+      ok: false,
+      message: 'waitOptions.timeout must be at most 29000 ms',
+    });
+    expect(
+      readWaitOptions({ timeout: 30000 }, { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS })
+    ).toEqual({
+      ok: false,
+      message: 'waitOptions.timeout must be at most 29000 ms',
+    });
+  });
+
+  it('treats a field set to undefined as absent', () => {
+    expect(readWaitOptions({ timeout: undefined, visible: undefined, state: undefined })).toEqual({
+      ok: true,
+      waitOptions: {},
+    });
   });
 
   it.each([
@@ -32,17 +61,7 @@ describe('readWaitOptions', () => {
     ['an array', [], 'waitOptions must be an object'],
     ['a non-number timeout', { timeout: '100' }, 'waitOptions.timeout must be a finite number'],
     ['a NaN interval', { interval: Number.NaN }, 'waitOptions.interval must be a finite number'],
-    ['a negative timeout', { timeout: -1 }, 'waitOptions.timeout must be between 0 and 29000 ms'],
-    [
-      'a timeout past the bound',
-      { timeout: 29001 },
-      'waitOptions.timeout must be between 0 and 29000 ms',
-    ],
-    [
-      'a timeout at the runner command limit itself',
-      { timeout: 30000 },
-      'waitOptions.timeout must be between 0 and 29000 ms',
-    ],
+    ['a negative timeout', { timeout: -1 }, 'waitOptions.timeout must be at least 0 ms'],
     ['a zero interval', { interval: 0 }, 'waitOptions.interval must be greater than 0'],
     ['a negative interval', { interval: -5 }, 'waitOptions.interval must be greater than 0'],
     ['a non-boolean visible', { visible: 'yes' }, 'waitOptions.visible must be a boolean'],
@@ -58,6 +77,28 @@ describe('readWaitOptions', () => {
 describe('waitForState', () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('falls back to the default timeout for an explicit undefined, and ends there', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      waitForState(() => state(false), { enabled: true, timeout: undefined, interval: undefined })
+    );
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(run.state, run.why).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run.state, run.why).toBe('fulfilled');
+    expect(await run.result).toMatchObject({ met: false, waitedMs: 10000 });
+  });
+
+  it('falls back to the defaults for a NaN timeout and interval, and ends', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      waitForState(() => state(false), { enabled: true, timeout: Number.NaN, interval: Number.NaN })
+    );
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(run.state, run.why).toBe('fulfilled');
+    expect(await run.result).toMatchObject({ met: false, waitedMs: 10000 });
   });
 
   const state = (enabled: boolean): ElementState => ({

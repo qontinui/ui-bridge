@@ -208,6 +208,22 @@ describe('relay executeElementAction — waitOptions', () => {
     expect(clicks()).toBe(0);
   });
 
+  it('waits on an aria-disabled element under the default conditions, then clicks once it enables', async () => {
+    const { el, clicks } = button('aria');
+    el.setAttribute('aria-disabled', 'true');
+    setTimeout(() => el.removeAttribute('aria-disabled'), 100);
+
+    const run = track(relay('aria', { action: 'click', waitOptions: { timeout: 1000 } }));
+    await vi.advanceTimersByTimeAsync(99);
+    expect(run.state, run.why).toBe('pending');
+    expect(clicks()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.success, result.error).toBe(true);
+    expect(clicks()).toBe(1);
+  });
+
   it('with waitOptions, refuses a registered element whose node unmounted at once, as stale', async () => {
     const { el, clicks } = button('gone');
     el.remove();
@@ -379,6 +395,11 @@ describe('relay executeElementAction — waitOptions on a page sentinel', () => 
   afterEach(() => {
     vi.restoreAllMocks();
     resetGlobalRegistry();
+    // The scrollBy stand-in below defines an own `scrollTop` on whichever
+    // element it scrolled; drop it so later tests read the prototype's.
+    for (const el of [document.documentElement, document.body]) {
+      delete (el as Partial<HTMLElement>).scrollTop;
+    }
     if (nativeScrollBy) Object.defineProperty(HTMLElement.prototype, 'scrollBy', nativeScrollBy);
     else delete (HTMLElement.prototype as Partial<HTMLElement>).scrollBy;
   });

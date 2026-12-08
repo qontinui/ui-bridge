@@ -74,12 +74,14 @@ import {
   forcedHoverTiming,
   readHandlerErrorEnvelope,
   DefaultActionExecutor,
-  getClickRefusal,
-  refusedWhenNativelyDisabled,
   requestFormSubmit,
 } from '../control/action-executor';
 import {
+  MAX_ACTION_WAIT_TIMEOUT_MS,
+  actionAcceptsAsEnabled,
   buildActionWaitTimeoutFailure,
+  getClickRefusal,
+  refusedWhenNativelyDisabled,
   readWaitOptions,
   waitForActionTarget,
   type ActionTarget,
@@ -2339,7 +2341,9 @@ export async function executeCommand(
       const { id, request } = parsed;
       // `waitOptions` is checked here, before anything reads it: the request's
       // fields reach this case as sent, and the shared wait takes a typed value.
-      const waitOptionsReading = readWaitOptions(request.waitOptions);
+      const waitOptionsReading = readWaitOptions(request.waitOptions, {
+        maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS,
+      });
       if (!waitOptionsReading.ok) {
         return createActionFailure(id, 'INVALID_REQUEST', waitOptionsReading.message, startTime);
       }
@@ -2411,11 +2415,15 @@ export async function executeCommand(
       // `waitOptions` on it is still refused above).
       const waitForTarget = async (target: ActionTarget) => {
         if (!waitOptions) return undefined;
-        // The relay's own gate below: `isRenderedForAction`, which `unhover`
-        // is exempt from — so the wait passes exactly what that gate accepts.
-        const waitResult = await waitForActionTarget(target, waitOptions, (node) =>
-          request.action === 'unhover' ? true : isRenderedForAction(node)
-        );
+        // The relay's own gate below, so the wait passes exactly what that
+        // gate accepts: `isRenderedForAction` (none for `unhover`), then the
+        // click refusal / native-disabled refusal.
+        const action = request.action;
+        const custom = getElement(id)?.customActions?.[action] !== undefined;
+        const waitResult = await waitForActionTarget(target, waitOptions, {
+          rendered: (node) => action === 'unhover' || isRenderedForAction(node),
+          enabled: (node) => actionAcceptsAsEnabled(node, action, custom),
+        });
         // Reported on the answer, success or failure, as the executor does.
         if (elementActionRun) elementActionRun.waitDurationMs = waitResult.waitedMs;
         return waitResult.met

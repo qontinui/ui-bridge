@@ -253,6 +253,18 @@ describe('DefaultActionExecutor — forced hover', () => {
     expect(getForcedPseudoState()).toBeNull();
   });
 
+  it('hoverClick under the default wait conditions acts at once on a pointer-events:none target, as its gate waives that', async () => {
+    expect(pointerEvents(f.tool)).toBe('none');
+    const res = await executor.executeAction('tool', {
+      action: 'hoverClick',
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    // Met on the first poll: one poll interval would read 500.
+    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(f.clicks()).toBe(1);
+  });
+
   it('a second hover releases the first before applying', async () => {
     await executor.executeAction('header', { action: 'hover' });
     const second = await executor.executeAction('field', { action: 'hover' });
@@ -419,6 +431,17 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
   afterEach(async () => {
     await unmount();
     getGlobalRegistry().clear();
+  });
+
+  it('hoverClick under the default wait conditions acts at once on a pointer-events:none target, as its gate waives that', async () => {
+    expect(pointerEvents(f.tool)).toBe('none');
+    const res = await relay('tool', {
+      action: 'hoverClick',
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(f.clicks()).toBe(1);
   });
 
   it('hover → click on the revealed control succeeds and releases the hold', async () => {

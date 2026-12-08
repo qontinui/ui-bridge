@@ -1,5 +1,6 @@
 /**
- * Action wait — the ONE implementation of an element action's `waitOptions`.
+ * Action wait — the ONE implementation of an element action's `waitOptions`,
+ * and the pre-dispatch gate predicates it waits on.
  *
  * Both element-action doors import it: the HTTP executor
  * (`DefaultActionExecutor.executeAction`) and the React relay's
@@ -8,29 +9,23 @@
  * and that drift is how the relay came to drop `waitOptions` altogether (plan
  * `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`).
  *
- * An action's `visible` condition means "the action would accept it and
- * nothing covers it": the door's own pre-dispatch visibility gate plus
- * occlusion, not the strict `ElementState.visible`. An off-screen target is
- * scrolled into view by the action and an `opacity: 0` file input still takes
- * input, so a wait on the strict verdict would time out on a target the action
- * itself succeeds on; a target under an overlay (`visibilityReason:
- * 'occluded'`) is waited on until the overlay goes, as a modal scrim is. A
- * plain `waitFor` keeps the strict verdict.
+ * In an element action's wait, `visible` and `enabled` mean "the action would
+ * accept it": each door's own pre-dispatch gate, not the strict
+ * `ElementState.visible` / `ElementState.enabled`. An off-screen target is
+ * scrolled into view by the action, an `opacity: 0` file input still takes
+ * input, and a `hoverClick` waives `pointer-events: none`, so a wait on the
+ * strict reading would time out on a target the action itself succeeds on.
+ * `visible` also waits out an overlay (`visibilityReason: 'occluded'`), as a
+ * modal scrim is waited out. A `state: { visible | enabled }` condition still
+ * reads the strict `ElementState` field, and a plain `waitFor` keeps the strict
+ * reading throughout.
  *
- * Each door waits on exactly the gate it then applies, passed in as the
- * `renderGate` of {@link waitForActionTarget}:
- *
- * - the HTTP executor: {@link actionVisibilityReason} — for a click-like
- *   action {@link getClickVisibilityReason} (the render check plus an inline
- *   zero size and an inline -9999px offset), for every other action the render
- *   check `isRenderedForAction` alone;
- * - the React relay: `isRenderedForAction`, for every action.
- *
- * A geometry element is gated on its reading on both doors: only
- * `visibilityReason: 'hidden'` is not rendered (`geometryElementArm`).
+ * Each door passes its gate as the {@link ActionGate} of
+ * {@link waitForActionTarget}; what each one waits on is stated there.
  */
 
 import { getElementState, isRenderedForAction } from '../core/element-state';
+import { isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
 import type { GeometryRegisteredElement } from '../core/geometry-element';
 import type { SnapshotFreshness } from '../core/snapshot-signature';
 import type { ElementState, WaitOptions } from '../core/types';
@@ -138,8 +133,140 @@ export function actionVisibilityReason(
   return isRenderedForAction(element) ? null : 'hidden';
 }
 
+/**
+ * Click-time disabled signals — the per-signal envelope `getClickRefusal`
+ * (below) surfaces on `ElementDisabledError` so callers can disambiguate WHICH
+ * signal refused the click. It only RESHAPES `core/a11y`'s
+ * `readInteractionBlockers`; the verdict itself is `isInteractionBlocked`, the
+ * same fold the `ElementState` readers publish as `state.enabled` — a second,
+ * click-only copy is precisely how the reader and the actor drifted apart
+ * before (a `pointer-events: none` control read `enabled: true` and then had
+ * its click refused).
+ */
+export interface ClickDisabledSignals {
+  disabled: true;
+  ariaDisabled: boolean;
+  nativeDisabled: boolean;
+  pointerEvents: string;
+}
+
+/**
+ * Click-like actions for which a base-state `pointer-events: none` is NOT a
+ * blocking signal. `hoverClick` exists specifically to drive a control whose
+ * `pointer-events` are gated behind a CSS `:hover`/`group-hover` rule
+ * (e.g. the runner's `ZoneHoverActions` toolbar buttons). The gate runs on the
+ * UN-hovered reading, before `hoverClick` forces the hover (`forced-hover.ts`)
+ * that flips such a control to `pointer-events: auto`, so refusing it there
+ * would defeat its purpose. The waiver is also the safety net for a hover rule
+ * the forced hover cannot reach (a cross-origin sheet): the click is dispatched
+ * on the element (`pointer-input.ts`), and a dispatched event reaches its target
+ * whatever its `pointer-events`, as a native `element.click()` did. A genuine
+ * `aria-disabled`/native `disabled` still blocks it — only the pointer-events
+ * discriminator is waived.
+ */
+const POINTER_EVENTS_TOLERANT_ACTIONS = new Set<string>(['hoverClick']);
+
+/**
+ * The built-in verbs a natively `disabled` control still takes: none of them
+ * changes the control's value or state or activates it. Browsers apply
+ * `:hover` and deliver `mouseover` to a disabled control (so hovering one to
+ * read its "why disabled" tooltip works), and scrolling or blurring touches
+ * nothing the `disabled` attribute guards.
+ */
+const NATIVE_DISABLED_TOLERANT_ACTIONS = new Set<string>([
+  'hover',
+  'unhover',
+  'scroll',
+  'scrollIntoView',
+  'blur',
+]);
+
+/**
+ * Whether a natively `disabled` control refuses `action` — the ONE verdict
+ * both dispatchers apply (`assertActionable` here, the relay's gate in
+ * `react/commandHandlers.ts` `executeElementAction`). Every mutating verb is
+ * refused: the text and value verbs, `select`, `submit`, `reset`, `drag`,
+ * `focus`, the click-like actions, and every custom action (`custom`: the
+ * element's own registration handles `action`, whatever its name), since a
+ * handler's effect is unknown. Only {@link NATIVE_DISABLED_TOLERANT_ACTIONS}
+ * pass.
+ */
+export function refusedWhenNativelyDisabled(action: string, custom: boolean): boolean {
+  return custom || !NATIVE_DISABLED_TOLERANT_ACTIONS.has(action);
+}
+
+/**
+ * The click-like refusal verdict, shared by BOTH dispatch paths — the HTTP
+ * action executor below and the React IPC relay (`react/commandHandlers.ts`).
+ *
+ * Returns `null` when `action` is not click-like or nothing blocks it;
+ * otherwise the per-signal envelope plus the human-readable reasons. The fold
+ * is `core/a11y`'s `isInteractionBlocked`, with the pointer-events waiver for
+ * `POINTER_EVENTS_TOLERANT_ACTIONS` passed as its option — so the executor,
+ * the relay and `ElementState.enabled` answer from one predicate. Before this
+ * lived here the relay refused native `disabled` only, and a relay `click` on
+ * an `aria-disabled` / `pointer-events: none` control reported success while
+ * the executor path (and the element's own `enabled: false`) refused it.
+ */
+export function getClickRefusal(
+  element: HTMLElement,
+  action: string
+): { signals: ClickDisabledSignals; reasons: string[] } | null {
+  if (!CLICK_LIKE_ACTIONS.has(action)) return null;
+  const blockers = readInteractionBlockers(element);
+  const ignorePointerEvents = POINTER_EVENTS_TOLERANT_ACTIONS.has(action);
+  if (!isInteractionBlocked(blockers, { ignorePointerEvents })) return null;
+  // A waived signal is not a reason: fold the waiver into the struct once, so
+  // the verdict above and the reasons below cannot disagree.
+  const signals = ignorePointerEvents ? { ...blockers, pointerEventsNone: false } : blockers;
+  const reasons: string[] = [];
+  if (signals.ariaDisabled) reasons.push('aria-disabled=true');
+  if (signals.disabled) reasons.push('natively disabled');
+  if (signals.pointerEventsNone) reasons.push('pointer-events:none');
+  return {
+    signals: {
+      disabled: true,
+      ariaDisabled: blockers.ariaDisabled,
+      nativeDisabled: blockers.disabled,
+      pointerEvents: blockers.pointerEvents,
+    },
+    reasons,
+  };
+}
+
+/**
+ * Whether both doors' disabled refusals let `action` through on `element`:
+ * {@link getClickRefusal} for a click-like action (with `hoverClick`'s
+ * `pointer-events` waiver), else a native `disabled` refusal for a verb
+ * {@link refusedWhenNativelyDisabled} names (`custom`: the element's own
+ * registration handles `action`). `unhover` is never refused. This is the
+ * verdict the executor's `assertActionable` and the relay's gate each reach.
+ */
+export function actionAcceptsAsEnabled(
+  element: HTMLElement,
+  action: string,
+  custom: boolean
+): boolean {
+  if (action === 'unhover') return true;
+  if (CLICK_LIKE_ACTIONS.has(action)) return getClickRefusal(element, action) === null;
+  return !(
+    refusedWhenNativelyDisabled(action, custom) && readInteractionBlockers(element).disabled
+  );
+}
+
 /** An element action's target: a DOM node, or a geometry element (a 3D entity drawn in a canvas). */
 export type ActionTarget = HTMLElement | GeometryRegisteredElement;
+
+/**
+ * A door's own pre-dispatch gate on a DOM node, for one action: what its
+ * `visible` and `enabled` wait conditions wait on.
+ */
+export interface ActionGate {
+  /** The door's visibility gate accepts the node. */
+  rendered(element: HTMLElement): boolean;
+  /** The door's disabled refusals let the action through on the node. */
+  enabled(element: HTMLElement): boolean;
+}
 
 /**
  * Default wait options
@@ -152,6 +279,28 @@ export const DEFAULT_WAIT_OPTIONS: Required<WaitOptions> = {
   timeout: 10000,
   interval: 100,
 };
+
+/**
+ * `options` over {@link DEFAULT_WAIT_OPTIONS}, field by field: an absent or
+ * `undefined` field takes its default, and so does a `timeout` that is not a
+ * finite number or an `interval` that is not a finite number above 0 — so a
+ * wait always has a deadline it reaches.
+ */
+export function resolveWaitOptions(options: WaitOptions): Required<WaitOptions> {
+  const finite = (n: number | undefined): n is number =>
+    typeof n === 'number' && Number.isFinite(n);
+  return {
+    visible: options.visible ?? DEFAULT_WAIT_OPTIONS.visible,
+    enabled: options.enabled ?? DEFAULT_WAIT_OPTIONS.enabled,
+    focused: options.focused ?? DEFAULT_WAIT_OPTIONS.focused,
+    state: options.state ?? DEFAULT_WAIT_OPTIONS.state,
+    timeout: finite(options.timeout) ? options.timeout : DEFAULT_WAIT_OPTIONS.timeout,
+    interval:
+      finite(options.interval) && options.interval > 0
+        ? options.interval
+        : DEFAULT_WAIT_OPTIONS.interval,
+  };
+}
 
 /**
  * Sleep for a duration
@@ -176,21 +325,17 @@ export function actionTargetState(target: ActionTarget): ElementState {
   return isGeometryTarget(target) ? target.getState() : getElementState(target);
 }
 
-/**
- * An action wait's `visible` condition, over the state just polled: the door's
- * gate would accept the target, and nothing covers it. For a DOM node the gate
- * is the door's `renderGate`; for a geometry element it is its reading —
- * `visibilityReason: 'hidden'` is what `geometryElementArm` refuses as
- * `not-rendered`. Either way `visibilityReason: 'occluded'` fails it.
- */
-function actionAcceptsAsVisible(
-  target: ActionTarget,
-  state: ElementState,
-  renderGate: (element: HTMLElement) => boolean
-): boolean {
-  if (state.visibilityReason === 'occluded') return false;
-  return isGeometryTarget(target) ? state.visibilityReason !== 'hidden' : renderGate(target);
+/** How a wait reads its `visible` and `enabled` conditions from a polled state. */
+interface ConditionReaders {
+  visible(state: ElementState): boolean;
+  enabled(state: ElementState): boolean;
 }
+
+/** The strict readings: the state's own `visible` and `enabled` (a plain `waitFor`). */
+const STRICT_READERS: ConditionReaders = {
+  visible: (state) => state.visible,
+  enabled: (state) => state.enabled,
+};
 
 /**
  * Wait for element conditions: poll `readState` until every condition in
@@ -199,19 +344,20 @@ function actionAcceptsAsVisible(
  * in its place.
  *
  * It always polls once, so `timeout: 0` checks once and does not wait; the
- * last poll is taken at the deadline and counts.
+ * last poll is taken at the deadline and counts. Options resolve through
+ * {@link resolveWaitOptions}, so the loop always ends.
  *
- * `readVisible` answers the `visible` condition from the polled state; it
- * defaults to the state's own `visible` (the strict verdict, which a plain
- * `waitFor` asks about). An action's wait passes its own reading instead —
- * see {@link waitForActionTarget}.
+ * `readers` answer the `visible` and `enabled` conditions from the polled
+ * state; they default to the strict `ElementState` fields (a plain `waitFor`).
+ * An action's wait passes its door's gate instead — see
+ * {@link waitForActionTarget}.
  */
 export async function waitForState(
   readState: () => ElementState,
   options: WaitOptions,
-  readVisible: (state: ElementState) => boolean = (state) => state.visible
+  readers: ConditionReaders = STRICT_READERS
 ): Promise<WaitResult> {
-  const opts = { ...DEFAULT_WAIT_OPTIONS, ...options };
+  const opts = resolveWaitOptions(options);
   const startTime = performance.now();
   const deadline = startTime + opts.timeout;
 
@@ -221,7 +367,7 @@ export async function waitForState(
   // action-executor wait-precondition regression test.
   for (;;) {
     const state = readState();
-    if (conditionsMet(state, opts, readVisible)) {
+    if (conditionsMet(state, opts, readers)) {
       return { met: true, waitedMs: performance.now() - startTime, state };
     }
     const remaining = deadline - performance.now();
@@ -241,35 +387,58 @@ export async function waitForState(
 function conditionsMet(
   state: ElementState,
   opts: Required<WaitOptions>,
-  readVisible: (state: ElementState) => boolean
+  readers: ConditionReaders
 ): boolean {
-  if (opts.visible && !readVisible(state)) return false;
-  if (opts.enabled && !state.enabled) return false;
+  if (opts.visible && !readers.visible(state)) return false;
+  if (opts.enabled && !readers.enabled(state)) return false;
   if (opts.focused && !state.focused) return false;
-  // Custom state conditions
-  for (const [key, value] of Object.entries(opts.state ?? {})) {
+  // Custom state conditions read the strict state, whatever the readers.
+  for (const [key, value] of Object.entries(opts.state)) {
     if (state[key as keyof ElementState] !== value) return false;
   }
   return true;
 }
 
 /**
- * An element action's wait on its resolved target, with `visible` read as
- * "the action would accept it and nothing covers it" (module docstring).
- * `renderGate` is the calling door's own pre-dispatch visibility gate for this
- * action on a DOM node, so the wait never passes a target that gate then
- * refuses, nor waits on one it would accept.
+ * An element action's wait on its resolved target.
+ *
+ * For a DOM node, each condition waits on the calling door's own `gate` for
+ * this action, so the wait never passes a target that door then refuses, nor
+ * waits on one it would accept:
+ *
+ * - `visible`: `gate.rendered(node)`, and the polled state not
+ *   `visibilityReason: 'occluded'`. The HTTP executor's gate is
+ *   {@link actionVisibilityReason} — for a click-like action
+ *   {@link getClickVisibilityReason} (the render check plus an inline zero
+ *   size and an inline -9999px offset), for any other action the render check
+ *   `isRenderedForAction` alone. The relay's gate is `isRenderedForAction`.
+ *   Both gates accept anything for `unhover`, which neither door refuses for
+ *   visibility; it still waits out an occluding overlay.
+ * - `enabled`: `gate.enabled(node)` — on both doors
+ *   {@link actionAcceptsAsEnabled}: the click refusal (with `hoverClick`'s
+ *   `pointer-events` waiver) for a click-like action, native `disabled` for a
+ *   verb that refuses it, nothing for `unhover`.
+ *
+ * For a geometry element both doors gate on its reading: `visible` fails on
+ * `visibilityReason: 'hidden'` (what `geometryElementArm` refuses as
+ * `not-rendered`) or `'occluded'`, and `enabled` reads the reading's
+ * `enabled`, which that arm refuses on.
+ *
+ * `focused` and `state` read the polled `ElementState` as they are.
  */
 export function waitForActionTarget(
   target: ActionTarget,
   options: WaitOptions,
-  renderGate: (element: HTMLElement) => boolean
+  gate: ActionGate
 ): Promise<WaitResult> {
-  return waitForState(
-    () => actionTargetState(target),
-    options,
-    (state) => actionAcceptsAsVisible(target, state, renderGate)
-  );
+  const geometry = isGeometryTarget(target);
+  return waitForState(() => actionTargetState(target), options, {
+    visible: (state) => {
+      if (state.visibilityReason === 'occluded') return false;
+      return geometry ? state.visibilityReason !== 'hidden' : gate.rendered(target);
+    },
+    enabled: (state) => (geometry ? state.enabled : gate.enabled(target)),
+  });
 }
 
 /**
@@ -290,12 +459,12 @@ export function buildActionWaitTimeoutFailure(
   // Describe the awaited condition for the discriminator + template — the one
   // the wait actually ran, defaults included: `{ state: {...} }` alone still
   // waits on the defaulted `visible` and `enabled`.
-  const opts = { ...DEFAULT_WAIT_OPTIONS, ...waitOptions };
+  const opts = resolveWaitOptions(waitOptions);
   const conds: string[] = [];
   if (opts.visible) conds.push('visible');
   if (opts.enabled) conds.push('enabled');
   if (opts.focused) conds.push('focused');
-  for (const [k, v] of Object.entries(opts.state ?? {})) {
+  for (const [k, v] of Object.entries(opts.state)) {
     conds.push(`${k}=${String(v)}`);
   }
   const waitCondition = conds.length > 0 ? conds.join(', ') : 'element condition';
@@ -325,12 +494,15 @@ export function buildActionWaitTimeoutFailure(
 }
 
 /**
- * The longest `waitOptions.timeout` an element action may ask for, on either
- * door. The runner gives a relayed command 30 s in all (qontinui-runner
- * `command_relay.rs`), and that budget also covers the settle, the action and
- * the transport, so the wait's bound stays a full second inside it: a wait
- * running to this bound still answers its own `UB-ACTION-TIMEOUT` rather than
- * a transport timeout.
+ * The longest `waitOptions.timeout` a request arriving over the WIRE may ask
+ * for: the relay and the HTTP routes pass it to {@link readWaitOptions}. The
+ * runner gives a relayed command 30 s in all (qontinui-runner
+ * `src-tauri/src/mcp/command_relay.rs`), and that budget also covers the
+ * settle, the action and the transport, so the wait's bound stays a full second
+ * inside it: a wait running to this bound still answers its own
+ * `UB-ACTION-TIMEOUT` rather than a transport timeout. An in-process caller
+ * (`DefaultActionExecutor.executeAction` from a workflow or the NL executor)
+ * has no such budget and is not capped.
  */
 export const MAX_ACTION_WAIT_TIMEOUT_MS = 29000;
 
@@ -344,44 +516,54 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Check a request's `waitOptions` as it arrived on the wire, before it reaches
- * {@link waitForActionTarget}. Both doors run it — the relay, whose request
- * fields are untyped (`ElementActionRequest`), and the HTTP executor, whose
- * `waitOptions` arrives from a wire body — so the two accept the same values
- * and neither passes an unchecked one into the wait. Absent (`undefined`) is no wait. Otherwise it is a plain object whose
- * `timeout` is a finite number from 0 to {@link MAX_ACTION_WAIT_TIMEOUT_MS},
- * whose `interval` is a finite number above 0, whose `visible` / `enabled` /
- * `focused` are booleans, and whose `state` is a plain object, each when present.
+ * Check a request's `waitOptions` before it reaches {@link waitForActionTarget},
+ * so neither door passes an unchecked value into the wait: the relay, whose
+ * request fields are untyped (`ElementActionRequest`), the HTTP routes, and
+ * the executor itself, whose `waitOptions` may come from any caller.
+ *
+ * Absent (`undefined`) is no wait. Otherwise it is a plain object; a field set
+ * to `undefined` counts as absent and is dropped. When present, `timeout` is a
+ * finite number at or above 0 (and at most `maxTimeoutMs` when the caller
+ * passes one — the wire doors pass {@link MAX_ACTION_WAIT_TIMEOUT_MS}),
+ * `interval` a finite number above 0, `visible` / `enabled` / `focused`
+ * booleans, and `state` a plain object.
  */
-export function readWaitOptions(value: unknown): WaitOptionsReading {
+export function readWaitOptions(
+  value: unknown,
+  limits: { readonly maxTimeoutMs?: number } = {}
+): WaitOptionsReading {
   if (value === undefined) return { ok: true, waitOptions: undefined };
   if (!isPlainObject(value)) {
     return { ok: false, message: 'waitOptions must be an object' };
   }
+  const fields = Object.fromEntries(
+    Object.entries(value).filter(([, field]) => field !== undefined)
+  );
   for (const key of ['timeout', 'interval'] as const) {
-    const field = value[key];
+    const field = fields[key];
     if (field !== undefined && (typeof field !== 'number' || !Number.isFinite(field))) {
       return { ok: false, message: `waitOptions.${key} must be a finite number` };
     }
   }
-  const { timeout, interval } = value as { timeout?: number; interval?: number };
-  if (timeout !== undefined && (timeout < 0 || timeout > MAX_ACTION_WAIT_TIMEOUT_MS)) {
-    return {
-      ok: false,
-      message: `waitOptions.timeout must be between 0 and ${MAX_ACTION_WAIT_TIMEOUT_MS} ms`,
-    };
+  const { timeout, interval } = fields as { timeout?: number; interval?: number };
+  if (timeout !== undefined && timeout < 0) {
+    return { ok: false, message: 'waitOptions.timeout must be at least 0 ms' };
+  }
+  const { maxTimeoutMs } = limits;
+  if (timeout !== undefined && maxTimeoutMs !== undefined && timeout > maxTimeoutMs) {
+    return { ok: false, message: `waitOptions.timeout must be at most ${maxTimeoutMs} ms` };
   }
   if (interval !== undefined && interval <= 0) {
     return { ok: false, message: 'waitOptions.interval must be greater than 0' };
   }
   for (const key of ['visible', 'enabled', 'focused'] as const) {
-    const field = value[key];
+    const field = fields[key];
     if (field !== undefined && typeof field !== 'boolean') {
       return { ok: false, message: `waitOptions.${key} must be a boolean` };
     }
   }
-  if (value.state !== undefined && !isPlainObject(value.state)) {
+  if (fields.state !== undefined && !isPlainObject(fields.state)) {
     return { ok: false, message: 'waitOptions.state must be an object' };
   }
-  return { ok: true, waitOptions: value as WaitOptions };
+  return { ok: true, waitOptions: fields as WaitOptions };
 }

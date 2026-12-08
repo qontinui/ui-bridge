@@ -33,6 +33,7 @@ import { getElementState } from '../core/element-state';
 // `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`).
 import {
   CLICK_LIKE_ACTIONS,
+  actionAcceptsAsEnabled,
   actionTargetState,
   actionVisibilityReason,
   buildActionWaitTimeoutFailure,
@@ -41,6 +42,9 @@ import {
   sleep,
   waitForActionTarget,
   waitForState,
+  getClickRefusal,
+  refusedWhenNativelyDisabled,
+  type ClickDisabledSignals,
   type VisibilityReason,
 } from './action-wait';
 import {
@@ -329,68 +333,6 @@ function isDisabled(element: HTMLElement): boolean {
   return isInteractionBlocked(readInteractionBlockers(element));
 }
 
-/**
- * Click-time disabled signals — the per-signal envelope `getClickRefusal`
- * (below) surfaces on `ElementDisabledError` so callers can disambiguate WHICH
- * signal refused the click. It only RESHAPES `core/a11y`'s
- * `readInteractionBlockers`; the verdict itself is `isInteractionBlocked`, the
- * same fold the `ElementState` readers publish as `state.enabled` — a second,
- * click-only copy is precisely how the reader and the actor drifted apart
- * before (a `pointer-events: none` control read `enabled: true` and then had
- * its click refused).
- */
-interface ClickDisabledSignals {
-  disabled: true;
-  ariaDisabled: boolean;
-  nativeDisabled: boolean;
-  pointerEvents: string;
-}
-
-/**
- * Click-like actions for which a base-state `pointer-events: none` is NOT a
- * blocking signal. `hoverClick` exists specifically to drive a control whose
- * `pointer-events` are gated behind a CSS `:hover`/`group-hover` rule
- * (e.g. the runner's `ZoneHoverActions` toolbar buttons). The gate runs on the
- * UN-hovered reading, before `hoverClick` forces the hover (`forced-hover.ts`)
- * that flips such a control to `pointer-events: auto`, so refusing it there
- * would defeat its purpose. The waiver is also the safety net for a hover rule
- * the forced hover cannot reach (a cross-origin sheet): the click is dispatched
- * on the element (`pointer-input.ts`), and a dispatched event reaches its target
- * whatever its `pointer-events`, as a native `element.click()` did. A genuine
- * `aria-disabled`/native `disabled` still blocks it — only the pointer-events
- * discriminator is waived.
- */
-const POINTER_EVENTS_TOLERANT_ACTIONS = new Set<string>(['hoverClick']);
-
-/**
- * The built-in verbs a natively `disabled` control still takes: none of them
- * changes the control's value or state or activates it. Browsers apply
- * `:hover` and deliver `mouseover` to a disabled control (so hovering one to
- * read its "why disabled" tooltip works), and scrolling or blurring touches
- * nothing the `disabled` attribute guards.
- */
-const NATIVE_DISABLED_TOLERANT_ACTIONS = new Set<string>([
-  'hover',
-  'unhover',
-  'scroll',
-  'scrollIntoView',
-  'blur',
-]);
-
-/**
- * Whether a natively `disabled` control refuses `action` — the ONE verdict
- * both dispatchers apply (`assertActionable` here, the relay's gate in
- * `react/commandHandlers.ts` `executeElementAction`). Every mutating verb is
- * refused: the text and value verbs, `select`, `submit`, `reset`, `drag`,
- * `focus`, the click-like actions, and every custom action (`custom`: the
- * element's own registration handles `action`, whatever its name), since a
- * handler's effect is unknown. Only {@link NATIVE_DISABLED_TOLERANT_ACTIONS}
- * pass.
- */
-export function refusedWhenNativelyDisabled(action: string, custom: boolean): boolean {
-  return custom || !NATIVE_DISABLED_TOLERANT_ACTIONS.has(action);
-}
-
 /** What `hover`, `hoverClick` and `unhover` return from dispatch, before it is lifted to `forcedHover`. */
 interface ForcedHoverResult {
   forcedHover: ForcedHoverActionReport;
@@ -487,45 +429,6 @@ export function requestFormSubmit(form: HTMLFormElement, target: HTMLElement): s
     else form.requestSubmit();
   });
   return null;
-}
-
-/**
- * The click-like refusal verdict, shared by BOTH dispatch paths — the HTTP
- * action executor below and the React IPC relay (`react/commandHandlers.ts`).
- *
- * Returns `null` when `action` is not click-like or nothing blocks it;
- * otherwise the per-signal envelope plus the human-readable reasons. The fold
- * is `core/a11y`'s `isInteractionBlocked`, with the pointer-events waiver for
- * `POINTER_EVENTS_TOLERANT_ACTIONS` passed as its option — so the executor,
- * the relay and `ElementState.enabled` answer from one predicate. Before this
- * lived here the relay refused native `disabled` only, and a relay `click` on
- * an `aria-disabled` / `pointer-events: none` control reported success while
- * the executor path (and the element's own `enabled: false`) refused it.
- */
-export function getClickRefusal(
-  element: HTMLElement,
-  action: string
-): { signals: ClickDisabledSignals; reasons: string[] } | null {
-  if (!CLICK_LIKE_ACTIONS.has(action)) return null;
-  const blockers = readInteractionBlockers(element);
-  const ignorePointerEvents = POINTER_EVENTS_TOLERANT_ACTIONS.has(action);
-  if (!isInteractionBlocked(blockers, { ignorePointerEvents })) return null;
-  // A waived signal is not a reason: fold the waiver into the struct once, so
-  // the verdict above and the reasons below cannot disagree.
-  const signals = ignorePointerEvents ? { ...blockers, pointerEventsNone: false } : blockers;
-  const reasons: string[] = [];
-  if (signals.ariaDisabled) reasons.push('aria-disabled=true');
-  if (signals.disabled) reasons.push('natively disabled');
-  if (signals.pointerEventsNone) reasons.push('pointer-events:none');
-  return {
-    signals: {
-      disabled: true,
-      ariaDisabled: blockers.ariaDisabled,
-      nativeDisabled: blockers.disabled,
-      pointerEvents: blockers.pointerEvents,
-    },
-    reasons,
-  };
 }
 
 /**
@@ -1318,8 +1221,10 @@ export class DefaultActionExecutor implements ActionExecutor {
       }
     }
 
-    // `waitOptions` arrives from a wire body: the same check the relay runs,
-    // so both doors accept the same values and the wait gets a typed one.
+    // `waitOptions` may come from any caller: its shape and sign are checked
+    // here, with the relay's rules, so the wait gets a typed value. The
+    // timeout cap is the wire doors' (the relay, `server/handlers.ts`): an
+    // in-process caller (a workflow, the NL executor) keeps any finite timeout.
     const waitOptionsReading = readWaitOptions(request.waitOptions);
     if (!waitOptionsReading.ok) {
       const message = waitOptionsReading.message;
@@ -1336,6 +1241,7 @@ export class DefaultActionExecutor implements ActionExecutor {
         requestId,
       };
     }
+    const waitOptions = waitOptionsReading.waitOptions;
 
     // Opt-in stale-snapshot precondition. Runs BEFORE anything is resolved or
     // executed, because the question it answers is about the caller's
@@ -1469,18 +1375,21 @@ export class DefaultActionExecutor implements ActionExecutor {
 
       // Wait for conditions if specified. A page sentinel names the page, not
       // an element with a state to wait on, so it never waits (as on the relay).
-      if (request.waitOptions && !pageSentinel) {
+      if (waitOptions && !pageSentinel) {
+        // This door's own gate, as `performAction` then applies it: none for
+        // `unhover`, else `assertActionable`'s visibility and disabled verdicts.
         const action = request.action;
-        const waitResult = await waitForActionTarget(
-          target,
-          request.waitOptions,
-          (node) => actionVisibilityReason(node, action) === null
-        );
+        const owner = registered ?? (element ? this.registry.findByDOMElement(element) : undefined);
+        const custom = owner?.customActions?.[action] !== undefined;
+        const waitResult = await waitForActionTarget(target, waitOptions, {
+          rendered: (node) => action === 'unhover' || actionVisibilityReason(node, action) === null,
+          enabled: (node) => actionAcceptsAsEnabled(node, action, custom),
+        });
         waitDurationMs = waitResult.waitedMs;
         if (!waitResult.met) {
           return buildActionWaitTimeoutFailure(
             elementId,
-            request.waitOptions,
+            waitOptions,
             waitResult,
             startTime,
             snapshotFreshness,
