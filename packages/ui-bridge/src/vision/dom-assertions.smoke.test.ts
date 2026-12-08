@@ -730,9 +730,9 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       <div style="position:relative;height:50px;background:#fff"><p data-id="pecollapse" style="margin:0;color:#000">Under a collapsed click-through scrim</p><div style="position:absolute;inset:0;pointer-events:none;visibility:collapse;background:rgba(0,0,0,0.6);border-top:20px solid rgba(255,0,0,0.5)"></div></div>
       <div style="position:relative;height:50px;background:#fff"><p data-id="collapsehost" style="margin:0;color:#000">Under a collapsed click-through layer's visible ::after</p><div class="collapsehost" style="position:absolute;inset:0;pointer-events:none;visibility:collapse"></div></div>
       <div style="position:relative;height:50px;background:#fff"><p data-id="collapsedpseudo" style="margin:0;color:#000">Under a click-through layer's collapsed ::after</p><div class="collapsedpseudo" style="position:absolute;inset:0;pointer-events:none"></div></div>
-      <div style="position:relative;height:50px;background:#fff"><p data-id="abovecollapse" style="margin:0;color:#000">Under a collapsed layer holding a visible box</p><div style="position:absolute;inset:0;visibility:collapse;background:rgba(0,0,0,0.6);border-top:20px solid rgba(255,0,0,0.5)"><div style="visibility:visible;position:absolute;inset:0"></div></div></div>
+      <div style="position:relative;height:50px;background:#fff"><div style="visibility:collapse;background:rgba(0,0,0,0.6);border-top:20px solid rgba(255,0,0,0.5)"><p data-id="incollapse" style="visibility:visible;margin:0;color:#000">Visible text inside a collapsed box</p></div></div>
     `);
-    const ids = ['pecollapse', 'collapsehost', 'collapsedpseudo', 'abovecollapse'];
+    const ids = ['pecollapse', 'collapsehost', 'collapsedpseudo', 'incollapse'];
     const res = await assertOn(
       page,
       ids.map((element) => ({ type: 'contrast_meets_wcag', element }))
@@ -741,8 +741,9 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     // background, border or frame, while a ::after that sets visibility:
     // visible still paints (and a collapsed ::after does not). Cases 0 and 2
     // pin the click-through census (hitHiddenLayers, pseudoShown): either
-    // checking `hidden` alone would read them ~3.7:1 or unknown. Case 3's
-    // layer is hit-testable, so it pins the background-stack readers instead.
+    // checking `hidden` alone would read them ~3.7:1 or unknown. Case 3 is
+    // visible text in a collapsed box, read through the layers beneath it
+    // (paintOf): the box's own background and border paint nothing there.
     expect(verdicts(res)).toEqual([
       ['passed', null],
       ['unknown', 'input_missing'],
