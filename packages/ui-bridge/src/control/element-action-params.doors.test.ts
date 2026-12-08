@@ -420,24 +420,6 @@ describe("the relay's type and sendKeys write what the executor writes", () => {
       expect(sent).toEqual({ executor: edited, relay: edited });
     }
   );
-
-  it.each([
-    ['keys', { keys: 'hi' }],
-    ['text', { text: 'hi' }],
-  ])(
-    'a sendKeys given its characters as a %s string writes them into a text field over the relay',
-    async (_param, params) => {
-      // The executor takes `keys` as an array only; this spelling is the relay's.
-      const field = visible(document.createElement('input'));
-      getGlobalRegistry().registerElement('field', field, { type: 'input' });
-
-      const result = await DOORS.relay('field', { action: 'sendKeys', params });
-      expect({ success: result.success, error: result.error, value: field.value }).toEqual({
-        success: true,
-        value: 'hi',
-      });
-    }
-  );
 });
 
 // The relay refuses what the executor refuses: a request it cannot carry out
@@ -554,13 +536,24 @@ describe('the relay refuses what the executor refuses', () => {
     expect(set).toEqual({ executor: written, relay: written });
   });
 
+  // A `keys` array is the one spelling of sendKeys on both doors. A string
+  // `keys` used to be typed character by character over the relay, while the
+  // same name in an array is one key ("Enter" typed E-n-t-e-r there, and
+  // pressed Enter here), and a `text` belongs to `type`.
+  const SEND_KEYS_NEEDS_AN_ARRAY =
+    /^sendKeys action requires a non-empty 'keys' array\b[\s\S]*\{ keys: \['h', 'i'\] \}[\s\S]*the 'type' action/;
+
   it.each([
     ['no keys and no text', {}],
     ['an empty keys array', { keys: [] }],
-    ['keys that are neither an array nor a string', { keys: 42 }],
-    ['an empty keys string and an empty text', { keys: '', text: '' }],
+    ['a string keys', { keys: 'hi' }],
+    ['an empty string keys and an empty text', { keys: '', text: '' }],
+    ['a keys that is neither an array nor a string', { keys: 42 }],
+    ['a text and no keys', { text: 'hi' }],
+    ['a keys that is neither an array nor a string, with a text', { keys: 42, text: 'hi' }],
+    ['a text beside a keys array', { keys: ['a'], text: 'hi' }],
   ])(
-    'a sendKeys with %s, so nothing to send, is refused on both doors with one message',
+    'a sendKeys with %s is refused on both doors, before any key is sent, with one message',
     async (_shape, params) => {
       const field = visible(document.createElement('input'));
       getGlobalRegistry().registerElement('field', field, { type: 'input' });
@@ -577,7 +570,7 @@ describe('the relay refuses what the executor refuses', () => {
 
       const refused = {
         success: false,
-        error: expect.stringContaining("sendKeys action requires a non-empty 'keys' array"),
+        error: expect.stringMatching(SEND_KEYS_NEEDS_AN_ARRAY),
         value: 'kept',
       };
       expect(keyed).toEqual({ executor: refused, relay: refused });
