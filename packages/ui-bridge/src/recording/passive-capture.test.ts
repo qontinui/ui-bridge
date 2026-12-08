@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UIBridgeRegistry, getGlobalRegistry } from '../core/registry';
 import { requestFormSubmit } from '../control/action-executor';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
+import { sdkDispatch } from '../core/sdk-dispatch';
 import {
   __clearPassiveCaptureStatusForTest,
   admissionFromRegistration,
@@ -600,5 +601,85 @@ describe('buildObservation', () => {
     expect(isObserveIdentifier('my password is hunter2')).toBe(false);
     expect(isObserveIdentifier('a'.repeat(129))).toBe(false);
     expect(isObserveIdentifier('a'.repeat(128))).toBe(true);
+  });
+});
+
+/**
+ * A human's click on a canvas entity relays the entity's id (plan
+ * 2026-12-06-game-bridge-followups-scene-adapter, Phase 11): the host's point
+ * resolver names the geometry row under the pointer. An agent's click on the
+ * same point is still suppressed as an SDK dispatch.
+ */
+describe('passive capture: a click on a canvas entity', () => {
+  let registry: UIBridgeRegistry;
+  let canvas: HTMLCanvasElement;
+  let fetchMock: FetchMock;
+  let handle: PassiveCaptureHandle;
+
+  const settle = async () => {
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(0);
+      await Promise.resolve();
+    }
+  };
+
+  const click = () =>
+    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 120, clientY: 70 }));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    __clearPassiveCaptureStatusForTest();
+    registry = new UIBridgeRegistry();
+    canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    registry.registerElement('scene-host', canvas);
+    registry.registerElement('scene:city:plot-3', canvas, {
+      geometry: () => ({
+        rect: { x: 100, y: 50, width: 40, height: 30 },
+        visible: true,
+        inViewport: true,
+      }),
+    } as Parameters<UIBridgeRegistry['registerElement']>[2]);
+    (
+      registry as unknown as {
+        registerPointResolver?: (h: HTMLElement, r: (x: number, y: number) => string) => void;
+      }
+    ).registerPointResolver?.(canvas, () => 'scene:city:plot-3');
+    fetchMock = vi.fn(async () => jsonResponse(202, { recorded: true }));
+    handle = startPassiveCapture({
+      registry,
+      runnerUrl: RUNNER,
+      appId: APP,
+      tabId: 'tab-1',
+      admission: () => 'admitted',
+      // jsdom marks every scripted event untrusted: this stands in for a human.
+      isHumanEvent: () => true,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      warn: vi.fn(),
+    });
+  });
+
+  afterEach(() => {
+    handle.stop();
+    document.body.innerHTML = '';
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("relays a human's click on the canvas as the entity under the pointer", async () => {
+    click();
+    await settle();
+
+    expect(bodies(fetchMock).map((b) => [b.actionType, b.targetElementId])).toEqual([
+      ['click', 'scene:city:plot-3'],
+    ]);
+  });
+
+  it('still suppresses an SDK-dispatched click on the same point, and counts it', async () => {
+    sdkDispatch(() => click());
+    await settle();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(handle.status().suppressedSdkActionEvents).toBe(1);
   });
 });

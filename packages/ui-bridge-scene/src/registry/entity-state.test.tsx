@@ -262,6 +262,19 @@ describe('entity domain state', () => {
     const m = await world({ values: { a: 1, b: 2 } });
     const first = await digest(m);
     await m.renderer.update(<World registry={m.registry} state={{ values: { b: 2, a: 1 } }} />);
+    // The update landed: the entry serves the app's new key order.
+    expect(Object.keys(entityState(m)?.values as object)).toEqual(['b', 'a']);
     expect((await digest(m)).digest).toBe(first.digest);
+  });
+
+  it('hands out values that in-process code cannot change', async () => {
+    const m = await world({ values: { owner: 'ada' } });
+    const served = entityState(m)?.values as Record<string, unknown>;
+    try {
+      served.owner = 'mallory';
+    } catch {
+      // A frozen object refuses the write in strict code: that is the point.
+    }
+    expect(entityState(m)?.values).toEqual({ owner: 'ada' });
   });
 });
