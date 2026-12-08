@@ -368,7 +368,9 @@ of values selects every option it names on a `<select multiple>`, and
 string nor a number, an empty array, an array of more than one value on a
 `<select>` that is not multiple, and a value that no option has are refused,
 over the HTTP executor and the React relay alike, before the selection changes.
-The refusal names each value sent, up to its first 64 characters.
+The refusal of a value that is neither a string nor a number, or that no option
+has, names that value, up to its first 64 characters; the refusals of an empty
+array and of too many values name none.
 
 **scroll**
 
