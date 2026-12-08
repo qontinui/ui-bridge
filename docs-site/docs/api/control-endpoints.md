@@ -203,10 +203,12 @@ sends the same `text` and `clear` as the body above. A root key is read as the
 param of that name unless it is one of the request's own fields (the keys
 `ControlActionRequest` declares, such as `waitOptions` and `fromSnapshotId`);
 the HTTP executor and the React relay also leave out a tab key (`tabId`,
-`targetTabId`) and the element's id (`id`, `elementId`). When a param is sent in
-both places, the `params` value is used. The HTTP executor, the React relay and
-the runner's control route (`POST /ui-bridge/control/element/:id/action`) read
-every action's request this way. A `drag` names its drop target with `target`
+`targetTabId`), the caller key `__callerUserId`, a settle key (`settleTimeout`,
+`skipSettle`) and the element's id (`id`, `elementId`). When a param is sent in
+both places, the `params` value is used. The runner's control route
+(`POST /ui-bridge/control/element/:id/action`) shares two parts of this: a
+request field is never a param, and `params` wins. It folds the tab, caller,
+settle and id keys into `params`. A `drag` names its drop target with `target`
 or `targetPosition`: the React relay no longer reads a `targetId`, which the
 HTTP executor never read.
 
