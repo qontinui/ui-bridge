@@ -88,7 +88,6 @@ describe('2. structure fields of the wrong shape never reach the envelope', () =
         from: 'canvas',
         groupOpacity: 1,
         injected: 'page text',
-        map: { m: [1, 2], c: [0, 0, 0, 0] },
       } as never,
       scrollWidth: 100,
       clientWidth: 100,
@@ -96,6 +95,26 @@ describe('2. structure fields of the wrong shape never reach the envelope', () =
       clientHeight: 50,
     },
   };
+
+  it('a backdrop whose map is present but malformed is unmeasured (unparseable), not a clean colour', () => {
+    const corrupt = {
+      ...data,
+      structure: {
+        ...data.structure!,
+        backdrop: {
+          kind: 'color',
+          color: 'rgb(255, 255, 255)',
+          from: 'canvas',
+          groupOpacity: 0.5,
+          map: { m: [1, 2], c: [0, 0, 0, 0] },
+        } as never,
+      },
+    };
+    expect(toCompareSnapshot([corrupt]).elements[0].backdrop).toEqual({
+      kind: 'unmeasured',
+      reason: 'unparseable',
+    });
+  });
 
   it('toCompareSnapshot keeps role / parentId only as non-empty strings and rebuilds backdrop', () => {
     const el = toCompareSnapshot([data]).elements[0];

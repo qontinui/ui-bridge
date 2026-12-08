@@ -215,12 +215,6 @@ function projectStyles(styles: unknown): Partial<Record<CompareStyleProperty, st
   return out;
 }
 
-/**
- * The label as matching reads it, or undefined. A label carrying the
- * redaction sentinel (a `data-bridge-redact` element's scrubbed text) is
- * dropped: two redacted elements would otherwise pair by the sentinel, and
- * redacted text must never match anything (§4.6).
- */
 function nonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v !== '';
 }
@@ -235,8 +229,9 @@ function finiteArray(v: unknown, length: number): v is number[] {
 /**
  * The backdrop as `ElementBackdrop` describes it, rebuilt from its known
  * fields only (extra keys are dropped), or undefined when its shape is not
- * one of the two kinds. A `map` that is not 16 + 4 finite numbers is dropped,
- * so a reader falls back to `groupOpacity` rather than read it as zeros.
+ * one of the two kinds. A `map` that is present but not 16 + 4 finite numbers
+ * is a corrupt backdrop (`ElementBackdrop` contract): it becomes
+ * `{ kind: 'unmeasured', reason: 'unparseable' }`, never a clean colour.
  */
 export function readBackdrop(raw: unknown): ElementBackdrop | undefined {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
@@ -256,12 +251,20 @@ export function readBackdrop(raw: unknown): ElementBackdrop | undefined {
     from: b.from as (typeof BACKDROP_FROM)[number],
     groupOpacity: b.groupOpacity,
   };
-  const map = b.map as Record<string, unknown> | undefined;
-  if (map && typeof map === 'object' && finiteArray(map.m, 16) && finiteArray(map.c, 4))
-    out.map = { m: [...map.m], c: [...map.c] };
+  if (b.map === undefined) return out;
+  const map = b.map as Record<string, unknown> | null;
+  if (map === null || typeof map !== 'object' || !finiteArray(map.m, 16) || !finiteArray(map.c, 4))
+    return { kind: 'unmeasured', reason: 'unparseable' };
+  out.map = { m: [...map.m], c: [...map.c] };
   return out;
 }
 
+/**
+ * The label as matching reads it, or undefined. A label carrying the
+ * redaction sentinel (a `data-bridge-redact` element's scrubbed text) is
+ * dropped: two redacted elements would otherwise pair by the sentinel, and
+ * redacted text must never match anything (§4.6).
+ */
 function cutLabel(label: string | undefined): string | undefined {
   if (typeof label !== 'string') return undefined;
   const trimmed = label.trim();
