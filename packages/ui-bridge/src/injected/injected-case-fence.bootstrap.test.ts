@@ -12,6 +12,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
+import type { InjectedRuntimeApi } from './types';
 
 const RELAY_BASE = 'http://127.0.0.1:9876/ui-bridge';
 
@@ -71,11 +72,15 @@ afterEach(async () => {
 describe('injected case fence · the real bootstrap', () => {
   it('a runtime disposed before DOMContentLoaded never starts when the event fires', async () => {
     // No body yet: the bootstrap defers start() to DOMContentLoaded.
-    vi.spyOn(document, 'body', 'get').mockReturnValue(null as unknown as HTMLElement);
-    const { api } = await bootInjected(() => import('./bootstrap'));
-    expect(api.ready).toBe(false);
-    api.dispose();
-    vi.restoreAllMocks();
+    const body = vi.spyOn(document, 'body', 'get').mockReturnValue(null as unknown as HTMLElement);
+    let api: InjectedRuntimeApi;
+    try {
+      ({ api } = await bootInjected(() => import('./bootstrap')));
+      expect(api.ready).toBe(false);
+      api.dispose();
+    } finally {
+      body.mockRestore();
+    }
     document.dispatchEvent(new Event('DOMContentLoaded'));
     expect(api.ready).toBe(false);
     expect(relay.execute).toBeUndefined();
