@@ -341,3 +341,101 @@ describe('the fold itself', () => {
     expect(seen).toEqual({ executor: safe, relay: safe });
   });
 });
+
+// Follow-up 09fc659c-819d-4fef-9c8e-6c55138bd5f8: the relay answered success
+// while writing nothing where the executor refused or wrote. Its native
+// `select` given only `params.value` is the third shape, covered above.
+describe("the relay's type and sendKeys write what the executor writes", () => {
+  const TYPE_NEEDS_TEXT = "Type action requires a 'text' string parameter";
+
+  it.each([
+    ['no text', {}],
+    ['a text that is not a string', { text: 42 }],
+    ['a value instead of a text', { value: 'x' }],
+  ])(
+    'a type with %s is refused on both doors, with one message, and writes nothing',
+    async (_shape, params) => {
+      const field = visible(document.createElement('input'));
+      getGlobalRegistry().registerElement('field', field, { type: 'input' });
+
+      const typed = await onBothDoors(async (door) => {
+        field.value = 'kept';
+        const result = await DOORS[door]('field', { action: 'type', params });
+        return { success: result.success, error: result.error, value: field.value };
+      });
+
+      const refused = {
+        success: false,
+        error: expect.stringContaining(TYPE_NEEDS_TEXT),
+        value: 'kept',
+      };
+      expect(typed).toEqual({ executor: refused, relay: refused });
+      expect(typed.relay.error).toBe(typed.executor.error);
+    }
+  );
+
+  it('a type sent a value instead of a text names the mix-up on both doors', async () => {
+    const field = visible(document.createElement('input'));
+    getGlobalRegistry().registerElement('field', field, { type: 'input' });
+
+    const typed = await onBothDoors(async (door) => {
+      const result = await DOORS[door]('field', { action: 'type', params: { value: 'x' } });
+      return result.error;
+    });
+
+    const hint = expect.stringContaining('Got `value`');
+    expect(typed).toEqual({ executor: hint, relay: hint });
+  });
+
+  it.each([
+    ['as key names', ['x', 'Delete', 'Backspace']],
+    ['as descriptors', [{ key: 'x' }, { key: 'Delete' }, { key: 'Backspace' }]],
+  ])(
+    'a sendKeys on a text field edits its value, and reports each edit, the same way on both doors (keys %s)',
+    async (_spelling, keys) => {
+      const field = visible(document.createElement('input'));
+      getGlobalRegistry().registerElement('field', field, { type: 'input' });
+
+      const sent = await onBothDoors(async (door) => {
+        field.value = 'abc';
+        field.setSelectionRange(1, 1);
+        // Bound to this door's run only: the next door edits the same field.
+        const run = new AbortController();
+        const edits: string[] = [];
+        field.addEventListener('input', (e) => edits.push((e as InputEvent).inputType), {
+          signal: run.signal,
+        });
+        const result = await DOORS[door]('field', { action: 'sendKeys', params: { keys } });
+        run.abort();
+        return { success: result.success, error: result.error, value: field.value, edits };
+      });
+
+      // 'abc', caret after 'a': 'x' is inserted there ('axbc'), Delete removes
+      // the 'b' after the caret ('axc'), Backspace the 'x' before it ('ac').
+      const edited = {
+        success: true,
+        value: 'ac',
+        edits: ['insertText', 'deleteContentForward', 'deleteContentBackward'],
+      };
+      expect(sent).toEqual({ executor: edited, relay: edited });
+    }
+  );
+
+  it.each([
+    ['keys', { keys: 'hi' }],
+    ['text', { text: 'hi' }],
+  ])(
+    'a sendKeys given its characters as a %s string writes them into a text field over the relay',
+    async (_param, params) => {
+      // The executor takes `keys` as an array only; this spelling is the relay's.
+      const field = visible(document.createElement('input'));
+      getGlobalRegistry().registerElement('field', field, { type: 'input' });
+
+      const result = await DOORS.relay('field', { action: 'sendKeys', params });
+      expect({ success: result.success, error: result.error, value: field.value }).toEqual({
+        success: true,
+        value: 'hi',
+      });
+    }
+  );
+});

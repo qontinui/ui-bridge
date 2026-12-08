@@ -111,6 +111,7 @@ import {
   NON_PRINTABLE_KEYS,
   buildKeyboardEventInit,
   normalizeKeyDescriptors,
+  type KeyModifiers,
 } from '../core/key-events';
 import {
   verdictFromState,
@@ -920,6 +921,73 @@ function placeCaret(
   caret: FieldCaret
 ): void {
   if (caret.settable) field.selectionStart = field.selectionEnd = at;
+}
+
+/**
+ * The edit one `sendKeys` key makes to a text field's value, and the `input`
+ * event that reports it. A dispatched key event never edits a field by
+ * itself, so the edit is made here, between the key's keypress and its keyup:
+ * a printable key is inserted at the caret, over any selection; `Backspace`
+ * and `Delete` remove the selection, else the character before or after the
+ * caret. A key held with Ctrl, Alt or Meta, and any other key, edits nothing.
+ *
+ * The executor's `sendKeys` and the React relay's both call this, so a key
+ * writes the same value, and fires the same `input` event, on either door.
+ */
+export function applyKeyToTextField(
+  field: HTMLInputElement | HTMLTextAreaElement,
+  key: string,
+  modifiers: KeyModifiers
+): void {
+  if (modifiers.ctrl || modifiers.alt || modifiers.meta) return;
+  if (key.length === 1 && !NON_PRINTABLE_KEYS.has(key)) {
+    const caret = caretOf(field);
+    field.value = field.value.slice(0, caret.start) + key + field.value.slice(caret.end);
+    placeCaret(field, caret.start + 1, caret);
+    field.dispatchEvent(
+      new InputEvent('input', { bubbles: true, data: key, inputType: 'insertText' })
+    );
+  } else if (key === 'Backspace') {
+    // Remove the selection, else the character before the caret.
+    const caret = caretOf(field);
+    if (caret.start !== caret.end) {
+      field.value = field.value.slice(0, caret.start) + field.value.slice(caret.end);
+      placeCaret(field, caret.start, caret);
+    } else if (caret.start > 0) {
+      field.value = field.value.slice(0, caret.start - 1) + field.value.slice(caret.start);
+      placeCaret(field, caret.start - 1, caret);
+    }
+    field.dispatchEvent(
+      new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' })
+    );
+  } else if (key === 'Delete') {
+    // Remove the selection, else the character after the caret.
+    const caret = caretOf(field);
+    if (caret.start !== caret.end) {
+      field.value = field.value.slice(0, caret.start) + field.value.slice(caret.end);
+      placeCaret(field, caret.start, caret);
+    } else if (caret.start < field.value.length) {
+      field.value = field.value.slice(0, caret.start) + field.value.slice(caret.start + 1);
+      placeCaret(field, caret.start, caret);
+    }
+    field.dispatchEvent(
+      new InputEvent('input', { bubbles: true, inputType: 'deleteContentForward' })
+    );
+  }
+}
+
+/**
+ * Why a `type` cannot run with `params`: it carries no `text` string. Names a
+ * `value` sent in its place, the spelling `select` and `setValue` take. The
+ * executor's `type` and the React relay's refuse with this one message.
+ */
+export function typeTextRequiredMessage(params: unknown): string {
+  const sentValue =
+    params != null && typeof (params as Record<string, unknown>)['value'] === 'string';
+  const hint = sentValue
+    ? ' Got `value` — the `type` action expects `text` instead. (Tip: `select`/`setValue` use `value`, but `type` uses `text`.)'
+    : '';
+  return `Type action requires a 'text' string parameter (the characters to type into the field).${hint}`;
 }
 
 /**
@@ -3456,16 +3524,10 @@ export class DefaultActionExecutor implements ActionExecutor {
     // produces a silent no-op: `options?.text || ''` was the empty string,
     // the loop typed zero characters, and the action returned success — an
     // invisible failure mode that costs minutes to diagnose. Throw a
-    // descriptive error instead so misuse surfaces immediately.
-    const optsAsRecord = options as unknown as Record<string, unknown> | undefined;
+    // descriptive error instead so misuse surfaces immediately. The React
+    // relay refuses with the same message.
     if (typeof options?.text !== 'string') {
-      const hasValueAlias = optsAsRecord != null && typeof optsAsRecord['value'] === 'string';
-      const hint = hasValueAlias
-        ? ' Got `value` — the `type` action expects `text` instead. (Tip: `select`/`setValue` use `value`, but `type` uses `text`.)'
-        : '';
-      throw new ActionValidationError(
-        `Type action requires a 'text' string parameter (the characters to type into the field).${hint}`
-      );
+      throw new ActionValidationError(typeTextRequiredMessage(options));
     }
 
     // The arm routes through the single shared value-mutation helper, so the
@@ -3532,42 +3594,10 @@ export class DefaultActionExecutor implements ActionExecutor {
         element.dispatchEvent(
           new KeyboardEvent('keypress', buildKeyboardEventInit(key, mods, 'keypress'))
         );
-        // Insert character into the field's value (keypress alone doesn't update .value)
-        if (field) {
-          const caret = caretOf(field);
-          field.value = field.value.slice(0, caret.start) + key + field.value.slice(caret.end);
-          placeCaret(field, caret.start + 1, caret);
-          field.dispatchEvent(
-            new InputEvent('input', { bubbles: true, data: key, inputType: 'insertText' })
-          );
-        }
-      } else if (key === 'Backspace' && field && unmodified) {
-        // Handle Backspace: remove character before cursor
-        const caret = caretOf(field);
-        if (caret.start !== caret.end) {
-          field.value = field.value.slice(0, caret.start) + field.value.slice(caret.end);
-          placeCaret(field, caret.start, caret);
-        } else if (caret.start > 0) {
-          field.value = field.value.slice(0, caret.start - 1) + field.value.slice(caret.start);
-          placeCaret(field, caret.start - 1, caret);
-        }
-        field.dispatchEvent(
-          new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' })
-        );
-      } else if (key === 'Delete' && field && unmodified) {
-        // Handle Delete: remove character after cursor (or selection)
-        const caret = caretOf(field);
-        if (caret.start !== caret.end) {
-          field.value = field.value.slice(0, caret.start) + field.value.slice(caret.end);
-          placeCaret(field, caret.start, caret);
-        } else if (caret.start < field.value.length) {
-          field.value = field.value.slice(0, caret.start) + field.value.slice(caret.start + 1);
-          placeCaret(field, caret.start, caret);
-        }
-        field.dispatchEvent(
-          new InputEvent('input', { bubbles: true, inputType: 'deleteContentForward' })
-        );
       }
+      // The key's edit to a text field's value (keypress alone doesn't update
+      // .value), made by the one helper the React relay's sendKeys calls too.
+      if (field) applyKeyToTextField(field, key, mods);
 
       element.dispatchEvent(new KeyboardEvent('keyup', buildKeyboardEventInit(key, mods, 'keyup')));
 

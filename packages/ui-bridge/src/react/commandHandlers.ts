@@ -71,12 +71,14 @@ import { computeFingerprint, extractSourceLocation } from '../debug/error-finger
 import { hasNestedQuantifiers, getDefaultParamValidationMode } from '../core/param-schema';
 import { gateActionParams, type ParamGateRefusal } from '../core/param-gate';
 import {
+  applyKeyToTextField,
   forcedHoverTiming,
   readHandlerErrorEnvelope,
   DefaultActionExecutor,
   getClickRefusal,
   refusedWhenNativelyDisabled,
   requestFormSubmit,
+  typeTextRequiredMessage,
 } from '../control/action-executor';
 import {
   dispatchHoverEnterChain,
@@ -191,7 +193,7 @@ import {
   type WaitForElementState,
   type ElementSnapshot,
 } from '../ai/wait-for-element';
-import { isTypedWithKeys } from '../core/element-kind';
+import { isTypedWithKeys, textEntryControl } from '../core/element-kind';
 import { mapInternalErrorCode } from '../diagnostics';
 import { describeUnknownAction, unknownActionContext } from '../control/actionVocabulary';
 import { devControlsDisabledResponse, devControlsEnabled } from '../core/dev-controls';
@@ -2748,7 +2750,18 @@ export async function executeCommand(
             const arm = typeArm(dom);
             if (!arm.ok)
               return refuse(createKindRefusalFailure(id, request.action, arm, startTime));
-            const text = (request.params?.text as string) || '';
+            // No `text` string is refused, as on the executor and with its
+            // message: typing '' in its place answered success and wrote nothing.
+            const text = request.params?.text;
+            if (typeof text !== 'string')
+              return refuse(
+                createActionFailure(
+                  id,
+                  'INVALID_PARAMS',
+                  typeTextRequiredMessage(request.params),
+                  startTime
+                )
+              );
             arm.apply(text, Boolean(request.params?.clear));
             break;
           }
@@ -2876,6 +2889,11 @@ export async function executeCommand(
               arrayKeys = normalized.keys;
             }
             dom.focus();
+            // A key edits the value of a text field only, with the helper the
+            // executor's sendKeys uses (`applyKeyToTextField`): this door used
+            // to dispatch the key events alone, so the value never changed.
+            // Every element still receives the key events.
+            const field = textEntryControl(dom);
             // Helper: determine if a key should produce a keypress event.
             // Only printable characters (single char, no ctrl/alt/meta modifiers) generate keypress.
             const shouldKeypress = (
@@ -2901,6 +2919,7 @@ export async function executeCommand(
                     new KeyboardEvent('keypress', buildKeyboardEventInit(key, mods, 'keypress'))
                   );
                 }
+                if (field) applyKeyToTextField(field, key, mods);
                 dom.dispatchEvent(
                   new KeyboardEvent('keyup', buildKeyboardEventInit(key, mods, 'keyup'))
                 );
@@ -2918,6 +2937,7 @@ export async function executeCommand(
                     new KeyboardEvent('keypress', buildKeyboardEventInit(char, {}, 'keypress'))
                   );
                 }
+                if (field) applyKeyToTextField(field, char, {});
                 dom.dispatchEvent(
                   new KeyboardEvent('keyup', buildKeyboardEventInit(char, {}, 'keyup'))
                 );
