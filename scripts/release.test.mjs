@@ -9,8 +9,9 @@
  * stands in for `origin`, and a stub command for `npm view` / PyPI) in a temp
  * directory: no network, and nothing in this checkout is touched.
  *
- * Every case has a mutation of release.mjs that turns it red; the plan lists
- * them. The run asserts it executed exactly the listed cases, so a case that
+ * Every case has a mutation (listed in the plan) that turns it red; most
+ * are mutations of release.mjs, and 5b's restores the literal in
+ * ui_bridge/__init__.py. The run asserts it executed exactly the listed cases, so a case that
  * silently stops running fails the run rather than shrinking it.
  *
  * Usage:  node scripts/release.test.mjs
@@ -244,6 +245,25 @@ test(
       pkg(root, 'packages/ui-bridge-scene').peerDependencies['@qontinui/ui-bridge'],
       '>=0.82.0 <1'
     );
+
+    // F2 on a peer edge: wrapper peers on ui-bridge, so raising that floor
+    // narrows a published peer range, and wrapper's patch lifts to its
+    // breaking level (minor on 0.x).
+    const packages = basePackages();
+    packages['packages/ui-bridge-wrapper'] = {
+      name: '@qontinui/ui-bridge-wrapper',
+      version: '0.17.1',
+      peerDependencies: { '@qontinui/ui-bridge': '>=0.47.0 <1' },
+    };
+    const peer = makeRepo('case3-peer', { packages });
+    fragment(peer, 'feat.md', [
+      '"@qontinui/ui-bridge": minor',
+      '"@qontinui/ui-bridge-wrapper": patch',
+    ]);
+    apply(peer);
+    const wrapper = pkg(peer, 'packages/ui-bridge-wrapper');
+    assert.equal(wrapper.version, '0.18.0', 'the F2 peer lift did not raise wrapper to minor');
+    assert.equal(wrapper.peerDependencies['@qontinui/ui-bridge'], '>=0.85.0 <1');
   }
 );
 
@@ -287,6 +307,15 @@ test(
     r = release(root, ['apply']);
     assert.equal(r.status, 2, `bad level: exit ${r.status}`);
     assert.match(r.stderr, /\.changeset\/level\.md:2: level "huge"/);
+
+    // A named package whose own version is not semver-valid exits 2 too.
+    const packages = basePackages();
+    packages['packages/ui-bridge-native'].version = 'next';
+    const badVersion = makeRepo('case5-version', { packages });
+    fragment(badVersion, 'native.md', ['"@qontinui/ui-bridge-native": patch']);
+    r = release(badVersion, ['plan']);
+    assert.equal(r.status, 2, `invalid version: exit ${r.status}`);
+    assert.match(r.stderr, /\.changeset\/native\.md:2: .*not a valid semver version/);
   }
 );
 
@@ -368,6 +397,23 @@ test(
       readFileSync(path.join(npmDir, 'package-lock.json'), 'utf8'),
       'applied lockfile differs from npm output'
     );
+
+    // A lockfile entry missing a block the manifest has is refused (exit 2),
+    // and the refusal writes nothing: apply is all-or-nothing.
+    const broken = makeRepo('case6-broken', { lock: true });
+    const lockPath = path.join(broken, 'package-lock.json');
+    const lock = readJson(lockPath);
+    delete lock.packages['packages/ui-bridge-server'].dependencies;
+    writeJson(lockPath, lock);
+    commitAll(broken, 'chore: a lockfile missing a block');
+    fragment(broken, 'feat.md', [
+      '"@qontinui/ui-bridge": minor',
+      '"@qontinui/ui-bridge-server": patch',
+    ]);
+    const r = release(broken, ['apply']);
+    assert.equal(r.status, 2, `missing lock block: exit ${r.status}`);
+    assert.match(r.stderr, /packages\["packages\/ui-bridge-server"\]\.dependencies/);
+    assert.equal(sh(broken, 'git', ['status', '--porcelain']).stdout, '', 'a refused apply wrote');
   }
 );
 
@@ -439,14 +485,31 @@ test('8', 'apply deletes exactly the consumed fragments; README.md and other fil
   // No fragment pending now: exit 3.
   commitAll(root, 'chore: consume z-docs-only');
   assert.equal(release(root, ['apply']).status, 3);
+
+  // Uncommitted changes in a path apply writes are refused, with nothing written,
+  // so a rerun can never double-bump.
+  fragment(root, 'w-again.md', ['"@qontinui/ui-bridge-native": patch']);
+  const nativeJson = path.join(root, 'packages/ui-bridge-native/package.json');
+  writeJson(nativeJson, { ...pkg(root, 'packages/ui-bridge-native'), description: 'dirty' });
+  const dirty = release(root, ['apply']);
+  assert.equal(dirty.status, 2, `dirty apply exited ${dirty.status}`);
+  assert.match(dirty.stderr, /uncommitted changes/);
+  assert.equal(
+    sh(root, 'git', ['status', '--porcelain']).stdout,
+    ' M packages/ui-bridge-native/package.json\n'
+  );
+  assert.equal(pkg(root, 'packages/ui-bridge-native').version, '0.17.1');
 });
 
 /**
  * A tag fixture: a bare `origin`, tags for the pre-cutover versions, a
  * feature commit with three fragments, a release PR (head H) and its
  * rebase-land on main (L != H, after an unrelated commit).
+ *   lateFragment: a further fragment lands on main before the release does,
+ *                 so the landed release commit is not apply(parent)
+ *   extraEdit:    the release commit carries one edit beyond apply(parent)
  */
-function tagFixture(name, extraTags = []) {
+function tagFixture(name, { extraTags = [], lateFragment = false, extraEdit = false } = {}) {
   const packages = basePackages();
   delete packages['packages/ui-bridge-native'];
   delete packages['packages/ui-bridge-scene'];
@@ -471,6 +534,7 @@ function tagFixture(name, extraTags = []) {
 
   sh(root, 'git', ['checkout', '-q', '-b', 'release-pr']);
   apply(root);
+  if (extraEdit) writeFileSync(path.join(root, 'packages/ui-bridge/EXTRA.md'), 'extra\n');
   const head = commitAll(
     root,
     'chore(release): @qontinui/ui-bridge@0.85.0, @qontinui/ui-bridge-headless@0.10.0, @qontinui/ui-bridge-server@0.10.1'
@@ -480,6 +544,7 @@ function tagFixture(name, extraTags = []) {
   sh(root, 'git', ['checkout', '-q', 'main']);
   writeFileSync(path.join(root, 'NOTES.md'), 'unrelated\n');
   commitAll(root, 'docs: an unrelated land');
+  if (lateFragment) fragment(root, 'late.md', ['"@qontinui/ui-bridge": patch']);
   sh(root, 'git', ['cherry-pick', head]);
   const landed = gitOut(root, 'rev-parse', 'HEAD');
   sh(root, 'git', ['push', '-q', 'origin', 'main']);
@@ -545,7 +610,7 @@ test(
     assert.equal(release(root, ['tag'], env).status, 6, 'a second run found something to tag');
 
     // A version not above the package's highest existing tag is refused, and nothing is pushed.
-    const refused = tagFixture('case9-refuse', ['ui-bridge-v0.90.0']);
+    const refused = tagFixture('case9-refuse', { extraTags: ['ui-bridge-v0.90.0'] });
     const before = remoteTags(refused.remote);
     const rr = release(refused.root, ['tag'], refused.env);
     assert.equal(rr.status, 4, `refusal exited ${rr.status}: ${rr.stderr}`);
@@ -554,6 +619,28 @@ test(
       /ui-bridge-v0\.85\.0 is not above the highest existing tag ui-bridge-v0\.90\.0/
     );
     assert.deepEqual(remoteTags(refused.remote), before);
+
+    // (a) A fragment landed between cut and land: the landed release commit is
+    // not apply(parent). It is named, never tagged, not called pre-cutover, exit 4.
+    // (b) A release commit with one edit beyond apply(parent): the same.
+    for (const [label, opts] of [
+      ['case9-late', { lateFragment: true }],
+      ['case9-extra', { extraEdit: true }],
+    ]) {
+      const fx = tagFixture(label, opts);
+      const tagsAt = remoteTags(fx.remote);
+      const out = release(fx.root, ['tag'], fx.env);
+      assert.equal(out.status, 4, `${label}: exit ${out.status}: ${out.stderr}${out.stdout}`);
+      assert.match(
+        out.stdout,
+        new RegExp(
+          `release-commit-not-reproducible ${fx.landed.slice(0, 12)} \\(tree != apply\\(parent\\)\\); not tagged`
+        ),
+        `${label}: the unreproducible release commit is not named`
+      );
+      assert.doesNotMatch(out.stdout, /untagged-pre-cutover {2}ui-bridge-v0\.85\.0/);
+      assert.deepEqual(remoteTags(fx.remote), tagsAt, `${label}: a tag was pushed`);
+    }
   }
 );
 

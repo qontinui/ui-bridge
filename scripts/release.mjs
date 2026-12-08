@@ -16,11 +16,15 @@
  *                                            tag the landed release commits
  *
  * Exits:
- *   plan / apply   0 ok · 2 a bad fragment, a shallow repository, or a file
- *                  this script will not rewrite · 3 no fragment pending
+ *   plan / apply   0 ok · 2 a bad fragment, a shallow repository, a file this
+ *                  script will not rewrite, or uncommitted changes in a path
+ *                  apply writes (nothing is written on any refusal)
+ *                  · 3 no fragment pending
  *   tag            0 tagged and read back · 2 a precondition failed (shallow
  *                  repository, git error) · 4 refused (a version not above the
- *                  package's highest existing tag, or a conflicting local tag)
+ *                  package's highest existing tag, a conflicting local tag, or
+ *                  an untagged version set by a `chore(release):` commit whose
+ *                  tree is not apply(parent))
  *                  · 5 read-back timed out (UNKNOWN: published or not)
  *                  · 6 nothing to tag
  *
@@ -89,6 +93,11 @@ function git(root, args, { allowFail = false, input } = {}) {
   return allowFail ? r : r.stdout;
 }
 
+/** Ordinal string comparison: deterministic across locales, unlike localeCompare. */
+function cmp(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function levelRank(level) {
   return LEVELS.indexOf(level);
 }
@@ -132,10 +141,6 @@ function readJsonForRewrite(file) {
   return json;
 }
 
-function writeJson(file, json) {
-  writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`);
-}
-
 // ---------------------------------------------------------------- discovery
 
 /** Expand the root `workspaces` entries (`dir/*` and literal paths). */
@@ -156,7 +161,7 @@ function workspaceDirs(root) {
       dirs.push(pattern);
     }
   }
-  return [...new Set(dirs)].sort();
+  return [...new Set(dirs)].sort(cmp);
 }
 
 /**
@@ -202,7 +207,7 @@ export function fragmentFiles(root) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .filter((f) => f.endsWith('.md') && f !== 'README.md')
-    .sort();
+    .sort(cmp);
 }
 
 const FRONTMATTER_LINE = /^\s*(?:"([^"]+)"|'([^']+)'|([^\s:"']+))\s*:\s*(\S+)\s*$/;
@@ -234,6 +239,12 @@ export function parseFragment(root, file, byName) {
       throw new ReleaseError(
         2,
         `${rel}:${i + 1}: "${name}" is private and is never released; drop the line`
+      );
+    }
+    if (!semver.valid(pkg.version)) {
+      throw new ReleaseError(
+        2,
+        `${rel}:${i + 1}: "${name}" has version ${JSON.stringify(pkg.version)} in ${pkg.dir}, which is not a valid semver version`
       );
     }
     if (!LEVELS.includes(level)) {
@@ -334,15 +345,12 @@ export function computePlan(root) {
         from: p.version,
         to: bump(p.version, r.level),
         level: r.level,
-        fragments: [...new Set(r.fragments)].sort(),
+        fragments: [...new Set(r.fragments)].sort(cmp),
         why: r.why,
       };
     })
-    .sort((a, b) => a.dir.localeCompare(b.dir));
-  rewrites.sort(
-    (a, b) =>
-      a.dir.localeCompare(b.dir) || a.block.localeCompare(b.block) || a.dep.localeCompare(b.dep)
-  );
+    .sort((a, b) => cmp(a.dir, b.dir));
+  rewrites.sort((a, b) => cmp(a.dir, b.dir) || cmp(a.block, b.block) || cmp(a.dep, b.dep));
   return { fragments, releases, rewrites };
 }
 
@@ -388,7 +396,8 @@ function fragmentSha(root, file) {
   return sha.slice(0, 12);
 }
 
-function setPyprojectVersion(file, version) {
+/** `pyproject.toml` text with its `[project]` version line set; nothing is written. */
+function pyprojectWithVersion(file, version) {
   const lines = readFileSync(file, 'utf8').split('\n');
   let inProject = false;
   for (let i = 0; i < lines.length; i++) {
@@ -396,18 +405,17 @@ function setPyprojectVersion(file, version) {
     if (t.startsWith('[')) inProject = t === '[project]';
     else if (inProject && /^version\s*=\s*"[^"]*"\s*$/.test(t)) {
       lines[i] = lines[i].replace(/"[^"]*"/, `"${version}"`);
-      writeFileSync(file, lines.join('\n'));
-      return;
+      return lines.join('\n');
     }
   }
   throw new ReleaseError(2, `${file}: no [project] version line to rewrite`);
 }
 
-function changelogSection(root, plan, release) {
+function changelogSection(plan, release, shas) {
   const out = [`## ${release.to}`, ''];
   for (const frag of plan.fragments) {
     if (!(release.name in frag.releases)) continue;
-    const sha = fragmentSha(root, frag.file);
+    const sha = shas.get(frag.file);
     const [first, ...rest] = (frag.body || '(no description)').split('\n');
     out.push(`- ${first} (${sha})`);
     for (const line of rest) out.push(line.trim() === '' ? '' : `  ${line}`);
@@ -422,7 +430,8 @@ function changelogSection(root, plan, release) {
   return `${out.join('\n')}\n`;
 }
 
-function writeChangelog(root, plan, release) {
+/** The new `CHANGELOG.md` text: header, the new section, then the older ones. */
+function changelogText(root, plan, release, shas) {
   const file = path.join(root, release.dir, 'CHANGELOG.md');
   let rest = '';
   if (existsSync(file)) {
@@ -430,15 +439,36 @@ function writeChangelog(root, plan, release) {
     if (rest.startsWith(CHANGELOG_HEADER))
       rest = rest.slice(CHANGELOG_HEADER.length).replace(/^\n+/, '');
   }
-  const section = changelogSection(root, plan, release);
-  writeFileSync(file, `${CHANGELOG_HEADER}\n\n${section}${rest ? `\n${rest}` : ''}`);
+  const section = changelogSection(plan, release, shas);
+  return `${CHANGELOG_HEADER}\n\n${section}${rest ? `\n${rest}` : ''}`;
 }
 
-/** Write the plan into the tree and consume the fragments. Returns the plan. */
+/** Refuse when any path `apply` writes or deletes has uncommitted changes. */
+function assertCleanPaths(root, rels) {
+  const out = git(root, ['status', '--porcelain', '--untracked-files=all', '--', ...rels]).trim();
+  if (out) {
+    throw new ReleaseError(
+      2,
+      `uncommitted changes in paths apply writes, so a rerun could double-bump; commit or discard them first:\n${out}`
+    );
+  }
+}
+
+/**
+ * Write the plan into the tree and consume the fragments. Returns the plan.
+ * All-or-nothing: every input is read, validated and rendered before the
+ * first write, so a refusal leaves the tree exactly as it was.
+ */
 export function applyRelease(root) {
   assertNotShallow(root);
   const plan = computePlan(root);
   if (plan.fragments.length === 0) throw new ReleaseError(3, 'no fragment pending in .changeset/');
+
+  const writes = new Map(); // repo-relative path -> new text
+  const deletes = plan.fragments.map((f) => `.changeset/${f.file}`);
+
+  // Fragment shas first: an uncommitted fragment refuses before anything is read for writing.
+  const shas = new Map(plan.fragments.map((f) => [f.file, fragmentSha(root, f.file)]));
 
   // Manifests: versions and ranges.
   const manifests = new Map();
@@ -448,11 +478,15 @@ export function applyRelease(root) {
     return manifests.get(dir);
   };
   for (const r of plan.releases) {
-    if (r.python) setPyprojectVersion(path.join(root, r.dir, 'pyproject.toml'), r.to);
-    else manifest(r.dir).version = r.to;
+    if (r.python) {
+      const rel = `${r.dir}/pyproject.toml`;
+      writes.set(rel, pyprojectWithVersion(path.join(root, rel), r.to));
+    } else manifest(r.dir).version = r.to;
   }
   for (const w of plan.rewrites) manifest(w.dir)[w.block][w.dep] = w.to;
-  for (const [dir, json] of manifests) writeJson(path.join(root, dir, 'package.json'), json);
+  for (const [dir, json] of manifests) {
+    writes.set(`${dir}/package.json`, `${JSON.stringify(json, null, 2)}\n`);
+  }
 
   // Lockfile, offline (Phase 1 evidence: byte-identical to npm's own output).
   const lockFile = path.join(root, 'package-lock.json');
@@ -460,18 +494,36 @@ export function applyRelease(root) {
     const lock = readJsonForRewrite(lockFile);
     const entries = lock.packages || {};
     for (const r of plan.releases) {
-      if (!r.python && entries[r.dir] && 'version' in entries[r.dir]) entries[r.dir].version = r.to;
+      if (r.python) continue;
+      if (!entries[r.dir] || !('version' in entries[r.dir])) {
+        throw new ReleaseError(
+          2,
+          `package-lock.json has no packages["${r.dir}"].version entry to set; run npm install first`
+        );
+      }
+      entries[r.dir].version = r.to;
     }
     for (const w of plan.rewrites) {
       const block = entries[w.dir]?.[w.block];
-      if (block && w.dep in block) block[w.dep] = w.to;
+      if (!block || !(w.dep in block)) {
+        throw new ReleaseError(
+          2,
+          `package-lock.json packages["${w.dir}"].${w.block} has no "${w.dep}" entry, but ${w.dir}/package.json does; run npm install first`
+        );
+      }
+      block[w.dep] = w.to;
     }
-    writeJson(lockFile, lock);
+    writes.set('package-lock.json', `${JSON.stringify(lock, null, 2)}\n`);
   }
 
-  for (const r of plan.releases) writeChangelog(root, plan, r);
+  for (const r of plan.releases) {
+    writes.set(`${r.dir}/CHANGELOG.md`, changelogText(root, plan, r, shas));
+  }
 
-  for (const frag of plan.fragments) unlinkSync(path.join(root, '.changeset', frag.file));
+  assertCleanPaths(root, [...writes.keys(), ...deletes]);
+
+  for (const [rel, text] of writes) writeFileSync(path.join(root, rel), text);
+  for (const rel of deletes) unlinkSync(path.join(root, rel));
   return plan;
 }
 
@@ -527,14 +579,18 @@ function hasFragments(root, commit) {
 }
 
 /**
- * Is `commit` a release commit, i.e. is its tree `apply(parent)`? Returns the
- * plan applied, or null.
+ * Classify a `chore(release):` commit:
+ *   { kind: 'none' }                     its parent has no pending fragment, so it
+ *                                        is not a release commit of this tool (the
+ *                                        pre-cutover hand releases); reported neither way
+ *   { kind: 'release', plan }            its tree is `apply(parent)`
+ *   { kind: 'unreproducible', parent }   it is not: never tagged
  */
-function releasePlanOf(root, commit) {
+function classifyReleaseCommit(root, commit) {
   const parent = git(root, ['rev-parse', `${commit}^1`], { allowFail: true });
-  if (parent.status !== 0) return null;
+  if (parent.status !== 0) return { kind: 'none' };
   const p = parent.stdout.trim();
-  if (!hasFragments(root, p)) return null;
+  if (!hasFragments(root, p)) return { kind: 'none' };
   const tmp = mkdtempSync(path.join(tmpdir(), 'release-tag-'));
   const wt = path.join(tmp, 'wt');
   git(root, ['worktree', 'add', '--detach', '--quiet', wt, p]);
@@ -543,13 +599,13 @@ function releasePlanOf(root, commit) {
     try {
       plan = applyRelease(wt);
     } catch (e) {
-      if (e instanceof ReleaseError) return null;
+      if (e instanceof ReleaseError) return { kind: 'unreproducible', parent: p };
       throw e;
     }
     git(wt, ['add', '-A']);
     const tree = git(wt, ['write-tree']).trim();
     const want = git(root, ['rev-parse', `${commit}^{tree}`]).trim();
-    return tree === want ? plan : null;
+    return tree === want ? { kind: 'release', plan } : { kind: 'unreproducible', parent: p };
   } finally {
     git(root, ['worktree', 'remove', '--force', wt], { allowFail: true });
     rmSync(tmp, { recursive: true, force: true });
@@ -578,7 +634,7 @@ export function dependencyOrder(entries, depsOf) {
   while (pending.length) {
     const ready = pending
       .filter((e) => depsOf(e).every((d) => !names.has(d) || done.has(d) || d === e.name))
-      .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+      .sort((a, b) => a.order - b.order || cmp(a.name, b.name));
     if (ready.length === 0)
       throw new ReleaseError(2, `dependency cycle among ${pending.map((e) => e.name).join(', ')}`);
     const next = ready[0];
@@ -612,10 +668,21 @@ export async function tagReleases(root, opts) {
     .map((l) => l.split('\t'))
     .filter(([, subject]) => RELEASE_SUBJECT.test(subject));
   const produced = new Map(); // tag -> entry
+  const unreproducible = []; // { sha, tags: [tag set by it] }
   let order = 0;
   for (const [sha] of commits) {
-    const plan = releasePlanOf(root, sha);
-    if (!plan) continue;
+    const verdict = classifyReleaseCommit(root, sha);
+    if (verdict.kind === 'none') continue;
+    if (verdict.kind === 'unreproducible') {
+      const tags = [];
+      for (const p of pkgs) {
+        const v = versionAt(root, sha, p);
+        if (v && v !== versionAt(root, verdict.parent, p)) tags.push(`${tagDir(p.dir)}-v${v}`);
+      }
+      unreproducible.push({ sha, tags });
+      continue;
+    }
+    const { plan } = verdict;
     for (const r of plan.releases) {
       const tag = `${tagDir(r.dir)}-v${r.to}`;
       if (!produced.has(tag))
@@ -637,10 +704,23 @@ export async function tagReleases(root, opts) {
     const v = versionAt(root, ref, p);
     if (!v) continue;
     const tag = `${tagDir(p.dir)}-v${v}`;
-    if (!remoteTags.has(tag) && !produced.has(tag)) preCutover.push(tag);
+    const setByUnreproducible = unreproducible.some((u) => u.tags.includes(tag));
+    if (!remoteTags.has(tag) && !produced.has(tag) && !setByUnreproducible) preCutover.push(tag);
   }
   for (const t of preCutover)
     console.log(`untagged-pre-cutover  ${t}  (no release commit produced it; left alone)`);
+  for (const u of unreproducible) {
+    console.log(
+      `release-commit-not-reproducible ${u.sha.slice(0, 12)} (tree != apply(parent)); not tagged${u.tags.length ? `: sets ${u.tags.join(', ')}` : ''}`
+    );
+  }
+  const refusedUntagged = unreproducible.flatMap((u) => u.tags.filter((t) => !remoteTags.has(t)));
+  if (refusedUntagged.length) {
+    console.error(
+      `refused: ${refusedUntagged.join(', ')} ${refusedUntagged.length === 1 ? 'is' : 'are'} set only by a chore(release) commit that is not apply(parent); cut a fresh release with "npm run release:apply" on current main`
+    );
+    return 4;
+  }
 
   if (toTag.length === 0) {
     console.log('nothing to tag: every version a release commit set already has its tag');
@@ -683,6 +763,11 @@ export async function tagReleases(root, opts) {
   }
 
   const byName = new Map(ordered.map((e) => [e.name, e]));
+  const pushed = [];
+  const reportPushed = () =>
+    console.error(
+      pushed.length ? `tags already pushed: ${pushed.join(', ')}` : 'no tag was pushed'
+    );
   for (const e of ordered) {
     for (const dep of depsOf(e)) {
       const d = byName.get(dep);
@@ -691,11 +776,18 @@ export async function tagReleases(root, opts) {
         console.error(
           `timed out: ${d.name}@${d.version} was not answered by the registry within ${opts.waitSecs}s, so ${e.tag} was not pushed (UNKNOWN)`
         );
+        reportPushed();
         return 5;
       }
     }
-    git(root, ['tag', '-f', e.tag, e.sha]);
-    git(root, ['push', '--quiet', remote, `refs/tags/${e.tag}`]);
+    try {
+      git(root, ['tag', '-f', e.tag, e.sha]);
+      git(root, ['push', '--quiet', remote, `refs/tags/${e.tag}`]);
+    } catch (err) {
+      reportPushed();
+      throw err;
+    }
+    pushed.push(e.tag);
     console.log(`pushed  ${e.tag}  at ${e.sha.slice(0, 12)}`);
   }
 
