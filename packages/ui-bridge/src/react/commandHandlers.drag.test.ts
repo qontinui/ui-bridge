@@ -132,30 +132,6 @@ describe('relay drag → pointer + mouse sequence', () => {
     expect(dropOn).toBe(target);
   });
 
-  it('html5: false suppresses the HTML5 events', async () => {
-    const html5: string[] = [];
-    for (const t of ['dragstart', 'drop'])
-      document.addEventListener(t, () => html5.push(t), { signal: listeners.signal });
-    await executeCommand(
-      'executeElementAction',
-      {
-        id: 'el-handle',
-        request: {
-          action: 'drag',
-          params: {
-            targetPosition: { x: 5, y: 5 },
-            steps: 1,
-            holdDelay: 0,
-            releaseDelay: 0,
-            html5: false,
-          },
-        },
-      },
-      emptyBridge
-    );
-    expect(html5).toEqual([]);
-  });
-
   /** Relay-drags `el-handle` one step to (5, 5), with `extra` merged into its params. */
   async function relayDrag(extra: Record<string, unknown>) {
     return (await executeCommand(
@@ -195,9 +171,12 @@ describe('relay drag → pointer + mouse sequence', () => {
     expect(seen).toEqual(['mousedown', 'dragstart', 'dragover', 'drop', 'dragend']);
   });
 
-  it('html5: 0 suppresses the HTML5 events, as false does', async () => {
+  it.each([
+    ['false', false],
+    ['0', 0],
+  ])('html5 %s suppresses the HTML5 events, and the drag still runs', async (_label, html5) => {
     const seen = recordHtml5();
-    const result = await relayDrag({ html5: 0 });
+    const result = await relayDrag({ html5 });
     expect(result.error).toBeUndefined();
     expect(seen).toEqual(['mousedown']);
   });
