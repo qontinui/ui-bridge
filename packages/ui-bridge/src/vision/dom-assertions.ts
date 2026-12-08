@@ -2587,22 +2587,22 @@ class TabMeasurement {
 
   /**
    * Every element of the page that the hit test cannot see (it computes
-   * `pointer-events: none`) and that paints, with what it paints at a
-   * point: unless it is `visibility: hidden` or `collapse`, a background
-   * colour or image or replaced content anywhere in its box, else its
-   * border, a scrollbar or an inset box-shadow where that frame lies
-   * ({@link frameOf}) and its own text where that text lies; every `::before` / `::after` that computes
-   * `pointer-events: none` and paints ({@link hitHiddenPseudo}), whatever
-   * its element computes; and an open popover's `::backdrop` ({@link
-   * popoverBackdrop}). One walk of the composed tree per request, open
+   * `pointer-events: none`) and that paints, with what it paints at a point:
+   * unless it is `visibility: hidden` or `collapse`, a background colour or
+   * image or replaced content anywhere in its box, else its border, a
+   * scrollbar or an inset box-shadow where that frame lies ({@link frameOf})
+   * and its own text where that text lies; every `::before` / `::after` that
+   * computes `pointer-events: none` and paints ({@link hitHiddenPseudo}),
+   * whatever its element computes; and an open popover's `::backdrop`
+   * ({@link popoverBackdrop}). One walk of the composed tree per request, open
    * shadow roots included, reading each element's computed style, and its
    * pseudo-elements', once; it does not descend into a subtree that renders
-   * nothing (`display: none`), and in one that paints nothing (`opacity:
-   * 0`) it reads only what the top layer lifts out of it ({@link
-   * inTopLayer}) and a popover's backdrop, which its opacity does not fade.
-   * Only a request that measures contrast walks it. Each layer's bounds —
-   * its box, and its own text's line boxes, which may overflow it — are read
-   * once, at the first point tested against it.
+   * nothing (`display: none`), and in one that paints nothing (`opacity: 0`)
+   * it reads only what the top layer lifts out of it ({@link inTopLayer}) and
+   * a popover's backdrop, which its opacity does not fade. Only a request that
+   * measures contrast walks it. Each layer's bounds — its box, and its own
+   * text's line boxes, which may overflow it — are read once, at the first
+   * point tested against it.
    */
   private hitHiddenLayers(): readonly HitHidden[] {
     if (this.hitHidden) return this.hitHidden;
@@ -2710,14 +2710,14 @@ class TabMeasurement {
   }
 
   /**
-   * `el`'s `::before` / `::after` as a layer the hit test cannot see: one
-   * that computes `pointer-events: none`, is not `visibility: hidden` or
-   * `collapse` or at `opacity: 0`, and paints a background colour or
-   * image, glyphs or a frame ({@link hasFrame}). Where the computed style pins its box down (a
-   * 2D transform included) it is read in that box, at the point `p` maps to
-   * — a frame alone only where it lies there. One in normal flow is read
-   * where it can reach ({@link flowReach}); elsewhere anywhere in `el`'s
-   * box, which one moved by a 3D transform usually stays near.
+   * `el`'s `::before` / `::after` as a layer the hit test cannot see: one that
+   * computes `pointer-events: none`, is not `visibility: hidden` or `collapse`
+   * or at `opacity: 0`, and paints a background colour or image, glyphs or a
+   * frame ({@link hasFrame}). Where the computed style pins its box down (a 2D
+   * transform included) it is read in that box, at the point `p` maps to — a
+   * frame alone only where it lies there. One in normal flow is read where it
+   * can reach ({@link flowReach}); elsewhere anywhere in `el`'s box, which one
+   * moved by a 3D transform usually stays near.
    */
   private hitHiddenPseudo(el: Element, which: '::before' | '::after'): HitHidden | null {
     const ps = this.pseudoStyle(el, which);
