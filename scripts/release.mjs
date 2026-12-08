@@ -629,19 +629,28 @@ function versionAt(root, commit, pkg) {
 
 /** Order entries so each package's runtime dependencies are pushed first. */
 export function dependencyOrder(entries, depsOf) {
-  const names = new Set(entries.map((e) => e.name));
+  // An entry is ready once every pending version it may need is out: each
+  // runtime dependency's versions from its own release commit or an earlier
+  // one (`index` is the release commit's position), and its own package's
+  // earlier versions. Readiness is per version,
+  // not per name, because one run can carry several versions of a package.
   const pending = [...entries];
-  const done = new Set();
   const out = [];
+  const blockedBy = (e) =>
+    pending.some(
+      (p) =>
+        p !== e &&
+        ((p.name === e.name && p.index < e.index) ||
+          (p.name !== e.name && p.index <= e.index && depsOf(e).includes(p.name)))
+    );
   while (pending.length) {
     const ready = pending
-      .filter((e) => depsOf(e).every((d) => !names.has(d) || done.has(d) || d === e.name))
+      .filter((e) => !blockedBy(e))
       .sort((a, b) => a.order - b.order || cmp(a.name, b.name));
     if (ready.length === 0)
       throw new ReleaseError(2, `dependency cycle among ${pending.map((e) => e.name).join(', ')}`);
     const next = ready[0];
     out.push(next);
-    done.add(next.name);
     pending.splice(pending.indexOf(next), 1);
   }
   return out;
@@ -836,7 +845,17 @@ export async function tagReleases(root, opts) {
     return refusing ? 4 : 0;
   }
 
-  const byName = new Map(ordered.map((e) => [e.name, e]));
+  // Several untagged versions of one package can be pending at once (two
+  // release commits with no `tag` run between them, or older versions held
+  // with a refused package). A dependent waits on the version of each
+  // dependency placed nearest before it in `ordered`, never on the newest one,
+  // which may not have been pushed yet.
+  const dependencyOf = (e, dep) => {
+    for (let i = ordered.indexOf(e) - 1; i >= 0; i--) {
+      if (ordered[i].name === dep) return ordered[i];
+    }
+    return undefined;
+  };
   const pushed = [];
   const reportPushed = () =>
     console.error(
@@ -844,8 +863,8 @@ export async function tagReleases(root, opts) {
     );
   for (const e of ordered) {
     for (const dep of depsOf(e)) {
-      const d = byName.get(dep);
-      if (!d || d === e) continue;
+      const d = dependencyOf(e, dep);
+      if (!d) continue;
       if (!(await waitPublished(d, opts))) {
         console.error(
           `timed out: ${d.name}@${d.version} was not answered by the registry within ${opts.waitSecs}s, so ${e.tag} was not pushed (UNKNOWN)`

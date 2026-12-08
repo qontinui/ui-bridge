@@ -43,7 +43,7 @@ const HEADER =
   '<!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->';
 
 /** The plan's Phase 2 case list. A case missing from the run fails it. */
-const CASES = ['1', '2', '3', '4', '5', '5b', '6', '7', '8', '9'];
+const CASES = ['1', '2', '3', '4', '5', '5b', '6', '7', '8', '9', '10'];
 
 const ENV = {
   ...process.env,
@@ -752,6 +752,60 @@ test(
     assert.equal(u.status, 5, `unknown: exit ${u.status}: ${u.stderr}${u.stdout}`);
     assert.match(u.stdout, /ui-bridge-python@0\.5\.1 NOT answered by PyPI/);
     assert.match(u.stderr, /refused: ui-bridge-v0\.85\.0 /);
+  }
+);
+
+test(
+  '10',
+  'tag: two untagged releases of one package; each dependent waits on its own version',
+  () => {
+    // Two release commits land with no `tag` run between them. The registry
+    // stub answers a version only once its tag is on the remote, which is what
+    // publish.yml does, so a dependent waiting on the newer, unpushed version of
+    // its dependency times out (exit 5) instead of being tagged.
+    const fx = tagFixture('case10');
+    fragment(fx.root, 'second.md', [
+      '"@qontinui/ui-bridge": minor',
+      '"@qontinui/ui-bridge-server": patch',
+    ]);
+    apply(fx.root);
+    const second = commitAll(fx.root, 'chore(release): second');
+    sh(fx.root, 'git', ['push', '-q', 'origin', 'main']);
+
+    const byTag = path.join(TMP, 'tag-gated-view.mjs');
+    writeFileSync(
+      byTag,
+      [
+        "import { execFileSync } from 'node:child_process';",
+        'const a = process.argv.slice(2);',
+        "const [name, version] = a[1] === 'version' ? [a[0].slice(0, a[0].lastIndexOf('@')), a[0].slice(a[0].lastIndexOf('@') + 1)] : [a[0], a[1]];",
+        "const tags = execFileSync('git', ['ls-remote', '--tags', process.env.STUB_REMOTE], { encoding: 'utf8' });",
+        "const tag = `${name.slice(name.lastIndexOf('/') + 1)}-v${version}`;",
+        "if (!tags.split('\\n').some((l) => l.endsWith(`refs/tags/${tag}`))) process.exit(1);",
+        'console.log(version);',
+        '',
+      ].join('\n')
+    );
+    const env = {
+      ...fx.env,
+      RELEASE_NPM_VIEW: `${process.execPath} ${byTag}`,
+      RELEASE_PYPI_VIEW: `${process.execPath} ${byTag}`,
+      RELEASE_WAIT_SECS: '2',
+      STUB_REMOTE: fx.remote,
+    };
+    const r = release(fx.root, ['tag'], env);
+    assert.equal(r.status, 0, `tag exited ${r.status}: ${r.stderr}${r.stdout}`);
+    const pushed = [...r.stdout.matchAll(/^pushed {2}(\S+)/gm)].map((m) => m[1]);
+    assert.deepEqual(pushed, [
+      'ui-bridge-headless-v0.10.0',
+      'ui-bridge-v0.85.0',
+      'ui-bridge-server-v0.10.1',
+      'ui-bridge-v0.86.0',
+      'ui-bridge-server-v0.10.2',
+    ]);
+    const tags = remoteTags(fx.remote);
+    assert.equal(tags.get('ui-bridge-server-v0.10.1'), fx.landed);
+    assert.equal(tags.get('ui-bridge-server-v0.10.2'), second);
   }
 );
 
