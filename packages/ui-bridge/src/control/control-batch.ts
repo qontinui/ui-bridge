@@ -119,6 +119,7 @@ import {
   type ElementActionRequest,
 } from '../react/element-command-payload';
 import type { ComponentActionRequest } from './types';
+import { MAX_ACTION_WAIT_TIMEOUT_MS, readWaitOptions, resolveWaitOptions } from './action-wait';
 
 // ============================================================================
 // Types
@@ -312,16 +313,28 @@ export const CONTROL_BATCH_STEP_SHAPE =
 export const MAX_BATCH_WAIT_MS = 60_000;
 
 /**
- * The most a whole batch may plan to wait, summed over its `wait` steps, in
- * milliseconds. A batch holds its tab for its whole run, and a relayed batch
- * answers inside ONE relay command; per-step capping alone lets a batch of
- * many capped waits sleep without bound. The planned total is checked before
- * any step runs. (The relay's own command budget, `CommandRelay.commandBudgetMs`,
- * is per relay and is not visible in the page, so this is the page's bound.)
- * The cap covers `wait` steps only: an `action` or `componentAction` step adds
- * nothing to it, and a `componentAction` step's own `timeoutMs` is bounded only
- * by the executor's clamp (`MAX_ACTION_TIMEOUT_MS`, `core/abortable.ts`) or left
- * out, so a batch of such steps can still hold its tab for as long as they run.
+ * The most a whole batch may plan to wait, in milliseconds, summed over its
+ * `wait` steps' `ms` and its `action` steps' `waitOptions.timeout` — the
+ * resolved one, so an action step with `waitOptions` but no `timeout` counts
+ * the default (`DEFAULT_WAIT_OPTIONS`, `./action-wait.ts`); one without
+ * `waitOptions` (`null` included), or with one the wire doors refuse — malformed
+ * or past `MAX_ACTION_WAIT_TIMEOUT_MS` (refused as that step when it runs) — counts
+ * nothing. An action wait counts at its full timeout, the most it may take,
+ * even where it ends sooner or does not run (a page-sentinel scroll). A batch
+ * holds its tab for its whole run, and a relayed batch answers inside ONE relay
+ * command; per-step capping alone lets a batch of many capped waits sleep
+ * without bound. The planned total is checked before any step runs.
+ *
+ * This is the bound on the HTTP door. A batch run through the React relay
+ * (`react/commandHandlers.ts` `controlBatch`) must fit ONE relayed command.
+ * So that door passes the tighter `MAX_ACTION_WAIT_TIMEOUT_MS` as
+ * `maxTotalWaitMs`: the runner's relayed-command budget less a second for the
+ * rest of the command (qontinui-runner `src-tauri/src/mcp/command_relay.rs`).
+ *
+ * A `componentAction`
+ * step adds nothing to it: its own `timeoutMs` is bounded only by the
+ * executor's clamp (`MAX_ACTION_TIMEOUT_MS`, `core/abortable.ts`) or left out,
+ * so a batch of such steps can still hold its tab for as long as they run.
  */
 export const MAX_BATCH_TOTAL_WAIT_MS = 60_000;
 
@@ -555,12 +568,29 @@ function readStep(raw: unknown, index: number): ControlBatchParsedStep {
   );
 }
 
+/** What one step adds to the batch's planned wait — see {@link MAX_BATCH_TOTAL_WAIT_MS}. */
+function plannedStepWaitMs(step: ControlBatchParsedStep): number {
+  if (step.kind === 'wait') return step.ms;
+  if (step.kind !== 'action') return 0;
+  const reading = readWaitOptions(step.payload.request.waitOptions, {
+    maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS,
+  });
+  if (!reading.ok || reading.waitOptions === undefined) return 0;
+  return resolveWaitOptions(reading.waitOptions).timeout;
+}
+
 /**
- * Read a `controlBatch` payload. Refuses only a payload that carries no usable
- * step array; a malformed STEP is read as an `invalid` step that fails on its
- * own when the batch runs.
+ * Read a `controlBatch` payload. Refuses a payload that carries no usable
+ * step array, or whose planned wait exceeds `maxTotalWaitMs` (default
+ * {@link MAX_BATCH_TOTAL_WAIT_MS}; the relay passes its own tighter bound). A
+ * malformed STEP is read as an `invalid` step that fails on its own when the
+ * batch runs.
  */
-export function readControlBatchRequest(payload: unknown): ControlBatchReading {
+export function readControlBatchRequest(
+  payload: unknown,
+  limits: { readonly maxTotalWaitMs?: number } = {}
+): ControlBatchReading {
+  const maxTotalWaitMs = limits.maxTotalWaitMs ?? MAX_BATCH_TOTAL_WAIT_MS;
   if (!isPlainObject(payload)) {
     return {
       ok: false,
@@ -583,14 +613,11 @@ export function readControlBatchRequest(payload: unknown): ControlBatchReading {
   }
   const flag = STOP_FLAG_KEYS.map((k) => payload[k]).find((v) => typeof v === 'boolean');
   const steps = rawSteps.map((raw, index) => readStep(raw, index));
-  const plannedWaitMs = steps.reduce(
-    (sum, step) => (step.kind === 'wait' ? sum + step.ms : sum),
-    0
-  );
-  if (plannedWaitMs > MAX_BATCH_TOTAL_WAIT_MS) {
+  const plannedWaitMs = steps.reduce((sum, step) => sum + plannedStepWaitMs(step), 0);
+  if (plannedWaitMs > maxTotalWaitMs) {
     return {
       ok: false,
-      message: `controlBatch request refused: its wait steps total ${plannedWaitMs} ms, more than the ${MAX_BATCH_TOTAL_WAIT_MS} ms one batch may wait. Expected ${CONTROL_BATCH_REQUEST_SHAPE}.`,
+      message: `controlBatch request refused: its waits (wait steps and action steps' waitOptions timeouts) total ${plannedWaitMs} ms, more than the ${maxTotalWaitMs} ms one batch may wait. Expected ${CONTROL_BATCH_REQUEST_SHAPE}.`,
     };
   }
   return {

@@ -50,9 +50,12 @@ const commandHandlersSrc = readFileSync(resolve(here, '../react/commandHandlers.
  * only together with the relay call sites it counts: a drop with no relay
  * route removed means the extraction lost sight of a call shape.
  */
-const RELAYED_ACTION_COUNT = 154;
+const RELAYED_ACTION_COUNT = 156;
 
-/** The relay wrappers in the SDK — functions that forward their first parameter to `queueCommand`. */
+/**
+ * The relay wrappers in the SDK — functions that forward their first parameter
+ * to `queueCommand`, or to another relay wrapper.
+ */
 const RELAY_WRAPPERS = [
   'server/relay-handlers.ts:liveRelayRead',
   'server/relay-handlers.ts:relayCommand',
@@ -121,11 +124,19 @@ function extractRelayedActions(): {
     const at = (node: ts.Node) =>
       `${rel}:${sf.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
 
-    // Pass 1: the wrappers, by what they do.
+    // Pass 1: the wrappers, by what they do. A wrapper may forward to
+    // another wrapper rather than to `queueCommand` itself
+    // (`relayWithFallback` over `liveRelayRead`), so repeat until no new
+    // wrapper turns up.
     const local = new Set<string>();
     const forwarding = new Set<ts.Node>();
     const findWrappers = (node: ts.Node): void => {
-      if (ts.isCallExpression(node) && isQueueCommand(node.expression)) {
+      if (
+        ts.isCallExpression(node) &&
+        !forwarding.has(node) &&
+        (isQueueCommand(node.expression) ||
+          (ts.isIdentifier(node.expression) && local.has(node.expression.text)))
+      ) {
         const action = node.arguments[0];
         if (action && ts.isIdentifier(action)) {
           let fn: ts.Node | undefined = node.parent;
@@ -133,15 +144,20 @@ function extractRelayedActions(): {
           const first = fn && ts.isFunctionLike(fn) ? fn.parameters[0] : undefined;
           const name = fn && ts.isFunctionLike(fn) ? functionName(fn) : undefined;
           if (first && ts.isIdentifier(first.name) && first.name.text === action.text && name) {
-            local.add(name);
             forwarding.add(node);
-            wrappers.push(`${rel}:${name}`);
+            if (!local.has(name)) {
+              local.add(name);
+              wrappers.push(`${rel}:${name}`);
+            }
           }
         }
       }
       ts.forEachChild(node, findWrappers);
     };
-    findWrappers(sf);
+    for (let known = -1; known !== local.size; ) {
+      known = local.size;
+      findWrappers(sf);
+    }
 
     // Pass 2: every relay call site and its action literal.
     const collect = (node: ts.Node): void => {
@@ -268,7 +284,7 @@ describe('relay ↔ commandHandlers drift guard · every relayed action has a br
     ]);
   });
 
-  it('finds the relay wrappers by what they do: forward their first parameter to queueCommand', () => {
+  it('finds the relay wrappers by what they do: forward their first parameter to queueCommand or a wrapper', () => {
     expect(relayed.wrappers).toEqual(RELAY_WRAPPERS);
   });
 

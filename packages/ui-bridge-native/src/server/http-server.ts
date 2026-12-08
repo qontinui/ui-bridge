@@ -268,6 +268,8 @@ const WS_ROUTES: readonly WsRoute[] = [
   { pattern: 'design/style-guide', handler: 'clearStyleGuide', httpMethods: ['DELETE'] },
   { pattern: 'design/style-guide/infer', handler: 'inferStyleGuide', httpMethods: ['POST'] },
   { pattern: 'design/tokens/drift', handler: 'diffDesignTokens', httpMethods: ['POST'] },
+  { pattern: 'design/compare', handler: 'compareDesigns', httpMethods: ['POST'] },
+  { pattern: 'design/style-fingerprint', handler: 'styleFingerprint', httpMethods: ['POST'] },
 
   // Quality Evaluation
   { pattern: 'design/evaluate', handler: 'evaluateQuality', httpMethods: ['POST'] },
@@ -454,6 +456,8 @@ const HANDLER_DESCRIPTIONS: Record<string, string> = {
   clearStyleGuide: 'Unload the style guide',
   inferStyleGuide: 'Infer a draft style guide and token inventory from element styles',
   diffDesignTokens: 'Report drift between element styles and declared design tokens',
+  compareDesigns: 'Compare a target page with a reference, dimension by dimension (no total)',
+  styleFingerprint: 'A per-component style vector, and its distance to another',
   evaluateQuality: 'Score the current UI against a quality context',
   getQualityContexts: 'List available quality evaluation contexts',
   saveBaseline: 'Save a quality baseline snapshot',

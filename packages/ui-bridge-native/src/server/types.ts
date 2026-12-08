@@ -470,6 +470,16 @@ export const UI_BRIDGE_NATIVE_ROUTES: Record<string, RouteDefinition> = {
     path: '/ui-bridge/design/tokens/drift',
     description: 'Report drift between element styles and declared design tokens',
   },
+  DESIGN_COMPARE: {
+    method: 'POST',
+    path: '/ui-bridge/design/compare',
+    description: 'Compare a target page with a reference, dimension by dimension (no total)',
+  },
+  DESIGN_STYLE_FINGERPRINT: {
+    method: 'POST',
+    path: '/ui-bridge/design/style-fingerprint',
+    description: 'A per-component style vector, and its distance to another',
+  },
 
   // Quality Evaluation
   DESIGN_EVALUATE: {
@@ -864,6 +874,8 @@ export interface NativeServerHandlers {
   clearStyleGuide: HandlerFunction<{ cleared: boolean }>;
   inferStyleGuide: HandlerFunction<unknown>;
   diffDesignTokens: HandlerFunction<unknown>;
+  compareDesigns: HandlerFunction<unknown>;
+  styleFingerprint: HandlerFunction<unknown>;
 
   // Quality Evaluation
   evaluateQuality: HandlerFunction<unknown>;

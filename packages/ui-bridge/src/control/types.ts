@@ -1134,9 +1134,10 @@ export interface SendKeysAction {
  * Drag action parameters
  *
  * Drags the source element to a target element or position by dispatching
- * a sequence of mouse events: mousedown → mousemove × N → mouseup.
+ * pointer and mouse event pairs: pointerdown/mousedown → pointermove/mousemove
+ * × N → pointerup/mouseup (the pointer half only where `PointerEvent` exists).
  * Optionally dispatches HTML5 drag events (dragstart, dragover, drop, dragend)
- * for applications that listen to those instead of mouse events.
+ * for applications that listen to those instead.
  */
 export interface DragAction {
   /** Target element to drag to (resolved via registry or DOM query) */
@@ -1162,8 +1163,9 @@ export interface DragAction {
   targetOffset?: { x: number; y: number };
   /**
    * Modifier keys held for the whole drag: set on every pointer and mouse
-   * event of the sequence (a shift-drag, a ctrl-drag that copies). The HTML5
-   * `dragstart`/`dragover`/`drop`/`dragend` events do not carry them.
+   * event of the sequence (a shift-drag, a ctrl-drag that copies), and on the
+   * HTML5 `dragstart`/`dragover`/`drop`/`dragend` events that `html5` adds. A
+   * flag not named, or not exactly `true`, is not held.
    */
   modifiers?: KeyModifiers;
   /** Number of intermediate move steps — each is a pointermove + mousemove pair (default: 10) */
@@ -1178,7 +1180,11 @@ export interface DragAction {
   holdDelay?: number;
   /** Delay in ms after mouseup (default: 50) */
   releaseDelay?: number;
-  /** Also dispatch HTML5 drag events (dragstart/dragover/drop/dragend) alongside mouse events (default: false) */
+  /**
+   * Also dispatch HTML5 drag events (dragstart/dragover/drop/dragend) alongside
+   * the pointer and mouse events, where `DragEvent` exists (default: false). The
+   * React relay defaults it to true, so send `false` there to turn them off.
+   */
   html5?: boolean;
 }
 
@@ -1192,10 +1198,10 @@ export interface MouseAction {
   /**
    * Modifier keys held for the whole action: `ctrlKey`, `shiftKey`, `altKey`
    * and `metaKey` are set on every pointer and mouse event it dispatches, and
-   * every flag not named here is false. Read by every pointer verb. Which
-   * button is pressed is the verb's: `click`, `doubleClick` and `hoverClick`
-   * press the primary, `rightClick` the secondary and `middleClick` the
-   * auxiliary.
+   * every flag not named here, or not exactly `true`, is false. Read by every
+   * pointer verb. Which button is pressed is the verb's: `click`,
+   * `doubleClick` and `hoverClick` press the primary, `rightClick` the
+   * secondary and `middleClick` the auxiliary.
    */
   modifiers?: KeyModifiers;
   /**

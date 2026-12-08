@@ -18,7 +18,15 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { canonicalBlock, frozenFailures, makeTagReader } = require('./check-dep-ranges.cjs');
+const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const {
+  canonicalBlock,
+  frozenFailures,
+  makeTagReader,
+  readFragmentLevels,
+} = require('./check-dep-ranges.cjs');
 
 let failed = 0;
 let passed = 0;
@@ -90,7 +98,50 @@ test('a changed internal floor fails, naming the package, version, tag and both 
   assert.match(f.reason, /released as ui-bridge-headless-v0\.7\.0/);
   assert.match(f.reason, /"@qontinui\/ui-bridge-cli-args":">=0\.1\.0 <1"/);
   assert.match(f.reason, /"@qontinui\/ui-bridge-cli-args":">=0\.3\.0 <1"/);
-  assert.match(f.fix, /bump @qontinui\/ui-bridge-headless to the next version \(above 0\.7\.0\)/);
+  assert.match(
+    f.fix,
+    /add \.changeset\/<topic>\.md with the frontmatter line "@qontinui\/ui-bridge-headless": patch/
+  );
+  assert.doesNotMatch(f.fix, /bump/);
+});
+
+// Case 13 (plan 2026-12-08-ui-bridge-feature-prs-hand-bump-the-package-version-so-concurrent-prs-conflict,
+// Phase 3): a fragment that releases the package exempts the change, because
+// the release moves it to a new version; without one the failure names the
+// fragment fix (the test above).
+test('case 13: a changed floor passes when a fragment names the package at a release level', () => {
+  const { read } = reader({ state: 'tagged', tag: 'ui-bridge-headless-v0.7.0', json: RELEASED });
+  for (const level of ['patch', 'minor', 'major']) {
+    const levels = new Map([['@qontinui/ui-bridge-headless', level]]);
+    assert.deepEqual(
+      frozenFailures(WHERE, DIR, SOURCE, read, levels),
+      [],
+      `a ${level} fragment did not exempt the change`
+    );
+  }
+  // A fragment naming a DIFFERENT package does not exempt this one.
+  const other = new Map([['@qontinui/ui-bridge', 'minor']]);
+  assert.equal(frozenFailures(WHERE, DIR, SOURCE, read, other).length, 1);
+  // A fragment does not turn an UNKNOWN tag into a pass.
+  const unknown = reader({ state: 'unknown', tag: 'ui-bridge-headless-v0.7.0', detail: 'x' });
+  const levels = new Map([['@qontinui/ui-bridge-headless', 'patch']]);
+  assert.equal(frozenFailures(WHERE, DIR, SOURCE, unknown.read, levels).length, 1);
+});
+
+test('case 13: readFragmentLevels reads the highest level per package, skipping README.md', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dep-ranges-fragments-'));
+  try {
+    writeFileSync(join(dir, 'README.md'), '---\n"@qontinui/ui-bridge-native": major\n---\n');
+    writeFileSync(join(dir, 'a.md'), '---\n"@qontinui/ui-bridge-headless": patch\n---\n\nA.\n');
+    writeFileSync(join(dir, 'b.md'), "---\n'@qontinui/ui-bridge-headless': minor\n---\n\nB.\n");
+    writeFileSync(join(dir, 'c.md'), '---\n"@qontinui/ui-bridge": huge\n---\n');
+    writeFileSync(join(dir, 'd.md'), '---\n---\n\nDocs only.\n');
+    const levels = readFragmentLevels(dir);
+    assert.deepEqual(Object.fromEntries(levels), { '@qontinui/ui-bridge-headless': 'minor' });
+    assert.equal(readFragmentLevels(join(dir, 'absent')).size, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('a block present in the source but absent from the release fails', () => {

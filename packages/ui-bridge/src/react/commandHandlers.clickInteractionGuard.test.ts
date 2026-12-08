@@ -9,7 +9,7 @@
  * and reported `success: true`, while the element published `enabled: false`,
  * the relay's own wait-for `clickable` never resolved on it, and the HTTP
  * executor refused the same click. Both actors now call the one
- * `getClickRefusal` verdict (`control/action-executor.ts`), whose fold is
+ * `getClickRefusal` verdict (`control/action-wait.ts`), whose fold is
  * `core/a11y`'s `isInteractionBlocked`.
  *
  * The matrix pins relay-click-refused === `!state.enabled` for every fixture,

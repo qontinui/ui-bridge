@@ -10,6 +10,8 @@ import type {
   RegisteredComponent,
   Workflow,
   ElementState,
+  GeometryPointerTarget,
+  GeometryPointerVerb,
   GeometryReading,
   ElementType,
   StandardAction,
@@ -35,6 +37,7 @@ import type {
   ElementLogEntry,
   SnapshotEnrichers,
   SnapshotEnricher,
+  PointResolver,
   ElementBbox,
   IREffect,
 } from './types';
@@ -96,6 +99,7 @@ import {
 } from './a11y';
 import { serializeElementCustomActions } from './element-actions';
 import {
+  GEOMETRY_POINTER_VERBS,
   GEOMETRY_TAG_NAME,
   geometryBbox,
   geometryElementState,
@@ -639,6 +643,16 @@ export class UIBridgeRegistry {
   private idleSignals = new Map<string, IdleSignal>();
   private idleSignalListeners = new Set<IdleSignalRegistryListener>();
 
+  // ── Point resolvers ───────────────────────────────────────────────────────
+  // What a producer that draws its own entities (a 3D scene, say) answers for
+  // "which of my geometry rows is drawn at this client point", keyed by the
+  // host node the entities are drawn in. The interaction recorder asks it for
+  // a click inside the host (`recording/pointer-attribution.ts`). One wrapper
+  // per registration, so a later registration on the same host wins and each
+  // disposer removes only its own. Like the idle signals, NOT reset by
+  // `clear()`: the producer that registered one owns its life.
+  private pointResolvers: Array<{ host: HTMLElement; resolve: PointResolver }> = [];
+
   constructor(options: RegistryOptions = {}) {
     this.options = options;
     this.__instanceTag = Math.random().toString(36).slice(2, 8);
@@ -836,6 +850,75 @@ export class UIBridgeRegistry {
       this.idleSignals.delete(signal.name);
       this.notifyIdleSignalListeners({ type: 'unregistered', signal });
     };
+  }
+
+  // ============================================================================
+  // Point resolvers
+  // ============================================================================
+
+  /**
+   * Answer, for a pointer event inside `host`, which geometry row is drawn at
+   * the event's client point: `resolve(clientX, clientY)` returns that row's
+   * id, or `null` for "no entity here". The row must be drawn in `host` (its
+   * `element` is `host` or an ancestor of it); a click on a registered DOM
+   * control inside `host` keeps that control's attribution. So register on
+   * the drawing surface itself (the canvas), not on a wrapper that also holds
+   * the canvas as a registered row. The interaction recorder asks it for a
+   * click whose target sits inside `host`, so a human's click on a canvas is
+   * recorded against the entity under the pointer rather than the canvas.
+   *
+   * Several hosts may register; the innermost host that contains the event
+   * target wins, and on one host the latest registration wins. Returns the
+   * unregistration, which is idempotent and removes only this registration.
+   *
+   * @example
+   * ```ts
+   * const dispose = registry.registerPointResolver(canvas, (x, y) =>
+   *   pickEntityAt(x, y) // 'scene:city:plot-3' or null
+   * );
+   * ```
+   */
+  registerPointResolver(host: HTMLElement, resolve: PointResolver): () => void {
+    const entry = { host, resolve };
+    this.pointResolvers.push(entry);
+    return () => {
+      const i = this.pointResolvers.indexOf(entry);
+      if (i >= 0) this.pointResolvers.splice(i, 1);
+    };
+  }
+
+  /**
+   * The point resolver for an event whose target is `target`: the one
+   * registered on the innermost host that contains it (the target itself
+   * included), the latest on that host, or `undefined` when no host with a
+   * resolver contains it.
+   */
+  getPointResolverFor(target: Node): { host: HTMLElement; resolve: PointResolver } | undefined {
+    if (this.pointResolvers.length === 0) return undefined;
+    for (let node: Node | null = target; node; node = node.parentNode) {
+      for (let i = this.pointResolvers.length - 1; i >= 0; i--) {
+        const entry = this.pointResolvers[i];
+        if (entry.host === node) return { host: entry.host, resolve: entry.resolve };
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * The point resolvers registered on hosts strictly inside `node`, latest
+   * first: how a pointer event dispatched on a geometry row's own host (a
+   * wrapper that holds the scene's canvas) reaches the resolver of the canvas
+   * it holds. Each entry is a copy; the registration itself is not exposed.
+   */
+  getPointResolversWithin(node: Node): { host: HTMLElement; resolve: PointResolver }[] {
+    const found: { host: HTMLElement; resolve: PointResolver }[] = [];
+    for (let i = this.pointResolvers.length - 1; i >= 0; i--) {
+      const entry = this.pointResolvers[i];
+      if (entry.host !== node && node.contains(entry.host)) {
+        found.push({ host: entry.host, resolve: entry.resolve });
+      }
+    }
+    return found;
   }
 
   /** The idle signals registered on this registry, in registration order. */
@@ -1443,10 +1526,19 @@ export class UIBridgeRegistry {
        * state read. Nothing about the element is read off the host except
        * the §4.6 redaction boundary it sits in: its `tagName`, identifier,
        * stable ref, role and accessible name come from `id`, `label` and
-       * `role`; its type defaults to `'custom'` and its verbs to none.
+       * `role`; its type defaults to `'custom'` and its verbs to none (the
+       * six pointer verbs when `pointerTarget` is given).
        * Unregister it with `skipRemountCache: true`.
        */
       geometry?: () => GeometryReading;
+      /**
+       * The pointer reader of a geometry-backed element (see
+       * {@link RegisteredElement.pointerTarget}): where on the host each
+       * pointer verb lands, or why it cannot. Only with `geometry`; passing it
+       * without one throws. With it, and no declared `actions`, the row
+       * advertises the six pointer verbs instead of none.
+       */
+      pointerTarget?: (verb: GeometryPointerVerb) => GeometryPointerTarget;
       /**
        * What a geometry-backed element is in its app's domain (`plot`,
        * `building`, …). Read only with `geometry`; ignored on a DOM row.
@@ -1465,6 +1557,12 @@ export class UIBridgeRegistry {
     // its identifier, its state or its remount fingerprint. Its verbs default
     // to none: a host-inferred list would advertise the canvas's DOM verbs.
     const geometry = options.geometry;
+    const pointerTarget = options.pointerTarget;
+    if (pointerTarget && !geometry) {
+      throw new Error(
+        `registerElement(${id}): pointerTarget is a geometry element's pointer reader; pass it with geometry`
+      );
+    }
     const type = options.type ?? (geometry ? 'custom' : inferElementType(element));
     // A declared list is served as declared. An inferred one is re-inferred on
     // every read (the `actions` accessor below), because the verbs follow the
@@ -1472,7 +1570,14 @@ export class UIBridgeRegistry {
     // a late-enabled widget) makes `focus` dispatch, and the runner refuses any
     // verb a row does not advertise before the SDK sees it. Frozen at
     // registration, the row would lose a verb that works.
-    let declaredActions = options.actions ?? (geometry ? [] : undefined);
+    // A geometry row with a pointer reader advertises the six verbs it
+    // dispatches at the reader's point (plan
+    // 2026-12-06-game-bridge-followups-scene-adapter D4), so the runner does
+    // not refuse them before the SDK sees them; without one it dispatches
+    // none of them.
+    let declaredActions =
+      options.actions ??
+      (geometry ? (pointerTarget ? [...GEOMETRY_POINTER_VERBS] : []) : undefined);
 
     // Resolve the owning window. Default ("main") elements leave the
     // serialized `windowLabel` undefined so single-window snapshots are
@@ -1567,6 +1672,7 @@ export class UIBridgeRegistry {
         ? () => geometryIdentifier(registered.id)
         : () => createElementIdentifier(element),
       ...(geometry ? { geometry } : {}),
+      ...(pointerTarget ? { pointerTarget } : {}),
       ...(geometry && options.entityKind !== undefined ? { entityKind: options.entityKind } : {}),
       registeredAt: Date.now(),
       mounted: true,

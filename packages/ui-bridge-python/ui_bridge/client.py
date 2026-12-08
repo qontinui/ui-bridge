@@ -716,7 +716,7 @@ class UIBridgeClient:
         steps: int | None = None,
         hold_delay: int | None = None,
         release_delay: int | None = None,
-        html5: bool = False,
+        html5: bool | None = None,
         modifiers: Sequence[Modifier] | None = None,
     ) -> ActionResponse:
         """Drag an element to a target.
@@ -731,10 +731,14 @@ class UIBridgeClient:
             target_offset: Where the drag ends, (x, y) in CSS px from the
                 target element's top-left; the centre when unset (not read
                 with target_position)
-            steps: Number of intermediate mousemove steps (default: 10)
+            steps: Number of intermediate move steps, each a pointermove +
+                mousemove pair (default: 10)
             hold_delay: Delay in ms between mousedown and first move (default: 100)
             release_delay: Delay in ms after mouseup (default: 50)
-            html5: Also dispatch HTML5 drag events (default: False)
+            html5: Also dispatch HTML5 drag events (dragstart, dragover,
+                drop, dragend). Unset, it is not sent and the executor's
+                default applies: off, but on over the React relay. True or
+                False is sent as given, so False turns them off there too.
             modifiers: Modifier keys ("ctrl", "shift", "alt", "meta") held for
                 every event of the drag
 
@@ -761,8 +765,8 @@ class UIBridgeClient:
             params["holdDelay"] = hold_delay
         if release_delay is not None:
             params["releaseDelay"] = release_delay
-        if html5:
-            params["html5"] = True
+        if html5 is not None:
+            params["html5"] = html5
         flags = modifier_params(modifiers)
         if flags:
             params["modifiers"] = flags

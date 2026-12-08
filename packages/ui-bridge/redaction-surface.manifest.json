@@ -42,9 +42,7 @@
     "packages/ui-bridge/src/density/**/*.ts",
     "packages/ui-bridge/src/density/__tests__/**"
   ],
-  "globallyIgnoredSources": [
-    "packages/ui-bridge/src/diagnostics/codes.generated.ts"
-  ],
+  "globallyIgnoredSources": ["packages/ui-bridge/src/diagnostics/codes.generated.ts"],
   "layer1Selectors": [
     "BinaryExpression[operator='in'][left.value='disabled']",
     "CallExpression > MemberExpression[property.name=/^(split|toLowerCase|toUpperCase|trim|indexOf|includes|replace|replaceAll|match|startsWith|endsWith|substring|slice|charAt)$/] > MemberExpression[property.name='className']",
@@ -296,12 +294,14 @@
     "POST /control/workflow/:id/run -> runWorkflow",
     "POST /debug/highlight/:id -> highlightElement",
     "POST /design/audit -> runDesignAudit",
+    "POST /design/compare -> compareDesigns",
     "POST /design/element/:id/state-styles -> getElementStateStyles",
     "POST /design/evaluate -> evaluateQuality",
     "POST /design/evaluate/baseline -> saveBaseline",
     "POST /design/evaluate/diff -> diffBaseline",
     "POST /design/responsive -> getResponsiveSnapshots",
     "POST /design/snapshot -> getDesignSnapshot",
+    "POST /design/style-fingerprint -> styleFingerprint",
     "POST /design/style-guide/infer -> inferStyleGuide",
     "POST /design/style-guide/load -> loadStyleGuide",
     "POST /design/tokens/drift -> diffDesignTokens",

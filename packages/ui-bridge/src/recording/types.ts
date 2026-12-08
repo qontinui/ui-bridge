@@ -38,6 +38,12 @@ export interface RecordingSessionResult {
   sessionId: string;
   duration: number;
   exportData: CooccurrenceExportData;
+  /**
+   * Each recorded interaction, in order, with the registry id it was recorded
+   * against. A geometry row (an entity drawn in a canvas) has no fingerprint,
+   * so its `targetElementId` is the only identifier the session keeps for it.
+   */
+  interactions: RecordedInteraction[];
   variables: VariableCandidate[];
   interactionCount: number;
   captureCount: number;
@@ -81,6 +87,8 @@ export interface RecordedInteraction {
   afterCaptureId: string;
   /** For type/select actions, the value entered. §4.6 VALUE-bearing — `Scrubbed<string>`. */
   value?: Scrubbed<string>;
+  /** The click's point from the row's host, for a click attributed to a geometry row ({@link InteractionEvent.point}). */
+  point?: { x: number; y: number };
 }
 
 // ============================================================================
@@ -94,6 +102,13 @@ export interface InteractionEvent {
   targetElement: HTMLElement;
   /** §4.6 VALUE-bearing — `Scrubbed<string>`; gated where the value enters (interceptor). */
   value?: Scrubbed<string>;
+  /**
+   * Where a click attributed to a geometry row (an entity drawn in a canvas,
+   * resolved by its host's point resolver) landed, in CSS px from the border
+   * box of the row's `element` (the scene's host): what a replay passes to the entity's pointer
+   * verbs. Set only for a geometry attribution.
+   */
+  point?: { x: number; y: number };
 }
 
 // ============================================================================

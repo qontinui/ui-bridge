@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from './action-executor';
+import { getElementState } from '../core/element-state';
 // `executeAction` lazily imports the click highlight on every action that
 // dispatches successfully. Loaded here, that import resolves from the module
 // cache, so the fake-clock wait tests below never wait on a cold module load —
@@ -695,6 +696,190 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Timeout waiting for conditions/);
     expect(result.waitDurationMs).toBe(200);
+  });
+
+  it('accepts an in-process timeout past the wire cap: only the wire doors cap it', async () => {
+    const details = document.createElement('details');
+    details.appendChild(document.createElement('summary'));
+    container.appendChild(details);
+    stubRect(details, { x: 50, y: 50, width: 200, height: 24 });
+    registry.registerElement('details-long', details, { type: 'generic', actions: ['toggle'] });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('details-long', {
+        action: 'toggle',
+        waitOptions: { visible: true, timeout: 40000 },
+      })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+    expect(result.success).toBe(true);
+  });
+
+  it('refuses a malformed waitOptions as UB-VALIDATION-ERROR, without the wire cap', async () => {
+    const button = document.createElement('button');
+    container.appendChild(button);
+    registry.registerElement('validated', button, { type: 'button' });
+
+    const result = await executor.executeAction('validated', {
+      action: 'focus',
+      waitOptions: { timeout: -1 },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toBe('waitOptions.timeout must be at least 0 ms');
+    expect(result.failureDetails?.errorCode).toBe('UB-VALIDATION-ERROR');
+    expect(result.failureDetails?.context).toEqual({ action: 'focus', field: 'waitOptions' });
+  });
+
+  it('acts at once on waitOptions: null, exactly as with no waitOptions', async () => {
+    const button = document.createElement('button');
+    button.disabled = true;
+    container.appendChild(button);
+    stubRect(button, { x: 50, y: 50, width: 120, height: 32 });
+    registry.registerElement('null-wait', button, { type: 'button' });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('null-wait', {
+        action: 'click',
+        waitOptions: null,
+      })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const withNull = await run.result;
+    const without = await executor.executeAction('null-wait', { action: 'click' });
+    expect(withNull.success).toBe(false);
+    expect(withNull.failureDetails?.errorCode).toBe(without.failureDetails?.errorCode);
+    expect(withNull.error).toBe(without.error);
+    expect(withNull.waitDurationMs).toBe(without.waitDurationMs);
+  });
+
+  it('waitFor with timeout 0 polls once and can be met', async () => {
+    const button = document.createElement('button');
+    container.appendChild(button);
+    stubRect(button, { x: 50, y: 50, width: 120, height: 32 });
+    registry.registerElement('wait-once', button, { type: 'button' });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(executor.waitFor('wait-once', { visible: true, enabled: true, timeout: 0 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    expect(await run.result).toMatchObject({ met: true, waitedMs: 0 });
+  });
+
+  it('acts at once on an unhover of a hidden target: its gate refuses nothing', async () => {
+    const button = document.createElement('button');
+    button.style.display = 'none';
+    container.appendChild(button);
+    registry.registerElement('hidden-unhover', button, { type: 'button' });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('hidden-unhover', {
+        action: 'unhover',
+        waitOptions: { visible: true, enabled: true, timeout: 1000 },
+      })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+    expect(result.success).toBe(true);
+    expect(result.waitDurationMs).toBe(0);
+  });
+
+  it('waits on a click-like target with an inline zero size until it gains size, then acts', async () => {
+    // The executor's click gate refuses an inline zero size (`no-layout`), so
+    // the wait's `visible` must not pass before that gate would.
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Advanced';
+    details.appendChild(summary);
+    details.style.width = '0px';
+    container.appendChild(details);
+    stubRect(details, { x: 50, y: 50, width: 200, height: 24 });
+    registry.registerElement('details-sized', details, {
+      type: 'generic',
+      actions: ['toggle'],
+      label: 'Advanced',
+    });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    setTimeout(() => {
+      details.style.width = '200px';
+    }, 100);
+    const run = track(
+      executor.executeAction('details-sized', {
+        action: 'toggle',
+        waitOptions: { visible: true, timeout: 1000 },
+      })
+    );
+    await vi.advanceTimersByTimeAsync(99);
+    expect(run.state, run.why).toBe('pending');
+    expect(details.open).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+    expect(result.success).toBe(true);
+    expect(result.waitDurationMs).toBe(100);
+    expect(details.open).toBe(true);
+  });
+
+  // `visible` in an action's wait is the action gate's question (for this
+  // click-like `toggle`, `getClickVisibilityReason`) plus occlusion, not the
+  // strict `ElementState.visible`: an
+  // off-screen target is scrolled into view by the action and an `opacity: 0`
+  // control still takes input, so a wait on the strict verdict would run to
+  // its timeout on a target the action itself succeeds on (plan
+  // `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`, D1).
+  it.each([
+    [
+      'an off-screen',
+      (el: HTMLElement) => stubRect(el, { x: 50, y: 5000, width: 200, height: 24 }),
+    ],
+    [
+      'an opacity: 0',
+      (el: HTMLElement) => {
+        stubRect(el, { x: 50, y: 50, width: 200, height: 24 });
+        el.style.opacity = '0';
+      },
+    ],
+  ])('acts at once on %s target waited on with {visible: true}', async (_name, make) => {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Advanced';
+    details.appendChild(summary);
+    container.appendChild(details);
+    make(details);
+    registry.registerElement('details-target', details, {
+      type: 'generic',
+      actions: ['toggle'],
+      label: 'Advanced',
+    });
+    // The strict verdict reads it not visible: the wait must not ask that.
+    expect(getElementState(details).visible).toBe(false);
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('details-target', {
+        action: 'toggle',
+        waitOptions: { visible: true, timeout: 5000 },
+      })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+
+    expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+    expect(result.success).toBe(true);
+    expect(details.open).toBe(true);
+    expect(result.waitDurationMs).toBe(0);
   });
 });
 

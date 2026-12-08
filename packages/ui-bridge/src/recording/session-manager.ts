@@ -206,6 +206,7 @@ export class RecordingSessionManager {
       sessionId: this.sessionId,
       duration,
       exportData,
+      interactions: [...this.interactions],
       variables: this.variables,
       interactionCount: this.interactions.length,
       captureCount: this.captures.length,
@@ -283,6 +284,7 @@ export class RecordingSessionManager {
         beforeCaptureId,
         afterCaptureId,
         value: capturedEvent.value,
+        ...(capturedEvent.point ? { point: { ...capturedEvent.point } } : {}),
       };
       this.interactions.push(recorded);
 

@@ -10,6 +10,7 @@
 import type { UIBridgeRegistry } from '../core/registry';
 import { findNearestRegisteredElement } from '../core/element-fingerprint';
 import { verdictOf, scrubValueByVerdict, readScrubbedValue } from '../core/redaction';
+import { resolvePointerTarget } from './pointer-attribution';
 import type { InteractionEvent, InteractionActionType } from './types';
 
 export interface InteractionInterceptorConfig {
@@ -109,7 +110,20 @@ export class InteractionInterceptor {
     document.removeEventListener('keydown', this.handleKeydown, { capture: true });
   }
 
-  private resolveTarget(event: Event): { elementId: string; element: HTMLElement } | null {
+  private resolveTarget(
+    event: Event
+  ): { elementId: string; element: HTMLElement; point?: { x: number; y: number } } | null {
+    // A click inside a host that draws its own entities (a 3D scene's canvas)
+    // goes to the entity under the pointer, asked of the host's point
+    // resolver. A click on no entity falls through to the DOM walk below.
+    if (event.type === 'click') {
+      const attributed = resolvePointerTarget(event, this.registry);
+      if (attributed) {
+        if (this.config.acceptEvent && !this.config.acceptEvent(event)) return null;
+        return attributed;
+      }
+    }
+
     const domTarget = event.target;
     if (!(domTarget instanceof HTMLElement)) return null;
 
@@ -132,13 +146,15 @@ export class InteractionInterceptor {
     actionType: InteractionActionType,
     elementId: string,
     element: HTMLElement,
-    value?: string
+    value?: string,
+    point?: { x: number; y: number }
   ): void {
     this.callback({
       timestamp: Date.now(),
       actionType,
       targetElementId: elementId,
       targetElement: element,
+      ...(point ? { point } : {}),
       // §4.6 capture-time gate: `value` is the raw keystroke buffer read off a
       // live `<input>`. Scrub it HERE — where the element ref exists — so a
       // password/boundary value is never stored in the recorded interaction or
@@ -155,7 +171,7 @@ export class InteractionInterceptor {
     const el = target.element;
     if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) return;
 
-    this.emit('click', target.elementId, target.element);
+    this.emit('click', target.elementId, target.element, undefined, target.point);
   }
 
   private onInput(e: Event): void {

@@ -14,6 +14,11 @@
  * so the wait times out and the response carries the canonical
  * `visibilityReason`; with the overlay gone, the same request succeeds.
  *
+ * Plan `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`
+ * shares this wait with the React relay and reads an action's `visible` as
+ * "the action would accept it and nothing covers it" — an off-screen or
+ * `opacity: 0` target passes, an occluded one still waits, as pinned here.
+ *
  * jsdom has neither layout nor `elementFromPoint`; both are stubbed as in
  * `core/__tests__/registry.occlusion.test.ts`.
  */
@@ -123,6 +128,30 @@ describe('POST /control/element/:id/action waitOptions read the canonical Elemen
     expect(data.elementState?.visibilityReason).toBeUndefined();
     expect(data.elementState?.occludedBy).toBeUndefined();
   });
+
+  it('waits while the button is covered and acts once the overlay goes', async () => {
+    // The overlay goes 50 ms after the wait first reads the button covered,
+    // so the wait is under way when it does.
+    const hitTest = document.elementFromPoint;
+    let scheduled = false;
+    document.elementFromPoint = ((px: number, py: number) => {
+      const hit = hitTest.call(document, px, py);
+      if (hit === overlay && !scheduled) {
+        scheduled = true;
+        setTimeout(() => overlay.remove(), 50);
+      }
+      return hit;
+    }) as typeof document.elementFromPoint;
+    const response = await handlers.executeElementAction('save', {
+      action: 'blur',
+      waitOptions: { visible: true, timeout: 2000, interval: 10 },
+    });
+    const data = response.data as ControlActionResponse;
+
+    expect(data.success, data.error).toBe(true);
+    expect(data.waitDurationMs).toBeGreaterThanOrEqual(40);
+    expect(data.elementState?.visibilityReason).toBeUndefined();
+  });
 });
 
 describe('POST /control/element/:id/action waitOptions on state.ariaBusy terminate', () => {
@@ -180,5 +209,22 @@ describe('POST /control/element/:id/action waitOptions on state.ariaBusy termina
     expect(data.error).toBe('Timeout waiting for conditions after 200ms');
     expect(data.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
     expect(data.elementState?.ariaBusy).toBe(true);
+  });
+});
+
+describe('POST /control/element/:id/action checks waitOptions as the relay does', () => {
+  it('refuses a timeout past the wire bound, before acting', async () => {
+    const response = await handlers.executeElementAction('save', {
+      action: 'blur',
+      waitOptions: { visible: true, timeout: 29001 },
+    });
+    const data = response.data as ControlActionResponse;
+
+    expect(response.success).toBe(false);
+    expect(data.success).toBe(false);
+    expect(data.error).toBe('waitOptions.timeout must be at most 29000 ms');
+    expect(data.failureDetails?.context).toEqual({ action: 'blur', field: 'waitOptions' });
+    expect(data.failureDetails?.errorCode).toBe('UB-VALIDATION-ERROR');
+    expect(data.waitDurationMs).toBeUndefined();
   });
 });

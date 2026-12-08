@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { REDACTED_VALUE } from '../core/redaction';
 import { InteractionInterceptor } from './interaction-interceptor';
+import { getPointResolverErrorCount } from './pointer-attribution';
 import type { InteractionEvent } from './types';
 
 describe('InteractionInterceptor (default config, as RecordingSessionManager builds it)', () => {
@@ -105,5 +106,247 @@ describe('InteractionInterceptor (default config, as RecordingSessionManager bui
     expect(events.map((e) => ({ actionType: e.actionType, value: e.value }))).toEqual([
       { actionType: 'type', value: REDACTED_VALUE },
     ]);
+  });
+});
+
+/**
+ * Pointer attribution (plan 2026-12-06-game-bridge-followups-scene-adapter,
+ * Phase 11): a click inside a host that registered a point resolver is
+ * recorded against the geometry row the resolver names. `registerPointResolver`
+ * is reached optionally, so the null-resolver control runs at a base that has
+ * no such method and records today's attribution there too.
+ */
+describe('InteractionInterceptor pointer attribution (a click on a canvas entity)', () => {
+  let registry: UIBridgeRegistry;
+  let events: InteractionEvent[];
+  let interceptor: InteractionInterceptor;
+  let canvas: HTMLCanvasElement;
+  let pageErrors: unknown[];
+  const onPageError = (e: ErrorEvent) => pageErrors.push(e.error ?? e.message);
+
+  type Resolve = (clientX: number, clientY: number) => string | null;
+  const withResolver = (host: HTMLElement, resolve: Resolve): (() => void) =>
+    (
+      registry as unknown as {
+        registerPointResolver?: (host: HTMLElement, resolve: Resolve) => () => void;
+      }
+    ).registerPointResolver?.(host, resolve) ?? (() => {});
+
+  /** A geometry row drawn in `host` (a reader, and no node of its own). */
+  const entity = (id: string, host: HTMLElement) =>
+    registry.registerElement(id, host, {
+      geometry: () => ({
+        rect: { x: 100, y: 50, width: 40, height: 30 },
+        visible: true,
+        inViewport: true,
+      }),
+    } as Parameters<UIBridgeRegistry['registerElement']>[2]);
+
+  /** A canvas at (10, 20), 800 x 600, registered as the DOM row `scene-host`. */
+  const hostCanvas = (): HTMLCanvasElement => {
+    const el = document.createElement('canvas');
+    el.getBoundingClientRect = () =>
+      ({
+        x: 10,
+        y: 20,
+        left: 10,
+        top: 20,
+        width: 800,
+        height: 600,
+        right: 810,
+        bottom: 620,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    document.body.append(el);
+    return el;
+  };
+
+  const clickAt = (el: HTMLElement, clientX: number, clientY: number) =>
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX, clientY }));
+
+  const recorded = () =>
+    events.map((e) => ({
+      actionType: e.actionType,
+      targetElementId: e.targetElementId,
+      ...('point' in e ? { point: e.point } : {}),
+    }));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    registry = new UIBridgeRegistry();
+    events = [];
+    pageErrors = [];
+    window.addEventListener('error', onPageError);
+    canvas = hostCanvas();
+    registry.registerElement('scene-host', canvas);
+    entity('scene:city:plot-3', canvas);
+    interceptor = new InteractionInterceptor(registry, (e) => events.push(e));
+    interceptor.start();
+  });
+
+  afterEach(() => {
+    interceptor.stop();
+    window.removeEventListener('error', onPageError);
+    document.body.innerHTML = '';
+    vi.useRealTimers();
+  });
+
+  it('records a click inside the host against the geometry row its resolver names, with the canvas-relative point', () => {
+    withResolver(canvas, () => 'scene:city:plot-3');
+    clickAt(canvas, 130, 85);
+
+    expect(recorded()).toEqual([
+      { actionType: 'click', targetElementId: 'scene:city:plot-3', point: { x: 120, y: 65 } },
+    ]);
+    expect(events[0].targetElement).toBe(canvas);
+  });
+
+  it('control: a resolver answering null keeps the host attribution, with no point', () => {
+    withResolver(canvas, () => null);
+    clickAt(canvas, 130, 85);
+
+    expect(recorded()).toEqual([{ actionType: 'click', targetElementId: 'scene-host' }]);
+  });
+
+  it('a resolver that throws keeps the host attribution, counts the throw, and nothing reaches the page', () => {
+    withResolver(canvas, () => {
+      throw new Error('resolver exploded');
+    });
+    clickAt(canvas, 130, 85);
+
+    expect(recorded()).toEqual([{ actionType: 'click', targetElementId: 'scene-host' }]);
+    expect(pageErrors).toEqual([]);
+    expect(getPointResolverErrorCount(registry)).toBe(1);
+  });
+
+  it("ignores a resolver's answer that names a DOM row, keeping the host attribution", () => {
+    const panel = document.createElement('div');
+    document.body.append(panel);
+    registry.registerElement('side-panel', panel);
+    withResolver(canvas, () => 'side-panel');
+    clickAt(canvas, 130, 85);
+
+    expect(recorded()).toEqual([{ actionType: 'click', targetElementId: 'scene-host' }]);
+  });
+
+  it("ignores a resolver's answer that names another host's geometry row", () => {
+    const other = hostCanvas();
+    entity('scene:other:plot-1', other);
+    withResolver(canvas, () => 'scene:other:plot-1');
+    clickAt(canvas, 130, 85);
+
+    expect(recorded()).toEqual([{ actionType: 'click', targetElementId: 'scene-host' }]);
+  });
+
+  it('keeps a registered DOM control inside the host as the target of its own click', () => {
+    // A wrapper host holding an unregistered drawing surface and a
+    // registered HUD button over it.
+    const wrapper = document.createElement('div');
+    const surface = document.createElement('canvas');
+    const button = document.createElement('button');
+    wrapper.append(surface, button);
+    document.body.append(wrapper);
+    entity('scene:hud:plot-3', wrapper);
+    registry.registerElement('hud-buy', button);
+    withResolver(wrapper, () => 'scene:hud:plot-3');
+    clickAt(button, 130, 85);
+    clickAt(surface, 130, 85);
+
+    expect(recorded().map((e) => e.targetElementId)).toEqual(['hud-buy', 'scene:hud:plot-3']);
+  });
+
+  it('restores the host attribution once the resolver is disposed', () => {
+    const dispose = withResolver(canvas, () => 'scene:city:plot-3');
+    clickAt(canvas, 130, 85);
+    dispose();
+    clickAt(canvas, 130, 85);
+
+    expect(recorded().map((e) => e.targetElementId)).toEqual(['scene:city:plot-3', 'scene-host']);
+  });
+
+  /** A wrapper at (5, 6) holding `canvas`, as an app passes it to a scene as its host. */
+  const wrapperAround = (inner: HTMLElement): HTMLDivElement => {
+    const wrapper = document.createElement('div');
+    wrapper.getBoundingClientRect = () =>
+      ({
+        x: 5,
+        y: 6,
+        left: 5,
+        top: 6,
+        width: 900,
+        height: 700,
+        right: 905,
+        bottom: 706,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    document.body.append(wrapper);
+    wrapper.append(inner);
+    return wrapper;
+  };
+
+  it("attributes an event dispatched on a row's own wrapper host to the entity the canvas inside it resolves, with the point from the wrapper", () => {
+    // Where the SDK's pointer verbs land: on the row's element, the wrapper.
+    const wrapper = wrapperAround(canvas);
+    entity('scene:wrapped:plot-3', wrapper);
+    withResolver(canvas, () => 'scene:wrapped:plot-3');
+    clickAt(wrapper, 130, 85);
+
+    expect(recorded()).toEqual([
+      { actionType: 'click', targetElementId: 'scene:wrapped:plot-3', point: { x: 125, y: 79 } },
+    ]);
+    expect(events[0].targetElement).toBe(wrapper);
+  });
+
+  it('does not attribute an event on a node holding the resolver host to a row drawn on another node', () => {
+    // The row's element is the canvas, not the node the event targets.
+    const wrapper = wrapperAround(canvas);
+    registry.registerElement('wrapper-row', wrapper);
+    withResolver(canvas, () => 'scene:city:plot-3');
+    clickAt(wrapper, 130, 85);
+
+    expect(recorded()).toEqual([{ actionType: 'click', targetElementId: 'wrapper-row' }]);
+  });
+
+  it("does not ask the canvas's resolver about a click on the wrapper's padding, outside the canvas", () => {
+    const wrapper = wrapperAround(canvas);
+    entity('scene:wrapped:plot-3', wrapper);
+    registry.registerElement('wrapper-row', wrapper);
+    let asked = 0;
+    withResolver(canvas, () => {
+      asked++;
+      return 'scene:wrapped:plot-3';
+    });
+    // (7, 8) is inside the wrapper at (5, 6) and outside the canvas at (10, 20).
+    clickAt(wrapper, 7, 8);
+
+    expect(recorded()).toEqual([{ actionType: 'click', targetElementId: 'wrapper-row' }]);
+    expect(asked).toBe(0);
+  });
+
+  it('asks no resolver for a click on a container above a canvas that is no geometry row host', () => {
+    const container = wrapperAround(canvas);
+    registry.registerElement('layout', container);
+    let asked = 0;
+    withResolver(canvas, () => {
+      asked++;
+      throw new Error('a resolver asked about an unrelated click');
+    });
+    clickAt(container, 130, 85);
+
+    expect(recorded()).toEqual([{ actionType: 'click', targetElementId: 'layout' }]);
+    expect(asked).toBe(0);
+    expect(getPointResolverErrorCount(registry)).toBe(0);
+  });
+
+  it('asks the innermost host containing the target, not an outer one', () => {
+    const outer = document.createElement('div');
+    document.body.append(outer);
+    outer.append(canvas);
+    entity('scene:outer:ground', outer);
+    withResolver(outer, () => 'scene:outer:ground');
+    withResolver(canvas, () => 'scene:city:plot-3');
+    clickAt(canvas, 130, 85);
+
+    expect(recorded().map((e) => e.targetElementId)).toEqual(['scene:city:plot-3']);
   });
 });

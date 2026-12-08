@@ -77,6 +77,52 @@ host's param-validation mode (`setDefaultParamValidationMode` in
 refused with `UB-ACTION-REJECTED` and `failureDetails.invalidParams`, and the
 handler never runs. A changed schema re-registers the entity's row.
 
+### Clicking an entity
+
+Every entity row advertises the six pointer verbs — `click`, `doubleClick`,
+`rightClick`, `middleClick`, `hover` and `hoverClick` — on both doors (the
+HTTP element action and the relay). A custom action with the same name wins
+over the verb. The verb is dispatched on the scene's host (the canvas by
+default), where your React Three Fiber
+handlers (`onClick`, `onPointerOver`, …) receive it through R3F's own raycast,
+at a point the bridge chose for that entity:
+
+- The candidates are tried in order: the centre of the entity's projected
+  bounds, then the 5 x 5 sampling grid nearest the centre first, then (for an
+  entity measured through its triangle centroids) those centroids.
+- A candidate is taken only when the scene's raycast meets the entity first
+  there (nothing in the scene in front of it) **and** the page's
+  `elementFromPoint` there is the canvas, not a DOM panel over it. Where the
+  page could not answer that probe, the point is reported `dom: 'not-measured'`,
+  never `clear`.
+
+When no point qualifies, the verb is refused and nothing is dispatched: the
+answer is `success: false` with the code at the top level and in
+`failureDetails.context`:
+
+| `code`              | When                                                                           |
+| ------------------- | ------------------------------------------------------------------------------ |
+| `entity_hidden`     | three.js hides it (`visible: false` on it or an ancestor)                      |
+| `entity_offscreen`  | it is outside the camera's frustum or the browser viewport                     |
+| `entity_sub_pixel`  | its projection is too small to hold a point                                    |
+| `entity_unmeasured` | it has no world bounds, or no ray meets it                                     |
+| `entity_occluded`   | every candidate is covered; `by` names the occluder (an entity or a DOM panel) |
+
+A disabled entity (`state.enabled: false`) is refused as disabled (see
+[Entity state and kind](#entity-state-and-kind)) before any point is looked
+for. An ok answer carries `pointerTarget: { x, y, detail }`:
+`x` and `y` are relative to the scene's host element (the canvas unless
+`SceneBridge` was given a `host`), and `detail` is the
+`ScenePointerTarget` — `canvas` and `client` (viewport CSS px) points, the
+`frame` it was read at, which candidate it was (`sample`, `index`), `dom`, and
+the `verb`.
+
+The dispatched events are synthetic (`isTrusted: false`). For a game that
+reads trusted input only, ask the scene's `pointerTarget` read action for the
+point and click there yourself (Playwright's `page.mouse.click(client.x,
+client.y)`): it answers the same `ScenePointerTarget` and the same refusals,
+plus `entity_not_found`, and dispatches nothing.
+
 ### Entity state and kind
 
 `useSceneEntity({ state })` takes the entity's domain state, read from the app
@@ -98,9 +144,10 @@ const ref = useSceneEntity({
   `hoverClick`) before a handler runs: `UB-ELEM-DISABLED` with
   `failureDetails.context.entityDisabled` on the HTTP element action,
   `ELEMENT_NOT_ENABLED` on the relay. Absent reads as enabled.
-- **`values`** are served as `scenes[].entities[].state.values`. At most 32
-  keys are kept, and keys and strings are cut to 256 characters; when a cap
-  cut anything the entry says `truncated: true`. Inside a `data-bridge-redact`
+- **`values`** are served as `scenes[].entities[].state.values`, a frozen
+  object in the app's key order. At most 32 keys are kept, and keys and
+  strings are cut to 256 characters; when a cap cut anything the entry says
+  `truncated: true`. Inside a `data-bridge-redact`
   boundary `values` reads `[REDACTED]`, as `kind` and `label` do.
 - A render that changes `state` updates the row in place; it never
   re-registers it. An entity given no `state` serves no `state` in its entry.
@@ -182,13 +229,14 @@ content (for archipolis, its world client's CP2 convention).
 
 ### Scene component actions
 
-| Action         | Effect | Params                                         | Answer                                                                                                    |
-| -------------- | ------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `pick`         | `read` | `{ x, y }` viewport CSS px                     | `{ entityId \| null, distance?, point? }`; refuses `point_outside_canvas`                                 |
-| `camera.set`   | `read` | `{ position, target, fov? }`                   | `{ camera }`; also moves R3F's default controls' target                                                   |
-| `camera.frame` | `read` | `{ entityId, padding? }`                       | `{ camera, projectedBounds, visibility, padding, fills }`; see [Expect and frame](#expect-and-frame)      |
-| `readback`     | `read` | `{ entityId }`                                 | `{ sha256, backgroundSha256, differs, … }`; see [Readback](#readback)                                     |
-| `expect`       | `read` | `{ entityId, …predicates, timeout?, pollMs? }` | `{ passed: true, frame, token }`; refuses `expectation_failed`; see [Expect and frame](#expect-and-frame) |
+| Action          | Effect | Params                                         | Answer                                                                                                                       |
+| --------------- | ------ | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `pick`          | `read` | `{ x, y }` viewport CSS px                     | `{ entityId \| null, distance?, point? }`; refuses `point_outside_canvas`                                                    |
+| `camera.set`    | `read` | `{ position, target, fov? }`                   | `{ camera }`; also moves R3F's default controls' target                                                                      |
+| `camera.frame`  | `read` | `{ entityId, padding? }`                       | `{ camera, projectedBounds, visibility, padding, fills }`; see [Expect and frame](#expect-and-frame)                         |
+| `readback`      | `read` | `{ entityId }`                                 | `{ sha256, backgroundSha256, differs, … }`; see [Readback](#readback)                                                        |
+| `expect`        | `read` | `{ entityId, …predicates, timeout?, pollMs? }` | `{ passed: true, frame, token }`; refuses `expectation_failed`; see [Expect and frame](#expect-and-frame)                    |
+| `pointerTarget` | `read` | `{ entityId }`                                 | `ScenePointerTarget`; refuses as a pointer verb does, plus `entity_not_found`; see [Clicking an entity](#clicking-an-entity) |
 
 Every scene component action, the time control's and any extension's
 included, also takes an optional `ifToken` (see
@@ -273,7 +321,8 @@ under `contributions['scene:<sceneId>']`:
 state)` tuples (position rounded to 1e-3; `state` is the entity's served
   `enabled` and `values`, or none), the camera pose and the world tick. So
   disabling an entity or changing its values changes it; a bare frame advance
-  does not;
+  does not, and neither does an app that only reorders its `values` keys
+  (they are hashed sorted by key);
 - `facts`: `sceneId`, `entities`, `disabled`, the count of each visibility,
   `frozen`, `worldTick`, `camera`, and `kind:<kind>` as `visible/total`.
 
@@ -346,10 +395,19 @@ was disposed.
 It is busy while any of these holds:
 
 - **A frame a bridge action asked for has not rendered yet.** `camera.set`,
-  `camera.frame`, `time.resume` and every entity action mark one, and so does
-  any other path that gives a frozen loop back (disposing the time control,
-  or rolling back a freeze the clock refused); `pick`, `expect` and `readback`
-  only read, so they mark none. The mark is set only while
+  `camera.frame`, `time.resume`, every entity action and every pointer verb
+  that found its point mark one, and so does any other path that gives a
+  frozen loop back (disposing the time control, or rolling back a freeze the
+  clock refused); a refused pointer verb dispatched nothing and marks none,
+  and `pick`, `expect`, `readback`, `pointerTarget` and a `waitFor`
+  `clickable` check only read, so they mark none. A pointer verb marks
+  immediately before each event group it dispatches: the hover's enter
+  events, and each press and each release of a click (so again after a
+  `holdDuration` hold, between the presses of a `doubleClick`, and after a
+  `hoverClick`'s hover has settled). So a `waitAfter: 'scene:<sceneId>'`
+  answers after a frame that follows the last event (the release that carries
+  `click`), never on a frame the hover's settle or a hold waited for. The mark is set
+  only while
   the loop renders by itself (R3F's `frameloop` is not `never`): a frozen
   scene renders only the frames `time.step` and `time.setWorldTime` run before
   they answer, so a camera move on a frozen scene does not read busy.
@@ -455,6 +513,36 @@ the `renderer`. A read on a WebGPU device being lost can fail before the device
 reads lost, so after a render or read failed the readback waits for the loss,
 up to one second: a loss inside that bound reads `context-lost`, and
 `render-failed` or `read-failed` means no loss was seen by then.
+
+### Recording a scene
+
+A human's click on the canvas is recorded against the entity drawn under the
+pointer. At mount the scene registers a point resolver on its canvas
+(`registry.registerPointResolver`), and core's interaction recorder asks it
+for every click on the canvas, in a `RecordingSessionManager` session and in
+passive capture's relayed interaction alike. When the app passes a wrapper as
+`<SceneBridge host>`, a registered DOM control inside the wrapper (a HUD
+button over the canvas) keeps its own attribution, and a pointer verb the SDK
+dispatches on the wrapper (an entity's `click`, which lands on the row's host)
+is attributed to the entity at that point too. Such a host must contain the
+canvas: entities of a host beside the canvas are never attributed. One wrapper
+hosts one scene: two scenes sharing a wrapper over overlapping canvases would
+have an SDK verb on one recorded as whatever the later scene picks there.
+
+- The rule is `pick`'s: the nearest surface under the pointer. A click on
+  `plot-3` records `targetElementId: 'scene:city:plot-3'`; a click on a wall
+  standing in front of `plot-7` records the wall, never `plot-7` behind it.
+- The recorded interaction also carries `point`, the click in CSS px from the
+  border box of the scene's host (the canvas, or the wrapper passed as
+  `host`): the origin the entity's pointer verbs and `params.position` measure
+  from, so a replay passes it back unchanged. An entity row has no fingerprint, so its
+  `targetFingerprint` is `null` and `targetElementId` is its stable identifier.
+- A click on no entity (the ground, the sky) falls back to today's
+  attribution: the host's own registration or its nearest registered
+  ancestor, with no `point`.
+- Passive capture still records only a human's input: a click the SDK
+  dispatches on the same point is suppressed, as any SDK dispatch is.
+- The resolver goes with the scene at unmount.
 
 ## Time control (development only)
 
@@ -624,16 +712,18 @@ presents a frame first.
 A smoke skips when no Playwright Chromium is installed
 (`npx playwright install chromium`), unless `UI_BRIDGE_REQUIRE_CHROMIUM=1`,
 which makes the missing browser a failure. `npm run test:smoke` fails on any
-skipped test and below 104 passed (27 cases on each of the three legs, plus
+skipped test and below 140 passed (27 cases on each of the three legs, plus
 the freeze smoke's 11: T-1 to T-3 on each leg, T-4 on the two
-`WebGPURenderer` legs, plus the health smoke's 12: H-1 to H-4 on each leg),
+`WebGPURenderer` legs, plus the health smoke's 12: H-1 to H-4 on each leg,
+plus the pointer smoke's 30: P-1 to P-10 on each leg, plus the recording
+smoke's 6: R-1 and R-2 on each leg),
 so a run that reached fewer legs or cases is never green. CI's `Scene Bridge`
 workflow sets the variable on the hosted runner (plan D3), holds the smokes to
 that floor, and runs `scripts/mutation-check.mjs readback-ablation`, which
 shows they fail when the readback stops hiding the entity: a mutant counts as
 killed only when a test it names in `scripts/mutants.mjs` fails, never on
 another failure. ci.yml's `browser-smokes` job is the second place the smokes
-run, under the same variable and the same 104-passed floor and inside ci.yml's
+run, under the same variable and the same 140-passed floor and inside ci.yml's
 own verdict. It is routed: to the self-hosted pool only on a first attempt of
 a push, dispatch or same-repo PR run when `UIBRIDGE_CI_LINUX_LANE` (or its
 `auto` router) says so, else to the hosted floor.

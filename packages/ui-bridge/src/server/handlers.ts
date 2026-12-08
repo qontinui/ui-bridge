@@ -131,7 +131,11 @@ import {
 import { computeVisibleText, isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
 import { queryByNonRoleOrRole } from '../core/interactive';
 import { readElementVisibility } from '../core/element-state';
-import { getClickVisibilityReason } from '../control/action-executor';
+import {
+  MAX_ACTION_WAIT_TIMEOUT_MS,
+  getClickVisibilityReason,
+  readWaitOptions,
+} from '../control/action-wait';
 import {
   geometryNoNodeMessage,
   isGeometryElement,
@@ -274,6 +278,8 @@ import {
   inferRegisteredStyleGuide,
   styleInferenceFailureCode,
 } from '../specs/style-inference-request';
+import { compareRegisteredDesigns, fingerprintRegistered } from '../specs/design-compare-request';
+import { designCompareFailureCode } from '../specs/design-snapshot';
 import { getGlobalSpecStore } from '../specs/store';
 import type { ElementAnnotation, AnnotationConfig, AnnotationCoverage } from '../annotations';
 import { AnnotationStore, getGlobalAnnotationStore } from '../annotations';
@@ -2197,6 +2203,37 @@ export function createHandlers(
      */
     executeElementAction: async (id: string, request: ControlActionRequest) => {
       const startTime = Date.now();
+      // `waitOptions` from the wire, checked as the relay checks it — bound to
+      // what the runner's command budget leaves a wait — before anything else
+      // runs. The executor checks its shape again, uncapped, for in-process
+      // callers.
+      const waitOptionsReading = readWaitOptions(request?.waitOptions, {
+        maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS,
+      });
+      if (!waitOptionsReading.ok) {
+        const message = waitOptionsReading.message;
+        const requestId = typeof request?.requestId === 'string' ? request.requestId : undefined;
+        return {
+          success: false,
+          error: message,
+          code: 'UB-VALIDATION-ERROR',
+          data: {
+            success: false,
+            error: message,
+            failureDetails: {
+              ...createFailureDetails('UB-VALIDATION-ERROR', message, {
+                elementId: id,
+                durationMs: Date.now() - startTime,
+              }),
+              context: { action: request?.action, field: 'waitOptions' },
+            },
+            durationMs: Date.now() - startTime,
+            timestamp: Date.now(),
+            requestId,
+          },
+          timestamp: Date.now(),
+        } as unknown as APIResponse<ControlActionResponse>;
+      }
       try {
         // Settle before reading the registry — same pattern as
         // getControlSnapshot and the primary aiFind. Without this, a hard
@@ -5498,6 +5535,29 @@ export function createHandlers(
       }
     },
 
+    // Design compare and style fingerprint run through
+    // specs/design-compare-request.ts, which the browser relay calls too.
+    compareDesigns: async (request) => {
+      try {
+        const elements = registry.getAllElements() as unknown as RegistryElementView[];
+        return success(compareRegisteredDesigns(elements, request));
+      } catch (err) {
+        return error((err as Error).message, designCompareFailureCode(err, 'DESIGN_COMPARE_ERROR'));
+      }
+    },
+
+    styleFingerprint: async (request) => {
+      try {
+        const elements = registry.getAllElements() as unknown as RegistryElementView[];
+        return success(fingerprintRegistered(elements, request));
+      } catch (err) {
+        return error(
+          (err as Error).message,
+          designCompareFailureCode(err, 'STYLE_FINGERPRINT_ERROR')
+        );
+      }
+    },
+
     // Quality evaluation endpoints
 
     // The /design/evaluate family runs through specs/quality-request.ts, which
@@ -6383,6 +6443,17 @@ export function createHandlers(
                   path: '/design/tokens/drift',
                   description: 'Report drift between computed styles and declared design tokens',
                 },
+                {
+                  method: 'POST',
+                  path: '/design/compare',
+                  description:
+                    'Compare a target page with a reference, dimension by dimension (no total)',
+                },
+                {
+                  method: 'POST',
+                  path: '/design/style-fingerprint',
+                  description: 'A per-component style vector, and its distance to another',
+                },
                 { method: 'POST', path: '/design/evaluate', description: 'Evaluate UI quality' },
                 {
                   method: 'GET',
@@ -6922,8 +6993,10 @@ export function createHandlers(
             // without `probeActionTarget` falls back to the registry node
             // while it is connected. Not clickable only when nothing resolves.
             // A geometry element is clicked through its own `click` custom
-            // action (`geometryElementArm`, the dispatch the executor runs):
-            // clickable exactly when that arm would dispatch.
+            // action or its pointer reader (`geometryElementArm`, the dispatch
+            // the executor runs): clickable exactly when that arm would
+            // dispatch. The arm's `beforeDispatch` is not called, so a poll
+            // marks nothing (a scene stays idle).
             if (geometry) return geometryElementArm(geometry, 'click').ok;
             const id = typeof el.id === 'string' ? el.id : undefined;
             const target = actionExecutor.probeActionTarget

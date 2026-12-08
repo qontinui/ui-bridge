@@ -29,6 +29,10 @@ export * from './annotations';
 
 // Specs module - declarative UI element specifications
 export * from './specs';
+// Both `./ai` and `./specs` export a `matchElements`. The root entry keeps the
+// AI one it has always exported; the design-compare matcher is reached through
+// `@qontinui/ui-bridge/specs`.
+export { matchElements } from './ai';
 
 // CTR module - Central Target Registry for locator abstraction
 export * from './ctr';

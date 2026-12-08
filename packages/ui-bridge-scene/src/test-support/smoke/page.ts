@@ -9,7 +9,14 @@ import type { CameraPose } from '../../fixtures/poses';
 import type { SceneEntityEntry, SceneEntry, SceneReadback, ScreenRect } from '../../types';
 import { DEVICE_SCALE_FACTOR, PAGE_VIEWPORT } from './fixture-server';
 import { laneLaunch, type LaneSpec, type LegSpec, type RenderLaneFile } from './lanes';
-import type { ActionAnswer, ElementStateAnswer, MountOptions } from './smoke-api';
+import type {
+  ActionAnswer,
+  ElementActionAnswer,
+  ElementStateAnswer,
+  MountOptions,
+  RecordedClick,
+  RecordedEvent,
+} from './smoke-api';
 
 /** One capture as the smoke report records it (vitest `task.meta.captures`). */
 export interface CaptureRecord {
@@ -166,6 +173,33 @@ export class LegPage {
       region: reading.region,
     });
     return reading;
+  }
+
+  /** An element action through the executor door. */
+  act(id: string, request: Record<string, unknown>): Promise<ElementActionAnswer> {
+    return this.page.evaluate(({ i, r }) => window.SceneSmoke.act(i, r), { i: id, r: request });
+  }
+
+  /** An element action through the relay door. */
+  relay(id: string, request: Record<string, unknown>): Promise<ElementActionAnswer> {
+    return this.page.evaluate(({ i, r }) => window.SceneSmoke.relay(i, r), { i: id, r: request });
+  }
+
+  /** The R3F pointer events the fixture's meshes received since the last {@link clearEvents}. */
+  events(): Promise<RecordedEvent[]> {
+    return this.page.evaluate(() => window.SceneSmoke.events());
+  }
+
+  clearEvents(): Promise<void> {
+    return this.page.evaluate(() => window.SceneSmoke.clearEvents());
+  }
+
+  startRecording(): Promise<void> {
+    return this.page.evaluate(() => window.SceneSmoke.startRecording());
+  }
+
+  stopRecording(): Promise<RecordedClick[]> {
+    return this.page.evaluate(() => window.SceneSmoke.stopRecording());
   }
 
   openPanel(rect: ScreenRect): Promise<void> {

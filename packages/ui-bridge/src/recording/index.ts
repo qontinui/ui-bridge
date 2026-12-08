@@ -7,6 +7,7 @@
 
 export { RecordingSessionManager } from './session-manager';
 export { InteractionInterceptor } from './interaction-interceptor';
+export { getPointResolverErrorCount } from './pointer-attribution';
 export {
   startPassiveCapture,
   getPassiveCaptureStatuses,

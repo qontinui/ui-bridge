@@ -354,9 +354,75 @@ describe('controlBatch step grammar', () => {
       total: 0,
       code: 'UB-VALIDATION-ERROR',
       error:
-        `controlBatch request refused: its wait steps total 60001 ms, more than the 60000 ms one ` +
-        `batch may wait. Expected ${CONTROL_BATCH_REQUEST_SHAPE}.`,
+        `controlBatch request refused: its waits (wait steps and action steps' waitOptions ` +
+        `timeouts) total 60001 ms, more than the 60000 ms one batch may wait. Expected ` +
+        `${CONTROL_BATCH_REQUEST_SHAPE}.`,
     });
+  });
+
+  /** An action step that waits up to `timeout` ms before clicking. */
+  const waitingClick = (timeout?: number) => ({
+    type: 'action',
+    id: 'save',
+    request: { action: 'click', waitOptions: timeout === undefined ? {} : { timeout } },
+  });
+
+  it("counts each action step's waitOptions timeout toward the batch-wide total", async () => {
+    // Two action waits of 20 s each plus a 20.001 s wait step: over the cap.
+    const { response, ran } = await run({
+      actions: [waitingClick(20_000), waitingClick(20_000), { type: 'wait', ms: 20_001 }],
+    });
+    expect(ran).toEqual([]);
+    expect(response).toMatchObject({ success: false, code: 'UB-VALIDATION-ERROR' });
+    expect(String((response as { error?: unknown }).error)).toContain('total 60001 ms');
+  });
+
+  it('accepts action waits that keep the batch inside the cap', () => {
+    expect(readControlBatchRequest({ actions: [waitingClick(20_000)] }).ok).toBe(true);
+    expect(
+      readControlBatchRequest({
+        actions: [waitingClick(20_000), waitingClick(20_000), { type: 'wait', ms: 20_000 }],
+      }).ok
+    ).toBe(true);
+  });
+
+  it('counts the default timeout for an action step whose waitOptions names none', () => {
+    // 6 × the 10 s default = 60 s, at the cap; a 7th is over it.
+    const six = Array.from({ length: 6 }, () => waitingClick());
+    expect(readControlBatchRequest({ actions: six }).ok).toBe(true);
+    expect(readControlBatchRequest({ actions: [...six, waitingClick()] }).ok).toBe(false);
+  });
+
+  it('counts nothing for an action step whose waitOptions is null', () => {
+    expect(
+      readControlBatchRequest({
+        actions: [
+          { type: 'wait', ms: MAX_BATCH_TOTAL_WAIT_MS },
+          { type: 'action', id: 'save', request: { action: 'click', waitOptions: null } },
+        ],
+      }).ok
+    ).toBe(true);
+  });
+
+  it('counts nothing for an action wait past the wire cap: that step is refused when it runs', () => {
+    expect(readControlBatchRequest({ actions: [waitingClick(50_000)] }).ok).toBe(true);
+    expect(
+      readControlBatchRequest({
+        actions: [{ type: 'wait', ms: MAX_BATCH_TOTAL_WAIT_MS }, waitingClick(50_000)],
+      }).ok
+    ).toBe(true);
+  });
+
+  it('counts nothing for an action step without waitOptions or with a malformed one', () => {
+    expect(
+      readControlBatchRequest({
+        actions: [
+          { type: 'wait', ms: MAX_BATCH_TOTAL_WAIT_MS },
+          CLICK,
+          { type: 'action', id: 'save', request: { action: 'click', waitOptions: 'soon' } },
+        ],
+      }).ok
+    ).toBe(true);
   });
 
   it('waits totalling exactly the batch-wide cap are accepted', () => {
@@ -997,5 +1063,27 @@ describe('controlBatch outcomes', () => {
     expect(response.results[0].error).toBe(
       'controlBatch step 0 (action) failed but supplied no error message.'
     );
+  });
+});
+
+describe('ControlBatchDeps.runComponentAction is a required dependency', () => {
+  // Compile-time pin: a transport that omits `runComponentAction` must fail to
+  // type-check. vitest strips types without checking them, so the assertion is
+  // enforced by `tsc -p tsconfig.test.json` (the package's `typecheck` script):
+  // if the dependency becomes optional, the directive below is unused and that
+  // typecheck fails. Plan 2026-12-08-ui-bridge-componentaction-batch-pins-and-docs.
+  it('a transport that omits it does not compile', () => {
+    const omitted = () =>
+      runControlBatch(
+        readControlBatchRequest({ actions: [{ type: 'snapshot' }] }),
+        // @ts-expect-error runComponentAction is required on ControlBatchDeps
+        {
+          runAction: async () => ({ success: true }),
+          snapshot: () => SNAPSHOT,
+          now: () => 0,
+        }
+      );
+    // Never invoked: the claim is the type error above, not a runtime outcome.
+    expect(typeof omitted).toBe('function');
   });
 });

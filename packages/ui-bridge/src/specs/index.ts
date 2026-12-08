@@ -261,6 +261,113 @@ export type { StyleSampleScope } from './style-inference-body';
 // heuristics and computeContrastRatio read colour through it.
 export { canonicalColor, deltaE2000 } from './style-color';
 
+// Design compare and style fingerprint (per-dimension differences between two
+// pages, and a per-component style vector). Pure — no DOM access — and no
+// score, total or similarity anywhere in either output.
+export {
+  DESIGN_SNAPSHOT_SCHEMA,
+  COMPARE_READ_SET,
+  COMPARE_LABEL_MAX,
+  MAX_COMPARE_ELEMENTS,
+  MAX_COMPARE_VIEWPORTS,
+  COMPARE_BODY_BUDGET_BYTES,
+  DesignCompareInputError,
+  designCompareFailureCode,
+  normalizeCompareSnapshot,
+  toCompareSnapshot,
+  readBackdrop,
+} from './design-snapshot';
+export type {
+  DesignCompareSnapshot,
+  CompareElement,
+  CompareViewport,
+  CompareViewportInput,
+  CompareColorScheme,
+  CompareSnapshotContext,
+  CompareStyleProperty,
+} from './design-snapshot';
+export { segmentBands, buildContainmentTree } from './design-bands';
+export type {
+  BandSegmentation,
+  BandsUnknown,
+  BandsUnknownReason,
+  DesignBand,
+  SegmentBandsOptions,
+  StructureSource,
+  ContainmentTree,
+} from './design-bands';
+export {
+  compareDesignSnapshots,
+  compareNormalizedSnapshots,
+  matchElements,
+  alignBands,
+  normalizeCompareSide,
+  MATCHING_MODES,
+  COMPARE_DIMENSIONS,
+  DEFAULT_MAX_MATCH_DISTANCE,
+} from './design-compare';
+export type {
+  DesignComparison,
+  DesignCompareOptions,
+  CompareSideInput,
+  ComparedPair,
+  CompareDimensions,
+  DimensionResult,
+  DimensionUnknownReason,
+  ElementMatching,
+  MatchingMode,
+  MatchPass,
+  MatchedPair,
+  UnmatchedElement,
+  BandAlignment,
+  BandEditOp,
+} from './design-compare';
+export {
+  computeStyleFingerprint,
+  fingerprintDistance,
+  FINGERPRINT_TEST_TOLERANCES,
+  FINGERPRINT_COMPONENTS,
+  STYLE_FINGERPRINT_VERSION,
+} from './style-fingerprint';
+export type {
+  StyleFingerprint,
+  FingerprintComponent,
+  FingerprintComponentId,
+  FingerprintGroup,
+  FingerprintDistance,
+  FingerprintDistanceComponent,
+  FingerprintUnknownReason,
+} from './style-fingerprint';
+// The two routes' bodies and answers (pure, shared with ui-bridge-native) and
+// their DOM live capture (shared by the server handlers and the relay).
+export {
+  parseCompareBody,
+  parseFingerprintBody,
+  answerDesignCompare,
+  answerStyleFingerprint,
+  stripCompareLabels,
+  DEFAULT_LIVE_MAX_ELEMENTS,
+  DESIGN_COMPARE_ROUTE,
+  STYLE_FINGERPRINT_ROUTE,
+} from './design-compare-body';
+export type {
+  CompareBody,
+  FingerprintBody,
+  ParsedCompareSide,
+  LiveSideSpec,
+  LiveCaptureReport,
+  LiveCapturer,
+  CompareSideCapture,
+  DesignCompareResponse,
+  StyleFingerprintResponse,
+} from './design-compare-body';
+export {
+  captureCompareSnapshot,
+  compareRegisteredDesigns,
+  fingerprintRegistered,
+} from './design-compare-request';
+export type { CompareCaptureOptions } from './design-compare-request';
+
 // Quality evaluator types
 export type {
   ViewportDimensions,

@@ -1081,37 +1081,54 @@ export function createRelayHandlers(
     return error(`${msg}${hint}`, code, suggestions);
   }
 
-  // Helper: relay with empty-array fallback — includes metadata when fallback is used
+  /**
+   * A relay READ with a default value for when the tab could not be asked
+   * (plan 2026-11-08-relayed-ui-bridge-actions-have-no-browser-case, D6). It
+   * is `liveRelayRead`'s rule (D5): a live success passes through, the tab's
+   * inner failure is `relayInnerFailureResponse`, and a live rejection,
+   * `RELAY_DESTROYED` included, is `relayErrorResponse`. Only NO live answer
+   * reaches `fallback`, and even then the verdict is the failure
+   * (`noLiveAnswerResponse`): `data` carries the default and `_meta` the
+   * `{ fallback: true, reason }` marker (`cacheFallbackMeta`), so a reader of
+   * `data` keeps working while a reader of `success` is no longer told an
+   * empty list is the page's answer.
+   */
   async function relayWithFallback<T>(
     action: string,
     payload: unknown = {},
     fallback: T,
     context?: HandlerContext
   ): Promise<APIResponse<T>> {
-    const { targetTabId: payloadTabId, callerUserId, cleaned } = extractTabRouting(payload);
-    const targetTabId = pinOf(payloadTabId, context);
-    const effectiveCallerUserId = scopedCaller(callerUserId, context);
-    const opts =
-      targetTabId || effectiveCallerUserId
-        ? {
-            ...(targetTabId ? { targetTabId } : {}),
-            ...(effectiveCallerUserId ? { ownerCheck: { userId: effectiveCallerUserId } } : {}),
-          }
-        : undefined;
-    try {
-      const result = await relay.queueCommand<T>(action, cleaned, opts);
-      return success(result);
-    } catch (e) {
-      // A destroyed relay is not a missing or slow page: a default value
-      // would report a healthy empty answer from a server that is going away.
-      if (isRelayDestroyed(e)) {
-        return relayDestroyedResponse<T>(e instanceof Error ? e.message : String(e));
-      }
-      return success(fallback, {
-        fallback: true,
-        reason: `Relay command '${action}' failed or timed out — returning default value. Ensure the target app is connected and responsive.`,
-      });
-    }
+    const opts = ctxOpts(context);
+    const live = await liveRelayRead<T>(action, payload, opts);
+    if (live.kind === 'answer') return live.response;
+    return noLiveAnswerWithDefault(action, payload, opts, live, fallback);
+  }
+
+  /**
+   * `relayWithFallback`'s no-live-answer arm: the failure
+   * (`noLiveAnswerResponse`) with `fallback` under `data` and the
+   * `{ fallback: true, reason }` marker. A tab that posted a payload with its
+   * no-case refusal keeps it, under `_meta.tabFailure`, since `data` holds the
+   * default.
+   */
+  function noLiveAnswerWithDefault<T>(
+    action: string,
+    payload: unknown,
+    opts: RelayDispatchOpts | undefined,
+    live: Extract<LiveRead<T>, { kind: 'no_live_answer' }>,
+    fallback: T
+  ): APIResponse<T> {
+    const failure = noLiveAnswerResponse<T>(live, relayDispatch(payload, opts).ownerCheck);
+    const tabFailure = failure.data;
+    return {
+      ...failure,
+      data: fallback,
+      _meta: {
+        ...cacheFallbackMeta(action, live.cause, 'a default value, not the page'),
+        ...(tabFailure !== undefined ? { tabFailure } : {}),
+      },
+    };
   }
 
   // Helper: resolve callerUserId from optional context. Returns the
@@ -2991,6 +3008,14 @@ export function createRelayHandlers(
       return relayCommand('diffDesignTokens', request ?? {}, ctxOpts(context));
     },
 
+    async compareDesigns(request, context) {
+      return relayCommand('compareDesigns', request ?? {}, ctxOpts(context));
+    },
+
+    async styleFingerprint(request, context) {
+      return relayCommand('styleFingerprint', request ?? {}, ctxOpts(context));
+    },
+
     // ========================================================================
     // Quality Evaluation
     // ========================================================================
@@ -3534,26 +3559,23 @@ export function createRelayHandlers(
     // ========================================================================
 
     async getSpecs(context?: HandlerContext) {
-      // Try the browser relay first for live spec data
-      const result = await relayWithFallback(
-        'getSpecs',
-        {},
-        {} as Record<string, unknown>,
-        context
-      );
-      // If the relay returned specs, use them
-      if (result.success && result.data && Object.keys(result.data).length > 0) {
-        return result;
+      // The server-injected specs (options.specs), answered when the tab
+      // could not be asked, or answered that it holds none.
+      const injected =
+        injectedSpecs.length > 0
+          ? Object.fromEntries(injectedSpecs.map((spec) => [spec.specId, spec.config]))
+          : undefined;
+      const opts = ctxOpts(context);
+      const live = await liveRelayRead<Record<string, unknown>>('getSpecs', {}, opts);
+      if (live.kind === 'answer') {
+        // A live failure (the tab's, a routing refusal, a destroyed relay) is
+        // the answer, never overruled by the server's specs.
+        const { response } = live;
+        const empty = !response.data || Object.keys(response.data).length === 0;
+        return response.success && empty && injected ? success(injected) : response;
       }
-      // Fall back to server-injected specs (passed via options.specs)
-      if (injectedSpecs.length > 0) {
-        const data: Record<string, unknown> = {};
-        for (const spec of injectedSpecs) {
-          data[spec.specId] = spec.config;
-        }
-        return success(data);
-      }
-      return result;
+      if (injected) return success(injected);
+      return noLiveAnswerWithDefault('getSpecs', {}, opts, live, {} as Record<string, unknown>);
     },
 
     async getElementHistory(elementId, options, context) {

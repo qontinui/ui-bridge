@@ -204,7 +204,7 @@ export function normalizeFontFamily(value: string): string {
 }
 
 /** The first family of a stack. */
-function primaryFamily(normalizedStack: string): string {
+export function primaryFamily(normalizedStack: string): string {
   return normalizedStack.split(',')[0]?.trim() ?? '';
 }
 
@@ -228,7 +228,7 @@ function shadowLengthPx(token: string, rootFontSizePx: number): number | null {
 }
 
 /** A shadow layer's parts. */
-interface ShadowLayer {
+export interface ShadowLayer {
   inset: boolean;
   /** Offsets, blur and spread in px, in source order. */
   lengths: number[];
@@ -245,7 +245,8 @@ function stripComments(value: string): string {
   return value.replace(/\/\*[\s\S]*?\*\//g, ' ');
 }
 
-function parseShadowLayer(layer: string, rootFontSizePx: number): ShadowLayer {
+/** One shadow layer's inset flag, px lengths (source order), canonical colour and unread tokens. */
+export function parseShadowLayer(layer: string, rootFontSizePx: number): ShadowLayer {
   const out: ShadowLayer = { inset: false, lengths: [], color: null, rawColor: null, other: [] };
   for (const token of topLevelSplit(layer, ' ')) {
     const t = token.toLowerCase();
@@ -289,7 +290,7 @@ function canonicalShadowLayer(parsed: ShadowLayer): string {
 }
 
 /** The visible layers of a shadow list, comments stripped. */
-function visibleShadowLayers(value: string, rootFontSizePx: number): ShadowLayer[] {
+export function visibleShadowLayers(value: string, rootFontSizePx: number): ShadowLayer[] {
   return topLevelSplit(stripComments(String(value)), ',')
     .map((layer) => parseShadowLayer(layer, rootFontSizePx))
     .filter((layer) => !isInvisibleLayer(layer));
@@ -308,7 +309,7 @@ export function normalizeShadow(value: string, rootFontSizePx = 16): string {
 }
 
 /** A unitless number rendered at 3 decimals (`1.5`, `1.333`). */
-function ratioString(n: number): string {
+export function ratioString(n: number): string {
   return String(round(n, 3));
 }
 

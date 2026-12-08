@@ -1,0 +1,300 @@
+{
+  "status": "ok",
+  "guide": {
+    "version": "1.0.0",
+    "name": "inferred-draft",
+    "description": "Draft inferred from the computed styles of 3 element(s). Tokens are named by frequency rank, not meaning; line heights are unitless ratios and letter spacings are em, both relative to the element font size. Breakpoints are not inferable from one viewport. Review before adopting.",
+    "tokens": {
+      "colors": {
+        "color-1": "#111111",
+        "color-2": "#444444",
+        "color-3": "#fafafa",
+        "color-4": "canvastext"
+      },
+      "typography": {
+        "fontFamilies": {},
+        "fontSizes": {
+          "font-size-1": "16px",
+          "font-size-2": "32px"
+        },
+        "fontWeights": {
+          "font-weight-1": "700"
+        },
+        "lineHeights": {
+          "line-height-1": "1.25",
+          "line-height-2": "1.5"
+        },
+        "letterSpacings": {}
+      },
+      "spacing": {
+        "space-1": "16px",
+        "space-2": "24px",
+        "space-3": "8px"
+      },
+      "borderRadius": {},
+      "shadows": {},
+      "breakpoints": {}
+    },
+    "rules": []
+  },
+  "inventory": {
+    "colors": [
+      {
+        "name": "color-1",
+        "value": "#111111",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "color"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "color-2",
+        "value": "#444444",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "color"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "color-3",
+        "value": "#fafafa",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "backgroundColor"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "color-4",
+        "value": "canvastext",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "color"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": false
+      }
+    ],
+    "fontFamilies": [],
+    "fontSizes": [
+      {
+        "name": "font-size-1",
+        "value": "16px",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "fontSize"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "font-size-2",
+        "value": "32px",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "fontSize"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      }
+    ],
+    "fontWeights": [
+      {
+        "name": "font-weight-1",
+        "value": "700",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "fontWeight"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      }
+    ],
+    "lineHeights": [
+      {
+        "name": "line-height-1",
+        "value": "1.25",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "lineHeight"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true,
+        "px": [
+          "40px"
+        ]
+      },
+      {
+        "name": "line-height-2",
+        "value": "1.5",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "lineHeight"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true,
+        "px": [
+          "24px"
+        ]
+      }
+    ],
+    "letterSpacings": [],
+    "spacing": [
+      {
+        "name": "space-1",
+        "value": "16px",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "margin"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "space-2",
+        "value": "24px",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "padding"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "space-3",
+        "value": "8px",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "margin"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      }
+    ],
+    "borderRadius": [],
+    "shadows": [],
+    "borders": []
+  },
+  "truncation": {
+    "colors": {
+      "distinct": 4,
+      "kept": 4,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "fontFamilies": {
+      "distinct": 0,
+      "kept": 0,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "fontSizes": {
+      "distinct": 2,
+      "kept": 2,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "fontWeights": {
+      "distinct": 1,
+      "kept": 1,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "lineHeights": {
+      "distinct": 2,
+      "kept": 2,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "letterSpacings": {
+      "distinct": 0,
+      "kept": 0,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "spacing": {
+      "distinct": 3,
+      "kept": 3,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "borderRadius": {
+      "distinct": 0,
+      "kept": 0,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "shadows": {
+      "distinct": 0,
+      "kept": 0,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "borders": {
+      "distinct": 0,
+      "kept": 0,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    }
+  },
+  "excludedDefaults": {
+    "colors": 2,
+    "fontFamilies": 0,
+    "fontSizes": 0,
+    "fontWeights": 0,
+    "lineHeights": 0,
+    "letterSpacings": 0,
+    "spacing": 0,
+    "borderRadius": 0,
+    "shadows": 0,
+    "borders": 0
+  },
+  "unnormalized": {
+    "colors": 1,
+    "fontFamilies": 0,
+    "fontSizes": 0,
+    "fontWeights": 0,
+    "lineHeights": 0,
+    "letterSpacings": 0,
+    "spacing": 0,
+    "borderRadius": 0,
+    "shadows": 0,
+    "borders": 0
+  },
+  "notInGuide": [
+    "borders"
+  ],
+  "notInferable": [
+    "breakpoints"
+  ],
+  "capture": {
+    "scope": "document",
+    "elementsAvailable": 5,
+    "elementsSampled": 3,
+    "elementsSkipped": 0,
+    "elementCapReached": true,
+    "customPropertiesSeen": 1,
+    "rootFontSizePx": 16,
+    "notes": [
+      "CSS Typed OM unavailable: auto margins and percentage padding read as their used px values",
+      "a border that differs per side computes to an empty shorthand and is not counted"
+    ]
+  }
+}

@@ -975,6 +975,62 @@ export interface GeometryReading {
 }
 
 /**
+ * The pointer verbs a geometry-backed element with a
+ * {@link RegisteredElement.pointerTarget} reader dispatches on its host, at
+ * the point the reader answers (plan
+ * `2026-12-06-game-bridge-followups-scene-adapter` D4).
+ */
+export type GeometryPointerVerb =
+  | 'click'
+  | 'doubleClick'
+  | 'rightClick'
+  | 'middleClick'
+  | 'hover'
+  | 'hoverClick';
+
+/**
+ * What a geometry-backed element's pointer reader answers for one verb.
+ *
+ * - `ok: true`: dispatch at `(x, y)`, in CSS px from the HOST's border-box
+ *   top-left (the origin of `params.position`). `detail` is the reader's own
+ *   account of the point, returned to the caller as given. `beforeDispatch`,
+ *   when given, is called by the door immediately before each dispatched
+ *   event group of the verb (a hover's enter chain, a click's sequence), and
+ *   only when something IS dispatched: the place for a side effect that must
+ *   follow the dispatch, such as a scene asking for the frame after it. A
+ *   read-only use of the reader (the `clickable` wait) never calls it. The
+ *   groups are the hover's enter chain and each press and each release of a
+ *   click (after any hold), so it may run several times for one verb. It can
+ *   also run when the design inspector re-applies a borrowed hover hold, so
+ *   it may outlive its scene: make it safe to call after the scene is gone.
+ * - `ok: false`: nothing is dispatched; the action answers `success: false`
+ *   with `code` hoisted to the response's `code` and `fields` beside it in
+ *   `failureDetails.context`.
+ *
+ * @example
+ * ```ts
+ * import type { GeometryPointerTarget } from '@qontinui/ui-bridge';
+ *
+ * const hit: GeometryPointerTarget = { ok: true, x: 120, y: 65, detail: { sample: 'centre' } };
+ * const miss: GeometryPointerTarget = {
+ *   ok: false,
+ *   code: 'entity_occluded',
+ *   message: 'every candidate point is covered',
+ *   fields: { by: 'occluder-wall' },
+ * };
+ * ```
+ */
+export type GeometryPointerTarget =
+  | {
+      ok: true;
+      x: number;
+      y: number;
+      detail?: Record<string, unknown>;
+      beforeDispatch?: () => void;
+    }
+  | { ok: false; code: string; message: string; fields?: Record<string, unknown> };
+
+/**
  * A UI element registered with the bridge
  */
 export interface RegisteredElement {
@@ -995,6 +1051,17 @@ export interface RegisteredElement {
    * replace every measurement of {@link RegisteredElement.element}.
    */
   geometry?: () => GeometryReading;
+  /**
+   * The pointer reader of a geometry-backed element: where on its host a
+   * pointer verb ({@link GeometryPointerVerb}) lands, or why it cannot. Present
+   * only beside {@link RegisteredElement.geometry}. With it, the six pointer
+   * verbs dispatch on the host canvas at the point it answers; without it they
+   * are the element-kind refusal. Called once per dispatched verb, immediately
+   * before the dispatch, and also by read-only checks that dispatch nothing
+   * (the `clickable` wait), so it must have no side effects of its own: one
+   * that belongs to the dispatch goes in the answer's `beforeDispatch`.
+   */
+  pointerTarget?: (verb: GeometryPointerVerb) => GeometryPointerTarget;
   /**
    * What a geometry-backed element is in its app's domain (`plot`,
    * `building`, …), as registered. Stored RAW: it is §4.6 content-bearing and
@@ -1661,7 +1728,13 @@ export interface Workflow {
  * Wait options for actions
  */
 export interface WaitOptions {
-  /** Wait for element to be visible */
+  /**
+   * Wait for element to be visible. In an element action's `waitOptions` it
+   * means "the action would accept it and nothing covers it": rendered for the
+   * action (an off-screen or `opacity: 0` target passes) and not
+   * `visibilityReason: 'occluded'`. In `waitFor` it is the strict
+   * `ElementState.visible`; an action asks for that as `state: { visible: true }`.
+   */
   visible?: boolean;
   /** Wait for element to be enabled */
   enabled?: boolean;
@@ -1755,14 +1828,19 @@ export interface ActionRequest {
      * Modifier keys held for the action. Read by every pointer verb (`click`,
      * `doubleClick`, `rightClick`, `middleClick`, `hover`, `hoverClick`) and by
      * `drag`: `ctrlKey`, `shiftKey`, `altKey` and `metaKey` are set on every
-     * pointer and mouse event it dispatches, and a flag not named is false.
+     * pointer and mouse event it dispatches (on `drag`, also on the HTML5
+     * `dragstart`/`dragover`/`drop`/`dragend` that `html5` adds), and a flag
+     * not named, or not exactly `true`, is false.
      */
     modifiers?: KeyModifiers;
     /** Additional custom parameters */
     [key: string]: unknown;
   };
-  /** Wait options before executing */
-  waitOptions?: WaitOptions;
+  /**
+   * Wait options before executing. `null` reads as absent, as the runner's
+   * control route sends `"waitOptions": null` for an action without a wait.
+   */
+  waitOptions?: WaitOptions | null;
 }
 
 /**
@@ -1855,6 +1933,13 @@ export interface ActionResponse {
    * See `core/snapshot-signature.ts`.
    */
   snapshotFreshness?: SnapshotFreshness;
+  /**
+   * Where a pointer verb on a geometry-backed element landed: the point its
+   * `pointerTarget` reader answered, in CSS px from the host's border-box
+   * top-left, plus the reader's `detail`. Present only on a pointer verb
+   * dispatched through that reader.
+   */
+  pointerTarget?: { x: number; y: number; detail?: Record<string, unknown> };
 }
 
 /**
@@ -2653,6 +2738,13 @@ export type SnapshotEnricher = (ctx: {
 }) => Record<string, unknown>;
 
 /**
+ * A producer's answer to "which of my geometry rows is drawn at this client
+ * point" (viewport CSS px): the row's id, or `null` for no entity there.
+ * Registered with `UIBridgeRegistry.registerPointResolver`.
+ */
+export type PointResolver = (clientX: number, clientY: number) => string | null;
+
+/**
  * Event types emitted by the bridge
  */
 export type BridgeEventType =
@@ -3198,7 +3290,7 @@ export interface WSExecuteActionMessage extends WSMessageBase {
     action: {
       action: string;
       params?: Record<string, unknown>;
-      waitOptions?: WaitOptions;
+      waitOptions?: WaitOptions | null;
     };
   };
 }

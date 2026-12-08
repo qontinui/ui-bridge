@@ -73,6 +73,50 @@ async function unmount(): Promise<void> {
 
 const pointerEvents = (el: Element): string => getComputedStyle(el).pointerEvents;
 
+const realElementFromPoint = document.elementFromPoint;
+
+/**
+ * Lay `target` out (jsdom has no layout) and make the occlusion hit-test
+ * answer `cover` at every point, as a browser does for a sibling overlapping
+ * it, and for a `pointer-events: none` target whatever lies beneath it.
+ */
+function coverWith(target: HTMLElement, cover: HTMLElement): void {
+  target.getBoundingClientRect = () =>
+    ({
+      x: 10,
+      y: 10,
+      width: 100,
+      height: 30,
+      top: 10,
+      left: 10,
+      right: 110,
+      bottom: 40,
+      toJSON: () => ({}),
+    }) as DOMRect;
+  document.elementFromPoint = (() => cover) as typeof document.elementFromPoint;
+}
+
+async function restoreAndUnmount(): Promise<void> {
+  document.elementFromPoint = realElementFromPoint;
+  document.body.style.pointerEvents = '';
+  scrim?.remove();
+  await unmount();
+}
+
+let scrim: HTMLDivElement | undefined;
+
+/**
+ * An open modal's shape: `pointer-events: none` set on `where` (`<body>`, as
+ * Radix `DismissableLayer` does, or a wrapper) and inherited by everything
+ * under it, plus a scrim the hit-test answers over `target`.
+ */
+function modalOver(target: HTMLElement, where: HTMLElement): void {
+  where.style.pointerEvents = 'none';
+  scrim = document.createElement('div');
+  document.body.appendChild(scrim);
+  coverWith(target, scrim);
+}
+
 describe('DefaultActionExecutor — forced hover', () => {
   let registry: UIBridgeRegistry;
   let executor: DefaultActionExecutor;
@@ -87,7 +131,7 @@ describe('DefaultActionExecutor — forced hover', () => {
     executor = new DefaultActionExecutor(registry);
   });
 
-  afterEach(unmount);
+  afterEach(restoreAndUnmount);
 
   it('hover forces the CSS :hover state and reports what it revealed', async () => {
     expect(pointerEvents(f.tool)).toBe('none');
@@ -251,6 +295,98 @@ describe('DefaultActionExecutor — forced hover', () => {
     expect(res.forcedHover?.applied?.rulesRewritten).toBe(1);
     expect(res.forcedHover?.released).toMatchObject({ released: true, reason: 'next-action' });
     expect(getForcedPseudoState()).toBeNull();
+  });
+
+  it('hoverClick under the default wait conditions acts at once on a pointer-events:none target, as its gate waives that', async () => {
+    expect(pointerEvents(f.tool)).toBe('none');
+    const res = await executor.executeAction('tool', {
+      action: 'hoverClick',
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    // Met on the first poll: one poll interval would read 500.
+    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(f.clicks()).toBe(1);
+  });
+
+  it('hoverClick under the default wait acts at once on a pointer-events:none target a sibling overlaps', async () => {
+    // The hit-test skips the pointer-events:none tool and answers the sibling
+    // beneath it, so the tool reads `occluded`; hoverClick's gate waives that.
+    coverWith(f.tool, f.header);
+    expect(pointerEvents(f.tool)).toBe('none');
+    const res = await executor.executeAction('tool', {
+      action: 'hoverClick',
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(f.clicks()).toBe(1);
+  });
+
+  it('type under the default wait acts at once on a pointer-events:none input a sibling overlaps', async () => {
+    // `type`'s gate does not read pointer-events, so the `occluded` the
+    // hit-test reports past a pointer-events:none node is no reason to wait.
+    f.input.style.pointerEvents = 'none';
+    coverWith(f.input, f.header);
+    expect(pointerEvents(f.input)).toBe('none');
+    const res = await executor.executeAction('field', {
+      action: 'type',
+      params: { text: 'hi' },
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(f.input.value).toBe('hi');
+  });
+  it('unhover under the default wait acts at once on a covered target: it does not wait on occlusion', async () => {
+    coverWith(f.input, f.header);
+    expect(pointerEvents(f.input)).toBe('auto');
+    const res = await executor.executeAction('field', {
+      action: 'unhover',
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    expect(res.waitDurationMs).toBeLessThan(500);
+  });
+  it.each([
+    ['<body>', () => document.body],
+    ['a wrapper ancestor', () => root],
+  ])(
+    'under a modal that sets pointer-events:none on %s, type and hoverClick wait out its scrim',
+    async (_where, where) => {
+      modalOver(f.input, where());
+      expect(pointerEvents(f.input)).toBe('none');
+      const typed = await executor.executeAction('field', {
+        action: 'type',
+        params: { text: 'hi' },
+        waitOptions: { timeout: 300, interval: 100 },
+      });
+      expect(typed.success).toBe(false);
+      expect(typed.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+      expect(f.input.value).toBe('');
+
+      coverWith(f.tool, scrim!);
+      expect(pointerEvents(f.tool)).toBe('none');
+      const clicked = await executor.executeAction('tool', {
+        action: 'hoverClick',
+        waitOptions: { timeout: 300, interval: 100 },
+      });
+      expect(clicked.success).toBe(false);
+      expect(clicked.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+      expect(f.clicks()).toBe(0);
+    }
+  );
+
+  it('a plain click still waits out a sibling covering a pointer-events:auto target', async () => {
+    coverWith(f.input, f.header);
+    expect(pointerEvents(f.input)).toBe('auto');
+    const res = await executor.executeAction('field', {
+      action: 'click',
+      waitOptions: { timeout: 300, interval: 100 },
+    });
+    expect(res.success).toBe(false);
+    expect(res.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+    expect(res.waitDurationMs).toBeGreaterThanOrEqual(300);
   });
 
   it('a second hover releases the first before applying', async () => {
@@ -417,8 +553,101 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
   });
 
   afterEach(async () => {
-    await unmount();
+    await restoreAndUnmount();
     getGlobalRegistry().clear();
+  });
+
+  it('hoverClick under the default wait conditions acts at once on a pointer-events:none target, as its gate waives that', async () => {
+    expect(pointerEvents(f.tool)).toBe('none');
+    const res = await relay('tool', {
+      action: 'hoverClick',
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(f.clicks()).toBe(1);
+  });
+
+  it('hoverClick under the default wait acts at once on a pointer-events:none target a sibling overlaps', async () => {
+    // The hit-test skips the pointer-events:none tool and answers the sibling
+    // beneath it, so the tool reads `occluded`; hoverClick's gate waives that.
+    coverWith(f.tool, f.header);
+    expect(pointerEvents(f.tool)).toBe('none');
+    const res = await relay('tool', {
+      action: 'hoverClick',
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(f.clicks()).toBe(1);
+  });
+
+  it('type under the default wait acts at once on a pointer-events:none input a sibling overlaps', async () => {
+    // `type`'s gate does not read pointer-events, so the `occluded` the
+    // hit-test reports past a pointer-events:none node is no reason to wait.
+    f.input.style.pointerEvents = 'none';
+    coverWith(f.input, f.header);
+    expect(pointerEvents(f.input)).toBe('none');
+    const res = await relay('field', {
+      action: 'type',
+      text: 'hi',
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(f.input.value).toBe('hi');
+  });
+  it.each([
+    ['<body>', () => document.body],
+    ['a wrapper ancestor', () => root],
+  ])(
+    'under a modal that sets pointer-events:none on %s, type and hoverClick wait out its scrim',
+    async (_where, where) => {
+      modalOver(f.input, where());
+      expect(pointerEvents(f.input)).toBe('none');
+      const typed = await relay('field', {
+        action: 'type',
+        text: 'hi',
+        waitOptions: { timeout: 300, interval: 100 },
+      });
+      expect(typed.success).toBe(false);
+      expect(typed.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+      expect(f.input.value).toBe('');
+
+      coverWith(f.tool, scrim!);
+      expect(pointerEvents(f.tool)).toBe('none');
+      const clicked = await relay('tool', {
+        action: 'hoverClick',
+        waitOptions: { timeout: 300, interval: 100 },
+      });
+      expect(clicked.success).toBe(false);
+      expect(clicked.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+      expect(f.clicks()).toBe(0);
+    }
+  );
+
+  it('a plain click still waits out a sibling covering a pointer-events:auto target', async () => {
+    coverWith(f.input, f.header);
+    expect(pointerEvents(f.input)).toBe('auto');
+    const res = await relay('field', {
+      action: 'click',
+      waitOptions: { timeout: 300, interval: 100 },
+    });
+    expect(res.success).toBe(false);
+    expect(res.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+    expect(res.waitDurationMs).toBeGreaterThanOrEqual(300);
+  });
+
+  it('unhover on an unmounted registration still releases the hold, as it always has', async () => {
+    const hover = await relay('header', { action: 'hover' });
+    expect(hover.success).toBe(true);
+    expect(getForcedPseudoState()).not.toBeNull();
+    f.tool.remove();
+
+    const res = await relay('tool', { action: 'unhover' });
+    expect(res.success, res.error).toBe(true);
+    expect(res.forcedHover.released).toMatchObject({ released: true });
+    expect(getForcedPseudoState()).toBeNull();
   });
 
   it('hover → click on the revealed control succeeds and releases the hold', async () => {

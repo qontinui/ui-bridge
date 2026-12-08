@@ -74,10 +74,18 @@ import {
   forcedHoverTiming,
   readHandlerErrorEnvelope,
   DefaultActionExecutor,
-  getClickRefusal,
-  refusedWhenNativelyDisabled,
   requestFormSubmit,
 } from '../control/action-executor';
+import {
+  MAX_ACTION_WAIT_TIMEOUT_MS,
+  actionAcceptsAsEnabled,
+  buildActionWaitTimeoutFailure,
+  getClickRefusal,
+  refusedWhenNativelyDisabled,
+  readWaitOptions,
+  waitForActionTarget,
+  type ActionTarget,
+} from '../control/action-wait';
 import {
   dispatchHoverEnterChain,
   dispatchMiddleClick,
@@ -91,11 +99,13 @@ import {
   releaseForcedPseudoState,
   revealSourceOf,
   type ForcedHoverActionReport,
+  type ForcedPseudoElementSource,
   type ForcedPseudoReleaseReport,
+  type ForcedPseudoReport,
 } from '../control/forced-hover';
 import { captureStateVariations, INTERACTION_STATES } from '../ai/design-inspector';
 import { invalidStatesMessage } from '../ai/interaction-states';
-import type { InteractionStateName } from '../core/types';
+import type { GeometryPointerVerb, InteractionStateName } from '../core/types';
 import { inertAbortSignal } from '../core/abortable';
 import type {
   AutocompleteAction,
@@ -119,6 +129,7 @@ import {
   geometryDropTargetRefusal,
   geometryElementArm,
   type ElementKindRefusal,
+  type GeometryPointerArm,
 } from '../control/element-arms';
 import {
   GEOMETRY_TAG_NAME,
@@ -188,7 +199,7 @@ import {
   type ElementSnapshot,
 } from '../ai/wait-for-element';
 import { isTypedWithKeys } from '../core/element-kind';
-import { mapInternalErrorCode } from '../diagnostics';
+import { buildActionFailureDetails, mapInternalErrorCode } from '../diagnostics';
 import { describeUnknownAction, unknownActionContext } from '../control/actionVocabulary';
 import { devControlsDisabledResponse, devControlsEnabled } from '../core/dev-controls';
 import {
@@ -210,6 +221,8 @@ import {
   inferRegisteredStyleGuide,
   styleInferenceFailureCode,
 } from '../specs/style-inference-request';
+import { compareRegisteredDesigns, fingerprintRegistered } from '../specs/design-compare-request';
+import { designCompareFailureCode } from '../specs/design-snapshot';
 import type { SnapshotBaseline } from '../specs/quality-types';
 import {
   designAuditOf,
@@ -765,13 +778,116 @@ function ownNodeOf(el: RegisteredElement): HTMLElement | null {
 }
 
 /**
+ * The relay's six pointer verbs on `dom`, at `params.position` (its centre
+ * when unset) — the same primitives as the executor's `performPointerVerb`.
+ * A DOM element's `executeElementAction` and a geometry element's pointer arm
+ * (`executeGeometryElementAction`) both dispatch through here, so a click on
+ * an entity is the relay's click on its host canvas.
+ *
+ * - `click` / `doubleClick`: behind the click arm (a `<details>` is clicked
+ *   through its `<summary>`, refused without one), after the focus a real
+ *   press gives, the shared primary-click sequence (`control/pointer-input.ts`);
+ *   `doubleClick` is that sequence with a click count of 2.
+ * - `hoverClick`: composite reveal-then-click for a control whose
+ *   interactivity is gated behind a CSS `:hover` / Tailwind `group-hover` rule
+ *   (the runner's `ZoneHoverActions` toolbar is the canonical case). The click
+ *   arm first, so a refusal changes nothing; then the real CSS `:hover` is
+ *   forced on the target and its ancestors (`forced-hover.ts`) with the enter
+ *   events and the pointer move, the transitions it started are awaited, and
+ *   the click is dispatched at the same point — on the element, which a
+ *   dispatched event reaches whatever its `pointer-events`.
+ * - `hover`: forces the real CSS `:hover` and HOLDS it (until `unhover`, the
+ *   next hover, a dispatched write-class action, or `holdMs`); the enter
+ *   events and the pointer move cover JS-driven reveals and canvas handlers.
+ * - `rightClick` / `middleClick`: the secondary and auxiliary clicks.
+ *
+ * `onHoverApplied` receives the forced hover's report as soon as it is
+ * applied, so a click that then throws still reports it. A refusal touched
+ * nothing on the page.
+ */
+async function dispatchRelayPointerVerb(
+  dom: HTMLElement,
+  action: GeometryPointerVerb,
+  params: Record<string, unknown> | undefined,
+  revealSource: ForcedPseudoElementSource,
+  onHoverApplied: (applied: ForcedPseudoReport) => void,
+  beforeDispatch?: () => void
+): Promise<{ ok: true } | { ok: false; refusal: ElementKindRefusal }> {
+  const mouse = params as MouseAction | undefined;
+  switch (action) {
+    case 'click':
+    case 'doubleClick': {
+      const clickArm = clickTargetArm(dom);
+      if (!clickArm.ok) return { ok: false, refusal: clickArm };
+      focusForClick(clickArm.target);
+      await primaryClick(
+        clickArm.target,
+        action === 'doubleClick' ? { ...mouse, clickCount: 2 } : mouse,
+        { beforeGroup: beforeDispatch }
+      );
+      return { ok: true };
+    }
+    case 'hoverClick': {
+      const clickArm = clickTargetArm(dom);
+      if (!clickArm.ok) return { ok: false, refusal: clickArm };
+      const applied = await forcePseudoState(dom, 'hover', {
+        ...forcedHoverTiming(params),
+        registry: revealSource,
+        afterMark: () => {
+          // A throwing hook never skips the enter chain (`afterMark`'s caller
+          // swallows a throw).
+          try {
+            beforeDispatch?.();
+          } finally {
+            dispatchHoverEnterChain(clickArm.target, mouse);
+          }
+        },
+      });
+      onHoverApplied(applied);
+      focusForClick(clickArm.target);
+      // After the hover's settle, which may have waited frames, the click
+      // runs the hook before each of its own groups.
+      await primaryClick(clickArm.target, mouse, { beforeGroup: beforeDispatch });
+      return { ok: true };
+    }
+    case 'hover': {
+      const applied = await forcePseudoState(dom, 'hover', {
+        ...forcedHoverTiming(params),
+        registry: revealSource,
+        afterMark: () => {
+          try {
+            beforeDispatch?.();
+          } finally {
+            dispatchHoverEnterChain(dom, mouse);
+          }
+        },
+      });
+      onHoverApplied(applied);
+      return { ok: true };
+    }
+    case 'rightClick':
+      beforeDispatch?.();
+      dispatchRightClick(dom, mouse);
+      return { ok: true };
+    case 'middleClick':
+      beforeDispatch?.();
+      dispatchMiddleClick(dom, mouse);
+      return { ok: true };
+  }
+}
+
+/**
  * The relay's `executeElementAction` arm for a geometry element, through the
  * SAME {@link geometryElementArm} the executor uses: its own custom action
- * runs its handler; a built-in verb is the typed element-kind refusal; a
- * custom action on an entity whose reading says `hidden` is refused as not
- * visible. The preconditions come from the reading — the host canvas's
- * visibility and disabled state are never consulted, and nothing is ever
- * dispatched against it.
+ * runs its handler; a pointer verb on an entity with a `pointerTarget` reader
+ * runs the relay's own pointer verb on the host canvas at the reader's point
+ * (`params.position`, the caller's other params kept) and reports that point
+ * as `pointerTarget`; a reader refusal answers `success: false` with the
+ * reader's `code` hoisted and nothing dispatched; any other built-in verb is
+ * the typed element-kind refusal; a custom action on an entity whose reading
+ * says `hidden` is refused as not visible. The preconditions come from the
+ * reading — the host canvas's visibility and disabled state are never
+ * consulted.
  */
 async function executeGeometryElementAction(
   id: string,
@@ -779,10 +895,25 @@ async function executeGeometryElementAction(
   action: string,
   params: Record<string, unknown> | undefined,
   startTime: number,
-  snapshotFreshness: SnapshotFreshness | undefined
+  snapshotFreshness: SnapshotFreshness | undefined,
+  revealSource: ForcedPseudoElementSource
 ) {
   const arm = geometryElementArm(el, action);
   if (!arm.ok) {
+    if (arm.refusal === 'geometry-pointer') {
+      // The reader's own code (`entity_occluded`, …), hoisted as a component
+      // refusal's is; its fields ride in `context`. Nothing was dispatched.
+      const failure = createActionFailure(id, 'ACTION_REJECTED', arm.message, startTime);
+      return {
+        ...failure,
+        code: arm.code,
+        failureDetails: {
+          ...failure.failureDetails,
+          // The reader's fields first: `action`, `refusal` and `code` are the door's.
+          context: { ...arm.fields, action, refusal: arm.refusal, code: arm.code },
+        },
+      };
+    }
     if (arm.refusal === 'not-rendered') {
       return createActionFailure(
         id,
@@ -802,6 +933,17 @@ async function executeGeometryElementAction(
       );
     }
     return createKindRefusalFailure(id, action, arm, startTime);
+  }
+  if ('pointer' in arm) {
+    return executeGeometryPointerArm(
+      id,
+      action as GeometryPointerVerb,
+      arm.pointer,
+      params,
+      startTime,
+      snapshotFreshness,
+      revealSource
+    );
   }
   const gate = gateActionParams(arm.paramSchema, params, getDefaultParamValidationMode(), {
     action,
@@ -844,6 +986,63 @@ async function executeGeometryElementAction(
       ...released,
     };
   }
+}
+
+/**
+ * A geometry element's pointer arm on the relay: the verb on the host canvas
+ * at the reader's point, through {@link dispatchRelayPointerVerb}. From the
+ * reader's answer to the first dispatched event nothing waits on a timer or a
+ * frame for the four clicks; `hover` / `hoverClick` that REPLACE a held hover
+ * first release it, which waits a frame (`forced-hover.ts` `settleAfter`).
+ */
+async function executeGeometryPointerArm(
+  id: string,
+  action: GeometryPointerVerb,
+  pointer: GeometryPointerArm['pointer'],
+  params: Record<string, unknown> | undefined,
+  startTime: number,
+  snapshotFreshness: SnapshotFreshness | undefined,
+  revealSource: ForcedPseudoElementSource
+) {
+  let forcedHover: ForcedHoverActionReport | undefined;
+  const released = async () => {
+    const heldRelease = await releaseHeldAfterDispatch(action);
+    if (heldRelease) forcedHover = { ...forcedHover, released: heldRelease };
+  };
+  try {
+    const out = await dispatchRelayPointerVerb(
+      pointer.host,
+      action,
+      { ...params, position: pointer.position },
+      revealSource,
+      (applied) => {
+        forcedHover = { applied };
+      },
+      pointer.beforeDispatch
+    );
+    // A refusal touched nothing, so it keeps a held hover.
+    if (!out.ok) return createKindRefusalFailure(id, action, out.refusal, startTime);
+  } catch (err) {
+    await released();
+    const failure = createActionFailure(
+      id,
+      'ACTION_REJECTED',
+      `Action failed: ${(err as Error).message}`,
+      startTime
+    );
+    return { ...failure, ...(forcedHover ? { forcedHover } : {}) };
+  }
+  await released();
+  return {
+    success: true,
+    action,
+    elementId: id,
+    snapshotFreshness,
+    ...(forcedHover ? { forcedHover } : {}),
+    pointerTarget: pointer.target,
+    durationMs: performance.now() - startTime,
+    timestamp: Date.now(),
+  };
 }
 
 /**
@@ -1735,27 +1934,42 @@ async function relayExecuteWithDiff(payload: P, bridge: BridgeAccess): Promise<A
 
 /**
  * Marks the inner `executeCommand` call {@link withElementActionEvents} makes,
- * so the action it records is dispatched once. Not exported: no caller can
- * skip the events.
+ * so the action it records is dispatched once — not exported, and checked with
+ * `instanceof`, so no caller can skip the events — and carries back what the
+ * inner call measured for the answer: how long its `waitOptions` wait took.
  */
-const ELEMENT_ACTION_EVENTS_EMITTED: unique symbol = Symbol('elementActionEventsEmitted');
+class ElementActionRun {
+  waitDurationMs: number | undefined;
+}
+
+/** `answer` with the run's wait duration on it, as the executor reports it. */
+function withWaitDuration(answer: unknown, run: ElementActionRun): unknown {
+  if (run.waitDurationMs === undefined || answer === null || typeof answer !== 'object') {
+    return answer;
+  }
+  return { ...answer, waitDurationMs: run.waitDurationMs };
+}
 
 export async function executeCommand(
   action: string,
   payload: P,
   bridge: BridgeAccess,
-  eventsEmitted?: typeof ELEMENT_ACTION_EVENTS_EMITTED
+  elementActionRun?: ElementActionRun
 ): Promise<unknown> {
   // An element action runs between its `action:started` and
   // `action:completed` / `action:failed` events on the global registry, so its
   // `ElementEventLog` (and `getElementHistory`) records what was done to the
   // element (`../core/element-action-events.ts`). A payload the grammar
   // refuses names no action that ran, and records nothing.
-  if (action === 'executeElementAction' && eventsEmitted !== ELEMENT_ACTION_EVENTS_EMITTED) {
+  if (action === 'executeElementAction' && !(elementActionRun instanceof ElementActionRun)) {
     const parsed = readElementActionPayload(payload);
     if (parsed.ok) {
-      return withElementActionEvents(getGlobalRegistry(), parsed.id, parsed.request.action, () =>
-        executeCommand(action, payload, bridge, ELEMENT_ACTION_EVENTS_EMITTED)
+      const run = new ElementActionRun();
+      return withElementActionEvents(
+        getGlobalRegistry(),
+        parsed.id,
+        parsed.request.action,
+        async () => withWaitDuration(await executeCommand(action, payload, bridge, run), run)
       );
     }
   }
@@ -2044,15 +2258,20 @@ export async function executeCommand(
       // `getControlSnapshot`, so a batched step is settled, grammar-checked,
       // redacted and hover-released exactly as the single command is. A failed
       // batch is a RETURNED `success: false` carrying every step result.
-      return runControlBatch(readControlBatchRequest(payload), {
-        runAction: (step) => executeCommand('executeElementAction', { ...step }, bridge),
-        // A component action takes this dispatcher's `executeComponentAction` arm, as the
-        // single command does; its request was read by the route's own reader.
-        runComponentAction: ({ componentId, request }) =>
-          executeCommand('executeComponentAction', { id: componentId, request }, bridge),
-        snapshot: () => executeCommand('getControlSnapshot', {}, bridge),
-        now: () => performance.now(),
-      });
+      // A relayed batch answers inside ONE relay command, so its planned wait
+      // must fit that command's budget, not the HTTP door's batch budget.
+      return runControlBatch(
+        readControlBatchRequest(payload, { maxTotalWaitMs: MAX_ACTION_WAIT_TIMEOUT_MS }),
+        {
+          runAction: (step) => executeCommand('executeElementAction', { ...step }, bridge),
+          // A component action takes this dispatcher's `executeComponentAction` arm, as the
+          // single command does; its request was read by the route's own reader.
+          runComponentAction: ({ componentId, request }) =>
+            executeCommand('executeComponentAction', { id: componentId, request }, bridge),
+          snapshot: () => executeCommand('getControlSnapshot', {}, bridge),
+          now: () => performance.now(),
+        }
+      );
 
     case 'getElementReactState': {
       // The element's React props and hook state, through the one §4.6-scrubbed
@@ -2125,6 +2344,15 @@ export async function executeCommand(
         );
       }
       const { id, request } = parsed;
+      // `waitOptions` is checked here, before anything reads it: the request's
+      // fields reach this case as sent, and the shared wait takes a typed value.
+      const waitOptionsReading = readWaitOptions(request.waitOptions, {
+        maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS,
+      });
+      if (!waitOptionsReading.ok) {
+        return createActionFailure(id, 'INVALID_REQUEST', waitOptionsReading.message, startTime);
+      }
+      const { waitOptions } = waitOptionsReading;
 
       // Opt-in stale-snapshot precondition, on the INJECTED/RELAY path.
       //
@@ -2181,6 +2409,41 @@ export async function executeCommand(
       const pageScrollTarget =
         request.action === 'scroll' && !getElement(id) ? resolvePageSentinel(id, 'scroll') : null;
 
+      // The executor's wait, on THIS path too (plan
+      // 2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for):
+      // the shared wait, run where the executor runs it — after the element
+      // resolved (an id that resolves to nothing is refused at once, as there)
+      // and before EVERY refusal on its state, or a refusal the wait was asked
+      // to outlast would answer first. Nothing is dispatched when it runs out:
+      // the answer is the executor's `UB-ACTION-TIMEOUT` failure. A page
+      // sentinel resolves through no registration and never waits (a malformed
+      // `waitOptions` on it is still refused above).
+      const waitForTarget = async (target: ActionTarget) => {
+        if (!waitOptions) return undefined;
+        // The relay's own gate below, so the wait passes exactly what that
+        // gate accepts: `isRenderedForAction` (none for `unhover`), then the
+        // click refusal / native-disabled refusal.
+        const action = request.action;
+        const custom = getElement(id)?.customActions?.[action] !== undefined;
+        const waitResult = await waitForActionTarget(target, waitOptions, {
+          action,
+          rendered: (node) => action === 'unhover' || isRenderedForAction(node),
+          enabled: (node) => actionAcceptsAsEnabled(node, action, custom),
+        });
+        // Reported on the answer, success or failure, as the executor does.
+        if (elementActionRun) elementActionRun.waitDurationMs = waitResult.waitedMs;
+        return waitResult.met
+          ? undefined
+          : buildActionWaitTimeoutFailure(
+              id,
+              waitOptions,
+              waitResult,
+              startTime,
+              snapshotFreshness,
+              undefined
+            );
+      };
+
       let dom: HTMLElement;
       // The element's own registration, kept so the custom-action lookup below
       // can consult it. A page sentinel has no registration and therefore no
@@ -2195,13 +2458,16 @@ export async function executeCommand(
         // A geometry element is dispatched by its own arm: never against the
         // host canvas, and gated on its reading rather than the canvas's.
         if (isGeometryElement(el)) {
+          const waitFailure = await waitForTarget(el);
+          if (waitFailure) return waitFailure;
           return executeGeometryElementAction(
             id,
             el,
             request.action,
             request.params,
             startTime,
-            snapshotFreshness
+            snapshotFreshness,
+            revealSourceOf(registry)
           );
         }
         const domEl = (el.element ?? null) as HTMLElement | null;
@@ -2213,6 +2479,33 @@ export async function executeCommand(
             startTime,
             el
           );
+        // A registration whose node left the document is stale, not a state to
+        // wait on: refused at once, with the executor's code and reason
+        // (`UB-STALE-ELEMENT`, `staleReason: 'unmounted'`), before any wait.
+        // Not `unhover`: it releases the page's forced hover whichever element
+        // it names, an unmounted one included, as the gates below exempt it.
+        // Its details come from the shared catalog builder the executor uses, so
+        // both doors give the same re-find advice and retry hint.
+        if (!domEl.isConnected && request.action !== 'unhover') {
+          const message = `Element not found: ${id}. Element '${id}' was registered but is no longer in the DOM (component may have unmounted). Try re-discovering with find() or navigate to the page containing this element.`;
+          return {
+            success: false,
+            error: message,
+            failureDetails: {
+              ...buildActionFailureDetails('UB-STALE-ELEMENT', message, {
+                elementId: id,
+                staleReason: 'unmounted',
+                durationMs: performance.now() - startTime,
+              }),
+              selectorsTried: [`registry:${id}`],
+            },
+            durationMs: performance.now() - startTime,
+            timestamp: Date.now(),
+            snapshotFreshness,
+          };
+        }
+        const waitFailure = await waitForTarget(domEl);
+        if (waitFailure) return waitFailure;
         // NOT the canonical visibility verdict, deliberately: the dispatch
         // gate asks "is the node rendered at all" (`isRenderedForAction`,
         // `core/element-state`). Both arms share that check and its scope:
@@ -2360,51 +2653,25 @@ export async function executeCommand(
         }
 
         switch (request.action) {
-          case 'click': {
-            // A `<details>` toggles only through its `<summary>`. A refusal
-            // touched nothing, so it keeps a held hover, as the executor's does.
-            const clickArm = clickTargetArm(dom);
-            if (!clickArm.ok)
-              return refuse(createKindRefusalFailure(id, 'click', clickArm, startTime));
-            // The shared primary-click sequence (`control/pointer-input.ts`) at
-            // `params.position` (the centre when unset), after the relay's
-            // focus — the executor's click, plus the focus a real press gives.
-            focusForClick(clickArm.target);
-            await primaryClick(clickArm.target, request.params as MouseAction | undefined);
-            break;
-          }
-          case 'hoverClick': {
-            // Composite reveal-then-click for a control whose interactivity is
-            // gated behind a CSS `:hover` / Tailwind `group-hover` rule (the
-            // runner's `ZoneHoverActions` toolbar is the canonical case: its
-            // buttons are `pointer-events:none` until a `.group` ancestor is
-            // hovered). The same primitive as the executor's
-            // `performHoverClick`: force the real CSS `:hover` state on the
-            // target and its ancestors (`forced-hover.ts`), send the enter
-            // events and the pointer move for JS-driven reveals, wait for the
-            // transitions it started, then click as `click` does — the hover
-            // and the click at one point. `hoverClick` is write-class, so the
-            // hold is released when it completes (the `finally` after this
-            // switch).
-            const mouse = request.params as MouseAction | undefined;
-            // The click arm first, as the executor's `performHoverClick` takes
-            // it: a `<details>` is clicked through its `<summary>`, and refused
-            // without one. The refusal runs BEFORE the hover is forced, so it
-            // changes nothing on the page.
-            const clickArm = clickTargetArm(dom);
-            if (!clickArm.ok)
-              return refuse(createKindRefusalFailure(id, 'hoverClick', clickArm, startTime));
-            const applied = await forcePseudoState(dom, 'hover', {
-              ...forcedHoverTiming(request.params),
-              registry: revealSource,
-              afterMark: () => dispatchHoverEnterChain(clickArm.target, mouse),
-            });
-            forcedHover = { applied };
-            // The click is dispatched on the element, which a dispatched event
-            // reaches whatever its `pointer-events` — the safety net for a
-            // hover rule in a sheet the page cannot read.
-            focusForClick(clickArm.target);
-            await primaryClick(clickArm.target, mouse);
+          case 'click':
+          case 'hoverClick':
+          case 'hover':
+          case 'doubleClick':
+          case 'rightClick':
+          case 'middleClick': {
+            // The six pointer verbs, one path shared with a geometry element's
+            // pointer arm (`dispatchRelayPointerVerb`).
+            const out = await dispatchRelayPointerVerb(
+              dom,
+              request.action,
+              request.params,
+              revealSource,
+              (applied) => {
+                forcedHover = { applied };
+              }
+            );
+            if (!out.ok)
+              return refuse(createKindRefusalFailure(id, request.action, out.refusal, startTime));
             break;
           }
           case 'focus': {
@@ -2433,21 +2700,6 @@ export async function executeCommand(
           case 'blur':
             dom.blur();
             break;
-          case 'hover': {
-            // Force the real CSS `:hover` state and HOLD it (until `unhover`,
-            // the next hover, a dispatched write-class action, or `holdMs`);
-            // the enter events and the pointer move, at `params.position` (the
-            // centre when unset), cover JS-driven reveals and canvas hover
-            // handlers. Same primitive as the executor's `hover`.
-            const aim = request.params as MouseAction | undefined;
-            const applied = await forcePseudoState(dom, 'hover', {
-              ...forcedHoverTiming(request.params),
-              registry: revealSource,
-              afterMark: () => dispatchHoverEnterChain(dom, aim),
-            });
-            forcedHover = { applied };
-            break;
-          }
           case 'unhover':
             // Releases the single forced hover, whichever element it names;
             // `released: false` when nothing was held.
@@ -2589,27 +2841,6 @@ export async function executeCommand(
             arm.apply();
             break;
           }
-          case 'doubleClick': {
-            // Two clicks (`detail` 1, then 2) and the `dblclick` after the
-            // second, at `params.position`: the click sequence with a click
-            // count of 2, as the executor's `performDoubleClick`, behind the
-            // same click arm.
-            const clickArm = clickTargetArm(dom);
-            if (!clickArm.ok)
-              return refuse(createKindRefusalFailure(id, 'doubleClick', clickArm, startTime));
-            focusForClick(clickArm.target);
-            await primaryClick(clickArm.target, {
-              ...(request.params as MouseAction | undefined),
-              clickCount: 2,
-            });
-            break;
-          }
-          case 'rightClick':
-            dispatchRightClick(dom, request.params as MouseAction | undefined);
-            break;
-          case 'middleClick':
-            dispatchMiddleClick(dom, request.params as MouseAction | undefined);
-            break;
           case 'type': {
             const arm = typeArm(dom);
             if (!arm.ok)
@@ -4244,9 +4475,10 @@ export async function executeCommand(
             // check (`isRenderedForAction`), NOT the visibility verdict (a
             // below-the-fold or opacity:0 control is clicked), plus the
             // interaction blockers. A geometry element is clicked through its
-            // own `click` custom action (`geometryElementArm`, the dispatch
-            // this arm runs for it): clickable exactly when that arm would
-            // dispatch.
+            // own `click` custom action or its pointer reader
+            // (`geometryElementArm`, the dispatch this arm runs for it):
+            // clickable exactly when that arm would dispatch. The arm's
+            // `beforeDispatch` is not called, so a poll marks nothing.
             if (isGeometryElement(el)) return geometryElementArm(el, 'click').ok;
             if (!domEl) return false;
             if (!isRenderedForAction(domEl)) return false;
@@ -5998,6 +6230,30 @@ export async function executeCommand(
         return sharedRouteFailure(
           (err as Error).message,
           styleInferenceFailureCode(err, 'TOKEN_DRIFT_ERROR')
+        );
+      }
+    }
+
+    // The same functions the server handlers call
+    // (specs/design-compare-request.ts), failures included.
+    case 'compareDesigns': {
+      try {
+        return compareRegisteredDesigns(elements, payload);
+      } catch (err) {
+        return sharedRouteFailure(
+          (err as Error).message,
+          designCompareFailureCode(err, 'DESIGN_COMPARE_ERROR')
+        );
+      }
+    }
+
+    case 'styleFingerprint': {
+      try {
+        return fingerprintRegistered(elements, payload);
+      } catch (err) {
+        return sharedRouteFailure(
+          (err as Error).message,
+          designCompareFailureCode(err, 'STYLE_FINGERPRINT_ERROR')
         );
       }
     }

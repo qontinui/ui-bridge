@@ -27,7 +27,26 @@ import { serializeElementCustomActions } from '../core/element-actions';
 // `2026-11-08-ui-bridge-element-state-has-two-readers-and-no-aria-busy`, D1).
 // It reads the LIVE element, not the registry's action overlay: a wait must
 // observe fields change, and the overlay freezes the ones an action wrote.
-import { getElementState, isRenderedForAction } from '../core/element-state';
+import { getElementState } from '../core/element-state';
+// The ONE element-action wait, shared with the React relay's
+// `executeElementAction` (plan
+// `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`).
+import {
+  CLICK_LIKE_ACTIONS,
+  actionAcceptsAsEnabled,
+  actionTargetState,
+  actionVisibilityReason,
+  buildActionWaitTimeoutFailure,
+  isGeometryTarget,
+  readWaitOptions,
+  sleep,
+  waitForActionTarget,
+  waitForState,
+  getClickRefusal,
+  refusedWhenNativelyDisabled,
+  type ClickDisabledSignals,
+  type VisibilityReason,
+} from './action-wait';
 import {
   GEOMETRY_TAG_NAME,
   geometryEntityKindField,
@@ -44,6 +63,7 @@ import type {
   ActionErrorDiff,
   FillResult,
   FillFieldResult,
+  GeometryPointerVerb,
   RegisteredElement,
 } from '../core/types';
 import type { CapturedError, AnyCapturedEvent } from '../debug/browser-capture-types';
@@ -231,6 +251,7 @@ import {
   type ElementKindRefusal,
   geometryDropTargetRefusal,
   geometryElementArm,
+  type GeometryPointerRefusal,
 } from './element-arms';
 
 /**
@@ -302,18 +323,6 @@ function validRequestId(request: { requestId?: unknown } | undefined): string | 
 }
 
 /**
- * Default wait options
- */
-const DEFAULT_WAIT_OPTIONS: Required<WaitOptions> = {
-  visible: true,
-  enabled: true,
-  focused: false,
-  state: {},
-  timeout: 10000,
-  interval: 100,
-};
-
-/**
  * The folded "anything blocks interaction" predicate, for the interactability
  * pre-checks. `ElementState` carries the signals UNFOLDED (`disabled` /
  * `ariaDisabled`, plus the computed `pointerEvents` under `computedStyles`);
@@ -322,84 +331,6 @@ const DEFAULT_WAIT_OPTIONS: Required<WaitOptions> = {
  */
 function isDisabled(element: HTMLElement): boolean {
   return isInteractionBlocked(readInteractionBlockers(element));
-}
-
-/**
- * Click-time disabled signals — the per-signal envelope `getClickRefusal`
- * (below) surfaces on `ElementDisabledError` so callers can disambiguate WHICH
- * signal refused the click. It only RESHAPES `core/a11y`'s
- * `readInteractionBlockers`; the verdict itself is `isInteractionBlocked`, the
- * same fold the `ElementState` readers publish as `state.enabled` — a second,
- * click-only copy is precisely how the reader and the actor drifted apart
- * before (a `pointer-events: none` control read `enabled: true` and then had
- * its click refused).
- */
-interface ClickDisabledSignals {
-  disabled: true;
-  ariaDisabled: boolean;
-  nativeDisabled: boolean;
-  pointerEvents: string;
-}
-
-/**
- * Click-like actions that should be blocked when the target is disabled.
- * Includes `toggle`/`check`/`uncheck` because they call into click handlers
- * underneath in many component libraries.
- */
-const CLICK_LIKE_ACTIONS = new Set<string>([
-  'click',
-  'hoverClick',
-  'doubleClick',
-  'rightClick',
-  'middleClick',
-  'check',
-  'uncheck',
-  'toggle',
-]);
-
-/**
- * Click-like actions for which a base-state `pointer-events: none` is NOT a
- * blocking signal. `hoverClick` exists specifically to drive a control whose
- * `pointer-events` are gated behind a CSS `:hover`/`group-hover` rule
- * (e.g. the runner's `ZoneHoverActions` toolbar buttons). The gate runs on the
- * UN-hovered reading, before `hoverClick` forces the hover (`forced-hover.ts`)
- * that flips such a control to `pointer-events: auto`, so refusing it there
- * would defeat its purpose. The waiver is also the safety net for a hover rule
- * the forced hover cannot reach (a cross-origin sheet): the click is dispatched
- * on the element (`pointer-input.ts`), and a dispatched event reaches its target
- * whatever its `pointer-events`, as a native `element.click()` did. A genuine
- * `aria-disabled`/native `disabled` still blocks it — only the pointer-events
- * discriminator is waived.
- */
-const POINTER_EVENTS_TOLERANT_ACTIONS = new Set<string>(['hoverClick']);
-
-/**
- * The built-in verbs a natively `disabled` control still takes: none of them
- * changes the control's value or state or activates it. Browsers apply
- * `:hover` and deliver `mouseover` to a disabled control (so hovering one to
- * read its "why disabled" tooltip works), and scrolling or blurring touches
- * nothing the `disabled` attribute guards.
- */
-const NATIVE_DISABLED_TOLERANT_ACTIONS = new Set<string>([
-  'hover',
-  'unhover',
-  'scroll',
-  'scrollIntoView',
-  'blur',
-]);
-
-/**
- * Whether a natively `disabled` control refuses `action` — the ONE verdict
- * both dispatchers apply (`assertActionable` here, the relay's gate in
- * `react/commandHandlers.ts` `executeElementAction`). Every mutating verb is
- * refused: the text and value verbs, `select`, `submit`, `reset`, `drag`,
- * `focus`, the click-like actions, and every custom action (`custom`: the
- * element's own registration handles `action`, whatever its name), since a
- * handler's effect is unknown. Only {@link NATIVE_DISABLED_TOLERANT_ACTIONS}
- * pass.
- */
-export function refusedWhenNativelyDisabled(action: string, custom: boolean): boolean {
-  return custom || !NATIVE_DISABLED_TOLERANT_ACTIONS.has(action);
 }
 
 /** What `hover`, `hoverClick` and `unhover` return from dispatch, before it is lifted to `forcedHover`. */
@@ -501,45 +432,6 @@ export function requestFormSubmit(form: HTMLFormElement, target: HTMLElement): s
 }
 
 /**
- * The click-like refusal verdict, shared by BOTH dispatch paths — the HTTP
- * action executor below and the React IPC relay (`react/commandHandlers.ts`).
- *
- * Returns `null` when `action` is not click-like or nothing blocks it;
- * otherwise the per-signal envelope plus the human-readable reasons. The fold
- * is `core/a11y`'s `isInteractionBlocked`, with the pointer-events waiver for
- * `POINTER_EVENTS_TOLERANT_ACTIONS` passed as its option — so the executor,
- * the relay and `ElementState.enabled` answer from one predicate. Before this
- * lived here the relay refused native `disabled` only, and a relay `click` on
- * an `aria-disabled` / `pointer-events: none` control reported success while
- * the executor path (and the element's own `enabled: false`) refused it.
- */
-export function getClickRefusal(
-  element: HTMLElement,
-  action: string
-): { signals: ClickDisabledSignals; reasons: string[] } | null {
-  if (!CLICK_LIKE_ACTIONS.has(action)) return null;
-  const blockers = readInteractionBlockers(element);
-  const ignorePointerEvents = POINTER_EVENTS_TOLERANT_ACTIONS.has(action);
-  if (!isInteractionBlocked(blockers, { ignorePointerEvents })) return null;
-  // A waived signal is not a reason: fold the waiver into the struct once, so
-  // the verdict above and the reasons below cannot disagree.
-  const signals = ignorePointerEvents ? { ...blockers, pointerEventsNone: false } : blockers;
-  const reasons: string[] = [];
-  if (signals.ariaDisabled) reasons.push('aria-disabled=true');
-  if (signals.disabled) reasons.push('natively disabled');
-  if (signals.pointerEventsNone) reasons.push('pointer-events:none');
-  return {
-    signals: {
-      disabled: true,
-      ariaDisabled: blockers.ariaDisabled,
-      nativeDisabled: blockers.disabled,
-      pointerEvents: blockers.pointerEvents,
-    },
-    reasons,
-  };
-}
-
-/**
  * Error subclass used to carry structured disabled-state details out through
  * the throw → catch path in `executeAction` without changing every other
  * error site. The catch block reads `.elementState` off the error and
@@ -557,78 +449,6 @@ class ElementDisabledError extends Error {
     this.name = 'ElementDisabledError';
     this.elementState = elementState;
   }
-}
-
-/**
- * Why a click-like action's visibility pre-check refused the element.
- * Maps 1:1 onto `ActionFailureDetails.visibilityReason`.
- */
-type VisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'no-layout' | 'unmeasured';
-
-/**
- * Inspect a click-like target for the "visible enough to interact" signals.
- * Returns `null` when the element is interactable; otherwise the specific
- * `VisibilityReason`.
- *
- * It first applies the shared render check (`isRenderedForAction`,
- * `core/element-state`: connected, no `display: none` on the node or a
- * flat-tree ancestor, slotted where its parent hosts an open shadow root, not
- * `visibility: hidden` or `collapse`; the node's own computed style included),
- * answering `hidden` when that fails. It then adds two inline-style reads the
- * shared check does not make: an explicit zero inline `width`/`height`
- * (`no-layout`), and an inline `position: absolute|fixed` with a `left`/`top`
- * at or beyond -9999px (`off-screen`). It is exported
- * because the server wait-for-element `clickable` condition mirrors this
- * executor's click path with it.
- *
- * Detection is **signal-driven, not measurement-driven**: it keys off
- * environment-independent CSS facts rather than `getBoundingClientRect()`
- * geometry. jsdom (the
- * test environment) returns an all-zero rect *and* a zero viewport for every
- * element regardless of CSS, so any rect/viewport heuristic would
- * false-positive on every element. Real browsers honour the CSS facts used
- * here, so the check is meaningful in production without being a no-op or a
- * jsdom landmine. Occlusion (`occluded`) needs an `elementFromPoint`
- * hit-test that is unreliable mid-animation and is intentionally not probed
- * here; it remains a valid discriminator populated by other paths.
- * Precedence: hidden > no-layout > off-screen.
- */
-export function getClickVisibilityReason(element: HTMLElement): VisibilityReason | null {
-  // Not rendered at all: disconnected, `display: none` on a flat-tree
-  // ancestor (or itself), unslotted, or `visibility: hidden` / `collapse` —
-  // the SAME check the relay dispatch gate and the relay `clickable`
-  // condition apply (`core/element-state` `isRenderedForAction`, which judges
-  // an <option> by its own style and its <optgroup>, then by its <select>),
-  // so both arms refuse a click inside a `display: none` subtree and both
-  // accept an option in a closed dropdown.
-  if (!isRenderedForAction(element)) return 'hidden';
-
-  // A zero-size box is `no-layout` — but ONLY when the environment actually
-  // computes layout. jsdom returns an all-zero rect for every element
-  // regardless of CSS, so a bare `width===0` test would false-positive
-  // universally. Gate on an explicit, environment-independent zero-size CSS
-  // declaration instead of the measured rect.
-  const w = element.style.width;
-  const h = element.style.height;
-  if (w === '0px' || w === '0' || h === '0px' || h === '0') {
-    return 'no-layout';
-  }
-
-  // Explicit off-screen positioning via inline style (a common "visually
-  // hide" technique, e.g. left:-9999px). Only inspects the inline style so
-  // it is deterministic and environment-independent.
-  const inline = element.style;
-  const offsetLeft = parseFloat(inline.left || '');
-  const offsetTop = parseFloat(inline.top || '');
-  if (
-    (inline.position === 'absolute' || inline.position === 'fixed') &&
-    ((Number.isFinite(offsetLeft) && offsetLeft <= -9999) ||
-      (Number.isFinite(offsetTop) && offsetTop <= -9999))
-  ) {
-    return 'off-screen';
-  }
-
-  return null;
 }
 
 /**
@@ -668,11 +488,7 @@ class ElementNotVisibleError extends Error {
  */
 function assertActionable(element: HTMLElement, action: string, custom: boolean): void {
   const clickLike = CLICK_LIKE_ACTIONS.has(action);
-  const visibilityReason: VisibilityReason | null = clickLike
-    ? getClickVisibilityReason(element)
-    : isRenderedForAction(element)
-      ? null
-      : 'hidden';
+  const visibilityReason = actionVisibilityReason(element, action);
   if (visibilityReason) {
     throw new ElementNotVisibleError(
       `element is not visible (${visibilityReason}); ${action} was not dispatched`,
@@ -734,6 +550,25 @@ export class ElementKindRefusalError extends ActionValidationError {
   constructor(refusal: ElementKindRefusal) {
     super(refusal.message);
     this.name = 'ElementKindRefusalError';
+  }
+}
+
+/**
+ * A geometry element's `pointerTarget` reader refused a pointer verb
+ * (`entity_occluded`, `entity_offscreen`, …): nothing was dispatched. The
+ * outer catch in `executeAction` hoists `code` to the response's `code`, as a
+ * component refusal's is, and puts `fields` in `failureDetails.context`.
+ */
+export class GeometryPointerRefusalError extends ActionValidationError {
+  readonly refusal = 'geometry-pointer' as const;
+  readonly code: string;
+  readonly fields: Record<string, unknown>;
+
+  constructor(refusal: GeometryPointerRefusal) {
+    super(refusal.message);
+    this.name = 'GeometryPointerRefusalError';
+    this.code = refusal.code;
+    this.fields = refusal.fields ?? {};
   }
 }
 
@@ -898,31 +733,6 @@ function placeCaret(
   caret: FieldCaret
 ): void {
   if (caret.settable) field.selectionStart = field.selectionEnd = at;
-}
-
-/**
- * Whether an action target is a geometry element (a 3D entity drawn in a
- * canvas) rather than a DOM node.
- */
-function isGeometryTarget(
-  target: HTMLElement | GeometryRegisteredElement
-): target is GeometryRegisteredElement {
-  return typeof (target as Partial<GeometryRegisteredElement>).geometry === 'function';
-}
-
-/**
- * An action target's state: a geometry element's reading, else the node's
- * live state. Never a geometry element's host node read in its place.
- */
-function actionTargetState(target: HTMLElement | GeometryRegisteredElement): ElementState {
-  return isGeometryTarget(target) ? target.getState() : getElementState(target);
-}
-
-/**
- * Sleep for a duration
- */
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -1411,6 +1221,28 @@ export class DefaultActionExecutor implements ActionExecutor {
       }
     }
 
+    // `waitOptions` may come from any caller: its shape and sign are checked
+    // here, with the relay's rules, so the wait gets a typed value. The
+    // timeout cap is the wire doors' (the relay, `server/handlers.ts`): an
+    // in-process caller (a workflow, the NL executor) keeps any finite timeout.
+    const waitOptionsReading = readWaitOptions(request.waitOptions);
+    if (!waitOptionsReading.ok) {
+      const message = waitOptionsReading.message;
+      return {
+        success: false,
+        error: message,
+        failureDetails: buildActionFailureDetails('UB-VALIDATION-ERROR', message, {
+          elementId,
+          context: { action: actionName, field: 'waitOptions' },
+          durationMs: performance.now() - startTime,
+        }),
+        durationMs: performance.now() - startTime,
+        timestamp: Date.now(),
+        requestId,
+      };
+    }
+    const waitOptions = waitOptionsReading.waitOptions;
+
     // Opt-in stale-snapshot precondition. Runs BEFORE anything is resolved or
     // executed, because the question it answers is about the caller's
     // reasoning, not about the target: an element that resolves perfectly well
@@ -1541,53 +1373,29 @@ export class DefaultActionExecutor implements ActionExecutor {
         };
       }
 
-      // Wait for conditions if specified
-      if (request.waitOptions) {
-        const waitResult = await this.waitForState(
-          () => actionTargetState(target),
-          request.waitOptions
-        );
+      // Wait for conditions if specified. A page sentinel names the page, not
+      // an element with a state to wait on, so it never waits (as on the relay).
+      if (waitOptions && !pageSentinel) {
+        // This door's own gate, as `performAction` then applies it: none for
+        // `unhover`, else `assertActionable`'s visibility and disabled verdicts.
+        const action = request.action;
+        const owner = registered ?? (element ? this.registry.findByDOMElement(element) : undefined);
+        const custom = owner?.customActions?.[action] !== undefined;
+        const waitResult = await waitForActionTarget(target, waitOptions, {
+          action,
+          rendered: (node) => action === 'unhover' || actionVisibilityReason(node, action) === null,
+          enabled: (node) => actionAcceptsAsEnabled(node, action, custom),
+        });
         waitDurationMs = waitResult.waitedMs;
         if (!waitResult.met) {
-          const message = waitResult.error || 'Wait condition not met';
-          // Describe the awaited condition for the discriminator + template.
-          const wo = request.waitOptions;
-          const conds: string[] = [];
-          if (wo.visible) conds.push('visible');
-          if (wo.enabled) conds.push('enabled');
-          if (wo.focused) conds.push('focused');
-          if (wo.state) {
-            for (const [k, v] of Object.entries(wo.state)) {
-              conds.push(`${k}=${String(v)}`);
-            }
-          }
-          const waitCondition = conds.length > 0 ? conds.join(', ') : 'element condition';
-          const roundedWait = Math.round(waitDurationMs);
-          return {
-            success: false,
-            error: message,
-            // The state the last poll read — the canonical reading, so a caller
-            // sees WHY the wait failed (`visibilityReason: 'occluded'`, …)
-            // rather than only that it did.
-            elementState: waitResult.state,
-            failureDetails: buildActionFailureDetails('UB-ACTION-TIMEOUT', message, {
-              elementId,
-              waitCondition,
-              waitTimedOutAfterMs: roundedWait,
-              timeoutType: 'computation',
-              timeoutMs: wo.timeout,
-              durationMs: performance.now() - startTime,
-              renderContext: {
-                waitDurationMs: roundedWait,
-                waitCondition,
-              },
-            }),
+          return buildActionWaitTimeoutFailure(
+            elementId,
+            waitOptions,
+            waitResult,
+            startTime,
             snapshotFreshness,
-            durationMs: performance.now() - startTime,
-            timestamp: Date.now(),
-            requestId,
-            waitDurationMs,
-          };
+            requestId
+          );
         }
       }
 
@@ -1636,10 +1444,13 @@ export class DefaultActionExecutor implements ActionExecutor {
       // throws in its own pre-observation never reached the page, and must not
       // release a held hover.
       let reachedDispatch = false;
+      let pointerTarget: ControlActionResponse['pointerTarget'];
       const dispatch = (): Promise<unknown> => {
         reachedDispatch = true;
         return isGeometryTarget(target)
-          ? this.performGeometryAction(target, request.action, actionParams)
+          ? this.performGeometryAction(target, request.action, actionParams, (p) => {
+              pointerTarget = p;
+            })
           : this.performAction(target, request.action, actionParams, registered, {
               pageSentinel,
             });
@@ -1707,6 +1518,9 @@ export class DefaultActionExecutor implements ActionExecutor {
           notDispatched: (err) =>
             err instanceof ElementDisabledError ||
             err instanceof ElementNotVisibleError ||
+            // Also covers `GeometryPointerRefusalError` (a geometry reader
+            // refused the verb; nothing was dispatched, as on the relay),
+            // which subclasses it.
             err instanceof ActionValidationError ||
             // A param-gate refusal: the handler never ran.
             err instanceof ParamGateRefusalError ||
@@ -1817,6 +1631,8 @@ export class DefaultActionExecutor implements ActionExecutor {
         elementResolution,
         snapshotFreshness,
         ...(forcedHover ? { forcedHover } : {}),
+        // Where a geometry element's pointer verb landed (its reader's point).
+        ...(pointerTarget ? { pointerTarget } : {}),
         durationMs: performance.now() - startTime,
         timestamp: Date.now(),
         requestId,
@@ -1907,6 +1723,21 @@ export class DefaultActionExecutor implements ActionExecutor {
           request.action,
           startTime
         );
+      } else if (error instanceof GeometryPointerRefusalError) {
+        // A geometry element's pointer reader refused the verb (`entity_occluded`,
+        // …): nothing was dispatched. Its code is hoisted below; its fields
+        // ride in `context` beside the `geometry-pointer` marker.
+        failureDetails = buildActionFailureDetails('UB-ACTION-FAILED', message, {
+          elementId,
+          // The reader's fields first: `action`, `refusal` and `code` are the door's.
+          context: {
+            ...error.fields,
+            action: request.action,
+            refusal: error.refusal,
+            code: error.code,
+          },
+          durationMs: performance.now() - startTime,
+        });
       } else if (error instanceof ElementKindRefusalError) {
         // The marker survives the flattening to `UB-ACTION-FAILED`: a caller
         // keys on `context.refusal`, never on the message.
@@ -1943,6 +1774,7 @@ export class DefaultActionExecutor implements ActionExecutor {
         // executors do. Omitted entirely for untyped errors.
         ...(handlerError ? { code: handlerError.code } : {}),
         ...(error instanceof ParamGateRefusalError ? { code: error.refusal.errorCode } : {}),
+        ...(error instanceof GeometryPointerRefusalError ? { code: error.code } : {}),
         failureDetails,
         stack: error instanceof Error ? error.stack : undefined,
         elementState,
@@ -2469,7 +2301,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     const registered = this.registry.getElement(elementId);
     // A geometry element waits on its own reading, never on its host's state.
     if (isGeometryElement(registered)) {
-      return this.waitForState(() => registered.getState(), options);
+      return waitForState(() => registered.getState(), options);
     }
     let element: HTMLElement | null = registered?.element ?? null;
 
@@ -2486,7 +2318,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     }
 
     const node = element;
-    return this.waitForState(() => getElementState(node), options);
+    return waitForState(() => getElementState(node), options);
   }
 
   /**
@@ -2928,64 +2760,6 @@ export class DefaultActionExecutor implements ActionExecutor {
   }
 
   /**
-   * Wait for element conditions: poll `readState` until every condition in
-   * `options` holds or the timeout passes. The reader is the target's own: a
-   * node's live state, or a geometry element's reading — never a host node's
-   * in its place.
-   */
-  private async waitForState(
-    readState: () => ElementState,
-    options: WaitOptions
-  ): Promise<WaitResult> {
-    const opts = { ...DEFAULT_WAIT_OPTIONS, ...options };
-    const startTime = performance.now();
-    const deadline = startTime + opts.timeout;
-
-    // Use performance.now() for the loop guard to match the time base used
-    // for `deadline`. Using Date.now() here would compare epoch-millis
-    // (~10¹²) against a page-relative number (~10⁵), making the condition
-    // immediately false and short-circuiting the wait — see action-executor
-    // wait-precondition regression test.
-    while (performance.now() < deadline) {
-      const state = readState();
-
-      // Check conditions
-      let allMet = true;
-
-      if (opts.visible && !state.visible) allMet = false;
-      if (opts.enabled && !state.enabled) allMet = false;
-      if (opts.focused && !state.focused) allMet = false;
-
-      // Check custom state conditions
-      if (opts.state) {
-        for (const [key, value] of Object.entries(opts.state)) {
-          if (state[key as keyof ElementState] !== value) {
-            allMet = false;
-            break;
-          }
-        }
-      }
-
-      if (allMet) {
-        return {
-          met: true,
-          waitedMs: performance.now() - startTime,
-          state,
-        };
-      }
-
-      await sleep(opts.interval);
-    }
-
-    return {
-      met: false,
-      waitedMs: performance.now() - startTime,
-      state: readState(),
-      error: `Timeout waiting for conditions after ${opts.timeout}ms`,
-    };
-  }
-
-  /**
    * Wait for idle after an action based on the waitAfter specification.
    */
   private async waitAfterAction(
@@ -3012,15 +2786,20 @@ export class DefaultActionExecutor implements ActionExecutor {
 
   /**
    * Dispatch `action` on a geometry element through {@link geometryElementArm}:
-   * its own custom action runs its handler; a built-in verb is the typed
+   * its own custom action runs its handler; a pointer verb on an entity with a
+   * `pointerTarget` reader runs this door's own DOM verb on the host canvas at
+   * the reader's point (`params.position`, the caller's other params kept),
+   * and `onPointer` receives that point for the response; a reader refusal is
+   * {@link GeometryPointerRefusalError}; any other built-in verb is the typed
    * element-kind refusal; a custom action on an entity whose reading says
-   * `hidden` is refused as not visible. Nothing is dispatched against the
-   * host node, and the preconditions come from the reading, never the host.
+   * `hidden` is refused as not visible. The preconditions come from the
+   * reading, never the host.
    */
   private async performGeometryAction(
     entry: GeometryRegisteredElement,
     action: string,
-    params?: Record<string, unknown>
+    params: Record<string, unknown> | undefined,
+    onPointer: (target: NonNullable<ControlActionResponse['pointerTarget']>) => void
   ): Promise<unknown> {
     const arm = geometryElementArm(entry, action);
     if (!arm.ok) {
@@ -3028,7 +2807,23 @@ export class DefaultActionExecutor implements ActionExecutor {
         throw new ElementNotVisibleError(arm.message, arm.visibilityReason);
       }
       if (arm.refusal === 'disabled') throw new ElementDisabledError(arm.message, null);
+      if (arm.refusal === 'geometry-pointer') throw new GeometryPointerRefusalError(arm);
       throw new ElementKindRefusalError(arm);
+    }
+    if ('pointer' in arm) {
+      const { host, position, target, beforeDispatch } = arm.pointer;
+      onPointer(target);
+      // The reader's `beforeDispatch` runs immediately before each dispatched
+      // event group (the hover chain, every press and release), after any
+      // frame the hover's settle or a click's hold waited: a scene's
+      // pending-frame mark then always precedes the frame that follows the
+      // dispatch.
+      return this.performPointerVerb(
+        host,
+        action as GeometryPointerVerb,
+        { ...params, position },
+        beforeDispatch
+      );
     }
     assertParamsPassGate(arm, action, params, entry.id);
     return arm.handler(params, { signal: inertAbortSignal() });
@@ -3115,16 +2910,8 @@ export class DefaultActionExecutor implements ActionExecutor {
       return customAction.handler(params, { signal: inertAbortSignal() });
     }
 
-    // `hoverClick` is a SDK-native composite action (hover-reveal → click).
-    if (action === 'hoverClick') {
-      return this.performHoverClick(element, params);
-    }
-
-    // `hover` / `unhover` force and release the real CSS `:hover` state
+    // `unhover` releases the real CSS `:hover` state `hover` forced
     // (`forced-hover.ts`).
-    if (action === 'hover') {
-      return this.performForcedHover(element, params);
-    }
     if (action === 'unhover') {
       const released = await releaseForcedPseudoState('explicit');
       const out: ForcedHoverResult = { forcedHover: { released } };
@@ -3136,14 +2923,15 @@ export class DefaultActionExecutor implements ActionExecutor {
     // `hoverClick`), which forces the real CSS state instead of guessing at
     // a parent.
     switch (action as StandardAction) {
+      // The pointer verbs: one path, shared with a geometry element's pointer
+      // arm (`performGeometryAction`).
       case 'click':
-        return this.performClick(element, params as MouseAction);
       case 'doubleClick':
-        return this.performDoubleClick(element, params as MouseAction);
       case 'rightClick':
-        return this.performRightClick(element, params as MouseAction);
       case 'middleClick':
-        return this.performMiddleClick(element, params as MouseAction);
+      case 'hover':
+      case 'hoverClick':
+        return this.performPointerVerb(element, action as GeometryPointerVerb, params);
       case 'type':
         return this.performType(element, params as unknown as TypeAction);
       case 'sendKeys':
@@ -3219,7 +3007,51 @@ export class DefaultActionExecutor implements ActionExecutor {
     }
   }
 
-  private async performClick(clicked: HTMLElement, options?: MouseAction): Promise<void> {
+  /**
+   * The six pointer verbs on `element`, at `params.position` (its centre when
+   * unset): `hoverClick` and `hover` force the CSS `:hover` state
+   * (`forced-hover.ts`) and send the hover chain; the clicks run the shared
+   * sequences of `pointer-input.ts`. A DOM element's `performAction` and a
+   * geometry element's pointer arm both dispatch through here.
+   * `beforeDispatch` (a geometry reader's) runs immediately before each
+   * dispatched event group: the hover's enter chain, each press and each
+   * release of a click (after the click arm accepts the target and after any
+   * hold), the right and middle clicks' single group.
+   */
+  private async performPointerVerb(
+    element: HTMLElement,
+    action: GeometryPointerVerb,
+    params?: Record<string, unknown>,
+    beforeDispatch?: () => void
+  ): Promise<unknown> {
+    switch (action) {
+      // `hoverClick` is a SDK-native composite action (hover-reveal → click).
+      case 'hoverClick':
+        return this.performHoverClick(element, params, beforeDispatch);
+      case 'hover':
+        return this.performForcedHover(element, params, beforeDispatch);
+      case 'click':
+        return this.performClick(element, params as MouseAction, beforeDispatch);
+      case 'doubleClick':
+        return this.performDoubleClick(element, params as MouseAction, beforeDispatch);
+      case 'rightClick':
+        beforeDispatch?.();
+        return this.performRightClick(element, params as MouseAction);
+      case 'middleClick':
+        beforeDispatch?.();
+        return this.performMiddleClick(element, params as MouseAction);
+    }
+  }
+
+  /**
+   * `beforeGroup` (a geometry reader's `beforeDispatch`) runs after the click
+   * arm accepts the target, immediately before each press and each release.
+   */
+  private async performClick(
+    clicked: HTMLElement,
+    options?: MouseAction,
+    beforeGroup?: () => void
+  ): Promise<void> {
     // A `<details>` toggles only through its `<summary>`.
     const clickArm = clickTargetArm(clicked);
     if (!clickArm.ok) throw new ElementKindRefusalError(clickArm);
@@ -3230,7 +3062,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     // root listener runs `onClick` for it (only a NON-bubbling dispatched click
     // misses React), it runs activation behaviour, and it bubbles through an
     // enclosing `<a href>`, which therefore needs no second click of its own.
-    await primaryClick(clickArm.target, options);
+    await primaryClick(clickArm.target, options, { beforeGroup });
   }
 
   /**
@@ -3258,13 +3090,22 @@ export class DefaultActionExecutor implements ActionExecutor {
    */
   private async performForcedHover(
     element: HTMLElement,
-    params?: Record<string, unknown>
+    params?: Record<string, unknown>,
+    beforeDispatch?: () => void
   ): Promise<ForcedHoverResult> {
     const aim = params as MouseAction | undefined;
     const applied = await forcePseudoState(element, 'hover', {
       ...forcedHoverTiming(params),
       registry: this.revealSource(),
-      afterMark: () => dispatchHoverEnterChain(element, aim),
+      afterMark: () => {
+        // A throwing hook never skips the enter chain: `afterMark`'s caller
+        // swallows a throw, so the hover would report success with nothing sent.
+        try {
+          beforeDispatch?.();
+        } finally {
+          dispatchHoverEnterChain(element, aim);
+        }
+      },
     });
     return { forcedHover: { applied } };
   }
@@ -3304,7 +3145,8 @@ export class DefaultActionExecutor implements ActionExecutor {
    */
   private async performHoverClick(
     element: HTMLElement,
-    params?: Record<string, unknown>
+    params?: Record<string, unknown>,
+    beforeDispatch?: () => void
   ): Promise<ForcedHoverResult> {
     const options = params as MouseAction | undefined;
     // The click arm before the hover: a `<details>` with no `<summary>` is
@@ -3315,10 +3157,18 @@ export class DefaultActionExecutor implements ActionExecutor {
     const applied = await forcePseudoState(element, 'hover', {
       ...forcedHoverTiming(params),
       registry: this.revealSource(),
-      afterMark: () => dispatchHoverEnterChain(clickArm.target, options),
+      afterMark: () => {
+        try {
+          beforeDispatch?.();
+        } finally {
+          dispatchHoverEnterChain(clickArm.target, options);
+        }
+      },
     });
     try {
-      await this.performClick(element, options);
+      // After the hover's settle, which may have waited frames, the click
+      // runs the hook before each of its own groups.
+      await this.performClick(element, options, beforeDispatch);
     } catch (error) {
       // The hover WAS applied; the failure response must say so (see
       // `forcedHoverOnFailure`), exactly as the relay's does.
@@ -3329,8 +3179,12 @@ export class DefaultActionExecutor implements ActionExecutor {
   }
 
   /** Two clicks (`detail` 1, then 2) and the `dblclick` after the second, at one point. */
-  private performDoubleClick(element: HTMLElement, options?: MouseAction): Promise<void> {
-    return this.performClick(element, { ...options, clickCount: 2 });
+  private performDoubleClick(
+    element: HTMLElement,
+    options?: MouseAction,
+    beforeGroup?: () => void
+  ): Promise<void> {
+    return this.performClick(element, { ...options, clickCount: 2 }, beforeGroup);
   }
 
   private performRightClick(element: HTMLElement, options?: MouseAction): void {

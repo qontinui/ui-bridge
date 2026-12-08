@@ -161,7 +161,8 @@ describe('Phase 3 — sync executeAction failure paths populate failureDetails',
     expect(res.success).toBe(false);
     expectValidFailureDetails(res.failureDetails);
     expect(res.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
-    expect(res.failureDetails?.waitCondition).toBe('visible');
+    // The condition the wait ran: `visible` plus the defaulted `enabled`.
+    expect(res.failureDetails?.waitCondition).toBe('visible, enabled');
     expect(typeof res.failureDetails?.waitTimedOutAfterMs).toBe('number');
     expect(res.failureDetails?.timeoutType).toBe('computation');
 
