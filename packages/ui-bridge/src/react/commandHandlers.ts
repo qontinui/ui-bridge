@@ -199,7 +199,7 @@ import {
   type ElementSnapshot,
 } from '../ai/wait-for-element';
 import { isTypedWithKeys } from '../core/element-kind';
-import { mapInternalErrorCode } from '../diagnostics';
+import { buildActionFailureDetails, mapInternalErrorCode } from '../diagnostics';
 import { describeUnknownAction, unknownActionContext } from '../control/actionVocabulary';
 import { devControlsDisabledResponse, devControlsEnabled } from '../core/dev-controls';
 import {
@@ -2479,16 +2479,23 @@ export async function executeCommand(
         // (`UB-STALE-ELEMENT`, `staleReason: 'unmounted'`), before any wait.
         // Not `unhover`: it releases the page's forced hover whichever element
         // it names, an unmounted one included, as the gates below exempt it.
+        // Its details come from the shared catalog builder the executor uses, so
+        // both doors give the same re-find advice and retry hint.
         if (!domEl.isConnected && request.action !== 'unhover') {
-          const failure = createActionFailure(
-            id,
-            'UB-STALE-ELEMENT',
-            `Element not found: ${id}. Element '${id}' was registered but is no longer in the DOM (component may have unmounted). Try re-discovering with find() or navigate to the page containing this element.`,
-            startTime
-          );
+          const message = `Element not found: ${id}. Element '${id}' was registered but is no longer in the DOM (component may have unmounted). Try re-discovering with find() or navigate to the page containing this element.`;
           return {
-            ...failure,
-            failureDetails: { ...failure.failureDetails, staleReason: 'unmounted' },
+            success: false,
+            error: message,
+            failureDetails: {
+              ...buildActionFailureDetails('UB-STALE-ELEMENT', message, {
+                elementId: id,
+                staleReason: 'unmounted',
+                durationMs: performance.now() - startTime,
+              }),
+              selectorsTried: [`registry:${id}`],
+            },
+            durationMs: performance.now() - startTime,
+            timestamp: Date.now(),
           };
         }
         const waitFailure = await waitForTarget(domEl);

@@ -33,6 +33,7 @@ import type { CustomAction, GeometryReading } from '../core/types';
 import { makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
 import { track } from '../core/__tests__/tracked-run';
 import { MAX_ACTION_WAIT_TIMEOUT_MS } from '../control/action-wait';
+import { buildActionFailureDetails } from '../diagnostics';
 
 const emptyBridge: BridgeAccess = {
   elements: [],
@@ -220,11 +221,26 @@ describe('relay executeElementAction — waitOptions', () => {
     el.remove();
 
     const result = (await relay('gone-now', { action: 'click' })) as ActionResult & {
-      failureDetails?: { staleReason?: string };
+      failureDetails?: {
+        staleReason?: string;
+        suggestedActions?: Array<{ suggestion: string; retryable?: boolean }>;
+        retryRecommended?: boolean;
+      };
     };
     expect(result.success).toBe(false);
     expect(result.failureDetails?.errorCode).toBe('UB-STALE-ELEMENT');
     expect(result.failureDetails?.staleReason).toBe('unmounted');
+    // The executor's advice for the same failure: re-find it, and retry.
+    const executorDetails = buildActionFailureDetails('UB-STALE-ELEMENT', '', {
+      elementId: 'gone-now',
+      staleReason: 'unmounted',
+    });
+    expect(result.failureDetails?.suggestedActions).toEqual(executorDetails.suggestedActions);
+    expect(result.failureDetails?.suggestedActions?.[0]).toMatchObject({
+      suggestion: "Re-find 'gone-now'",
+      retryable: true,
+    });
+    expect(result.failureDetails?.retryRecommended).toBe(executorDetails.retryRecommended);
     expect(clicks()).toBe(0);
   });
 

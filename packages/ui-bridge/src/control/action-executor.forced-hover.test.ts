@@ -307,6 +307,31 @@ describe('DefaultActionExecutor — forced hover', () => {
     expect(f.clicks()).toBe(1);
   });
 
+  it('type under the default wait acts at once on a pointer-events:none input a sibling overlaps', async () => {
+    // `type`'s gate does not read pointer-events, so the `occluded` the
+    // hit-test reports past a pointer-events:none node is no reason to wait.
+    f.input.style.pointerEvents = 'none';
+    coverWith(f.input, f.header);
+    expect(pointerEvents(f.input)).toBe('none');
+    const res = await executor.executeAction('field', {
+      action: 'type',
+      params: { text: 'hi' },
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(f.input.value).toBe('hi');
+  });
+  it('unhover under the default wait acts at once on a covered target: it does not wait on occlusion', async () => {
+    coverWith(f.input, f.header);
+    expect(pointerEvents(f.input)).toBe('auto');
+    const res = await executor.executeAction('field', {
+      action: 'unhover',
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    expect(res.waitDurationMs).toBeLessThan(500);
+  });
   it('a plain click still waits out a sibling covering a pointer-events:auto target', async () => {
     coverWith(f.input, f.header);
     expect(pointerEvents(f.input)).toBe('auto');
@@ -512,6 +537,21 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
     expect(f.clicks()).toBe(1);
   });
 
+  it('type under the default wait acts at once on a pointer-events:none input a sibling overlaps', async () => {
+    // `type`'s gate does not read pointer-events, so the `occluded` the
+    // hit-test reports past a pointer-events:none node is no reason to wait.
+    f.input.style.pointerEvents = 'none';
+    coverWith(f.input, f.header);
+    expect(pointerEvents(f.input)).toBe('none');
+    const res = await relay('field', {
+      action: 'type',
+      text: 'hi',
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(f.input.value).toBe('hi');
+  });
   it('a plain click still waits out a sibling covering a pointer-events:auto target', async () => {
     coverWith(f.input, f.header);
     expect(pointerEvents(f.input)).toBe('auto');

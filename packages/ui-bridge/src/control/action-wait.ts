@@ -410,15 +410,16 @@ function conditionsMet(
  * waits on one it would accept:
  *
  * - `visible`: `gate.rendered(node)`, and the polled state not
- *   `visibilityReason: 'occluded'` — except for `hoverClick` on a
- *   `pointer-events: none` node, which the occlusion hit-test cannot see (see
- *   {@link occlusionWaived}). The HTTP executor's gate is
+ *   `visibilityReason: 'occluded'` — except where {@link occlusionWaived}:
+ *   `unhover`, and a `pointer-events: none` node under an action whose gate
+ *   does not refuse `pointer-events: none`. The HTTP executor's gate is
  *   {@link actionVisibilityReason} — for a click-like action
  *   {@link getClickVisibilityReason} (the render check plus an inline zero
  *   size and an inline -9999px offset), for any other action the render check
  *   `isRenderedForAction` alone. The relay's gate is `isRenderedForAction`.
  *   Both gates accept anything for `unhover`, which neither door refuses for
- *   visibility; it still waits out an occluding overlay.
+ *   visibility, and its wait does not wait on occlusion either: it releases
+ *   the page's single forced hover whatever element it names.
  * - `enabled`: `gate.enabled(node)` — on both doors
  *   {@link actionAcceptsAsEnabled}: the click refusal (with `hoverClick`'s
  *   `pointer-events` waiver) for a click-like action, native `disabled` for a
@@ -448,17 +449,24 @@ export function waitForActionTarget(
 
 /**
  * Whether an `'occluded'` reading is no reason to wait for `action` on
- * `element`: a {@link POINTER_EVENTS_TOLERANT_ACTIONS} action (`hoverClick`)
- * on a target whose effective `pointer-events` is `none`. The occlusion
- * hit-test (`document.elementFromPoint`) skips such a node, so it reads
- * `'occluded'` by whatever lies beneath it, while that action's gate waives
- * the `pointer-events` signal and dispatches on the element itself.
+ * `element`:
+ *
+ * - `unhover`: it releases the page's single forced hover whatever element it
+ *   names, so nothing over that element matters to it;
+ * - a target whose effective `pointer-events` is `none`, under an action whose
+ *   gate does not refuse `pointer-events: none` — every action but the
+ *   click-like ones, plus {@link POINTER_EVENTS_TOLERANT_ACTIONS}
+ *   (`hoverClick`). This is {@link actionAcceptsAsEnabled} on both doors: only
+ *   {@link getClickRefusal} reads the signal. The occlusion hit-test
+ *   (`document.elementFromPoint`) skips such a node, so it reads `'occluded'`
+ *   by whatever lies beneath it, while the action is dispatched on the element
+ *   itself.
  */
 function occlusionWaived(element: HTMLElement, action: string): boolean {
-  return (
-    POINTER_EVENTS_TOLERANT_ACTIONS.has(action) &&
-    readInteractionBlockers(element).pointerEventsNone
-  );
+  if (action === 'unhover') return true;
+  const gateIgnoresPointerEvents =
+    !CLICK_LIKE_ACTIONS.has(action) || POINTER_EVENTS_TOLERANT_ACTIONS.has(action);
+  return gateIgnoresPointerEvents && readInteractionBlockers(element).pointerEventsNone;
 }
 
 /**
