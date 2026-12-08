@@ -209,6 +209,31 @@ describe('recording a scene', () => {
     ]);
   });
 
+  it("records a click on a wrapper host's padding, outside the canvas, as the wrapper", async () => {
+    const wrapper = document.createElement('div');
+    wrapper.getBoundingClientRect = () => rectAt(10, 20, 1400, 900);
+    document.body.append(wrapper);
+    mounted = await mount(
+      (registry) => <TenBoxes registry={registry} pose={POSE_A} host={wrapper} />,
+      {
+        beforeReturn: (canvas) => {
+          wrapper.append(canvas);
+          canvas.getBoundingClientRect = () => rectAt(30, 40, 1280, 800);
+        },
+      }
+    );
+    mounted.registry.registerElement('city-wrapper', wrapper);
+    const session = recorder(mounted);
+    await session.start();
+    // (15, 25): inside the wrapper, left of and above the canvas.
+    clickAt(wrapper, { x: 15, y: 25 });
+
+    const recorded = await session.stop();
+    expect(recorded.map((r) => [r.targetElementId, 'point' in r])).toEqual([
+      ['city-wrapper', false],
+    ]);
+  });
+
   it('keeps a registered DOM control beside the canvas in a wrapper host as the target of its own click (the resolver sits on the canvas)', async () => {
     const wrapper = document.createElement('div');
     document.body.append(wrapper);

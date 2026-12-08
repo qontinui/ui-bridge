@@ -525,7 +525,9 @@ passive capture's relayed interaction alike. When the app passes a wrapper as
 button over the canvas) keeps its own attribution, and a pointer verb the SDK
 dispatches on the wrapper (an entity's `click`, which lands on the row's host)
 is attributed to the entity at that point too. Such a host must contain the
-canvas: entities of a host beside the canvas are never attributed.
+canvas: entities of a host beside the canvas are never attributed. One wrapper
+hosts one scene: two scenes sharing a wrapper over overlapping canvases would
+have an SDK verb on one recorded as whatever the later scene picks there.
 
 - The rule is `pick`'s: the nearest surface under the pointer. A click on
   `plot-3` records `targetElementId: 'scene:city:plot-3'`; a click on a wall

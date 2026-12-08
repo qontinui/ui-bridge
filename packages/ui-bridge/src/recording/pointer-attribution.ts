@@ -18,8 +18,8 @@
  *
  * An event whose target IS a geometry row's own host and holds the resolver's
  * host (a wrapper passed as a scene's host, on which the SDK's pointer verbs
- * dispatch) asks the resolvers registered inside it, and accepts only a row
- * whose `element` is that target: so an SDK verb on an entity records the
+ * dispatch) asks the resolvers registered inside it whose host holds the
+ * point, and accepts only a row whose `element` is that target: so an SDK verb on an entity records the
  * entity whichever node the app made the scene's host, while a click on DOM
  * the wrapper holds and the scene does not draw stays the DOM walk's.
  */
@@ -73,14 +73,29 @@ export function resolvePointerTarget(
     }
     return attribute(event, registry, found, null);
   }
-  // No resolver host holds the target. When the target is itself a host
-  // holding resolver hosts (a scene's wrapper), ask those, and accept only a
-  // row drawn on exactly that target.
-  for (const inner of registry.getPointResolversWithin(target)) {
+  // No resolver host holds the target. When the target is itself a geometry
+  // row's host holding resolver hosts (a scene's wrapper), ask those whose
+  // host the point lies in, and accept only a row drawn on exactly that
+  // target. Any other container above a canvas asks nothing.
+  const inners = registry.getPointResolversWithin(target);
+  if (inners.length === 0 || !isGeometryHost(registry, target)) return null;
+  for (const inner of inners) {
+    if (!holdsPoint(inner.host, event.clientX, event.clientY)) continue;
     const attributed = attribute(event, registry, inner, target);
     if (attributed) return attributed;
   }
   return null;
+}
+
+/** Whether some registered geometry row's `element` is `node`. */
+function isGeometryHost(registry: UIBridgeRegistry, node: Node): boolean {
+  return registry.getAllElements().some((row) => isGeometryElement(row) && row.element === node);
+}
+
+/** Whether a client point lies in `el`'s border box (a resolver answers only for its host). */
+function holdsPoint(el: HTMLElement, x: number, y: number): boolean {
+  const box = el.getBoundingClientRect();
+  return x >= box.left && x < box.right && y >= box.top && y < box.bottom;
 }
 
 /**
