@@ -69,6 +69,18 @@ afterEach(async () => {
 });
 
 describe('injected case fence · the real bootstrap', () => {
+  it('a runtime disposed before DOMContentLoaded never starts when the event fires', async () => {
+    // No body yet: the bootstrap defers start() to DOMContentLoaded.
+    vi.spyOn(document, 'body', 'get').mockReturnValue(null as unknown as HTMLElement);
+    const { api } = await bootInjected(() => import('./bootstrap'));
+    expect(api.ready).toBe(false);
+    api.dispose();
+    vi.restoreAllMocks();
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    expect(api.ready).toBe(false);
+    expect(relay.execute).toBeUndefined();
+  });
+
   it("a command the relay delivers after its case ended is refused, through the fence's execute", async () => {
     await bootInjected(() => import('./bootstrap'));
     expect(relay.execute).toBeTypeOf('function');
