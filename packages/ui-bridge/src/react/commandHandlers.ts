@@ -79,6 +79,12 @@ import {
   requestFormSubmit,
 } from '../control/action-executor';
 import {
+  buildActionWaitTimeoutFailure,
+  readWaitOptions,
+  waitForActionTarget,
+  type ActionTarget,
+} from '../control/action-wait';
+import {
   dispatchHoverEnterChain,
   dispatchMiddleClick,
   dispatchRightClick,
@@ -2316,6 +2322,13 @@ export async function executeCommand(
         );
       }
       const { id, request } = parsed;
+      // `waitOptions` is checked here, before anything reads it: the request's
+      // fields reach this case as sent, and the shared wait takes a typed value.
+      const waitOptionsReading = readWaitOptions(request.waitOptions);
+      if (!waitOptionsReading.ok) {
+        return createActionFailure(id, 'INVALID_REQUEST', waitOptionsReading.message, startTime);
+      }
+      const { waitOptions } = waitOptionsReading;
 
       // Opt-in stale-snapshot precondition, on the INJECTED/RELAY path.
       //
@@ -2372,6 +2385,29 @@ export async function executeCommand(
       const pageScrollTarget =
         request.action === 'scroll' && !getElement(id) ? resolvePageSentinel(id, 'scroll') : null;
 
+      // The executor's wait, on THIS path too (plan
+      // 2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for):
+      // the shared wait, run where the executor runs it — after the element
+      // resolved (an id that resolves to nothing is refused at once, as there)
+      // and before EVERY refusal on its state, or a refusal the wait was asked
+      // to outlast would answer first. Nothing is dispatched when it runs out:
+      // the answer is the executor's `UB-ACTION-TIMEOUT` failure. A page
+      // sentinel resolves through no registration and never waits.
+      const waitForTarget = async (target: ActionTarget) => {
+        if (!waitOptions) return undefined;
+        const waitResult = await waitForActionTarget(target, waitOptions);
+        return waitResult.met
+          ? undefined
+          : buildActionWaitTimeoutFailure(
+              id,
+              waitOptions,
+              waitResult,
+              startTime,
+              snapshotFreshness,
+              undefined
+            );
+      };
+
       let dom: HTMLElement;
       // The element's own registration, kept so the custom-action lookup below
       // can consult it. A page sentinel has no registration and therefore no
@@ -2386,6 +2422,8 @@ export async function executeCommand(
         // A geometry element is dispatched by its own arm: never against the
         // host canvas, and gated on its reading rather than the canvas's.
         if (isGeometryElement(el)) {
+          const waitFailure = await waitForTarget(el);
+          if (waitFailure) return waitFailure;
           return executeGeometryElementAction(
             id,
             el,
@@ -2405,6 +2443,8 @@ export async function executeCommand(
             startTime,
             el
           );
+        const waitFailure = await waitForTarget(domEl);
+        if (waitFailure) return waitFailure;
         // NOT the canonical visibility verdict, deliberately: the dispatch
         // gate asks "is the node rendered at all" (`isRenderedForAction`,
         // `core/element-state`). Both arms share that check and its scope:
