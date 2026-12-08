@@ -9,6 +9,7 @@
  * entity as `scene:<sceneId>:<entityId>`, and a click on the sky as the host.
  */
 import { afterEach, describe, expect, it } from 'vitest';
+import { createActionExecutor } from '@qontinui/ui-bridge';
 import { UIBridgeWSHandler, type WebSocketLike } from '@qontinui/ui-bridge/server';
 import { POSE_A, TenBoxes } from '../fixtures/ten-boxes';
 import { mount, rectAt, type Mounted } from '../test-support/mount';
@@ -140,10 +141,11 @@ describe('recording a scene', () => {
     ]);
   });
 
-  it('measures the point from the canvas, not from a wrapper host that sits elsewhere', async () => {
-    // The app passes a wrapper as the host; the canvas inside it sits at
-    // (30, 40), and the wrapper's own position is never read.
+  it("measures the point from the scene's host (a wrapper), the origin its pointer verbs use", async () => {
+    // The app passes a wrapper at (10, 20) as the host; the canvas inside it
+    // sits at (30, 40). The point is the wrapper's, as `params.position` is.
     const wrapper = document.createElement('div');
+    wrapper.getBoundingClientRect = () => rectAt(10, 20, 1400, 900);
     document.body.append(wrapper);
     mounted = await mount(
       (registry) => <TenBoxes registry={registry} pose={POSE_A} host={wrapper} />,
@@ -167,12 +169,47 @@ describe('recording a scene', () => {
         actionType: 'click',
         targetElementId: 'scene:city:plot-3',
         targetFingerprint: null,
-        point: { x: at.x - 30, y: at.y - 40 },
+        point: { x: at.x - 10, y: at.y - 20 },
       },
     ]);
   });
 
-  it('keeps a registered DOM control inside a wrapper host as the target of its own click', async () => {
+  it('records an SDK click on an entity of a wrapper-hosted scene as that entity, at the point the verb answered', async () => {
+    // The pointer verb dispatches on the row's element, the wrapper; the
+    // resolver sits on the canvas inside it.
+    const wrapper = document.createElement('div');
+    wrapper.getBoundingClientRect = () => rectAt(10, 20, 1400, 900);
+    document.body.append(wrapper);
+    mounted = await mount(
+      (registry) => <TenBoxes registry={registry} pose={POSE_A} host={wrapper} />,
+      {
+        beforeReturn: (canvas) => {
+          wrapper.append(canvas);
+          canvas.getBoundingClientRect = () => rectAt(30, 40, 1280, 800);
+        },
+      }
+    );
+    mounted.registry.registerElement('city-wrapper', wrapper);
+    const session = recorder(mounted);
+    await session.start();
+    const res = await createActionExecutor(mounted.registry).executeAction('scene:city:plot-3', {
+      action: 'click',
+    });
+    expect(res.success).toBe(true);
+    const answered = res.pointerTarget;
+    if (!answered) throw new Error('the click answered no pointerTarget');
+
+    expect(await session.stop()).toEqual([
+      {
+        actionType: 'click',
+        targetElementId: 'scene:city:plot-3',
+        targetFingerprint: null,
+        point: { x: answered.x, y: answered.y },
+      },
+    ]);
+  });
+
+  it('keeps a registered DOM control beside the canvas in a wrapper host as the target of its own click (the resolver sits on the canvas)', async () => {
     const wrapper = document.createElement('div');
     document.body.append(wrapper);
     mounted = await mount(
