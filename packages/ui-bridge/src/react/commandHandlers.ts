@@ -2258,15 +2258,20 @@ export async function executeCommand(
       // `getControlSnapshot`, so a batched step is settled, grammar-checked,
       // redacted and hover-released exactly as the single command is. A failed
       // batch is a RETURNED `success: false` carrying every step result.
-      return runControlBatch(readControlBatchRequest(payload), {
-        runAction: (step) => executeCommand('executeElementAction', { ...step }, bridge),
-        // A component action takes this dispatcher's `executeComponentAction` arm, as the
-        // single command does; its request was read by the route's own reader.
-        runComponentAction: ({ componentId, request }) =>
-          executeCommand('executeComponentAction', { id: componentId, request }, bridge),
-        snapshot: () => executeCommand('getControlSnapshot', {}, bridge),
-        now: () => performance.now(),
-      });
+      // A relayed batch answers inside ONE relay command, so its planned wait
+      // must fit that command's budget, not the HTTP door's batch budget.
+      return runControlBatch(
+        readControlBatchRequest(payload, { maxTotalWaitMs: MAX_ACTION_WAIT_TIMEOUT_MS }),
+        {
+          runAction: (step) => executeCommand('executeElementAction', { ...step }, bridge),
+          // A component action takes this dispatcher's `executeComponentAction` arm, as the
+          // single command does; its request was read by the route's own reader.
+          runComponentAction: ({ componentId, request }) =>
+            executeCommand('executeComponentAction', { id: componentId, request }, bridge),
+          snapshot: () => executeCommand('getControlSnapshot', {}, bridge),
+          now: () => performance.now(),
+        }
+      );
 
     case 'getElementReactState': {
       // The element's React props and hook state, through the one §4.6-scrubbed
@@ -2496,6 +2501,7 @@ export async function executeCommand(
             },
             durationMs: performance.now() - startTime,
             timestamp: Date.now(),
+            snapshotFreshness,
           };
         }
         const waitFailure = await waitForTarget(domEl);

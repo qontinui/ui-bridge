@@ -453,7 +453,8 @@ export function waitForActionTarget(
  *
  * - `unhover`: it releases the page's single forced hover whatever element it
  *   names, so nothing over that element matters to it;
- * - a target whose effective `pointer-events` is `none`, under an action whose
+ * - a target whose `pointer-events: none` is its own
+ *   ({@link ownsPointerEventsNone}, not inherited from a modal's `<body>`), under an action whose
  *   gate does not refuse `pointer-events: none` — every action but the
  *   click-like ones, plus {@link POINTER_EVENTS_TOLERANT_ACTIONS}
  *   (`hoverClick`). This is {@link actionAcceptsAsEnabled} on both doors: only
@@ -466,7 +467,22 @@ function occlusionWaived(element: HTMLElement, action: string): boolean {
   if (action === 'unhover') return true;
   const gateIgnoresPointerEvents =
     !CLICK_LIKE_ACTIONS.has(action) || POINTER_EVENTS_TOLERANT_ACTIONS.has(action);
-  return gateIgnoresPointerEvents && readInteractionBlockers(element).pointerEventsNone;
+  return gateIgnoresPointerEvents && ownsPointerEventsNone(element);
+}
+
+/**
+ * Whether `element`'s effective `pointer-events: none` is its OWN, declared on
+ * the element itself (a hover-gated control), and not inherited from an
+ * ancestor. An open modal sets `pointer-events: none` on `<body>` (Radix
+ * `DismissableLayer`), and every background target then inherits it while its
+ * scrim really does cover them. Waiving occlusion there would let the wait
+ * pass at once under a real overlay. Read as: the element's computed value is
+ * `none`, and its parent's is not.
+ */
+function ownsPointerEventsNone(element: HTMLElement): boolean {
+  if (!readInteractionBlockers(element).pointerEventsNone) return false;
+  const parent = element.parentElement;
+  return parent === null || !readInteractionBlockers(parent).pointerEventsNone;
 }
 
 /**
@@ -572,8 +588,34 @@ export function buildActionWaitTimeoutFailure(
  * wait longer than that budget there ends in the IPC timeout, not in its own
  * `UB-ACTION-TIMEOUT`. That gap predates this cap and is recorded as a
  * follow-up.
+ *
+ * A second recorded gap: the standalone server package
+ * (`packages/ui-bridge-server`, `src/handlers.ts` `executeElementAction`)
+ * forwards `waitOptions` to the executor unread. Nothing caps it there and no
+ * wire check runs. That package imports `@qontinui/ui-bridge` only through its
+ * built subpath exports, under a `>=0.81.0 <1` dependency range, and no
+ * published `@qontinui/ui-bridge/control` exports {@link readWaitOptions}. So
+ * applying it there takes three steps: export it, release it, and raise that
+ * package's dependency floor to the release.
  */
 export const MAX_ACTION_WAIT_TIMEOUT_MS = 29000;
+
+/**
+ * The shortest `waitOptions.interval` a wire request may ask for. A shorter
+ * poll spins the page's main thread for the length of the wait (each poll
+ * reads layout and runs a hit-test) and observes nothing a 10 ms poll misses.
+ */
+export const MIN_WIRE_WAIT_INTERVAL_MS = 10;
+
+/** The fields a `waitOptions` may carry (`WaitOptions`). */
+const WAIT_OPTION_KEYS: ReadonlySet<string> = new Set([
+  'timeout',
+  'interval',
+  'visible',
+  'enabled',
+  'focused',
+  'state',
+]);
 
 /** A request's `waitOptions`, read off the wire: absent, well-formed, or refused with why. */
 export type WaitOptionsReading =
@@ -599,6 +641,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * passes one — the wire doors pass {@link MAX_ACTION_WAIT_TIMEOUT_MS}),
  * `interval` a finite number above 0, `visible` / `enabled` / `focused`
  * booleans, and `state` a plain object.
+ *
+ * At the wire (`maxTimeoutMs` passed) it is stricter, naming the field it
+ * refuses. A key that is not a wait option is refused, null or not: a
+ * misspelled `timout` would otherwise wait the default 10 s instead of what
+ * was asked. An `interval` below {@link MIN_WIRE_WAIT_INTERVAL_MS} is also
+ * refused.
  */
 export function readWaitOptions(
   value: unknown,
@@ -607,6 +655,17 @@ export function readWaitOptions(
   if (value === undefined || value === null) return { ok: true, waitOptions: undefined };
   if (!isPlainObject(value)) {
     return { ok: false, message: 'waitOptions must be an object' };
+  }
+  const { maxTimeoutMs } = limits;
+  const wire = maxTimeoutMs !== undefined;
+  if (wire) {
+    const unknown = Object.keys(value).find((key) => !WAIT_OPTION_KEYS.has(key));
+    if (unknown !== undefined) {
+      return {
+        ok: false,
+        message: `waitOptions.${unknown} is not a wait option (expected ${[...WAIT_OPTION_KEYS].join(', ')})`,
+      };
+    }
   }
   const fields = Object.fromEntries(
     Object.entries(value).filter(([, field]) => field !== undefined && field !== null)
@@ -621,12 +680,17 @@ export function readWaitOptions(
   if (timeout !== undefined && timeout < 0) {
     return { ok: false, message: 'waitOptions.timeout must be at least 0 ms' };
   }
-  const { maxTimeoutMs } = limits;
   if (timeout !== undefined && maxTimeoutMs !== undefined && timeout > maxTimeoutMs) {
     return { ok: false, message: `waitOptions.timeout must be at most ${maxTimeoutMs} ms` };
   }
   if (interval !== undefined && interval <= 0) {
     return { ok: false, message: 'waitOptions.interval must be greater than 0' };
+  }
+  if (wire && interval !== undefined && interval < MIN_WIRE_WAIT_INTERVAL_MS) {
+    return {
+      ok: false,
+      message: `waitOptions.interval must be at least ${MIN_WIRE_WAIT_INTERVAL_MS} ms`,
+    };
   }
   for (const key of ['visible', 'enabled', 'focused'] as const) {
     const field = fields[key];

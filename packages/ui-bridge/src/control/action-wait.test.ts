@@ -4,7 +4,12 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_ACTION_WAIT_TIMEOUT_MS, readWaitOptions, waitForState } from './action-wait';
+import {
+  MAX_ACTION_WAIT_TIMEOUT_MS,
+  MIN_WIRE_WAIT_INTERVAL_MS,
+  readWaitOptions,
+  waitForState,
+} from './action-wait';
 import type { ElementState } from '../core/types';
 import { track } from '../core/__tests__/tracked-run';
 
@@ -20,7 +25,7 @@ describe('readWaitOptions', () => {
       focused: false,
       state: { ariaBusy: false },
       timeout: MAX_ACTION_WAIT_TIMEOUT_MS,
-      interval: 1,
+      interval: MIN_WIRE_WAIT_INTERVAL_MS,
     };
     expect(readWaitOptions(waitOptions, { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS })).toEqual({
       ok: true,
@@ -46,6 +51,46 @@ describe('readWaitOptions', () => {
       ok: false,
       message: 'waitOptions.timeout must be at most 29000 ms',
     });
+  });
+
+  it('at the wire, refuses an interval below 10 ms and accepts 10 ms', () => {
+    const wire = { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS };
+    expect(readWaitOptions({ interval: 9 }, wire)).toEqual({
+      ok: false,
+      message: 'waitOptions.interval must be at least 10 ms',
+    });
+    expect(readWaitOptions({ interval: 10 }, wire)).toEqual({
+      ok: true,
+      waitOptions: { interval: 10 },
+    });
+    // In process there is no floor.
+    expect(readWaitOptions({ interval: 1 })).toEqual({ ok: true, waitOptions: { interval: 1 } });
+  });
+
+  it('at the wire, refuses a key that is not a wait option, naming it', () => {
+    const wire = { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS };
+    expect(readWaitOptions({ timout: 500 }, wire)).toEqual({
+      ok: false,
+      message:
+        'waitOptions.timout is not a wait option (expected timeout, interval, visible, enabled, focused, state)',
+    });
+    expect(readWaitOptions({ visible: true, extra: null }, wire)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('waitOptions.extra is not a wait option'),
+    });
+    expect(
+      readWaitOptions(
+        {
+          timeout: 1000,
+          interval: 50,
+          visible: true,
+          enabled: true,
+          focused: false,
+          state: { checked: true },
+        },
+        wire
+      ).ok
+    ).toBe(true);
   });
 
   it('treats a null waitOptions as absent: no wait', () => {

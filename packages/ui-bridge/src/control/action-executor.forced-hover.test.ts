@@ -98,7 +98,23 @@ function coverWith(target: HTMLElement, cover: HTMLElement): void {
 
 async function restoreAndUnmount(): Promise<void> {
   document.elementFromPoint = realElementFromPoint;
+  document.body.style.pointerEvents = '';
+  scrim?.remove();
   await unmount();
+}
+
+let scrim: HTMLDivElement | undefined;
+
+/**
+ * An open modal's shape: `pointer-events: none` set on `where` (`<body>`, as
+ * Radix `DismissableLayer` does, or a wrapper) and inherited by everything
+ * under it, plus a scrim the hit-test answers over `target`.
+ */
+function modalOver(target: HTMLElement, where: HTMLElement): void {
+  where.style.pointerEvents = 'none';
+  scrim = document.createElement('div');
+  document.body.appendChild(scrim);
+  coverWith(target, scrim);
 }
 
 describe('DefaultActionExecutor — forced hover', () => {
@@ -332,6 +348,35 @@ describe('DefaultActionExecutor — forced hover', () => {
     expect(res.success, res.error).toBe(true);
     expect(res.waitDurationMs).toBeLessThan(500);
   });
+  it.each([
+    ['<body>', () => document.body],
+    ['a wrapper ancestor', () => root],
+  ])(
+    'under a modal that sets pointer-events:none on %s, type and hoverClick wait out its scrim',
+    async (_where, where) => {
+      modalOver(f.input, where());
+      expect(pointerEvents(f.input)).toBe('none');
+      const typed = await executor.executeAction('field', {
+        action: 'type',
+        params: { text: 'hi' },
+        waitOptions: { timeout: 300, interval: 100 },
+      });
+      expect(typed.success).toBe(false);
+      expect(typed.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+      expect(f.input.value).toBe('');
+
+      coverWith(f.tool, scrim!);
+      expect(pointerEvents(f.tool)).toBe('none');
+      const clicked = await executor.executeAction('tool', {
+        action: 'hoverClick',
+        waitOptions: { timeout: 300, interval: 100 },
+      });
+      expect(clicked.success).toBe(false);
+      expect(clicked.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+      expect(f.clicks()).toBe(0);
+    }
+  );
+
   it('a plain click still waits out a sibling covering a pointer-events:auto target', async () => {
     coverWith(f.input, f.header);
     expect(pointerEvents(f.input)).toBe('auto');
@@ -552,6 +597,35 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
     expect(res.waitDurationMs).toBeLessThan(500);
     expect(f.input.value).toBe('hi');
   });
+  it.each([
+    ['<body>', () => document.body],
+    ['a wrapper ancestor', () => root],
+  ])(
+    'under a modal that sets pointer-events:none on %s, type and hoverClick wait out its scrim',
+    async (_where, where) => {
+      modalOver(f.input, where());
+      expect(pointerEvents(f.input)).toBe('none');
+      const typed = await relay('field', {
+        action: 'type',
+        text: 'hi',
+        waitOptions: { timeout: 300, interval: 100 },
+      });
+      expect(typed.success).toBe(false);
+      expect(typed.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+      expect(f.input.value).toBe('');
+
+      coverWith(f.tool, scrim!);
+      expect(pointerEvents(f.tool)).toBe('none');
+      const clicked = await relay('tool', {
+        action: 'hoverClick',
+        waitOptions: { timeout: 300, interval: 100 },
+      });
+      expect(clicked.success).toBe(false);
+      expect(clicked.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+      expect(f.clicks()).toBe(0);
+    }
+  );
+
   it('a plain click still waits out a sibling covering a pointer-events:auto target', async () => {
     coverWith(f.input, f.header);
     expect(pointerEvents(f.input)).toBe('auto');

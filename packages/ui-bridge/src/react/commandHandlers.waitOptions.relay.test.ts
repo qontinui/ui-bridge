@@ -244,6 +244,19 @@ describe('relay executeElementAction — waitOptions', () => {
     expect(clicks()).toBe(0);
   });
 
+  it('carries the snapshot freshness it checked on an unmounted refusal, as the executor does', async () => {
+    const { el } = button('gone-fresh');
+    el.remove();
+
+    const result = (await relay('gone-fresh', {
+      action: 'click',
+      fromSnapshotId: 'snap-never-taken',
+    })) as ActionResult & { snapshotFreshness?: { verdict?: string } };
+    expect(result.failureDetails?.errorCode).toBe('UB-STALE-ELEMENT');
+    expect(result.snapshotFreshness).toBeDefined();
+    expect(result.snapshotFreshness?.verdict).not.toBe('superseded');
+  });
+
   it(`caps waitOptions.timeout at ${MAX_ACTION_WAIT_TIMEOUT_MS} ms: past it is refused, at it is accepted`, async () => {
     const { clicks } = button('capped');
 
@@ -601,6 +614,34 @@ describe('relay controlBatch — action step waits', () => {
   afterEach(() => {
     resetGlobalRegistry();
     document.body.innerHTML = '';
+  });
+
+  it(`refuses a relayed batch whose waits total more than one relayed command's ${MAX_ACTION_WAIT_TIMEOUT_MS} ms`, async () => {
+    const el = document.createElement('button');
+    document.body.appendChild(el);
+    stubRect(el, { x: 50, y: 50, width: 120, height: 32 });
+    getGlobalRegistry().registerElement('batched', el, { type: 'button', label: 'batched' });
+    let clicks = 0;
+    el.addEventListener('click', () => clicks++);
+    const waitingClick = {
+      type: 'action',
+      id: 'batched',
+      request: { action: 'click', waitOptions: { timeout: 20_000 } },
+    };
+
+    const response = (await executeCommand(
+      'controlBatch',
+      { actions: [waitingClick, waitingClick] },
+      emptyBridge
+    )) as { success: boolean; code?: string; error?: string; results: unknown[] };
+
+    expect(response.success).toBe(false);
+    expect(response.code).toBe('UB-VALIDATION-ERROR');
+    expect(response.error).toContain(
+      `total 40000 ms, more than the ${MAX_ACTION_WAIT_TIMEOUT_MS} ms one batch may wait`
+    );
+    expect(response.results).toEqual([]);
+    expect(clicks).toBe(0);
   });
 
   it('answers a 50000 ms action wait with the per-step cap error, not the batch budget refusal', async () => {
