@@ -2617,15 +2617,18 @@ export async function executeCommand(
             const sivParams = request.params as
               | { smooth?: boolean; block?: ScrollLogicalPos; inline?: ScrollLogicalPos }
               | undefined;
-            const sivBehavior =
-              sivParams?.smooth !== false ? ('smooth' as const) : ('auto' as const);
+            // `smooth` is read as the executor reads it: truthy is smooth,
+            // anything else (unset included) instant. This door read
+            // `smooth !== false`, so an unset `smooth` scrolled smoothly here
+            // and instantly over the executor.
+            const sivSmooth = Boolean(sivParams?.smooth);
             const sivBlock = sivParams?.block || 'center';
             const sivInline = sivParams?.inline || 'nearest';
             // Measured against the element's scroll containers, not the window
             // alone, then re-read after the native call (which can be a real
             // no-op, e.g. under an `overflow:hidden` ancestor).
             const siv = await scrollIntoViewVerified(dom, {
-              smooth: sivBehavior === 'smooth',
+              smooth: sivSmooth,
               block: sivBlock,
               inline: sivInline,
             });

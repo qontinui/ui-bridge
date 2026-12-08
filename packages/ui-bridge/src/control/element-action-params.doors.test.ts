@@ -832,3 +832,33 @@ describe('scroll reads toElement and position one way on both doors', () => {
     expect(scrolled).toEqual({ executor: refused, relay: refused });
   });
 });
+
+// `scrollIntoView` reads `smooth` as the executor reads it: truthy is smooth,
+// anything else (unset included) is instant. The relay read `smooth !== false`,
+// so an unset `smooth` scrolled smoothly there and instantly over the executor.
+describe('scrollIntoView reads smooth one way on both doors', () => {
+  it.each([
+    ['unset', {}, 'auto'],
+    ['0', { smooth: 0 }, 'auto'],
+    ['true', { smooth: true }, 'smooth'],
+    ['a truthy non-boolean', { smooth: 1 }, 'smooth'],
+  ])(
+    'scrollIntoView with smooth %s scrolls with the same behavior on both doors',
+    async (_shape, params, behavior) => {
+      const fx = innerScrollFixture({ childOffset: 600, native: 'scrolls' });
+      getGlobalRegistry().registerElement('row', fx.child, { type: 'generic' });
+      const native = vi.mocked(fx.child.scrollIntoView);
+
+      const scrolled = await onBothDoors(async (door) => {
+        fx.container.scrollTop = 0;
+        native.mockClear();
+        const result = await DOORS[door]('row', { action: 'scrollIntoView', params });
+        const options = native.mock.calls[0]?.[0] as ScrollIntoViewOptions | undefined;
+        return { success: result.success, error: result.error, behavior: options?.behavior };
+      });
+
+      const done = { success: true, behavior };
+      expect(scrolled).toEqual({ executor: done, relay: done });
+    }
+  );
+});
