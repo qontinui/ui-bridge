@@ -119,7 +119,7 @@ import {
   type ElementActionRequest,
 } from '../react/element-command-payload';
 import type { ComponentActionRequest } from './types';
-import { readWaitOptions, resolveWaitOptions } from './action-wait';
+import { MAX_ACTION_WAIT_TIMEOUT_MS, readWaitOptions, resolveWaitOptions } from './action-wait';
 
 // ============================================================================
 // Types
@@ -317,7 +317,8 @@ export const MAX_BATCH_WAIT_MS = 60_000;
  * `wait` steps' `ms` and its `action` steps' `waitOptions.timeout` — the
  * resolved one, so an action step with `waitOptions` but no `timeout` counts
  * the default (`DEFAULT_WAIT_OPTIONS`, `./action-wait.ts`); one without
- * `waitOptions`, or with a malformed one (refused when the step runs), counts
+ * `waitOptions` (`null` included), or with one the wire doors refuse — malformed
+ * or past `MAX_ACTION_WAIT_TIMEOUT_MS` (refused as that step when it runs) — counts
  * nothing. An action wait counts at its full timeout, the most it may take,
  * even where it ends sooner or does not run (a page-sentinel scroll). A batch
  * holds its tab for its whole run, and a relayed batch answers inside ONE relay
@@ -565,7 +566,9 @@ function readStep(raw: unknown, index: number): ControlBatchParsedStep {
 function plannedStepWaitMs(step: ControlBatchParsedStep): number {
   if (step.kind === 'wait') return step.ms;
   if (step.kind !== 'action') return 0;
-  const reading = readWaitOptions(step.payload.request.waitOptions);
+  const reading = readWaitOptions(step.payload.request.waitOptions, {
+    maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS,
+  });
   if (!reading.ok || reading.waitOptions === undefined) return 0;
   return resolveWaitOptions(reading.waitOptions).timeout;
 }

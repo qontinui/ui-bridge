@@ -734,6 +734,30 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     expect(result.failureDetails?.context).toEqual({ action: 'focus', field: 'waitOptions' });
   });
 
+  it('acts at once on waitOptions: null, exactly as with no waitOptions', async () => {
+    const button = document.createElement('button');
+    button.disabled = true;
+    container.appendChild(button);
+    stubRect(button, { x: 50, y: 50, width: 120, height: 32 });
+    registry.registerElement('null-wait', button, { type: 'button' });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('null-wait', {
+        action: 'click',
+        waitOptions: null as unknown as undefined,
+      })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const withNull = await run.result;
+    const without = await executor.executeAction('null-wait', { action: 'click' });
+    expect(withNull.success).toBe(false);
+    expect(withNull.failureDetails?.errorCode).toBe(without.failureDetails?.errorCode);
+    expect(withNull.error).toBe(without.error);
+    expect(withNull.waitDurationMs).toBe(without.waitDurationMs);
+  });
+
   it('waitFor with timeout 0 polls once and can be met', async () => {
     const button = document.createElement('button');
     container.appendChild(button);

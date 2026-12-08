@@ -556,8 +556,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * request fields are untyped (`ElementActionRequest`), the HTTP routes, and
  * the executor itself, whose `waitOptions` may come from any caller.
  *
- * Absent (`undefined`) is no wait. Otherwise it is a plain object; a field set
- * to `undefined` counts as absent and is dropped. When present, `timeout` is a
+ * Absent — `undefined` or `null` — is no wait: the runner's control route
+ * sends `"waitOptions": null` for every action without one
+ * (`qontinui-runner` `src-tauri/src/mcp/ui_bridge/action_wire.rs`), as base's
+ * truthiness check read it. Otherwise it is a plain object; a field set to
+ * `undefined` or `null` counts as absent and is dropped (its default applies). When present, `timeout` is a
  * finite number at or above 0 (and at most `maxTimeoutMs` when the caller
  * passes one — the wire doors pass {@link MAX_ACTION_WAIT_TIMEOUT_MS}),
  * `interval` a finite number above 0, `visible` / `enabled` / `focused`
@@ -567,12 +570,12 @@ export function readWaitOptions(
   value: unknown,
   limits: { readonly maxTimeoutMs?: number } = {}
 ): WaitOptionsReading {
-  if (value === undefined) return { ok: true, waitOptions: undefined };
+  if (value === undefined || value === null) return { ok: true, waitOptions: undefined };
   if (!isPlainObject(value)) {
     return { ok: false, message: 'waitOptions must be an object' };
   }
   const fields = Object.fromEntries(
-    Object.entries(value).filter(([, field]) => field !== undefined)
+    Object.entries(value).filter(([, field]) => field !== undefined && field !== null)
   );
   for (const key of ['timeout', 'interval'] as const) {
     const field = fields[key];

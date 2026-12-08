@@ -197,6 +197,24 @@ describe('relay executeElementAction — waitOptions', () => {
     expect(clicks()).toBe(0);
   });
 
+  it('acts at once on waitOptions: null, exactly as with no waitOptions', async () => {
+    // The runner's control route sends `"waitOptions": null` for every action
+    // without a wait.
+    const { el, clicks } = button('null-wait');
+    el.disabled = true;
+
+    const run = track(relay('null-wait', { action: 'click', waitOptions: null }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const withNull = await run.result;
+    const without = await relay('null-wait', { action: 'click' });
+    expect(withNull.success).toBe(false);
+    expect(withNull.failureDetails?.errorCode).toBe(without.failureDetails?.errorCode);
+    expect(withNull.error).toBe(without.error);
+    expect(withNull.waitDurationMs).toBe(without.waitDurationMs);
+    expect(clicks()).toBe(0);
+  });
+
   it('without waitOptions, refuses a click on an unmounted registration as stale', async () => {
     const { el, clicks } = button('gone-now');
     el.remove();
@@ -560,5 +578,47 @@ describe('relay executeElementAction — waitOptions on a page sentinel', () => 
     expect(result.success, String(result.error)).toBe(true);
     expect(result.waitDurationMs).toBeUndefined();
     expect(scroll).toHaveBeenCalled();
+  });
+});
+
+describe('relay controlBatch — action step waits', () => {
+  afterEach(() => {
+    resetGlobalRegistry();
+    document.body.innerHTML = '';
+  });
+
+  it('answers a 50000 ms action wait with the per-step cap error, not the batch budget refusal', async () => {
+    const el = document.createElement('button');
+    document.body.appendChild(el);
+    stubRect(el, { x: 50, y: 50, width: 120, height: 32 });
+    getGlobalRegistry().registerElement('batched', el, { type: 'button', label: 'batched' });
+    let clicks = 0;
+    el.addEventListener('click', () => clicks++);
+
+    const response = (await executeCommand(
+      'controlBatch',
+      {
+        actions: [
+          {
+            type: 'action',
+            id: 'batched',
+            request: { action: 'click', waitOptions: { timeout: 50_000 } },
+          },
+        ],
+      },
+      emptyBridge
+    )) as {
+      success: boolean;
+      error?: string;
+      results: Array<{ success: boolean; result?: ActionResult; error?: string }>;
+    };
+
+    expect(response.success).toBe(false);
+    expect(response.error ?? '').not.toContain('one batch may wait');
+    expect(response.results).toHaveLength(1);
+    expect(JSON.stringify(response.results[0])).toContain(
+      'waitOptions.timeout must be at most 29000 ms'
+    );
+    expect(clicks).toBe(0);
   });
 });

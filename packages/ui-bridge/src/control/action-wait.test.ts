@@ -48,6 +48,27 @@ describe('readWaitOptions', () => {
     });
   });
 
+  it('treats a null waitOptions as absent: no wait', () => {
+    expect(readWaitOptions(null)).toEqual({ ok: true, waitOptions: undefined });
+    expect(readWaitOptions(null, { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS })).toEqual({
+      ok: true,
+      waitOptions: undefined,
+    });
+  });
+
+  it('treats a field set to null as absent', () => {
+    expect(
+      readWaitOptions({
+        timeout: null,
+        interval: null,
+        visible: null,
+        enabled: null,
+        focused: null,
+        state: null,
+      })
+    ).toEqual({ ok: true, waitOptions: {} });
+  });
+
   it('treats a field set to undefined as absent', () => {
     expect(readWaitOptions({ timeout: undefined, visible: undefined, state: undefined })).toEqual({
       ok: true,
@@ -57,7 +78,6 @@ describe('readWaitOptions', () => {
 
   it.each([
     ['a string', 'soon', 'waitOptions must be an object'],
-    ['null', null, 'waitOptions must be an object'],
     ['an array', [], 'waitOptions must be an object'],
     ['a non-number timeout', { timeout: '100' }, 'waitOptions.timeout must be a finite number'],
     ['a NaN interval', { interval: Number.NaN }, 'waitOptions.interval must be a finite number'],
@@ -66,7 +86,7 @@ describe('readWaitOptions', () => {
     ['a negative interval', { interval: -5 }, 'waitOptions.interval must be greater than 0'],
     ['a non-boolean visible', { visible: 'yes' }, 'waitOptions.visible must be a boolean'],
     ['a non-boolean enabled', { enabled: 1 }, 'waitOptions.enabled must be a boolean'],
-    ['a non-boolean focused', { focused: null }, 'waitOptions.focused must be a boolean'],
+    ['a non-boolean focused', { focused: 0 }, 'waitOptions.focused must be a boolean'],
     ['a non-object state', { state: 'ready' }, 'waitOptions.state must be an object'],
     ['an array state', { state: [] }, 'waitOptions.state must be an object'],
   ])('refuses %s', (_name, value, message) => {

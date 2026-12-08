@@ -393,6 +393,26 @@ describe('controlBatch step grammar', () => {
     expect(readControlBatchRequest({ actions: [...six, waitingClick()] }).ok).toBe(false);
   });
 
+  it('counts nothing for an action step whose waitOptions is null', () => {
+    expect(
+      readControlBatchRequest({
+        actions: [
+          { type: 'wait', ms: MAX_BATCH_TOTAL_WAIT_MS },
+          { type: 'action', id: 'save', request: { action: 'click', waitOptions: null } },
+        ],
+      }).ok
+    ).toBe(true);
+  });
+
+  it('counts nothing for an action wait past the wire cap: that step is refused when it runs', () => {
+    expect(readControlBatchRequest({ actions: [waitingClick(50_000)] }).ok).toBe(true);
+    expect(
+      readControlBatchRequest({
+        actions: [{ type: 'wait', ms: MAX_BATCH_TOTAL_WAIT_MS }, waitingClick(50_000)],
+      }).ok
+    ).toBe(true);
+  });
+
   it('counts nothing for an action step without waitOptions or with a malformed one', () => {
     expect(
       readControlBatchRequest({

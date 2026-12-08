@@ -27,6 +27,17 @@ let servedHandlers: ReturnType<typeof createHandlers> | undefined;
 let button: HTMLButtonElement;
 let clicks: number;
 const realElementFromPoint = document.elementFromPoint;
+const realInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+const realInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+
+/** Put back `window[key]` as it was before the tests overrode it. */
+function restoreWindowProperty(
+  key: 'innerWidth' | 'innerHeight',
+  descriptor: PropertyDescriptor | undefined
+) {
+  if (descriptor) Object.defineProperty(window, key, descriptor);
+  else delete (window as unknown as Record<string, unknown>)[key];
+}
 
 beforeEach(async () => {
   document.body.innerHTML = '';
@@ -76,6 +87,8 @@ async function serveRoute(): Promise<number> {
 
 afterEach(async () => {
   document.elementFromPoint = realElementFromPoint;
+  restoreWindowProperty('innerWidth', realInnerWidth);
+  restoreWindowProperty('innerHeight', realInnerHeight);
   if (server) {
     const closed = new Promise<void>((resolve) => server!.close(() => resolve()));
     server.closeAllConnections();
@@ -122,8 +135,36 @@ describe('element action waitOptions through the HTTP route', () => {
     expect(json.data?.success).toBe(false);
     expect(json.data?.error).toBe('waitOptions.timeout must be at most 29000 ms');
     expect(json.data?.failureDetails?.errorCode).toBe('UB-VALIDATION-ERROR');
-    expect(json.data?.failureDetails?.context).toEqual({ field: 'waitOptions' });
+    expect(json.data?.failureDetails?.context).toEqual({
+      action: 'click',
+      field: 'waitOptions',
+    });
     expect(clicks).toBe(0);
+  });
+
+  it('acts at once on waitOptions: null through the HTTP route, as with no waitOptions', async () => {
+    // The runner's control route sends `"waitOptions": null` for every action
+    // without a wait. A disabled button is refused at once either way.
+    button.disabled = true;
+
+    const started = performance.now();
+    const withNull = await postAction({ action: 'click', waitOptions: null });
+    const elapsed = performance.now() - started;
+    const without = await postAction({ action: 'click' });
+
+    expect(elapsed).toBeLessThan(2000);
+    expect(withNull.json.success).toBe(false);
+    expect(withNull.json.data?.failureDetails?.errorCode).toBe(
+      without.json.data?.failureDetails?.errorCode
+    );
+    expect(withNull.json.data?.failureDetails?.errorCode).not.toBe('UB-VALIDATION-ERROR');
+    expect(withNull.json.data?.error).toBe(without.json.data?.error);
+    expect(clicks).toBe(0);
+
+    button.disabled = false;
+    const enabled = await postAction({ action: 'click', waitOptions: null });
+    expect(enabled.json.success, enabled.json.data?.error).toBe(true);
+    expect(clicks).toBe(1);
   });
 
   it('waits for a disabled element to enable through the HTTP route', async () => {

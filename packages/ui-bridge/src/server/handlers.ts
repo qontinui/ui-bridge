@@ -2225,7 +2225,7 @@ export function createHandlers(
                 elementId: id,
                 durationMs: Date.now() - startTime,
               }),
-              context: { field: 'waitOptions' },
+              context: { action: request?.action, field: 'waitOptions' },
             },
             durationMs: Date.now() - startTime,
             timestamp: Date.now(),
