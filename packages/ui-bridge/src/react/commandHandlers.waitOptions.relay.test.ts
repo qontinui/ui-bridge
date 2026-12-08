@@ -147,7 +147,8 @@ describe('relay executeElementAction — waitOptions', () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Timeout waiting for conditions after 50ms/);
     expect(result.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
-    expect(result.failureDetails?.waitCondition).toBe('enabled');
+    // The condition the wait ran: the defaulted `visible`, then `enabled`.
+    expect(result.failureDetails?.waitCondition).toBe('visible, enabled');
     expect(result.failureDetails?.timeoutMs).toBe(50);
     expect(result.waitDurationMs).toBe(50);
     await vi.advanceTimersByTimeAsync(1000);
@@ -186,6 +187,43 @@ describe('relay executeElementAction — waitOptions', () => {
     const result = await run.result;
     expect(result.success).toBe(false);
     expect(result.failureDetails?.errorCode).toBe('ELEMENT_NOT_ENABLED');
+    expect(clicks()).toBe(0);
+  });
+
+  it('names the defaulted `enabled` when a state-only wait times out on it', async () => {
+    const { el, clicks } = button('save');
+    el.disabled = true;
+
+    const run = track(
+      relay('save', {
+        action: 'click',
+        waitOptions: { state: { focused: false }, timeout: 100 },
+      })
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+    expect(result.failureDetails?.waitCondition).toBe('visible, enabled, focused=false');
+    expect(clicks()).toBe(0);
+  });
+
+  it('with waitOptions, refuses a registered element whose node unmounted at once, as stale', async () => {
+    const { el, clicks } = button('gone');
+    el.remove();
+
+    const run = track(
+      relay('gone', { action: 'click', waitOptions: { visible: true, timeout: 1000 } })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = (await run.result) as ActionResult & {
+      failureDetails?: { staleReason?: string };
+    };
+    expect(result.success).toBe(false);
+    expect(result.failureDetails?.errorCode).toBe('UB-STALE-ELEMENT');
+    expect(result.failureDetails?.staleReason).toBe('unmounted');
+    expect(result.waitDurationMs).toBeUndefined();
     expect(clicks()).toBe(0);
   });
 
@@ -240,7 +278,7 @@ describe('relay executeElementAction — waitOptions', () => {
 
     expect(result.success).toBe(false);
     expect(result.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
-    expect(result.failureDetails?.waitCondition).toBe('visible');
+    expect(result.failureDetails?.waitCondition).toBe('visible, enabled');
     expect(result.waitDurationMs).toBe(300);
     expect(clicks()).toBe(0);
   });

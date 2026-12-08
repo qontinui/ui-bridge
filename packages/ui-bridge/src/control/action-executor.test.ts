@@ -698,8 +698,48 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     expect(result.waitDurationMs).toBe(200);
   });
 
-  // `visible` in an action's wait is the action gate's question
-  // (`isRenderedForAction`), not the strict `ElementState.visible`: an
+  it('waits on a click-like target with an inline zero size until it gains size, then acts', async () => {
+    // The executor's click gate refuses an inline zero size (`no-layout`), so
+    // the wait's `visible` must not pass before that gate would.
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Advanced';
+    details.appendChild(summary);
+    details.style.width = '0px';
+    container.appendChild(details);
+    stubRect(details, { x: 50, y: 50, width: 200, height: 24 });
+    registry.registerElement('details-sized', details, {
+      type: 'generic',
+      actions: ['toggle'],
+      label: 'Advanced',
+    });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    setTimeout(() => {
+      details.style.width = '200px';
+    }, 100);
+    const run = track(
+      executor.executeAction('details-sized', {
+        action: 'toggle',
+        waitOptions: { visible: true, timeout: 1000 },
+      })
+    );
+    await vi.advanceTimersByTimeAsync(99);
+    expect(run.state, run.why).toBe('pending');
+    expect(details.open).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+    expect(result.success).toBe(true);
+    expect(result.waitDurationMs).toBe(100);
+    expect(details.open).toBe(true);
+  });
+
+  // `visible` in an action's wait is the action gate's question (for this
+  // click-like `toggle`, `getClickVisibilityReason`) plus occlusion, not the
+  // strict `ElementState.visible`: an
   // off-screen target is scrolled into view by the action and an `opacity: 0`
   // control still takes input, so a wait on the strict verdict would run to
   // its timeout on a target the action itself succeeds on (plan

@@ -2411,7 +2411,11 @@ export async function executeCommand(
       // `waitOptions` on it is still refused above).
       const waitForTarget = async (target: ActionTarget) => {
         if (!waitOptions) return undefined;
-        const waitResult = await waitForActionTarget(target, waitOptions);
+        // The relay's own gate below: `isRenderedForAction`, which `unhover`
+        // is exempt from — so the wait passes exactly what that gate accepts.
+        const waitResult = await waitForActionTarget(target, waitOptions, (node) =>
+          request.action === 'unhover' ? true : isRenderedForAction(node)
+        );
         // Reported on the answer, success or failure, as the executor does.
         if (elementActionRun) elementActionRun.waitDurationMs = waitResult.waitedMs;
         return waitResult.met
@@ -2461,6 +2465,21 @@ export async function executeCommand(
             startTime,
             el
           );
+        // A registration whose node left the document is stale, not a state to
+        // wait on: refused at once, with the executor's code and reason
+        // (`UB-STALE-ELEMENT`, `staleReason: 'unmounted'`), before any wait.
+        if (!domEl.isConnected) {
+          const failure = createActionFailure(
+            id,
+            'UB-STALE-ELEMENT',
+            `Element not found: ${id}. Element '${id}' was registered but is no longer in the DOM (component may have unmounted). Try re-discovering with find() or navigate to the page containing this element.`,
+            startTime
+          );
+          return {
+            ...failure,
+            failureDetails: { ...failure.failureDetails, staleReason: 'unmounted' },
+          };
+        }
         const waitFailure = await waitForTarget(domEl);
         if (waitFailure) return waitFailure;
         // NOT the canonical visibility verdict, deliberately: the dispatch

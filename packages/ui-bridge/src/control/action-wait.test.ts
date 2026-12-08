@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_RELAYED_WAIT_TIMEOUT_MS, readWaitOptions, waitForState } from './action-wait';
+import { MAX_ACTION_WAIT_TIMEOUT_MS, readWaitOptions, waitForState } from './action-wait';
 import type { ElementState } from '../core/types';
 import { track } from '../core/__tests__/tracked-run';
 
@@ -19,7 +19,7 @@ describe('readWaitOptions', () => {
       enabled: false,
       focused: false,
       state: { ariaBusy: false },
-      timeout: MAX_RELAYED_WAIT_TIMEOUT_MS,
+      timeout: MAX_ACTION_WAIT_TIMEOUT_MS,
       interval: 1,
     };
     expect(readWaitOptions(waitOptions)).toEqual({ ok: true, waitOptions });
@@ -32,11 +32,16 @@ describe('readWaitOptions', () => {
     ['an array', [], 'waitOptions must be an object'],
     ['a non-number timeout', { timeout: '100' }, 'waitOptions.timeout must be a finite number'],
     ['a NaN interval', { interval: Number.NaN }, 'waitOptions.interval must be a finite number'],
-    ['a negative timeout', { timeout: -1 }, 'waitOptions.timeout must be between 0 and 30000 ms'],
+    ['a negative timeout', { timeout: -1 }, 'waitOptions.timeout must be between 0 and 29000 ms'],
     [
-      'a timeout above the runner command limit',
-      { timeout: 30001 },
-      'waitOptions.timeout must be between 0 and 30000 ms',
+      'a timeout past the bound',
+      { timeout: 29001 },
+      'waitOptions.timeout must be between 0 and 29000 ms',
+    ],
+    [
+      'a timeout at the runner command limit itself',
+      { timeout: 30000 },
+      'waitOptions.timeout must be between 0 and 29000 ms',
     ],
     ['a zero interval', { interval: 0 }, 'waitOptions.interval must be greater than 0'],
     ['a negative interval', { interval: -5 }, 'waitOptions.interval must be greater than 0'],

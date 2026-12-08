@@ -285,6 +285,32 @@ describe('the HTTP executor refuses a non-click action on an unrendered element'
       delete (html as Partial<HTMLElement>).scrollBy;
     }
   });
+
+  it('a scroll on a page sentinel does not wait under waitOptions: it names no element state', async () => {
+    const html = document.documentElement;
+    vi.spyOn(html, 'scrollHeight', 'get').mockReturnValue(5000);
+    vi.spyOn(html, 'clientHeight', 'get').mockReturnValue(800);
+    let top = 0;
+    vi.spyOn(html, 'scrollTop', 'get').mockImplementation(() => top);
+    const scrollBy = vi.fn((o?: ScrollToOptions | number) => {
+      top += typeof o === 'object' ? (o.top ?? 0) : 0;
+    });
+    Object.defineProperty(html, 'scrollBy', { configurable: true, value: scrollBy });
+    try {
+      // A wait on `<html>` being focused could only run to its timeout, so a
+      // success here means no wait ran.
+      const res = await new DefaultActionExecutor(getGlobalRegistry()).executeAction('document', {
+        action: 'scroll',
+        params: { direction: 'down', amount: 100 },
+        waitOptions: { state: { focused: true }, timeout: 1000 },
+      });
+      expect(res.success, res.error).toBe(true);
+      expect(res.waitDurationMs).toBe(0);
+      expect(scrollBy).toHaveBeenCalled();
+    } finally {
+      delete (html as Partial<HTMLElement>).scrollBy;
+    }
+  });
 });
 
 describe('native disabled refuses mutating verbs only, on both arms', () => {

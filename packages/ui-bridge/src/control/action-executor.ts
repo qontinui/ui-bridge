@@ -27,17 +27,21 @@ import { serializeElementCustomActions } from '../core/element-actions';
 // `2026-11-08-ui-bridge-element-state-has-two-readers-and-no-aria-busy`, D1).
 // It reads the LIVE element, not the registry's action overlay: a wait must
 // observe fields change, and the overlay freezes the ones an action wrote.
-import { getElementState, isRenderedForAction } from '../core/element-state';
+import { getElementState } from '../core/element-state';
 // The ONE element-action wait, shared with the React relay's
 // `executeElementAction` (plan
 // `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`).
 import {
+  CLICK_LIKE_ACTIONS,
   actionTargetState,
+  actionVisibilityReason,
   buildActionWaitTimeoutFailure,
   isGeometryTarget,
+  readWaitOptions,
   sleep,
   waitForActionTarget,
   waitForState,
+  type VisibilityReason,
 } from './action-wait';
 import {
   GEOMETRY_TAG_NAME,
@@ -343,22 +347,6 @@ interface ClickDisabledSignals {
 }
 
 /**
- * Click-like actions that should be blocked when the target is disabled.
- * Includes `toggle`/`check`/`uncheck` because they call into click handlers
- * underneath in many component libraries.
- */
-const CLICK_LIKE_ACTIONS = new Set<string>([
-  'click',
-  'hoverClick',
-  'doubleClick',
-  'rightClick',
-  'middleClick',
-  'check',
-  'uncheck',
-  'toggle',
-]);
-
-/**
  * Click-like actions for which a base-state `pointer-events: none` is NOT a
  * blocking signal. `hoverClick` exists specifically to drive a control whose
  * `pointer-events` are gated behind a CSS `:hover`/`group-hover` rule
@@ -561,78 +549,6 @@ class ElementDisabledError extends Error {
 }
 
 /**
- * Why a click-like action's visibility pre-check refused the element.
- * Maps 1:1 onto `ActionFailureDetails.visibilityReason`.
- */
-type VisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'no-layout' | 'unmeasured';
-
-/**
- * Inspect a click-like target for the "visible enough to interact" signals.
- * Returns `null` when the element is interactable; otherwise the specific
- * `VisibilityReason`.
- *
- * It first applies the shared render check (`isRenderedForAction`,
- * `core/element-state`: connected, no `display: none` on the node or a
- * flat-tree ancestor, slotted where its parent hosts an open shadow root, not
- * `visibility: hidden` or `collapse`; the node's own computed style included),
- * answering `hidden` when that fails. It then adds two inline-style reads the
- * shared check does not make: an explicit zero inline `width`/`height`
- * (`no-layout`), and an inline `position: absolute|fixed` with a `left`/`top`
- * at or beyond -9999px (`off-screen`). It is exported
- * because the server wait-for-element `clickable` condition mirrors this
- * executor's click path with it.
- *
- * Detection is **signal-driven, not measurement-driven**: it keys off
- * environment-independent CSS facts rather than `getBoundingClientRect()`
- * geometry. jsdom (the
- * test environment) returns an all-zero rect *and* a zero viewport for every
- * element regardless of CSS, so any rect/viewport heuristic would
- * false-positive on every element. Real browsers honour the CSS facts used
- * here, so the check is meaningful in production without being a no-op or a
- * jsdom landmine. Occlusion (`occluded`) needs an `elementFromPoint`
- * hit-test that is unreliable mid-animation and is intentionally not probed
- * here; it remains a valid discriminator populated by other paths.
- * Precedence: hidden > no-layout > off-screen.
- */
-export function getClickVisibilityReason(element: HTMLElement): VisibilityReason | null {
-  // Not rendered at all: disconnected, `display: none` on a flat-tree
-  // ancestor (or itself), unslotted, or `visibility: hidden` / `collapse` —
-  // the SAME check the relay dispatch gate and the relay `clickable`
-  // condition apply (`core/element-state` `isRenderedForAction`, which judges
-  // an <option> by its own style and its <optgroup>, then by its <select>),
-  // so both arms refuse a click inside a `display: none` subtree and both
-  // accept an option in a closed dropdown.
-  if (!isRenderedForAction(element)) return 'hidden';
-
-  // A zero-size box is `no-layout` — but ONLY when the environment actually
-  // computes layout. jsdom returns an all-zero rect for every element
-  // regardless of CSS, so a bare `width===0` test would false-positive
-  // universally. Gate on an explicit, environment-independent zero-size CSS
-  // declaration instead of the measured rect.
-  const w = element.style.width;
-  const h = element.style.height;
-  if (w === '0px' || w === '0' || h === '0px' || h === '0') {
-    return 'no-layout';
-  }
-
-  // Explicit off-screen positioning via inline style (a common "visually
-  // hide" technique, e.g. left:-9999px). Only inspects the inline style so
-  // it is deterministic and environment-independent.
-  const inline = element.style;
-  const offsetLeft = parseFloat(inline.left || '');
-  const offsetTop = parseFloat(inline.top || '');
-  if (
-    (inline.position === 'absolute' || inline.position === 'fixed') &&
-    ((Number.isFinite(offsetLeft) && offsetLeft <= -9999) ||
-      (Number.isFinite(offsetTop) && offsetTop <= -9999))
-  ) {
-    return 'off-screen';
-  }
-
-  return null;
-}
-
-/**
  * Error subclass carrying the visibility discriminator out through the
  * throw → catch path in `executeAction`, mirroring `ElementDisabledError`.
  */
@@ -669,11 +585,7 @@ class ElementNotVisibleError extends Error {
  */
 function assertActionable(element: HTMLElement, action: string, custom: boolean): void {
   const clickLike = CLICK_LIKE_ACTIONS.has(action);
-  const visibilityReason: VisibilityReason | null = clickLike
-    ? getClickVisibilityReason(element)
-    : isRenderedForAction(element)
-      ? null
-      : 'hidden';
+  const visibilityReason = actionVisibilityReason(element, action);
   if (visibilityReason) {
     throw new ElementNotVisibleError(
       `element is not visible (${visibilityReason}); ${action} was not dispatched`,
@@ -1406,6 +1318,25 @@ export class DefaultActionExecutor implements ActionExecutor {
       }
     }
 
+    // `waitOptions` arrives from a wire body: the same check the relay runs,
+    // so both doors accept the same values and the wait gets a typed one.
+    const waitOptionsReading = readWaitOptions(request.waitOptions);
+    if (!waitOptionsReading.ok) {
+      const message = waitOptionsReading.message;
+      return {
+        success: false,
+        error: message,
+        failureDetails: buildActionFailureDetails('UB-VALIDATION-ERROR', message, {
+          elementId,
+          context: { action: actionName, field: 'waitOptions' },
+          durationMs: performance.now() - startTime,
+        }),
+        durationMs: performance.now() - startTime,
+        timestamp: Date.now(),
+        requestId,
+      };
+    }
+
     // Opt-in stale-snapshot precondition. Runs BEFORE anything is resolved or
     // executed, because the question it answers is about the caller's
     // reasoning, not about the target: an element that resolves perfectly well
@@ -1539,7 +1470,12 @@ export class DefaultActionExecutor implements ActionExecutor {
       // Wait for conditions if specified. A page sentinel names the page, not
       // an element with a state to wait on, so it never waits (as on the relay).
       if (request.waitOptions && !pageSentinel) {
-        const waitResult = await waitForActionTarget(target, request.waitOptions);
+        const action = request.action;
+        const waitResult = await waitForActionTarget(
+          target,
+          request.waitOptions,
+          (node) => actionVisibilityReason(node, action) === null
+        );
         waitDurationMs = waitResult.waitedMs;
         if (!waitResult.met) {
           return buildActionWaitTimeoutFailure(

@@ -131,7 +131,7 @@ import {
 import { computeVisibleText, isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
 import { queryByNonRoleOrRole } from '../core/interactive';
 import { readElementVisibility } from '../core/element-state';
-import { getClickVisibilityReason } from '../control/action-executor';
+import { getClickVisibilityReason } from '../control/action-wait';
 import {
   geometryNoNodeMessage,
   isGeometryElement,

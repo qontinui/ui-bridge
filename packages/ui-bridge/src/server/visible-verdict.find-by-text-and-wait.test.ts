@@ -26,7 +26,8 @@ import { findByTextPrimitive } from './page-primitives';
 import { createHandlers, type RegistryLike } from './handlers';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
-import { createActionExecutor, getClickVisibilityReason } from '../control/action-executor';
+import { createActionExecutor } from '../control/action-executor';
+import { getClickVisibilityReason } from '../control/action-wait';
 import { createCtrEntry, getGlobalCtr, resetGlobalCtr } from '../ctr/registry';
 
 interface Box {
