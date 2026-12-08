@@ -35,6 +35,7 @@
     "release:plan": "node scripts/release.mjs plan",
     "release:apply": "node scripts/release.mjs apply",
     "release:tag": "node scripts/release.mjs tag",
+    "release:check": "node scripts/release.mjs check",
     "release:test": "node scripts/release.test.mjs",
     "docs:check-symbols": "node scripts/check-docs-symbols.cjs",
     "docs:check-symbols:test": "node scripts/check-docs-symbols.test.cjs",

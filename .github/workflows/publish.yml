@@ -27,11 +27,19 @@ name: Publish to npm
 #     `create-ui-bridge-wrapper-v*` prefix. First publish needs its npm
 #     trusted-publisher OIDC policy set up — see ui-bridge-cli-args.)
 #
-# To release: bump the version in the package.json and land it on the
-# default branch, then tag the LANDED commit. The "Derive package name from
-# tag" step refuses a tag whose version differs from that commit's manifest,
-# or whose commit is not on the default branch:
-#   git tag <package>-v<version> <landed sha> && git push origin <package>-v<version>
+# To release (never by editing a "version" by hand; ci.yml's "Release
+# fragments and version cells" step refuses that):
+#   1. Each feature PR adds a `.changeset/<topic>.md` fragment naming the
+#      packages it changes (format: .changeset/README.md).
+#   2. Cut the release on a current main with `npm run release:apply`, commit
+#      it as `chore(release): <name>@<version>, …`, and land that PR.
+#   3. Run `npm run release:tag`: it finds the landed release commit by
+#      content, pushes each `<package>-v<version>` tag there in dependency
+#      order (which fires this workflow), and reads every version back from
+#      the registry. Paste its summary into the package-publish notification.
+# The "Derive package name from tag" step still refuses a tag whose version
+# differs from that commit's manifest, or whose commit is not on the default
+# branch.
 on:
   push:
     tags:

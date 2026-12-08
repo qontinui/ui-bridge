@@ -68,6 +68,12 @@
 //      carries SOME tags but not this package's (a partial mirror, a fork
 //      synced before the release) still reads the version as unreleased; CI's
 //      origin is the canonical GitHub repository, where that cannot happen.
+//      A change to the blocks PASSES when a `.changeset/*.md` fragment in the
+//      tree names the package at a release level (patch, minor or major): the
+//      release that consumes it (`npm run release:apply`) moves the package to
+//      a new version, so the frozen version is never republished. The fix this
+//      rule names is that fragment, never a hand-written version — a feature PR
+//      does not set versions (scripts/release.mjs check refuses one).
 //
 // PRIVATE packages are exempt from all of it by design: `ui-bridge-extension`,
 // `e2e`, the repo root and the six `examples/` are `private: true`, never
@@ -334,8 +340,10 @@ function canonicalBlock(block) {
  * metadata produces. `readTag(dir, version)` answers the tagged manifest:
  * `{ state: 'untagged' }`, `{ state: 'tagged', tag, json }` or
  * `{ state: 'unknown', tag, detail }`. An unknown answer is a failure.
+ * `fragmentLevels` (name -> level, from `readFragmentLevels`) exempts a changed
+ * block when a pending fragment releases the package.
  */
-function frozenFailures(where, dir, json, readTag) {
+function frozenFailures(where, dir, json, readTag, fragmentLevels = new Map()) {
   if (!dir || !json.version) return [];
   const answer = readTag(dir, json.version);
   const tag = answer.tag ?? `${dir}-v${json.version}`;
@@ -356,6 +364,8 @@ function frozenFailures(where, dir, json, readTag) {
       },
     ];
   }
+  const level = fragmentLevels.get(json.name);
+  if (RELEASE_LEVELS.includes(level)) return [];
   const failures = [];
   for (const block of DEP_BLOCKS) {
     const released = canonicalBlock(answer.json[block]);
@@ -371,10 +381,44 @@ function frozenFailures(where, dir, json, readTag) {
       reason:
         `is released as ${tag}, whose ${block} is ${released}, but the source declares ` +
         `${source} — a released version's dependency metadata is frozen`,
-      fix: `bump ${json.name} to the next version (above ${json.version}) in the same change`,
+      fix:
+        `add .changeset/<topic>.md with the frontmatter line "${json.name}": patch (or minor, ` +
+        `major) in the same change; the release ("npm run release:apply") moves it above ` +
+        `${json.version}. Never set the version by hand`,
     });
   }
   return failures;
+}
+
+const RELEASE_LEVELS = ['patch', 'minor', 'major'];
+const FRONTMATTER_LINE = /^\s*(?:"([^"]+)"|'([^']+)'|([^\s:"']+))\s*:\s*(\S+)\s*$/;
+
+/**
+ * name -> highest release level over every `.changeset/*.md` fragment in
+ * `dir` (README.md is the format doc, not a fragment). Lenient on purpose: an
+ * unparseable line names nothing here, and `npm run release:check` is what
+ * refuses a bad fragment.
+ */
+function readFragmentLevels(dir) {
+  const levels = new Map();
+  if (!existsSync(dir)) return levels;
+  for (const file of readdirSync(dir)) {
+    if (!file.endsWith('.md') || file === 'README.md') continue;
+    const lines = readFileSync(join(dir, file), 'utf8').split(/\r?\n/);
+    if (lines[0].trim() !== '---') continue;
+    for (let i = 1; i < lines.length && lines[i].trim() !== '---'; i++) {
+      const m = FRONTMATTER_LINE.exec(lines[i]);
+      if (!m) continue;
+      const name = m[1] ?? m[2] ?? m[3];
+      const level = m[4].replace(/^["']|["']$/g, '');
+      if (!RELEASE_LEVELS.includes(level)) continue;
+      const cur = levels.get(name);
+      if (!cur || RELEASE_LEVELS.indexOf(level) > RELEASE_LEVELS.indexOf(cur)) {
+        levels.set(name, level);
+      }
+    }
+  }
+  return levels;
 }
 
 /** Run git in ROOT, returning stdout, or throwing with git's stderr. */
@@ -489,6 +533,7 @@ async function main() {
   }
 
   const readTag = makeTagReader(git);
+  const fragmentLevels = readFragmentLevels(join(ROOT, '.changeset'));
   const failures = [];
   const accepted = [];
   const published = [];
@@ -521,7 +566,7 @@ async function main() {
     }
 
     // Rule 6 — a released version's dependency metadata is frozen.
-    failures.push(...frozenFailures(where, dir, json, readTag));
+    failures.push(...frozenFailures(where, dir, json, readTag, fragmentLevels));
 
     for (const block of DEP_BLOCKS) {
       for (const [name, range] of Object.entries(json[block] ?? {})) {
@@ -612,7 +657,7 @@ async function main() {
       'Every internal @qontinui/* range in a PUBLISHED package must be a valid registry\n' +
         'range, bounded above, wide enough to span its major band, and satisfied by the\n' +
         'depended-on package’s current source version, and a released version keeps the\n' +
-        'dependency metadata it was released with. See\n' +
+        'dependency metadata it was released with unless a .changeset fragment releases it. See\n' +
         'docs/wrappers/authoring-guide.md for the reasoning.\n'
     );
     process.exit(1);
@@ -628,7 +673,7 @@ async function main() {
   );
 }
 
-module.exports = { canonicalBlock, frozenFailures, makeTagReader };
+module.exports = { canonicalBlock, frozenFailures, makeTagReader, readFragmentLevels };
 
 if (require.main === module) {
   main().catch((err) => {

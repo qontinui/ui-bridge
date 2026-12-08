@@ -14,6 +14,10 @@
  *   node scripts/release.mjs apply           write it, consume the fragments
  *   node scripts/release.mjs tag [--dry-run] [--wait-secs N] [--poll-secs N]
  *                                            tag the landed release commits
+ *   node scripts/release.mjs check [--base <rev>]
+ *                                            refuse a change that writes a version
+ *                                            cell outside a release commit, or that
+ *                                            changes a package no fragment names
  *
  * Exits:
  *   plan / apply   0 ok · 2 a bad fragment, a shallow repository, a file this
@@ -29,10 +33,12 @@
  *                  so other packages are still tagged, then the run exits 4)
  *                  · 5 read-back timed out (UNKNOWN: published or not)
  *                  · 6 nothing to tag
+ *   check          0 ok (or nothing to check) · 1 refused · 2 a precondition
+ *                  failed (a git error, a shallow repository it could not deepen)
  *
  * `tag` injection points (so its test runs offline against a fixture remote):
- *   RELEASE_REMOTE      the git remote (default `origin`)
- *   RELEASE_BRANCH      the default branch (default `main`)
+ *   RELEASE_REMOTE      the git remote (default `origin`; `check` reads it too)
+ *   RELEASE_BRANCH      the default branch (default `main`; `check` reads it too)
  *   RELEASE_NPM_VIEW    a command run as `<cmd> <name>@<version> version`
  *                       instead of `npm view`; answered when stdout is <version>
  *   RELEASE_PYPI_VIEW   a command run as `<cmd> <name> <version>` instead of the
@@ -40,7 +46,9 @@
  *   RELEASE_WAIT_SECS   the bounded wait per dependency / read-back (default 1200)
  *   RELEASE_POLL_SECS   the poll interval (default 15)
  *
- * Plan: 2026-12-08-ui-bridge-feature-prs-hand-bump-the-package-version-so-concurrent-prs-conflict, Phase 2.
+ * `check` resolves its own base (see resolveBase); `--base <rev>` overrides it.
+ *
+ * Plan: 2026-12-08-ui-bridge-feature-prs-hand-bump-the-package-version-so-concurrent-prs-conflict, Phases 2-3.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -145,21 +153,51 @@ function readJsonForRewrite(file) {
 
 // ---------------------------------------------------------------- discovery
 
+/**
+ * A read-only view of one tree: the working tree (`rev` undefined), or a
+ * commit's tree read through git. `read(rel)` is the file's text or null;
+ * `dirs(rel)` the names of the directories directly under `rel`.
+ */
+function treeReader(root, rev) {
+  if (rev === undefined) {
+    return {
+      read: (rel) => {
+        const abs = path.join(root, rel);
+        return existsSync(abs) ? readFileSync(abs, 'utf8') : null;
+      },
+      dirs: (rel) => {
+        const abs = path.join(root, rel);
+        if (!existsSync(abs)) return [];
+        return readdirSync(abs, { withFileTypes: true })
+          .filter((e) => e.isDirectory())
+          .map((e) => e.name);
+      },
+    };
+  }
+  return {
+    read: (rel) => {
+      const r = git(root, ['show', `${rev}:${rel}`], { allowFail: true });
+      return r.status === 0 ? r.stdout : null;
+    },
+    dirs: (rel) =>
+      git(root, ['ls-tree', '-d', '--name-only', rev, '--', `${rel}/`])
+        .split('\n')
+        .filter(Boolean)
+        .map((d) => path.posix.basename(d)),
+  };
+}
+
 /** Expand the root `workspaces` entries (`dir/*` and literal paths). */
-function workspaceDirs(root) {
-  const rootPkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+function workspaceDirs(tree) {
+  const rootPkg = JSON.parse(tree.read('package.json'));
   const dirs = [];
   for (const pattern of rootPkg.workspaces || []) {
     if (pattern.endsWith('/*')) {
       const base = pattern.slice(0, -2);
-      const abs = path.join(root, base);
-      if (!existsSync(abs)) continue;
-      for (const entry of readdirSync(abs, { withFileTypes: true })) {
-        if (entry.isDirectory() && existsSync(path.join(abs, entry.name, 'package.json'))) {
-          dirs.push(`${base}/${entry.name}`);
-        }
+      for (const name of tree.dirs(base)) {
+        if (tree.read(`${base}/${name}/package.json`) !== null) dirs.push(`${base}/${name}`);
       }
-    } else if (existsSync(path.join(root, pattern, 'package.json'))) {
+    } else if (tree.read(`${pattern}/package.json`) !== null) {
       dirs.push(pattern);
     }
   }
@@ -169,12 +207,13 @@ function workspaceDirs(root) {
 /**
  * Every package the release knows: each npm workspace, plus the Python
  * package. Publishable = a non-private npm workspace under `packages/`, or
- * `ui-bridge-python`.
+ * `ui-bridge-python`. `rev` reads a commit's tree instead of the working tree.
  */
-export function discoverPackages(root) {
+export function discoverPackages(root, rev) {
+  const tree = treeReader(root, rev);
   const pkgs = [];
-  for (const dir of workspaceDirs(root)) {
-    const json = JSON.parse(readFileSync(path.join(root, dir, 'package.json'), 'utf8'));
+  for (const dir of workspaceDirs(tree)) {
+    const json = JSON.parse(tree.read(`${dir}/package.json`));
     pkgs.push({
       name: json.name,
       dir,
@@ -185,9 +224,9 @@ export function discoverPackages(root) {
       json,
     });
   }
-  const pyproject = path.join(root, PYTHON_DIR, 'pyproject.toml');
-  if (existsSync(pyproject)) {
-    const toml = parseToml(readFileSync(pyproject, 'utf8'));
+  const pyproject = tree.read(`${PYTHON_DIR}/pyproject.toml`);
+  if (pyproject !== null) {
+    const toml = parseToml(pyproject);
     pkgs.push({
       name: PYTHON_NAME,
       dir: PYTHON_DIR,
@@ -217,7 +256,13 @@ const FRONTMATTER_LINE = /^\s*(?:"([^"]+)"|'([^']+)'|([^\s:"']+))\s*:\s*(\S+)\s*
 /** Parse and validate one fragment; exit 2 names the file and line. */
 export function parseFragment(root, file, byName) {
   const rel = `.changeset/${file}`;
-  const lines = readFileSync(path.join(root, rel), 'utf8').split(/\r?\n/);
+  return parseFragmentText(rel, readFileSync(path.join(root, rel), 'utf8'), byName);
+}
+
+/** Parse and validate a fragment's text; `rel` names it in every refusal. */
+export function parseFragmentText(rel, text, byName) {
+  const file = path.posix.basename(rel);
+  const lines = text.split(/\r?\n/);
   if (lines[0].trim() !== '---') {
     throw new ReleaseError(2, `${rel}:1: a fragment starts with a "---" frontmatter line`);
   }
@@ -595,8 +640,8 @@ function classifyReleaseCommit(root, commit) {
   if (!hasFragments(root, p)) return { kind: 'none' };
   const tmp = mkdtempSync(path.join(tmpdir(), 'release-tag-'));
   const wt = path.join(tmp, 'wt');
-  git(root, ['worktree', 'add', '--detach', '--quiet', wt, p]);
   try {
+    git(root, ['worktree', 'add', '--detach', '--quiet', wt, p]);
     let plan;
     try {
       plan = applyRelease(wt, { checkClean: false }); // a fresh worktree is clean
@@ -905,6 +950,298 @@ export async function tagReleases(root, opts) {
   return unknown ? 5 : refusing ? 4 : 0;
 }
 
+// ---------------------------------------------------------------- check
+
+// A test file, which never needs a fragment: `**/*.test.*`, `**/*.spec.*`,
+// `**/__tests__/**` and `**/__snapshots__/**`, plus the Python package's
+// conventions, `**/tests/**` and `**/test_*.py`.
+export function isTestPath(rel) {
+  const parts = rel.split('/');
+  const dirs = parts.slice(0, -1);
+  if (dirs.some((d) => d === '__tests__' || d === '__snapshots__' || d === 'tests')) return true;
+  const file = parts[parts.length - 1];
+  return /\.(test|spec)\./.test(file) || /^test_.*\.py$/.test(file);
+}
+
+/**
+ * The version cells at `rev`: `"version"` in every publishable `package.json`,
+ * the lockfile's `packages["packages/<dir>"].version` for each, and
+ * `ui-bridge-python`'s `pyproject.toml` version. Keyed by package name and
+ * cell kind, so a directory rename pairs with itself:
+ * key -> { label, name, value }.
+ */
+export function versionCells(root, rev) {
+  const cells = new Map();
+  const pkgs = discoverPackages(root, rev).filter((p) => p.publishable);
+  const lockText = treeReader(root, rev).read('package-lock.json');
+  const lock = lockText === null ? null : JSON.parse(lockText);
+  for (const p of pkgs) {
+    const set = (kind, label, value) =>
+      cells.set(`${p.name}\0${kind}`, { label, name: p.name, value });
+    if (p.python) {
+      set('pyproject', `${p.dir}/pyproject.toml version`, p.version);
+      continue;
+    }
+    set('manifest', `${p.dir}/package.json "version"`, p.version);
+    const entry = lock?.packages?.[p.dir];
+    if (entry && 'version' in entry) {
+      set('lock', `package-lock.json packages["${p.dir}"].version`, entry.version);
+    }
+  }
+  return cells;
+}
+
+/**
+ * The cells whose value differs between two revisions: [{ label, name, from, to }].
+ * Cells pair by package name, so a renamed directory whose version also
+ * changed is a change. A cell present on one side only (a package added,
+ * deleted, or made publishable by dropping `"private": true`) is not a version
+ * write: the feature arm then asks for a fragment naming the package's files.
+ */
+function changedCells(root, from, to) {
+  const a = versionCells(root, from);
+  const b = versionCells(root, to);
+  const out = [];
+  for (const key of new Set([...a.keys(), ...b.keys()])) {
+    const x = a.get(key);
+    const y = b.get(key);
+    if (!x || !y || x.value === y.value) continue;
+    const label = x.label === y.label ? y.label : `${y.label} (was ${x.label})`;
+    out.push({ label, name: y.name, from: x.value, to: y.value });
+  }
+  return out.sort((l, r) => cmp(l.label, r.label));
+}
+
+/** Could this diff touch a cell? A cheap path filter before any manifest is parsed. */
+function touchesCellFile(rel) {
+  return (
+    rel === 'package-lock.json' ||
+    /^packages\/[^/]+\/package\.json$/.test(rel) ||
+    rel === `${PYTHON_DIR}/pyproject.toml`
+  );
+}
+
+function diffNames(root, from, to, extra = []) {
+  return git(root, ['diff', '--name-only', '--no-renames', ...extra, from, to, '--'])
+    .split('\n')
+    .filter(Boolean);
+}
+
+/** A fragment name to suggest: the branch name, else a placeholder. */
+function suggestedFragmentName(root) {
+  const r = git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { allowFail: true });
+  const branch = r.status === 0 ? r.stdout.trim() : '';
+  const slug = branch
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase();
+  return slug && slug !== 'main' ? slug : '<topic>';
+}
+
+function versionRefusal(root, cells) {
+  const labels = cells.map((c) => `${c.label} (${c.from ?? 'absent'} -> ${c.to ?? 'absent'})`);
+  const names = [...new Set(cells.map((c) => c.name))].join(', ');
+  return `a feature PR does not set versions: revert ${labels.join(', ')} and add .changeset/${suggestedFragmentName(root)}.md naming ${names}; a release PR is produced only by "npm run release:apply" on a current main`;
+}
+
+/**
+ * The feature arm over `from..to`: every fragment added or modified
+ * validates, no pending fragment is deleted, and every publishable package
+ * with a changed non-test file is named by an added or modified fragment,
+ * unless one has an empty frontmatter.
+ */
+function featureFailures(root, from, to) {
+  if (from === to) return [];
+  const failures = [];
+  const pkgsTo = discoverPackages(root, to);
+  const byName = new Map(pkgsTo.map((p) => [p.name, p]));
+  const isFragment = (f) => /^\.changeset\/[^/]+\.md$/.test(f) && f !== '.changeset/README.md';
+  // Only a release commit consumes a pending fragment. A rename (a deleted
+  // fragment whose exact content another added fragment carries) is not one.
+  const blob = (rev, rel) => git(root, ['rev-parse', `${rev}:${rel}`]).trim();
+  const addedBlobs = new Set(
+    diffNames(root, from, to, ['--diff-filter=A'])
+      .filter(isFragment)
+      .map((rel) => blob(to, rel))
+  );
+  for (const rel of diffNames(root, from, to, ['--diff-filter=D']).filter(isFragment)) {
+    if (addedBlobs.has(blob(from, rel))) continue;
+    failures.push(
+      `${rel} is a pending fragment deleted outside a release commit; restore it (only "npm run release:apply" consumes a fragment)`
+    );
+  }
+  // Added or modified fragments are validated, and either may name a package.
+  const touched = diffNames(root, from, to, ['--diff-filter=AM']).filter(isFragment);
+  const named = new Set();
+  let empty = false;
+  for (const rel of touched) {
+    try {
+      const frag = parseFragmentText(rel, git(root, ['show', `${to}:${rel}`]), byName);
+      const names = Object.keys(frag.releases);
+      if (names.length === 0) empty = true;
+      for (const n of names) named.add(n);
+    } catch (e) {
+      if (!(e instanceof ReleaseError)) throw e;
+      failures.push(e.message);
+    }
+  }
+  if (empty) return failures;
+
+  const publishable = new Map();
+  for (const p of [...discoverPackages(root, from), ...pkgsTo]) {
+    if (p.publishable) publishable.set(p.dir, p.name);
+  }
+  const changed = diffNames(root, from, to);
+  const suggest = suggestedFragmentName(root);
+  for (const [dir, name] of [...publishable].sort(([a], [b]) => cmp(a, b))) {
+    if (named.has(name)) continue;
+    const files = changed.filter((f) => f.startsWith(`${dir}/`) && !isTestPath(f));
+    if (files.length === 0) continue;
+    const shown = files.slice(0, 3).join(', ') + (files.length > 3 ? `, … (${files.length})` : '');
+    failures.push(
+      `${name} changed (${shown}) but no fragment added in ${from.slice(0, 12)}..${to.slice(0, 12)} names it: add .changeset/${suggest}.md with the frontmatter line "${name}": patch (or minor, major), or a fragment with an empty frontmatter if the change needs no release`
+    );
+  }
+  return failures;
+}
+
+/**
+ * The release arm: is `commit` exactly `apply(base)`, at every path, where
+ * `base` is the commit's own parent? Measured from the parent rather than
+ * the PR's merge-base, a release batched with other PRs (coord's
+ * merge-candidate-batch/ and -spec/ refs) checks exactly as it does alone.
+ * Returns null when it is, else the reason it is not.
+ */
+function releaseMismatch(root, commit, base) {
+  const parent = git(root, ['rev-parse', `${base}^{commit}`], { allowFail: true });
+  if (parent.status !== 0) return `${commit.slice(0, 12)} has no parent to apply`;
+  const p = parent.stdout.trim();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'release-check-'));
+  const wt = path.join(tmp, 'wt');
+  try {
+    git(root, ['worktree', 'add', '--detach', '--quiet', wt, p]);
+    try {
+      applyRelease(wt, { checkClean: false }); // a fresh worktree is clean
+    } catch (e) {
+      if (!(e instanceof ReleaseError)) throw e;
+      return `apply on its parent ${p.slice(0, 12)} refused: ${e.message}`;
+    }
+    git(wt, ['add', '-A']);
+    const tree = git(wt, ['write-tree']).trim();
+    const differ = diffNames(root, tree, `${commit}^{tree}`);
+    if (differ.length === 0) return null;
+    return `its tree is not apply(${p.slice(0, 12)}); it differs at ${differ.join(', ')}`;
+  } finally {
+    git(root, ['worktree', 'remove', '--force', wt], { allowFail: true });
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The base `check` measures from, with no env: fetch the default branch
+ * (unshallowing a shallow repository); HEAD itself when HEAD is already on
+ * it (a push to main checks nothing); HEAD^1 when HEAD is GitHub's PR merge
+ * commit (two parents, the first on main); else `merge-base HEAD origin/main`.
+ */
+export function resolveBase(root) {
+  const remote = process.env.RELEASE_REMOTE || 'origin';
+  const branch = process.env.RELEASE_BRANCH || 'main';
+  const ref = `refs/remotes/${remote}/${branch}`;
+  const shallow = git(root, ['rev-parse', '--is-shallow-repository']).trim() === 'true';
+  git(root, [
+    'fetch',
+    '--quiet',
+    '--no-tags',
+    ...(shallow ? ['--unshallow'] : []),
+    remote,
+    `+refs/heads/${branch}:${ref}`,
+  ]);
+  const head = git(root, ['rev-parse', 'HEAD']).trim();
+  const onMain = (rev) =>
+    git(root, ['merge-base', '--is-ancestor', rev, ref], { allowFail: true }).status === 0;
+  if (onMain(head)) return head;
+  const parents = git(root, ['rev-list', '--parents', '-n', '1', head]).trim().split(' ').slice(1);
+  if (parents.length === 2 && onMain(parents[0])) return parents[0];
+  return git(root, ['merge-base', head, ref]).trim();
+}
+
+/**
+ * `check`: refuse a change that writes a version cell unless it is one
+ * release commit equal to `apply` of its own parent, and refuse a change to
+ * a publishable package that no added fragment names. Returns the exit code:
+ * 0 ok, 1 refused, 2 a precondition failed.
+ */
+export function checkRelease(root, { base } = {}) {
+  const from = git(root, ['rev-parse', `${base ?? resolveBase(root)}^{commit}`]).trim();
+  const head = git(root, ['rev-parse', 'HEAD']).trim();
+  if (from === head) {
+    console.log(`release check: base is HEAD (${head.slice(0, 12)}); nothing to check`);
+    return 0;
+  }
+  assertNotShallow(root);
+
+  const failures = [];
+  const net = changedCells(root, from, head);
+  let arm;
+  if (net.length === 0) {
+    arm = 'feature';
+    failures.push(...featureFailures(root, from, head));
+  } else {
+    const commits = git(root, ['rev-list', '--no-merges', '--reverse', `${from}..${head}`])
+      .split('\n')
+      .filter(Boolean);
+    const cellCommits = commits.filter(
+      (c) =>
+        diffNames(root, `${c}^1`, c).some(touchesCellFile) &&
+        changedCells(root, `${c}^1`, c).length > 0
+    );
+    if (cellCommits.length !== 1) {
+      arm = 'release';
+      failures.push(
+        `${cellCommits.length} commits in ${from.slice(0, 12)}..${head.slice(0, 12)} change a version cell (${cellCommits.map((c) => c.slice(0, 12)).join(', ')}); a release is exactly one commit`
+      );
+      failures.push(versionRefusal(root, net));
+    } else {
+      const [release] = cellCommits;
+      arm = `release (${release.slice(0, 12)})`;
+      const why = releaseMismatch(root, release, `${release}^1`);
+      if (why) {
+        failures.push(`${release.slice(0, 12)} changes a version cell, but ${why}`);
+        failures.push(versionRefusal(root, changedCells(root, `${release}^1`, release)));
+      }
+      const parent = git(root, ['rev-parse', `${release}^1`]).trim();
+      const onBase =
+        git(root, ['merge-base', '--is-ancestor', from, parent], { allowFail: true }).status === 0;
+      const stale = `the release was cut on ${parent.slice(0, 12)}, not on the current base ${from.slice(0, 12)}; re-run "npm run release:apply" on current main`;
+      const headParents = git(root, ['rev-list', '--parents', '-n', '1', head])
+        .trim()
+        .split(' ')
+        .slice(1);
+      if (onBase) {
+        failures.push(...featureFailures(root, from, parent));
+        failures.push(...featureFailures(root, release, head));
+      } else if (headParents.length === 2 && headParents[0] === from) {
+        // GitHub's PR merge commit of a release cut on an older main: judge
+        // the merge itself. It passes when it is apply(base), i.e. main moved
+        // in ways the release does not care about (docs, tooling).
+        if (releaseMismatch(root, head, from)) failures.push(stale);
+      } else {
+        failures.push(stale);
+        failures.push(...featureFailures(root, release, head));
+      }
+    }
+  }
+
+  const range = `${from.slice(0, 12)}..${head.slice(0, 12)}`;
+  if (failures.length) {
+    console.error(`release check failed on ${range} (${arm} arm):`);
+    for (const f of failures) console.error(`  ${f}`);
+    return 1;
+  }
+  console.log(`release check OK on ${range} (${arm} arm)`);
+  return 0;
+}
+
 // ---------------------------------------------------------------- main
 
 function numberFlag(args, flag, env, fallback) {
@@ -944,8 +1281,13 @@ async function main(argv) {
         pollSecs: numberFlag(args, '--poll-secs', 'RELEASE_POLL_SECS', 15),
       });
     }
+    if (cmd === 'check') {
+      const i = args.indexOf('--base');
+      if (i >= 0 && !args[i + 1]) throw new ReleaseError(2, '--base requires a revision');
+      return checkRelease(root, { base: i >= 0 ? args[i + 1] : undefined });
+    }
     console.error(
-      'usage: node scripts/release.mjs plan [--json] | apply | tag [--dry-run] [--wait-secs N] [--poll-secs N]'
+      'usage: node scripts/release.mjs plan [--json] | apply | tag [--dry-run] [--wait-secs N] [--poll-secs N] | check [--base <rev>]'
     );
     return 2;
   } catch (e) {

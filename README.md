@@ -452,17 +452,17 @@ client.discover(interactive_only=True, limit=100)
 
 All `@qontinui/*` packages and `ui-bridge-python` published from this repository use **OIDC trusted-publishing** triggered by tag push. Manual `npm publish` / `twine upload` is not supported and is rejected at the registry layer.
 
-To release a new version of a package:
+A feature PR never sets a version. To release:
 
-1. Bump the `version` field in `packages/<pkg>/package.json` (or `packages/ui-bridge-python/pyproject.toml`) in a dedicated release PR. PR title shape: `chore(release): <pkg> v<version>`.
-2. Once the release PR is merged, push the tag matching the workflow trigger pattern:
-   ```bash
-   git tag <pkg>-v<version>
-   git push origin <pkg>-v<version>
-   ```
-   For example: `git tag ui-bridge-native-v0.5.2 && git push origin ui-bridge-native-v0.5.2`.
-3. The `publish.yml` workflow (npm packages) or `publish-pypi.yml` workflow (PyPI) fires automatically, runs tests + typecheck + build, and publishes via OIDC. SLSA provenance is generated on every npm publish.
-4. Verify via `npm view @qontinui/<pkg>@<version>` and `npm audit signatures` (npm) or `pip index versions <pkg>` (PyPI).
+1. **Add a fragment.** Every PR that changes a published package adds `.changeset/<topic>.md`, naming each package it changes at `patch`, `minor` or `major` (format: [`.changeset/README.md`](.changeset/README.md)). CI's `Release fragments and version cells` step refuses a PR that writes a version cell (a `"version"`, its lockfile entry, or `ui-bridge-python`'s `pyproject.toml` version) or changes a package with no fragment naming it. A floor raised to a version not yet released comes from a co-release (name both packages in the fragment), never from a hand edit.
+2. **Cut the release** on a current `main` with `npm run release:apply`. It writes every version, co-release floor, lockfile entry and `CHANGELOG.md` section, and consumes the fragments. Commit the result as `chore(release): <name>@<version>, …` and open the PR. CI accepts it only when the commit equals `release:apply` run on its own parent, so do not edit it by hand.
+3. **Land it.** If `main` gains a fragment first, cut it again.
+4. **Tag and notify.** Run `npm run release:tag`. It finds the landed release commit by content, pushes each `<pkg>-v<version>` tag there in dependency order, and reads every version back from the registry. Paste its summary into the package-publish notification.
+
+Publishing, once a tag is pushed:
+
+- The `publish.yml` workflow (npm packages) or `publish-pypi.yml` workflow (PyPI) fires automatically, runs tests + typecheck + build, and publishes via OIDC. SLSA provenance is generated on every npm publish.
+- `release:tag` verifies via `npm view`; check by hand with `npm view @qontinui/<pkg>@<version>` and `npm audit signatures` (npm) or `pip index versions <pkg>` (PyPI).
 
 If a publish workflow fails, **fix the workflow**, not the local fallback. Manual publish is not a sanctioned recovery path — it is intentionally blocked at the registry layer by trusted-publisher policy.
 

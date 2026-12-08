@@ -597,9 +597,17 @@ release tag `<dir>-v<version>` exists (`<dir>` is the directory under
 as they were in the tagged manifest. That covers every entry in those blocks,
 external ones such as `react` or `playwright` included, not only the
 `@qontinui/*` ranges above. Key order does not matter. To change a range after a
-release, raising a floor included, bump the package's version in the same
-change. Otherwise the source describes a version npm already holds with
-metadata it never shipped, and the next publish of that version is refused. This
+release, raising a floor included, add a fragment naming the package in the
+same change: `.changeset/<topic>.md` with the line `"<npm name>": patch` (or
+`minor` or `major`; format in `.changeset/README.md`). The check passes once a
+fragment releases the package, because the next release
+(`npm run release:apply`) moves it to a new version. Never bump the version by
+hand: a feature PR does not set versions, and CI refuses one that does. A floor
+raised to a version not yet released comes from a co-release, never from a hand
+edit: name both packages in the fragment, and the release raises the
+dependent's floor to the dependency's new version. Without a fragment, the
+source describes a version npm already holds with metadata it never shipped,
+and the next publish of that version is refused. This
 happened once: commit `20e7c37` raised the `@qontinui/ui-bridge-cli-args` floor
 in headless 0.7.0 and wrapper 0.12.0 after both were released. "Released" means
 the tag exists, whatever npm holds, so a tag whose publish failed still freezes
