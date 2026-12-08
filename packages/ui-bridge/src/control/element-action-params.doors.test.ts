@@ -1005,6 +1005,28 @@ describe('a native <select> reads value, byLabel and additive one way on both do
     }
   );
 
+  it.each([
+    ['NaN', Number.NaN, 'NaN'],
+    ['Infinity', Number.POSITIVE_INFINITY, 'Infinity'],
+    ['-Infinity', Number.NEGATIVE_INFINITY, '-Infinity'],
+  ])(
+    'a select sent the number %s names it as sent in the refusal, on both doors',
+    async (_shape, value, named) => {
+      const select = nativeSelect(false);
+
+      const picked = await pickOnBothDoors(select, { value }, ['two']);
+
+      const refused = {
+        success: false,
+        errorCode: 'UB-ACTION-FAILED',
+        error: `select action found no option whose value is ${named}, so the selection was left as it was. To match an option's visible text instead, send byLabel: true.`,
+        selected: ['two'],
+        events: [],
+      };
+      expect(picked).toEqual({ executor: refused, relay: refused });
+    }
+  );
+
   /** A visible native select whose option values are '1', '2', '3' and labels '10', '20', '30'. */
   function numberedSelect(multiple: boolean): HTMLSelectElement {
     const select = visible(document.createElement('select'));

@@ -139,7 +139,12 @@ function notAStringMessage(unreadable: readonly unknown[]): string {
   return `select action's value must be a string or a number, or an array of them, but it was sent ${sent}, so the selection was left as it was.`;
 }
 
+/**
+ * A value the caller sent, as a refusal names it. A number that is not finite
+ * is named as written (`NaN`, `Infinity`): JSON renders it as `null`.
+ */
 function describeSent(value: unknown): string {
+  if (typeof value === 'number' && !Number.isFinite(value)) return String(value);
   return JSON.stringify(value) ?? String(value);
 }
 
