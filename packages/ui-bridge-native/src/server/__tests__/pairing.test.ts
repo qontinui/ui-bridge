@@ -2954,6 +2954,49 @@ describe('the header-only preflight', () => {
     expect(server.preflightNetworkRequest(head({ rawTarget: '/ui-bridge/pair' }))).toBeNull();
   });
 
+  it('hands the preflight to the adapter at start, so a provider-hosted adapter can reach it', async () => {
+    const { adapter } = await started({ pairingStore: memoryStore(TOKEN) });
+    const hook = adapter.onNetworkRequestHead;
+    expect(hook).toBeTypeOf('function');
+    expect(json(hook!(head())!).code).toBe('PAIRING_REQUIRED');
+    expect(hook!(head({ method: 'GET', rawTarget: '/ui-bridge/health' }))).toBeNull();
+  });
+
+  it('takes the preflight off the adapter at stop, but never a later server\'s', async () => {
+    const { server, adapter } = await started({ pairingStore: memoryStore(TOKEN) });
+    await server.stop();
+    expect(adapter.onNetworkRequestHead).toBeUndefined();
+
+    const first = await started({ pairingStore: memoryStore(TOKEN) });
+    const second = new NativeUIBridgeServer(new NativeUIBridgeRegistry(), stubExecutor as never, {
+      appInfo: APP_INFO,
+      deviceId: DEVICE_ID,
+      pairingStore: memoryStore(TOKEN),
+    });
+    second.setAdapter(first.adapter);
+    await second.start();
+    const secondHook = first.adapter.onNetworkRequestHead;
+    await first.server.stop();
+    expect(first.adapter.onNetworkRequestHead).toBe(secondHook);
+  });
+
+  it('takes the preflight off the adapter when the adapter fails to start', async () => {
+    const server = new NativeUIBridgeServer(new NativeUIBridgeRegistry(), stubExecutor as never, {
+      appInfo: APP_INFO,
+      deviceId: DEVICE_ID,
+      pairingStore: memoryStore(TOKEN),
+    });
+    const adapter = fakeAdapter();
+    const boom = new Error('port in use');
+    adapter.start = async () => {
+      throw boom;
+    };
+    server.setAdapter(adapter);
+    await expect(server.start()).rejects.toBe(boom);
+    expect(adapter.onNetworkRequestHead).toBeUndefined();
+    expect(server.isRunning()).toBe(false);
+  });
+
   it('refuses with PAIRING_UNCONFIGURED when no store is configured', async () => {
     const { server } = await started({});
     expect(json(server.preflightNetworkRequest(head())!).code).toBe('PAIRING_UNCONFIGURED');
