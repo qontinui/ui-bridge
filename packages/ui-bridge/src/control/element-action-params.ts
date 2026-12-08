@@ -22,9 +22,9 @@
  *   - a routing key ({@link ROUTING_FIELDS}) or an addressing key
  *     ({@link ID_KEYS}) says where the request goes, not what the action does,
  *     and is never a param;
- *   - every other root key is a param, and a key already in `params` keeps its
+ *   - every other root key is a param, and a key `params` defines keeps its
  *     `params` value: `params` is the documented spelling, so a root field
- *     only fills in what `params` leaves out.
+ *     only fills in what `params` leaves out or leaves `undefined`.
  *
  * It lives in neither `./request-fields.ts`, whose text the runner's
  * `sdk_contract_pins` reads up to its first `};`, nor `./drag-sequence.ts`,
@@ -63,8 +63,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 /**
  * The params `request` runs with: its `params`, with every flat root key
- * folded in under the rule in the module comment. A root key whose value is
- * `undefined` carries nothing and is not folded.
+ * folded in under the rule in the module comment. A key whose value is
+ * `undefined` carries nothing, at the root or in `params`: a root key so sent
+ * is not folded, and a `params` key so sent does not hide a root key of the
+ * same name.
  *
  * When nothing is folded, `request.params` is answered as it is, unchecked, so
  * a request in the documented spelling runs exactly as it was sent. When
@@ -84,6 +86,11 @@ export function elementActionParams(request: object): Record<string, unknown> | 
   );
   const params = fields.params;
   if (flat.length === 0) return params as Record<string, unknown> | undefined;
-  // `params` last: on a key both carry, its value is the one kept.
-  return Object.fromEntries([...flat, ...(isPlainObject(params) ? Object.entries(params) : [])]);
+  // `params` last: on a key both define, its value is the one kept. An
+  // undefined `params` entry is dropped, as an undefined root entry is, so
+  // the root value fills it in.
+  const kept = isPlainObject(params)
+    ? Object.entries(params).filter(([, value]) => value !== undefined)
+    : [];
+  return Object.fromEntries([...flat, ...kept]);
 }
