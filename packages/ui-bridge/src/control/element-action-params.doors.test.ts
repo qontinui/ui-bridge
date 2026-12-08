@@ -994,6 +994,37 @@ describe('scroll reads toElement, position and amount one way on both doors', ()
     expect(scrolled).toEqual({ executor: moved, relay: moved });
   });
 
+  it('scroll: a smooth toElement reports the scroll position after the scroll settles, on both doors', async () => {
+    const fx = scrollBox('noop');
+    const box = fx.container;
+    // A smooth scroll that lands in two steps, the second after a pause.
+    Object.defineProperty(fx.child, 'scrollIntoView', {
+      configurable: true,
+      value: () => {
+        setTimeout(() => (box.scrollTop = 260), 60);
+        setTimeout(() => (box.scrollTop = 520), 140);
+      },
+    });
+
+    const scrolled = await onBothDoors(async (door) => {
+      box.scrollTop = 0;
+      const result = await DOORS[door]('box', {
+        action: 'scroll',
+        params: { toElement: '#row', smooth: true },
+      });
+      const info = (result.scrollInfo ??
+        (result.result as { scrollInfo?: unknown } | undefined)?.scrollInfo) as
+        | { after?: { scrollTop: number } }
+        | undefined;
+      // Let any step still pending land before the next door runs.
+      await new Promise((r) => setTimeout(r, 200));
+      return { success: result.success, error: result.error, after: info?.after?.scrollTop };
+    });
+
+    const settled = { success: true, after: 520 };
+    expect(scrolled).toEqual({ executor: settled, relay: settled });
+  });
+
   it('scroll: a toElement that matches nothing is refused on both doors with one message', async () => {
     const { container: box } = scrollBox('scrolls');
 

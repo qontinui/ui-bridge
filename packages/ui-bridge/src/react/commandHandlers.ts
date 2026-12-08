@@ -2741,15 +2741,19 @@ export async function executeCommand(
                 }
                 scrollTarget.scrollBy({ left: dx, top: dy, behavior });
               }
-              // Use setTimeout instead of requestAnimationFrame — rAF doesn't fire
-              // when the tab is backgrounded, which causes SSE relay timeouts.
-              // scrollBy with behavior:'auto' is synchronous, so a minimal yield suffices.
-              // Smooth scrolls animate: wait (bounded) for the position to settle.
-              await settleScroll(
-                () => `${scrollTarget.scrollTop}:${scrollTarget.scrollLeft}`,
-                behavior === 'smooth'
-              );
             }
+            // After every branch, `toElement` included, as the executor waits:
+            // a smooth scroll can still be moving the container after the
+            // target's own settle, and `scrollInfo.after` must not be read
+            // mid-scroll. Use setTimeout instead of requestAnimationFrame —
+            // rAF doesn't fire when the tab is backgrounded, which causes SSE
+            // relay timeouts. scrollBy with behavior:'auto' is synchronous, so
+            // a minimal yield suffices; a smooth scroll waits (bounded) for the
+            // position to settle.
+            await settleScroll(
+              () => `${scrollTarget.scrollTop}:${scrollTarget.scrollLeft}`,
+              behavior === 'smooth'
+            );
             const after = {
               scrollTop: scrollTarget.scrollTop,
               scrollLeft: scrollTarget.scrollLeft,
