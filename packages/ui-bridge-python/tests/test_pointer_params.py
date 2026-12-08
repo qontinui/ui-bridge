@@ -3,10 +3,11 @@
 Every case enters through a public verb method and asserts the literal
 ``params`` object the action request carries, for the sync and the async
 client alike (``test_client.py`` covers the sync client only), including
-zero values and the merge with ``holdMs`` / ``settleTimeoutMs``. The server reads ``position`` on every pointer verb,
-``clickCount`` on ``click`` and ``hoverClick``, and ``holdDuration`` on
-``click``, ``doubleClick`` and ``hoverClick`` (``control/types.ts``
-``MouseAction``); a verb offers exactly the arguments the server reads.
+zero values and the merge with ``holdMs`` / ``settleTimeoutMs``.
+The server reads ``position`` on every pointer verb, ``clickCount`` on
+``click`` and ``hoverClick``, and ``holdDuration`` on ``click``,
+``doubleClick`` and ``hoverClick`` (``control/types.ts`` ``MouseAction``);
+a verb offers exactly the arguments the server reads.
 """
 
 from __future__ import annotations
