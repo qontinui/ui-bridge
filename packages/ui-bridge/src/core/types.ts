@@ -1836,8 +1836,11 @@ export interface ActionRequest {
     /** Additional custom parameters */
     [key: string]: unknown;
   };
-  /** Wait options before executing */
-  waitOptions?: WaitOptions;
+  /**
+   * Wait options before executing. `null` reads as absent, as the runner's
+   * control route sends `"waitOptions": null` for an action without a wait.
+   */
+  waitOptions?: WaitOptions | null;
 }
 
 /**
@@ -3287,7 +3290,7 @@ export interface WSExecuteActionMessage extends WSMessageBase {
     action: {
       action: string;
       params?: Record<string, unknown>;
-      waitOptions?: WaitOptions;
+      waitOptions?: WaitOptions | null;
     };
   };
 }

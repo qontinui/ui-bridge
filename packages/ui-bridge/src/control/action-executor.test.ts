@@ -745,7 +745,7 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     const run = track(
       executor.executeAction('null-wait', {
         action: 'click',
-        waitOptions: null as unknown as undefined,
+        waitOptions: null,
       })
     );
     await vi.advanceTimersByTimeAsync(0);
