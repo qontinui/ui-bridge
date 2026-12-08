@@ -108,6 +108,7 @@ import type {
   MouseAction,
 } from '../control/types';
 import { autocompleteSelect, comboboxSelect } from '../control/combobox-select';
+import { selectNativeOptions } from '../control/native-select';
 import {
   checkArm,
   clearArm,
@@ -2827,8 +2828,20 @@ export async function executeCommand(
                 createActionFailure(id, 'INVALID_PARAMS', SELECT_VALUE_REQUIRED_MESSAGE, startTime)
               );
             if (arm.arm === 'native') {
-              arm.control.value = (request.params.value as string) || '';
-              arm.control.dispatchEvent(new Event('change', { bubbles: true }));
+              // The executor's native arm (`control/native-select`): this door
+              // used to set `.value` from `value` alone, ignoring `byLabel`,
+              // `additive` and an array value, and fired `change` without
+              // `input`. A value no option matches is refused before anything
+              // changes, with the executor's message.
+              const outcome = selectNativeOptions(arm.control, {
+                value: request.params.value,
+                byLabel: request.params.byLabel,
+                additive: request.params.additive,
+              });
+              if (!outcome.ok)
+                return refuse(
+                  createActionFailure(id, 'INVALID_PARAMS', outcome.message, startTime)
+                );
             } else {
               // A Radix/shadcn `<SelectTrigger>` is a `<button role="combobox">`.
               // The snapshot reports it as `role: "combobox"`, and the HTTP
