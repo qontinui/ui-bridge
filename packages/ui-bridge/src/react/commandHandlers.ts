@@ -2649,6 +2649,8 @@ export async function executeCommand(
                   amount?: number;
                   deltaY?: number;
                   deltaX?: number;
+                  position?: { x: number; y: number };
+                  toElement?: string;
                   smooth?: boolean;
                 }
               | undefined;
@@ -2689,27 +2691,59 @@ export async function executeCommand(
               scrollTop: scrollTarget.scrollTop,
               scrollLeft: scrollTarget.scrollLeft,
             };
-            let dx: number;
-            let dy: number;
-            if (scrollParams?.deltaY !== undefined || scrollParams?.deltaX !== undefined) {
-              // deltaY/deltaX use wheel-event semantics: positive = down/right, negative = up/left.
-              dx = scrollParams.deltaX ?? 0;
-              dy = scrollParams.deltaY ?? 0;
+            // The params are read in the order the executor's `performScroll`
+            // reads them: `toElement`, else `position`, else `deltaX` /
+            // `deltaY`, else `direction` and `amount`. This door used to ignore
+            // `toElement` and `position`. An unset `amount` is still 300 here and
+            // 100 over the executor.
+            let revealed = false;
+            if (scrollParams?.toElement) {
+              const target = document.querySelector<HTMLElement>(scrollParams.toElement);
+              if (!target)
+                return refuse(
+                  createActionFailure(
+                    id,
+                    'INVALID_PARAMS',
+                    `scroll toElement: no element matches "${scrollParams.toElement}"`,
+                    startTime
+                  )
+                );
+              const r = await scrollIntoViewVerified(target, {
+                smooth: behavior === 'smooth',
+                block: 'start',
+              });
+              revealed = r.alreadyVisible || r.scrolled;
             } else {
-              const direction = scrollParams?.direction || 'down';
-              const amount = scrollParams?.amount || 300;
-              dx = direction === 'right' ? amount : direction === 'left' ? -amount : 0;
-              dy = direction === 'down' ? amount : direction === 'up' ? -amount : 0;
+              if (scrollParams?.position) {
+                scrollTarget.scrollTo({
+                  left: scrollParams.position.x,
+                  top: scrollParams.position.y,
+                  behavior,
+                });
+              } else {
+                let dx: number;
+                let dy: number;
+                if (scrollParams?.deltaY !== undefined || scrollParams?.deltaX !== undefined) {
+                  // deltaY/deltaX use wheel-event semantics: positive = down/right, negative = up/left.
+                  dx = scrollParams.deltaX ?? 0;
+                  dy = scrollParams.deltaY ?? 0;
+                } else {
+                  const direction = scrollParams?.direction || 'down';
+                  const amount = scrollParams?.amount || 300;
+                  dx = direction === 'right' ? amount : direction === 'left' ? -amount : 0;
+                  dy = direction === 'down' ? amount : direction === 'up' ? -amount : 0;
+                }
+                scrollTarget.scrollBy({ left: dx, top: dy, behavior });
+              }
+              // Use setTimeout instead of requestAnimationFrame — rAF doesn't fire
+              // when the tab is backgrounded, which causes SSE relay timeouts.
+              // scrollBy with behavior:'auto' is synchronous, so a minimal yield suffices.
+              // Smooth scrolls animate: wait (bounded) for the position to settle.
+              await settleScroll(
+                () => `${scrollTarget.scrollTop}:${scrollTarget.scrollLeft}`,
+                behavior === 'smooth'
+              );
             }
-            scrollTarget.scrollBy({ left: dx, top: dy, behavior });
-            // Use setTimeout instead of requestAnimationFrame — rAF doesn't fire
-            // when the tab is backgrounded, which causes SSE relay timeouts.
-            // scrollBy with behavior:'auto' is synchronous, so a minimal yield suffices.
-            // Smooth scrolls animate: wait (bounded) for the position to settle.
-            await settleScroll(
-              () => `${scrollTarget.scrollTop}:${scrollTarget.scrollLeft}`,
-              behavior === 'smooth'
-            );
             const after = {
               scrollTop: scrollTarget.scrollTop,
               scrollLeft: scrollTarget.scrollLeft,
@@ -2717,8 +2751,9 @@ export async function executeCommand(
             const scrollChanged =
               before.scrollTop !== after.scrollTop || before.scrollLeft !== after.scrollLeft;
             const scrollInfo = { before, after, changed: scrollChanged };
-            if (!scrollChanged) {
-              // Not scrollable that way, or already at the boundary: nothing moved.
+            if (!scrollChanged && !revealed) {
+              // Not scrollable that way, or already at the boundary: nothing
+              // moved, and no `toElement` was brought into view.
               return createNoScrollEffectFailure(
                 id,
                 'scroll had no effect: the scroll position did not change (the target is not ' +

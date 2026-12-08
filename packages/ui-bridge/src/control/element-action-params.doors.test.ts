@@ -31,6 +31,7 @@ import { CommandRelay } from '../server/command-relay';
 import { createRelayHandlers } from '../server/relay-handlers';
 import { DefaultActionExecutor } from './action-executor';
 import { performDragSequence } from './drag-sequence';
+import { innerScrollFixture } from './scroll-test-fixture';
 
 // The drag sequence runs as it always does; the spy records the options each
 // door hands it. Both doors import this one module, so both are observed.
@@ -768,5 +769,66 @@ describe('a native <select> reads value, byLabel and additive one way on both do
       success: result.success,
       selected: Array.from(select.selectedOptions, (option) => option.value),
     }).toEqual({ success: true, selected: ['one', 'three'] });
+  });
+});
+
+// `scroll` reads its params in the executor's order (`performScroll`):
+// `toElement` first, then `position`, then `deltaX` / `deltaY`, then
+// `direction` and `amount`. The relay read only the last two pairs.
+describe('scroll reads toElement and position one way on both doors', () => {
+  /** An inner scroll container registered as 'box', holding a child 'row' 600px down. */
+  function scrollBox(native: 'scrolls' | 'noop') {
+    const fx = innerScrollFixture({ childOffset: 600, native });
+    fx.child.id = 'row';
+    const box = fx.container;
+    box.scrollBy = ((o: ScrollToOptions) => {
+      box.scrollTop += o.top ?? 0;
+    }) as typeof box.scrollBy;
+    box.scrollTo = ((o: ScrollToOptions) => {
+      if (o.top !== undefined) box.scrollTop = o.top;
+    }) as typeof box.scrollTo;
+    getGlobalRegistry().registerElement('box', box, { type: 'generic' });
+    return fx;
+  }
+
+  it.each([
+    ['a position scrolls to that offset', { position: { x: 0, y: 250 } }, 250],
+    [
+      'a position wins over direction and amount',
+      { position: { x: 0, y: 250 }, direction: 'down', amount: 50 },
+      250,
+    ],
+    ['a toElement scrolls the element it names into view', { toElement: '#row' }, 520],
+  ])('scroll: %s on both doors', async (_rule, params, scrollTop) => {
+    const { container: box } = scrollBox('scrolls');
+
+    const scrolled = await onBothDoors(async (door) => {
+      box.scrollTop = 0;
+      const result = await DOORS[door]('box', { action: 'scroll', params });
+      return { success: result.success, error: result.error, scrollTop: box.scrollTop };
+    });
+
+    const moved = { success: true, scrollTop };
+    expect(scrolled).toEqual({ executor: moved, relay: moved });
+  });
+
+  it('scroll: a toElement that matches nothing is refused on both doors with one message', async () => {
+    const { container: box } = scrollBox('scrolls');
+
+    const scrolled = await onBothDoors(async (door) => {
+      box.scrollTop = 0;
+      const result = await DOORS[door]('box', {
+        action: 'scroll',
+        params: { toElement: '#nowhere', direction: 'down' },
+      });
+      return { success: result.success, error: result.error, scrollTop: box.scrollTop };
+    });
+
+    const refused = {
+      success: false,
+      error: 'scroll toElement: no element matches "#nowhere"',
+      scrollTop: 0,
+    };
+    expect(scrolled).toEqual({ executor: refused, relay: refused });
   });
 });

@@ -326,12 +326,12 @@ them. Any other value decides on both, by JavaScript truthiness: `true` adds
 them and `false` leaves them out.
 
 `scroll` also reads `params.position`, with an unrelated meaning: it is not an
-aim point and not measured from the element's top-left. Over the HTTP executor
-it is an absolute scroll target, `scrollTo` with `left: x, top: y` on the
-nearest scroll container (the element itself included), in that container's
-scroll coordinates; it wins over `deltaX` / `deltaY` and `direction` /
-`amount`, and yields to `toElement`. The React relay's `scroll` does not read
-it. See **scroll** below.
+aim point and not measured from the element's top-left. It is an absolute
+scroll target, `scrollTo` with `left: x, top: y` on the nearest scroll
+container (the element itself included), in that container's scroll
+coordinates; it wins over `deltaX` / `deltaY` and `direction` / `amount`, and
+yields to `toElement`, over the HTTP executor and the React relay alike. See
+**scroll** below.
 
 **type**
 
@@ -377,9 +377,12 @@ React relay alike, before the selection changes.
 }
 ```
 
-`params.position` (`{ "x", "y" }`) scrolls the nearest scroll container to that
-absolute scroll offset over the HTTP executor, as described under **click**;
-the React relay ignores it.
+Both doors read the same params, in this order: `toElement` (a CSS selector;
+the element it matches is scrolled into view, and a selector that matches
+nothing is refused), else `position` (`{ "x", "y" }`, the absolute scroll
+offset described under **click**), else `deltaX` / `deltaY`, else `direction`
+and `amount`. An unset `amount` scrolls 100 over the HTTP executor and 300
+over the React relay.
 
 ## Components
 
