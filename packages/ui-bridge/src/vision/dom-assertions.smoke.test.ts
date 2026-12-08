@@ -743,7 +743,8 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     // pin the click-through census (hitHiddenLayers, pseudoShown): either
     // checking `hidden` alone would read them ~3.7:1 or unknown. Case 3 is
     // visible text in a collapsed box, read through the layers beneath it
-    // (paintOf): the box's own background and border paint nothing there.
+    // (paintOf): the box's own background paints nothing there. Its border
+    // lies above the text, so it pins no frame reader.
     expect(verdicts(res)).toEqual([
       ['passed', null],
       ['unknown', 'input_missing'],
