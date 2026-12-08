@@ -23,19 +23,20 @@
  * - `await settleInjectedCase()` FIRST in the file's `afterEach`, before the
  *   runtime or the DOM is torn down. It ends the case, then waits — at most
  *   SETTLE_BOUND_MS, below the 30 s hook timeout, so the teardown after it
- *   always runs — for the case's boots and calls to settle.
+ *   always runs — for the case's boots and calls to settle. A call still
+ *   running at the bound cannot be cancelled (executeCommand has no
+ *   cancellation path, and an abort would stop only the wait, not DOM work
+ *   already dispatched), so it is carried into a leaked set and every later
+ *   boot is refused, naming the case and action, until it settles — the next
+ *   case fails on the cause rather than on a count it never caused.
  *
- * Not fenced (each needs work to outlive the 20 s settle bound, a body still
- * running after its case settled, or the relay):
- * - an execute begun inside its case and still running past the bound keeps
- *   acting on the next case's DOM; only a warning says so (no cancellation
- *   path exists in executeCommand);
+ * The bootstrap's relay client calls `api.execute` late-bound, so a relayed
+ * command goes through the wrap above too.
+ *
+ * Not fenced (each needs a body still running after its case settled):
  * - the side effects of a late bootstrap that lands on an empty window —
  *   setGlobalRegistry, the MutationObserver seeding document.body, the console
  *   / network capture — carry into the next case;
- * - an execute the bootstrap's own relay client makes (it captures
- *   `api.execute` during the import, before the wrap). No fenced file drives
- *   the relay today;
  * - a stale body that resumes after the next case booted and reaches THAT
  *   case's runtime — by re-reading `window.__uiBridgeInjected`, or through a
  *   module-level `let api` / `let handlers` the next beforeEach reassigned (the
@@ -53,7 +54,17 @@
 const SETTLE_BOUND_MS = 20_000;
 
 let caseEpoch = 0;
-const pending = new Set<Promise<unknown>>();
+/**
+ * Work tracked in the running case, until it settles: a boot (`label` null) or
+ * a call, labelled with the case that made it.
+ */
+const pending = new Map<Promise<unknown>, string | null>();
+/**
+ * Calls still running when an earlier case's settle bound ran out. Each leaves
+ * this set when it settles; until then every boot is refused, because the call
+ * may still act on the DOM a new case builds.
+ */
+const leaked = new Map<Promise<unknown>, string>();
 /** The case epoch each runtime was fenced for: each is fenced once, by the boot whose import installed it. */
 const fencedIn = new WeakMap<object, number>();
 
@@ -72,7 +83,7 @@ function fence(api: NonNullable<Window['__uiBridgeInjected']>, bootedIn: number)
       return refused;
     }
     const call = execute(action, payload);
-    track(call);
+    track(call, `case ${bootedIn}'s execute('${action}')`);
     return call;
   };
 }
@@ -82,13 +93,24 @@ function fence(api: NonNullable<Window['__uiBridgeInjected']>, bootedIn: number)
  * call that rejects inside its own case still surfaces as an unhandled
  * rejection, as it would without the fence.
  */
-function track(work: Promise<unknown>): void {
-  pending.add(work);
+function track(work: Promise<unknown>, label: string | null): void {
+  pending.set(work, label);
 }
 
 /** Boot the injected runtime for the current case and fence its `execute`. */
 export function bootInjected(load: () => Promise<unknown>): Promise<void> {
   const bootedIn = caseEpoch;
+  if (leaked.size > 0) {
+    // Refused before the import: a call an earlier case left running past the
+    // settle bound may still act on this case's DOM, and this case would fail
+    // on effects it never caused.
+    const names = [...leaked.values()].join(', ');
+    return Promise.reject(
+      new Error(
+        `injected boot refused: ${names} was still running ${SETTLE_BOUND_MS} ms after its case ended and has not settled, so it may act on this case's page`
+      )
+    );
+  }
   const boot = (async () => {
     await load();
     const api = window.__uiBridgeInjected;
@@ -126,25 +148,43 @@ export function bootInjected(load: () => Promise<unknown>): Promise<void> {
       );
     }
   })();
-  track(boot);
+  track(boot, null);
   return boot;
 }
 
-/** End the case, then wait (bounded) for its boots and `execute` calls. */
+/**
+ * End the case, then wait (bounded) for its boots and `execute` calls. A call
+ * still running at the bound is carried into the leaked set, which refuses
+ * every later boot until that call settles.
+ */
 export async function settleInjectedCase(): Promise<void> {
   caseEpoch++;
   const waited = [...pending];
   pending.clear();
   if (waited.length === 0) return;
+  const unsettled = new Map(waited);
+  const settledWork = waited.map(([work]) =>
+    work.then(
+      () => forget(work),
+      () => forget(work)
+    )
+  );
+  function forget(work: Promise<unknown>): void {
+    unsettled.delete(work);
+    leaked.delete(work);
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const bound = new Promise<'timeout'>((resolve) => {
     timer = setTimeout(() => resolve('timeout'), SETTLE_BOUND_MS);
   });
-  const outcome = await Promise.race([Promise.allSettled(waited).then(() => 'settled'), bound]);
+  const outcome = await Promise.race([Promise.all(settledWork).then(() => 'settled'), bound]);
   clearTimeout(timer);
   if (outcome === 'timeout') {
+    // A boot still loading is not carried: when its import lands, its own
+    // continuation finds its case ended and stops its body.
+    for (const [work, label] of unsettled) if (label !== null) leaked.set(work, label);
     console.warn(
-      `[injected-case-fence] ${waited.length} injected boot/execute call(s) tracked in the case had not all settled ${SETTLE_BOUND_MS} ms after it ended; tearing down anyway`
+      `[injected-case-fence] ${unsettled.size} injected boot/execute call(s) tracked in the case had not settled ${SETTLE_BOUND_MS} ms after it ended; tearing down, and refusing the next boot while a call is still running`
     );
   }
 }

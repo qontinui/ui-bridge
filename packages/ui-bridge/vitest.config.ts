@@ -21,6 +21,7 @@ const INJECTED_COLD_BOOT = [
   'src/injected/execute-element-action-payload.arming.test.ts',
   'src/injected/execute-with-diff-timeline.arming.test.ts',
   'src/injected/get-element.arming.test.ts',
+  'src/injected/injected-case-fence.bootstrap.test.ts',
   'src/injected/navigation-verbs.arming.test.tsx',
   'src/injected/read-verbs.arming.test.ts',
   'src/injected/read-verbs.parity.test.ts',
