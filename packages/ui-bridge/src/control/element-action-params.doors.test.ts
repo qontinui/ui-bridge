@@ -602,3 +602,171 @@ describe('the relay refuses what the executor refuses', () => {
     }
   );
 });
+
+// A native <select> runs ONE arm on both doors: `value` (an array of them on a
+// <select multiple>) matched against each option's value, or its text with
+// `byLabel`; `additive` keeps what is already selected; the events are the
+// executor's; and a value no option matches is refused before anything changes.
+describe('a native <select> reads value, byLabel and additive one way on both doors', () => {
+  const OPTIONS = [
+    ['one', 'First'],
+    ['two', 'Second'],
+    ['three', 'Third'],
+  ] as const;
+
+  /** A visible native select of OPTIONS, registered as 'pick'. */
+  function nativeSelect(multiple: boolean): HTMLSelectElement {
+    const select = visible(document.createElement('select'));
+    select.multiple = multiple;
+    for (const [value, label] of OPTIONS) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      select.appendChild(option);
+    }
+    getGlobalRegistry().registerElement('pick', select, { type: 'select' });
+    return select;
+  }
+
+  /** Runs a select with `params` on both doors, each from the selection `start`. */
+  async function pickOnBothDoors(
+    select: HTMLSelectElement,
+    params: Record<string, unknown>,
+    start: readonly string[]
+  ) {
+    const events: string[] = [];
+    for (const type of ['input', 'change']) {
+      select.addEventListener(type, () => events.push(type), { signal: listeners.signal });
+    }
+    return onBothDoors(async (door) => {
+      for (const option of Array.from(select.options)) {
+        option.selected = start.includes(option.value);
+      }
+      events.length = 0;
+      const result = await DOORS[door]('pick', { action: 'select', params });
+      return {
+        success: result.success,
+        error: result.error,
+        selected: Array.from(select.selectedOptions, (option) => option.value),
+        events: [...events],
+      };
+    });
+  }
+
+  it.each([
+    [
+      'byLabel matches the option text',
+      false,
+      { value: 'Second', byLabel: true },
+      ['one'],
+      ['two'],
+    ],
+    [
+      'an array value selects every option it names on a <select multiple>',
+      true,
+      { value: ['one', 'three'] },
+      ['two'],
+      ['one', 'three'],
+    ],
+    [
+      'additive keeps the options already selected',
+      true,
+      { value: 'three', additive: true },
+      ['one'],
+      ['one', 'three'],
+    ],
+    [
+      'a value selects its option, firing input and then change',
+      false,
+      { value: 'two' },
+      ['one'],
+      ['two'],
+    ],
+  ])('%s on both doors', async (_rule, multiple, params, start, selected) => {
+    const select = nativeSelect(multiple);
+
+    const picked = await pickOnBothDoors(select, params, start);
+
+    const chosen = { success: true, selected, events: ['input', 'change'] };
+    expect(picked).toEqual({ executor: chosen, relay: chosen });
+  });
+
+  it("a select calls the element's React onChange in place of the native events on both doors", async () => {
+    const select = nativeSelect(false);
+    const onChange = vi.fn();
+    Object.assign(select, { __reactProps$doors: { onChange } });
+    const events = record(['input', 'change']);
+
+    const picked = await onBothDoors(async (door) => {
+      select.value = 'one';
+      onChange.mockClear();
+      events.length = 0;
+      const result = await DOORS[door]('pick', { action: 'select', params: { value: 'two' } });
+      return {
+        success: result.success,
+        selected: select.value,
+        onChange: onChange.mock.calls.map(([event]) => ({
+          type: (event as Event).type,
+          target: (event as Event).target === select,
+        })),
+        events: [...events],
+      };
+    });
+
+    const called = {
+      success: true,
+      selected: 'two',
+      onChange: [{ type: 'change', target: true }],
+      events: [],
+    };
+    expect(picked).toEqual({ executor: called, relay: called });
+  });
+
+  it.each([
+    ['a value no option has', false, { value: 'four' }, 'value is "four"'],
+    [
+      'an array, one of whose values no option has',
+      true,
+      { value: ['one', 'four'] },
+      'value is "four"',
+    ],
+    [
+      'a label, byLabel, that no option has',
+      false,
+      { value: 'Fourth', byLabel: true },
+      'label is "Fourth"',
+    ],
+  ])(
+    'a select sent %s is refused on both doors and changes nothing',
+    async (_shape, multiple, params, named) => {
+      const select = nativeSelect(multiple);
+
+      const picked = await pickOnBothDoors(select, params, ['two']);
+
+      const refused = {
+        success: false,
+        error: expect.stringContaining(`select action found no option whose ${named}`),
+        selected: ['two'],
+        events: [],
+      };
+      expect(picked).toEqual({ executor: refused, relay: refused });
+      expect(picked.relay.error).toBe(picked.executor.error);
+    }
+  );
+
+  it("the executor's final value assignment keeps every option a <select multiple> selected", async () => {
+    // Assigning `value` deselects every other option (HTML spec), which undid
+    // an array or `additive` selection, leaving only the last option matched.
+    const select = nativeSelect(true);
+
+    const result = await DOORS.executor('pick', {
+      action: 'select',
+      params: { value: ['one', 'three'] },
+    });
+
+    expect({
+      success: result.success,
+      selected: Array.from(select.selectedOptions, (option) => option.value),
+    }).toEqual({ success: true, selected: ['one', 'three'] });
+  });
+});

@@ -358,6 +358,12 @@ it. See **scroll** below.
 }
 ```
 
+On a native `<select>`, `value` names an option by its `value` attribute, or by
+its text with `byLabel: true`. An array of values selects every option it names
+on a `<select multiple>`, and `additive: true` keeps the options already
+selected. A value that no option has is refused, over the HTTP executor and the
+React relay alike, before the selection changes.
+
 **scroll**
 
 ```json

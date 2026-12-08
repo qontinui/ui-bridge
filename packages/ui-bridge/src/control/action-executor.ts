@@ -52,7 +52,7 @@ import type { BrowserEventCapture } from '../debug/browser-capture';
 import { classifyEvent, filterBySeverity } from '../debug/error-severity';
 import { computeFingerprint, extractSourceLocation } from '../debug/error-fingerprint';
 import { fillSingleField } from './fill-form';
-import { readLiveValue } from './value-mutation';
+import { selectNativeOptions } from './native-select';
 import { autocompleteSelect, comboboxSelect } from './combobox-select';
 import {
   canonicalLabelFromName,
@@ -3662,74 +3662,11 @@ export class DefaultActionExecutor implements ActionExecutor {
       }
       return;
     }
-    const select = arm.control;
-
-    const values = Array.isArray(options?.value) ? options.value : [options?.value];
-
-    // Save the old value before any changes — needed for React's value tracker.
-    // Raw live read (written back to the tracker, never emitted to a client).
-    const previousValue = readLiveValue(select);
-
-    if (!options?.additive) {
-      for (const option of select.options) {
-        option.selected = false;
-      }
-    }
-
-    let selectedValue: string | undefined;
-    for (const option of select.options) {
-      const matchValue = options?.byLabel ? option.text : option.value;
-      if (values.includes(matchValue)) {
-        option.selected = true;
-        selectedValue = option.value;
-      }
-    }
-
-    // React uses _valueTracker to compare old vs new values when handling
-    // change events. Setting option.selected updates the DOM value through
-    // React's intercepted setter, which also updates the tracker — making
-    // React think old === new and skip the onChange call.
-    // Fix: reset the tracker to the previous value so React detects the diff.
-    const tracker = (select as unknown as { _valueTracker?: { setValue(v: string): void } })
-      ._valueTracker;
-    if (tracker) {
-      tracker.setValue(previousValue);
-    }
-    // Also try calling React's onChange handler directly via internal props.
-    // React 18+ stores event handlers on __reactProps$<key> on the DOM element.
-    const el = select as unknown as Record<string, unknown>;
-    const reactPropsKey = Object.keys(el).find((k) => k.startsWith('__reactProps$'));
-    if (reactPropsKey) {
-      const props = el[reactPropsKey] as Record<string, unknown> | undefined;
-      if (props?.onChange && typeof props.onChange === 'function') {
-        const syntheticEvent = {
-          target: select,
-          currentTarget: select,
-          type: 'change',
-          bubbles: true,
-          preventDefault: () => {},
-          stopPropagation: () => {},
-          nativeEvent: new Event('change'),
-        };
-        (props.onChange as (e: unknown) => void)(syntheticEvent);
-        return; // React handler called directly, no need for native events
-      }
-    }
-
-    // Use the native setter as well, for non-React environments
-    if (selectedValue !== undefined) {
-      const nativeSelectValueSetter = Object.getOwnPropertyDescriptor(
-        HTMLSelectElement.prototype,
-        'value'
-      )?.set;
-      if (nativeSelectValueSetter) {
-        nativeSelectValueSetter.call(select, selectedValue);
-      }
-    }
-
-    // Dispatch events — React's event delegation will pick these up
-    select.dispatchEvent(new Event('input', { bubbles: true }));
-    select.dispatchEvent(new Event('change', { bubbles: true }));
+    // The native arm the React relay runs too (`./native-select`): `value`,
+    // `byLabel` and `additive` read one way, and a value no option matches is
+    // refused before anything changes.
+    const outcome = selectNativeOptions(arm.control, options);
+    if (!outcome.ok) throw new ActionValidationError(outcome.message);
   }
 
   /**
