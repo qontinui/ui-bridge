@@ -522,14 +522,18 @@ pointer. At mount the scene registers a point resolver on its canvas
 for every click on the canvas, in a `RecordingSessionManager` session and in
 passive capture's relayed interaction alike. When the app passes a wrapper as
 `<SceneBridge host>`, a registered DOM control inside the wrapper (a HUD
-button over the canvas) keeps its own attribution. Such a host must contain
-the canvas: entities of a host beside the canvas are never attributed.
+button over the canvas) keeps its own attribution, and a pointer verb the SDK
+dispatches on the wrapper (an entity's `click`, which lands on the row's host)
+is attributed to the entity at that point too. Such a host must contain the
+canvas: entities of a host beside the canvas are never attributed.
 
 - The rule is `pick`'s: the nearest surface under the pointer. A click on
   `plot-3` records `targetElementId: 'scene:city:plot-3'`; a click on a wall
   standing in front of `plot-7` records the wall, never `plot-7` behind it.
-- The recorded interaction also carries `point`, the click in canvas-relative
-  CSS px from the canvas's border box. An entity row has no fingerprint, so its
+- The recorded interaction also carries `point`, the click in CSS px from the
+  border box of the scene's host (the canvas, or the wrapper passed as
+  `host`): the origin the entity's pointer verbs and `params.position` measure
+  from, so a replay passes it back unchanged. An entity row has no fingerprint, so its
   `targetFingerprint` is `null` and `targetElementId` is its stable identifier.
 - A click on no entity (the ground, the sky) falls back to today's
   attribution: the host's own registration or its nearest registered

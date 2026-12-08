@@ -15,6 +15,13 @@
  * attribution. A `null`, a throw or any other
  * id falls through to the DOM walk. A throw is counted, never rethrown into
  * the page.
+ *
+ * An event whose target IS a geometry row's own host and holds the resolver's
+ * host (a wrapper passed as a scene's host, on which the SDK's pointer verbs
+ * dispatch) asks the resolvers registered inside it, and accepts only a row
+ * whose `element` is that target: so an SDK verb on an entity records the
+ * entity whichever node the app made the scene's host, while a click on DOM
+ * the wrapper holds and the scene does not draw stays the DOM walk's.
  */
 
 import type { UIBridgeRegistry } from '../core/registry';
@@ -26,7 +33,11 @@ export interface PointerAttribution {
   elementId: string;
   /** The row's `element`: its host node. */
   element: HTMLElement;
-  /** The click in canvas-relative CSS px, from the host's border box. */
+  /**
+   * The click in CSS px from the border box of the row's `element` (its host):
+   * the origin the row's pointer verbs and `params.position` measure from, so a
+   * replay passes it back unchanged.
+   */
   point: { x: number; y: number };
 }
 
@@ -50,17 +61,38 @@ export function resolvePointerTarget(
   const target = event.target;
   if (typeof Node === 'undefined' || !(target instanceof Node)) return null;
   const found = registry.getPointResolverFor(target);
-  if (!found) return null;
-  // A registered DOM control inside the host (a HUD button over the canvas)
-  // keeps its own attribution: the resolver speaks only for what the host
-  // draws, never for the DOM it also holds.
-  if (target !== found.host && target instanceof HTMLElement) {
-    const nearest = findNearestRegisteredElement(target, registry);
-    if (nearest && nearest.element !== found.host && found.host.contains(nearest.element)) {
-      return null;
+  if (found) {
+    // A registered DOM control inside the host (a HUD button over the canvas)
+    // keeps its own attribution: the resolver speaks only for what the host
+    // draws, never for the DOM it also holds.
+    if (target !== found.host && target instanceof HTMLElement) {
+      const nearest = findNearestRegisteredElement(target, registry);
+      if (nearest && nearest.element !== found.host && found.host.contains(nearest.element)) {
+        return null;
+      }
     }
+    return attribute(event, registry, found, null);
   }
+  // No resolver host holds the target. When the target is itself a host
+  // holding resolver hosts (a scene's wrapper), ask those, and accept only a
+  // row drawn on exactly that target.
+  for (const inner of registry.getPointResolversWithin(target)) {
+    const attributed = attribute(event, registry, inner, target);
+    if (attributed) return attributed;
+  }
+  return null;
+}
 
+/**
+ * Ask one resolver, and accept its answer only when it names a geometry row
+ * drawn in its host (and, with `rowElement`, whose `element` is that node).
+ */
+function attribute(
+  event: MouseEvent,
+  registry: UIBridgeRegistry,
+  found: { host: HTMLElement; resolve: (x: number, y: number) => string | null },
+  rowElement: Node | null
+): PointerAttribution | null {
   let id: string | null;
   try {
     id = found.resolve(event.clientX, event.clientY);
@@ -75,8 +107,9 @@ export function resolvePointerTarget(
   // it): a resolver cannot attribute a click to another host's entity, whose
   // redaction verdict is read from a different node.
   if (!row.element.contains(found.host)) return null;
+  if (rowElement !== null && row.element !== rowElement) return null;
 
-  const box = found.host.getBoundingClientRect();
+  const box = row.element.getBoundingClientRect();
   return {
     elementId: row.id,
     element: row.element,

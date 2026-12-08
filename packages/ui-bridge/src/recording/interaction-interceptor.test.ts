@@ -264,6 +264,49 @@ describe('InteractionInterceptor pointer attribution (a click on a canvas entity
     expect(recorded().map((e) => e.targetElementId)).toEqual(['scene:city:plot-3', 'scene-host']);
   });
 
+  /** A wrapper at (5, 6) holding `canvas`, as an app passes it to a scene as its host. */
+  const wrapperAround = (inner: HTMLElement): HTMLDivElement => {
+    const wrapper = document.createElement('div');
+    wrapper.getBoundingClientRect = () =>
+      ({
+        x: 5,
+        y: 6,
+        left: 5,
+        top: 6,
+        width: 900,
+        height: 700,
+        right: 905,
+        bottom: 706,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    document.body.append(wrapper);
+    wrapper.append(inner);
+    return wrapper;
+  };
+
+  it("attributes an event dispatched on a row's own wrapper host to the entity the canvas inside it resolves, with the point from the wrapper", () => {
+    // Where the SDK's pointer verbs land: on the row's element, the wrapper.
+    const wrapper = wrapperAround(canvas);
+    entity('scene:wrapped:plot-3', wrapper);
+    withResolver(canvas, () => 'scene:wrapped:plot-3');
+    clickAt(wrapper, 130, 85);
+
+    expect(recorded()).toEqual([
+      { actionType: 'click', targetElementId: 'scene:wrapped:plot-3', point: { x: 125, y: 79 } },
+    ]);
+    expect(events[0].targetElement).toBe(wrapper);
+  });
+
+  it('does not attribute an event on a node holding the resolver host to a row drawn on another node', () => {
+    // The row's element is the canvas, not the node the event targets.
+    const wrapper = wrapperAround(canvas);
+    registry.registerElement('wrapper-row', wrapper);
+    withResolver(canvas, () => 'scene:city:plot-3');
+    clickAt(wrapper, 130, 85);
+
+    expect(recorded()).toEqual([{ actionType: 'click', targetElementId: 'wrapper-row' }]);
+  });
+
   it('asks the innermost host containing the target, not an outer one', () => {
     const outer = document.createElement('div');
     document.body.append(outer);

@@ -897,10 +897,28 @@ export class UIBridgeRegistry {
     if (this.pointResolvers.length === 0) return undefined;
     for (let node: Node | null = target; node; node = node.parentNode) {
       for (let i = this.pointResolvers.length - 1; i >= 0; i--) {
-        if (this.pointResolvers[i].host === node) return this.pointResolvers[i];
+        const entry = this.pointResolvers[i];
+        if (entry.host === node) return { host: entry.host, resolve: entry.resolve };
       }
     }
     return undefined;
+  }
+
+  /**
+   * The point resolvers registered on hosts strictly inside `node`, latest
+   * first: how a pointer event dispatched on a geometry row's own host (a
+   * wrapper that holds the scene's canvas) reaches the resolver of the canvas
+   * it holds. Each entry is a copy; the registration itself is not exposed.
+   */
+  getPointResolversWithin(node: Node): { host: HTMLElement; resolve: PointResolver }[] {
+    const found: { host: HTMLElement; resolve: PointResolver }[] = [];
+    for (let i = this.pointResolvers.length - 1; i >= 0; i--) {
+      const entry = this.pointResolvers[i];
+      if (entry.host !== node && node.contains(entry.host)) {
+        found.push({ host: entry.host, resolve: entry.resolve });
+      }
+    }
+    return found;
   }
 
   /** The idle signals registered on this registry, in registration order. */

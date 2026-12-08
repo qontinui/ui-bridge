@@ -257,10 +257,10 @@ export class SceneRuntime implements MountedScene {
     // The claim anchor of plan 2026-12-06 Phase 11: a human's click on the
     // canvas is recorded against the entity under the pointer. Registered on
     // the canvas itself, which is the host unless the app passed a wrapper:
-    // a wrapper's position is never read (geometry is placed by the canvas's
-    // own rect), and it may also hold DOM the scene does not draw, so only a
-    // click on the canvas is the scene's to attribute, and its `point` is
-    // measured from the canvas's border box.
+    // a wrapper may also hold DOM the scene does not draw, so a click on the
+    // canvas is the scene's to attribute, and so is an event dispatched on the
+    // wrapper itself (where the entity pointer verbs land). Core measures the
+    // recorded `point` from the row's host, the verbs' own origin.
     this.disposePointResolver = this.registry.registerPointResolver(view.canvas, (x, y) =>
       this.entityAtPoint(x, y)
     );

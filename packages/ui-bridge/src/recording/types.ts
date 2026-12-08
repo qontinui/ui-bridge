@@ -87,7 +87,7 @@ export interface RecordedInteraction {
   afterCaptureId: string;
   /** For type/select actions, the value entered. §4.6 VALUE-bearing — `Scrubbed<string>`. */
   value?: Scrubbed<string>;
-  /** The click's canvas-relative point, for a click attributed to a geometry row ({@link InteractionEvent.point}). */
+  /** The click's point from the row's host, for a click attributed to a geometry row ({@link InteractionEvent.point}). */
   point?: { x: number; y: number };
 }
 
@@ -104,8 +104,8 @@ export interface InteractionEvent {
   value?: Scrubbed<string>;
   /**
    * Where a click attributed to a geometry row (an entity drawn in a canvas,
-   * resolved by its host's point resolver) landed, in canvas-relative CSS px
-   * from the host's border box: what a replay passes to the entity's pointer
+   * resolved by its host's point resolver) landed, in CSS px from the border
+   * box of the row's `element` (the scene's host): what a replay passes to the entity's pointer
    * verbs. Set only for a geometry attribution.
    */
   point?: { x: number; y: number };
