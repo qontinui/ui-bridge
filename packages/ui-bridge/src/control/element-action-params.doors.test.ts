@@ -25,6 +25,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createElement, useState } from 'react';
+import { act, render } from '@testing-library/react';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { CommandRelay } from '../server/command-relay';
@@ -583,6 +585,69 @@ describe("the relay's type and sendKeys write what the executor writes", () => {
       expect(sent).toEqual({ executor: edited, relay: edited });
     }
   );
+});
+
+// A key's edit reaches a React-controlled input's `onChange`, on both doors.
+// React tracks an input's last value on the node (`_valueTracker`) and skips
+// `onChange` when the tracked value equals the new one; an edit written
+// through the instance `value` setter updates the tracker too, so the `input`
+// event changed nothing React could see, and React put its own value back.
+describe("a sendKeys edit reaches a React-controlled input's onChange on both doors", () => {
+  it('a sendKeys on a React-controlled input calls onChange for each key and keeps the value on both doors', async () => {
+    const changes: string[] = [];
+    function Controlled() {
+      const [value, setValue] = useState('');
+      return createElement('input', {
+        'data-testid': 'controlled',
+        value,
+        onChange: (e: { target: { value: string } }) => {
+          changes.push(e.target.value);
+          setValue(e.target.value);
+        },
+      });
+    }
+    const { getByTestId, unmount } = render(createElement(Controlled));
+    try {
+      const input = getByTestId('controlled') as HTMLInputElement;
+      // Rendered in place (`visible` would move it out of React's container).
+      Object.defineProperty(input, 'offsetParent', {
+        configurable: true,
+        get: () => document.body,
+      });
+      getGlobalRegistry().registerElement('controlled', input, { type: 'input' });
+
+      const sent = await onBothDoors(async (door) => {
+        changes.length = 0;
+        let result: Outcome = {};
+        await act(async () => {
+          result = await DOORS[door]('controlled', {
+            action: 'sendKeys',
+            params: { keys: ['a', 'b'] },
+          });
+        });
+        const out = {
+          success: result.success,
+          error: result.error,
+          changes: [...changes],
+          value: input.value,
+        };
+        // Back to empty for the next door, through React.
+        await act(async () => {
+          await DOORS[door]('controlled', {
+            action: 'sendKeys',
+            params: { keys: ['Backspace', 'Backspace'] },
+          });
+        });
+        return out;
+      });
+
+      const edited = { success: true, changes: ['a', 'ab'], value: 'ab' };
+      expect(sent).toEqual({ executor: edited, relay: edited });
+    } finally {
+      // Unmounted before the shared afterEach empties the body.
+      unmount();
+    }
+  });
 });
 
 // The relay refuses what the executor refuses: a request it cannot carry out

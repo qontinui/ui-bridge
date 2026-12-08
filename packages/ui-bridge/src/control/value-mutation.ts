@@ -64,6 +64,36 @@ export function readLiveText(el: HTMLElement): string {
 }
 
 /**
+ * Write `next` to a text field through the native prototype `value` setter.
+ * React overrides the instance `value` property, so assigning `el.value`
+ * directly doesn't notify React. The native setter does.
+ */
+export function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, next: string): void {
+  const proto =
+    el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const nativeSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+  if (nativeSetter) {
+    nativeSetter.call(el, next);
+  } else {
+    el.value = next;
+  }
+}
+
+/**
+ * Reset React's `_valueTracker` to `oldValue`, after a new value is set, so
+ * React detects `old !== new` on the next `input` event (React skips
+ * onChange when the tracker value equals the new value).
+ */
+export function resetValueTracker(
+  el: HTMLInputElement | HTMLTextAreaElement,
+  oldValue: string
+): void {
+  const tracker = (el as unknown as { _valueTracker?: { setValue(v: string): void } })
+    ._valueTracker;
+  if (tracker) tracker.setValue(oldValue);
+}
+
+/**
  * Apply a value mutation to an input/textarea, emitting the complete focus →
  * input → onChange → change (→ optional blur) lifecycle that both standard
  * browsers and embedded WebViews need.
@@ -77,19 +107,6 @@ export function applyValueMutation(
   // and leak a `focus` to ancestor listeners (ui-bridge#526 made the focus and
   // blur verbs the same way). Focus-gated inputs react to the real event.
   el.focus();
-
-  // Native prototype value setter: React overrides the `value` property, so
-  // assigning `el.value` directly doesn't notify React. The native setter does.
-  const proto =
-    el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-  const nativeSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-  const setNativeValue = (next: string): void => {
-    if (nativeSetter) {
-      nativeSetter.call(el, next);
-    } else {
-      el.value = next;
-    }
-  };
 
   // React 17+ stores props directly on the DOM node under __reactProps$<key>.
   // Resolve once; reused by every notifyReact below.
@@ -109,9 +126,7 @@ export function applyValueMutation(
    *    WebViews (Tauri) where event delegation may be bypassed.
    */
   const notifyReact = (oldValue: string): void => {
-    const tracker = (el as unknown as { _valueTracker?: { setValue(v: string): void } })
-      ._valueTracker;
-    if (tracker) tracker.setValue(oldValue);
+    resetValueTracker(el, oldValue);
 
     el.dispatchEvent(new Event('input', { bubbles: true }));
 
@@ -132,11 +147,11 @@ export function applyValueMutation(
   if (opts.mode === 'clear-then-append') {
     // First clear (native-set '' + reset tracker + input + direct onChange)...
     const beforeClear = el.value;
-    setNativeValue('');
+    setNativeValue(el, '');
     notifyReact(beforeClear);
     // ...then append the new text.
     const beforeAppend = el.value;
-    setNativeValue(beforeAppend + opts.value);
+    setNativeValue(el, beforeAppend + opts.value);
     notifyReact(beforeAppend);
   } else {
     const prior = el.value;
@@ -152,7 +167,7 @@ export function applyValueMutation(
         next = '';
         break;
     }
-    setNativeValue(next);
+    setNativeValue(el, next);
     notifyReact(prior);
   }
 
