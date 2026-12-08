@@ -999,3 +999,25 @@ describe('controlBatch outcomes', () => {
     );
   });
 });
+
+describe('ControlBatchDeps.runComponentAction is a required dependency', () => {
+  // Compile-time pin: a transport that omits `runComponentAction` must fail to
+  // type-check. vitest strips types without checking them, so the assertion is
+  // enforced by `tsc -p tsconfig.test.json` (the package's `typecheck` script):
+  // if the dependency becomes optional, the directive below is unused and that
+  // typecheck fails. Plan 2026-12-08-ui-bridge-componentaction-batch-pins-and-docs.
+  it('a transport that omits it does not compile', () => {
+    const omitted = () =>
+      runControlBatch(
+        readControlBatchRequest({ actions: [{ type: 'snapshot' }] }),
+        // @ts-expect-error runComponentAction is required on ControlBatchDeps
+        {
+          runAction: async () => ({ success: true }),
+          snapshot: () => SNAPSHOT,
+          now: () => 0,
+        }
+      );
+    // Never invoked: the claim is the type error above, not a runtime outcome.
+    expect(typeof omitted).toBe('function');
+  });
+});
