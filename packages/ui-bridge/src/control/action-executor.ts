@@ -1000,9 +1000,14 @@ export const SELECT_VALUE_REQUIRED_MESSAGE =
 /** Why a `setValue` cannot run: it carries no `value`. */
 export const SET_VALUE_REQUIRED_MESSAGE = 'setValue requires a "value" parameter';
 
-/** Why a `sendKeys` cannot run: it carries no non-empty `keys` array. */
+/**
+ * Why a `sendKeys` cannot run: it carries no non-empty `keys` array, or it
+ * carries a string `keys` or a `text`. A `keys` array is the one spelling: a
+ * string's characters are not keys (`"Enter"` would be E-n-t-e-r, while the
+ * array element `"Enter"` is the Enter key), and characters belong to `type`.
+ */
 export const SEND_KEYS_KEYS_REQUIRED_MESSAGE =
-  "sendKeys action requires a non-empty 'keys' array of {key: '<KeyName>', modifiers?} descriptors or key-name strings. (Example: { keys: [{ key: 'Enter' }] } or { keys: ['Enter'] }.)";
+  "sendKeys action requires a non-empty 'keys' array of key names or {key: '<KeyName>', modifiers?} descriptors, e.g. { keys: ['h', 'i'] } or { keys: [{ key: 'Enter' }] }. It takes no string 'keys' and no 'text': to type characters into a field, use the 'type' action with 'text'.";
 
 /**
  * Whether an action target is a geometry element (a 3D entity drawn in a
@@ -3560,11 +3565,17 @@ export class DefaultActionExecutor implements ActionExecutor {
    * keyboard events (xterm.js terminals, CodeMirror, Monaco, canvas games).
    */
   private async performSendKeys(element: HTMLElement, options?: SendKeysAction): Promise<void> {
-    // Validate that the caller provided a non-empty `keys` array. The previous
-    // `if (!options?.keys?.length) return;` returned silent success when the
-    // caller forgot the array (or sent it as `value: "Enter"` — a common
-    // mistake), making the misuse undebuggable.
-    if (!Array.isArray(options?.keys) || options.keys.length === 0) {
+    // Validate that the caller provided a non-empty `keys` array, and no
+    // `text`. The previous `if (!options?.keys?.length) return;` returned
+    // silent success when the caller forgot the array (or sent it as
+    // `value: "Enter"` — a common mistake), making the misuse undebuggable.
+    // A `text` beside the array was ignored; the React relay refuses the same
+    // requests with the same message.
+    if (
+      !Array.isArray(options?.keys) ||
+      options.keys.length === 0 ||
+      (options as { text?: unknown }).text != null
+    ) {
       throw new ActionValidationError(SEND_KEYS_KEYS_REQUIRED_MESSAGE);
     }
 

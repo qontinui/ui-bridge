@@ -38,11 +38,7 @@ import { pageSentinelState, resolvePageSentinel } from '../core/page-sentinel';
 import { focusAndReadBack } from '../core/composed-tree';
 import { truncateCodePoints } from '../core/text';
 import { withoutInspectorPanelRecords } from '../core/inspector-panel';
-import {
-  buildKeyboardEventInit,
-  normalizeKeyDescriptors,
-  type KeyDescriptor,
-} from '../core/key-events';
+import { buildKeyboardEventInit, normalizeKeyDescriptors } from '../core/key-events';
 import {
   computeSnapshotSignature,
   evaluateSnapshotFreshness,
@@ -2888,18 +2884,12 @@ export async function executeCommand(
           }
           case 'sendKeys': {
             const rawKeys = request.params?.keys;
-            // The characters this door's string spelling sends: a `keys`
-            // string, else a `text`.
-            const characters = typeof rawKeys === 'string' ? rawKeys : request.params?.text;
-            // Nothing to send is refused before anything is dispatched, as on
-            // the executor and with its message: an empty `keys` array (once
-            // refused in words of its own), or no `keys` array and no
-            // characters (once answered with a success that sent nothing).
-            if (
-              Array.isArray(rawKeys)
-                ? rawKeys.length === 0
-                : typeof characters !== 'string' || characters === ''
-            )
+            // A non-empty `keys` array is the one spelling, as on the
+            // executor and with its message, refused before anything is
+            // dispatched. This door used to type a string `keys` (or a `text`)
+            // character by character, so `keys: "Enter"` typed E-n-t-e-r here
+            // while the array element "Enter" is the Enter key on both doors.
+            if (!Array.isArray(rawKeys) || rawKeys.length === 0 || request.params?.text != null)
               return refuse(
                 createActionFailure(
                   id,
@@ -2908,25 +2898,21 @@ export async function executeCommand(
                   startTime
                 )
               );
-            // Normalize an array through the ONE shared key grammar before
-            // anything is dispatched: a bare string is shorthand for
-            // `{ key }`, and any other malformed element fails the action.
-            // This loop used to `continue` past an element with no usable
-            // `key`, so `keys: [42]` dispatched nothing and reported success.
-            let arrayKeys: KeyDescriptor[] | undefined;
-            if (Array.isArray(rawKeys)) {
-              const normalized = normalizeKeyDescriptors(rawKeys);
-              if (!normalized.ok)
-                return refuse(
-                  createActionFailure(
-                    id,
-                    'INVALID_PARAMS',
-                    `sendKeys: ${normalized.error}`,
-                    startTime
-                  )
-                );
-              arrayKeys = normalized.keys;
-            }
+            // Normalize through the ONE shared key grammar before anything is
+            // dispatched: a bare string element is shorthand for `{ key }`,
+            // and any other malformed element fails the action. This loop
+            // used to `continue` past an element with no usable `key`, so
+            // `keys: [42]` dispatched nothing and reported success.
+            const normalized = normalizeKeyDescriptors(rawKeys);
+            if (!normalized.ok)
+              return refuse(
+                createActionFailure(
+                  id,
+                  'INVALID_PARAMS',
+                  `sendKeys: ${normalized.error}`,
+                  startTime
+                )
+              );
             dom.focus();
             // A key edits the value of a text field only, with the helper the
             // executor's sendKeys uses (`applyKeyToTextField`): this door used
@@ -2940,46 +2926,25 @@ export async function executeCommand(
               mods: { ctrl?: boolean; alt?: boolean; meta?: boolean }
             ) => key.length === 1 && !mods.ctrl && !mods.alt && !mods.meta;
 
-            // Both arms build their events with the ONE shared builder in
-            // `core/key-events`, which supplies `code` and the legacy
-            // `keyCode`/`which`/`charCode` fields. Hand-rolled inits here used
-            // to omit all four, so an app handler reading `e.keyCode` saw 0
-            // and the dispatch reached nothing.
-            if (arrayKeys) {
-              // Spec-compliant: array of KeyboardAction objects [{key: "a", modifiers?: {...}}, ...]
-              // or key-name strings, already normalized above.
-              for (const { key, modifiers } of arrayKeys) {
-                const mods = modifiers || {};
+            // The events come from the ONE shared builder in `core/key-events`,
+            // which supplies `code` and the legacy `keyCode`/`which`/`charCode`
+            // fields. Hand-rolled inits here used to omit all four, so an app
+            // handler reading `e.keyCode` saw 0 and the dispatch reached
+            // nothing.
+            for (const { key, modifiers } of normalized.keys) {
+              const mods = modifiers || {};
+              dom.dispatchEvent(
+                new KeyboardEvent('keydown', buildKeyboardEventInit(key, mods, 'keydown'))
+              );
+              if (shouldKeypress(key, mods)) {
                 dom.dispatchEvent(
-                  new KeyboardEvent('keydown', buildKeyboardEventInit(key, mods, 'keydown'))
-                );
-                if (shouldKeypress(key, mods)) {
-                  dom.dispatchEvent(
-                    new KeyboardEvent('keypress', buildKeyboardEventInit(key, mods, 'keypress'))
-                  );
-                }
-                if (field) applyKeyToTextField(field, key, mods);
-                dom.dispatchEvent(
-                  new KeyboardEvent('keyup', buildKeyboardEventInit(key, mods, 'keyup'))
+                  new KeyboardEvent('keypress', buildKeyboardEventInit(key, mods, 'keypress'))
                 );
               }
-            } else {
-              // Legacy: string of characters (from text param or keys-as-string),
-              // a non-empty string by the check above.
-              for (const char of characters as string) {
-                dom.dispatchEvent(
-                  new KeyboardEvent('keydown', buildKeyboardEventInit(char, {}, 'keydown'))
-                );
-                if (shouldKeypress(char, {})) {
-                  dom.dispatchEvent(
-                    new KeyboardEvent('keypress', buildKeyboardEventInit(char, {}, 'keypress'))
-                  );
-                }
-                if (field) applyKeyToTextField(field, char, {});
-                dom.dispatchEvent(
-                  new KeyboardEvent('keyup', buildKeyboardEventInit(char, {}, 'keyup'))
-                );
-              }
+              if (field) applyKeyToTextField(field, key, mods);
+              dom.dispatchEvent(
+                new KeyboardEvent('keyup', buildKeyboardEventInit(key, mods, 'keyup'))
+              );
             }
             break;
           }
