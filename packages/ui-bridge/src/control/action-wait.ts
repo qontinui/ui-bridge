@@ -16,8 +16,9 @@
  * input, and a `hoverClick` waives `pointer-events: none`, so a wait on the
  * strict reading would time out on a target the action itself succeeds on.
  * `visible` also waits out an overlay (`visibilityReason: 'occluded'`), as a
- * modal scrim is waited out. The one exception is a target that declares
- * `pointer-events: none` ITSELF (its parent does not), under an action whose
+ * modal scrim is waited out. There are two exceptions: `unhover`, which
+ * waives occlusion outright (it releases the page's one forced hover whatever
+ * element it names), and a target that declares `pointer-events: none` ITSELF (its parent does not), under an action whose
  * gate tolerates it: the hit-test skips such a node, so its `occluded` reading
  * is an artefact. A `none` INHERITED from an ancestor is read as a modal's
  * (Radix sets it on `<body>`) and is waited out, so a control whose `none`
