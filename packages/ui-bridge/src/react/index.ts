@@ -154,6 +154,8 @@ export {
   type PassiveCaptureState,
   type PassiveCaptureAdmission,
 } from '../recording/passive-capture';
+// How many times a point resolver threw while the recorder attributed a click.
+export { getPointResolverErrorCount } from '../recording/pointer-attribution';
 
 // Capture-host pattern: stable outer host + iframe + echo input for driving
 // automation loops through pages that would otherwise unmount the SDK.

@@ -307,6 +307,37 @@ describe('InteractionInterceptor pointer attribution (a click on a canvas entity
     expect(recorded()).toEqual([{ actionType: 'click', targetElementId: 'wrapper-row' }]);
   });
 
+  it("does not ask the canvas's resolver about a click on the wrapper's padding, outside the canvas", () => {
+    const wrapper = wrapperAround(canvas);
+    entity('scene:wrapped:plot-3', wrapper);
+    registry.registerElement('wrapper-row', wrapper);
+    let asked = 0;
+    withResolver(canvas, () => {
+      asked++;
+      return 'scene:wrapped:plot-3';
+    });
+    // (7, 8) is inside the wrapper at (5, 6) and outside the canvas at (10, 20).
+    clickAt(wrapper, 7, 8);
+
+    expect(recorded()).toEqual([{ actionType: 'click', targetElementId: 'wrapper-row' }]);
+    expect(asked).toBe(0);
+  });
+
+  it('asks no resolver for a click on a container above a canvas that is no geometry row host', () => {
+    const container = wrapperAround(canvas);
+    registry.registerElement('layout', container);
+    let asked = 0;
+    withResolver(canvas, () => {
+      asked++;
+      throw new Error('a resolver asked about an unrelated click');
+    });
+    clickAt(container, 130, 85);
+
+    expect(recorded()).toEqual([{ actionType: 'click', targetElementId: 'layout' }]);
+    expect(asked).toBe(0);
+    expect(getPointResolverErrorCount(registry)).toBe(0);
+  });
+
   it('asks the innermost host containing the target, not an outer one', () => {
     const outer = document.createElement('div');
     document.body.append(outer);
