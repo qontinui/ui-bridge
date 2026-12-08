@@ -158,6 +158,7 @@ import type { SemanticSnapshot } from '../ai/types';
 import type { ComponentSignatureArms, SignatureLookup } from './effect-signatures';
 import { performDragSequence } from './drag-sequence';
 import { elementActionParams } from './element-action-params';
+import { readLiveValue, resetValueTracker, setNativeValue } from './value-mutation';
 import {
   describeUnknownAction,
   unknownActionContext,
@@ -924,6 +925,22 @@ function placeCaret(
 }
 
 /**
+ * A key's edit to a text field's value: written through the native prototype
+ * setter, with React's `_valueTracker` reset to the value before the edit
+ * (`./value-mutation.ts`, the path `type` and `setValue` take), so the
+ * `input` event that follows reaches a React-controlled input's `onChange`.
+ * An assignment to `field.value` went through the instance setter React
+ * installs, which updated the tracker too, so React saw no change and put its
+ * own value back.
+ */
+function writeKeyEdit(field: HTMLInputElement | HTMLTextAreaElement, next: string): void {
+  // Raw live read: written back to the tracker, never emitted to a client.
+  const prior = readLiveValue(field);
+  setNativeValue(field, next);
+  resetValueTracker(field, prior);
+}
+
+/**
  * The edit one `sendKeys` key makes to a text field's value, and the `input`
  * event that reports it. A dispatched key event never edits a field by
  * itself, so the edit is made here, between the key's keypress and its keyup:
@@ -942,7 +959,7 @@ export function applyKeyToTextField(
   if (modifiers.ctrl || modifiers.alt || modifiers.meta) return;
   if (key.length === 1 && !NON_PRINTABLE_KEYS.has(key)) {
     const caret = caretOf(field);
-    field.value = field.value.slice(0, caret.start) + key + field.value.slice(caret.end);
+    writeKeyEdit(field, field.value.slice(0, caret.start) + key + field.value.slice(caret.end));
     placeCaret(field, caret.start + 1, caret);
     field.dispatchEvent(
       new InputEvent('input', { bubbles: true, data: key, inputType: 'insertText' })
@@ -951,10 +968,10 @@ export function applyKeyToTextField(
     // Remove the selection, else the character before the caret.
     const caret = caretOf(field);
     if (caret.start !== caret.end) {
-      field.value = field.value.slice(0, caret.start) + field.value.slice(caret.end);
+      writeKeyEdit(field, field.value.slice(0, caret.start) + field.value.slice(caret.end));
       placeCaret(field, caret.start, caret);
     } else if (caret.start > 0) {
-      field.value = field.value.slice(0, caret.start - 1) + field.value.slice(caret.start);
+      writeKeyEdit(field, field.value.slice(0, caret.start - 1) + field.value.slice(caret.start));
       placeCaret(field, caret.start - 1, caret);
     }
     field.dispatchEvent(
@@ -964,10 +981,10 @@ export function applyKeyToTextField(
     // Remove the selection, else the character after the caret.
     const caret = caretOf(field);
     if (caret.start !== caret.end) {
-      field.value = field.value.slice(0, caret.start) + field.value.slice(caret.end);
+      writeKeyEdit(field, field.value.slice(0, caret.start) + field.value.slice(caret.end));
       placeCaret(field, caret.start, caret);
     } else if (caret.start < field.value.length) {
-      field.value = field.value.slice(0, caret.start) + field.value.slice(caret.start + 1);
+      writeKeyEdit(field, field.value.slice(0, caret.start) + field.value.slice(caret.start + 1));
       placeCaret(field, caret.start, caret);
     }
     field.dispatchEvent(
