@@ -707,6 +707,51 @@ test(
       /superseded-unreproducible ui-bridge-v0\.85\.0 \(superseded by ui-bridge-v0\.86\.0\)/
     );
     assert.equal(lateTags.has('ui-bridge-v0.85.0'), false, 'a superseded version was tagged');
+
+    // While a refusal stands, the refused package's OLDER untagged version
+    // (from a reproducible release) is held, and so is a dependent whose
+    // runtime range on it excludes every tagged version (publish.yml's
+    // resolvability gate would refuse it). Unrelated packages are tagged.
+    const held = tagFixture('case9-held');
+    fragment(held.root, 'more.md', ['"@qontinui/ui-bridge": patch']);
+    apply(held.root);
+    writeFileSync(path.join(held.root, 'packages/ui-bridge/EXTRA.md'), 'extra\n');
+    commitAll(held.root, 'chore(release): @qontinui/ui-bridge@0.85.1');
+    sh(held.root, 'git', ['push', '-q', 'origin', 'main']);
+    const h = release(held.root, ['tag'], held.env);
+    assert.equal(h.status, 4, `held: exit ${h.status}: ${h.stderr}${h.stdout}`);
+    const heldTags = remoteTags(held.remote);
+    assert.equal(
+      heldTags.get('ui-bridge-headless-v0.10.0'),
+      held.landed,
+      'headless was not tagged'
+    );
+    assert.equal(heldTags.has('ui-bridge-v0.85.0'), false, 'the refused package was tagged');
+    assert.equal(heldTags.has('ui-bridge-server-v0.10.1'), false, 'a held dependent was tagged');
+    assert.match(
+      h.stderr,
+      /refused: ui-bridge-v0\.85\.0 is held: @qontinui\/ui-bridge has a standing refusal/
+    );
+    assert.match(
+      h.stderr,
+      /refused: ui-bridge-server-v0\.10\.1 is held: its dependencies range ">=0\.85\.0 <1" on @qontinui\/ui-bridge excludes every tagged version/
+    );
+
+    // A read-back UNKNOWN (5) outranks a standing refusal (4).
+    const unknown = tagFixture('case9-unknown', { lateFragment: true });
+    apply(unknown.root);
+    commitAll(unknown.root, 'chore(release): ui-bridge-python@0.5.1');
+    sh(unknown.root, 'git', ['push', '-q', 'origin', 'main']);
+    const silent = path.join(TMP, 'silent-view.mjs');
+    writeFileSync(silent, 'process.exit(1);\n');
+    const u = release(unknown.root, ['tag'], {
+      ...unknown.env,
+      RELEASE_PYPI_VIEW: `${process.execPath} ${silent}`,
+      RELEASE_WAIT_SECS: '0',
+    });
+    assert.equal(u.status, 5, `unknown: exit ${u.status}: ${u.stderr}${u.stdout}`);
+    assert.match(u.stdout, /ui-bridge-python@0\.5\.1 NOT answered by PyPI/);
+    assert.match(u.stderr, /refused: ui-bridge-v0\.85\.0 /);
   }
 );
 

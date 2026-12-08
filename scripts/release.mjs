@@ -718,9 +718,50 @@ export async function tagReleases(root, opts) {
     }
   }
   const refusedDirs = new Set(standing.map((r) => r.dir));
-  const toTag = [...produced.values()]
-    .filter((e) => !remoteTags.has(e.tag))
-    .filter((e) => !refusedDirs.has(e.dir));
+  const candidates = [...produced.values()].filter((e) => !remoteTags.has(e.tag));
+
+  // A dependent whose runtime range on a refused package excludes every
+  // version of it already tagged would fail publish.yml's resolvability gate,
+  // so it is held too (and, transitively, its own dependents).
+  const byPkgName = new Map(pkgs.map((p) => [p.name, p]));
+  const taggedVersions = (dir) => {
+    const prefix = `${tagDir(dir)}-v`;
+    return [...remoteTags.keys()]
+      .filter((t) => t.startsWith(prefix))
+      .map((t) => t.slice(prefix.length))
+      .filter((v) => semver.valid(v));
+  };
+  const held = []; // { tag, reason }
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const e of candidates) {
+      if (e.python || refusedDirs.has(e.dir)) continue;
+      const json = manifestAt(root, e.sha, e.dir) || {};
+      const blocker = RUNTIME_BLOCKS.flatMap((block) =>
+        Object.entries(json[block] || {}).map(([dep, range]) => ({ block, dep, range }))
+      ).find(({ dep, range }) => {
+        const d = byPkgName.get(dep);
+        if (!d || !refusedDirs.has(d.dir) || semver.validRange(range) === null) return false;
+        return !taggedVersions(d.dir).some((v) => semver.satisfies(v, range));
+      });
+      if (blocker) {
+        held.push({
+          tag: e.tag,
+          reason: `its ${blocker.block} range "${blocker.range}" on ${blocker.dep} excludes every tagged version of it, and ${blocker.dep} is refused`,
+        });
+        refusedDirs.add(e.dir);
+        grew = true;
+      }
+    }
+  }
+  // Older untagged versions of a refused package wait with it.
+  for (const e of candidates) {
+    if (refusedDirs.has(e.dir) && !held.some((h) => h.tag === e.tag)) {
+      held.push({ tag: e.tag, reason: `${e.name} has a standing refusal` });
+    }
+  }
+  const refusing = standing.length > 0 || held.length > 0;
+  const toTag = candidates.filter((e) => !refusedDirs.has(e.dir));
   const preCutover = [];
   for (const p of pkgs) {
     const v = versionAt(root, ref, p);
@@ -747,10 +788,11 @@ export async function tagReleases(root, opts) {
         `refused: ${r.tag} is set only by ${r.sha.slice(0, 12)}, a chore(release) commit that is not apply(parent). Recover: add a .changeset fragment naming "${name}" (a patch is fine) and cut a fresh release with "npm run release:apply" on current main; its reproducible release supersedes ${r.tag}`
       );
     }
+    for (const h of held) console.error(`refused: ${h.tag} is held: ${h.reason}`);
   };
 
   if (toTag.length === 0) {
-    if (standing.length) {
+    if (refusing) {
       reportRefusals();
       return 4;
     }
@@ -791,7 +833,7 @@ export async function tagReleases(root, opts) {
   if (opts.dryRun) {
     for (const e of ordered) console.log(`would tag  ${e.tag}  at ${e.sha.slice(0, 12)}`);
     reportRefusals();
-    return standing.length ? 4 : 0;
+    return refusing ? 4 : 0;
   }
 
   const byName = new Map(ordered.map((e) => [e.name, e]));
@@ -838,9 +880,10 @@ export async function tagReleases(root, opts) {
   for (const t of preCutover) console.log(`  ${t}: untagged-pre-cutover, left alone`);
   for (const x of superseded) console.log(`  ${x.tag}: superseded-unreproducible, by ${x.by}`);
   for (const r of standing) console.log(`  ${r.tag}: REFUSED (unreproducible release commit)`);
+  for (const h of held) console.log(`  ${h.tag}: HELD (${h.reason})`);
   reportRefusals();
   // A read-back UNKNOWN outranks a refusal: it is the state that needs a look first.
-  return unknown ? 5 : standing.length ? 4 : 0;
+  return unknown ? 5 : refusing ? 4 : 0;
 }
 
 // ---------------------------------------------------------------- main
