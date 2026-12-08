@@ -86,7 +86,10 @@ runtime.expectSatisfied; // the settle gating condition was actually met
 runtime.expectSelector; // the CSS gate in effect, or null
 runtime.elementCount; // interactive and media elements as of the last seed pass (content rows excluded)
 runtime.version; // SDK version the bundle was built from
+runtime.dispose(); // tear the runtime down: observer, settle timers, relay, capture; idempotent
 ```
+
+`dispose()` also removes `window.__uiBridgeInjected`, so a later injection installs a fresh runtime instead of finding a stopped one. Call it when a page or test case is done with the runtime; a relayed command that arrives afterwards runs against whatever runtime (if any) is then on `window`.
 
 Gate your first read on `settled`, not `ready`. On a client-rendered SPA the
 registry is empty at `ready` and fills in as the app paints:
