@@ -221,6 +221,47 @@ function projectStyles(styles: unknown): Partial<Record<CompareStyleProperty, st
  * dropped: two redacted elements would otherwise pair by the sentinel, and
  * redacted text must never match anything (§4.6).
  */
+function nonEmptyString(v: unknown): v is string {
+  return typeof v === 'string' && v !== '';
+}
+
+const BACKDROP_FROM = ['ancestor', 'canvas', 'canvasDefault'] as const;
+const BACKDROP_UNMEASURED = ['image', 'unparseable', 'escapes'] as const;
+
+function finiteArray(v: unknown, length: number): v is number[] {
+  return Array.isArray(v) && v.length === length && v.every(isFiniteNumber);
+}
+
+/**
+ * The backdrop as `ElementBackdrop` describes it, rebuilt from its known
+ * fields only (extra keys are dropped), or undefined when its shape is not
+ * one of the two kinds. A `map` that is not 16 + 4 finite numbers is dropped,
+ * so a reader falls back to `groupOpacity` rather than read it as zeros.
+ */
+export function readBackdrop(raw: unknown): ElementBackdrop | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const b = raw as Record<string, unknown>;
+  if (b.kind === 'unmeasured') {
+    return BACKDROP_UNMEASURED.includes(b.reason as (typeof BACKDROP_UNMEASURED)[number])
+      ? { kind: 'unmeasured', reason: b.reason as (typeof BACKDROP_UNMEASURED)[number] }
+      : undefined;
+  }
+  if (b.kind !== 'color') return undefined;
+  if (typeof b.color !== 'string' || b.color.trim() === '') return undefined;
+  if (!BACKDROP_FROM.includes(b.from as (typeof BACKDROP_FROM)[number])) return undefined;
+  if (!isFiniteNumber(b.groupOpacity)) return undefined;
+  const out: ElementBackdrop = {
+    kind: 'color',
+    color: b.color,
+    from: b.from as (typeof BACKDROP_FROM)[number],
+    groupOpacity: b.groupOpacity,
+  };
+  const map = b.map as Record<string, unknown> | undefined;
+  if (map && typeof map === 'object' && finiteArray(map.m, 16) && finiteArray(map.c, 4))
+    out.map = { m: [...map.m], c: [...map.c] };
+  return out;
+}
+
 function cutLabel(label: string | undefined): string | undefined {
   if (typeof label !== 'string') return undefined;
   const trimmed = label.trim();
@@ -274,13 +315,14 @@ export function toCompareSnapshot(
       styles: projectStyles(el.styles),
     };
     const s = el.structure;
-    if (s?.role) entry.role = s.role;
+    if (nonEmptyString(s?.role)) entry.role = s.role;
     const label =
       cutLabel(el.label) ?? (s && !parents.has(el.elementId) ? cutLabel(s.text) : undefined);
     if (label !== undefined) entry.label = label;
-    if (s?.parentId) entry.parentId = s.parentId;
+    if (nonEmptyString(s?.parentId)) entry.parentId = s.parentId;
     if (s && !s.visible) entry.hiddenReason = s.hiddenReason ?? 'hidden';
-    if (s?.backdrop) entry.backdrop = s.backdrop;
+    const backdrop = readBackdrop(s?.backdrop);
+    if (backdrop) entry.backdrop = backdrop;
     return entry;
   });
   return {
@@ -358,7 +400,8 @@ function readEnvelopeElement(raw: unknown, where: string): CompareElement {
       fail(`${where}.hiddenReason must be one of ${HIDDEN_REASONS.join(', ')}`);
     el.hiddenReason = raw.hiddenReason as QualityHiddenReason;
   }
-  if (isObject(raw.backdrop)) el.backdrop = raw.backdrop as unknown as ElementBackdrop;
+  const backdrop = readBackdrop(raw.backdrop);
+  if (backdrop) el.backdrop = backdrop;
   return el;
 }
 

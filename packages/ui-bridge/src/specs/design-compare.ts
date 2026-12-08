@@ -1267,19 +1267,29 @@ export function normalizeCompareSide(
   input: CompareSideInput,
   which: string
 ): DesignCompareSnapshot[] {
-  const envelopes = isEnvelopeArray(input)
-    ? input.map((e) => normalizeCompareSnapshot(e))
-    : [normalizeCompareSnapshot(input)];
-  if (envelopes.length > MAX_COMPARE_VIEWPORTS)
+  // Both caps are checked on the raw input, before any element is parsed, so
+  // an over-cap body costs a length read, not a full normalisation.
+  const raw: unknown[] = isEnvelopeArray(input) ? input : [input];
+  if (raw.length > MAX_COMPARE_VIEWPORTS)
     throw new DesignCompareInputError(
-      `${which} carries ${envelopes.length} snapshots; at most ${MAX_COMPARE_VIEWPORTS} viewports per side`
+      `${which} carries ${raw.length} snapshots; at most ${MAX_COMPARE_VIEWPORTS} viewports per side`
     );
-  const count = envelopes.reduce((n, e) => n + e.elements.length, 0);
+  const count = raw.reduce((n: number, e) => n + rawElementCount(e), 0);
   if (count > MAX_COMPARE_ELEMENTS)
     throw new DesignCompareInputError(
       `${which} carries ${count} elements across its snapshots; the cap is MAX_COMPARE_ELEMENTS = ${MAX_COMPARE_ELEMENTS}`
     );
-  return envelopes;
+  return raw.map((e) => normalizeCompareSnapshot(e));
+}
+
+/** Elements in one raw snapshot input (a bare array, or an object's `elements`), 0 when unreadable. */
+function rawElementCount(input: unknown): number {
+  if (Array.isArray(input)) return input.length;
+  if (typeof input === 'object' && input !== null) {
+    const els = (input as { elements?: unknown }).elements;
+    if (Array.isArray(els)) return els.length;
+  }
+  return 0;
 }
 
 function addCounts(
@@ -1336,8 +1346,24 @@ export function compareDesignSnapshots(
   options: DesignCompareOptions = {}
 ): DesignComparison {
   checkMode(options.matching);
-  const refs = normalizeCompareSide(reference, 'reference');
-  const tgts = normalizeCompareSide(target, 'target');
+  return compareNormalizedSnapshots(
+    normalizeCompareSide(reference, 'reference'),
+    normalizeCompareSide(target, 'target'),
+    options
+  );
+}
+
+/**
+ * {@link compareDesignSnapshots} over sides already normalised by
+ * {@link normalizeCompareSide}: what the request layer calls, so the
+ * envelopes it echoes are exactly the ones compared (one normalisation).
+ */
+export function compareNormalizedSnapshots(
+  refs: DesignCompareSnapshot[],
+  tgts: DesignCompareSnapshot[],
+  options: DesignCompareOptions = {}
+): DesignComparison {
+  checkMode(options.matching);
   const tolerance = options.viewportWidthTolerancePx ?? 0;
   const excluded: DesignComparison['excluded'] = { reference: {}, target: {} };
   for (const e of refs) addCounts(excluded.reference, partitionVisible(e).excluded);

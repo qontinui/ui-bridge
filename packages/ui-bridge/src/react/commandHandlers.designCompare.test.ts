@@ -338,6 +338,18 @@ describe('design compare · relay and server answer with one model', () => {
       },
       { side: { live: {} }, against: { live: {} } },
       { side: { snapshot: one }, returnSnapshot: 1 },
+      // A stored fingerprint is input: every component is validated.
+      {
+        side: { snapshot: one },
+        against: { version: 'ui-bridge/style-fingerprint@1', components: [null] },
+      },
+      {
+        side: { snapshot: one },
+        against: {
+          version: 'ui-bridge/style-fingerprint@1',
+          components: [{ id: 'headingToBody', status: 'measured', value: { score: 99 } }],
+        },
+      },
     ];
     for (const request of fingerprintBad) {
       const server = await serverHandlers().styleFingerprint(request);

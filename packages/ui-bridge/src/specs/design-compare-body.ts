@@ -20,7 +20,7 @@
  */
 
 import {
-  compareDesignSnapshots,
+  compareNormalizedSnapshots,
   MATCHING_MODES,
   normalizeCompareSide,
   type DesignCompareOptions,
@@ -30,13 +30,16 @@ import {
 import {
   DesignCompareInputError,
   MAX_COMPARE_ELEMENTS,
+  normalizeCompareSnapshot,
   type CompareElement,
   type DesignCompareSnapshot,
 } from './design-snapshot';
 import {
   computeStyleFingerprint,
   fingerprintDistance,
+  FINGERPRINT_COMPONENTS,
   STYLE_FINGERPRINT_VERSION,
+  type FingerprintComponent,
   type FingerprintDistance,
   type StyleFingerprint,
 } from './style-fingerprint';
@@ -228,7 +231,28 @@ function fingerprintOf(raw: Body, route: string): StyleFingerprint {
       `against.version ${JSON.stringify(raw.version)} is not ${STYLE_FINGERPRINT_VERSION}; fingerprints compare only within a version`
     );
   if (!Array.isArray(raw.components)) fail(route, 'against.components must be an array');
-  return raw as unknown as StyleFingerprint;
+  // Every component is read before any distance is taken: a caller-supplied
+  // fingerprint is input, never trusted as our own output. Ids this version
+  // does not define are dropped.
+  const known = new Set<string>(FINGERPRINT_COMPONENTS);
+  const components: FingerprintComponent[] = [];
+  raw.components.forEach((c: unknown, i: number) => {
+    const where = `against.components[${i}]`;
+    if (!isObject(c)) fail(route, `${where} must be an object`);
+    if (typeof c.id !== 'string') fail(route, `${where}.id must be a string`);
+    if (c.status !== 'measured' && c.status !== 'unknown')
+      fail(route, `${where}.status must be "measured" or "unknown"`);
+    const v = c.value;
+    const valueOk = v === null || v === 'none' || (typeof v === 'number' && Number.isFinite(v));
+    if (!valueOk) fail(route, `${where}.value must be a finite number, "none" or null`);
+    if (!known.has(c.id)) return;
+    components.push({
+      id: c.id,
+      status: c.status,
+      value: v as FingerprintComponent['value'],
+    } as FingerprintComponent);
+  });
+  return { version: STYLE_FINGERPRINT_VERSION, components } as unknown as StyleFingerprint;
 }
 
 /** Validate a `/design/style-fingerprint` body. Throws `DesignCompareInputError`. */
@@ -337,7 +361,8 @@ function resolveSide(
   const live = capture(side.live);
   const c = live.capture;
   return {
-    snapshots: [live.snapshot],
+    // Normalised here, once: what is compared and what is echoed are one envelope.
+    snapshots: [normalizeCompareSnapshot(live.snapshot)],
     report: {
       source: 'live',
       scope: c.scope,
@@ -364,7 +389,11 @@ export function answerDesignCompare(
   const body = parseCompareBody(request);
   const reference = resolveSide(body.reference, capture);
   const target = resolveSide(body.target, capture);
-  const comparison = compareDesignSnapshots(reference.snapshots, target.snapshots, body.options);
+  const comparison = compareNormalizedSnapshots(
+    reference.snapshots,
+    target.snapshots,
+    body.options
+  );
   const response: DesignCompareResponse = {
     ...comparison,
     capture: { reference: reference.report, target: target.report },

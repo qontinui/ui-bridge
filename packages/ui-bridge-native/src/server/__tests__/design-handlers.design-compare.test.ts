@@ -206,6 +206,21 @@ describe('native design compare', () => {
     }
     const fp = await handlers.styleFingerprint(ctx({ side: { live: { scope: 'document' } } }));
     expect(fp).toMatchObject({ success: false, code: 'INVALID_REQUEST' });
+    for (const components of [
+      [null],
+      [{ id: 'headingToBody', status: 'measured', value: { score: 99 } }],
+    ]) {
+      const bad = await handlers.styleFingerprint(
+        ctx({
+          side: { live: {} },
+          against: { version: 'ui-bridge/style-fingerprint@1', components },
+        })
+      );
+      expect(bad, JSON.stringify(components)).toMatchObject({
+        success: false,
+        code: 'INVALID_REQUEST',
+      });
+    }
   });
 
   it('answers COMPARE_NOT_AVAILABLE when the peer lacks the functions', async () => {

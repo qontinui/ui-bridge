@@ -275,6 +275,7 @@ export {
   designCompareFailureCode,
   normalizeCompareSnapshot,
   toCompareSnapshot,
+  readBackdrop,
 } from './design-snapshot';
 export type {
   DesignCompareSnapshot,
@@ -297,6 +298,7 @@ export type {
 } from './design-bands';
 export {
   compareDesignSnapshots,
+  compareNormalizedSnapshots,
   matchElements,
   alignBands,
   normalizeCompareSide,
