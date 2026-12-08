@@ -2962,7 +2962,7 @@ describe('the header-only preflight', () => {
     expect(hook!(head({ method: 'GET', rawTarget: '/ui-bridge/health' }))).toBeNull();
   });
 
-  it('takes the preflight off the adapter at stop, but never a later server\'s', async () => {
+  it("takes the preflight off the adapter at stop, but never a later server's", async () => {
     const { server, adapter } = await started({ pairingStore: memoryStore(TOKEN) });
     await server.stop();
     expect(adapter.onNetworkRequestHead).toBeUndefined();
