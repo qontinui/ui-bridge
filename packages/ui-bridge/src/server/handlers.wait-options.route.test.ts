@@ -23,6 +23,7 @@ import { DefaultActionExecutor } from '../control/action-executor';
 
 let server: Server | undefined;
 let port: number;
+let servedHandlers: ReturnType<typeof createHandlers> | undefined;
 let button: HTMLButtonElement;
 let clicks: number;
 const realElementFromPoint = document.elementFromPoint;
@@ -60,10 +61,18 @@ beforeEach(async () => {
     new DefaultActionExecutor(registry) as never
   );
 
-  server = createServer(createExpressApp(handlers) as Parameters<typeof createServer>[1]);
-  await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
-  port = (server.address() as AddressInfo).port;
+  servedHandlers = handlers;
 });
+
+/** Serve the real handlers through `createExpressApp` on a loopback port, once per test. */
+async function serveRoute(): Promise<number> {
+  if (!server) {
+    server = createServer(createExpressApp(servedHandlers!) as Parameters<typeof createServer>[1]);
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+    port = (server.address() as AddressInfo).port;
+  }
+  return port;
+}
 
 afterEach(async () => {
   document.elementFromPoint = realElementFromPoint;
@@ -73,6 +82,7 @@ afterEach(async () => {
     await closed;
   }
   server = undefined;
+  servedHandlers = undefined;
 });
 
 /** POST an action request for `save` through the route; the parsed JSON envelope. */
@@ -89,11 +99,15 @@ async function postAction(body: Record<string, unknown>): Promise<{
     };
   };
 }> {
-  const response = await fetch(`http://127.0.0.1:${port}/ui-bridge/control/element/save/action`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  const routePort = await serveRoute();
+  const response = await fetch(
+    `http://127.0.0.1:${routePort}/ui-bridge/control/element/save/action`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }
+  );
   return { status: response.status, json: await response.json() };
 }
 
