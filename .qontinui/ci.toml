@@ -260,6 +260,25 @@ name = "dep-range-ratchet"
 command = ["npm", "run", "deps:check-ranges"]
 
 [[steps]]
+name = "release-fragments-self-test"
+# parity: ci.yml lint-and-test "Release fragments self-test"
+# ci.yml "Release fragments self-test" → `release:test` =
+# `node scripts/release.test.mjs`. Pins scripts/release.mjs against fixture
+# workspaces and git repositories, and runs BEFORE the check below: a check that
+# can no longer fail turns that gate QUIET, not red.
+command = ["npm", "run", "release:test"]
+
+[[steps]]
+name = "release-fragments-and-version-cells"
+# parity: ci.yml lint-and-test "Release fragments and version cells"
+# ci.yml "Release fragments and version cells" → `release:check` =
+# `node scripts/release.mjs check`. Same argv as Actions: the script resolves its
+# own base from git alone (fetch origin main, HEAD^1 of a PR merge commit, else
+# merge-base), because a manifest step sees no GitHub event and its env is
+# allowlisted, so a RELEASE_BASE set by ci.yml could not be mirrored here.
+command = ["npm", "run", "release:check"]
+
+[[steps]]
 name = "docs-symbol-ratchet-self-test"
 # parity: ci.yml lint-and-test "Documentation symbol ratchet self-test"
 # ci.yml "Documentation symbol ratchet self-test" → `docs:check-symbols:test` =

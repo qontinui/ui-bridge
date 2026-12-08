@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Self-test of the release applier (scripts/release.mjs).
+ * Self-test of the release applier and its check (scripts/release.mjs).
  *
  * The applier decides every published version, so a defect in it ships a
  * wrong number to npm with nothing downstream to catch it. Each case below is
- * one of the Phase 2 cases in the plan's "Tests that can fail" list, run
+ * one of the Phase 2 or Phase 3 cases in the plan's "Tests that can fail" list, run
  * against fixture workspaces and fixture git repositories (a bare repository
  * stands in for `origin`, and a stub command for `npm view` / PyPI) in a temp
  * directory: no network, and nothing in this checkout is touched.
@@ -17,7 +17,7 @@
  * Usage:  node scripts/release.test.mjs
  * Exit:   0 all passed / 1 one or more failed (or a case missing)
  *
- * Plan: 2026-12-08-ui-bridge-feature-prs-hand-bump-the-package-version-so-concurrent-prs-conflict, Phase 2.
+ * Plan: 2026-12-08-ui-bridge-feature-prs-hand-bump-the-package-version-so-concurrent-prs-conflict, Phases 2-3.
  */
 
 import assert from 'node:assert/strict';
@@ -27,6 +27,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -42,8 +43,35 @@ const TMP = mkdtempSync(path.join(tmpdir(), 'release-test-'));
 const HEADER =
   '<!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->';
 
-/** The plan's Phase 2 case list. A case missing from the run fails it. */
-const CASES = ['1', '2', '3', '4', '5', '5b', '6', '7', '8', '9', '10'];
+/**
+ * The plan's Phase 2 and Phase 3 case lists (9b is a Phase 2 follow-up fix's
+ * case). A case missing from the run fails it.
+ */
+const CASES = [
+  '1',
+  '2',
+  '3',
+  '4',
+  '5',
+  '5b',
+  '6',
+  '7',
+  '8',
+  '9',
+  '9b',
+  '10',
+  '11',
+  '11b',
+  '11c',
+  '11d',
+  '12',
+  '12b',
+  '12c',
+  '12d',
+  '12e',
+  '10b',
+  '11e',
+];
 
 const ENV = {
   ...process.env,
@@ -756,7 +784,7 @@ test(
 );
 
 test(
-  '10',
+  '9b',
   'tag: two untagged releases of one package; each dependent waits on its own version',
   () => {
     // Two release commits land with no `tag` run between them. The registry
@@ -808,6 +836,340 @@ test(
     assert.equal(tags.get('ui-bridge-server-v0.10.2'), second);
   }
 );
+
+// ---------------------------------------------------------------- check (Phase 3)
+
+/** Run `check` against an explicit base. */
+const check = (root, base) => release(root, ['check', '--base', base]);
+
+function branch(root, name, from) {
+  sh(root, 'git', ['checkout', '-q', '-b', name, ...(from ? [from] : [])]);
+}
+
+function edit(root, rel, text) {
+  mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+  writeFileSync(path.join(root, rel), text);
+}
+
+test(
+  '10',
+  'check, feature arm: a version cell in package.json or the lockfile alone is refused',
+  () => {
+    const root = makeRepo('case10c', { lock: true });
+    const base = gitOut(root, 'rev-parse', 'HEAD');
+
+    branch(root, 'feat');
+    const manifest = pkg(root, 'packages/ui-bridge');
+    writeJson(path.join(root, 'packages/ui-bridge/package.json'), {
+      ...manifest,
+      version: '0.85.0',
+    });
+    edit(root, 'packages/ui-bridge/src/x.ts', 'export const x = 1;\n');
+    commitAll(root, 'feat: bump by hand');
+    let r = check(root, base);
+    assert.equal(r.status, 1, `package.json bump: exit ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.match(
+      r.stderr,
+      /a feature PR does not set versions: revert packages\/ui-bridge\/package\.json "version" \(0\.84\.0 -> 0\.85\.0\) and add \.changeset\/feat\.md naming @qontinui\/ui-bridge; a release PR is produced only by "npm run release:apply" on a current main/
+    );
+
+    branch(root, 'lock-only', base);
+    const lockPath = path.join(root, 'package-lock.json');
+    const lock = readJson(lockPath);
+    lock.packages['packages/ui-bridge'].version = '0.85.0';
+    writeJson(lockPath, lock);
+    commitAll(root, 'chore: bump the lockfile by hand');
+    r = check(root, base);
+    assert.equal(r.status, 1, `lockfile-only bump: exit ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.match(
+      r.stderr,
+      /revert package-lock\.json packages\["packages\/ui-bridge"\]\.version \(0\.84\.0 -> 0\.85\.0\) and add \.changeset\/lock-only\.md naming @qontinui\/ui-bridge/
+    );
+
+    // With no --base, check fetches origin and measures from merge-base; on
+    // main itself the base is HEAD, so it checks nothing.
+    const remote = path.join(TMP, 'case10c-origin.git');
+    sh(TMP, 'git', ['init', '-q', '--bare', '-b', 'main', remote]);
+    sh(root, 'git', ['remote', 'add', 'origin', remote]);
+    sh(root, 'git', ['push', '-q', 'origin', `${base}:refs/heads/main`]);
+    r = release(root, ['check']);
+    assert.equal(r.status, 1, `auto base: exit ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, new RegExp(`release check failed on ${base.slice(0, 12)}\\.\\.`));
+    sh(root, 'git', ['checkout', '-q', 'main']);
+    r = release(root, ['check']);
+    assert.equal(r.status, 0, `on main: exit ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /base is HEAD .*nothing to check/);
+  }
+);
+
+test('11', 'check, feature arm: a package change needs a fragment naming it; tests do not', () => {
+  const root = makeRepo('case11');
+  const base = gitOut(root, 'rev-parse', 'HEAD');
+
+  branch(root, 'src-change');
+  edit(root, 'packages/ui-bridge/src/x.ts', 'export const x = 1;\n');
+  commitAll(root, 'feat: x');
+  let r = check(root, base);
+  assert.equal(r.status, 1, `no fragment: exit ${r.status}: ${r.stdout}${r.stderr}`);
+  assert.match(
+    r.stderr,
+    /@qontinui\/ui-bridge changed \(packages\/ui-bridge\/src\/x\.ts\) but no fragment .* names it: add \.changeset\/src-change\.md with the frontmatter line "@qontinui\/ui-bridge": patch/
+  );
+
+  fragment(root, 'src-change.md', [], 'Internal only.');
+  r = check(root, base);
+  assert.equal(r.status, 0, `empty fragment: exit ${r.status}: ${r.stdout}${r.stderr}`);
+
+  branch(root, 'named', base);
+  edit(root, 'packages/ui-bridge/src/x.ts', 'export const x = 1;\n');
+  commitAll(root, 'feat: x');
+  fragment(root, 'named.md', ['"@qontinui/ui-bridge": minor']);
+  assert.equal(check(root, base).status, 0, 'a fragment naming the package was refused');
+
+  branch(root, 'bad-fragment', base);
+  fragment(root, 'bad.md', ['"@qontinui/ui-bridge-scene": minor']);
+  r = check(root, base);
+  assert.equal(r.status, 1, `invalid fragment: exit ${r.status}`);
+  assert.match(r.stderr, /\.changeset\/bad\.md:2: .*private/);
+
+  branch(root, 'tests-only', base);
+  edit(root, 'packages/ui-bridge/src/x.test.ts', 'test("x", () => {});\n');
+  edit(root, 'packages/ui-bridge/src/__tests__/y.ts', 'export {};\n');
+  commitAll(root, 'test: x');
+  r = check(root, base);
+  assert.equal(r.status, 0, `tests only: exit ${r.status}: ${r.stdout}${r.stderr}`);
+});
+
+/** A fixture with a pending fragment on main; returns { root, base }. */
+function releaseFixture(name) {
+  const root = makeRepo(name, { lock: true });
+  fragment(root, 'feat.md', [
+    '"@qontinui/ui-bridge": minor',
+    '"@qontinui/ui-bridge-server": patch',
+  ]);
+  return { root, base: gitOut(root, 'rev-parse', 'HEAD') };
+}
+
+test(
+  '12',
+  'check, release arm: apply(base) passes; an extra edit or an unconsumed fragment is refused',
+  () => {
+    const { root, base } = releaseFixture('case12');
+    branch(root, 'release');
+    apply(root);
+    const releaseSha = commitAll(root, 'chore(release): @qontinui/ui-bridge@0.85.0');
+    let r = check(root, base);
+    assert.equal(r.status, 0, `apply(base): exit ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.match(
+      r.stdout,
+      new RegExp(`release check OK .*release \\(${releaseSha.slice(0, 12)}\\)`)
+    );
+
+    branch(root, 'release-extra', base);
+    apply(root);
+    edit(root, 'packages/ui-bridge/src/extra.ts', 'export const extra = 1;\n');
+    commitAll(root, 'chore(release): @qontinui/ui-bridge@0.85.0');
+    r = check(root, base);
+    assert.equal(r.status, 1, `extra edit: exit ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /it differs at packages\/ui-bridge\/src\/extra\.ts/);
+    assert.match(r.stderr, /a feature PR does not set versions: revert /);
+
+    // Cut on main, then main gains a second fragment and the release is
+    // rebased onto it: the second fragment is left over, so it is refused.
+    sh(root, 'git', ['checkout', '-q', 'main']);
+    fragment(root, 'late.md', ['"@qontinui/ui-bridge-native": patch']);
+    const newBase = gitOut(root, 'rev-parse', 'HEAD');
+    branch(root, 'release-rebased');
+    sh(root, 'git', ['cherry-pick', releaseSha]);
+    r = check(root, newBase);
+    assert.equal(r.status, 1, `unconsumed fragment: exit ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /it differs at .*\.changeset\/late\.md/);
+  }
+);
+
+test('12b', 'check, release arm on a batch: feature, release, feature passes', () => {
+  const { root, base } = releaseFixture('case12b');
+  branch(root, 'batch');
+  edit(root, 'packages/ui-bridge-native/src/n.ts', 'export const n = 1;\n');
+  commitAll(root, 'feat: native');
+  fragment(root, 'native.md', ['"@qontinui/ui-bridge-native": patch']);
+  apply(root);
+  const releaseSha = commitAll(root, 'chore(release): batch');
+  edit(root, 'packages/ui-bridge-headless/src/h.ts', 'export const h = 1;\n');
+  commitAll(root, 'feat: headless');
+  fragment(root, 'headless.md', ['"@qontinui/ui-bridge-headless": patch']);
+  const r = check(root, base);
+  assert.equal(r.status, 0, `batch: exit ${r.status}: ${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, new RegExp(`release \\(${releaseSha.slice(0, 12)}\\)`));
+
+  // The trailing feature commit still needs its fragment.
+  edit(root, 'packages/ui-bridge-headless/src/h2.ts', 'export const h2 = 1;\n');
+  sh(root, 'git', ['rm', '-q', '.changeset/headless.md']);
+  commitAll(root, 'feat: drop the fragment');
+  const bad = check(root, base);
+  assert.equal(bad.status, 1, `trailing feature without fragment: exit ${bad.status}`);
+  assert.match(bad.stderr, /@qontinui\/ui-bridge-headless changed/);
+});
+
+test(
+  '11b',
+  'check, feature arm: a new publishable package with a fragment naming it passes',
+  () => {
+    const root = makeRepo('case11b');
+    const base = gitOut(root, 'rev-parse', 'HEAD');
+    branch(root, 'new-package');
+    mkdirSync(path.join(root, 'packages/c'));
+    writeJson(path.join(root, 'packages/c/package.json'), {
+      name: '@qontinui/c',
+      version: '0.1.0',
+    });
+    edit(root, 'packages/c/src/index.ts', 'export const c = 1;\n');
+    commitAll(root, 'feat: add c');
+    let r = check(root, base);
+    assert.equal(r.status, 1, `no fragment: exit ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /@qontinui\/c changed/);
+    assert.doesNotMatch(r.stderr, /does not set versions/);
+    fragment(root, 'new-package.md', ['"@qontinui/c": minor']);
+    r = check(root, base);
+    assert.equal(r.status, 0, `with fragment: exit ${r.status}: ${r.stdout}${r.stderr}`);
+  }
+);
+
+test(
+  '11c',
+  'check, feature arm: a modified fragment is validated; a deleted pending one is refused',
+  () => {
+    const root = makeRepo('case11c');
+    fragment(root, 'pending.md', ['"@qontinui/ui-bridge": minor']);
+    const base = gitOut(root, 'rev-parse', 'HEAD');
+
+    branch(root, 'modify');
+    fragment(root, 'pending.md', ['"@qontinui/ui-bridge": huge']);
+    let r = check(root, base);
+    assert.equal(r.status, 1, `modified to invalid: exit ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /\.changeset\/pending\.md:2: level "huge"/);
+
+    branch(root, 'delete', base);
+    sh(root, 'git', ['rm', '-q', '.changeset/pending.md']);
+    commitAll(root, 'chore: drop a fragment');
+    r = check(root, base);
+    assert.equal(r.status, 1, `deleted: exit ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.match(
+      r.stderr,
+      /\.changeset\/pending\.md is a pending fragment deleted outside a release commit/
+    );
+  }
+);
+
+test(
+  '11d',
+  'check, feature arm: a change only under ui-bridge-python/tests needs no fragment',
+  () => {
+    const root = makeRepo('case11d');
+    const base = gitOut(root, 'rev-parse', 'HEAD');
+    branch(root, 'py-tests');
+    edit(root, 'packages/ui-bridge-python/tests/test_client.py', 'def test_x():\n    pass\n');
+    edit(root, 'packages/ui-bridge-python/tests/conftest.py', '\n');
+    commitAll(root, 'test: python');
+    const r = check(root, base);
+    assert.equal(r.status, 0, `python tests: exit ${r.status}: ${r.stdout}${r.stderr}`);
+    // A Python source change still needs one.
+    edit(root, 'packages/ui-bridge-python/ui_bridge/extra.py', 'X = 1\n');
+    commitAll(root, 'feat: python');
+    assert.equal(check(root, base).status, 1, 'a python source change passed with no fragment');
+  }
+);
+
+test(
+  '12c',
+  'check, release arm: a release cut on an older main is refused, not judged backwards',
+  () => {
+    const { root, base } = releaseFixture('case12c');
+    branch(root, 'release');
+    apply(root);
+    commitAll(root, 'chore(release): @qontinui/ui-bridge@0.85.0');
+    sh(root, 'git', ['checkout', '-q', 'main']);
+    edit(root, 'packages/ui-bridge-native/src/n.ts', 'export const n = 1;\n');
+    commitAll(root, 'feat: native');
+    const moved = fragment(root, 'native.md', ['"@qontinui/ui-bridge-native": patch']);
+    branch(root, 'pr-merge');
+    sh(root, 'git', ['merge', '-q', '--no-ff', '-m', 'Merge release into main', 'release']);
+    const r = check(root, moved);
+    assert.equal(r.status, 1, `stale cut: exit ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.match(
+      r.stderr,
+      new RegExp(
+        `the release was cut on ${base.slice(0, 12)}, not on the current base ${moved.slice(0, 12)}; re-run "npm run release:apply" on current main`
+      )
+    );
+  }
+);
+
+test('12d', 'check, release arm: a failed worktree add still removes its temp dir', () => {
+  const { root, base } = releaseFixture('case12d');
+  branch(root, 'release');
+  apply(root);
+  commitAll(root, 'chore(release): @qontinui/ui-bridge@0.85.0');
+  // A file where git keeps its worktree registry: `git worktree add` fails.
+  writeFileSync(path.join(root, '.git/worktrees'), 'not a directory\n');
+  const tmp = path.join(TMP, 'case12d-tmp');
+  mkdirSync(tmp);
+  const r = release(root, ['check', '--base', base], { TMPDIR: tmp });
+  assert.equal(r.status, 2, `worktree add failure: exit ${r.status}: ${r.stdout}${r.stderr}`);
+  assert.match(r.stderr, /git worktree add/);
+  assert.deepEqual(readdirSync(tmp), [], 'the temp dir was left behind');
+});
+
+test(
+  '12e',
+  'check, release arm: the PR merge commit of a release passes when main moved docs-only',
+  () => {
+    const { root } = releaseFixture('case12e');
+    branch(root, 'release');
+    apply(root);
+    commitAll(root, 'chore(release): @qontinui/ui-bridge@0.85.0');
+    sh(root, 'git', ['checkout', '-q', 'main']);
+    edit(root, 'NOTES.md', 'main moved\n');
+    const moved = commitAll(root, 'docs: main moves on');
+    branch(root, 'pr-merge');
+    sh(root, 'git', ['merge', '-q', '--no-ff', '-m', 'Merge release into main', 'release']);
+    const r = check(root, moved);
+    assert.equal(r.status, 0, `docs-only move: exit ${r.status}: ${r.stdout}${r.stderr}`);
+  }
+);
+
+test('10b', 'check: a renamed package directory that also changes its version is refused', () => {
+  const root = makeRepo('case10b');
+  const base = gitOut(root, 'rev-parse', 'HEAD');
+  branch(root, 'rename');
+  sh(root, 'git', ['mv', 'packages/ui-bridge-native', 'packages/ui-bridge-native2']);
+  const file = path.join(root, 'packages/ui-bridge-native2/package.json');
+  writeJson(file, { ...readJson(file), version: '0.18.0' });
+  commitAll(root, 'refactor: move native');
+  const r = check(root, base);
+  assert.equal(r.status, 1, `rename + bump: exit ${r.status}: ${r.stdout}${r.stderr}`);
+  assert.match(
+    r.stderr,
+    /revert packages\/ui-bridge-native2\/package\.json "version" \(was packages\/ui-bridge-native\/package\.json "version"\) \(0\.17\.0 -> 0\.18\.0\)/
+  );
+});
+
+test('11e', 'check, feature arm: renaming a pending fragment is not deleting it', () => {
+  const root = makeRepo('case11e');
+  fragment(root, 'old-name.md', ['"@qontinui/ui-bridge": minor']);
+  const base = gitOut(root, 'rev-parse', 'HEAD');
+  branch(root, 'rename-fragment');
+  sh(root, 'git', ['mv', '.changeset/old-name.md', '.changeset/new-name.md']);
+  commitAll(root, 'chore: rename a fragment');
+  let r = check(root, base);
+  assert.equal(r.status, 0, `rename: exit ${r.status}: ${r.stdout}${r.stderr}`);
+  // A rename that also changes the content is still a deletion.
+  writeFileSync(path.join(root, '.changeset/new-name.md'), '---\n---\n\nNothing.\n');
+  commitAll(root, 'chore: and empty it');
+  r = check(root, base);
+  assert.equal(r.status, 1, `rename + edit: exit ${r.status}`);
+  assert.match(r.stderr, /\.changeset\/old-name\.md is a pending fragment deleted/);
+});
 
 // ---------------------------------------------------------------- verdict
 

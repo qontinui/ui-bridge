@@ -266,6 +266,24 @@ jobs:
         # by a single hand edit.
         run: npm run deps:check-ranges
 
+      - name: Release fragments self-test
+        # Pins scripts/release.mjs (plan, apply, tag and check) against fixture
+        # workspaces and fixture git repositories. It runs FIRST: a check that
+        # has stopped being able to fail does not turn the step below red, it
+        # turns it QUIET.
+        run: npm run release:test
+
+      - name: Release fragments and version cells
+        # A feature PR never writes a version cell ("version" in a publishable
+        # package.json, its lockfile entry, ui-bridge-python's pyproject.toml);
+        # it adds a .changeset fragment naming each package it changes. A
+        # change that writes a cell must be ONE commit equal to `release:apply`
+        # run on its own parent, at every path. The script resolves its own
+        # base: it fetches origin main (unshallowing this depth-1 checkout),
+        # takes HEAD^1 of a PR merge commit, else merge-base. On a push to main
+        # the base is HEAD, so it checks nothing there.
+        run: npm run release:check
+
       - name: Documentation symbol ratchet self-test
         # Pins the parsers and roster checks of the step below against fixtures.
         # It runs FIRST on purpose: a regression in that gate does not turn it

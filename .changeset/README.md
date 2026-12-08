@@ -77,3 +77,13 @@ define: {
 Commit the result as `chore(release): <name>@<version>, …` and land it. After
 it lands, `npm run release:tag` tags each version at the landed release commit,
 in dependency order, and reads each one back from the registry.
+
+## What CI checks
+
+`npm run release:check` (CI's `Release fragments and version cells` step)
+refuses a PR that writes a version cell, unless it is one commit equal to
+`release:apply` run on its own parent. It also refuses a PR that changes a
+published package's non-test files under `packages/<dir>/` when no fragment it
+adds names that package (test files, including the Python package's `tests/`,
+need none). A fragment with an empty frontmatter satisfies it for a change
+that needs no release. Only a release commit may delete a pending fragment.
