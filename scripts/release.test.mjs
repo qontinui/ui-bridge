@@ -1,0 +1,572 @@
+#!/usr/bin/env node
+/**
+ * Self-test of the release applier (scripts/release.mjs).
+ *
+ * The applier decides every published version, so a defect in it ships a
+ * wrong number to npm with nothing downstream to catch it. Each case below is
+ * one of the Phase 2 cases in the plan's "Tests that can fail" list, run
+ * against fixture workspaces and fixture git repositories (a bare repository
+ * stands in for `origin`, and a stub command for `npm view` / PyPI) in a temp
+ * directory: no network, and nothing in this checkout is touched.
+ *
+ * Every case has a mutation of release.mjs that turns it red; the plan lists
+ * them. The run asserts it executed exactly the listed cases, so a case that
+ * silently stops running fails the run rather than shrinking it.
+ *
+ * Usage:  node scripts/release.test.mjs
+ * Exit:   0 all passed / 1 one or more failed (or a case missing)
+ *
+ * Plan: 2026-12-08-ui-bridge-feature-prs-hand-bump-the-package-version-so-concurrent-prs-conflict, Phase 2.
+ */
+
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '..');
+const SCRIPT = path.join(HERE, 'release.mjs');
+const TMP = mkdtempSync(path.join(tmpdir(), 'release-test-'));
+const HEADER =
+  '<!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->';
+
+/** The plan's Phase 2 case list. A case missing from the run fails it. */
+const CASES = ['1', '2', '3', '4', '5', '5b', '6', '7', '8', '9'];
+
+const ENV = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_AUTHOR_NAME: 'release-test',
+  GIT_AUTHOR_EMAIL: 'release-test@example.invalid',
+  GIT_COMMITTER_NAME: 'release-test',
+  GIT_COMMITTER_EMAIL: 'release-test@example.invalid',
+};
+
+let passed = 0;
+let failed = 0;
+const ran = [];
+function test(id, name, fn) {
+  ran.push(id);
+  try {
+    fn();
+    passed += 1;
+    console.log(`  ok   case ${id}: ${name}`);
+  } catch (e) {
+    failed += 1;
+    console.error(
+      `  FAIL case ${id}: ${name}\n       ${String(e.message).split('\n').slice(0, 8).join('\n       ')}`
+    );
+  }
+}
+
+// ---------------------------------------------------------------- fixtures
+
+function sh(cwd, cmd, args, { allowFail = false } = {}) {
+  const r = spawnSync(cmd, args, { cwd, env: ENV, encoding: 'utf8' });
+  if (r.status !== 0 && !allowFail) {
+    throw new Error(`${cmd} ${args.join(' ')} (in ${cwd}) exited ${r.status}: ${r.stderr}`);
+  }
+  return r;
+}
+const gitOut = (cwd, ...args) => sh(cwd, 'git', args).stdout.trim();
+
+/** Run release.mjs in `cwd`. */
+function release(cwd, args, env = {}) {
+  const r = spawnSync(process.execPath, [SCRIPT, ...args], {
+    cwd,
+    env: { ...ENV, ...env },
+    encoding: 'utf8',
+  });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+
+const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
+const writeJson = (file, json) => writeFileSync(file, `${JSON.stringify(json, null, 2)}\n`);
+
+/** The repo's real package graph, reduced to the internal edges. */
+function basePackages() {
+  return {
+    'packages/ui-bridge-cli-args': { name: '@qontinui/ui-bridge-cli-args', version: '0.3.0' },
+    'packages/ui-bridge-headless': {
+      name: '@qontinui/ui-bridge-headless',
+      version: '0.9.0',
+      devDependencies: { '@qontinui/ui-bridge-cli-args': '>=0.3.0 <1' },
+    },
+    'packages/ui-bridge': {
+      name: '@qontinui/ui-bridge',
+      version: '0.84.0',
+      peerDependencies: { '@qontinui/ui-bridge-headless': '>=0.1.0 <1' },
+    },
+    'packages/ui-bridge-server': {
+      name: '@qontinui/ui-bridge-server',
+      version: '0.10.0',
+      dependencies: { '@qontinui/ui-bridge': '>=0.81.0 <1' },
+    },
+    'packages/ui-bridge-native': {
+      name: '@qontinui/ui-bridge-native',
+      version: '0.17.0',
+      peerDependencies: { '@qontinui/ui-bridge': '>=0.59.0 <1' },
+    },
+    'packages/ui-bridge-scene': {
+      name: '@qontinui/ui-bridge-scene',
+      version: '0.1.0',
+      private: true,
+      peerDependencies: { '@qontinui/ui-bridge': '>=0.82.0 <1' },
+    },
+    'packages/create-ui-bridge-wrapper': { name: 'create-ui-bridge-wrapper', version: '0.1.0' },
+  };
+}
+
+/**
+ * A fixture repository: the workspaces, the Python package (its real
+ * `ui_bridge/__init__.py`), the real `.changeset/README.md`, and optionally an
+ * npm-written lockfile. Committed on `main`.
+ */
+function makeRepo(name, { packages = basePackages(), lock = false, gitConfig = {} } = {}) {
+  const root = path.join(TMP, name);
+  mkdirSync(root, { recursive: true });
+  writeJson(path.join(root, 'package.json'), {
+    name: 'fixture-root',
+    private: true,
+    workspaces: ['packages/*'],
+  });
+  for (const [dir, json] of Object.entries(packages)) {
+    mkdirSync(path.join(root, dir), { recursive: true });
+    writeJson(path.join(root, dir, 'package.json'), json);
+  }
+  const py = path.join(root, 'packages/ui-bridge-python');
+  mkdirSync(path.join(py, 'ui_bridge'), { recursive: true });
+  writeFileSync(
+    path.join(py, 'pyproject.toml'),
+    '[build-system]\nrequires = ["hatchling"]\n\n[project]\nname = "ui-bridge-python"\nversion = "0.5.0"\n\n[tool.black]\nline-length = 100\n'
+  );
+  cpSync(
+    path.join(REPO, 'packages/ui-bridge-python/ui_bridge/__init__.py'),
+    path.join(py, 'ui_bridge/__init__.py')
+  );
+  mkdirSync(path.join(root, '.changeset'));
+  cpSync(path.join(REPO, '.changeset/README.md'), path.join(root, '.changeset/README.md'));
+  if (lock)
+    sh(root, 'npm', [
+      'install',
+      '--package-lock-only',
+      '--ignore-scripts',
+      '--offline',
+      '--no-audit',
+      '--no-fund',
+    ]);
+  sh(root, 'git', ['init', '-q', '-b', 'main']);
+  for (const [k, v] of Object.entries(gitConfig)) sh(root, 'git', ['config', k, v]);
+  commitAll(root, 'initial');
+  return root;
+}
+
+function commitAll(root, message) {
+  sh(root, 'git', ['add', '-A']);
+  sh(root, 'git', ['commit', '-q', '-m', message]);
+  return gitOut(root, 'rev-parse', 'HEAD');
+}
+
+/** Write (and by default commit) a fragment. */
+function fragment(root, file, lines, body = `Change ${file}.`, { commit = true } = {}) {
+  writeFileSync(
+    path.join(root, '.changeset', file),
+    `---\n${lines.join('\n')}${lines.length ? '\n' : ''}---\n\n${body}\n`
+  );
+  return commit ? commitAll(root, `feat: ${file}`) : null;
+}
+
+function planJson(root) {
+  const r = release(root, ['plan', '--json']);
+  assert.equal(r.status, 0, `plan --json exited ${r.status}: ${r.stderr}`);
+  return JSON.parse(r.stdout);
+}
+const versionOf = (plan, name) => plan.releases.find((r) => r.name === name)?.to;
+const pkg = (root, dir) => readJson(path.join(root, dir, 'package.json'));
+
+function apply(root) {
+  const r = release(root, ['apply']);
+  assert.equal(r.status, 0, `apply exited ${r.status}: ${r.stderr}${r.stdout}`);
+  return r;
+}
+
+// ---------------------------------------------------------------- cases
+
+test('1', 'two fragments at patch and minor: the highest level wins', () => {
+  const root = makeRepo('case1');
+  fragment(root, 'a-patch.md', ['"@qontinui/ui-bridge": patch']);
+  fragment(root, 'b-minor.md', ['"@qontinui/ui-bridge": minor']);
+  assert.equal(versionOf(planJson(root), '@qontinui/ui-bridge'), '0.85.0');
+});
+
+test('2', 'a minor on 0.84.3 gives 0.85.0, resetting the patch', () => {
+  const packages = basePackages();
+  packages['packages/ui-bridge'].version = '0.84.3';
+  const root = makeRepo('case2', { packages });
+  fragment(root, 'minor.md', ['"@qontinui/ui-bridge": minor']);
+  assert.equal(versionOf(planJson(root), '@qontinui/ui-bridge'), '0.85.0');
+});
+
+test(
+  '3',
+  'co-release floor: server rises to >=0.85.0 <1; unreleased native keeps its peer floor',
+  () => {
+    const root = makeRepo('case3');
+    fragment(root, 'feat.md', [
+      '"@qontinui/ui-bridge": minor',
+      '"@qontinui/ui-bridge-server": patch',
+    ]);
+    apply(root);
+    assert.equal(pkg(root, 'packages/ui-bridge').version, '0.85.0');
+    assert.equal(pkg(root, 'packages/ui-bridge-server').version, '0.10.1');
+    assert.equal(
+      pkg(root, 'packages/ui-bridge-server').dependencies['@qontinui/ui-bridge'],
+      '>=0.85.0 <1'
+    );
+    assert.equal(
+      pkg(root, 'packages/ui-bridge-native').peerDependencies['@qontinui/ui-bridge'],
+      '>=0.59.0 <1'
+    );
+    assert.equal(pkg(root, 'packages/ui-bridge-native').version, '0.17.0');
+    assert.equal(
+      pkg(root, 'packages/ui-bridge-scene').peerDependencies['@qontinui/ui-bridge'],
+      '>=0.82.0 <1'
+    );
+  }
+);
+
+test(
+  '4',
+  'a major on 0.x: out-of-range dependents join (patch via dependencies, breaking via peers), private ranges follow',
+  () => {
+    const root = makeRepo('case4');
+    fragment(root, 'breaking.md', ['"@qontinui/ui-bridge": major']);
+    apply(root);
+    assert.equal(pkg(root, 'packages/ui-bridge').version, '1.0.0');
+    const server = pkg(root, 'packages/ui-bridge-server');
+    assert.equal(server.version, '0.10.1');
+    assert.equal(server.dependencies['@qontinui/ui-bridge'], '>=1.0.0 <2');
+    const native = pkg(root, 'packages/ui-bridge-native');
+    assert.equal(native.version, '0.18.0');
+    assert.equal(native.peerDependencies['@qontinui/ui-bridge'], '>=1.0.0 <2');
+    const scene = pkg(root, 'packages/ui-bridge-scene');
+    assert.equal(scene.peerDependencies['@qontinui/ui-bridge'], '>=1.0.0 <2');
+    assert.equal(scene.version, '0.1.0');
+    assert.equal(existsSync(path.join(root, 'packages/ui-bridge-scene/CHANGELOG.md')), false);
+  }
+);
+
+test(
+  '5',
+  'a fragment naming a private or unknown package, or a bad level, exits 2 naming file and line',
+  () => {
+    const root = makeRepo('case5');
+    fragment(root, 'private.md', ['"@qontinui/ui-bridge-scene": minor']);
+    let r = release(root, ['plan']);
+    assert.equal(r.status, 2, `private: exit ${r.status}`);
+    assert.match(r.stderr, /\.changeset\/private\.md:2: .*private/);
+    rmSync(path.join(root, '.changeset/private.md'));
+    fragment(root, 'unknown.md', ['"@qontinui/no-such-package": minor'], 'x', { commit: false });
+    r = release(root, ['plan']);
+    assert.equal(r.status, 2, `unknown: exit ${r.status}`);
+    assert.match(r.stderr, /\.changeset\/unknown\.md:2: unknown package/);
+    rmSync(path.join(root, '.changeset/unknown.md'));
+    fragment(root, 'level.md', ['"@qontinui/ui-bridge": huge'], 'x', { commit: false });
+    r = release(root, ['apply']);
+    assert.equal(r.status, 2, `bad level: exit ${r.status}`);
+    assert.match(r.stderr, /\.changeset\/level\.md:2: level "huge"/);
+  }
+);
+
+test(
+  '5b',
+  'a ui-bridge-python release writes pyproject.toml and leaves no __version__ literal',
+  () => {
+    const root = makeRepo('case5b');
+    fragment(root, 'py.md', ['"ui-bridge-python": patch']);
+    apply(root);
+    const pyproject = readFileSync(
+      path.join(root, 'packages/ui-bridge-python/pyproject.toml'),
+      'utf8'
+    );
+    assert.match(pyproject, /^\[project\]\nname = "ui-bridge-python"\nversion = "0\.5\.1"$/m);
+    const init = readFileSync(
+      path.join(root, 'packages/ui-bridge-python/ui_bridge/__init__.py'),
+      'utf8'
+    );
+    assert.doesNotMatch(
+      init,
+      /__version__\s*=\s*["']/,
+      'ui_bridge/__init__.py carries a version literal'
+    );
+    assert.match(init, /^__version__ = importlib\.metadata\.version\("ui-bridge-python"\)$/m);
+    assert.match(
+      readFileSync(path.join(root, 'packages/ui-bridge-python/CHANGELOG.md'), 'utf8'),
+      /^## 0\.5\.1$/m
+    );
+  }
+);
+
+test(
+  '6',
+  'the lockfile changes only in the released packages entries, and equals npm own output',
+  () => {
+    const root = makeRepo('case6', { lock: true });
+    const before = readFileSync(path.join(root, 'package-lock.json'), 'utf8');
+    fragment(root, 'feat.md', [
+      '"@qontinui/ui-bridge": minor',
+      '"@qontinui/ui-bridge-server": patch',
+    ]);
+    apply(root);
+    const after = readFileSync(path.join(root, 'package-lock.json'), 'utf8');
+    const a = JSON.parse(before);
+    const b = JSON.parse(after);
+    const released = new Set(['packages/ui-bridge', 'packages/ui-bridge-server']);
+    assert.deepEqual(Object.keys(b.packages), Object.keys(a.packages));
+    for (const key of Object.keys(a.packages)) {
+      if (!released.has(key))
+        assert.deepEqual(b.packages[key], a.packages[key], `lock.packages["${key}"] changed`);
+    }
+    assert.deepEqual(
+      { ...b, packages: null },
+      { ...a, packages: null },
+      'a top-level lockfile field changed'
+    );
+    assert.equal(b.packages['packages/ui-bridge'].version, '0.85.0');
+    assert.equal(
+      b.packages['packages/ui-bridge-server'].dependencies['@qontinui/ui-bridge'],
+      '>=0.85.0 <1'
+    );
+
+    // npm's own output for the same manifests, from the pre-apply lockfile.
+    // The fixture has only workspace dependencies, so npm resolves it offline.
+    const npmDir = path.join(TMP, 'case6-npm');
+    cpSync(root, npmDir, { recursive: true, filter: (src) => !src.includes(`${path.sep}.git`) });
+    writeFileSync(path.join(npmDir, 'package-lock.json'), before);
+    sh(npmDir, 'npm', [
+      'install',
+      '--package-lock-only',
+      '--ignore-scripts',
+      '--offline',
+      '--no-audit',
+      '--no-fund',
+    ]);
+    assert.equal(
+      after,
+      readFileSync(path.join(npmDir, 'package-lock.json'), 'utf8'),
+      'applied lockfile differs from npm output'
+    );
+  }
+);
+
+test(
+  '7',
+  'CHANGELOG.md: header, newest section first, fragment text + 12-char add sha sorted by filename; shallow exits 2',
+  () => {
+    const root = makeRepo('case7', { gitConfig: { 'core.abbrev': '7' } });
+    const shaB = fragment(root, 'b-second.md', ['"@qontinui/ui-bridge": minor'], 'Second entry.');
+    const shaA = fragment(
+      root,
+      'a-first.md',
+      ['"@qontinui/ui-bridge": patch'],
+      'First entry.\n\nWith a second paragraph.'
+    );
+    apply(root);
+    const file = path.join(root, 'packages/ui-bridge/CHANGELOG.md');
+    const first = readFileSync(file, 'utf8');
+    assert.equal(
+      first,
+      `${HEADER}\n\n## 0.85.0\n\n- First entry. (${shaA.slice(0, 12)})\n\n  With a second paragraph.\n- Second entry. (${shaB.slice(0, 12)})\n`
+    );
+    commitAll(root, 'chore(release): @qontinui/ui-bridge@0.85.0');
+    const shaC = fragment(root, 'c-third.md', ['"@qontinui/ui-bridge": patch'], 'Third entry.');
+    apply(root);
+    const second = readFileSync(file, 'utf8');
+    assert.equal(
+      second,
+      `${HEADER}\n\n## 0.85.1\n\n- Third entry. (${shaC.slice(0, 12)})\n\n${first.slice(HEADER.length + 2)}`
+    );
+    assert.ok(
+      second.indexOf('## 0.85.1') < second.indexOf('## 0.85.0'),
+      'the newest section is not first'
+    );
+
+    // A shallow clone: `git log --diff-filter=A` would answer the boundary commit.
+    commitAll(root, 'chore(release): @qontinui/ui-bridge@0.85.1');
+    fragment(root, 'd-fourth.md', ['"@qontinui/ui-bridge": patch']);
+    const shallow = path.join(TMP, 'case7-shallow');
+    sh(TMP, 'git', ['clone', '-q', '--depth', '1', `file://${root}`, shallow]);
+    const r = release(shallow, ['apply']);
+    assert.equal(r.status, 2, `shallow apply exited ${r.status}`);
+    assert.match(r.stderr, /shallow/);
+  }
+);
+
+test('8', 'apply deletes exactly the consumed fragments; README.md and other files survive', () => {
+  const root = makeRepo('case8');
+  writeFileSync(path.join(root, '.changeset/config.json'), '{}\n');
+  fragment(root, 'x-feature.md', ['"@qontinui/ui-bridge-native": patch']);
+  fragment(root, 'y-no-release.md', []);
+  apply(root);
+  assert.equal(existsSync(path.join(root, '.changeset/x-feature.md')), false);
+  assert.equal(existsSync(path.join(root, '.changeset/y-no-release.md')), false);
+  assert.equal(
+    readFileSync(path.join(root, '.changeset/README.md'), 'utf8'),
+    readFileSync(path.join(REPO, '.changeset/README.md'), 'utf8')
+  );
+  assert.equal(existsSync(path.join(root, '.changeset/config.json')), true);
+  assert.equal(pkg(root, 'packages/ui-bridge-native').version, '0.17.1');
+
+  // An empty-frontmatter fragment alone is consumed and releases nothing.
+  commitAll(root, 'chore(release): @qontinui/ui-bridge-native@0.17.1');
+  fragment(root, 'z-docs-only.md', []);
+  const r = apply(root);
+  assert.match(r.stdout, /no package is released/);
+  assert.equal(existsSync(path.join(root, '.changeset/z-docs-only.md')), false);
+  assert.equal(sh(root, 'git', ['status', '--porcelain']).stdout, ' D .changeset/z-docs-only.md\n');
+  // No fragment pending now: exit 3.
+  commitAll(root, 'chore: consume z-docs-only');
+  assert.equal(release(root, ['apply']).status, 3);
+});
+
+/**
+ * A tag fixture: a bare `origin`, tags for the pre-cutover versions, a
+ * feature commit with three fragments, a release PR (head H) and its
+ * rebase-land on main (L != H, after an unrelated commit).
+ */
+function tagFixture(name, extraTags = []) {
+  const packages = basePackages();
+  delete packages['packages/ui-bridge-native'];
+  delete packages['packages/ui-bridge-scene'];
+  const root = makeRepo(name, { packages });
+  const remote = path.join(TMP, `${name}-origin.git`);
+  sh(TMP, 'git', ['init', '-q', '--bare', '-b', 'main', remote]);
+  sh(root, 'git', ['remote', 'add', 'origin', remote]);
+  sh(root, 'git', ['push', '-q', 'origin', 'main']);
+  for (const t of [
+    'ui-bridge-headless-v0.9.0',
+    'ui-bridge-v0.84.0',
+    'ui-bridge-server-v0.10.0',
+    'ui-bridge-python-v0.5.0',
+    ...extraTags,
+  ]) {
+    sh(root, 'git', ['tag', t]);
+    sh(root, 'git', ['push', '-q', 'origin', `refs/tags/${t}`]);
+  }
+  fragment(root, 'headless.md', ['"@qontinui/ui-bridge-headless": minor']);
+  fragment(root, 'sdk.md', ['"@qontinui/ui-bridge": minor', '"@qontinui/ui-bridge-server": patch']);
+  sh(root, 'git', ['push', '-q', 'origin', 'main']);
+
+  sh(root, 'git', ['checkout', '-q', '-b', 'release-pr']);
+  apply(root);
+  const head = commitAll(
+    root,
+    'chore(release): @qontinui/ui-bridge@0.85.0, @qontinui/ui-bridge-headless@0.10.0, @qontinui/ui-bridge-server@0.10.1'
+  );
+  sh(root, 'git', ['push', '-q', 'origin', 'release-pr']);
+
+  sh(root, 'git', ['checkout', '-q', 'main']);
+  writeFileSync(path.join(root, 'NOTES.md'), 'unrelated\n');
+  commitAll(root, 'docs: an unrelated land');
+  sh(root, 'git', ['cherry-pick', head]);
+  const landed = gitOut(root, 'rev-parse', 'HEAD');
+  sh(root, 'git', ['push', '-q', 'origin', 'main']);
+
+  const fake = path.join(TMP, 'fake-view.mjs');
+  writeFileSync(
+    fake,
+    "const a = process.argv.slice(2); if (a[1] === 'version') console.log(a[0].slice(a[0].lastIndexOf('@') + 1)); process.exit(0);\n"
+  );
+  const env = {
+    RELEASE_NPM_VIEW: `${process.execPath} ${fake}`,
+    RELEASE_PYPI_VIEW: `${process.execPath} ${fake}`,
+    RELEASE_POLL_SECS: '0',
+    RELEASE_WAIT_SECS: '5',
+  };
+  return { root, remote, head, landed, env };
+}
+
+function remoteTags(remote) {
+  const out = new Map();
+  for (const line of gitOut(TMP, 'ls-remote', '--tags', remote).split('\n').filter(Boolean)) {
+    const [sha, ref] = line.split('\t');
+    out.set(ref.replace('refs/tags/', ''), sha);
+  }
+  return out;
+}
+
+test(
+  '9',
+  'tag: release commit found by content after a rebase-land, pre-cutover reported, dependency order, refusal',
+  () => {
+    const { root, remote, head, landed, env } = tagFixture('case9');
+    assert.notEqual(head, landed, 'the fixture did not rewrite the sha');
+    const tagsBefore = remoteTags(remote);
+
+    const dry = release(root, ['tag', '--dry-run'], env);
+    assert.equal(dry.status, 0, `dry-run exited ${dry.status}: ${dry.stderr}`);
+    assert.deepEqual(remoteTags(remote), tagsBefore, 'dry-run pushed a tag');
+
+    const r = release(root, ['tag'], env);
+    assert.equal(r.status, 0, `tag exited ${r.status}: ${r.stderr}${r.stdout}`);
+    const tags = remoteTags(remote);
+    for (const t of [
+      'ui-bridge-headless-v0.10.0',
+      'ui-bridge-v0.85.0',
+      'ui-bridge-server-v0.10.1',
+    ]) {
+      assert.equal(tags.get(t), landed, `${t} is not at the landed release commit`);
+    }
+    assert.match(r.stdout, /untagged-pre-cutover {2}create-ui-bridge-wrapper-v0\.1\.0/);
+    assert.equal(tags.has('create-ui-bridge-wrapper-v0.1.0'), false);
+    const pushed = [...r.stdout.matchAll(/^pushed {2}(\S+)/gm)].map((m) => m[1]);
+    assert.deepEqual(pushed, [
+      'ui-bridge-headless-v0.10.0',
+      'ui-bridge-v0.85.0',
+      'ui-bridge-server-v0.10.1',
+    ]);
+    assert.match(
+      r.stdout,
+      /ui-bridge-server-v0\.10\.1 at [0-9a-f]{12}: @qontinui\/ui-bridge-server@0\.10\.1 read back on npm/
+    );
+
+    assert.equal(release(root, ['tag'], env).status, 6, 'a second run found something to tag');
+
+    // A version not above the package's highest existing tag is refused, and nothing is pushed.
+    const refused = tagFixture('case9-refuse', ['ui-bridge-v0.90.0']);
+    const before = remoteTags(refused.remote);
+    const rr = release(refused.root, ['tag'], refused.env);
+    assert.equal(rr.status, 4, `refusal exited ${rr.status}: ${rr.stderr}`);
+    assert.match(
+      rr.stderr,
+      /ui-bridge-v0\.85\.0 is not above the highest existing tag ui-bridge-v0\.90\.0/
+    );
+    assert.deepEqual(remoteTags(refused.remote), before);
+  }
+);
+
+// ---------------------------------------------------------------- verdict
+
+rmSync(TMP, { recursive: true, force: true });
+const missing = CASES.filter((c) => !ran.includes(c));
+const extra = ran.filter((c) => !CASES.includes(c));
+if (missing.length || extra.length || ran.length !== CASES.length) {
+  console.error(
+    `case list mismatch: missing [${missing.join(', ')}], unlisted [${extra.join(', ')}]`
+  );
+  failed += 1;
+}
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed > 0 || passed !== CASES.length ? 1 : 0);
