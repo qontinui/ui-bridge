@@ -862,3 +862,39 @@ describe('scrollIntoView reads smooth one way on both doors', () => {
     }
   );
 });
+
+// `sendKeys` waits `delay` ms after each key, as the executor's
+// `performSendKeys` does. The relay did not read `delay`, so it sent every key
+// at once.
+describe('sendKeys reads delay one way on both doors', () => {
+  it('a sendKeys with a delay spaces its keys by that delay on both doors', async () => {
+    const pad = visible(document.createElement('div'));
+    getGlobalRegistry().registerElement('pad', pad, { type: 'generic' });
+
+    const sent = await onBothDoors(async (door) => {
+      // Bound to this door's run only: the next door sends to the same element.
+      const run = new AbortController();
+      const downs: number[] = [];
+      pad.addEventListener('keydown', () => downs.push(performance.now()), {
+        signal: run.signal,
+      });
+      const result = await DOORS[door]('pad', {
+        action: 'sendKeys',
+        params: { keys: ['a', 'b', 'c'], delay: 40 },
+      });
+      run.abort();
+      const gaps = downs.slice(1).map((at, i) => at - downs[i]);
+      // A timer may fire a millisecond or two early; nothing sent at once is
+      // anywhere near 30ms apart.
+      return {
+        success: result.success,
+        error: result.error,
+        keys: downs.length,
+        spaced: gaps.every((gap) => gap >= 30),
+      };
+    });
+
+    const spaced = { success: true, keys: 3, spaced: true };
+    expect(sent).toEqual({ executor: spaced, relay: spaced });
+  });
+});

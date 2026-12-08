@@ -10,7 +10,7 @@ The React relay also refuses what the executor refuses, with the executor's mess
 
 A native `<select>` runs one arm on both doors. The React relay now reads `byLabel` (match the option's text), `additive` (keep what is selected) and an array `value` (select every option it names on a `<select multiple>`), which it ignored, and fires `input` and then `change`, or calls the element's React `onChange` in their place, as the HTTP executor does; it fired `change` alone. On a `<select multiple>` the HTTP executor now keeps every option an array or an `additive` select names: its last step assigned `value`, which deselects every other option, so only the last match stayed selected.
 
-The React relay's `scroll` reads its params as the HTTP executor does: `toElement` (scroll the element a CSS selector matches into view; a selector that matches nothing is refused), else `position` (an absolute scroll offset), else `deltaX` / `deltaY`, else `direction` and `amount`. It ignored `toElement` and `position`.
+The React relay's `scroll` reads its params as the HTTP executor does: `toElement` (scroll the element a CSS selector matches into view; a selector that matches nothing is refused), else `position` (an absolute scroll offset), else `deltaX` / `deltaY`, else `direction` and `amount`. It ignored `toElement` and `position`. Its `sendKeys` waits `delay` ms after each key, as the HTTP executor's does; it ignored `delay` and sent every key at once.
 
 Breaking in this release:
 
