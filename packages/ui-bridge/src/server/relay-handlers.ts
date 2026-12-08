@@ -34,6 +34,7 @@ import {
   type SnapshotCacheScope,
 } from './live-answer';
 import { fitMediaOverrideBudget } from '../control/media-override-budget';
+import { elementActionParams } from '../control/element-action-params';
 import {
   componentCaptureRefusalEnvelope,
   parseComponentCaptureRefusal,
@@ -1744,7 +1745,10 @@ export function createRelayHandlers(
       // codes rather than the canonical-UB family bucket. These codes are
       // contract surface (manual-test report + docs reference them by name).
       if (request && (request as { action?: string }).action === 'type') {
-        const params = (request as { params?: Record<string, unknown> }).params;
+        // The params the tab will run with: `params`, with the request's flat
+        // root fields folded in (`elementActionParams`), so a root `text` is
+        // the `text` param it is on every door.
+        const params = elementActionParams(request);
         const hasText = params != null && typeof params['text'] === 'string';
         const hasValue = params != null && typeof params['value'] === 'string';
         if (!hasText) {

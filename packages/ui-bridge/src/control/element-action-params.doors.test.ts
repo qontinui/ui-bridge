@@ -1,0 +1,343 @@
+/**
+ * An element action's flat request fields, read one way on both SDK doors:
+ * plan `2026-12-08-ui-bridge-drag-reads-its-flat-request-fields-one-way-on-both-doors`,
+ * Phase 1.
+ *
+ * A request carries an action's fields in `params`, the documented spelling,
+ * or at the request root, the "flat format". The HTTP executor
+ * (`DefaultActionExecutor.executeAction`) and the React relay
+ * (`executeCommand('executeElementAction', …)`) both read the flat format, and
+ * they used to read it differently:
+ *   - a drag's root fields: the executor copied eight under `params`, so
+ *     `params` won; the relay copied ten over it, so the root won;
+ *   - `stepDelay` was read at the root by the relay only, `modifiers` by
+ *     neither, and the relay alone dropped on a `targetId`;
+ *   - the relay alone read a root `text` (`type`), and its `setValue` and
+ *     native `select` read a root `value` first, or alone.
+ *
+ * One rule now holds on both doors (`./element-action-params.ts`): every root
+ * key that is not a request field, a routing key or an addressing key is a
+ * param, and a key already in `params` keeps its `params` value.
+ *
+ * Like `core/param-gate.doors.test.ts`, this file observes the doors and does
+ * not import the reader, so on a tree without one it fails by its assertions
+ * rather than by an import error.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
+import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
+import { CommandRelay } from '../server/command-relay';
+import { createRelayHandlers } from '../server/relay-handlers';
+import { DefaultActionExecutor } from './action-executor';
+import { performDragSequence } from './drag-sequence';
+
+// The drag sequence runs as it always does; the spy records the options each
+// door hands it. Both doors import this one module, so both are observed.
+vi.mock('./drag-sequence', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./drag-sequence')>();
+  return { ...actual, performDragSequence: vi.fn(actual.performDragSequence) };
+});
+
+// jsdom has no DragEvent; the sequence builds the HTML5 events only where one exists.
+if (typeof (globalThis as { DragEvent?: unknown }).DragEvent === 'undefined') {
+  (globalThis as { DragEvent?: unknown }).DragEvent = class DragEvent extends MouseEvent {};
+}
+
+const HTML5 = ['dragstart', 'dragover', 'drop', 'dragend'];
+
+/** A one-step drag with no waits, so a test spends no time in the sequence's sleeps. */
+const QUICK = { steps: 1, holdDelay: 0, releaseDelay: 0 };
+
+const DRAG_NEEDS_A_TARGET = 'Drag requires either target or targetPosition';
+
+const emptyBridge: BridgeAccess = {
+  elements: [],
+  getElement: () => undefined,
+  components: [],
+  workflows: [],
+};
+
+type Outcome = Record<string, unknown> & { success?: boolean; error?: string; code?: string };
+
+type Door = 'executor' | 'relay';
+
+/** Each SDK door, reached the way a caller reaches it, with the same request. */
+const DOORS: Record<Door, (id: string, request: Record<string, unknown>) => Promise<Outcome>> = {
+  executor: async (id, request) =>
+    (await new DefaultActionExecutor(getGlobalRegistry()).executeAction(
+      id,
+      request as never
+    )) as unknown as Outcome,
+  relay: async (id, request) =>
+    (await executeCommand('executeElementAction', { id, request }, emptyBridge)) as Outcome,
+};
+
+/** Runs `observe` on the executor, then on the relay, and answers both, keyed by door. */
+async function onBothDoors<T>(observe: (door: Door) => Promise<T>): Promise<Record<Door, T>> {
+  return { executor: await observe('executor'), relay: await observe('relay') };
+}
+
+/** jsdom has no layout: stub `offsetParent` so the relay's render gate passes. */
+function visible<T extends HTMLElement>(el: T): T {
+  Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
+  document.body.appendChild(el);
+  return el;
+}
+
+// Every document listener a test adds is bound to this, so none leaks into the next test.
+let listeners = new AbortController();
+
+/** Records, in order, each of `types` dispatched anywhere in the document. */
+function record(types: readonly string[]): string[] {
+  const seen: string[] = [];
+  for (const type of types) {
+    document.addEventListener(type, () => seen.push(type), { signal: listeners.signal });
+  }
+  return seen;
+}
+
+/** Every relay `relayRunningTheDispatcher()` built, destroyed after each test. */
+const relays: CommandRelay[] = [];
+
+/** A relay whose tab answers every command by running the real dispatcher. */
+function relayRunningTheDispatcher(): CommandRelay {
+  const prefix = `__uiBridgeTest_${Math.random().toString(36).slice(2, 10)}`;
+  const relay = new CommandRelay({ globalPrefix: prefix, proactiveSnapshot: false });
+  relays.push(relay);
+  relay.subscribeToCommands((cmd) => {
+    void executeCommand(cmd.action, cmd.payload as Record<string, unknown>, emptyBridge).then(
+      (result) => relay.resolveCommand(cmd.commandId, result, 'tab-a')
+    );
+  }, 'tab-a');
+  return relay;
+}
+
+beforeEach(() => {
+  vi.mocked(performDragSequence).mockClear();
+  getGlobalRegistry().registerElement('drag-src', visible(document.createElement('div')), {
+    type: 'generic',
+  });
+});
+
+afterEach(() => {
+  for (const relay of relays.splice(0)) relay.destroy();
+  listeners.abort();
+  listeners = new AbortController();
+  resetGlobalRegistry();
+  document.body.innerHTML = '';
+});
+
+describe('a drag reads its flat fields one way on both doors', () => {
+  it('reads a field sent at the root and in params the same way on the executor and the relay', async () => {
+    const seen = await onBothDoors(async (door) => {
+      const events = record(['mousedown', ...HTML5]);
+      const result = await DOORS[door]('drag-src', {
+        action: 'drag',
+        html5: false,
+        params: { html5: true, targetPosition: { x: 40, y: 40 }, ...QUICK },
+      });
+      return { success: result.success, error: result.error, events: [...events] };
+    });
+
+    // `params` wins on both doors, so both add the HTML5 drag events.
+    const ran = { success: true, events: ['mousedown', ...HTML5] };
+    expect(seen).toEqual({ executor: ran, relay: ran });
+  });
+
+  it.each([
+    ['stepDelay', 7],
+    ['modifiers', { shift: true }],
+  ])(
+    'a drag with only a root %s reaches performDragSequence with it on both doors',
+    async (field, value) => {
+      const reached = await onBothDoors(async (door) => {
+        vi.mocked(performDragSequence).mockClear();
+        const result = await DOORS[door]('drag-src', {
+          action: 'drag',
+          [field]: value,
+          params: { targetPosition: { x: 5, y: 5 }, ...QUICK },
+        });
+        const options = vi
+          .mocked(performDragSequence)
+          .mock.calls.map(([, opts]) => (opts as Record<string, unknown> | undefined)?.[field]);
+        return { success: result.success, error: result.error, options };
+      });
+
+      const ran = { success: true, options: [value] };
+      expect(reached).toEqual({ executor: ran, relay: ran });
+    }
+  );
+
+  it.each([
+    ['at the root', { targetId: 'drop-zone', params: { ...QUICK } }],
+    ['in params', { params: { targetId: 'drop-zone', ...QUICK } }],
+  ])(
+    'a drag that names its target only as targetId %s fails on both doors',
+    async (_where, spelling) => {
+      // The element exists, so only a reader that still knows `targetId` could drop on it.
+      getGlobalRegistry().registerElement('drop-zone', visible(document.createElement('div')), {
+        type: 'generic',
+      });
+
+      const outcomes = await onBothDoors(async (door) => {
+        const result = await DOORS[door]('drag-src', { action: 'drag', ...spelling });
+        return { success: result.success, error: result.error };
+      });
+
+      const refused = { success: false, error: expect.stringContaining(DRAG_NEEDS_A_TARGET) };
+      expect(outcomes).toEqual({ executor: refused, relay: refused });
+    }
+  );
+});
+
+describe('the value and text verbs read params first on both doors', () => {
+  it('a setValue with a root value and a different params.value sets the params value on both doors', async () => {
+    const field = visible(document.createElement('input'));
+    getGlobalRegistry().registerElement('field', field, { type: 'input' });
+
+    const set = await onBothDoors(async (door) => {
+      field.value = '';
+      const result = await DOORS[door]('field', {
+        action: 'setValue',
+        value: 'a',
+        params: { value: 'b' },
+      });
+      return { success: result.success, error: result.error, value: field.value };
+    });
+
+    const wroteB = { success: true, value: 'b' };
+    expect(set).toEqual({ executor: wroteB, relay: wroteB });
+  });
+
+  it('a native <select> given only params.value is set to it over the relay', async () => {
+    const select = visible(document.createElement('select'));
+    for (const value of ['one', 'two']) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = value;
+      select.appendChild(option);
+    }
+    getGlobalRegistry().registerElement('pick', select, { type: 'select' });
+
+    const picked = await onBothDoors(async (door) => {
+      select.value = 'one';
+      const result = await DOORS[door]('pick', { action: 'select', params: { value: 'two' } });
+      return { success: result.success, error: result.error, value: select.value };
+    });
+
+    // The executor's `performSelect` always read `params.value`; the relay now does too.
+    const pickedTwo = { success: true, value: 'two' };
+    expect(picked).toEqual({ executor: pickedTwo, relay: pickedTwo });
+  });
+
+  it("a type with only a root text types it on both doors, and the server relay's pre-check passes it on", async () => {
+    const field = visible(document.createElement('input'));
+    getGlobalRegistry().registerElement('field', field, { type: 'input' });
+
+    const typed = await onBothDoors(async (door) => {
+      field.value = '';
+      const result = await DOORS[door]('field', { action: 'type', text: 'hi' });
+      return { success: result.success, error: result.error, value: field.value };
+    });
+    const wroteHi = { success: true, value: 'hi' };
+    expect(typed).toEqual({ executor: wroteHi, relay: wroteHi });
+
+    // The server relay checks `type` for a `text` param before it relays the
+    // request. A root `text` is a param, so the check lets it through.
+    field.value = '';
+    const handlers = createRelayHandlers(relayRunningTheDispatcher());
+    const relayed = await handlers.executeElementAction('field', {
+      action: 'type',
+      text: 'hi',
+    } as never);
+    expect({
+      success: relayed.success,
+      code: relayed.code,
+      error: relayed.error,
+      value: field.value,
+    }).toEqual({ success: true, value: 'hi' });
+  });
+});
+
+describe('the fold itself', () => {
+  /** Registers `pane` with a custom `write` action whose handler records its params. */
+  function paneRecordingParams(): unknown[] {
+    const received: unknown[] = [];
+    getGlobalRegistry().registerElement('pane', visible(document.createElement('div')), {
+      type: 'custom',
+      customActions: {
+        write: {
+          id: 'write',
+          handler: (params) => {
+            received.push(params);
+            return { ok: true };
+          },
+        },
+      },
+    });
+    return received;
+  }
+
+  it('leaves request fields, routing keys and addressing keys out of params, and folds every other root key in, on both doors', async () => {
+    const received = paneRecordingParams();
+
+    const seen = await onBothDoors(async (door) => {
+      received.length = 0;
+      const result = await DOORS[door]('pane', {
+        action: 'write',
+        params: { data: 'x' },
+        // A param sent at the root.
+        note: 'flat',
+        // Request fields: each is read by its own name, never as a param. The
+        // wait asks for nothing, so it is met at once, and the snapshot id is
+        // one no SDK minted, so the freshness check reads it as indeterminate
+        // and the action still runs.
+        waitOptions: { visible: false, enabled: false, timeout: 500 },
+        fromSnapshotId: 'cited-elsewhere',
+        // A routing key and an addressing key.
+        targetTabId: 'tab-a',
+        elementId: 'pane',
+      });
+      return { success: result.success, error: result.error, params: received[0] };
+    });
+
+    const folded = { success: true, params: { data: 'x', note: 'flat' } };
+    expect(seen).toEqual({ executor: folded, relay: folded });
+  });
+
+  it('folds a root "__proto__" key as an own param, never as the params\' prototype, on both doors', async () => {
+    const received = paneRecordingParams();
+    // JSON.parse defines "__proto__" as an OWN key, as a CLI reading NDJSON does.
+    const request = (): Record<string, unknown> =>
+      JSON.parse('{"action":"write","__proto__":{"data":"injected"}}') as Record<string, unknown>;
+
+    const seen = await onBothDoors(async (door) => {
+      received.length = 0;
+      const result = await DOORS[door]('pane', request());
+      const params = received[0] as Record<string, unknown> | undefined;
+      return {
+        success: result.success,
+        error: result.error,
+        isObject: typeof params === 'object' && params !== null,
+        prototypeIsObject:
+          typeof params === 'object' && params !== null
+            ? Object.getPrototypeOf(params) === Object.prototype
+            : undefined,
+        data: params?.data,
+        ownProto:
+          typeof params === 'object' && params !== null
+            ? Object.getOwnPropertyDescriptor(params, '__proto__')?.value
+            : undefined,
+      };
+    });
+
+    const safe = {
+      success: true,
+      isObject: true,
+      prototypeIsObject: true,
+      ownProto: { data: 'injected' },
+    };
+    expect(seen).toEqual({ executor: safe, relay: safe });
+  });
+});

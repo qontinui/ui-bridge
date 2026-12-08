@@ -156,6 +156,7 @@ import type { SemanticSnapshotManager } from '../ai/semantic-snapshot';
 import type { SemanticSnapshot } from '../ai/types';
 import type { ComponentSignatureArms, SignatureLookup } from './effect-signatures';
 import { performDragSequence } from './drag-sequence';
+import { elementActionParams } from './element-action-params';
 import {
   describeUnknownAction,
   unknownActionContext,
@@ -1620,31 +1621,10 @@ export class DefaultActionExecutor implements ActionExecutor {
       // Capture UI state before action for impact assessment
       this.impactAssessor?.captureBeforeState();
 
-      // Execute the action.
-      // For drag, accept params from either request.params or the request root (flat format).
-      // Other actions already use flat params at the root, so drag should be consistent.
-      let actionParams = request.params;
-      if (request.action === 'drag') {
-        const req = request as unknown as Record<string, unknown>;
-        const dragRootFields: Record<string, unknown> = {};
-        for (const key of [
-          'targetPosition',
-          'target',
-          'targetOffset',
-          'sourceOffset',
-          'steps',
-          'holdDelay',
-          'releaseDelay',
-          'html5',
-        ]) {
-          if (req[key] !== undefined) {
-            dragRootFields[key] = req[key];
-          }
-        }
-        if (Object.keys(dragRootFields).length > 0) {
-          actionParams = { ...dragRootFields, ...request.params };
-        }
-      }
+      // Execute the action with the params every verb arm reads: `params`, with
+      // the request's flat root fields folded in, the same way as on the relay
+      // (`./element-action-params`).
+      const actionParams = elementActionParams(request);
       // D3 effect calculus: when enabled AND a signature resolves for this
       // (action, element), wrap the execution in a predict-then-verify cycle.
       // Default-off and signature-gated, so the common path is unchanged. The

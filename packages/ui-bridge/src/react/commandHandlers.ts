@@ -132,6 +132,7 @@ import {
   type GeometryRegisteredElement,
 } from '../core/geometry-element';
 import { performDragSequence } from '../control/drag-sequence';
+import { elementActionParams } from '../control/element-action-params';
 import { pageScrollContainer, pageViewportContext } from '../control/page-scroll-container';
 import {
   NO_SCROLL_EFFECT,
@@ -1763,26 +1764,26 @@ async function buildRelayChangeTracker(
         { instruction, skipSettle: true },
         bridgeNow()
       )) as NLActionResponse,
-    // The `executeElementAction` arm reads BOTH request shapes: the flat keys
-    // (`request.text`, `request.value`, `request.clear`, `request.fromSnapshotId`)
-    // and the nested bag (`request.params` — every registered custom action's
-    // handler argument, and the built-in `sendKeys` / `scroll` /
-    // `scrollIntoView` / `rightClick` / `middleClick` / `select.byLabel` reads).
-    // Carrying only the flat spread handed a custom action `undefined`, so
-    // send both. The flat spread is deliberate: it is how `text` / `value` /
-    // `clear` reach the built-ins and how a `fromSnapshotId` param reaches the
-    // stale-snapshot gate on this path. `params` is written after the spread
-    // so a param of that name cannot replace the bag, and `action` last so a
-    // param of that name cannot retarget the verb.
+    // The action goes to the `executeElementAction` arm in the documented
+    // spelling: `action`, and the params bag whole. Every arm reads `params`
+    // (`../control/element-action-params`), and a registered custom action's
+    // handler receives the bag itself, so nothing else needs to be at the
+    // request root. Nothing is spread there either, so a param named `params`
+    // cannot replace the bag and a param named `action` cannot retarget the
+    // verb. The one field lifted out of the bag is `fromSnapshotId`: it is a
+    // request field, which the stale-snapshot gate reads at the request root
+    // and never in `params`, and a ChangeTracker request carries it as a param.
     executeElementAction: async (elementId, request) =>
       executeCommand(
         'executeElementAction',
         {
           id: elementId,
           request: {
-            ...request.params,
-            ...(request.params !== undefined ? { params: request.params } : {}),
             action: request.action,
+            ...(request.params !== undefined ? { params: request.params } : {}),
+            ...(request.params?.fromSnapshotId !== undefined
+              ? { fromSnapshotId: request.params.fromSnapshotId }
+              : {}),
           },
           skipSettle: true,
         },
@@ -2315,7 +2316,12 @@ export async function executeCommand(
           ELEMENT_ACTION_PAYLOAD_SHAPE
         );
       }
-      const { id, request } = parsed;
+      const { id } = parsed;
+      // Every arm below reads `params` only: the request's `params` with its
+      // flat root fields folded in, the same way as on the HTTP executor
+      // (`../control/element-action-params`). A new object, so the caller's
+      // request is never written to.
+      const request = { ...parsed.request, params: elementActionParams(parsed.request) };
 
       // Opt-in stale-snapshot precondition, on the INJECTED/RELAY path.
       //
@@ -2744,8 +2750,8 @@ export async function executeCommand(
             const arm = typeArm(dom);
             if (!arm.ok)
               return refuse(createKindRefusalFailure(id, request.action, arm, startTime));
-            const text = (request.params?.text as string) || request.text || '';
-            arm.apply(text, Boolean(request.params?.clear || request.clear));
+            const text = (request.params?.text as string) || '';
+            arm.apply(text, Boolean(request.params?.clear));
             break;
           }
           case 'clear': {
@@ -2761,7 +2767,7 @@ export async function executeCommand(
             const arm = setValueArm(dom);
             if (!arm.ok)
               return refuse(createKindRefusalFailure(id, request.action, arm, startTime));
-            arm.apply(request.value || (request.params?.value as string) || '');
+            arm.apply((request.params?.value as string) || '');
             break;
           }
           case 'autocomplete': {
@@ -2793,7 +2799,7 @@ export async function executeCommand(
             if (!arm.ok)
               return refuse(createKindRefusalFailure(id, request.action, arm, startTime));
             if (arm.arm === 'native') {
-              arm.control.value = request.value || '';
+              arm.control.value = (request.params?.value as string) || '';
               arm.control.dispatchEvent(new Event('change', { bubbles: true }));
             } else {
               // A Radix/shadcn `<SelectTrigger>` is a `<button role="combobox">`.
@@ -2803,7 +2809,7 @@ export async function executeCommand(
               // payload advertised a contract only one of the two action paths
               // honoured. Both now call one implementation.
               const outcome = await comboboxSelect(dom, {
-                value: (request.value ?? (request.params?.value as string)) as string,
+                value: request.params?.value as string,
                 byLabel: request.params?.byLabel as boolean | undefined,
               });
               if (!outcome.ok) {
@@ -2922,30 +2928,10 @@ export async function executeCommand(
             break;
           }
           case 'drag': {
-            // Accept params from either request.params or the request root (flat format)
-            const req = request as unknown as Record<string, unknown>;
-            const dragParams = {
-              ...(req.params as Record<string, unknown> | undefined),
-              ...Object.fromEntries(
-                [
-                  'targetPosition',
-                  'target',
-                  'targetId',
-                  'targetOffset',
-                  'sourceOffset',
-                  'steps',
-                  'stepDelay',
-                  'holdDelay',
-                  'releaseDelay',
-                  'html5',
-                ]
-                  .filter((k) => req[k] !== undefined)
-                  .map((k) => [k, req[k]])
-              ),
-            } as DragAction & { targetId?: string };
-            const { targetId, ...dragOptions } = dragParams;
-            const dragTarget =
-              dragOptions.target ?? (targetId ? { elementId: targetId } : undefined);
+            // The flat root fields are already in `params`, folded the same
+            // way as on the executor; the target is `target` alone, as there.
+            const dragOptions = (request.params ?? {}) as DragAction;
+            const dragTarget = dragOptions.target;
             // A geometry drop target has no node to drop onto (its `element`
             // is the host canvas): refused before anything is dispatched, as
             // the executor refuses it. The target is resolved only when no
@@ -2971,11 +2957,7 @@ export async function executeCommand(
             // HTML5 events this path always sent.
             await performDragSequence(
               dom as HTMLElement,
-              {
-                ...dragOptions,
-                target: dragTarget,
-                html5: dragOptions.html5 ?? true,
-              },
+              { ...dragOptions, html5: dragOptions.html5 ?? true },
               (t) => {
                 if (t.elementId) {
                   const registered = getElement(t.elementId)?.element as HTMLElement | undefined;

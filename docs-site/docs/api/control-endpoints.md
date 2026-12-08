@@ -197,6 +197,19 @@ Execute an action on an element.
 }
 ```
 
+A param may also be sent at the request root, beside `action`, instead of
+inside `params`: `{"action": "type", "text": "Hello World", "clear": true}`
+sends the same `text` and `clear` as the body above. A root key is read as the
+param of that name unless it is one of the request's own fields (the keys
+`ControlActionRequest` declares, such as `waitOptions` and `fromSnapshotId`);
+the HTTP executor and the React relay also leave out a tab key (`tabId`,
+`targetTabId`) and the element's id (`id`, `elementId`). When a param is sent in
+both places, the `params` value is used. The HTTP executor, the React relay and
+the runner's control route (`POST /ui-bridge/control/element/:id/action`) read
+every action's request this way. A `drag` names its drop target with `target`
+or `targetPosition`: the React relay no longer reads a `targetId`, which the
+HTTP executor never read.
+
 **Response:**
 
 ```json
