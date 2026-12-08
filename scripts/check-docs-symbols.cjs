@@ -208,6 +208,9 @@ const DOC_SURFACES = [
   { kind: 'tree', at: path.join(REPO_ROOT, 'docs') },
   { kind: 'file', at: path.join(REPO_ROOT, 'README.md') },
   { kind: 'file', at: path.join(REPO_ROOT, 'CONTRIBUTING.md') },
+  // The release workflow guide: contributors author .changeset fragments from
+  // it, and its fenced examples are the copy they paste.
+  { kind: 'file', at: path.join(REPO_ROOT, '.changeset', 'README.md') },
   // The whole `packages/` tree, not just `packages/*\/README.md`. For a
   // published package its README IS its npm page — a reader on npmjs.com told
   // to install a name that does not exist is the loudest possible instance of
