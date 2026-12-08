@@ -439,3 +439,173 @@ describe("the relay's type and sendKeys write what the executor writes", () => {
     }
   );
 });
+
+// The relay refuses what the executor refuses: a request it cannot carry out
+// is answered with the executor's own message, never a success that wrote
+// nothing, and `type` clears only on `clear === true`, as the executor does.
+describe('the relay refuses what the executor refuses', () => {
+  /** Runs `request` against `id` on both doors, `reset()` before each and `read()` after. */
+  async function outcomeOnBothDoors(
+    id: string,
+    request: Record<string, unknown>,
+    reset: () => void,
+    read: () => string
+  ) {
+    return onBothDoors(async (door) => {
+      reset();
+      const result = await DOORS[door](id, request);
+      return { success: result.success, error: result.error, value: read() };
+    });
+  }
+
+  it.each([
+    ['no value', {}],
+    ['a null value', { value: null }],
+  ])(
+    'a native <select> sent %s is refused on both doors, with one message, and keeps its selection',
+    async (_shape, params) => {
+      const select = visible(document.createElement('select'));
+      for (const value of ['one', 'two']) {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = value;
+        select.appendChild(option);
+      }
+      getGlobalRegistry().registerElement('pick', select, { type: 'select' });
+
+      const picked = await outcomeOnBothDoors(
+        'pick',
+        { action: 'select', params },
+        () => {
+          select.value = 'two';
+        },
+        () => select.value
+      );
+
+      const refused = {
+        success: false,
+        error: expect.stringContaining("select action requires a 'value' parameter"),
+        value: 'two',
+      };
+      expect(picked).toEqual({ executor: refused, relay: refused });
+      expect(picked.relay.error).toBe(picked.executor.error);
+    }
+  );
+
+  it('a combobox sent no value is refused on both doors with the same message', async () => {
+    const trigger = visible(document.createElement('button'));
+    trigger.setAttribute('role', 'combobox');
+    getGlobalRegistry().registerElement('combo', trigger, { type: 'select' });
+
+    const picked = await onBothDoors(async (door) => {
+      const result = await DOORS[door]('combo', { action: 'select', params: {} });
+      return { success: result.success, error: result.error };
+    });
+
+    const refused = {
+      success: false,
+      error: expect.stringContaining("select action requires a 'value' parameter"),
+    };
+    expect(picked).toEqual({ executor: refused, relay: refused });
+  });
+
+  it.each([
+    ['no value', {}],
+    ['a text instead of a value', { text: 'x' }],
+  ])(
+    'a setValue sent %s is refused on both doors, with one message, and writes nothing',
+    async (_shape, params) => {
+      const field = visible(document.createElement('input'));
+      getGlobalRegistry().registerElement('field', field, { type: 'input' });
+
+      const set = await outcomeOnBothDoors(
+        'field',
+        { action: 'setValue', params },
+        () => {
+          field.value = 'kept';
+        },
+        () => field.value
+      );
+
+      const refused = {
+        success: false,
+        error: expect.stringContaining('setValue requires a "value" parameter'),
+        value: 'kept',
+      };
+      expect(set).toEqual({ executor: refused, relay: refused });
+      expect(set.relay.error).toBe(set.executor.error);
+    }
+  );
+
+  it('a setValue of 0 writes "0" on both doors, as a value it carries', async () => {
+    const field = visible(document.createElement('input'));
+    getGlobalRegistry().registerElement('field', field, { type: 'input' });
+
+    const set = await outcomeOnBothDoors(
+      'field',
+      { action: 'setValue', params: { value: 0 } },
+      () => {
+        field.value = 'kept';
+      },
+      () => field.value
+    );
+
+    const written = { success: true, value: '0' };
+    expect(set).toEqual({ executor: written, relay: written });
+  });
+
+  it.each([
+    ['no keys and no text', {}],
+    ['an empty keys array', { keys: [] }],
+    ['keys that are neither an array nor a string', { keys: 42 }],
+    ['an empty keys string and an empty text', { keys: '', text: '' }],
+  ])(
+    'a sendKeys with %s, so nothing to send, is refused on both doors with one message',
+    async (_shape, params) => {
+      const field = visible(document.createElement('input'));
+      getGlobalRegistry().registerElement('field', field, { type: 'input' });
+      const sent = record(['keydown']);
+
+      const keyed = await outcomeOnBothDoors(
+        'field',
+        { action: 'sendKeys', params },
+        () => {
+          field.value = 'kept';
+        },
+        () => field.value
+      );
+
+      const refused = {
+        success: false,
+        error: expect.stringContaining("sendKeys action requires a non-empty 'keys' array"),
+        value: 'kept',
+      };
+      expect(keyed).toEqual({ executor: refused, relay: refused });
+      expect(keyed.relay.error).toBe(keyed.executor.error);
+      expect(sent).toEqual([]);
+    }
+  );
+
+  it.each([
+    ['the string "true"', 'true'],
+    ['1', 1],
+  ])(
+    'a type whose clear is %s, which is not true, appends on both doors',
+    async (_shape, clear) => {
+      const field = visible(document.createElement('input'));
+      getGlobalRegistry().registerElement('field', field, { type: 'input' });
+
+      const typed = await outcomeOnBothDoors(
+        'field',
+        { action: 'type', params: { text: 'c', clear } },
+        () => {
+          field.value = 'ab';
+        },
+        () => field.value
+      );
+
+      const appended = { success: true, value: 'abc' };
+      expect(typed).toEqual({ executor: appended, relay: appended });
+    }
+  );
+});
