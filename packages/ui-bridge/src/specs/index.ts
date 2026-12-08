@@ -336,6 +336,35 @@ export type {
   FingerprintDistanceComponent,
   FingerprintUnknownReason,
 } from './style-fingerprint';
+// The two routes' bodies and answers (pure, shared with ui-bridge-native) and
+// their DOM live capture (shared by the server handlers and the relay).
+export {
+  parseCompareBody,
+  parseFingerprintBody,
+  answerDesignCompare,
+  answerStyleFingerprint,
+  stripCompareLabels,
+  DEFAULT_LIVE_MAX_ELEMENTS,
+  DESIGN_COMPARE_ROUTE,
+  STYLE_FINGERPRINT_ROUTE,
+} from './design-compare-body';
+export type {
+  CompareBody,
+  FingerprintBody,
+  ParsedCompareSide,
+  LiveSideSpec,
+  LiveCaptureReport,
+  LiveCapturer,
+  CompareSideCapture,
+  DesignCompareResponse,
+  StyleFingerprintResponse,
+} from './design-compare-body';
+export {
+  captureCompareSnapshot,
+  compareRegisteredDesigns,
+  fingerprintRegistered,
+} from './design-compare-request';
+export type { CompareCaptureOptions } from './design-compare-request';
 
 // Quality evaluator types
 export type {

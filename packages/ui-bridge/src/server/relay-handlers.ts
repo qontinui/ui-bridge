@@ -3008,6 +3008,14 @@ export function createRelayHandlers(
       return relayCommand('diffDesignTokens', request ?? {}, ctxOpts(context));
     },
 
+    async compareDesigns(request, context) {
+      return relayCommand('compareDesigns', request ?? {}, ctxOpts(context));
+    },
+
+    async styleFingerprint(request, context) {
+      return relayCommand('styleFingerprint', request ?? {}, ctxOpts(context));
+    },
+
     // ========================================================================
     // Quality Evaluation
     // ========================================================================

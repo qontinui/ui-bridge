@@ -22,6 +22,7 @@ import type {
   QualityHiddenReason,
 } from '../core/types';
 import { exclusionReason, type ExclusionReason } from './quality/geometry';
+import { REDACTED_VALUE } from '../core/redaction';
 
 // ============================================================================
 // Schema
@@ -214,10 +215,16 @@ function projectStyles(styles: unknown): Partial<Record<CompareStyleProperty, st
   return out;
 }
 
+/**
+ * The label as matching reads it, or undefined. A label carrying the
+ * redaction sentinel (a `data-bridge-redact` element's scrubbed text) is
+ * dropped: two redacted elements would otherwise pair by the sentinel, and
+ * redacted text must never match anything (§4.6).
+ */
 function cutLabel(label: string | undefined): string | undefined {
   if (typeof label !== 'string') return undefined;
   const trimmed = label.trim();
-  if (trimmed === '') return undefined;
+  if (trimmed === '' || trimmed.includes(REDACTED_VALUE)) return undefined;
   return trimmed.length > COMPARE_LABEL_MAX ? trimmed.slice(0, COMPARE_LABEL_MAX) : trimmed;
 }
 

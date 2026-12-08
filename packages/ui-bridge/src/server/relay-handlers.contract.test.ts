@@ -50,7 +50,7 @@ const commandHandlersSrc = readFileSync(resolve(here, '../react/commandHandlers.
  * only together with the relay call sites it counts: a drop with no relay
  * route removed means the extraction lost sight of a call shape.
  */
-const RELAYED_ACTION_COUNT = 154;
+const RELAYED_ACTION_COUNT = 156;
 
 /**
  * The relay wrappers in the SDK — functions that forward their first parameter

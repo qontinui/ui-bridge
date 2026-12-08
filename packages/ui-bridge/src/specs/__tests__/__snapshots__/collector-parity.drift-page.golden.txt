@@ -1,0 +1,340 @@
+{
+  "verdict": "drift",
+  "categories": {
+    "colors": {
+      "status": "compared",
+      "inUse": 8,
+      "declared": 1,
+      "ambiguousDeclared": 0,
+      "matched": 1,
+      "undeclaredInUse": 7,
+      "unusedDeclared": 0,
+      "unresolvedDeclared": 0
+    },
+    "fontFamilies": {
+      "status": "empty",
+      "inUse": 0,
+      "declared": 0,
+      "ambiguousDeclared": 0,
+      "matched": 0,
+      "undeclaredInUse": 0,
+      "unusedDeclared": 0,
+      "unresolvedDeclared": 0
+    },
+    "fontSizes": {
+      "status": "no-declared-tokens",
+      "inUse": 2,
+      "declared": 0,
+      "ambiguousDeclared": 0,
+      "matched": 0,
+      "undeclaredInUse": 0,
+      "unusedDeclared": 0,
+      "unresolvedDeclared": 0
+    },
+    "fontWeights": {
+      "status": "no-declared-tokens",
+      "inUse": 1,
+      "declared": 0,
+      "ambiguousDeclared": 0,
+      "matched": 0,
+      "undeclaredInUse": 0,
+      "unusedDeclared": 0,
+      "unresolvedDeclared": 0
+    },
+    "lineHeights": {
+      "status": "no-declared-tokens",
+      "inUse": 2,
+      "declared": 0,
+      "ambiguousDeclared": 0,
+      "matched": 0,
+      "undeclaredInUse": 0,
+      "unusedDeclared": 0,
+      "unresolvedDeclared": 0
+    },
+    "letterSpacings": {
+      "status": "empty",
+      "inUse": 0,
+      "declared": 0,
+      "ambiguousDeclared": 0,
+      "matched": 0,
+      "undeclaredInUse": 0,
+      "unusedDeclared": 0,
+      "unresolvedDeclared": 0
+    },
+    "spacing": {
+      "status": "no-declared-tokens",
+      "inUse": 4,
+      "declared": 0,
+      "ambiguousDeclared": 0,
+      "matched": 0,
+      "undeclaredInUse": 0,
+      "unusedDeclared": 0,
+      "unresolvedDeclared": 0
+    },
+    "borderRadius": {
+      "status": "no-declared-tokens",
+      "inUse": 2,
+      "declared": 0,
+      "ambiguousDeclared": 0,
+      "matched": 0,
+      "undeclaredInUse": 0,
+      "unusedDeclared": 0,
+      "unresolvedDeclared": 0
+    },
+    "shadows": {
+      "status": "no-declared-tokens",
+      "inUse": 1,
+      "declared": 0,
+      "ambiguousDeclared": 0,
+      "matched": 0,
+      "undeclaredInUse": 0,
+      "unusedDeclared": 0,
+      "unresolvedDeclared": 0
+    },
+    "borders": {
+      "status": "no-declared-tokens",
+      "inUse": 2,
+      "declared": 0,
+      "ambiguousDeclared": 0,
+      "matched": 0,
+      "undeclaredInUse": 0,
+      "unusedDeclared": 0,
+      "unresolvedDeclared": 0
+    }
+  },
+  "summary": [
+    "8 distinct colors in use vs 1 declared: 1 matched, 7 undeclared, 0 declared but unused",
+    "2 distinct font sizes in use — no tokens declared for this category, not compared",
+    "1 distinct font weights in use — no tokens declared for this category, not compared",
+    "2 distinct line heights in use — no tokens declared for this category, not compared",
+    "4 distinct spacing values in use — no tokens declared for this category, not compared",
+    "2 distinct radii in use — no tokens declared for this category, not compared",
+    "1 distinct shadows in use — no tokens declared for this category, not compared",
+    "2 distinct borders in use — no token slot for borders, not compared"
+  ],
+  "undeclared": [
+    {
+      "category": "colors",
+      "value": "#ffffff",
+      "occurrences": 2,
+      "elementCount": 2,
+      "properties": [
+        "backgroundColor",
+        "color"
+      ],
+      "nearest": {
+        "token": "--brand",
+        "value": "#4a90d9",
+        "distance": 36.45,
+        "unit": "deltaE2000"
+      },
+      "nearMiss": false
+    },
+    {
+      "category": "colors",
+      "value": "#00000033",
+      "occurrences": 1,
+      "elementCount": 1,
+      "properties": [
+        "boxShadow"
+      ],
+      "nearest": null,
+      "nearMiss": false
+    },
+    {
+      "category": "colors",
+      "value": "#111111",
+      "occurrences": 1,
+      "elementCount": 1,
+      "properties": [
+        "color"
+      ],
+      "nearest": {
+        "token": "--brand",
+        "value": "#4a90d9",
+        "distance": 47.57,
+        "unit": "deltaE2000"
+      },
+      "nearMiss": false
+    },
+    {
+      "category": "colors",
+      "value": "#444444",
+      "occurrences": 1,
+      "elementCount": 1,
+      "properties": [
+        "color"
+      ],
+      "nearest": {
+        "token": "--brand",
+        "value": "#4a90d9",
+        "distance": 35.2,
+        "unit": "deltaE2000"
+      },
+      "nearMiss": false
+    },
+    {
+      "category": "colors",
+      "value": "#dddddd",
+      "occurrences": 1,
+      "elementCount": 1,
+      "properties": [
+        "border"
+      ],
+      "nearest": {
+        "token": "--brand",
+        "value": "#4a90d9",
+        "distance": 31.24,
+        "unit": "deltaE2000"
+      },
+      "nearMiss": false
+    },
+    {
+      "category": "colors",
+      "value": "buttonface",
+      "occurrences": 1,
+      "elementCount": 1,
+      "properties": [
+        "border"
+      ],
+      "nearest": null,
+      "nearMiss": false
+    },
+    {
+      "category": "colors",
+      "value": "canvastext",
+      "occurrences": 1,
+      "elementCount": 1,
+      "properties": [
+        "color"
+      ],
+      "nearest": null,
+      "nearMiss": false
+    }
+  ],
+  "unused": [],
+  "unresolved": [],
+  "notComparable": [],
+  "ignoredDeclared": 0,
+  "unresolvedUncategorised": 0,
+  "truncation": {
+    "undeclared": {
+      "colors": {
+        "total": 7,
+        "listed": 7,
+        "dropped": 0
+      },
+      "fontFamilies": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "fontSizes": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "fontWeights": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "lineHeights": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "letterSpacings": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "spacing": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "borderRadius": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "shadows": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "borders": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      }
+    },
+    "unused": {
+      "colors": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "fontFamilies": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "fontSizes": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "fontWeights": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "lineHeights": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "letterSpacings": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "spacing": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "borderRadius": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "shadows": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      },
+      "borders": {
+        "total": 0,
+        "listed": 0,
+        "dropped": 0
+      }
+    }
+  },
+  "declaredSource": "pageCustomProperties",
+  "capture": {
+    "scope": "registered",
+    "elementsAvailable": 4,
+    "elementsSampled": 4,
+    "elementsSkipped": 0,
+    "elementCapReached": false,
+    "customPropertiesSeen": 1,
+    "rootFontSizePx": 16,
+    "notes": [
+      "CSS Typed OM unavailable: auto margins and percentage padding read as their used px values",
+      "a border that differs per side computes to an empty shorthand and is not counted"
+    ]
+  }
+}

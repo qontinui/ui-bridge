@@ -115,6 +115,60 @@ interface InferBodyLike {
 
 let styleInference: StyleInferenceModule | null = null;
 
+/**
+ * The web SDK's pure design-compare functions (`@qontinui/ui-bridge/specs`).
+ * The peer range admits older versions that load but lack them, so
+ * availability is decided by the functions' presence, not by the `require`.
+ * Body validation, the comparison and the fingerprint all run in the SDK, so
+ * native answers with the web transports' model; native supplies only the
+ * live capture.
+ */
+export interface DesignCompareModule {
+  compareDesignSnapshots: (...args: unknown[]) => unknown;
+  /** Project design data to a `ui-bridge/design-snapshot@1` envelope. */
+  toCompareSnapshot: (
+    elements: ElementDesignData[],
+    context: {
+      viewport?: { width: number; height: number } | null;
+      scope?: 'registered' | 'document';
+      elementCapReached?: boolean;
+      rootFontSizePx?: number;
+    }
+  ) => unknown;
+  answerDesignCompare: (request: unknown, capture: NativeLiveCapturer) => unknown;
+  answerStyleFingerprint: (request: unknown, capture: NativeLiveCapturer) => unknown;
+}
+
+/** The `live` side the SDK asks native to capture. */
+interface NativeLiveSpec {
+  scope: 'registered' | 'document';
+  elementIds?: string[];
+  maxElements: number;
+}
+
+type NativeLiveCapturer = (live: NativeLiveSpec) => {
+  snapshot: unknown;
+  capture: Record<string, unknown>;
+};
+
+let designCompare: DesignCompareModule | null = null;
+
+function asDesignCompare(specs: unknown): DesignCompareModule | null {
+  const s = specs as Partial<DesignCompareModule> | null;
+  return s &&
+    typeof s.compareDesignSnapshots === 'function' &&
+    typeof s.toCompareSnapshot === 'function' &&
+    typeof s.answerDesignCompare === 'function' &&
+    typeof s.answerStyleFingerprint === 'function'
+    ? (s as DesignCompareModule)
+    : null;
+}
+
+/** A request native refuses inside the SDK's answer (its `code` maps to `INVALID_REQUEST`). */
+class NativeCompareRequestError extends Error {
+  readonly code = 'INVALID_REQUEST';
+}
+
 function asStyleInference(specs: unknown): StyleInferenceModule | null {
   const s = specs as Partial<StyleInferenceModule> | null;
   return s &&
@@ -134,6 +188,7 @@ try {
   designAudit = asDesignAuditCore(specs);
   qualityEvaluator = specs;
   styleInference = asStyleInference(specs);
+  designCompare = asDesignCompare(specs);
 } catch {
   // Optional dependency not installed — audit/evaluate endpoints will return an error
 }
@@ -398,6 +453,8 @@ export interface NativeDesignHandlers {
   diffBaseline: (ctx: HandlerContext) => Promise<APIResponse<unknown>>;
   inferStyleGuide: (ctx: HandlerContext) => Promise<APIResponse<unknown>>;
   diffDesignTokens: (ctx: HandlerContext) => Promise<APIResponse<unknown>>;
+  compareDesigns: (ctx: HandlerContext) => Promise<APIResponse<unknown>>;
+  styleFingerprint: (ctx: HandlerContext) => Promise<APIResponse<unknown>>;
 }
 
 /** Options for `createDesignHandlers`. */
@@ -421,6 +478,13 @@ export interface DesignHandlerOptions {
    * the same reason.
    */
   qualityEvaluator?: QualityEvaluatorModule | null;
+  /**
+   * The design-compare functions `/design/compare` and
+   * `/design/style-fingerprint` run. Absent: the optional peer's, when it
+   * carries them. `null`: none (`COMPARE_NOT_AVAILABLE`). Injectable for the
+   * same reason.
+   */
+  designCompare?: DesignCompareModule | null;
 }
 
 /** A request-validation error from the shared parser (its `code` is `INVALID_REQUEST`). */
@@ -457,6 +521,7 @@ export function createDesignHandlers(
   const auditCore = 'designAudit' in options ? (options.designAudit ?? null) : designAudit;
   const evaluator =
     'qualityEvaluator' in options ? (options.qualityEvaluator ?? null) : qualityEvaluator;
+  const compare = 'designCompare' in options ? (options.designCompare ?? null) : designCompare;
 
   /**
    * Style samples for the inference routes: the flattened StyleSheet of each
@@ -500,6 +565,57 @@ export function createDesignHandlers(
     return body.scope === 'document'
       ? 'scope must be "registered" on React Native (there is no document)'
       : null;
+  }
+
+  /**
+   * A `live` side, captured from the registered elements: each element's
+   * flattened StyleSheet and measured layout. React Native has no document,
+   * no scroll offset and no DOM parentage, so the snapshot is
+   * `viewport-unknown-scroll` with a geometric structure.
+   */
+  const nativeCompareCapture: NativeLiveCapturer = (live) => {
+    if (live.scope === 'document') {
+      throw new NativeCompareRequestError(
+        'live.scope must be "registered" on React Native (there is no document)'
+      );
+    }
+    const elements = selectElements(live.elementIds);
+    const available = elements.length;
+    const notes = [
+      "React Native: styles are each element's flattened StyleSheet; rects are layout in screen coordinates with no scroll offset, and there is no DOM parentage",
+    ];
+    if (live.elementIds && available === 0) notes.push('elementIds matched no registered element');
+    const capped = elements.slice(0, live.maxElements);
+    const screen = getScreenDimensions();
+    const viewport = screen.width > 0 && screen.height > 0 ? screen : null;
+    if (viewport === null) notes.push('no viewport provider: geometry is unknown');
+    const rootFontSizePx = 16;
+    const elementCapReached = capped.length < available;
+    const snapshot = compare!.toCompareSnapshot(designDataFor(capped), {
+      viewport,
+      scope: 'registered',
+      elementCapReached,
+      rootFontSizePx,
+    });
+    return {
+      snapshot,
+      capture: {
+        scope: 'registered',
+        elementsAvailable: available,
+        elementsSampled: capped.length,
+        elementsSkipped: 0,
+        elementCapReached,
+        rootFontSizePx,
+        notes,
+      },
+    };
+  };
+
+  function compareUnavailable<T>(): APIResponse<T> {
+    return error(
+      'Install a @qontinui/ui-bridge release containing design compare (compareDesignSnapshots).',
+      'COMPARE_NOT_AVAILABLE'
+    );
   }
 
   function inferenceUnavailable<T>(): APIResponse<T> {
@@ -926,6 +1042,35 @@ export function createDesignHandlers(
         return error(
           'Drift failed: ' + (err instanceof Error ? err.message : String(err)),
           'TOKEN_DRIFT_ERROR'
+        );
+      }
+    },
+
+    // 15. POST /design/compare — the SDK's own body validation and comparison
+    // (answerDesignCompare); native supplies only the live capture.
+    compareDesigns: async (ctx) => {
+      if (!compare) return compareUnavailable();
+      try {
+        return success(compare.answerDesignCompare(ctx.body, nativeCompareCapture));
+      } catch (err) {
+        if (isInvalidRequest(err)) return error(err.message, 'INVALID_REQUEST');
+        return error(
+          'Compare failed: ' + (err instanceof Error ? err.message : String(err)),
+          'DESIGN_COMPARE_ERROR'
+        );
+      }
+    },
+
+    // 16. POST /design/style-fingerprint
+    styleFingerprint: async (ctx) => {
+      if (!compare) return compareUnavailable();
+      try {
+        return success(compare.answerStyleFingerprint(ctx.body, nativeCompareCapture));
+      } catch (err) {
+        if (isInvalidRequest(err)) return error(err.message, 'INVALID_REQUEST');
+        return error(
+          'Fingerprint failed: ' + (err instanceof Error ? err.message : String(err)),
+          'STYLE_FINGERPRINT_ERROR'
         );
       }
     },

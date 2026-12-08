@@ -1,0 +1,428 @@
+{
+  "status": "ok",
+  "guide": {
+    "version": "1.0.0",
+    "name": "pin",
+    "description": "Draft inferred from the computed styles of 4 element(s). Tokens are named by frequency rank, not meaning; line heights are unitless ratios and letter spacings are em, both relative to the element font size. Breakpoints are not inferable from one viewport. Review before adopting.",
+    "tokens": {
+      "colors": {
+        "color-1": "#ffffff",
+        "color-2": "#00000033",
+        "color-3": "#111111",
+        "color-4": "#444444",
+        "color-5": "#4a90d9",
+        "color-6": "#dddddd",
+        "color-7": "buttonface",
+        "color-8": "canvastext"
+      },
+      "typography": {
+        "fontFamilies": {},
+        "fontSizes": {
+          "font-size-1": "16px",
+          "font-size-2": "32px"
+        },
+        "fontWeights": {
+          "font-weight-1": "700"
+        },
+        "lineHeights": {
+          "line-height-1": "1.25",
+          "line-height-2": "1.5"
+        },
+        "letterSpacings": {}
+      },
+      "spacing": {
+        "space-1": "8px",
+        "space-2": "16px",
+        "space-3": "6px",
+        "space-4": "15px"
+      },
+      "borderRadius": {
+        "radius-1": "12px",
+        "radius-2": "8px"
+      },
+      "shadows": {
+        "shadow-1": "0px 2px 4px 0px #00000033"
+      },
+      "breakpoints": {}
+    },
+    "rules": []
+  },
+  "inventory": {
+    "colors": [
+      {
+        "name": "color-1",
+        "value": "#ffffff",
+        "occurrences": 2,
+        "elementCount": 2,
+        "properties": [
+          "backgroundColor",
+          "color"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "color-2",
+        "value": "#00000033",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "boxShadow"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "color-3",
+        "value": "#111111",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "color"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "color-4",
+        "value": "#444444",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "color"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "color-5",
+        "value": "#4a90d9",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "backgroundColor"
+        ],
+        "matchingCustomProperties": [
+          "--brand"
+        ],
+        "normalized": true
+      },
+      {
+        "name": "color-6",
+        "value": "#dddddd",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "border"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "color-7",
+        "value": "buttonface",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "border"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": false
+      },
+      {
+        "name": "color-8",
+        "value": "canvastext",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "color"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": false
+      }
+    ],
+    "fontFamilies": [],
+    "fontSizes": [
+      {
+        "name": "font-size-1",
+        "value": "16px",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "fontSize"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "font-size-2",
+        "value": "32px",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "fontSize"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      }
+    ],
+    "fontWeights": [
+      {
+        "name": "font-weight-1",
+        "value": "700",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "fontWeight"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      }
+    ],
+    "lineHeights": [
+      {
+        "name": "line-height-1",
+        "value": "1.25",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "lineHeight"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true,
+        "px": [
+          "40px"
+        ]
+      },
+      {
+        "name": "line-height-2",
+        "value": "1.5",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "lineHeight"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true,
+        "px": [
+          "24px"
+        ]
+      }
+    ],
+    "letterSpacings": [],
+    "spacing": [
+      {
+        "name": "space-1",
+        "value": "8px",
+        "occurrences": 3,
+        "elementCount": 2,
+        "properties": [
+          "margin",
+          "padding"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "space-2",
+        "value": "16px",
+        "occurrences": 2,
+        "elementCount": 2,
+        "properties": [
+          "margin",
+          "padding"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "space-3",
+        "value": "6px",
+        "occurrences": 2,
+        "elementCount": 1,
+        "properties": [
+          "padding"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "space-4",
+        "value": "15px",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "margin"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      }
+    ],
+    "borderRadius": [
+      {
+        "name": "radius-1",
+        "value": "12px",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "borderRadius"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "radius-2",
+        "value": "8px",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "borderRadius"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      }
+    ],
+    "shadows": [
+      {
+        "name": "shadow-1",
+        "value": "0px 2px 4px 0px #00000033",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "boxShadow"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      }
+    ],
+    "borders": [
+      {
+        "name": "border-1",
+        "value": "1px solid #dddddd",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "border"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": true
+      },
+      {
+        "name": "border-2",
+        "value": "2px outset buttonface",
+        "occurrences": 1,
+        "elementCount": 1,
+        "properties": [
+          "border"
+        ],
+        "matchingCustomProperties": [],
+        "normalized": false
+      }
+    ]
+  },
+  "truncation": {
+    "colors": {
+      "distinct": 8,
+      "kept": 8,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "fontFamilies": {
+      "distinct": 0,
+      "kept": 0,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "fontSizes": {
+      "distinct": 2,
+      "kept": 2,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "fontWeights": {
+      "distinct": 1,
+      "kept": 1,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "lineHeights": {
+      "distinct": 2,
+      "kept": 2,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "letterSpacings": {
+      "distinct": 0,
+      "kept": 0,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "spacing": {
+      "distinct": 4,
+      "kept": 4,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "borderRadius": {
+      "distinct": 2,
+      "kept": 2,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "shadows": {
+      "distinct": 1,
+      "kept": 1,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    },
+    "borders": {
+      "distinct": 2,
+      "kept": 2,
+      "dropped": 0,
+      "droppedOccurrences": 0
+    }
+  },
+  "excludedDefaults": {
+    "colors": 2,
+    "fontFamilies": 0,
+    "fontSizes": 0,
+    "fontWeights": 0,
+    "lineHeights": 1,
+    "letterSpacings": 1,
+    "spacing": 0,
+    "borderRadius": 0,
+    "shadows": 0,
+    "borders": 0
+  },
+  "unnormalized": {
+    "colors": 2,
+    "fontFamilies": 0,
+    "fontSizes": 0,
+    "fontWeights": 0,
+    "lineHeights": 0,
+    "letterSpacings": 0,
+    "spacing": 0,
+    "borderRadius": 0,
+    "shadows": 0,
+    "borders": 1
+  },
+  "notInGuide": [
+    "borders"
+  ],
+  "notInferable": [
+    "breakpoints"
+  ],
+  "capture": {
+    "scope": "registered",
+    "elementsAvailable": 4,
+    "elementsSampled": 4,
+    "elementsSkipped": 0,
+    "elementCapReached": false,
+    "customPropertiesSeen": 1,
+    "rootFontSizePx": 16,
+    "notes": [
+      "CSS Typed OM unavailable: auto margins and percentage padding read as their used px values",
+      "a border that differs per side computes to an empty shorthand and is not counted"
+    ]
+  }
+}

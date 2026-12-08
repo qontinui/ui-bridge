@@ -150,3 +150,41 @@ describe('root entry: style-inference-request runtime', () => {
     );
   });
 });
+
+describe('root entry: design-compare-request runtime', () => {
+  it('captures the page as a comparable snapshot', () => {
+    const source = mount();
+    const { snapshot, capture } = root.captureCompareSnapshot([source]);
+    expect(snapshot.schema).toBe(root.DESIGN_SNAPSHOT_SCHEMA);
+    expect(snapshot.elements.map((e) => e.elementId)).toEqual(['save-btn']);
+    expect(snapshot.elements[0].label).toBe('Save');
+    expect(capture.elementsSampled).toBe(1);
+  });
+
+  it('compares and fingerprints registered elements', () => {
+    const source = mount();
+    const compared = root.compareRegisteredDesigns([source], {
+      reference: { live: {} },
+      target: { snapshot: root.captureCompareSnapshot([source]).snapshot },
+    });
+    expect(compared.status).toBe('compared');
+    expect(compared.capture.reference.source).toBe('live');
+    expect(typeof compared.durationMs).toBe('number');
+    const fp = root.fingerprintRegistered([source], { side: { live: {} } });
+    expect(fp.version).toBe(root.STYLE_FINGERPRINT_VERSION);
+    expect(fp.fingerprint.components.length).toBe(root.FINGERPRINT_COMPONENTS.length);
+  });
+
+  it('reports a malformed body as a DesignCompareInputError with its code', () => {
+    const source = mount();
+    let caught: unknown;
+    try {
+      root.compareRegisteredDesigns([source], { reference: { live: {} }, target: { live: {} } });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(root.DesignCompareInputError);
+    expect(root.designCompareFailureCode(caught, 'DESIGN_COMPARE_ERROR')).toBe('INVALID_REQUEST');
+    expect(() => root.fingerprintRegistered([source], {})).toThrow(root.DesignCompareInputError);
+  });
+});

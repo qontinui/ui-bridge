@@ -19,6 +19,7 @@ import {
   indexCustomProperties,
 } from '../ai/design-inspector';
 import type { QualityElementSource } from './quality-request';
+import type { ElementDesignData } from '../core/types';
 import { isGeometryRow } from '../core/geometry-element';
 import {
   buildStyleInventory,
@@ -232,18 +233,52 @@ export function readRootCustomProperties(): Record<string, string> {
 
 type CollectOptions = StyleSampleOptions;
 
-interface Collected {
+/** One element the collector read: its id, live node and registry label/type (registered scope). */
+export interface CollectedCandidate {
+  id: string;
+  element: HTMLElement;
+  label?: string;
+  type?: string;
+}
+
+/** What the collector reads besides the samples; style inference reads neither extra. */
+export interface CollectReads {
+  /**
+   * Read custom properties (the batch index and `:root`); default `true`.
+   * `/design/compare` passes `false`: it reads no custom property.
+   */
+  customProperties?: boolean;
+}
+
+export interface Collected {
   samples: StyleSample[];
   rootCustomProperties: Record<string, string>;
   capture: StyleCaptureReport;
+  /** The sampled elements, in sample order. */
+  candidates: CollectedCandidate[];
+  /**
+   * Full design data per sample, in sample order: the registry label (scrubbed)
+   * and type, the rect, and the same Typed-OM-corrected styles as the sample.
+   * Style inference ignores it; `/design/compare`'s live capture reads it.
+   */
+  designData: ElementDesignData[];
 }
 
-function collectSamples(
+/**
+ * Read the computed styles of the selected elements — the one collector
+ * `/design/style-guide/infer`, `/design/tokens/drift` and `/design/compare`'s
+ * live capture share (same `scope` / `elementIds` / `maxElements` semantics,
+ * same Typed-OM box-side correction). `samples`, `rootCustomProperties` and
+ * `capture` are style inference's output and are pinned byte-for-byte by
+ * `__tests__/style-inference-request.collector-parity.test.ts`.
+ */
+export function collectSamples(
   elements: readonly QualityElementSource[],
-  options: CollectOptions
+  options: CollectOptions,
+  reads: CollectReads = {}
 ): Collected {
   const notes: string[] = [];
-  let candidates: Array<{ id: string; element: HTMLElement }> = [];
+  let candidates: CollectedCandidate[] = [];
   let skipped = 0;
 
   const dom = hasDom();
@@ -258,7 +293,7 @@ function collectSamples(
       // A geometry-backed element's `element` is its host canvas, shared by
       // its whole scene (`core/geometry-element`): not a node to sample.
       if (dom && isElement(el.element) && !isGeometryRow(el)) {
-        candidates.push({ id: el.id, element: el.element });
+        candidates.push({ id: el.id, element: el.element, label: el.label, type: el.type });
       } else skipped++;
     }
     if (wanted !== null && candidates.length + skipped === 0) {
@@ -278,18 +313,26 @@ function collectSamples(
   const capReached = available > options.maxElements;
   if (capReached) candidates = candidates.slice(0, options.maxElements);
 
+  const readCustomProperties = reads.customProperties !== false;
   const index =
-    candidates.length > 0
+    candidates.length > 0 && readCustomProperties
       ? indexCustomProperties(
           document,
           candidates.map((c) => c.element)
         )
       : false;
   let typedOm = candidates.length > 0;
+  const designData: ElementDesignData[] = [];
   const samples: StyleSample[] = candidates.map((c) => {
-    const data = getElementDesignData(c.element, { elementId: c.id, customProperties: index });
+    const data = getElementDesignData(c.element, {
+      elementId: c.id,
+      label: c.label,
+      type: c.type,
+      customProperties: index,
+    });
     const styles = { ...(data.styles as unknown as Record<string, string>) };
     if (!correctBoxSidesWithTypedOm(c.element, styles)) typedOm = false;
+    designData.push({ ...data, styles: { ...styles } as unknown as ElementDesignData['styles'] });
     return { elementId: c.id, styles, customProperties: data.customProperties };
   });
   if (candidates.length > 0 && !typedOm) {
@@ -301,13 +344,16 @@ function collectSamples(
 
   // Nothing sampled: there is nothing for root custom properties to match, and
   // a DOM-less host has no root to read.
-  const rootCustomProperties = samples.length > 0 && dom ? readRootCustomProperties() : {};
+  const rootCustomProperties =
+    samples.length > 0 && dom && readCustomProperties ? readRootCustomProperties() : {};
   const names = new Set(Object.keys(rootCustomProperties));
   for (const s of samples) for (const n of Object.keys(s.customProperties ?? {})) names.add(n);
 
   return {
     samples,
     rootCustomProperties,
+    candidates,
+    designData,
     capture: {
       scope: options.scope,
       elementsAvailable: available,

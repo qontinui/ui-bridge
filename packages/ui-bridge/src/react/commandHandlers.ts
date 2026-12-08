@@ -213,6 +213,8 @@ import {
   inferRegisteredStyleGuide,
   styleInferenceFailureCode,
 } from '../specs/style-inference-request';
+import { compareRegisteredDesigns, fingerprintRegistered } from '../specs/design-compare-request';
+import { designCompareFailureCode } from '../specs/design-snapshot';
 import type { SnapshotBaseline } from '../specs/quality-types';
 import {
   designAuditOf,
@@ -6127,6 +6129,30 @@ export async function executeCommand(
         return sharedRouteFailure(
           (err as Error).message,
           styleInferenceFailureCode(err, 'TOKEN_DRIFT_ERROR')
+        );
+      }
+    }
+
+    // The same functions the server handlers call
+    // (specs/design-compare-request.ts), failures included.
+    case 'compareDesigns': {
+      try {
+        return compareRegisteredDesigns(elements, payload);
+      } catch (err) {
+        return sharedRouteFailure(
+          (err as Error).message,
+          designCompareFailureCode(err, 'DESIGN_COMPARE_ERROR')
+        );
+      }
+    }
+
+    case 'styleFingerprint': {
+      try {
+        return fingerprintRegistered(elements, payload);
+      } catch (err) {
+        return sharedRouteFailure(
+          (err as Error).message,
+          designCompareFailureCode(err, 'STYLE_FINGERPRINT_ERROR')
         );
       }
     }

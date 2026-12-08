@@ -211,6 +211,8 @@ Some actions exist on the wrapper-SDK side but the runner doesn't proxy them. Th
 | `getSpecs`         | Runner calls it via `sdk_request` directly from `handle_discover_and_cache`, not through the dispatch helper |
 | `inferStyleGuide`  | `POST /design/style-guide/infer` (0.56.0 or later); no runner caller yet                                     |
 | `diffDesignTokens` | `POST /design/tokens/drift` (0.56.0 or later); no runner caller yet                                          |
+| `compareDesigns`   | `POST /design/compare`; no runner caller yet                                                                 |
+| `styleFingerprint` | `POST /design/style-fingerprint`; no runner caller yet                                                       |
 
 If you add a new action to `relay-handlers.ts` and want it reachable via HTTP, add a matching `dispatch_app_request` site in `sdk_client.rs` — see [Adding a new action](#adding-a-new-action) below.
 

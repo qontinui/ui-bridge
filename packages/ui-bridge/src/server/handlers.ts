@@ -274,6 +274,8 @@ import {
   inferRegisteredStyleGuide,
   styleInferenceFailureCode,
 } from '../specs/style-inference-request';
+import { compareRegisteredDesigns, fingerprintRegistered } from '../specs/design-compare-request';
+import { designCompareFailureCode } from '../specs/design-snapshot';
 import { getGlobalSpecStore } from '../specs/store';
 import type { ElementAnnotation, AnnotationConfig, AnnotationCoverage } from '../annotations';
 import { AnnotationStore, getGlobalAnnotationStore } from '../annotations';
@@ -5498,6 +5500,29 @@ export function createHandlers(
       }
     },
 
+    // Design compare and style fingerprint run through
+    // specs/design-compare-request.ts, which the browser relay calls too.
+    compareDesigns: async (request) => {
+      try {
+        const elements = registry.getAllElements() as unknown as RegistryElementView[];
+        return success(compareRegisteredDesigns(elements, request));
+      } catch (err) {
+        return error((err as Error).message, designCompareFailureCode(err, 'DESIGN_COMPARE_ERROR'));
+      }
+    },
+
+    styleFingerprint: async (request) => {
+      try {
+        const elements = registry.getAllElements() as unknown as RegistryElementView[];
+        return success(fingerprintRegistered(elements, request));
+      } catch (err) {
+        return error(
+          (err as Error).message,
+          designCompareFailureCode(err, 'STYLE_FINGERPRINT_ERROR')
+        );
+      }
+    },
+
     // Quality evaluation endpoints
 
     // The /design/evaluate family runs through specs/quality-request.ts, which
@@ -6382,6 +6407,17 @@ export function createHandlers(
                   method: 'POST',
                   path: '/design/tokens/drift',
                   description: 'Report drift between computed styles and declared design tokens',
+                },
+                {
+                  method: 'POST',
+                  path: '/design/compare',
+                  description:
+                    'Compare a target page with a reference, dimension by dimension (no total)',
+                },
+                {
+                  method: 'POST',
+                  path: '/design/style-fingerprint',
+                  description: 'A per-component style vector, and its distance to another',
                 },
                 { method: 'POST', path: '/design/evaluate', description: 'Evaluate UI quality' },
                 {

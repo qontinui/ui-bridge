@@ -101,6 +101,7 @@ import type {
   ViewportConstraintsResponse,
 } from '../specs/design-request';
 import type { StyleInferenceResponse, TokenDriftResponse } from '../specs/style-inference-request';
+import type { DesignCompareResponse, StyleFingerprintResponse } from '../specs/design-compare-body';
 import type {
   QualityEvaluationReport,
   SnapshotDiffReport,
@@ -1297,6 +1298,24 @@ export interface UIBridgeServerHandlers {
     request?: unknown,
     context?: HandlerContext
   ) => Promise<APIResponse<TokenDriftResponse>>;
+  /**
+   * `POST /design/compare` — per-dimension differences between a target page
+   * and a reference (each a stored snapshot or a live capture); no total. The
+   * body is validated in `specs/design-compare-body.ts`, which both
+   * transports and ui-bridge-native call.
+   */
+  compareDesigns: (
+    request?: unknown,
+    context?: HandlerContext
+  ) => Promise<APIResponse<DesignCompareResponse>>;
+  /**
+   * `POST /design/style-fingerprint` — a per-component style vector of one
+   * side, and with `against` the per-component distance; never summed.
+   */
+  styleFingerprint: (
+    request?: unknown,
+    context?: HandlerContext
+  ) => Promise<APIResponse<StyleFingerprintResponse>>;
 
   // Quality evaluation endpoints
   evaluateQuality: (
@@ -2419,6 +2438,13 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     bodyRequired: true,
   },
   { method: 'POST', path: '/design/tokens/drift', handler: 'diffDesignTokens', bodyRequired: true },
+  { method: 'POST', path: '/design/compare', handler: 'compareDesigns', bodyRequired: true },
+  {
+    method: 'POST',
+    path: '/design/style-fingerprint',
+    handler: 'styleFingerprint',
+    bodyRequired: true,
+  },
 
   // Quality evaluation
   { method: 'POST', path: '/design/evaluate', handler: 'evaluateQuality', bodyRequired: true },
