@@ -719,6 +719,34 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     expect(result.success).toBe(true);
   });
 
+  it('refuses a malformed waitOptions as UB-VALIDATION-ERROR, without the wire cap', async () => {
+    const button = document.createElement('button');
+    container.appendChild(button);
+    registry.registerElement('validated', button, { type: 'button' });
+
+    const result = await executor.executeAction('validated', {
+      action: 'focus',
+      waitOptions: { timeout: -1 },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toBe('waitOptions.timeout must be at least 0 ms');
+    expect(result.failureDetails?.errorCode).toBe('UB-VALIDATION-ERROR');
+    expect(result.failureDetails?.context).toEqual({ action: 'focus', field: 'waitOptions' });
+  });
+
+  it('waitFor with timeout 0 polls once and can be met', async () => {
+    const button = document.createElement('button');
+    container.appendChild(button);
+    stubRect(button, { x: 50, y: 50, width: 120, height: 32 });
+    registry.registerElement('wait-once', button, { type: 'button' });
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(executor.waitFor('wait-once', { visible: true, enabled: true, timeout: 0 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    expect(await run.result).toMatchObject({ met: true, waitedMs: 0 });
+  });
+
   it('acts at once on an unhover of a hidden target: its gate refuses nothing', async () => {
     const button = document.createElement('button');
     button.style.display = 'none';

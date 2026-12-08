@@ -2212,6 +2212,7 @@ export function createHandlers(
       });
       if (!waitOptionsReading.ok) {
         const message = waitOptionsReading.message;
+        const requestId = typeof request?.requestId === 'string' ? request.requestId : undefined;
         return {
           success: false,
           error: message,
@@ -2219,12 +2220,16 @@ export function createHandlers(
           data: {
             success: false,
             error: message,
-            failureDetails: createFailureDetails('UB-VALIDATION-ERROR', message, {
-              elementId: id,
-              durationMs: Date.now() - startTime,
-            }),
+            failureDetails: {
+              ...createFailureDetails('UB-VALIDATION-ERROR', message, {
+                elementId: id,
+                durationMs: Date.now() - startTime,
+              }),
+              context: { field: 'waitOptions' },
+            },
             durationMs: Date.now() - startTime,
             timestamp: Date.now(),
+            requestId,
           },
           timestamp: Date.now(),
         } as unknown as APIResponse<ControlActionResponse>;

@@ -2421,6 +2421,7 @@ export async function executeCommand(
         const action = request.action;
         const custom = getElement(id)?.customActions?.[action] !== undefined;
         const waitResult = await waitForActionTarget(target, waitOptions, {
+          action,
           rendered: (node) => action === 'unhover' || isRenderedForAction(node),
           enabled: (node) => actionAcceptsAsEnabled(node, action, custom),
         });
@@ -2476,7 +2477,9 @@ export async function executeCommand(
         // A registration whose node left the document is stale, not a state to
         // wait on: refused at once, with the executor's code and reason
         // (`UB-STALE-ELEMENT`, `staleReason: 'unmounted'`), before any wait.
-        if (!domEl.isConnected) {
+        // Not `unhover`: it releases the page's forced hover whichever element
+        // it names, an unmounted one included, as the gates below exempt it.
+        if (!domEl.isConnected && request.action !== 'unhover') {
           const failure = createActionFailure(
             id,
             'UB-STALE-ELEMENT',

@@ -444,6 +444,18 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
     expect(f.clicks()).toBe(1);
   });
 
+  it('unhover on an unmounted registration still releases the hold, as it always has', async () => {
+    const hover = await relay('header', { action: 'hover' });
+    expect(hover.success).toBe(true);
+    expect(getForcedPseudoState()).not.toBeNull();
+    f.tool.remove();
+
+    const res = await relay('tool', { action: 'unhover' });
+    expect(res.success, res.error).toBe(true);
+    expect(res.forcedHover.released).toMatchObject({ released: true });
+    expect(getForcedPseudoState()).toBeNull();
+  });
+
   it('hover → click on the revealed control succeeds and releases the hold', async () => {
     const refused = await relay('tool', { action: 'click' });
     expect(refused.success).toBe(false);

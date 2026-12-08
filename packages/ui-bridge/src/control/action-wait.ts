@@ -26,7 +26,7 @@
 
 import { getElementState, isRenderedForAction } from '../core/element-state';
 import { isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
-import type { GeometryRegisteredElement } from '../core/geometry-element';
+import { isGeometryPointerVerb, type GeometryRegisteredElement } from '../core/geometry-element';
 import type { SnapshotFreshness } from '../core/snapshot-signature';
 import type { ElementState, WaitOptions } from '../core/types';
 import { buildActionFailureDetails } from '../diagnostics';
@@ -258,10 +258,13 @@ export function actionAcceptsAsEnabled(
 export type ActionTarget = HTMLElement | GeometryRegisteredElement;
 
 /**
- * A door's own pre-dispatch gate on a DOM node, for one action: what its
- * `visible` and `enabled` wait conditions wait on.
+ * A door's own pre-dispatch gate for one action: what its `visible` and
+ * `enabled` wait conditions wait on. `rendered` / `enabled` judge a DOM node;
+ * a geometry element is judged by its arm (`geometryElementArm`) for `action`.
  */
 export interface ActionGate {
+  /** The action the door will dispatch. */
+  readonly action: string;
   /** The door's visibility gate accepts the node. */
   rendered(element: HTMLElement): boolean;
   /** The door's disabled refusals let the action through on the node. */
@@ -419,10 +422,9 @@ function conditionsMet(
  *   `pointer-events` waiver) for a click-like action, native `disabled` for a
  *   verb that refuses it, nothing for `unhover`.
  *
- * For a geometry element both doors gate on its reading: `visible` fails on
- * `visibilityReason: 'hidden'` (what `geometryElementArm` refuses as
- * `not-rendered`) or `'occluded'`, and `enabled` reads the reading's
- * `enabled`, which that arm refuses on.
+ * For a geometry element both doors dispatch through `geometryElementArm`,
+ * and the wait follows that arm for `gate.action` over the polled reading —
+ * see {@link geometryWaitReaders}.
  *
  * `focused` and `state` read the polled `ElementState` as they are.
  */
@@ -431,14 +433,47 @@ export function waitForActionTarget(
   options: WaitOptions,
   gate: ActionGate
 ): Promise<WaitResult> {
-  const geometry = isGeometryTarget(target);
-  return waitForState(() => actionTargetState(target), options, {
-    visible: (state) => {
-      if (state.visibilityReason === 'occluded') return false;
-      return geometry ? state.visibilityReason !== 'hidden' : gate.rendered(target);
-    },
-    enabled: (state) => (geometry ? state.enabled : gate.enabled(target)),
+  if (isGeometryTarget(target)) {
+    return waitForState(() => target.getState(), options, geometryWaitReaders(target, gate.action));
+  }
+  return waitForState(() => getElementState(target), options, {
+    visible: (state) => state.visibilityReason !== 'occluded' && gate.rendered(target),
+    enabled: () => gate.enabled(target),
   });
+}
+
+/**
+ * A geometry element's `visible` / `enabled` wait readers, arm by arm as
+ * `geometryElementArm` (`./element-arms.ts`) decides `action` — read from the
+ * polled reading, so each poll reads the entity once:
+ *
+ * - its own custom action: refused `not-rendered` on `visibilityReason:
+ *   'hidden'` and `disabled` on `enabled: false`, so `visible` waits for it to
+ *   be neither hidden nor covered (`'occluded'`), `enabled` for `enabled`;
+ * - a pointer verb with no such custom action: refused `disabled` on
+ *   `enabled: false`; with a `pointerTarget` reader, refused when that reader
+ *   answers no point — its visibility is the reader's answer, whatever the
+ *   reading says (`visible` asks the reader, as the `clickable` wait does; the
+ *   reader's `beforeDispatch` stays the door's to call); with no reader it is
+ *   the element-kind refusal, which no wait changes;
+ * - any other verb: the element-kind refusal — nothing to wait for.
+ */
+function geometryWaitReaders(entry: GeometryRegisteredElement, action: string): ConditionReaders {
+  if (entry.customActions?.[action]) {
+    return {
+      visible: (state) =>
+        state.visibilityReason !== 'hidden' && state.visibilityReason !== 'occluded',
+      enabled: (state) => state.enabled !== false,
+    };
+  }
+  if (isGeometryPointerVerb(action)) {
+    const reader = entry.pointerTarget;
+    return {
+      visible: () => (reader ? reader(action).ok : true),
+      enabled: (state) => state.enabled !== false,
+    };
+  }
+  return { visible: () => true, enabled: () => true };
 }
 
 /**

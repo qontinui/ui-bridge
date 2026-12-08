@@ -21,11 +21,18 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { executeCommand, type BridgeAccess } from './commandHandlers';
-import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
+import {
+  getGlobalRegistry,
+  resetGlobalRegistry,
+  setGlobalRegistry,
+  UIBridgeRegistry,
+} from '../core/registry';
+import { ElementEventLog } from '../debug/element-event-log';
 import { getElementState } from '../core/element-state';
 import type { CustomAction, GeometryReading } from '../core/types';
 import { makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
 import { track } from '../core/__tests__/tracked-run';
+import { MAX_ACTION_WAIT_TIMEOUT_MS } from '../control/action-wait';
 
 const emptyBridge: BridgeAccess = {
   elements: [],
@@ -188,6 +195,128 @@ describe('relay executeElementAction — waitOptions', () => {
     expect(result.success).toBe(false);
     expect(result.failureDetails?.errorCode).toBe('ELEMENT_NOT_ENABLED');
     expect(clicks()).toBe(0);
+  });
+
+  it('without waitOptions, refuses a click on an unmounted registration as stale', async () => {
+    const { el, clicks } = button('gone-now');
+    el.remove();
+
+    const result = (await relay('gone-now', { action: 'click' })) as ActionResult & {
+      failureDetails?: { staleReason?: string };
+    };
+    expect(result.success).toBe(false);
+    expect(result.failureDetails?.errorCode).toBe('UB-STALE-ELEMENT');
+    expect(result.failureDetails?.staleReason).toBe('unmounted');
+    expect(clicks()).toBe(0);
+  });
+
+  it(`caps waitOptions.timeout at ${MAX_ACTION_WAIT_TIMEOUT_MS} ms: past it is refused, at it is accepted`, async () => {
+    const { clicks } = button('capped');
+
+    const refused = await relay('capped', {
+      action: 'click',
+      waitOptions: { timeout: MAX_ACTION_WAIT_TIMEOUT_MS + 1 },
+    });
+    expect(refused.success).toBe(false);
+    expect(refused.failureDetails?.errorCode).toBe('INVALID_REQUEST');
+    expect(refused.error).toBe('waitOptions.timeout must be at most 29000 ms');
+    expect(clicks()).toBe(0);
+
+    const run = track(
+      relay('capped', { action: 'click', waitOptions: { timeout: MAX_ACTION_WAIT_TIMEOUT_MS } })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const accepted = await run.result;
+    expect(accepted.success, accepted.error).toBe(true);
+    expect(clicks()).toBe(1);
+  });
+
+  it('acts at once on an unhover of a hidden element under a wait: its gate refuses nothing', async () => {
+    const { el } = button('hidden-unhover');
+    el.style.display = 'none';
+
+    const run = track(
+      relay('hidden-unhover', {
+        action: 'unhover',
+        waitOptions: { visible: true, enabled: true, timeout: 1000 },
+      })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.success, result.error).toBe(true);
+    expect(result.waitDurationMs).toBe(0);
+  });
+
+  it('types at once into an aria-disabled field under the default wait: the type gate refuses native disabled only', async () => {
+    const input = document.createElement('input');
+    input.setAttribute('aria-disabled', 'true');
+    container.appendChild(input);
+    stubRect(input, { x: 50, y: 50, width: 120, height: 32 });
+    getGlobalRegistry().registerElement('aria-field', input, { type: 'input', label: 'field' });
+
+    const run = track(
+      relay('aria-field', { action: 'type', text: 'hi', waitOptions: { timeout: 1000 } })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.success, result.error).toBe(true);
+    expect(result.waitDurationMs).toBe(0);
+    expect(input.value).toBe('hi');
+  });
+
+  it('records a wait that runs out as action:failed in the element history', async () => {
+    setGlobalRegistry(
+      new UIBridgeRegistry({ elementEventLog: new ElementEventLog({ defaultLogLevel: 'info' }) })
+    );
+    const { el } = button('history');
+    el.disabled = true;
+
+    const run = track(
+      relay('history', { action: 'click', waitOptions: { enabled: true, timeout: 100 } })
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('fulfilled');
+    expect((await run.result).failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+    const events = getGlobalRegistry()
+      .getElementHistory('history')
+      .map((entry) => entry.eventType)
+      .filter((type) => type.startsWith('action:'));
+    expect(events).toEqual(['action:started', 'action:failed']);
+  });
+
+  it('waits on a hidden-reading geometry entity by its pointer reader, not its reading', async () => {
+    const host = makeSceneHost(container);
+    let answersPoint = false;
+    const hostClicks: Array<{ x: number; y: number }> = [];
+    host.addEventListener('click', (e) => hostClicks.push({ x: e.clientX, y: e.clientY }));
+    getGlobalRegistry().registerElement('plot-ptr', host, {
+      // The reading says hidden; the click arm asks the reader, never the reading.
+      geometry: () => reading({ visible: false, visibilityReason: 'hidden' }),
+      pointerTarget: () =>
+        answersPoint
+          ? { ok: true, x: 10, y: 10 }
+          : { ok: false, code: 'entity_occluded', message: 'covered' },
+    });
+    setTimeout(() => {
+      answersPoint = true;
+    }, 100);
+
+    const run = track(
+      relay('plot-ptr', { action: 'click', waitOptions: { visible: true, timeout: 1000 } })
+    );
+    await vi.advanceTimersByTimeAsync(99);
+    expect(run.state, run.why).toBe('pending');
+    expect(hostClicks).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.success, result.error).toBe(true);
+    expect(result.waitDurationMs).toBe(100);
+    expect(hostClicks).toHaveLength(1);
   });
 
   it('names the defaulted `enabled` when a state-only wait times out on it', async () => {

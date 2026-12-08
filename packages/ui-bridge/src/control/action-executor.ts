@@ -1382,6 +1382,7 @@ export class DefaultActionExecutor implements ActionExecutor {
         const owner = registered ?? (element ? this.registry.findByDOMElement(element) : undefined);
         const custom = owner?.customActions?.[action] !== undefined;
         const waitResult = await waitForActionTarget(target, waitOptions, {
+          action,
           rendered: (node) => action === 'unhover' || actionVisibilityReason(node, action) === null,
           enabled: (node) => actionAcceptsAsEnabled(node, action, custom),
         });

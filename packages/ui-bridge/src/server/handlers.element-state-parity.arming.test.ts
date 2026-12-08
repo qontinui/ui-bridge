@@ -223,6 +223,7 @@ describe('POST /control/element/:id/action checks waitOptions as the relay does'
     expect(response.success).toBe(false);
     expect(data.success).toBe(false);
     expect(data.error).toBe('waitOptions.timeout must be at most 29000 ms');
+    expect(data.failureDetails?.context).toEqual({ field: 'waitOptions' });
     expect(data.failureDetails?.errorCode).toBe('UB-VALIDATION-ERROR');
     expect(data.waitDurationMs).toBeUndefined();
   });
