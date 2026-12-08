@@ -15,8 +15,9 @@
  *
  * A value is a string, or a number, which names the option of its string
  * (`2` matches an option `"2"`, as assigning `.value` would). Any other value
- * is refused, and so is an empty array or a value that matches no option, before anything
- * changes. A select that matched nothing used to answer success, either
+ * is refused, and so is an empty array, an array of more than one value for a
+ * `<select>` that is not multiple, or a value that matches no option, before
+ * anything changes. A select that matched nothing used to answer success, either
  * leaving the selection empty or letting the browser fall back to the first
  * option.
  *
@@ -52,6 +53,11 @@ export function selectNativeOptions(
   // An empty array names no option. Deselecting everything and answering
   // success let a single select fall back to its first option.
   if (values.length === 0) return { ok: false, message: EMPTY_VALUES_MESSAGE };
+  // A <select> that is not multiple holds one option. Selecting several left
+  // only the last one selected, and answered success for the rest.
+  if (values.length > 1 && !select.multiple) {
+    return { ok: false, message: tooManyValuesMessage(values.length) };
+  }
   const unreadable = values.filter(
     (value) => typeof value !== 'string' && typeof value !== 'number'
   );
@@ -140,6 +146,11 @@ export function selectNativeOptions(
 /** Why a select sent an empty array was refused. */
 const EMPTY_VALUES_MESSAGE =
   'select action was sent an empty array of values, so the selection was left as it was. Send at least one value.';
+
+/** Why a select sent several values for a `<select>` that is not multiple was refused. */
+function tooManyValuesMessage(count: number): string {
+  return `select action was sent ${count} values for a <select> that selects one, so the selection was left as it was. Send one value, or select on a <select multiple>.`;
+}
 
 /** Why a select's value was not one it can match. Names only what was sent. */
 function notAStringMessage(unreadable: readonly unknown[]): string {

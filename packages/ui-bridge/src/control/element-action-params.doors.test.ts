@@ -1044,6 +1044,29 @@ describe('a native <select> reads value, byLabel and additive one way on both do
     expect(JSON.stringify(picked)).not.toContain('SECRET-TAIL');
   });
 
+  it.each([
+    ['two values that both match an option', { value: ['one', 'three'] }],
+    ['two values that match no option', { value: ['four', 'five'] }],
+    ['two values with additive', { value: ['one', 'three'], additive: true }],
+  ])(
+    'a select sent %s is refused on a single select on both doors and changes nothing',
+    async (_shape, params) => {
+      const select = nativeSelect(false);
+
+      const picked = await pickOnBothDoors(select, params, ['two']);
+
+      const refused = {
+        success: false,
+        errorCode: 'UB-ACTION-FAILED',
+        error:
+          'select action was sent 2 values for a <select> that selects one, so the selection was left as it was. Send one value, or select on a <select multiple>.',
+        selected: ['two'],
+        events: [],
+      };
+      expect(picked).toEqual({ executor: refused, relay: refused });
+    }
+  );
+
   /** A visible native select whose option values are '1', '2', '3' and labels '10', '20', '30'. */
   function numberedSelect(multiple: boolean): HTMLSelectElement {
     const select = visible(document.createElement('select'));

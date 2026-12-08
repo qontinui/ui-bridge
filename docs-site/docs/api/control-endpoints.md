@@ -365,8 +365,10 @@ its text with `byLabel: true`. A value is a string or a number; a number names
 the option of its string (`2` selects an option whose value is `"2"`). An array
 of values selects every option it names on a `<select multiple>`, and
 `additive: true` keeps the options already selected. A value that is neither a
-string nor a number, an empty array, and a value that no option has are refused,
+string nor a number, an empty array, an array of more than one value on a
+`<select>` that is not multiple, and a value that no option has are refused,
 over the HTTP executor and the React relay alike, before the selection changes.
+The refusal names each value sent, up to its first 64 characters.
 
 **scroll**
 
