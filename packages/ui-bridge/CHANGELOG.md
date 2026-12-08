@@ -1,5 +1,11 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.86.0
+
+- A relay read that has a default value now answers `success: false` when no tab answered it (no tab connected, a timeout, or a tab whose SDK has no case for the action). Before, it answered `success: true` with an empty default. The default is still under `data`, and `_meta` still carries `{ fallback: true, reason }`. The routes: `/debug/action-history`, `/effects/recent`, states, active states, state groups, transitions, the state snapshot, intents, annotations, specs and element history. A tab's own failure and a tab's inner `{ success: false, code }` are now that failure with the tab's code. Before, an inner failure came back as an outer success. `getSpecs` answers the server's injected specs only when no tab answered, or when the tab answered with no specs. A live failure, `TAB_NOT_FOUND` and `RELAY_DESTROYED` are no longer replaced by them. When a tab posted a payload with a no-case refusal, the payload is kept under `_meta.tabFailure`. (138c6cb52589)
+
+  Breaking in this release: a caller that reads only `success` now sees a failure where it saw an empty list. Every `ui-bridge-python` method on these routes (sync and async) raises `UIBridgeError` instead of returning an empty value when no tab answered (no tab connected, a timeout, or a tab with no case for the action): `get_states()`, `get_active_states()` and so `is_state_active()`, `get_state_groups()`, `get_transitions()`, `get_state_snapshot()`, `get_action_history()` and `annotations.list()`. The WebSocket handler's `getElementHistory` sends an error where it sent an empty `entries` list.
+
 ## 0.85.0
 
 - Geometry rows can take a `pointerTarget` reader: `registerElement` gains a `pointerTarget` option, a row with a reader and no declared actions advertises click, doubleClick, rightClick, middleClick, hover and hoverClick, and both the executor and the relay dispatch those verbs on the host canvas at the reader's verified point (keeping the caller's modifiers, holdDuration and clickCount). A reader refusal dispatches nothing and returns `success: false` with its `code`. Adds the `GeometryPointerVerb` and `GeometryPointerTarget` types, `RegisteredElement.pointerTarget` and `ActionResponse.pointerTarget`. (bdb0c2ba7d40)
