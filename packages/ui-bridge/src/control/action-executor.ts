@@ -1536,8 +1536,9 @@ export class DefaultActionExecutor implements ActionExecutor {
         };
       }
 
-      // Wait for conditions if specified
-      if (request.waitOptions) {
+      // Wait for conditions if specified. A page sentinel names the page, not
+      // an element with a state to wait on, so it never waits (as on the relay).
+      if (request.waitOptions && !pageSentinel) {
         const waitResult = await waitForActionTarget(target, request.waitOptions);
         waitDurationMs = waitResult.waitedMs;
         if (!waitResult.met) {

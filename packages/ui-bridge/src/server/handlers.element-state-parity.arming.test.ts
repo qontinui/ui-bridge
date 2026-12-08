@@ -14,12 +14,10 @@
  * so the wait times out and the response carries the canonical
  * `visibilityReason`; with the overlay gone, the same request succeeds.
  *
- * Since plan `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`
- * (D1) the wait's `visible` condition asks the action gate's question
- * (`isRenderedForAction`), which an occluded button passes — occlusion is the
- * click gate's concern, not the wait's. The canonical verdict is still what a
- * `state: { visible: true }` condition reads and what the response reports, so
- * these cases ask for it that way.
+ * Plan `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`
+ * shares this wait with the React relay and reads an action's `visible` as
+ * "the action would accept it and nothing covers it" — an off-screen or
+ * `opacity: 0` target passes, an occluded one still waits, as pinned here.
  *
  * jsdom has neither layout nor `elementFromPoint`; both are stubbed as in
  * `core/__tests__/registry.occlusion.test.ts`.
@@ -99,7 +97,7 @@ describe('POST /control/element/:id/action waitOptions read the canonical Elemen
   it('times out on an occluded button, with visibilityReason: occluded in the response state', async () => {
     const response = await handlers.executeElementAction('save', {
       action: 'blur',
-      waitOptions: { state: { visible: true }, timeout: 200 },
+      waitOptions: { visible: true, timeout: 200 },
     });
     const data = response.data as ControlActionResponse;
 
@@ -121,7 +119,7 @@ describe('POST /control/element/:id/action waitOptions read the canonical Elemen
     overlay.remove();
     const response = await handlers.executeElementAction('save', {
       action: 'blur',
-      waitOptions: { state: { visible: true }, timeout: 200 },
+      waitOptions: { visible: true, timeout: 200 },
     });
     const data = response.data as ControlActionResponse;
 
@@ -131,17 +129,28 @@ describe('POST /control/element/:id/action waitOptions read the canonical Elemen
     expect(data.elementState?.occludedBy).toBeUndefined();
   });
 
-  it('acts at once on an occluded button waited on with {visible: true}: the action gate accepts it', async () => {
+  it('waits while the button is covered and acts once the overlay goes', async () => {
+    // The overlay goes 50 ms after the wait first reads the button covered,
+    // so the wait is under way when it does.
+    const hitTest = document.elementFromPoint;
+    let scheduled = false;
+    document.elementFromPoint = ((px: number, py: number) => {
+      const hit = hitTest.call(document, px, py);
+      if (hit === overlay && !scheduled) {
+        scheduled = true;
+        setTimeout(() => overlay.remove(), 50);
+      }
+      return hit;
+    }) as typeof document.elementFromPoint;
     const response = await handlers.executeElementAction('save', {
       action: 'blur',
-      waitOptions: { visible: true, timeout: 200 },
+      waitOptions: { visible: true, timeout: 2000, interval: 10 },
     });
     const data = response.data as ControlActionResponse;
 
     expect(data.success, data.error).toBe(true);
-    expect(data.waitDurationMs).toBeLessThan(200);
-    // The response still reports the canonical verdict.
-    expect(data.elementState?.visibilityReason).toBe('occluded');
+    expect(data.waitDurationMs).toBeGreaterThanOrEqual(40);
+    expect(data.elementState?.visibilityReason).toBeUndefined();
   });
 });
 

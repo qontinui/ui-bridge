@@ -1728,7 +1728,13 @@ export interface Workflow {
  * Wait options for actions
  */
 export interface WaitOptions {
-  /** Wait for element to be visible */
+  /**
+   * Wait for element to be visible. In an element action's `waitOptions` it
+   * means "the action would accept it and nothing covers it": rendered for the
+   * action (an off-screen or `opacity: 0` target passes) and not
+   * `visibilityReason: 'occluded'`. In `waitFor` it is the strict
+   * `ElementState.visible`; an action asks for that as `state: { visible: true }`.
+   */
   visible?: boolean;
   /** Wait for element to be enabled */
   enabled?: boolean;

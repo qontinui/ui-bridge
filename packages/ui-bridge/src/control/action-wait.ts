@@ -8,11 +8,14 @@
  * and that drift is how the relay came to drop `waitOptions` altogether (plan
  * `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`).
  *
- * An action's `visible` condition means "the action would accept it": the
- * dispatch gate's own question, not the strict `ElementState.visible`. An
- * off-screen target is scrolled into view by the action and an `opacity: 0`
- * file input still takes input, so a wait reading the strict verdict would
- * time out on a target the action itself succeeds on.
+ * An action's `visible` condition means "the action would accept it and
+ * nothing covers it": the dispatch gate's own question plus occlusion, not the
+ * strict `ElementState.visible`. An off-screen target is scrolled into view by
+ * the action and an `opacity: 0` file input still takes input, so a wait on
+ * the strict verdict would time out on a target the action itself succeeds
+ * on; a target under an overlay (`visibilityReason: 'occluded'`) is waited on
+ * until the overlay goes, as a modal scrim is. A plain `waitFor` keeps the
+ * strict verdict.
  */
 
 import { getElementState, isRenderedForAction } from '../core/element-state';
@@ -61,16 +64,19 @@ export function actionTargetState(target: ActionTarget): ElementState {
 }
 
 /**
- * Whether the action's own gate would accept the target as rendered: for a DOM
- * node `isRenderedForAction` (the gate both element-action doors apply before
- * dispatch); for a geometry element its reading's own rendered answer — only
- * `visibilityReason: 'hidden'` is not rendered, the reading `geometryElementArm`
- * refuses as `not-rendered`. Occluded, off-screen and unmeasured entities pass,
- * as they pass that gate.
+ * An action wait's `visible` condition, over the state just polled: the
+ * action's own gate would accept the target as rendered, and nothing covers
+ * it. For a DOM node the gate is `isRenderedForAction` (the gate both
+ * element-action doors apply before dispatch); for a geometry element it is
+ * its reading — `visibilityReason: 'hidden'` is what `geometryElementArm`
+ * refuses as `not-rendered`. Either way `visibilityReason: 'occluded'` fails
+ * it. Off-screen, `opacity: 0`, clipped and unmeasured targets pass, as they
+ * pass the gate.
  */
-function isRenderedForActionTarget(target: ActionTarget): boolean {
+function actionAcceptsAsVisible(target: ActionTarget, state: ElementState): boolean {
+  if (state.visibilityReason === 'occluded') return false;
   return isGeometryTarget(target)
-    ? target.getState().visibilityReason !== 'hidden'
+    ? state.visibilityReason !== 'hidden'
     : isRenderedForAction(target);
 }
 
@@ -80,10 +86,13 @@ function isRenderedForActionTarget(target: ActionTarget): boolean {
  * node's live state, or a geometry element's reading — never a host node's
  * in its place.
  *
- * `readVisible` answers the `visible` condition; it defaults to the state's
- * own `visible` (the strict verdict, which a plain `waitFor` asks about). An
- * action's wait passes the action gate's reading instead — see
- * {@link waitForActionTarget}.
+ * It always polls once, so `timeout: 0` checks once and does not wait; the
+ * last poll is taken at the deadline and counts.
+ *
+ * `readVisible` answers the `visible` condition from the polled state; it
+ * defaults to the state's own `visible` (the strict verdict, which a plain
+ * `waitFor` asks about). An action's wait passes its own reading instead —
+ * see {@link waitForActionTarget}.
  */
 export async function waitForState(
   readState: () => ElementState,
@@ -94,53 +103,47 @@ export async function waitForState(
   const startTime = performance.now();
   const deadline = startTime + opts.timeout;
 
-  // Use performance.now() for the loop guard to match the time base used
-  // for `deadline`. Using Date.now() here would compare epoch-millis
-  // (~10¹²) against a page-relative number (~10⁵), making the condition
-  // immediately false and short-circuiting the wait — see action-executor
-  // wait-precondition regression test.
-  while (performance.now() < deadline) {
+  // `performance.now()` throughout: the loop guard must share the time base
+  // `deadline` uses. Comparing epoch-millis `Date.now()` (~10¹²) against a
+  // page-relative deadline (~10⁵) once short-circuited every wait — see the
+  // action-executor wait-precondition regression test.
+  for (;;) {
     const state = readState();
-
-    // Check conditions
-    let allMet = true;
-
-    if (opts.visible && !readVisible(state)) allMet = false;
-    if (opts.enabled && !state.enabled) allMet = false;
-    if (opts.focused && !state.focused) allMet = false;
-
-    // Check custom state conditions
-    if (opts.state) {
-      for (const [key, value] of Object.entries(opts.state)) {
-        if (state[key as keyof ElementState] !== value) {
-          allMet = false;
-          break;
-        }
-      }
+    if (conditionsMet(state, opts, readVisible)) {
+      return { met: true, waitedMs: performance.now() - startTime, state };
     }
-
-    if (allMet) {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) {
       return {
-        met: true,
+        met: false,
         waitedMs: performance.now() - startTime,
         state,
+        error: `Timeout waiting for conditions after ${opts.timeout}ms`,
       };
     }
-
-    await sleep(opts.interval);
+    // Never sleep past the deadline: the poll there is the last one.
+    await sleep(Math.min(opts.interval, remaining));
   }
+}
 
-  return {
-    met: false,
-    waitedMs: performance.now() - startTime,
-    state: readState(),
-    error: `Timeout waiting for conditions after ${opts.timeout}ms`,
-  };
+function conditionsMet(
+  state: ElementState,
+  opts: Required<WaitOptions>,
+  readVisible: (state: ElementState) => boolean
+): boolean {
+  if (opts.visible && !readVisible(state)) return false;
+  if (opts.enabled && !state.enabled) return false;
+  if (opts.focused && !state.focused) return false;
+  // Custom state conditions
+  for (const [key, value] of Object.entries(opts.state ?? {})) {
+    if (state[key as keyof ElementState] !== value) return false;
+  }
+  return true;
 }
 
 /**
- * An element action's wait on its resolved target, with `visible` read as the
- * action gate reads it (module docstring).
+ * An element action's wait on its resolved target, with `visible` read as
+ * "the action would accept it and nothing covers it" (module docstring).
  */
 export function waitForActionTarget(
   target: ActionTarget,
@@ -149,7 +152,7 @@ export function waitForActionTarget(
   return waitForState(
     () => actionTargetState(target),
     options,
-    () => isRenderedForActionTarget(target)
+    (state) => actionAcceptsAsVisible(target, state)
   );
 }
 
@@ -204,6 +207,14 @@ export function buildActionWaitTimeoutFailure(
   };
 }
 
+/**
+ * The longest `waitOptions.timeout` a relayed request may ask for. The runner
+ * gives a WebSocket command 30 s (qontinui-runner `command_relay.rs`), so a
+ * longer wait would come back as a transport timeout rather than as this
+ * wait's `UB-ACTION-TIMEOUT`.
+ */
+export const MAX_RELAYED_WAIT_TIMEOUT_MS = 30000;
+
 /** A request's `waitOptions`, read off the wire: absent, well-formed, or refused with why. */
 export type WaitOptionsReading =
   | { readonly ok: true; readonly waitOptions: WaitOptions | undefined }
@@ -218,7 +229,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * {@link waitForActionTarget}: a door whose request fields are untyped (the
  * relay's `ElementActionRequest`) must not pass an unchecked value into the
  * wait. Absent (`undefined`) is no wait. Otherwise it is a plain object whose
- * `timeout` / `interval` are finite numbers, whose `visible` / `enabled` /
+ * `timeout` is a finite number from 0 to {@link MAX_RELAYED_WAIT_TIMEOUT_MS},
+ * whose `interval` is a finite number above 0, whose `visible` / `enabled` /
  * `focused` are booleans, and whose `state` is a plain object, each when present.
  */
 export function readWaitOptions(value: unknown): WaitOptionsReading {
@@ -231,6 +243,16 @@ export function readWaitOptions(value: unknown): WaitOptionsReading {
     if (field !== undefined && (typeof field !== 'number' || !Number.isFinite(field))) {
       return { ok: false, message: `waitOptions.${key} must be a finite number` };
     }
+  }
+  const { timeout, interval } = value as { timeout?: number; interval?: number };
+  if (timeout !== undefined && (timeout < 0 || timeout > MAX_RELAYED_WAIT_TIMEOUT_MS)) {
+    return {
+      ok: false,
+      message: `waitOptions.timeout must be between 0 and ${MAX_RELAYED_WAIT_TIMEOUT_MS} ms`,
+    };
+  }
+  if (interval !== undefined && interval <= 0) {
+    return { ok: false, message: 'waitOptions.interval must be greater than 0' };
   }
   for (const key of ['visible', 'enabled', 'focused'] as const) {
     const field = value[key];

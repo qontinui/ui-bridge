@@ -123,6 +123,7 @@ describe('relay executeElementAction — waitOptions', () => {
     const result = await run.result;
     expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
     expect(result.success).toBe(true);
+    expect(result.waitDurationMs).toBe(100);
     expect(clicks()).toBe(1);
   });
 
@@ -138,8 +139,8 @@ describe('relay executeElementAction — waitOptions', () => {
     );
     await vi.advanceTimersByTimeAsync(49);
     expect(run.state, run.why).toBe('pending');
-    // The 100 ms poll sleep is the first point past the 50 ms deadline.
-    await vi.advanceTimersByTimeAsync(51);
+    // The poll sleep stops at the 50 ms deadline; the poll there is the last.
+    await vi.advanceTimersByTimeAsync(1);
     expect(run.state, run.why).toBe('fulfilled');
     const result = await run.result;
 
@@ -148,7 +149,7 @@ describe('relay executeElementAction — waitOptions', () => {
     expect(result.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
     expect(result.failureDetails?.waitCondition).toBe('enabled');
     expect(result.failureDetails?.timeoutMs).toBe(50);
-    expect(result.waitDurationMs).toBe(100);
+    expect(result.waitDurationMs).toBe(50);
     await vi.advanceTimersByTimeAsync(1000);
     expect(clicks()).toBe(0);
   });
@@ -220,8 +221,59 @@ describe('relay executeElementAction — waitOptions', () => {
     const result = await run.result;
     expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
     expect(result.success).toBe(true);
-    expect(result.waitDurationMs).toBeUndefined();
+    expect(result.waitDurationMs).toBe(0);
     expect(clicks()).toBe(1);
+  });
+
+  it('fails with UB-ACTION-TIMEOUT naming `visible` when a hidden element never shows, and does not click', async () => {
+    const { el, clicks } = button('never');
+    el.style.display = 'none';
+
+    const run = track(
+      relay('never', { action: 'click', waitOptions: { visible: true, timeout: 300 } })
+    );
+    await vi.advanceTimersByTimeAsync(299);
+    expect(run.state, run.why).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+
+    expect(result.success).toBe(false);
+    expect(result.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+    expect(result.failureDetails?.waitCondition).toBe('visible');
+    expect(result.waitDurationMs).toBe(300);
+    expect(clicks()).toBe(0);
+  });
+
+  it('waits while an overlay covers the element and clicks once it goes', async () => {
+    const { el, clicks } = button('covered');
+    const overlay = document.createElement('div');
+    container.appendChild(overlay);
+    // jsdom has no hit-testing: the overlay answers every point while it is
+    // in the document, so the canonical reader reads the button occluded.
+    const realElementFromPoint = document.elementFromPoint;
+    document.elementFromPoint = (() =>
+      overlay.isConnected ? overlay : el) as typeof document.elementFromPoint;
+    try {
+      setTimeout(() => overlay.remove(), 100);
+
+      const run = track(
+        relay('covered', { action: 'click', waitOptions: { visible: true, timeout: 1000 } })
+      );
+      await vi.advanceTimersByTimeAsync(99);
+      expect(run.state, run.why).toBe('pending');
+      expect(clicks()).toBe(0);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(run.state, run.why).toBe('fulfilled');
+      const result = await run.result;
+      expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+      expect(result.success).toBe(true);
+      expect(result.waitDurationMs).toBe(100);
+      expect(clicks()).toBe(1);
+    } finally {
+      document.elementFromPoint = realElementFromPoint;
+    }
   });
 
   it('waits for a not-rendered geometry element to render before acting on it', async () => {
@@ -281,4 +333,44 @@ describe('relay executeElementAction — waitOptions', () => {
       expect(clicks()).toBe(0);
     }
   );
+});
+
+describe('relay executeElementAction — waitOptions on a page sentinel', () => {
+  const nativeScrollBy = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollBy');
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetGlobalRegistry();
+    if (nativeScrollBy) Object.defineProperty(HTMLElement.prototype, 'scrollBy', nativeScrollBy);
+    else delete (HTMLElement.prototype as Partial<HTMLElement>).scrollBy;
+  });
+
+  it('scrolls the page at once: a sentinel has no element state to wait on', async () => {
+    // jsdom has no layout: an overflowing body, and a scrollBy that moves it,
+    // since a scroll that moves nothing is reported as NO_SCROLL_EFFECT.
+    vi.spyOn(document.body, 'scrollHeight', 'get').mockReturnValue(5000);
+    vi.spyOn(document.body, 'clientHeight', 'get').mockReturnValue(800);
+    if (!nativeScrollBy) {
+      HTMLElement.prototype.scrollBy = function () {} as HTMLElement['scrollBy'];
+    }
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollBy').mockImplementation(function (
+      this: HTMLElement,
+      o?: ScrollToOptions | number
+    ) {
+      const top = typeof o === 'object' ? (o.top ?? 0) : 0;
+      Object.defineProperty(this, 'scrollTop', { configurable: true, value: this.scrollTop + top });
+    } as HTMLElement['scrollBy']);
+
+    // A wait on `<html>` being focused could only run to its timeout, so a
+    // success here means no wait ran.
+    const result = await relay('document', {
+      action: 'scroll',
+      params: { direction: 'down' },
+      waitOptions: { state: { focused: true }, timeout: 1000 },
+    });
+
+    expect(result.success, String(result.error)).toBe(true);
+    expect(result.waitDurationMs).toBeUndefined();
+    expect(scroll).toHaveBeenCalled();
+  });
 });

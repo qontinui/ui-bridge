@@ -1932,27 +1932,42 @@ async function relayExecuteWithDiff(payload: P, bridge: BridgeAccess): Promise<A
 
 /**
  * Marks the inner `executeCommand` call {@link withElementActionEvents} makes,
- * so the action it records is dispatched once. Not exported: no caller can
- * skip the events.
+ * so the action it records is dispatched once — not exported, and checked with
+ * `instanceof`, so no caller can skip the events — and carries back what the
+ * inner call measured for the answer: how long its `waitOptions` wait took.
  */
-const ELEMENT_ACTION_EVENTS_EMITTED: unique symbol = Symbol('elementActionEventsEmitted');
+class ElementActionRun {
+  waitDurationMs: number | undefined;
+}
+
+/** `answer` with the run's wait duration on it, as the executor reports it. */
+function withWaitDuration(answer: unknown, run: ElementActionRun): unknown {
+  if (run.waitDurationMs === undefined || answer === null || typeof answer !== 'object') {
+    return answer;
+  }
+  return { ...answer, waitDurationMs: run.waitDurationMs };
+}
 
 export async function executeCommand(
   action: string,
   payload: P,
   bridge: BridgeAccess,
-  eventsEmitted?: typeof ELEMENT_ACTION_EVENTS_EMITTED
+  elementActionRun?: ElementActionRun
 ): Promise<unknown> {
   // An element action runs between its `action:started` and
   // `action:completed` / `action:failed` events on the global registry, so its
   // `ElementEventLog` (and `getElementHistory`) records what was done to the
   // element (`../core/element-action-events.ts`). A payload the grammar
   // refuses names no action that ran, and records nothing.
-  if (action === 'executeElementAction' && eventsEmitted !== ELEMENT_ACTION_EVENTS_EMITTED) {
+  if (action === 'executeElementAction' && !(elementActionRun instanceof ElementActionRun)) {
     const parsed = readElementActionPayload(payload);
     if (parsed.ok) {
-      return withElementActionEvents(getGlobalRegistry(), parsed.id, parsed.request.action, () =>
-        executeCommand(action, payload, bridge, ELEMENT_ACTION_EVENTS_EMITTED)
+      const run = new ElementActionRun();
+      return withElementActionEvents(
+        getGlobalRegistry(),
+        parsed.id,
+        parsed.request.action,
+        async () => withWaitDuration(await executeCommand(action, payload, bridge, run), run)
       );
     }
   }
@@ -2392,10 +2407,13 @@ export async function executeCommand(
       // and before EVERY refusal on its state, or a refusal the wait was asked
       // to outlast would answer first. Nothing is dispatched when it runs out:
       // the answer is the executor's `UB-ACTION-TIMEOUT` failure. A page
-      // sentinel resolves through no registration and never waits.
+      // sentinel resolves through no registration and never waits (a malformed
+      // `waitOptions` on it is still refused above).
       const waitForTarget = async (target: ActionTarget) => {
         if (!waitOptions) return undefined;
         const waitResult = await waitForActionTarget(target, waitOptions);
+        // Reported on the answer, success or failure, as the executor does.
+        if (elementActionRun) elementActionRun.waitDurationMs = waitResult.waitedMs;
         return waitResult.met
           ? undefined
           : buildActionWaitTimeoutFailure(
