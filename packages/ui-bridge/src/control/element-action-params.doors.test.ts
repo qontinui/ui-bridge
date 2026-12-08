@@ -1027,6 +1027,23 @@ describe('a native <select> reads value, byLabel and additive one way on both do
     }
   );
 
+  it('a select refusal echoes at most the first 64 characters of a value it was sent', async () => {
+    const select = nativeSelect(false);
+    const long = 'x'.repeat(64) + 'SECRET-TAIL';
+
+    const picked = await pickOnBothDoors(select, { value: long }, ['two']);
+
+    const refused = {
+      success: false,
+      errorCode: 'UB-ACTION-FAILED',
+      error: `select action found no option whose value is "${'x'.repeat(64)}…", so the selection was left as it was. To match an option's visible text instead, send byLabel: true.`,
+      selected: ['two'],
+      events: [],
+    };
+    expect(picked).toEqual({ executor: refused, relay: refused });
+    expect(JSON.stringify(picked)).not.toContain('SECRET-TAIL');
+  });
+
   /** A visible native select whose option values are '1', '2', '3' and labels '10', '20', '30'. */
   function numberedSelect(multiple: boolean): HTMLSelectElement {
     const select = visible(document.createElement('select'));
