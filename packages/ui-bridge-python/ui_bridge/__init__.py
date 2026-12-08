@@ -4,6 +4,8 @@ UI Bridge Python Client
 A Python client library for controlling UI elements via UI Bridge.
 """
 
+import importlib.metadata
+
 # AI-native client and types
 from .ai import AIClient
 from .ai_types import (
@@ -173,7 +175,8 @@ from .types import (
     wire_error_code,
 )
 
-__version__ = "0.5.0"
+# The version lives only in pyproject.toml, written by scripts/release.mjs.
+__version__ = importlib.metadata.version("ui-bridge-python")
 __all__ = [
     # Client
     "UIBridgeClient",

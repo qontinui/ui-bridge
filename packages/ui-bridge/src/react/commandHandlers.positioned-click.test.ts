@@ -363,6 +363,43 @@ describe('relay executeElementAction — a click lands where it was aimed', () =
     expect(timeline.map((e) => e.scoped)).toEqual([true, true, true, true, true]);
     expect(betweenScopes).toEqual([false]);
   });
+
+  /** What each verb dispatches at the target, aimed at `AIMED`. */
+  const MODIFIER_SEQUENCES: Record<string, Seen[]> = {
+    click: clickAt(AIMED),
+    doubleClick: [...clickAt(AIMED, 1), ...clickAt(AIMED, 2), dblclickAt(AIMED)],
+    rightClick: auxClickAt(AIMED, 2),
+    middleClick: auxClickAt(AIMED, 1),
+    hover: [...enterAt(AIMED), ...moveAt(AIMED)],
+    hoverClick: [...enterAt(AIMED), ...moveAt(AIMED), ...clickAt(AIMED)],
+  };
+
+  for (const [verb, sequence] of Object.entries(MODIFIER_SEQUENCES)) {
+    it(`a ${verb} with params.modifiers (shift) carries shiftKey on every dispatched event`, async () => {
+      const types = [...new Set([...HOVER_TYPES, ...CLICK_TYPES, ...AUX_TYPES])];
+      const seen: Array<{
+        type: string;
+        shift: boolean;
+        ctrl: boolean;
+        alt: boolean;
+        meta: boolean;
+      }> = [];
+      for (const type of types) {
+        canvas.addEventListener(type, (e) => {
+          if (e.target !== canvas) return;
+          const m = e as MouseEvent;
+          seen.push({ type, shift: m.shiftKey, ctrl: m.ctrlKey, alt: m.altKey, meta: m.metaKey });
+        });
+      }
+
+      const result = await relay('scene', verb, { position: AIM, modifiers: { shift: true } });
+
+      expect(result.success, String(result.error)).toBe(true);
+      expect(seen).toEqual(
+        sequence.map((e) => ({ type: e.type, shift: true, ctrl: false, alt: false, meta: false }))
+      );
+    });
+  }
 });
 
 describe('relay executeElementAction — hoverClick takes the click arm, as the executor does', () => {

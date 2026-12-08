@@ -77,6 +77,52 @@ host's param-validation mode (`setDefaultParamValidationMode` in
 refused with `UB-ACTION-REJECTED` and `failureDetails.invalidParams`, and the
 handler never runs. A changed schema re-registers the entity's row.
 
+### Clicking an entity
+
+Every entity row advertises the six pointer verbs — `click`, `doubleClick`,
+`rightClick`, `middleClick`, `hover` and `hoverClick` — on both doors (the
+HTTP element action and the relay). A custom action with the same name wins
+over the verb. The verb is dispatched on the scene's host (the canvas by
+default), where your React Three Fiber
+handlers (`onClick`, `onPointerOver`, …) receive it through R3F's own raycast,
+at a point the bridge chose for that entity:
+
+- The candidates are tried in order: the centre of the entity's projected
+  bounds, then the 5 x 5 sampling grid nearest the centre first, then (for an
+  entity measured through its triangle centroids) those centroids.
+- A candidate is taken only when the scene's raycast meets the entity first
+  there (nothing in the scene in front of it) **and** the page's
+  `elementFromPoint` there is the canvas, not a DOM panel over it. Where the
+  page could not answer that probe, the point is reported `dom: 'not-measured'`,
+  never `clear`.
+
+When no point qualifies, the verb is refused and nothing is dispatched: the
+answer is `success: false` with the code at the top level and in
+`failureDetails.context`:
+
+| `code`              | When                                                                           |
+| ------------------- | ------------------------------------------------------------------------------ |
+| `entity_hidden`     | three.js hides it (`visible: false` on it or an ancestor)                      |
+| `entity_offscreen`  | it is outside the camera's frustum or the browser viewport                     |
+| `entity_sub_pixel`  | its projection is too small to hold a point                                    |
+| `entity_unmeasured` | it has no world bounds, or no ray meets it                                     |
+| `entity_occluded`   | every candidate is covered; `by` names the occluder (an entity or a DOM panel) |
+
+A disabled entity (`state.enabled: false`) is refused as disabled (see
+[Entity state and kind](#entity-state-and-kind)) before any point is looked
+for. An ok answer carries `pointerTarget: { x, y, detail }`:
+`x` and `y` are relative to the scene's host element (the canvas unless
+`SceneBridge` was given a `host`), and `detail` is the
+`ScenePointerTarget` — `canvas` and `client` (viewport CSS px) points, the
+`frame` it was read at, which candidate it was (`sample`, `index`), `dom`, and
+the `verb`.
+
+The dispatched events are synthetic (`isTrusted: false`). For a game that
+reads trusted input only, ask the scene's `pointerTarget` read action for the
+point and click there yourself (Playwright's `page.mouse.click(client.x,
+client.y)`): it answers the same `ScenePointerTarget` and the same refusals,
+plus `entity_not_found`, and dispatches nothing.
+
 ### Entity state and kind
 
 `useSceneEntity({ state })` takes the entity's domain state, read from the app
@@ -182,13 +228,14 @@ content (for archipolis, its world client's CP2 convention).
 
 ### Scene component actions
 
-| Action         | Effect | Params                                         | Answer                                                                                                    |
-| -------------- | ------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `pick`         | `read` | `{ x, y }` viewport CSS px                     | `{ entityId \| null, distance?, point? }`; refuses `point_outside_canvas`                                 |
-| `camera.set`   | `read` | `{ position, target, fov? }`                   | `{ camera }`; also moves R3F's default controls' target                                                   |
-| `camera.frame` | `read` | `{ entityId, padding? }`                       | `{ camera, projectedBounds, visibility, padding, fills }`; see [Expect and frame](#expect-and-frame)      |
-| `readback`     | `read` | `{ entityId }`                                 | `{ sha256, backgroundSha256, differs, … }`; see [Readback](#readback)                                     |
-| `expect`       | `read` | `{ entityId, …predicates, timeout?, pollMs? }` | `{ passed: true, frame, token }`; refuses `expectation_failed`; see [Expect and frame](#expect-and-frame) |
+| Action          | Effect | Params                                         | Answer                                                                                                                       |
+| --------------- | ------ | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `pick`          | `read` | `{ x, y }` viewport CSS px                     | `{ entityId \| null, distance?, point? }`; refuses `point_outside_canvas`                                                    |
+| `camera.set`    | `read` | `{ position, target, fov? }`                   | `{ camera }`; also moves R3F's default controls' target                                                                      |
+| `camera.frame`  | `read` | `{ entityId, padding? }`                       | `{ camera, projectedBounds, visibility, padding, fills }`; see [Expect and frame](#expect-and-frame)                         |
+| `readback`      | `read` | `{ entityId }`                                 | `{ sha256, backgroundSha256, differs, … }`; see [Readback](#readback)                                                        |
+| `expect`        | `read` | `{ entityId, …predicates, timeout?, pollMs? }` | `{ passed: true, frame, token }`; refuses `expectation_failed`; see [Expect and frame](#expect-and-frame)                    |
+| `pointerTarget` | `read` | `{ entityId }`                                 | `ScenePointerTarget`; refuses as a pointer verb does, plus `entity_not_found`; see [Clicking an entity](#clicking-an-entity) |
 
 Every scene component action, the time control's and any extension's
 included, also takes an optional `ifToken` (see
@@ -346,10 +393,19 @@ was disposed.
 It is busy while any of these holds:
 
 - **A frame a bridge action asked for has not rendered yet.** `camera.set`,
-  `camera.frame`, `time.resume` and every entity action mark one, and so does
-  any other path that gives a frozen loop back (disposing the time control,
-  or rolling back a freeze the clock refused); `pick`, `expect` and `readback`
-  only read, so they mark none. The mark is set only while
+  `camera.frame`, `time.resume`, every entity action and every pointer verb
+  that found its point mark one, and so does any other path that gives a
+  frozen loop back (disposing the time control, or rolling back a freeze the
+  clock refused); a refused pointer verb dispatched nothing and marks none,
+  and `pick`, `expect`, `readback`, `pointerTarget` and a `waitFor`
+  `clickable` check only read, so they mark none. A pointer verb marks
+  immediately before each event group it dispatches: the hover's enter
+  events, and each press and each release of a click (so again after a
+  `holdDuration` hold, between the presses of a `doubleClick`, and after a
+  `hoverClick`'s hover has settled). So a `waitAfter: 'scene:<sceneId>'`
+  answers after a frame that follows the last event (the release that carries
+  `click`), never on a frame the hover's settle or a hold waited for. The mark is set
+  only while
   the loop renders by itself (R3F's `frameloop` is not `never`): a frozen
   scene renders only the frames `time.step` and `time.setWorldTime` run before
   they answer, so a camera move on a frozen scene does not read busy.

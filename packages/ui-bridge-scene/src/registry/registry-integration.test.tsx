@@ -49,7 +49,7 @@ describe('registry integration', () => {
     });
   });
 
-  it('advertises no DOM verbs on entity rows, and carries their declared custom effects', async () => {
+  it('advertises the six pointer verbs, and no other DOM verb, on entity rows, and carries their declared custom effects', async () => {
     const m = await city({});
     await m.renderer.update(
       <TenBoxes
@@ -68,7 +68,7 @@ describe('registry integration', () => {
     );
     const r = row(m, 'scene:city:plot-2');
     expect([r.actions, r.customActions, r.tagName]).toEqual([
-      [],
+      ['click', 'doubleClick', 'rightClick', 'middleClick', 'hover', 'hoverClick'],
       [{ id: 'inspect', label: 'Inspect', effect: 'read', paramSchema: NO_PARAMS }],
       'geometry',
     ]);
@@ -151,6 +151,7 @@ describe('registry integration', () => {
       ['readback', 'read'],
       ['expect', 'read'],
       ['camera.frame', 'read'],
+      ['pointerTarget', 'read'],
     ]);
   });
 

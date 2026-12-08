@@ -24,8 +24,9 @@ import { Canvas, useFrame, type RootState } from '@react-three/fiber';
 import { ShaderMaterial, type Material, type Mesh, type MeshBasicMaterial } from 'three';
 import { MeshBasicNodeMaterial, WebGPURenderer } from 'three/webgpu';
 import { float, fract, time, uniform, vec3 } from 'three/tsl';
-import { UIBridgeRegistry, createActionExecutor, enableDevControls } from '@qontinui/ui-bridge';
+import { createActionExecutor, enableDevControls, getGlobalRegistry } from '@qontinui/ui-bridge';
 import { createHandlers } from '@qontinui/ui-bridge/server/handlers';
+import { executeCommand, type RelayBridgeAccess } from './relay';
 import { enableSceneTimeControl } from '../../dev';
 import { POSE_A, TenBoxes, createFixtureClock } from '../../fixtures/ten-boxes';
 import { useSceneEntity } from '../../react/useSceneEntity';
@@ -33,7 +34,9 @@ import type { SceneEntry } from '../../types';
 import {
   TIME_PROBES,
   type ActionAnswer,
+  type ElementActionAnswer,
   type ElementStateAnswer,
+  type RecordedEvent,
   type LegId,
   type MountOptions,
   type SceneSmokeApi,
@@ -52,8 +55,22 @@ const countRaf = () => {
 };
 requestAnimationFrame(countRaf);
 
-const registry = new UIBridgeRegistry();
+// The global registry: the relay door resolves elements there, as it does in
+// an app whose provider registers there.
+const registry = getGlobalRegistry();
 const handlers = createHandlers(registry, createActionExecutor(registry));
+const EMPTY_BRIDGE: RelayBridgeAccess = {
+  elements: [],
+  getElement: () => undefined,
+  components: [],
+  workflows: [],
+};
+
+/** Every R3F pointer event the fixture's meshes received (`ten-boxes.tsx` `onPointerEvent`). */
+let recorded: RecordedEvent[] = [];
+const recordEvent = (event: RecordedEvent) => {
+  recorded.push(event);
+};
 
 /**
  * How fast each probe's red and green cycle, per second of its clock. Each
@@ -197,7 +214,7 @@ async function scenes(): Promise<SceneEntry[]> {
 
 async function mount(
   leg: LegId,
-  { frameloop = 'demand', timeProbes = false }: MountOptions = {}
+  { frameloop = 'demand', timeProbes = false, wallPosition }: MountOptions = {}
 ): ReturnType<SceneSmokeApi['mount']> {
   if (mountedLeg !== null) return { ok: false, error: `already mounted on ${mountedLeg}` };
   const stage = document.getElementById('stage');
@@ -209,7 +226,13 @@ async function mount(
     const created = new Promise<RootState>((done) => {
       createRoot(stage).render(
         <Canvas gl={rendererFor(leg)} frameloop={frameloop} onCreated={done}>
-          <TenBoxes registry={registry} pose={POSE_A} clock={clock}>
+          <TenBoxes
+            registry={registry}
+            pose={POSE_A}
+            clock={clock}
+            onPointerEvent={recordEvent}
+            wallPosition={wallPosition}
+          >
             {timeProbes ? <TimeProbes leg={leg} /> : null}
           </TenBoxes>
         </Canvas>
@@ -279,6 +302,31 @@ const api: SceneSmokeApi = {
   scenes,
   elementState: (id) => handlers.getElementState(id) as unknown as Promise<ElementStateAnswer>,
   invoke,
+  async act(id, request) {
+    const response = (await handlers.executeElementAction(
+      id,
+      request as unknown as Parameters<typeof handlers.executeElementAction>[1]
+    )) as {
+      success: boolean;
+      data?: ElementActionAnswer;
+      error?: string;
+    };
+    if (!response.data) {
+      throw new Error(`executeElementAction failed at the route: ${response.error ?? 'no data'}`);
+    }
+    return response.data;
+  },
+  async relay(id, request) {
+    return (await executeCommand(
+      'executeElementAction',
+      { id, request },
+      EMPTY_BRIDGE
+    )) as ElementActionAnswer;
+  },
+  events: () => recorded.slice(),
+  clearEvents() {
+    recorded = [];
+  },
   openPanel(rect) {
     api.closePanel();
     panel = document.createElement('div');

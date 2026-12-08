@@ -93,6 +93,7 @@ function runningScene(options: { timeControl?: boolean } = {}) {
   const handlers = createHandlers(registry, createActionExecutor(registry));
   return {
     registry,
+    scene,
     runtime,
     handlers,
     invalidations,
@@ -455,6 +456,206 @@ describe('the scene idle signal', () => {
       // on a frozen scene would hold it until that check drops the mark.
       expect(data.idleWaitMs).toBeDefined();
       expect(data.idleWaitMs).toBeLessThan(SCENE_FRAME_CEILING_MS / 2);
+      expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+    });
+  });
+
+  describe("a pointer verb's waitAfter on the scene signal (plan 2026-12-06-game-bridge-followups-scene-adapter Phase 1)", () => {
+    /**
+     * A unit box at `z` in front of the camera (which looks down -z from the
+     * origin), registered as `id`: a measurable entity the reader can find a
+     * point on. A second, wider box nearer the camera hides it entirely.
+     */
+    const boxEntity = (s: ReturnType<typeof runningScene>, id: string, z: number, size = 1) => {
+      const mesh = new Mesh(new BoxGeometry(size, size, size), new MeshBasicMaterial());
+      mesh.position.set(0, 0, z);
+      s.scene.add(mesh);
+      mesh.updateMatrixWorld(true);
+      s.runtime.registerEntity({ id, kind: 'plot', label: id, object: mesh });
+    };
+    const clickAndWait = (s: ReturnType<typeof runningScene>, id: string) => {
+      const state = { answered: false };
+      const answer = (
+        s.handlers.executeElementAction(`scene:city:${id}`, {
+          action: 'click',
+          waitAfter: 'scene:city',
+          waitAfterMinStable: 0,
+          waitAfterTimeout: 5000,
+        }) as Promise<Envelope>
+      ).then((response) => {
+        state.answered = true;
+        return response;
+      });
+      return { state, answer };
+    };
+
+    it('on a running scene, a click marks a pending frame and answers only after the next frame', async () => {
+      const s = runningScene();
+      boxEntity(s, 'plot-3', -5);
+      await quietWindow();
+      expect(await s.signal()).toMatchObject({ idle: true });
+
+      const { state, answer } = clickAndWait(s, 'plot-3');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(state.answered).toBe(false);
+      expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
+
+      s.renderFrame();
+      const response = await answer;
+      const data = response.data as { success: boolean; idleWaitMs?: number; error?: string };
+      expect(data.success, data.error).toBe(true);
+      expect(data.idleWaitMs).toBeGreaterThanOrEqual(50);
+      expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+    });
+
+    it('on a frozen scene, a click answers without waiting for a frame that will not come', async () => {
+      const s = runningScene({ timeControl: true });
+      await s.invoke('time.freeze');
+      boxEntity(s, 'plot-3', -5);
+      await quietWindow();
+
+      const response = await clickAndWait(s, 'plot-3').answer;
+      const data = response.data as { success: boolean; idleWaitMs?: number; error?: string };
+      expect(data.success, data.error).toBe(true);
+      expect(data.idleWaitMs).toBeDefined();
+      expect(data.idleWaitMs).toBeLessThan(SCENE_FRAME_CEILING_MS / 2);
+      expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+    });
+
+    it('a refused click (entity_occluded) marks nothing: the signal stays idle', async () => {
+      const s = runningScene();
+      boxEntity(s, 'plot-7', -5);
+      boxEntity(s, 'occluder-wall', -3, 4);
+      await quietWindow();
+      expect(await s.signal()).toMatchObject({ idle: true });
+
+      const response = (await s.handlers.executeElementAction('scene:city:plot-7', {
+        action: 'click',
+      })) as Envelope;
+      const data = response.data as { success: boolean; code?: string };
+      expect([data.success, data.code]).toEqual([false, 'entity_occluded']);
+      expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+    });
+
+    it('a waitFor clickable on an entity asks its reader and marks nothing: the signal stays idle', async () => {
+      const s = runningScene();
+      boxEntity(s, 'plot-3', -5);
+      await quietWindow();
+      expect(await s.signal()).toMatchObject({ idle: true });
+      const invalidated = s.invalidations.count;
+
+      const response = (await s.handlers.waitForElementByCondition({
+        selector: { id: 'scene:city:plot-3' },
+        condition: 'clickable',
+        timeout_ms: 500,
+      })) as Envelope;
+      expect((response.data as { matched?: boolean } | undefined)?.matched).toBe(true);
+      expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+      expect(s.invalidations.count).toBe(invalidated);
+    });
+
+    it("hoverClick's waitAfter answers only after a frame that follows the click, though the hover's settle rendered one", async () => {
+      const s = runningScene();
+      boxEntity(s, 'plot-3', -5);
+      await quietWindow();
+      // The loop renders on the page's animation frames, as R3F's does: the
+      // frame the hover's settle waits for renders the scene.
+      const log: string[] = [];
+      const realRaf = globalThis.requestAnimationFrame;
+      globalThis.requestAnimationFrame = (cb: FrameRequestCallback) =>
+        setTimeout(() => {
+          log.push('frame');
+          s.renderFrame();
+          cb(performance.now());
+        }, 5) as unknown as number;
+      const mark = s.runtime.markPendingFrame.bind(s.runtime);
+      s.runtime.markPendingFrame = () => {
+        log.push('mark');
+        mark();
+      };
+      const canvas = s.runtime.host;
+      canvas.addEventListener('pointerover', () => log.push('hover'));
+      canvas.addEventListener('click', () => log.push('click'));
+      try {
+        const response = (await s.handlers.executeElementAction('scene:city:plot-3', {
+          action: 'hoverClick',
+          waitAfter: 'scene:city',
+          waitAfterMinStable: 0,
+          waitAfterTimeout: 5000,
+        })) as Envelope;
+        log.push('answer');
+        const data = response.data as { success: boolean; error?: string };
+        expect(data.success, data.error).toBe(true);
+        // A frame rendered between the hover and the click (the settle's) ...
+        const hover = log.indexOf('hover');
+        const click = log.indexOf('click');
+        expect(log.slice(hover, click)).toContain('frame');
+        // ... and the scene was marked again after it, right before the click,
+        expect(log.slice(log.lastIndexOf('frame', click), click)).toContain('mark');
+        // so the answer came only after a frame that followed the click.
+        expect(log.slice(click, log.indexOf('answer'))).toContain('frame');
+      } finally {
+        globalThis.requestAnimationFrame = realRaf;
+      }
+    });
+
+    it("a held click's waitAfter answers only after a frame that follows the release, though the hold rendered frames", async () => {
+      const s = runningScene();
+      boxEntity(s, 'plot-3', -5);
+      await quietWindow();
+      // The loop renders on the page's animation frames, and the 50 ms hold
+      // spans several of them (one every 5 ms here).
+      const log: string[] = [];
+      const realRaf = globalThis.requestAnimationFrame;
+      const ticker = setInterval(() => {
+        log.push('frame');
+        s.renderFrame();
+      }, 5);
+      globalThis.requestAnimationFrame = (cb: FrameRequestCallback) =>
+        setTimeout(() => cb(performance.now()), 5) as unknown as number;
+      const mark = s.runtime.markPendingFrame.bind(s.runtime);
+      s.runtime.markPendingFrame = () => {
+        log.push('mark');
+        mark();
+      };
+      const canvas = s.runtime.host;
+      canvas.addEventListener('pointerdown', () => log.push('press'));
+      canvas.addEventListener('click', () => log.push('click'));
+      try {
+        const response = (await s.handlers.executeElementAction('scene:city:plot-3', {
+          action: 'click',
+          params: { holdDuration: 50 },
+          waitAfter: 'scene:city',
+          waitAfterMinStable: 0,
+          waitAfterTimeout: 5000,
+        })) as Envelope;
+        log.push('answer');
+        const data = response.data as { success: boolean; error?: string };
+        expect(data.success, data.error).toBe(true);
+        const press = log.indexOf('press');
+        const click = log.indexOf('click');
+        // Frames rendered during the hold ...
+        expect(log.slice(press, click)).toContain('frame');
+        // ... and the scene was marked again after the last of them, before the release,
+        expect(log.slice(log.lastIndexOf('frame', click), click)).toContain('mark');
+        // so the answer came only after a frame that followed the click.
+        expect(log.slice(click, log.indexOf('answer'))).toContain('frame');
+      } finally {
+        clearInterval(ticker);
+        globalThis.requestAnimationFrame = realRaf;
+      }
+    });
+
+    it('the pointerTarget read action marks nothing: the signal stays idle', async () => {
+      const s = runningScene();
+      boxEntity(s, 'plot-3', -5);
+      await quietWindow();
+      expect(await s.signal()).toMatchObject({ idle: true });
+
+      const data = (await s.invoke('pointerTarget', { entityId: 'plot-3' })) as {
+        result?: { sample?: string };
+      };
+      expect(data?.result?.sample).toBe('centre');
       expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
     });
   });

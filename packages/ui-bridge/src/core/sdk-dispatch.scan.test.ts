@@ -71,6 +71,7 @@ const SRC = path.resolve(__dirname, '..');
  * another: a scoped-only function's body is itself inside the scope.
  */
 const SCOPED_ONLY_FUNCTIONS = new Set([
+  'dispatchPrimaryButtonUp',
   'dispatchPrimaryClick',
   'dispatchPrimaryPress',
   'dispatchPrimaryRelease',

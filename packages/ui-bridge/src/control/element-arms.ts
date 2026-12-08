@@ -40,7 +40,7 @@ import {
   valueControl,
 } from '../core/element-kind';
 import { sdkDispatch } from '../core/sdk-dispatch';
-import type { GeometryRegisteredElement } from '../core/geometry-element';
+import { isGeometryPointerVerb, type GeometryRegisteredElement } from '../core/geometry-element';
 import type { CustomAction } from '../core/types';
 import { isComboboxLike } from './combobox-select';
 import { applyValueMutation } from './value-mutation';
@@ -373,17 +373,37 @@ export interface GeometryDisabledRefusal {
 }
 
 /**
- * The pointer verbs an entity row answers (plan 2026-12-06 D4): a disabled
- * entity refuses them as disabled, ahead of any other answer.
+ * A pointer verb on a geometry element whose `pointerTarget` reader answered
+ * a point: dispatch the verb on `host` at `position` (CSS px from the host's
+ * border-box top-left, the origin of `params.position`) through the door's
+ * own DOM verb path. `target` is what the response reports as `pointerTarget`.
  */
-const GEOMETRY_POINTER_VERBS: ReadonlySet<string> = new Set([
-  'click',
-  'doubleClick',
-  'rightClick',
-  'middleClick',
-  'hover',
-  'hoverClick',
-]);
+export interface GeometryPointerArm {
+  readonly ok: true;
+  readonly pointer: {
+    readonly host: HTMLElement;
+    readonly position: { readonly x: number; readonly y: number };
+    readonly target: { x: number; y: number; detail?: Record<string, unknown> };
+    /**
+     * The reader's `beforeDispatch`: the door calls it immediately before each
+     * dispatched event group of the verb, never when nothing is dispatched.
+     */
+    readonly beforeDispatch?: () => void;
+  };
+}
+
+/**
+ * A pointer verb on a geometry element whose `pointerTarget` reader refused
+ * it: nothing is dispatched. `code` is the reader's own (`entity_occluded`,
+ * …), hoisted to the response's `code`; `fields` ride beside it.
+ */
+export interface GeometryPointerRefusal {
+  readonly ok: false;
+  readonly refusal: 'geometry-pointer';
+  readonly code: string;
+  readonly message: string;
+  readonly fields?: Record<string, unknown>;
+}
 
 /**
  * The refusal a drag answers with when its drop target is a geometry-backed
@@ -410,15 +430,24 @@ export function geometryDropTargetRefusal(id: string): ElementKindRefusal {
  *   "not rendered" refusal a DOM node's custom action meets, read from the
  *   entity's reading and never from the host canvas. Occluded, off-screen and
  *   unmeasured entities still dispatch, as a DOM node's custom action does.
- * - Every built-in verb is the typed element-kind refusal: the entity has no
- *   DOM node, and the node its `element` names is the shared host canvas, so
- *   a `click` there would click the canvas, not the entity.
+ * - A pointer verb (`click`, `doubleClick`, `rightClick`, `middleClick`,
+ *   `hover`, `hoverClick`) on an entity with a `pointerTarget` reader, and no
+ *   custom action of that name, asks the reader where it lands: a point is the
+ *   pointer arm (the door dispatches the verb on the host at that point), a
+ *   refusal is the typed `geometry-pointer` refusal and nothing is dispatched.
+ *   The reader is called here, immediately before the dispatch; a caller that
+ *   only asks whether the verb would land (the `clickable` wait) gets the same
+ *   answer, and the reader's `beforeDispatch` is the door's to call.
+ * - Every other built-in verb, and a pointer verb on an entity with no
+ *   reader, is the typed element-kind refusal: the entity has no DOM node,
+ *   and the node its `element` names is the shared host canvas, so a `click`
+ *   there with no point would click the canvas, not the entity.
  * - An entity its app marks disabled (`getState().enabled === false`, the
  *   overlay `refreshElement` keeps) refuses its custom actions and the
- *   pointer verbs as disabled before any handler runs. For a custom action a
- *   not-rendered entity answers not-rendered first, as a DOM node's gate reads
- *   visibility first; a pointer verb on a disabled entity answers disabled
- *   whatever its visibility (an enabled one gets the element-kind refusal).
+ *   pointer verbs as disabled before any handler or reader runs. For a custom
+ *   action a not-rendered entity answers not-rendered first, as a DOM node's
+ *   gate reads visibility first; a pointer verb on a disabled entity answers
+ *   disabled whatever its visibility.
  */
 export function geometryElementArm(
   entry: GeometryRegisteredElement,
@@ -430,6 +459,8 @@ export function geometryElementArm(
       /** The action's published schema, which each door gates on before `handler` runs. */
       readonly paramSchema?: CustomAction['paramSchema'];
     }
+  | GeometryPointerArm
+  | GeometryPointerRefusal
   | ElementKindRefusal
   | GeometryNotRenderedRefusal
   | GeometryDisabledRefusal {
@@ -440,8 +471,34 @@ export function geometryElementArm(
     message: `element is disabled (its app marks the entity disabled); ${action} was not dispatched`,
   });
   if (!custom) {
-    if (GEOMETRY_POINTER_VERBS.has(action) && entry.getState().enabled === false) {
+    const pointerVerb = isGeometryPointerVerb(action);
+    if (pointerVerb && entry.getState().enabled === false) {
       return disabled();
+    }
+    if (pointerVerb && entry.pointerTarget) {
+      const answer = entry.pointerTarget(action);
+      if (!answer.ok) {
+        return {
+          ok: false,
+          refusal: 'geometry-pointer',
+          code: answer.code,
+          message: answer.message,
+          ...(answer.fields ? { fields: answer.fields } : {}),
+        };
+      }
+      return {
+        ok: true,
+        pointer: {
+          host: entry.element,
+          position: { x: answer.x, y: answer.y },
+          target: {
+            x: answer.x,
+            y: answer.y,
+            ...(answer.detail ? { detail: answer.detail } : {}),
+          },
+          ...(answer.beforeDispatch ? { beforeDispatch: answer.beforeDispatch } : {}),
+        },
+      };
     }
     const own = Object.keys(entry.customActions ?? {});
     return {

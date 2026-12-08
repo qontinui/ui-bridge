@@ -208,6 +208,15 @@ const DOC_SURFACES = [
   { kind: 'tree', at: path.join(REPO_ROOT, 'docs') },
   { kind: 'file', at: path.join(REPO_ROOT, 'README.md') },
   { kind: 'file', at: path.join(REPO_ROOT, 'CONTRIBUTING.md') },
+  // The whole `.changeset/` folder: the release workflow guide (contributors
+  // author fragments from it, and its fenced examples are the copy they paste)
+  // AND every pending fragment. A fragment's body becomes a package's
+  // CHANGELOG.md entry, so it is product documentation and is guarded like any
+  // other. A file entry for the README alone left every fragment stray, so the
+  // first feature PR to add one went red on the roster check; an UNGUARDED_DOCS
+  // entry would not do either, because with no fragment pending it waives
+  // nothing and the roster check fails it as stale.
+  { kind: 'tree', at: path.join(REPO_ROOT, '.changeset') },
   // The whole `packages/` tree, not just `packages/*\/README.md`. For a
   // published package its README IS its npm page — a reader on npmjs.com told
   // to install a name that does not exist is the loudest possible instance of
