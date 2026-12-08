@@ -253,8 +253,8 @@ describe('each door alone, through an entry point that predates the shared reade
         id: 'drag-src',
         request: {
           action: 'drag',
-          html5: false,
-          params: { html5: true, targetPosition: { x: 40, y: 40 }, ...QUICK },
+          html5: true,
+          params: { html5: false, targetPosition: { x: 40, y: 40 }, ...QUICK },
         },
       },
       emptyBridge
@@ -262,7 +262,7 @@ describe('each door alone, through an entry point that predates the shared reade
 
     expect(result.success, String(result.error)).toBe(true);
     expect(vi.mocked(performDragSequence)).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(performDragSequence).mock.calls[0]?.[1]).toMatchObject({ html5: true });
+    expect(vi.mocked(performDragSequence).mock.calls[0]?.[1]).toMatchObject({ html5: false });
   });
 });
 
