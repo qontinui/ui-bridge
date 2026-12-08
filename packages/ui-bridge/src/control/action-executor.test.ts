@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from './action-executor';
+import { getElementState } from '../core/element-state';
 // `executeAction` lazily imports the click highlight on every action that
 // dispatches successfully. Loaded here, that import resolves from the module
 // cache, so the fake-clock wait tests below never wait on a cold module load —
@@ -695,6 +696,56 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Timeout waiting for conditions/);
     expect(result.waitDurationMs).toBe(200);
+  });
+
+  // `visible` in an action's wait is the action gate's question
+  // (`isRenderedForAction`), not the strict `ElementState.visible`: an
+  // off-screen target is scrolled into view by the action and an `opacity: 0`
+  // control still takes input, so a wait on the strict verdict would run to
+  // its timeout on a target the action itself succeeds on (plan
+  // `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`, D1).
+  it.each([
+    [
+      'an off-screen',
+      (el: HTMLElement) => stubRect(el, { x: 50, y: 5000, width: 200, height: 24 }),
+    ],
+    [
+      'an opacity: 0',
+      (el: HTMLElement) => {
+        stubRect(el, { x: 50, y: 50, width: 200, height: 24 });
+        el.style.opacity = '0';
+      },
+    ],
+  ])('acts at once on %s target waited on with {visible: true}', async (_name, make) => {
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Advanced';
+    details.appendChild(summary);
+    container.appendChild(details);
+    make(details);
+    registry.registerElement('details-target', details, {
+      type: 'generic',
+      actions: ['toggle'],
+      label: 'Advanced',
+    });
+    // The strict verdict reads it not visible: the wait must not ask that.
+    expect(getElementState(details).visible).toBe(false);
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('details-target', {
+        action: 'toggle',
+        waitOptions: { visible: true, timeout: 5000 },
+      })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+
+    expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+    expect(result.success).toBe(true);
+    expect(details.open).toBe(true);
+    expect(result.waitDurationMs).toBe(0);
   });
 });
 

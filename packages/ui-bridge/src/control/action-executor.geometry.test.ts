@@ -189,9 +189,10 @@ describe('DefaultActionExecutor — geometry-backed elements', () => {
     });
 
     it('waits on the reading, not the canvas', async () => {
+      // Not rendered by the reading (`hidden`) — the one reading the action
+      // gate refuses — while the canvas itself is visible.
       registry.registerElement('plot-wait-off', host, {
-        geometry: () =>
-          reading({ visible: false, inViewport: false, visibilityReason: 'off-screen' }),
+        geometry: () => reading({ visible: false, visibilityReason: 'hidden' }),
         customActions: { select: recordingAction('select', []) },
       });
       const timedOut = await executor.executeAction('plot-wait-off', {
@@ -201,7 +202,7 @@ describe('DefaultActionExecutor — geometry-backed elements', () => {
       expect(timedOut.success).toBe(false);
       expect(timedOut.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
       expect(timedOut.elementState).toEqual(
-        readingState({ visible: false, inViewport: false, visibilityReason: 'off-screen' })
+        readingState({ visible: false, visibilityReason: 'hidden' })
       );
 
       // The converse: the canvas is display:none and aria-disabled, the
@@ -457,9 +458,12 @@ describe('geometry readings the executor reports are never defaults', () => {
       geometry: reader,
       customActions: { select: recordingAction('select', []) },
     });
+    // `state: { visible: true }` asks the reading's own `visible`; the
+    // `visible` condition alone asks the action gate, which an unmeasured
+    // entity passes, as its custom action dispatches.
     const res = await executor.executeAction('plot-x', {
       action: 'select',
-      waitOptions: { visible: true, timeout: 40, interval: 10 },
+      waitOptions: { state: { visible: true }, timeout: 40, interval: 10 },
     });
     expect(res.success).toBe(false);
     expect(res.elementState).toEqual({

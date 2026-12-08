@@ -28,6 +28,17 @@ import { serializeElementCustomActions } from '../core/element-actions';
 // It reads the LIVE element, not the registry's action overlay: a wait must
 // observe fields change, and the overlay freezes the ones an action wrote.
 import { getElementState, isRenderedForAction } from '../core/element-state';
+// The ONE element-action wait, shared with the React relay's
+// `executeElementAction` (plan
+// `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`).
+import {
+  actionTargetState,
+  buildActionWaitTimeoutFailure,
+  isGeometryTarget,
+  sleep,
+  waitForActionTarget,
+  waitForState,
+} from './action-wait';
 import {
   GEOMETRY_TAG_NAME,
   geometryEntityKindField,
@@ -302,18 +313,6 @@ function unknownActionHintFor(
 function validRequestId(request: { requestId?: unknown } | undefined): string | undefined {
   return typeof request?.requestId === 'string' ? request.requestId : undefined;
 }
-
-/**
- * Default wait options
- */
-const DEFAULT_WAIT_OPTIONS: Required<WaitOptions> = {
-  visible: true,
-  enabled: true,
-  focused: false,
-  state: {},
-  timeout: 10000,
-  interval: 100,
-};
 
 /**
  * The folded "anything blocks interaction" predicate, for the interactability
@@ -919,31 +918,6 @@ function placeCaret(
   caret: FieldCaret
 ): void {
   if (caret.settable) field.selectionStart = field.selectionEnd = at;
-}
-
-/**
- * Whether an action target is a geometry element (a 3D entity drawn in a
- * canvas) rather than a DOM node.
- */
-function isGeometryTarget(
-  target: HTMLElement | GeometryRegisteredElement
-): target is GeometryRegisteredElement {
-  return typeof (target as Partial<GeometryRegisteredElement>).geometry === 'function';
-}
-
-/**
- * An action target's state: a geometry element's reading, else the node's
- * live state. Never a geometry element's host node read in its place.
- */
-function actionTargetState(target: HTMLElement | GeometryRegisteredElement): ElementState {
-  return isGeometryTarget(target) ? target.getState() : getElementState(target);
-}
-
-/**
- * Sleep for a duration
- */
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -1564,51 +1538,17 @@ export class DefaultActionExecutor implements ActionExecutor {
 
       // Wait for conditions if specified
       if (request.waitOptions) {
-        const waitResult = await this.waitForState(
-          () => actionTargetState(target),
-          request.waitOptions
-        );
+        const waitResult = await waitForActionTarget(target, request.waitOptions);
         waitDurationMs = waitResult.waitedMs;
         if (!waitResult.met) {
-          const message = waitResult.error || 'Wait condition not met';
-          // Describe the awaited condition for the discriminator + template.
-          const wo = request.waitOptions;
-          const conds: string[] = [];
-          if (wo.visible) conds.push('visible');
-          if (wo.enabled) conds.push('enabled');
-          if (wo.focused) conds.push('focused');
-          if (wo.state) {
-            for (const [k, v] of Object.entries(wo.state)) {
-              conds.push(`${k}=${String(v)}`);
-            }
-          }
-          const waitCondition = conds.length > 0 ? conds.join(', ') : 'element condition';
-          const roundedWait = Math.round(waitDurationMs);
-          return {
-            success: false,
-            error: message,
-            // The state the last poll read — the canonical reading, so a caller
-            // sees WHY the wait failed (`visibilityReason: 'occluded'`, …)
-            // rather than only that it did.
-            elementState: waitResult.state,
-            failureDetails: buildActionFailureDetails('UB-ACTION-TIMEOUT', message, {
-              elementId,
-              waitCondition,
-              waitTimedOutAfterMs: roundedWait,
-              timeoutType: 'computation',
-              timeoutMs: wo.timeout,
-              durationMs: performance.now() - startTime,
-              renderContext: {
-                waitDurationMs: roundedWait,
-                waitCondition,
-              },
-            }),
+          return buildActionWaitTimeoutFailure(
+            elementId,
+            request.waitOptions,
+            waitResult,
+            startTime,
             snapshotFreshness,
-            durationMs: performance.now() - startTime,
-            timestamp: Date.now(),
-            requestId,
-            waitDurationMs,
-          };
+            requestId
+          );
         }
       }
 
@@ -2514,7 +2454,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     const registered = this.registry.getElement(elementId);
     // A geometry element waits on its own reading, never on its host's state.
     if (isGeometryElement(registered)) {
-      return this.waitForState(() => registered.getState(), options);
+      return waitForState(() => registered.getState(), options);
     }
     let element: HTMLElement | null = registered?.element ?? null;
 
@@ -2531,7 +2471,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     }
 
     const node = element;
-    return this.waitForState(() => getElementState(node), options);
+    return waitForState(() => getElementState(node), options);
   }
 
   /**
@@ -2969,64 +2909,6 @@ export class DefaultActionExecutor implements ActionExecutor {
       filledCount,
       errorCount,
       fields,
-    };
-  }
-
-  /**
-   * Wait for element conditions: poll `readState` until every condition in
-   * `options` holds or the timeout passes. The reader is the target's own: a
-   * node's live state, or a geometry element's reading — never a host node's
-   * in its place.
-   */
-  private async waitForState(
-    readState: () => ElementState,
-    options: WaitOptions
-  ): Promise<WaitResult> {
-    const opts = { ...DEFAULT_WAIT_OPTIONS, ...options };
-    const startTime = performance.now();
-    const deadline = startTime + opts.timeout;
-
-    // Use performance.now() for the loop guard to match the time base used
-    // for `deadline`. Using Date.now() here would compare epoch-millis
-    // (~10¹²) against a page-relative number (~10⁵), making the condition
-    // immediately false and short-circuiting the wait — see action-executor
-    // wait-precondition regression test.
-    while (performance.now() < deadline) {
-      const state = readState();
-
-      // Check conditions
-      let allMet = true;
-
-      if (opts.visible && !state.visible) allMet = false;
-      if (opts.enabled && !state.enabled) allMet = false;
-      if (opts.focused && !state.focused) allMet = false;
-
-      // Check custom state conditions
-      if (opts.state) {
-        for (const [key, value] of Object.entries(opts.state)) {
-          if (state[key as keyof ElementState] !== value) {
-            allMet = false;
-            break;
-          }
-        }
-      }
-
-      if (allMet) {
-        return {
-          met: true,
-          waitedMs: performance.now() - startTime,
-          state,
-        };
-      }
-
-      await sleep(opts.interval);
-    }
-
-    return {
-      met: false,
-      waitedMs: performance.now() - startTime,
-      state: readState(),
-      error: `Timeout waiting for conditions after ${opts.timeout}ms`,
     };
   }
 

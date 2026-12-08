@@ -14,6 +14,13 @@
  * so the wait times out and the response carries the canonical
  * `visibilityReason`; with the overlay gone, the same request succeeds.
  *
+ * Since plan `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`
+ * (D1) the wait's `visible` condition asks the action gate's question
+ * (`isRenderedForAction`), which an occluded button passes — occlusion is the
+ * click gate's concern, not the wait's. The canonical verdict is still what a
+ * `state: { visible: true }` condition reads and what the response reports, so
+ * these cases ask for it that way.
+ *
  * jsdom has neither layout nor `elementFromPoint`; both are stubbed as in
  * `core/__tests__/registry.occlusion.test.ts`.
  */
@@ -92,7 +99,7 @@ describe('POST /control/element/:id/action waitOptions read the canonical Elemen
   it('times out on an occluded button, with visibilityReason: occluded in the response state', async () => {
     const response = await handlers.executeElementAction('save', {
       action: 'blur',
-      waitOptions: { visible: true, timeout: 200 },
+      waitOptions: { state: { visible: true }, timeout: 200 },
     });
     const data = response.data as ControlActionResponse;
 
@@ -114,7 +121,7 @@ describe('POST /control/element/:id/action waitOptions read the canonical Elemen
     overlay.remove();
     const response = await handlers.executeElementAction('save', {
       action: 'blur',
-      waitOptions: { visible: true, timeout: 200 },
+      waitOptions: { state: { visible: true }, timeout: 200 },
     });
     const data = response.data as ControlActionResponse;
 
@@ -122,6 +129,19 @@ describe('POST /control/element/:id/action waitOptions read the canonical Elemen
     expect(data.elementState?.visible).toBe(true);
     expect(data.elementState?.visibilityReason).toBeUndefined();
     expect(data.elementState?.occludedBy).toBeUndefined();
+  });
+
+  it('acts at once on an occluded button waited on with {visible: true}: the action gate accepts it', async () => {
+    const response = await handlers.executeElementAction('save', {
+      action: 'blur',
+      waitOptions: { visible: true, timeout: 200 },
+    });
+    const data = response.data as ControlActionResponse;
+
+    expect(data.success, data.error).toBe(true);
+    expect(data.waitDurationMs).toBeLessThan(200);
+    // The response still reports the canonical verdict.
+    expect(data.elementState?.visibilityReason).toBe('occluded');
   });
 });
 
