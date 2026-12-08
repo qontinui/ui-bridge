@@ -64,7 +64,13 @@ def pointer_params(
 
     ``position`` is CSS px from the element's border-box top-left (the centre
     when unset); it is neither hit-tested nor clamped to the box, so the events
-    go to the element itself even for a point outside it. ``click_count``
+    go to the target even for a point outside it. The target is the element
+    itself, with two exceptions: ``click``, ``double_click`` and
+    ``hover_click`` on a ``<details>`` go through its ``<summary>`` (measured
+    from the summary's box; a ``<details>`` with no ``<summary>`` is
+    refused), and a geometry element with a pointer-target reader is
+    dispatched on its host at the reader's point, which replaces
+    ``position``. ``click_count``
     (1..10) is read by ``click`` and ``hover_click``. ``hold_duration`` is how
     long each press is held before its release, in ms; the whole action holds
     at most 10 000 ms, so each press holds at most ``10000 // n``, where n is
