@@ -2,9 +2,10 @@
  * `params.html5` on `drag` through the HTTP executor's door
  * (`DefaultActionExecutor.executeAction`, what
  * `POST /control/element/:id/action` calls). The React relay reads the same
- * param in `react/commandHandlers.drag.test.ts`. The two differ only when it is
- * unset or `null`: the executor leaves the HTML5 drag events out, and the relay
- * adds them (`docs-site/docs/api/control-endpoints.md`, `drag`'s `html5`).
+ * param (`react/commandHandlers.ts`), and `react/commandHandlers.drag.test.ts`
+ * tests it there. The two differ only when it is unset or `null`: the executor
+ * leaves the HTML5 drag events out, and the relay adds them
+ * (`docs-site/docs/api/control-endpoints.md`, `drag`'s `html5`).
  */
 
 import { it, expect, afterEach } from 'vitest';
