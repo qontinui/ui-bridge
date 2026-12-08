@@ -17,7 +17,7 @@ import {
   type UIBridgeRegistry,
 } from '@qontinui/ui-bridge';
 import type { Camera, Object3D } from 'three';
-import { pickAt } from '../geometry/picking';
+import { pickAt, type PickResult } from '../geometry/picking';
 import {
   pointerTargetActions,
   pointerTargetFor,
@@ -192,6 +192,8 @@ export class SceneRuntime implements MountedScene {
   private idle: SceneIdleAttachment | null = null;
   /** Removes the scene's semantic contribution while mounted (D10). */
   private disposeDigest: (() => void) | null = null;
+  /** Removes the scene's point resolver while mounted (plan 2026-12-06 Phase 11). */
+  private disposePointResolver: (() => void) | null = null;
   /** The app's `useSceneBusy` holds, kept across a remount; each token is one hold. */
   private readonly busyHolds = new Map<symbol, string>();
 
@@ -252,6 +254,16 @@ export class SceneRuntime implements MountedScene {
     });
     // The scene's digest in the semantic snapshot and its diff (D10).
     this.disposeDigest = registerSceneDigest(this.registry, this.sceneId, () => this.batchEntry());
+    // The claim anchor of plan 2026-12-06 Phase 11: a human's click on the
+    // canvas is recorded against the entity under the pointer. Registered on
+    // the canvas itself, which is the host unless the app passed a wrapper:
+    // a wrapper's position is never read (geometry is placed by the canvas's
+    // own rect), and it may also hold DOM the scene does not draw, so only a
+    // click on the canvas is the scene's to attribute, and its `point` is
+    // measured from the canvas's border box.
+    this.disposePointResolver = this.registry.registerPointResolver(view.canvas, (x, y) =>
+      this.entityAtPoint(x, y)
+    );
     // Entities may have registered before the scene mounted (child effects
     // run first); publish them now.
     this.publishElementIds();
@@ -270,6 +282,8 @@ export class SceneRuntime implements MountedScene {
     this.extensions.clear();
     this.disposeDigest?.();
     this.disposeDigest = null;
+    this.disposePointResolver?.();
+    this.disposePointResolver = null;
     this.registry.unregisterComponent(this.componentId);
     unmountScene(this);
     this.gpuWatch?.dispose();
@@ -507,6 +521,29 @@ export class SceneRuntime implements MountedScene {
     this.registry.updateComponent(this.componentId, {
       elementIds: [...this.entities.values()].map((e) => e.elementId),
     });
+  }
+
+  /**
+   * The element id of the entity drawn at a viewport CSS-pixel point, by
+   * `pick`'s rule (the nearest surface under the point), or `null` for the
+   * ground, the sky, or a point outside the canvas. The scene's point
+   * resolver: what the interaction recorder attributes a click to.
+   */
+  private entityAtPoint(x: number, y: number): string | null {
+    const view = this.view();
+    updateWorld(view.scene, view.camera);
+    let picked: PickResult;
+    try {
+      picked = pickAt(view.scene, view.camera, this.canvasFrame(view), x, y, (o) =>
+        this.entityOf(o)
+      );
+    } catch (error) {
+      if (error instanceof SceneActionRefusal && error.code === 'point_outside_canvas') {
+        return null;
+      }
+      throw error;
+    }
+    return picked.entityId === null ? null : entityElementId(this.sceneId, picked.entityId);
   }
 
   /** The registered entity `object` belongs to (itself or an ancestor), or `null`. */

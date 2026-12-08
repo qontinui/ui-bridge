@@ -27,6 +27,11 @@ import { float, fract, time, uniform, vec3 } from 'three/tsl';
 import { createActionExecutor, enableDevControls, getGlobalRegistry } from '@qontinui/ui-bridge';
 import { createHandlers } from '@qontinui/ui-bridge/server/handlers';
 import { executeCommand, type RelayBridgeAccess } from './relay';
+// The WebSocket handler's own module, not the server index (`core-source.d.ts`).
+import {
+  UIBridgeWSHandler,
+  type WebSocketLike,
+} from '@qontinui/ui-bridge/server/websocket-handler';
 import { enableSceneTimeControl } from '../../dev';
 import { POSE_A, TenBoxes, createFixtureClock } from '../../fixtures/ten-boxes';
 import { useSceneEntity } from '../../react/useSceneEntity';
@@ -39,6 +44,7 @@ import {
   type RecordedEvent,
   type LegId,
   type MountOptions,
+  type RecordedClick,
   type SceneSmokeApi,
 } from './smoke-api';
 
@@ -170,6 +176,43 @@ function TimeProbes({ leg }: { leg: LegId }) {
   );
 }
 
+/**
+ * A recording session as an app reaches core's `RecordingSessionManager`: the
+ * WebSocket handler's `recording:start` / `recording:stop`, over an in-page
+ * socket that keeps what the handler sends.
+ */
+function recordingChannel() {
+  const sent: string[] = [];
+  const ws: WebSocketLike = {
+    readyState: 1,
+    send: (data) => void sent.push(data),
+    close: () => {},
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+  };
+  new UIBridgeWSHandler({}, { recording: { registry } }).handleConnection(ws, 'scene-smoke');
+  return async (type: 'recording:start' | 'recording:stop'): Promise<unknown> => {
+    const id = `${type}-${sent.length}`;
+    ws.onmessage?.({ data: JSON.stringify({ id, type, timestamp: Date.now() }) });
+    for (let i = 0; i < 200; i++) {
+      for (const raw of sent) {
+        const msg = JSON.parse(raw) as {
+          type: string;
+          requestId?: string;
+          payload: { success: boolean; data?: unknown; error?: string };
+        };
+        if (msg.type !== 'response' || msg.requestId !== id) continue;
+        if (!msg.payload.success) throw new Error(`${type} failed: ${msg.payload.error}`);
+        return msg.payload.data;
+      }
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    throw new Error(`no response to ${type}`);
+  };
+}
+
+let recording: ReturnType<typeof recordingChannel> | null = null;
 let mountedLeg: LegId | null = null;
 let rootState: RootState | null = null;
 let panel: HTMLElement | null = null;
@@ -326,6 +369,23 @@ const api: SceneSmokeApi = {
   events: () => recorded.slice(),
   clearEvents() {
     recorded = [];
+  },
+  async startRecording() {
+    recording = recordingChannel();
+    await recording('recording:start');
+  },
+  async stopRecording(): Promise<RecordedClick[]> {
+    if (!recording) throw new Error('no recording session is running');
+    // Past the session's settle window (300 ms) for every click it saw.
+    await new Promise((done) => setTimeout(done, 800));
+    const result = (await recording('recording:stop')) as { interactions: RecordedClick[] };
+    recording = null;
+    return result.interactions.map((i) => ({
+      actionType: i.actionType,
+      targetElementId: i.targetElementId,
+      targetFingerprint: i.targetFingerprint,
+      ...(i.point ? { point: { ...i.point } } : {}),
+    }));
   },
   openPanel(rect) {
     api.closePanel();

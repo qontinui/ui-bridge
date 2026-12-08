@@ -14,6 +14,7 @@ import type {
   ElementActionAnswer,
   ElementStateAnswer,
   MountOptions,
+  RecordedClick,
   RecordedEvent,
 } from './smoke-api';
 
@@ -191,6 +192,14 @@ export class LegPage {
 
   clearEvents(): Promise<void> {
     return this.page.evaluate(() => window.SceneSmoke.clearEvents());
+  }
+
+  startRecording(): Promise<void> {
+    return this.page.evaluate(() => window.SceneSmoke.startRecording());
+  }
+
+  stopRecording(): Promise<RecordedClick[]> {
+    return this.page.evaluate(() => window.SceneSmoke.stopRecording());
   }
 
   openPanel(rect: ScreenRect): Promise<void> {
