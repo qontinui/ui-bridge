@@ -98,9 +98,10 @@ const ref = useSceneEntity({
   `hoverClick`) before a handler runs: `UB-ELEM-DISABLED` with
   `failureDetails.context.entityDisabled` on the HTTP element action,
   `ELEMENT_NOT_ENABLED` on the relay. Absent reads as enabled.
-- **`values`** are served as `scenes[].entities[].state.values`. At most 32
-  keys are kept, and keys and strings are cut to 256 characters; when a cap
-  cut anything the entry says `truncated: true`. Inside a `data-bridge-redact`
+- **`values`** are served as `scenes[].entities[].state.values`, a frozen
+  object in the app's key order. At most 32 keys are kept, and keys and
+  strings are cut to 256 characters; when a cap cut anything the entry says
+  `truncated: true`. Inside a `data-bridge-redact`
   boundary `values` reads `[REDACTED]`, as `kind` and `label` do.
 - A render that changes `state` updates the row in place; it never
   re-registers it. An entity given no `state` serves no `state` in its entry.
@@ -273,7 +274,8 @@ under `contributions['scene:<sceneId>']`:
 state)` tuples (position rounded to 1e-3; `state` is the entity's served
   `enabled` and `values`, or none), the camera pose and the world tick. So
   disabling an entity or changing its values changes it; a bare frame advance
-  does not;
+  does not, and neither does an app that only reorders its `values` keys
+  (they are hashed sorted by key);
 - `facts`: `sceneId`, `entities`, `disabled`, the count of each visibility,
   `frozen`, `worldTick`, `camera`, and `kind:<kind>` as `visible/total`.
 
@@ -456,6 +458,30 @@ reads lost, so after a render or read failed the readback waits for the loss,
 up to one second: a loss inside that bound reads `context-lost`, and
 `render-failed` or `read-failed` means no loss was seen by then.
 
+### Recording a scene
+
+A human's click on the canvas is recorded against the entity drawn under the
+pointer. At mount the scene registers a point resolver on its canvas
+(`registry.registerPointResolver`), and core's interaction recorder asks it
+for every click on the canvas, in a `RecordingSessionManager` session and in
+passive capture's relayed interaction alike. When the app passes a wrapper as
+`<SceneBridge host>`, a registered DOM control inside the wrapper (a HUD
+button over the canvas) keeps its own attribution. Such a host must contain
+the canvas: entities of a host beside the canvas are never attributed.
+
+- The rule is `pick`'s: the nearest surface under the pointer. A click on
+  `plot-3` records `targetElementId: 'scene:city:plot-3'`; a click on a wall
+  standing in front of `plot-7` records the wall, never `plot-7` behind it.
+- The recorded interaction also carries `point`, the click in canvas-relative
+  CSS px from the canvas's border box. An entity row has no fingerprint, so its
+  `targetFingerprint` is `null` and `targetElementId` is its stable identifier.
+- A click on no entity (the ground, the sky) falls back to today's
+  attribution: the host's own registration or its nearest registered
+  ancestor, with no `point`.
+- Passive capture still records only a human's input: a click the SDK
+  dispatches on the same point is suppressed, as any SDK dispatch is.
+- The resolver goes with the scene at unmount.
+
 ## Time control (development only)
 
 ```ts
@@ -624,16 +650,17 @@ presents a frame first.
 A smoke skips when no Playwright Chromium is installed
 (`npx playwright install chromium`), unless `UI_BRIDGE_REQUIRE_CHROMIUM=1`,
 which makes the missing browser a failure. `npm run test:smoke` fails on any
-skipped test and below 104 passed (27 cases on each of the three legs, plus
+skipped test and below 110 passed (27 cases on each of the three legs, plus
 the freeze smoke's 11: T-1 to T-3 on each leg, T-4 on the two
-`WebGPURenderer` legs, plus the health smoke's 12: H-1 to H-4 on each leg),
+`WebGPURenderer` legs, plus the health smoke's 12: H-1 to H-4 on each leg,
+plus the recording smoke's 6: R-1 and R-2 on each leg),
 so a run that reached fewer legs or cases is never green. CI's `Scene Bridge`
 workflow sets the variable on the hosted runner (plan D3), holds the smokes to
 that floor, and runs `scripts/mutation-check.mjs readback-ablation`, which
 shows they fail when the readback stops hiding the entity: a mutant counts as
 killed only when a test it names in `scripts/mutants.mjs` fails, never on
 another failure. ci.yml's `browser-smokes` job is the second place the smokes
-run, under the same variable and the same 104-passed floor and inside ci.yml's
+run, under the same variable and the same 110-passed floor and inside ci.yml's
 own verdict. It is routed: to the self-hosted pool only on a first attempt of
 a push, dispatch or same-repo PR run when `UIBRIDGE_CI_LINUX_LANE` (or its
 `auto` router) says so, else to the hosted floor.

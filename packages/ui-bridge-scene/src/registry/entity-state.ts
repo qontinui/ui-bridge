@@ -31,7 +31,7 @@ function capString(s: string): { value: string; cut: boolean } {
  * key or string value longer than {@link SCENE_ENTITY_STATE_MAX_STRING} is
  * cut; a value outside the declared types (an untyped caller's object or
  * function) is dropped, and a non-finite number reads `null`, as JSON would
- * serve it. Anything cut or dropped sets `truncated`.
+ * serve it. Anything cut or dropped sets `truncated`. The values are frozen.
  */
 export function storeEntityState(state: SceneEntityState): StoredEntityState {
   // No prototype: a key such as `__proto__` is stored as a key, never lost to
@@ -65,5 +65,7 @@ export function storeEntityState(state: SceneEntityState): StoredEntityState {
     values[key.value] = value;
     kept++;
   }
-  return { enabled: state.enabled !== false, values, truncated };
+  // Frozen: the entry hands this object out by reference, so a caller in the
+  // page that wrote to it would otherwise change what the scene serves next.
+  return { enabled: state.enabled !== false, values: Object.freeze(values), truncated };
 }
