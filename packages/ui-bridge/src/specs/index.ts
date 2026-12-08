@@ -261,6 +261,82 @@ export type { StyleSampleScope } from './style-inference-body';
 // heuristics and computeContrastRatio read colour through it.
 export { canonicalColor, deltaE2000 } from './style-color';
 
+// Design compare and style fingerprint (per-dimension differences between two
+// pages, and a per-component style vector). Pure — no DOM access — and no
+// score, total or similarity anywhere in either output.
+export {
+  DESIGN_SNAPSHOT_SCHEMA,
+  COMPARE_READ_SET,
+  COMPARE_LABEL_MAX,
+  MAX_COMPARE_ELEMENTS,
+  MAX_COMPARE_VIEWPORTS,
+  COMPARE_BODY_BUDGET_BYTES,
+  DesignCompareInputError,
+  designCompareFailureCode,
+  normalizeCompareSnapshot,
+  toCompareSnapshot,
+} from './design-snapshot';
+export type {
+  DesignCompareSnapshot,
+  CompareElement,
+  CompareViewport,
+  CompareViewportInput,
+  CompareColorScheme,
+  CompareSnapshotContext,
+  CompareStyleProperty,
+} from './design-snapshot';
+export { segmentBands, buildContainmentTree } from './design-bands';
+export type {
+  BandSegmentation,
+  BandsUnknown,
+  BandsUnknownReason,
+  DesignBand,
+  SegmentBandsOptions,
+  StructureSource,
+  ContainmentTree,
+} from './design-bands';
+export {
+  compareDesignSnapshots,
+  matchElements,
+  alignBands,
+  normalizeCompareSide,
+  MATCHING_MODES,
+  COMPARE_DIMENSIONS,
+  DEFAULT_MAX_MATCH_DISTANCE,
+} from './design-compare';
+export type {
+  DesignComparison,
+  DesignCompareOptions,
+  CompareSideInput,
+  ComparedPair,
+  CompareDimensions,
+  DimensionResult,
+  DimensionUnknownReason,
+  ElementMatching,
+  MatchingMode,
+  MatchPass,
+  MatchedPair,
+  UnmatchedElement,
+  BandAlignment,
+  BandEditOp,
+} from './design-compare';
+export {
+  computeStyleFingerprint,
+  fingerprintDistance,
+  FINGERPRINT_TEST_TOLERANCES,
+  FINGERPRINT_COMPONENTS,
+  STYLE_FINGERPRINT_VERSION,
+} from './style-fingerprint';
+export type {
+  StyleFingerprint,
+  FingerprintComponent,
+  FingerprintComponentId,
+  FingerprintGroup,
+  FingerprintDistance,
+  FingerprintDistanceComponent,
+  FingerprintUnknownReason,
+} from './style-fingerprint';
+
 // Quality evaluator types
 export type {
   ViewportDimensions,
