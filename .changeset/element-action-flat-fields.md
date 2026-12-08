@@ -12,6 +12,8 @@ A native `<select>` runs one arm on both doors. The React relay now reads `byLab
 
 The React relay's `scroll` reads its params as the HTTP executor does: `toElement` (scroll the element a CSS selector matches into view; a selector that matches nothing, or is not a valid CSS selector, is refused, on both doors with one message), else `position` (an absolute scroll offset), else `deltaX` / `deltaY`, else `direction` and `amount`. It ignored `toElement` and `position`. Its `sendKeys` waits `delay` ms after each key, as the HTTP executor's does; it ignored `delay` and sent every key at once.
 
+An `executeWithDiff` element action reads a `fromSnapshotId` sent in its `params` the same way on both doors. `ChangeTracker` lifts it to the request root, where the stale-snapshot gate reads it, before either transport's `executeElementAction` runs, so a citation of a superseded snapshot is refused `UB-STALE-ELEMENT` before the action is dispatched. The React relay did this lift itself; the direct (HTTP) transport passed `params` through unchanged, so the same request was refused over the relay and ran over HTTP.
+
 Breaking in this release:
 
 - A root key that is not a request, tab, caller, settle or id key now reaches every action as a param, a custom action included. A custom action with a strict `paramSchema` under `enforce` validation therefore refuses a request that carries a stray root key it does not declare. Drop the stray key, or declare it in the schema.
