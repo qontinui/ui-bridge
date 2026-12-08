@@ -8,7 +8,7 @@ a client that drops or adds a key, in ``params`` or beside it, fails too.
 """
 
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import httpx
 import pytest
@@ -19,14 +19,16 @@ ACTION_DATA = {"success": True, "data": {"success": True, "durationMs": 5.0, "ti
 TARGET = {"targetPosition": {"x": 1, "y": 2}}
 
 
-def _sync_params(**kwargs: Any) -> dict[str, Any]:
-    client = UIBridgeClient(base_url="http://localhost:9876")
+def _ok_response() -> MagicMock:
     response = MagicMock(spec=httpx.Response)
     response.status_code = 200
     response.raise_for_status = MagicMock()
     response.json.return_value = ACTION_DATA
-    with patch.object(client._client, "request", return_value=response) as request:
-        client.drag("src-1", target_position=(1, 2), **kwargs)
+    return response
+
+
+def _drag_params_sent(request: Mock) -> dict[str, Any]:
+    """The ``params`` of the body handed to httpx, after checking the rest of it."""
     body = request.call_args.kwargs["json"]
     assert body.keys() == {"action", "params"}
     assert body["action"] == "drag"
@@ -34,15 +36,18 @@ def _sync_params(**kwargs: Any) -> dict[str, Any]:
     return params
 
 
+def _sync_params(**kwargs: Any) -> dict[str, Any]:
+    client = UIBridgeClient(base_url="http://localhost:9876")
+    with patch.object(client._client, "request", return_value=_ok_response()) as request:
+        client.drag("src-1", target_position=(1, 2), **kwargs)
+    return _drag_params_sent(request)
+
+
 async def _async_params(**kwargs: Any) -> dict[str, Any]:
     client = AsyncUIBridgeClient(base_url="http://localhost:9876")
-    client._request = AsyncMock(return_value=ACTION_DATA["data"])  # type: ignore[method-assign]
-    await client.drag("src-1", target_position=(1, 2), **kwargs)
-    body = client._request.call_args.kwargs["json"]
-    assert body.keys() == {"action", "params"}
-    assert body["action"] == "drag"
-    params: dict[str, Any] = body["params"]
-    return params
+    with patch.object(client._client, "request", AsyncMock(return_value=_ok_response())) as request:
+        await client.drag("src-1", target_position=(1, 2), **kwargs)
+    return _drag_params_sent(request)
 
 
 def test_sync_unset_sends_no_html5() -> None:
