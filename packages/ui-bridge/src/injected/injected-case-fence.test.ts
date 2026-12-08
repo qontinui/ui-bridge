@@ -223,10 +223,69 @@ describe('injected case fence', () => {
       open();
       await running;
       expect(acted).toEqual(['controlBatch']);
-      await expect(bootInjected(fakeRuntime(next, Promise.resolve()))).resolves.toBeUndefined();
+      const { api } = await bootInjected(fakeRuntime(next, Promise.resolve()));
+      await expect(api.execute('controlBatch', {})).resolves.toEqual({ success: true });
+      expect(next).toEqual(['controlBatch']);
     } finally {
       vi.useRealTimers();
       warn.mockRestore();
     }
+  });
+
+  it("a stale body holding its case's handles is refused through them after the next case booted", async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const acted: string[] = [];
+    const handlerCalls: string[] = [];
+    const inProcess = {
+      controlBatch: async (payload: unknown) => {
+        handlerCalls.push(JSON.stringify(payload));
+        return { success: true };
+      },
+      label: 'not a function, passed through',
+    };
+
+    // Case 1 boots, takes its handles and times out with its body parked.
+    const case1 = await bootInjected(fakeRuntime(acted, Promise.resolve()));
+    const handlers1 = case1.fenceHandlers(inProcess);
+    expect(handlers1.label).toBe('not a function, passed through');
+    await expect(handlers1.controlBatch({ inCase: 1 })).resolves.toEqual({ success: true });
+    await settleInjectedCase();
+    delete window.__uiBridgeInjected;
+
+    // Case 2 boots its own runtime.
+    const case2 = await bootInjected(fakeRuntime(acted, Promise.resolve()));
+    const handlers2 = case2.fenceHandlers(inProcess);
+
+    // Case 1's body resumes: both of its doors refuse, neither acts.
+    await expect(case1.api.execute('controlBatch', {})).rejects.toThrow(
+      /execute\('controlBatch'\) called after the case/
+    );
+    await expect(handlers1.controlBatch({ stale: true })).rejects.toThrow(
+      /handlers\.controlBatch\(\) called after the case/
+    );
+    expect(acted).toEqual([]);
+    expect(handlerCalls).toEqual(['{"inCase":1}']);
+
+    // Case 2's own handles still work.
+    await expect(case2.api.execute('controlBatch', {})).resolves.toEqual({ success: true });
+    await expect(handlers2.controlBatch({ inCase: 2 })).resolves.toEqual({ success: true });
+    expect(acted).toEqual(['controlBatch']);
+    expect(handlerCalls).toEqual(['{"inCase":1}', '{"inCase":2}']);
+    warn.mockRestore();
+  });
+
+  it('a fenced handler call still in flight is waited on by settleInjectedCase', async () => {
+    let open!: () => void;
+    const release = new Promise<void>((r) => (open = r));
+    const { fenceHandlers } = await bootInjected(fakeRuntime([], Promise.resolve()));
+    const handlers = fenceHandlers({ slow: async () => release });
+    void handlers.slow();
+    let settled = false;
+    const settling = settleInjectedCase().then(() => (settled = true));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    open();
+    await settling;
+    expect(settled).toBe(true);
   });
 });

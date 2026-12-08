@@ -374,8 +374,8 @@ describe("the page's navigateByAdapter (exec mode) and the in-process handler", 
         navigationAdapter: adapter,
       };
       vi.resetModules();
-      await bootInjected(() => import('../injected/bootstrap'));
-      const answer = await window.__uiBridgeInjected!.execute('navigateByAdapter', { page: url });
+      const { api } = await bootInjected(() => import('../injected/bootstrap'));
+      const answer = await api.execute('navigateByAdapter', { page: url });
       if (withAdapter !== undefined) {
         expect(answer).toMatchObject({
           success: false,
@@ -479,10 +479,13 @@ describe('pageNavigate on the page (exec mode) and in-process: one gate', () => 
     setGlobalRegistry(new UIBridgeRegistry());
   });
 
-  async function pageExecute(url: string) {
+  async function bootPage() {
     vi.resetModules();
-    await bootInjected(() => import('../injected/bootstrap'));
-    return window.__uiBridgeInjected!.execute('pageNavigate', { url });
+    return (await bootInjected(() => import('../injected/bootstrap'))).api;
+  }
+
+  async function pageExecute(url: string) {
+    return (await bootPage()).execute('pageNavigate', { url });
   }
 
   function inProcess() {
@@ -534,11 +537,13 @@ describe('pageNavigate on the page (exec mode) and in-process: one gate', () => 
     'page on %s: /settings navigates, javascript: is refused',
     async (base) => {
       location = stubLocation(base);
-      expect(await pageExecute('/settings')).toMatchObject({ success: true, hard: true });
+      const api = await bootPage();
+      expect(await api.execute('pageNavigate', { url: '/settings' })).toMatchObject({
+        success: true,
+        hard: true,
+      });
       expect(location.assigned).toEqual(['/settings']);
-      expect(
-        await window.__uiBridgeInjected!.execute('pageNavigate', { url: 'javascript:alert(1)' })
-      ).toMatchObject({
+      expect(await api.execute('pageNavigate', { url: 'javascript:alert(1)' })).toMatchObject({
         success: false,
         failureDetails: { errorCode: 'INVALID_URL_PROTOCOL', message: DANGEROUS('javascript:') },
       });
@@ -663,8 +668,7 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
     async (base) => {
       location = stubLocation(base);
       vi.resetModules();
-      await bootInjected(() => import('../injected/bootstrap'));
-      const api = window.__uiBridgeInjected!;
+      const { api } = await bootInjected(() => import('../injected/bootstrap'));
       expect(await api.execute('navigateByAdapter', { page: 'settings' })).toMatchObject({
         navigated: true,
       });
@@ -706,14 +710,16 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
     async (base) => {
       location = stubLocation(base);
       vi.resetModules();
-      await bootInjected(() => import('../injected/bootstrap'));
-      expect(
-        await window.__uiBridgeInjected!.execute('navigateByAdapter', { page: 'httpbin' })
-      ).toMatchObject({ navigated: true });
+      const { api, fenceHandlers } = await bootInjected(() => import('../injected/bootstrap'));
+      expect(await api.execute('navigateByAdapter', { page: 'httpbin' })).toMatchObject({
+        navigated: true,
+      });
       const registry = new UIBridgeRegistry();
-      const handlers = createHandlers(
-        registry as unknown as RegistryLike,
-        new DefaultActionExecutor(registry) as never
+      const handlers = fenceHandlers(
+        createHandlers(
+          registry as unknown as RegistryLike,
+          new DefaultActionExecutor(registry) as never
+        )
       );
       expect(await handlers.navigateByAdapter({ page: 'httpbin' })).toMatchObject({
         success: true,
@@ -729,16 +735,16 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
     async (base) => {
       location = stubLocation(base);
       vi.resetModules();
-      await bootInjected(() => import('../injected/bootstrap'));
+      const { api, fenceHandlers } = await bootInjected(() => import('../injected/bootstrap'));
       const registry = new UIBridgeRegistry();
-      const handlers = createHandlers(
-        registry as unknown as RegistryLike,
-        new DefaultActionExecutor(registry) as never
+      const handlers = fenceHandlers(
+        createHandlers(
+          registry as unknown as RegistryLike,
+          new DefaultActionExecutor(registry) as never
+        )
       );
       for (const page of ['\t/evil.test/x', ' /settings']) {
-        expect(
-          await window.__uiBridgeInjected!.execute('navigateByAdapter', { page })
-        ).toMatchObject({ navigated: true });
+        expect(await api.execute('navigateByAdapter', { page })).toMatchObject({ navigated: true });
         expect(await handlers.navigateByAdapter({ page })).toMatchObject({ success: true });
       }
       // A same-origin path each time — never `//evil.test/x`, never `/%20/settings`.
@@ -756,18 +762,19 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
         navigationAdapter: adapter,
       };
       vi.resetModules();
-      await bootInjected(() => import('../injected/bootstrap'));
-      const api = window.__uiBridgeInjected!;
+      const { api, fenceHandlers } = await bootInjected(() => import('../injected/bootstrap'));
       expect(await api.execute('navigateByAdapter', { page: 'settings' })).toEqual(NAVIGATED);
       expect(await api.execute('navigateByAdapter', { page: 'javascript:x' })).toMatchObject({
         success: false,
         failureDetails: { errorCode: 'INVALID_URL_PROTOCOL' },
       });
       const registry = new UIBridgeRegistry();
-      const handlers = createHandlers(
-        registry as unknown as RegistryLike,
-        new DefaultActionExecutor(registry) as never,
-        { navigationAdapter: adapter }
+      const handlers = fenceHandlers(
+        createHandlers(
+          registry as unknown as RegistryLike,
+          new DefaultActionExecutor(registry) as never,
+          { navigationAdapter: adapter }
+        )
       );
       expect(await handlers.navigateByAdapter({ page: 'settings' })).toMatchObject({
         success: true,
@@ -819,14 +826,12 @@ describe('navigateByAdapter: a whitespace-only page is the payload error, on eve
     'page (exec mode): %j',
     async (page) => {
       vi.resetModules();
-      await bootInjected(() => import('../injected/bootstrap'));
-      expect(await window.__uiBridgeInjected!.execute('navigateByAdapter', { page })).toMatchObject(
-        {
-          success: false,
-          error: PAGE_REFUSAL,
-          failureDetails: { errorCode: 'INVALID_REQUEST', message: PAGE_REFUSAL },
-        }
-      );
+      const { api } = await bootInjected(() => import('../injected/bootstrap'));
+      expect(await api.execute('navigateByAdapter', { page })).toMatchObject({
+        success: false,
+        error: PAGE_REFUSAL,
+        failureDetails: { errorCode: 'INVALID_REQUEST', message: PAGE_REFUSAL },
+      });
     },
     30_000
   );
@@ -898,8 +903,8 @@ describe('pageNavigate never hands on a derived path that changes origin', () =>
       (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = { navigateHandler };
     }
     vi.resetModules();
-    await bootInjected(() => import('../injected/bootstrap'));
-    return window.__uiBridgeInjected!;
+    const { api } = await bootInjected(() => import('../injected/bootstrap'));
+    return api;
   }
 
   it('page, through a registered navigateHandler: refused, the handler never called', async () => {
@@ -1007,13 +1012,15 @@ describe('the adapter gets the target as gated: cleaned, unprefixed', () => {
       navigationAdapter: adapter,
     };
     vi.resetModules();
-    await bootInjected(() => import('../injected/bootstrap'));
-    await window.__uiBridgeInjected!.execute('navigateByAdapter', { page });
+    const { api, fenceHandlers } = await bootInjected(() => import('../injected/bootstrap'));
+    await api.execute('navigateByAdapter', { page });
     const registry = new UIBridgeRegistry();
-    await createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never,
-      { navigationAdapter: adapter }
+    await fenceHandlers(
+      createHandlers(
+        registry as unknown as RegistryLike,
+        new DefaultActionExecutor(registry) as never,
+        { navigationAdapter: adapter }
+      )
     ).navigateByAdapter({ page });
     expect(navigate.mock.calls).toEqual([['settings'], ['settings']]);
   }, 30_000);
@@ -1054,12 +1061,13 @@ describe('soft pageNavigate refuses another origin (page and in-process)', () =>
     const handler = vi.fn();
     (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = { navigateHandler: handler };
     vi.resetModules();
-    await bootInjected(() => import('../injected/bootstrap'));
+    const { api } = await bootInjected(() => import('../injected/bootstrap'));
     const pushState = vi.spyOn(window.history, 'pushState');
     try {
-      expect(
-        await window.__uiBridgeInjected!.execute('pageNavigate', { url: CROSS, mode: 'soft' })
-      ).toMatchObject({ success: false, failureDetails: { errorCode: 'INVALID_URL_FORMAT' } });
+      expect(await api.execute('pageNavigate', { url: CROSS, mode: 'soft' })).toMatchObject({
+        success: false,
+        failureDetails: { errorCode: 'INVALID_URL_FORMAT' },
+      });
       expect(handler).not.toHaveBeenCalled();
       expect(pushState).not.toHaveBeenCalled();
     } finally {
@@ -1103,8 +1111,8 @@ describe('pageNavigate: a whitespace-only url is INVALID_REQUEST (page and in-pr
     async (url) => {
       location = stubLocation();
       vi.resetModules();
-      await bootInjected(() => import('../injected/bootstrap'));
-      expect(await window.__uiBridgeInjected!.execute('pageNavigate', { url })).toMatchObject({
+      const { api } = await bootInjected(() => import('../injected/bootstrap'));
+      expect(await api.execute('pageNavigate', { url })).toMatchObject({
         success: false,
         failureDetails: { errorCode: 'INVALID_REQUEST' },
       });
@@ -1204,19 +1212,19 @@ describe('an adapter is a soft navigator: only a same-origin path (or a bare nam
           navigationAdapter: adapter,
         };
         vi.resetModules();
-        await bootInjected(() => import('../injected/bootstrap'));
-        expect(
-          await window.__uiBridgeInjected!.execute('navigateByAdapter', { page })
-        ).toMatchObject({
+        const { api, fenceHandlers } = await bootInjected(() => import('../injected/bootstrap'));
+        expect(await api.execute('navigateByAdapter', { page })).toMatchObject({
           success: false,
           failureDetails: { errorCode: 'INVALID_URL_FORMAT' },
         });
         const registry = new UIBridgeRegistry();
         expect(
-          await createHandlers(
-            registry as unknown as RegistryLike,
-            new DefaultActionExecutor(registry) as never,
-            { navigationAdapter: adapter }
+          await fenceHandlers(
+            createHandlers(
+              registry as unknown as RegistryLike,
+              new DefaultActionExecutor(registry) as never,
+              { navigationAdapter: adapter }
+            )
           ).navigateByAdapter({ page })
         ).toMatchObject({
           success: false,
@@ -1238,9 +1246,9 @@ describe('an adapter is a soft navigator: only a same-origin path (or a bare nam
         navigationAdapter: adapter,
       };
       vi.resetModules();
-      await bootInjected(() => import('../injected/bootstrap'));
-      await window.__uiBridgeInjected!.execute('navigateByAdapter', { page: 'settings' });
-      await window.__uiBridgeInjected!.execute('navigateByAdapter', { page: '/a/../fleet' });
+      const { api } = await bootInjected(() => import('../injected/bootstrap'));
+      await api.execute('navigateByAdapter', { page: 'settings' });
+      await api.execute('navigateByAdapter', { page: '/a/../fleet' });
       expect(navigate.mock.calls).toEqual([['settings'], ['/fleet']]);
       delete window.__uiBridgeInjected;
     }
@@ -1269,10 +1277,11 @@ describe('soft navigation resolves against the origin root', () => {
     const handler = vi.fn();
     (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = { navigateHandler: handler };
     vi.resetModules();
-    await bootInjected(() => import('../injected/bootstrap'));
-    expect(
-      await window.__uiBridgeInjected!.execute('pageNavigate', { url: 'settings', mode: 'soft' })
-    ).toMatchObject({ success: true, url: '/settings' });
+    const { api } = await bootInjected(() => import('../injected/bootstrap'));
+    expect(await api.execute('pageNavigate', { url: 'settings', mode: 'soft' })).toMatchObject({
+      success: true,
+      url: '/settings',
+    });
     expect(handler.mock.calls).toEqual([['/settings']]);
   }, 30_000);
 
@@ -1281,8 +1290,8 @@ describe('soft navigation resolves against the origin root', () => {
     const handler = vi.fn();
     (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = { navigateHandler: handler };
     vi.resetModules();
-    await bootInjected(() => import('../injected/bootstrap'));
-    await window.__uiBridgeInjected!.execute('pageNavigate', { url: 'settings' });
+    const { api } = await bootInjected(() => import('../injected/bootstrap'));
+    await api.execute('pageNavigate', { url: 'settings' });
     expect(handler.mock.calls).toEqual([['/settings']]);
   }, 30_000);
 
@@ -1425,17 +1434,17 @@ describe('a router adapter gets relative references unchanged (page and in-proce
       navigationAdapter: adapter,
     };
     vi.resetModules();
-    await bootInjected(() => import('../injected/bootstrap'));
+    const { api, fenceHandlers } = await bootInjected(() => import('../injected/bootstrap'));
     const registry = new UIBridgeRegistry();
-    const handlers = createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never,
-      { navigationAdapter: adapter }
+    const handlers = fenceHandlers(
+      createHandlers(
+        registry as unknown as RegistryLike,
+        new DefaultActionExecutor(registry) as never,
+        { navigationAdapter: adapter }
+      )
     );
     for (const page of ['?q=1', '#section', ' ./x']) {
-      expect(await window.__uiBridgeInjected!.execute('navigateByAdapter', { page })).toEqual(
-        NAVIGATED
-      );
+      expect(await api.execute('navigateByAdapter', { page })).toEqual(NAVIGATED);
       expect(await handlers.navigateByAdapter({ page })).toMatchObject({ success: true });
     }
     expect(navigate.mock.calls).toEqual([
@@ -1498,19 +1507,19 @@ describe('an adapter target with an empty path segment is refused at any depth',
           navigationAdapter: adapter,
         };
         vi.resetModules();
-        await bootInjected(() => import('../injected/bootstrap'));
-        expect(
-          await window.__uiBridgeInjected!.execute('navigateByAdapter', { page })
-        ).toMatchObject({
+        const { api, fenceHandlers } = await bootInjected(() => import('../injected/bootstrap'));
+        expect(await api.execute('navigateByAdapter', { page })).toMatchObject({
           success: false,
           failureDetails: { errorCode: 'INVALID_URL_FORMAT' },
         });
         const registry = new UIBridgeRegistry();
         expect(
-          await createHandlers(
-            registry as unknown as RegistryLike,
-            new DefaultActionExecutor(registry) as never,
-            { navigationAdapter: adapter }
+          await fenceHandlers(
+            createHandlers(
+              registry as unknown as RegistryLike,
+              new DefaultActionExecutor(registry) as never,
+              { navigationAdapter: adapter }
+            )
           ).navigateByAdapter({ page })
         ).toMatchObject({
           success: false,
@@ -1531,17 +1540,17 @@ describe('an adapter target with an empty path segment is refused at any depth',
       navigationAdapter: adapter,
     };
     vi.resetModules();
-    await bootInjected(() => import('../injected/bootstrap'));
+    const { api, fenceHandlers } = await bootInjected(() => import('../injected/bootstrap'));
     const registry = new UIBridgeRegistry();
-    const handlers = createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never,
-      { navigationAdapter: adapter }
+    const handlers = fenceHandlers(
+      createHandlers(
+        registry as unknown as RegistryLike,
+        new DefaultActionExecutor(registry) as never,
+        { navigationAdapter: adapter }
+      )
     );
     for (const page of ['../x', './x', '?q=1']) {
-      expect(await window.__uiBridgeInjected!.execute('navigateByAdapter', { page })).toEqual(
-        NAVIGATED
-      );
+      expect(await api.execute('navigateByAdapter', { page })).toEqual(NAVIGATED);
       expect(await handlers.navigateByAdapter({ page })).toMatchObject({ success: true });
     }
     expect(navigate.mock.calls).toEqual([['../x'], ['../x'], ['./x'], ['./x'], ['?q=1'], ['?q=1']]);
@@ -1646,8 +1655,8 @@ describe('with a navigateHandler on /app/page, non-bare targets resolve against 
     const handler = vi.fn();
     (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = { navigateHandler: handler };
     vi.resetModules();
-    await bootInjected(() => import('../injected/bootstrap'));
-    return { api: window.__uiBridgeInjected!, handler };
+    const { api } = await bootInjected(() => import('../injected/bootstrap'));
+    return { api, handler };
   }
 
   it('via navigateByAdapter (no adapter → the handler branch)', async () => {
@@ -1723,8 +1732,8 @@ describe('page pageNavigate, hard, no navigateHandler, on /app/page', () => {
     async (url, assigned) => {
       location = stubLocation('http://localhost:3000/app/page');
       vi.resetModules();
-      await bootInjected(() => import('../injected/bootstrap'));
-      expect(await window.__uiBridgeInjected!.execute('pageNavigate', { url })).toMatchObject({
+      const { api } = await bootInjected(() => import('../injected/bootstrap'));
+      expect(await api.execute('pageNavigate', { url })).toMatchObject({
         success: true,
         hard: true,
       });

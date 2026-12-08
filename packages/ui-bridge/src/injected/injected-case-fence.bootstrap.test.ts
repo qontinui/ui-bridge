@@ -94,6 +94,8 @@ describe('injected case fence · the real bootstrap', () => {
     const lateBoot = bootInjected(async () => {
       await gate;
       await import('./bootstrap');
+      // The boot rejects (its case ended), so it returns no handle: read what
+      // the import installed straight off window, before the fence disposes it.
       late = {
         api: window.__uiBridgeInjected,
         registry: getGlobalRegistry(),
@@ -133,8 +135,7 @@ describe('injected case fence · the real bootstrap', () => {
     // Case 2 boots its own runtime, with its own capture and relay.
     vi.resetModules();
     stubRelay();
-    await bootInjected(() => import('./bootstrap'));
-    const live = window.__uiBridgeInjected!;
+    const { api: live } = await bootInjected(() => import('./bootstrap'));
     expect(live).not.toBe(late!.api);
     expect(live.ready).toBe(true);
     expect(realmOf()?.browserCapture).toBeDefined();
@@ -145,8 +146,7 @@ describe('injected case fence · the real bootstrap', () => {
   });
 
   it('dispose is idempotent, and leaves a provider capture that replaced the injected one', async () => {
-    await bootInjected(() => import('./bootstrap'));
-    const api = window.__uiBridgeInjected!;
+    const { api } = await bootInjected(() => import('./bootstrap'));
     const realm = realmOf()!;
     const injectedCapture = realm.browserCapture as { uninstall: () => void };
     expect(injectedCapture).toBeDefined();

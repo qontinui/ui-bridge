@@ -75,8 +75,7 @@ afterEach(async () => {
 });
 
 it('on a page with no provider, a console.error emitted after bootstrap is returned by getConsoleErrors', async () => {
-  await bootInjected(() => import('./bootstrap'));
-  const api = window.__uiBridgeInjected!;
+  const { api } = await bootInjected(() => import('./bootstrap'));
   expect(api).toBeDefined();
 
   console.error('emitted after injection');
@@ -99,8 +98,8 @@ it("a provider's pre-existing capture is kept — the same object, and no second
   };
   const install = vi.spyOn(BrowserEventCapture.prototype, 'install');
 
-  await bootInjected(() => import('./bootstrap'));
-  expect(window.__uiBridgeInjected).toBeDefined();
+  const { api } = await bootInjected(() => import('./bootstrap'));
+  expect(api).toBeDefined();
 
   expect(realm()?.browserCapture).toBe(providerCapture);
   expect(realm()?.consoleCapture).toBe(providerCapture);
@@ -108,8 +107,7 @@ it("a provider's pre-existing capture is kept — the same object, and no second
 });
 
 it("the injected capture drops the SDK's own [UIBridge] / [ui-bridge] console diagnostics, and keeps the page's", async () => {
-  await bootInjected(() => import('./bootstrap'));
-  const api = window.__uiBridgeInjected!;
+  const { api } = await bootInjected(() => import('./bootstrap'));
   const cap = realm()!.browserCapture!;
 
   console.warn('[ui-bridge] page enricher threw:', new Error('enricher'));

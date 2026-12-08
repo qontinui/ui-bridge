@@ -46,8 +46,7 @@ function withBox<T extends HTMLElement>(el: T): T {
 /** A fresh injected runtime over the current DOM. */
 async function bootRuntime() {
   vi.resetModules();
-  await bootInjected(() => import('./bootstrap'));
-  const api = window.__uiBridgeInjected!;
+  const { api } = await bootInjected(() => import('./bootstrap'));
   expect(api.ready).toBe(true);
   return api;
 }
@@ -152,12 +151,12 @@ describe('injected execute("controlBatch") · runs component actions in the page
   /**
    * Boots the runtime, then registers the scene on the registry it made: the
    * bootstrap installs its own global registry, so a component registered
-   * before it is not on the page. Each test then reads the runtime off
-   * `window.__uiBridgeInjected` itself, so the `execute` it calls is the one
-   * the bootstrap published and no helper stands between the test and it.
+   * before it is not on the page. Returns the case's fenced runtime, whose
+   * `execute` is the one the bootstrap published: no helper stands between the
+   * test and it.
    */
   async function bootScene() {
-    await bootRuntime();
+    const injected = await bootRuntime();
     calls = [];
     let frozen = false;
     let frame = 0;
@@ -194,11 +193,11 @@ describe('injected execute("controlBatch") · runs component actions in the page
         },
       ],
     });
+    return injected;
   }
 
   it('freeze, step and a snapshot run in order, as one batch of three results', async () => {
-    await bootScene();
-    const injected = window.__uiBridgeInjected!;
+    const injected = await bootScene();
     const batch = (await injected.execute('controlBatch', {
       actions: [
         sceneStep('time.freeze', { label: 'hold' }),
@@ -232,8 +231,7 @@ describe('injected execute("controlBatch") · runs component actions in the page
   }, 30_000);
 
   it('a refused action fails its step with its own code, and the batch stops there', async () => {
-    await bootScene();
-    const injected = window.__uiBridgeInjected!;
+    const injected = await bootScene();
     const batch = (await injected.execute('controlBatch', {
       actions: [sceneStep('time.step', { params: { n: 1 } }), sceneStep('time.freeze')],
     })) as ControlBatchResponse;
@@ -262,8 +260,7 @@ describe('injected execute("controlBatch") · runs component actions in the page
   }, 30_000);
 
   it('a step on an unknown component answers inside the step, and the batch fails', async () => {
-    await bootScene();
-    const injected = window.__uiBridgeInjected!;
+    const injected = await bootScene();
     const batch = (await injected.execute('controlBatch', {
       actions: [sceneStep('time.freeze', { componentId: 'scene:nope' }), { type: 'snapshot' }],
     })) as ControlBatchResponse;
@@ -290,8 +287,7 @@ describe('injected execute("controlBatch") · runs component actions in the page
   ])(
     'a step with %s fails as that step, and the steps after it still run',
     async (_name, malformed, problem) => {
-      await bootScene();
-      const injected = window.__uiBridgeInjected!;
+      const injected = await bootScene();
       const batch = (await injected.execute('controlBatch', {
         actions: [malformed, sceneStep('time.freeze')],
         stop_on_error: false,
@@ -310,8 +306,7 @@ describe('injected execute("controlBatch") · runs component actions in the page
   );
 
   it('a step with no componentId fails as that step, and the batch stops there by default', async () => {
-    await bootScene();
-    const injected = window.__uiBridgeInjected!;
+    const injected = await bootScene();
     const batch = (await injected.execute('controlBatch', {
       actions: [{ type: 'componentAction', actionId: 'time.freeze' }, sceneStep('time.freeze')],
     })) as ControlBatchResponse;
@@ -334,8 +329,7 @@ describe('injected execute("controlBatch") · runs component actions in the page
   }, 30_000);
 
   it('requestId and timeoutMs reach the executor, which is their one validator', async () => {
-    await bootScene();
-    const injected = window.__uiBridgeInjected!;
+    const injected = await bootScene();
     const batch = (await injected.execute('controlBatch', {
       actions: [
         sceneStep('time.freeze', { requestId: 'req-1' }),
@@ -358,7 +352,7 @@ describe('injected execute("controlBatch") · runs component actions in the page
    * batch's answer: `time.freeze` declares no effect, so it never reads the field.
    */
   async function bootDrawer() {
-    await bootRuntime();
+    const injected = await bootRuntime();
     const appears = (id: string): EffectSignature => ({
       predicts: (): PredictedDelta => ({ elementsAppear: [{ id }] }),
       scope: { elementIds: [id] },
@@ -383,11 +377,11 @@ describe('injected execute("controlBatch") · runs component actions in the page
       name: 'Drawer',
       actions: [open('a'), open('b'), open('c')],
     });
+    return injected;
   }
 
   it('verifyEffect reaches the executor: a declared effect is verified, and false declines it', async () => {
-    await bootDrawer();
-    const injected = window.__uiBridgeInjected!;
+    const injected = await bootDrawer();
     const drawerStep = (actionId: string, fields: Record<string, unknown> = {}) => ({
       type: 'componentAction',
       componentId: 'drawer',

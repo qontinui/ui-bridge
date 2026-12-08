@@ -48,9 +48,6 @@ const CAPABILITY_UNAVAILABLE = {
   data: { code: 'capability_unavailable_in_build', reason: 'registry_has_no_history' },
 };
 
-let api: NonNullable<Window['__uiBridgeInjected']>;
-let handlers: ReturnType<typeof createHandlers>;
-
 function handlersOver(registry: UIBridgeRegistry | RegistryLike) {
   return createHandlers(
     registry as unknown as RegistryLike,
@@ -58,7 +55,7 @@ function handlersOver(registry: UIBridgeRegistry | RegistryLike) {
   );
 }
 
-beforeEach(async () => {
+beforeEach(async (ctx) => {
   delete window.__uiBridgeInjected;
   delete window.__uiBridgeInjectedConfig;
   resetGlobalEffectStore();
@@ -84,11 +81,11 @@ beforeEach(async () => {
   document.body.append(withBox(go), react);
 
   vi.resetModules();
-  await bootInjected(() => import('./bootstrap'));
-  api = window.__uiBridgeInjected!;
-  expect(api.ready).toBe(true);
+  const booted = await bootInjected(() => import('./bootstrap'));
+  ctx.api = booted.api;
+  expect(ctx.api.ready).toBe(true);
   // The in-process server over the SAME registry the page just populated.
-  handlers = handlersOver(getGlobalRegistry());
+  ctx.handlers = booted.fenceHandlers(handlersOver(getGlobalRegistry()));
 }, 30_000);
 
 afterEach(async () => {
@@ -100,14 +97,17 @@ afterEach(async () => {
 });
 
 describe('getElementReactState · one projection on the page and in-process', () => {
-  it.each([['dom-react'], ['dom-go']])('%s: the answers deep-equal', async (id) => {
-    const page = await api.execute('getElementReactState', { id });
-    const envelope = await handlers.getElementReactState(id);
-    expect(envelope.success).toBe(true);
-    expect(envelope.data).toEqual(page);
-  });
+  it.for([['dom-react'], ['dom-go']])(
+    '%s: the answers deep-equal',
+    async ([id], { api, handlers }) => {
+      const page = await api.execute('getElementReactState', { id });
+      const envelope = await handlers.getElementReactState(id);
+      expect(envelope.success).toBe(true);
+      expect(envelope.data).toEqual(page);
+    }
+  );
 
-  it('the React element answers the same literal on both', async () => {
+  it('the React element answers the same literal on both', async ({ api, handlers }) => {
     const expected = {
       props: { 'data-testid': 'react', onClick: '[Function]' },
       fiberState: ['on'],
@@ -117,34 +117,38 @@ describe('getElementReactState · one projection on the page and in-process', ()
     expect((await handlers.getElementReactState('dom-react')).data).toEqual(expected);
   });
 
-  it.each([
+  it.for([
     ['an unknown id', 'dom-nope', 'Element dom-nope not found'],
     ['a registration whose DOM node is gone', 'detached', 'DOM element for detached not found'],
-  ])('%s: ELEMENT_NOT_FOUND on both, UB-ELEM-NOT-FOUND on the envelope', async (_l, id, error) => {
-    getGlobalRegistry().registerElement('detached', document.createElement('button'), {
-      type: 'button',
-    });
-    const page = (await api.execute('getElementReactState', { id })) as {
-      success: boolean;
-      error: string;
-      failureDetails: { errorCode: string };
-    };
-    expect(page.success).toBe(false);
-    expect(page.error).toBe(error);
-    expect(page.failureDetails.errorCode).toBe('ELEMENT_NOT_FOUND');
+  ])(
+    '%s: ELEMENT_NOT_FOUND on both, UB-ELEM-NOT-FOUND on the envelope',
+    async ([, id, error], { api, handlers }) => {
+      getGlobalRegistry().registerElement('detached', document.createElement('button'), {
+        type: 'button',
+      });
+      const page = (await api.execute('getElementReactState', { id })) as {
+        success: boolean;
+        error: string;
+        failureDetails: { errorCode: string };
+      };
+      expect(page.success).toBe(false);
+      expect(page.error).toBe(error);
+      expect(page.failureDetails.errorCode).toBe('ELEMENT_NOT_FOUND');
 
-    const envelope = await handlers.getElementReactState(id);
-    expect(envelope.success).toBe(false);
-    expect(envelope.error).toBe(error);
-    expect(envelope.code).toBe('UB-ELEM-NOT-FOUND');
-    expect(
-      (envelope.data as { failureDetails: { errorCode: string; elementId: string } }).failureDetails
-    ).toMatchObject({ errorCode: 'ELEMENT_NOT_FOUND', elementId: id });
-  });
+      const envelope = await handlers.getElementReactState(id);
+      expect(envelope.success).toBe(false);
+      expect(envelope.error).toBe(error);
+      expect(envelope.code).toBe('UB-ELEM-NOT-FOUND');
+      expect(
+        (envelope.data as { failureDetails: { errorCode: string; elementId: string } })
+          .failureDetails
+      ).toMatchObject({ errorCode: 'ELEMENT_NOT_FOUND', elementId: id });
+    }
+  );
 });
 
 describe('getDiagnostics · one builder on the page and in-process', () => {
-  it('the answers deep-equal', async () => {
+  it('the answers deep-equal', async ({ api }) => {
     const page = await api.execute('getDiagnostics', {});
     // The injected runtime installs a console capture into the realm (plan
     // 2026-11-08-ui-bridge-relay-client-drops-refused-results-and-heartbeats-silently,
@@ -172,7 +176,10 @@ describe('getDiagnostics · one builder on the page and in-process', () => {
 });
 
 describe('getElementHistory · one command on the page and in-process', () => {
-  it('the logged entries deep-equal, after a real click on each transport', async () => {
+  it('the logged entries deep-equal, after a real click on each transport', async ({
+    api,
+    handlers,
+  }) => {
     await api.execute('executeElementAction', { id: 'dom-go', request: { action: 'click' } });
     const inProcessClick = await handlers.executeElementAction('dom-go', { action: 'click' });
     expect(inProcessClick.success).toBe(true);
@@ -191,7 +198,9 @@ describe('getElementHistory · one command on the page and in-process', () => {
     ]);
   });
 
-  it('a registry built without an event log: UB-CAPABILITY-UNAVAILABLE on both, never []', async () => {
+  it('a registry built without an event log: UB-CAPABILITY-UNAVAILABLE on both, never []', async ({
+    api,
+  }) => {
     const noLog = new UIBridgeRegistry();
     setGlobalRegistry(noLog);
     const page = await api.execute('getElementHistory', { elementId: 'dom-go' });
@@ -222,9 +231,9 @@ describe('getElementHistory · one command on the page and in-process', () => {
 });
 
 describe('getRecentEffects · one command on the page and in-process', () => {
-  it.each([[{ limit: '1' }], [{ limit: 1 }], [{}], [{ limit: '' }], [{ limit: 'many' }]])(
+  it.for([[{ limit: '1' }], [{ limit: 1 }], [{}], [{ limit: '' }], [{ limit: 'many' }]])(
     '%j: the answers deep-equal',
-    async (payload) => {
+    async ([payload], { api, handlers }) => {
       getGlobalEffectStore().record({ action: 'click', timestamp: 1 } as EffectRecordEntry);
       getGlobalEffectStore().record({ action: 'type', timestamp: 2 } as EffectRecordEntry);
       const page = await api.execute('getRecentEffects', payload);

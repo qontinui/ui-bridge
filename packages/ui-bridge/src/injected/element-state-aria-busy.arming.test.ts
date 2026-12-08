@@ -41,8 +41,7 @@ function withBox<T extends HTMLElement>(el: T): T {
 
 async function bootRuntime() {
   vi.resetModules();
-  await bootInjected(() => import('./bootstrap'));
-  const api = window.__uiBridgeInjected!;
+  const { api } = await bootInjected(() => import('./bootstrap'));
   expect(api.ready).toBe(true);
   return api;
 }
