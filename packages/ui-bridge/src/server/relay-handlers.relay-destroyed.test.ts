@@ -11,6 +11,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommandRelay, RelayDestroyedError } from './command-relay';
+import { NoLiveAnswer } from './live-answer';
 import { createRelayHandlers } from './relay-handlers';
 import { createNextRouteHandlers } from './nextjs';
 
@@ -113,16 +114,31 @@ describe('relay-handlers · a relay destroyed under a command', () => {
     }
   });
 
-  it('a fallback read still answers its default for an ordinary failure', async () => {
+  it('a fallback read with no live answer carries its default, under a failure verdict', async () => {
+    const relay = freshRelay();
+    vi.spyOn(relay, 'queueCommand').mockRejectedValue(
+      new NoLiveAnswer('Command getStates timed out', 'unanswered')
+    );
+    const handlers = createRelayHandlers(relay);
+
+    const result = await handlers.getStates!();
+
+    expect(result.success).toBe(false);
+    expect(result.code).toBe('UB-ACTION-TIMEOUT');
+    expect(result.data).toEqual([]);
+    expect((result._meta as { fallback?: boolean } | undefined)?.fallback).toBe(true);
+  });
+
+  it('a fallback read answers an untyped rejection as a live failure, with no default', async () => {
     const relay = freshRelay();
     vi.spyOn(relay, 'queueCommand').mockRejectedValue(new Error('Command getStates timed out'));
     const handlers = createRelayHandlers(relay);
 
     const result = await handlers.getStates!();
 
-    expect(result.success).toBe(true);
-    expect(result.data).toEqual([]);
-    expect((result._meta as { fallback?: boolean } | undefined)?.fallback).toBe(true);
+    expect(result.success).toBe(false);
+    expect(result.data).toBeUndefined();
+    expect(result._meta).toBeUndefined();
   });
 
   it('the Next.js adapter turns it into an HTTP 503', async () => {

@@ -205,6 +205,12 @@ export interface APIResponse<T = unknown> {
      * it asked for.
      */
     answeredBy?: string;
+    /**
+     * What a tab posted with a refusal the relay reads as NO live answer (its
+     * SDK has no case for the action), when `data` holds a read's default
+     * instead (`relayWithFallback`).
+     */
+    tabFailure?: unknown;
   };
   /** Recovery suggestions for error responses */
   suggestions?: string[];
