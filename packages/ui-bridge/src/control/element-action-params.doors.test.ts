@@ -862,6 +862,58 @@ describe('a native <select> reads value, byLabel and additive one way on both do
     }
   );
 
+  /** A visible native select whose option values are '1', '2', '3' and labels '10', '20', '30'. */
+  function numberedSelect(multiple: boolean): HTMLSelectElement {
+    const select = visible(document.createElement('select'));
+    select.multiple = multiple;
+    for (const n of [1, 2, 3]) {
+      const option = document.createElement('option');
+      option.value = String(n);
+      option.textContent = String(n * 10);
+      select.appendChild(option);
+    }
+    getGlobalRegistry().registerElement('pick', select, { type: 'select' });
+    return select;
+  }
+
+  it.each([
+    ['a number value', false, { value: 2 }, ['2']],
+    ['an array of numbers', true, { value: [1, 3] }, ['1', '3']],
+    ['a number label, with byLabel', false, { value: 20, byLabel: true }, ['2']],
+  ])(
+    'a select sent %s matches the option of that string on both doors',
+    async (_shape, multiple, params, selected) => {
+      const select = numberedSelect(multiple);
+
+      const picked = await pickOnBothDoors(select, params, []);
+
+      const done = { success: true, selected, events: ['input', 'change'] };
+      expect(picked).toEqual({ executor: done, relay: done });
+    }
+  );
+
+  it.each([
+    ['a boolean value', false, { value: true }],
+    ['an object value', false, { value: { n: 1 } }],
+    ['an array holding a boolean', true, { value: ['1', false] }],
+  ])(
+    'a select sent %s is refused on both doors, as neither a string nor a number',
+    async (_shape, multiple, params) => {
+      const select = numberedSelect(multiple);
+
+      const picked = await pickOnBothDoors(select, params, ['2']);
+
+      const refused = {
+        success: false,
+        error: expect.stringContaining('must be a string or a number'),
+        selected: ['2'],
+        events: [],
+      };
+      expect(picked).toEqual({ executor: refused, relay: refused });
+      expect(picked.relay.error).toBe(picked.executor.error);
+    }
+  );
+
   it("the executor's final value assignment keeps every option a <select multiple> selected", async () => {
     // Assigning `value` deselects every other option (HTML spec), which undid
     // an array or `additive` selection, leaving only the last option matched.

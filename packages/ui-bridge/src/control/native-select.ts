@@ -13,9 +13,12 @@
  *   `value` attribute.
  * - `additive` (truthy): keep the options already selected.
  *
- * A value that matches no option is refused before anything changes. A
- * select that matched nothing used to answer success, either leaving the
- * selection empty or letting the browser fall back to the first option.
+ * A value is a string, or a number, which names the option of its string
+ * (`2` matches an option `"2"`, as assigning `.value` would). Any other value
+ * is refused, and so is a value that matches no option, before anything
+ * changes. A select that matched nothing used to answer success, either
+ * leaving the selection empty or letting the browser fall back to the first
+ * option.
  */
 import { readLiveValue } from './value-mutation';
 
@@ -38,11 +41,19 @@ export function selectNativeOptions(
   params: NativeSelectParams
 ): NativeSelectOutcome {
   const values: unknown[] = Array.isArray(params.value) ? params.value : [params.value];
+  const unreadable = values.filter(
+    (value) => typeof value !== 'string' && typeof value !== 'number'
+  );
+  if (unreadable.length > 0) return { ok: false, message: notAStringMessage(unreadable) };
+  // A number names the option of its string, for `value` and `byLabel` alike.
+  const wanted = values.map((value) => String(value));
   const byLabel = Boolean(params.byLabel);
   const options = Array.from(select.options);
   const matchOf = (option: HTMLOptionElement): string => (byLabel ? option.text : option.value);
 
-  const missing = values.filter((value) => !options.some((option) => matchOf(option) === value));
+  const missing = values.filter(
+    (_value, i) => !options.some((option) => matchOf(option) === wanted[i])
+  );
   if (missing.length > 0) return { ok: false, message: noOptionMessage(missing, byLabel) };
 
   // Save the old value before any changes — needed for React's value tracker.
@@ -57,7 +68,7 @@ export function selectNativeOptions(
 
   let selectedValue: string | undefined;
   for (const option of options) {
-    if (values.includes(matchOf(option))) {
+    if (wanted.includes(matchOf(option))) {
       option.selected = true;
       selectedValue = option.value;
     }
@@ -115,6 +126,16 @@ export function selectNativeOptions(
   return { ok: true };
 }
 
+/** Why a select's value was not one it can match. Names only what was sent. */
+function notAStringMessage(unreadable: readonly unknown[]): string {
+  const sent = unreadable.map(describeSent).join(', ');
+  return `select action's value must be a string or a number, or an array of them, but it was sent ${sent}, so the selection was left as it was.`;
+}
+
+function describeSent(value: unknown): string {
+  return JSON.stringify(value) ?? String(value);
+}
+
 /**
  * Why a select matched no option. It names only the values the caller sent:
  * the options themselves are never listed, because inside a
@@ -122,7 +143,7 @@ export function selectNativeOptions(
  */
 function noOptionMessage(missing: readonly unknown[], byLabel: boolean): string {
   const field = byLabel ? 'label' : 'value';
-  const sent = missing.map((value) => JSON.stringify(value) ?? String(value)).join(', ');
+  const sent = missing.map(describeSent).join(', ');
   const which = missing.length === 1 ? `whose ${field} is ${sent}` : `for the ${field}s ${sent}`;
   const hint = byLabel ? '' : " To match an option's visible text instead, send byLabel: true.";
   return `select action found no option ${which}, so the selection was left as it was.${hint}`;
