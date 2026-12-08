@@ -217,7 +217,6 @@ function isSdkDiagnostic(args: unknown[]): boolean {
   window.__uiBridgeInjected = api;
 
   function start(): void {
-    if (disposed) return;
     // Begin the settle hard-timeout cap as soon as observation starts.
     settle.start();
     // Populate + keep the registry live from the bare DOM. Each seed pass feeds
