@@ -80,6 +80,17 @@ const DOORS: Record<Door, (id: string, request: Record<string, unknown>) => Prom
     (await executeCommand('executeElementAction', { id, request }, emptyBridge)) as Outcome,
 };
 
+/**
+ * A failure's codes, as each door answers them: `failureDetails.errorCode`,
+ * and the top-level `code` a door may add beside it.
+ */
+function codesOf(result: Outcome): { errorCode?: unknown; code?: unknown } {
+  return {
+    errorCode: (result.failureDetails as { errorCode?: unknown } | undefined)?.errorCode,
+    code: result.code,
+  };
+}
+
 /** Runs `observe` on the executor, then on the relay, and answers both, keyed by door. */
 async function onBothDoors<T>(observe: (door: Door) => Promise<T>): Promise<Record<Door, T>> {
   return { executor: await observe('executor'), relay: await observe('relay') };
@@ -526,11 +537,17 @@ describe("the relay's type and sendKeys write what the executor writes", () => {
       const typed = await onBothDoors(async (door) => {
         field.value = 'kept';
         const result = await DOORS[door]('field', { action: 'type', params });
-        return { success: result.success, error: result.error, value: field.value };
+        return {
+          success: result.success,
+          error: result.error,
+          ...codesOf(result),
+          value: field.value,
+        };
       });
 
       const refused = {
         success: false,
+        errorCode: 'UB-ACTION-FAILED',
         error: expect.stringContaining(TYPE_NEEDS_TEXT),
         value: 'kept',
       };
@@ -664,7 +681,7 @@ describe('the relay refuses what the executor refuses', () => {
     return onBothDoors(async (door) => {
       reset();
       const result = await DOORS[door](id, request);
-      return { success: result.success, error: result.error, value: read() };
+      return { success: result.success, error: result.error, ...codesOf(result), value: read() };
     });
   }
 
@@ -694,6 +711,7 @@ describe('the relay refuses what the executor refuses', () => {
 
       const refused = {
         success: false,
+        errorCode: 'UB-ACTION-FAILED',
         error: expect.stringContaining("select action requires a 'value' parameter"),
         value: 'two',
       };
@@ -709,11 +727,12 @@ describe('the relay refuses what the executor refuses', () => {
 
     const picked = await onBothDoors(async (door) => {
       const result = await DOORS[door]('combo', { action: 'select', params: {} });
-      return { success: result.success, error: result.error };
+      return { success: result.success, error: result.error, ...codesOf(result) };
     });
 
     const refused = {
       success: false,
+      errorCode: 'UB-ACTION-FAILED',
       error: expect.stringContaining("select action requires a 'value' parameter"),
     };
     expect(picked).toEqual({ executor: refused, relay: refused });
@@ -739,6 +758,7 @@ describe('the relay refuses what the executor refuses', () => {
 
       const refused = {
         success: false,
+        errorCode: 'UB-ACTION-FAILED',
         error: expect.stringContaining('setValue requires a "value" parameter'),
         value: 'kept',
       };
@@ -798,6 +818,7 @@ describe('the relay refuses what the executor refuses', () => {
 
       const refused = {
         success: false,
+        errorCode: 'UB-ACTION-FAILED',
         error: expect.stringMatching(SEND_KEYS_NEEDS_AN_ARRAY),
         value: 'kept',
       };
@@ -875,6 +896,7 @@ describe('a native <select> reads value, byLabel and additive one way on both do
       return {
         success: result.success,
         error: result.error,
+        ...codesOf(result),
         selected: Array.from(select.selectedOptions, (option) => option.value),
         events: [...events],
       };
@@ -973,6 +995,7 @@ describe('a native <select> reads value, byLabel and additive one way on both do
 
       const refused = {
         success: false,
+        errorCode: 'UB-ACTION-FAILED',
         error: expect.stringContaining(`select action found no option whose ${named}`),
         selected: ['two'],
         events: [],
@@ -1025,6 +1048,7 @@ describe('a native <select> reads value, byLabel and additive one way on both do
 
       const refused = {
         success: false,
+        errorCode: 'UB-ACTION-FAILED',
         error: expect.stringContaining('must be a string or a number'),
         selected: ['2'],
         events: [],
@@ -1046,6 +1070,7 @@ describe('a native <select> reads value, byLabel and additive one way on both do
 
       const refused = {
         success: false,
+        errorCode: 'UB-ACTION-FAILED',
         error: expect.stringContaining('select action was sent an empty array of values'),
         selected: ['2'],
         events: [],
@@ -1154,11 +1179,17 @@ describe('scroll reads toElement, position and amount one way on both doors', ()
         action: 'scroll',
         params: { toElement: '#nowhere', direction: 'down' },
       });
-      return { success: result.success, error: result.error, scrollTop: box.scrollTop };
+      return {
+        success: result.success,
+        error: result.error,
+        ...codesOf(result),
+        scrollTop: box.scrollTop,
+      };
     });
 
     const refused = {
       success: false,
+      errorCode: 'UB-ACTION-FAILED',
       error: 'scroll toElement: no element matches "#nowhere"',
       scrollTop: 0,
     };
@@ -1229,5 +1260,30 @@ describe('sendKeys reads delay one way on both doors', () => {
 
     const spaced = { success: true, keys: 3, spaced: true };
     expect(sent).toEqual({ executor: spaced, relay: spaced });
+  });
+});
+
+// A request a door refuses as invalid answers the executor's code for an
+// ActionValidationError, `UB-ACTION-FAILED`, on both doors. The relay used to
+// answer `INVALID_PARAMS` for these.
+describe('a validation refusal answers UB-ACTION-FAILED on both doors', () => {
+  it.each([
+    ['an autocomplete with no searchText', { action: 'autocomplete', params: {} }],
+    [
+      'a sendKeys whose keys hold a value that is not a key',
+      { action: 'sendKeys', params: { keys: [42] } },
+    ],
+  ])('%s is refused with UB-ACTION-FAILED on both doors', async (_shape, request) => {
+    getGlobalRegistry().registerElement('field', visible(document.createElement('input')), {
+      type: 'input',
+    });
+
+    const refused = await onBothDoors(async (door) => {
+      const result = await DOORS[door]('field', request);
+      return { success: result.success, ...codesOf(result) };
+    });
+
+    const failed = { success: false, errorCode: 'UB-ACTION-FAILED' };
+    expect(refused).toEqual({ executor: failed, relay: failed });
   });
 });

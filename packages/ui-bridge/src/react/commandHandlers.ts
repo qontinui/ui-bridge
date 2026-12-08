@@ -2707,7 +2707,7 @@ export async function executeCommand(
                 return refuse(
                   createActionFailure(
                     id,
-                    'INVALID_PARAMS',
+                    'UB-ACTION-FAILED',
                     `scroll toElement: no element matches "${scrollParams.toElement}"`,
                     startTime
                   )
@@ -2800,7 +2800,7 @@ export async function executeCommand(
               return refuse(
                 createActionFailure(
                   id,
-                  'INVALID_PARAMS',
+                  'UB-ACTION-FAILED',
                   typeTextRequiredMessage(request.params),
                   startTime
                 )
@@ -2828,7 +2828,7 @@ export async function executeCommand(
             const value = request.params?.value as string | undefined;
             if (value === undefined)
               return refuse(
-                createActionFailure(id, 'INVALID_PARAMS', SET_VALUE_REQUIRED_MESSAGE, startTime)
+                createActionFailure(id, 'UB-ACTION-FAILED', SET_VALUE_REQUIRED_MESSAGE, startTime)
               );
             arm.apply(value);
             break;
@@ -2842,7 +2842,7 @@ export async function executeCommand(
               return refuse(
                 createActionFailure(
                   id,
-                  'INVALID_PARAMS',
+                  'UB-ACTION-FAILED',
                   'Autocomplete action requires searchText parameter',
                   startTime
                 )
@@ -2866,7 +2866,12 @@ export async function executeCommand(
             // answer success.
             if (request.params?.value === undefined || request.params.value === null)
               return refuse(
-                createActionFailure(id, 'INVALID_PARAMS', SELECT_VALUE_REQUIRED_MESSAGE, startTime)
+                createActionFailure(
+                  id,
+                  'UB-ACTION-FAILED',
+                  SELECT_VALUE_REQUIRED_MESSAGE,
+                  startTime
+                )
               );
             if (arm.arm === 'native') {
               // The executor's native arm (`control/native-select`): this door
@@ -2881,7 +2886,7 @@ export async function executeCommand(
               });
               if (!outcome.ok)
                 return refuse(
-                  createActionFailure(id, 'INVALID_PARAMS', outcome.message, startTime)
+                  createActionFailure(id, 'UB-ACTION-FAILED', outcome.message, startTime)
                 );
             } else {
               // A Radix/shadcn `<SelectTrigger>` is a `<button role="combobox">`.
@@ -2949,7 +2954,7 @@ export async function executeCommand(
               return refuse(
                 createActionFailure(
                   id,
-                  'INVALID_PARAMS',
+                  'UB-ACTION-FAILED',
                   SEND_KEYS_KEYS_REQUIRED_MESSAGE,
                   startTime
                 )
@@ -2964,7 +2969,7 @@ export async function executeCommand(
               return refuse(
                 createActionFailure(
                   id,
-                  'INVALID_PARAMS',
+                  'UB-ACTION-FAILED',
                   `sendKeys: ${normalized.error}`,
                   startTime
                 )
