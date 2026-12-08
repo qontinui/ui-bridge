@@ -771,6 +771,7 @@ describe('the relay refuses what the executor refuses', () => {
   it.each([
     ['no value', {}],
     ['a text instead of a value', { text: 'x' }],
+    ['a null value', { value: null }],
   ])(
     'a setValue sent %s is refused on both doors, with one message, and writes nothing',
     async (_shape, params) => {

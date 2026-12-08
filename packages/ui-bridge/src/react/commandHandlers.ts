@@ -2822,8 +2822,9 @@ export async function executeCommand(
               return refuse(createKindRefusalFailure(id, request.action, arm, startTime));
             // No `value` is refused, as on the executor and with its message:
             // writing '' in its place answered success.
-            const value = request.params?.value as string | undefined;
-            if (value === undefined)
+            const value = request.params?.value as string | null | undefined;
+            // `null` is no value: written, it became `''`.
+            if (value === undefined || value === null)
               return refuse(
                 createActionFailure(id, 'UB-ACTION-FAILED', SET_VALUE_REQUIRED_MESSAGE, startTime)
               );

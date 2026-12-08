@@ -1015,7 +1015,7 @@ export function typeTextRequiredMessage(params: unknown): string {
 export const SELECT_VALUE_REQUIRED_MESSAGE =
   "select action requires a 'value' parameter (string or string[]) — the option value(s) to select.";
 
-/** Why a `setValue` cannot run: it carries no `value`. */
+/** Why a `setValue` cannot run: it carries no `value`, or a `null` one. */
 export const SET_VALUE_REQUIRED_MESSAGE = 'setValue requires a "value" parameter';
 
 /**
@@ -3867,8 +3867,9 @@ export class DefaultActionExecutor implements ActionExecutor {
     // typed refusal now, matching the relay.
     const arm = setValueArm(element);
     if (!arm.ok) throw new ElementKindRefusalError(arm);
-    const value = params?.value as string | undefined;
-    if (value === undefined) {
+    const value = params?.value as string | null | undefined;
+    // `null` is no value: written, it became `''`.
+    if (value === undefined || value === null) {
       throw new ActionValidationError(SET_VALUE_REQUIRED_MESSAGE);
     }
     arm.apply(value);
