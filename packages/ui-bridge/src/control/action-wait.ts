@@ -410,7 +410,9 @@ function conditionsMet(
  * waits on one it would accept:
  *
  * - `visible`: `gate.rendered(node)`, and the polled state not
- *   `visibilityReason: 'occluded'`. The HTTP executor's gate is
+ *   `visibilityReason: 'occluded'` — except for `hoverClick` on a
+ *   `pointer-events: none` node, which the occlusion hit-test cannot see (see
+ *   {@link occlusionWaived}). The HTTP executor's gate is
  *   {@link actionVisibilityReason} — for a click-like action
  *   {@link getClickVisibilityReason} (the render check plus an inline zero
  *   size and an inline -9999px offset), for any other action the render check
@@ -437,9 +439,26 @@ export function waitForActionTarget(
     return waitForState(() => target.getState(), options, geometryWaitReaders(target, gate.action));
   }
   return waitForState(() => getElementState(target), options, {
-    visible: (state) => state.visibilityReason !== 'occluded' && gate.rendered(target),
+    visible: (state) =>
+      (state.visibilityReason !== 'occluded' || occlusionWaived(target, gate.action)) &&
+      gate.rendered(target),
     enabled: () => gate.enabled(target),
   });
+}
+
+/**
+ * Whether an `'occluded'` reading is no reason to wait for `action` on
+ * `element`: a {@link POINTER_EVENTS_TOLERANT_ACTIONS} action (`hoverClick`)
+ * on a target whose effective `pointer-events` is `none`. The occlusion
+ * hit-test (`document.elementFromPoint`) skips such a node, so it reads
+ * `'occluded'` by whatever lies beneath it, while that action's gate waives
+ * the `pointer-events` signal and dispatches on the element itself.
+ */
+function occlusionWaived(element: HTMLElement, action: string): boolean {
+  return (
+    POINTER_EVENTS_TOLERANT_ACTIONS.has(action) &&
+    readInteractionBlockers(element).pointerEventsNone
+  );
 }
 
 /**
@@ -535,9 +554,16 @@ export function buildActionWaitTimeoutFailure(
  * `src-tauri/src/mcp/command_relay.rs`), and that budget also covers the
  * settle, the action and the transport, so the wait's bound stays a full second
  * inside it: a wait running to this bound still answers its own
- * `UB-ACTION-TIMEOUT` rather than a transport timeout. An in-process caller
- * (`DefaultActionExecutor.executeAction` from a workflow or the NL executor)
- * has no such budget and is not capped.
+ * `UB-ACTION-TIMEOUT` rather than a transport timeout.
+ *
+ * The cap applies at those two doors only. `DefaultActionExecutor.executeAction`
+ * reads `waitOptions` uncapped, so a door that calls it directly is not
+ * capped. One such door is the runner's own-webview door: qontinui-runner
+ * `src/hooks/ui-bridge-events` `useControlEvents` `execute_action` calls
+ * `bridge.executeAction`, under the runner's 10 s `ui_bridge_ipc` budget. A
+ * wait longer than that budget there ends in the IPC timeout, not in its own
+ * `UB-ACTION-TIMEOUT`. That gap predates this cap and is recorded as a
+ * follow-up.
  */
 export const MAX_ACTION_WAIT_TIMEOUT_MS = 29000;
 

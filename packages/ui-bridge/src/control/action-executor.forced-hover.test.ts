@@ -73,6 +73,34 @@ async function unmount(): Promise<void> {
 
 const pointerEvents = (el: Element): string => getComputedStyle(el).pointerEvents;
 
+const realElementFromPoint = document.elementFromPoint;
+
+/**
+ * Lay `target` out (jsdom has no layout) and make the occlusion hit-test
+ * answer `cover` at every point, as a browser does for a sibling overlapping
+ * it, and for a `pointer-events: none` target whatever lies beneath it.
+ */
+function coverWith(target: HTMLElement, cover: HTMLElement): void {
+  target.getBoundingClientRect = () =>
+    ({
+      x: 10,
+      y: 10,
+      width: 100,
+      height: 30,
+      top: 10,
+      left: 10,
+      right: 110,
+      bottom: 40,
+      toJSON: () => ({}),
+    }) as DOMRect;
+  document.elementFromPoint = (() => cover) as typeof document.elementFromPoint;
+}
+
+async function restoreAndUnmount(): Promise<void> {
+  document.elementFromPoint = realElementFromPoint;
+  await unmount();
+}
+
 describe('DefaultActionExecutor — forced hover', () => {
   let registry: UIBridgeRegistry;
   let executor: DefaultActionExecutor;
@@ -87,7 +115,7 @@ describe('DefaultActionExecutor — forced hover', () => {
     executor = new DefaultActionExecutor(registry);
   });
 
-  afterEach(unmount);
+  afterEach(restoreAndUnmount);
 
   it('hover forces the CSS :hover state and reports what it revealed', async () => {
     expect(pointerEvents(f.tool)).toBe('none');
@@ -265,6 +293,32 @@ describe('DefaultActionExecutor — forced hover', () => {
     expect(f.clicks()).toBe(1);
   });
 
+  it('hoverClick under the default wait acts at once on a pointer-events:none target a sibling overlaps', async () => {
+    // The hit-test skips the pointer-events:none tool and answers the sibling
+    // beneath it, so the tool reads `occluded`; hoverClick's gate waives that.
+    coverWith(f.tool, f.header);
+    expect(pointerEvents(f.tool)).toBe('none');
+    const res = await executor.executeAction('tool', {
+      action: 'hoverClick',
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(f.clicks()).toBe(1);
+  });
+
+  it('a plain click still waits out a sibling covering a pointer-events:auto target', async () => {
+    coverWith(f.input, f.header);
+    expect(pointerEvents(f.input)).toBe('auto');
+    const res = await executor.executeAction('field', {
+      action: 'click',
+      waitOptions: { timeout: 300, interval: 100 },
+    });
+    expect(res.success).toBe(false);
+    expect(res.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+    expect(res.waitDurationMs).toBeGreaterThanOrEqual(300);
+  });
+
   it('a second hover releases the first before applying', async () => {
     await executor.executeAction('header', { action: 'hover' });
     const second = await executor.executeAction('field', { action: 'hover' });
@@ -429,7 +483,7 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
   });
 
   afterEach(async () => {
-    await unmount();
+    await restoreAndUnmount();
     getGlobalRegistry().clear();
   });
 
@@ -442,6 +496,32 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
     expect(res.success, res.error).toBe(true);
     expect(res.waitDurationMs).toBeLessThan(500);
     expect(f.clicks()).toBe(1);
+  });
+
+  it('hoverClick under the default wait acts at once on a pointer-events:none target a sibling overlaps', async () => {
+    // The hit-test skips the pointer-events:none tool and answers the sibling
+    // beneath it, so the tool reads `occluded`; hoverClick's gate waives that.
+    coverWith(f.tool, f.header);
+    expect(pointerEvents(f.tool)).toBe('none');
+    const res = await relay('tool', {
+      action: 'hoverClick',
+      waitOptions: { timeout: 1000, interval: 500 },
+    });
+    expect(res.success, res.error).toBe(true);
+    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(f.clicks()).toBe(1);
+  });
+
+  it('a plain click still waits out a sibling covering a pointer-events:auto target', async () => {
+    coverWith(f.input, f.header);
+    expect(pointerEvents(f.input)).toBe('auto');
+    const res = await relay('field', {
+      action: 'click',
+      waitOptions: { timeout: 300, interval: 100 },
+    });
+    expect(res.success).toBe(false);
+    expect(res.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+    expect(res.waitDurationMs).toBeGreaterThanOrEqual(300);
   });
 
   it('unhover on an unmounted registration still releases the hold, as it always has', async () => {
