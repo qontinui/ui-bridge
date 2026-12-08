@@ -368,6 +368,61 @@ describe('the settle keys are never params', () => {
   });
 });
 
+// Neither door writes to the request it was handed: the fold answers a new
+// object, and no arm writes to `params`. Each request is deep-frozen, so a
+// write throws, and compared with a copy taken before it ran.
+describe('the caller request is left as it was sent', () => {
+  function deepFreeze<T>(value: T): T {
+    if (value !== null && typeof value === 'object') {
+      for (const inner of Object.values(value)) deepFreeze(inner);
+      Object.freeze(value);
+    }
+    return value;
+  }
+
+  it.each([
+    [
+      'drag',
+      'drag-src',
+      {
+        action: 'drag',
+        html5: false,
+        stepDelay: 0,
+        params: { targetPosition: { x: 5, y: 5 }, ...QUICK },
+      },
+    ],
+    ['type', 'field', { action: 'type', text: 'hi', params: { clear: true } }],
+    ['sendKeys', 'field', { action: 'sendKeys', params: { keys: ['a', { key: 'Backspace' }] } }],
+    ['select', 'pick', { action: 'select', params: { value: ['1', 3], additive: false } }],
+  ])(
+    'a %s request is neither written to nor replaced on either door',
+    async (_verb, id, request) => {
+      getGlobalRegistry().registerElement('field', visible(document.createElement('input')), {
+        type: 'input',
+      });
+      const select = visible(document.createElement('select'));
+      select.multiple = true;
+      for (const n of ['1', '2', '3']) {
+        const option = document.createElement('option');
+        option.value = n;
+        option.textContent = n;
+        select.appendChild(option);
+      }
+      getGlobalRegistry().registerElement('pick', select, { type: 'select' });
+
+      const sent = structuredClone(request);
+      const ran = await onBothDoors(async (door) => {
+        const frozen = deepFreeze(structuredClone(request));
+        const result = await DOORS[door](id, frozen as Record<string, unknown>);
+        return { success: result.success, error: result.error, request: frozen };
+      });
+
+      const untouched = { success: true, request: sent };
+      expect(ran).toEqual({ executor: untouched, relay: untouched });
+    }
+  );
+});
+
 describe('the fold itself', () => {
   /** Registers `pane` with a custom `write` action whose handler records its params. */
   function paneRecordingParams(): unknown[] {
