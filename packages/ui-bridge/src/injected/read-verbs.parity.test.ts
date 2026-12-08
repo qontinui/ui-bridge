@@ -85,6 +85,7 @@ beforeEach(async (ctx) => {
   ctx.api = booted.api;
   expect(ctx.api.ready).toBe(true);
   // The in-process server over the SAME registry the page just populated.
+  ctx.fenceHandlers = booted.fenceHandlers;
   ctx.handlers = booted.fenceHandlers(handlersOver(getGlobalRegistry()));
 }, 30_000);
 
@@ -148,7 +149,7 @@ describe('getElementReactState · one projection on the page and in-process', ()
 });
 
 describe('getDiagnostics · one builder on the page and in-process', () => {
-  it('the answers deep-equal', async ({ api }) => {
+  it('the answers deep-equal', async ({ api, fenceHandlers }) => {
     const page = await api.execute('getDiagnostics', {});
     // The injected runtime installs a console capture into the realm (plan
     // 2026-11-08-ui-bridge-relay-client-drops-refused-results-and-heartbeats-silently,
@@ -157,10 +158,12 @@ describe('getDiagnostics · one builder on the page and in-process', () => {
     const capture = (window as unknown as { __UI_BRIDGE__: { browserCapture: unknown } })
       .__UI_BRIDGE__.browserCapture;
     expect(capture).toBeTruthy();
-    const withCapture = createHandlers(
-      getGlobalRegistry() as unknown as RegistryLike,
-      new DefaultActionExecutor(getGlobalRegistry()) as never,
-      { consoleCapture: capture as never }
+    const withCapture = fenceHandlers(
+      createHandlers(
+        getGlobalRegistry() as unknown as RegistryLike,
+        new DefaultActionExecutor(getGlobalRegistry()) as never,
+        { consoleCapture: capture as never }
+      )
     );
     const envelope = await withCapture.getDiagnostics();
     expect(envelope.success).toBe(true);

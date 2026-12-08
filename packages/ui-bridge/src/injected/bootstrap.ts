@@ -188,7 +188,11 @@ function isSdkDiagnostic(args: unknown[]): boolean {
       } else {
         // A provider already retired it (uninstall is idempotent); only slots
         // that still name it are cleared, never a provider's.
-        capture.uninstall();
+        try {
+          capture.uninstall();
+        } catch {
+          // A failed uninstall must not stop the rest of the teardown.
+        }
         if (realm.browserCapture === capture) delete realm.browserCapture;
         if (realm.consoleCapture === capture) delete realm.consoleCapture;
       }

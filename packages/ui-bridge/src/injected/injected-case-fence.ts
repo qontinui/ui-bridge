@@ -55,6 +55,11 @@
  *   a later case's runtime. Test: "a stale body holding its case's handles is
  *   refused through them" (injected-case-fence.test.ts).
  *
+ * Known limit: a late import's `setGlobalRegistry` replaces whatever registry
+ * the next case installed before booting, and its dispose resets the slot
+ * rather than restoring that one. No cold-boot file registers into the global
+ * registry before it boots; one that does must boot first.
+ *
  * Not fenced: nothing. In-process handlers a test builds in a case that boots
  * the runtime go through `fenceHandlers` too; a test that boots no runtime has
  * no case for the fence to end.
@@ -77,6 +82,8 @@ declare module 'vitest' {
     api: InjectedRuntime;
     /** The case's fenced in-process handlers (`bootInjected(…).fenceHandlers(createHandlers(…))`). */
     handlers: UIBridgeServerHandlers;
+    /** The case's handler fence (`bootInjected(…).fenceHandlers`), for handlers a test builds itself. */
+    fenceHandlers: <H extends object>(handlers: H) => H;
   }
 }
 
