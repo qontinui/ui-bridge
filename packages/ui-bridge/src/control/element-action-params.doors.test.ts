@@ -812,8 +812,9 @@ describe('a native <select> reads value, byLabel and additive one way on both do
 
 // `scroll` reads its params in the executor's order (`performScroll`):
 // `toElement` first, then `position`, then `deltaX` / `deltaY`, then
-// `direction` and `amount`. The relay read only the last two pairs.
-describe('scroll reads toElement and position one way on both doors', () => {
+// `direction` and `amount` (100 when unset or 0). The relay read only the last
+// two pairs, and scrolled 300 for an unset `amount`.
+describe('scroll reads toElement, position and amount one way on both doors', () => {
   /** An inner scroll container registered as 'box', holding a child 'row' 600px down. */
   function scrollBox(native: 'scrolls' | 'noop') {
     const fx = innerScrollFixture({ childOffset: 600, native });
@@ -830,6 +831,7 @@ describe('scroll reads toElement and position one way on both doors', () => {
   }
 
   it.each([
+    ['an unset amount scrolls 100px', { direction: 'down' }, 100],
     ['a position scrolls to that offset', { position: { x: 0, y: 250 } }, 250],
     [
       'a position wins over direction and amount',

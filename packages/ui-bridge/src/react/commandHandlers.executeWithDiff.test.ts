@@ -563,7 +563,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
       )) as Record<string, unknown>;
       expect(result.success).toBe(true);
       expect(result.executedAction).toBe('scroll on results-list');
-      expect(scrollBy).toHaveBeenCalledWith(expect.objectContaining({ left: 0, top: -300 }));
+      expect(scrollBy).toHaveBeenCalledWith(expect.objectContaining({ left: 0, top: -100 }));
     } finally {
       list.remove();
     }

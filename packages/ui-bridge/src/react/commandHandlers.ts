@@ -2697,9 +2697,9 @@ export async function executeCommand(
             };
             // The params are read in the order the executor's `performScroll`
             // reads them: `toElement`, else `position`, else `deltaX` /
-            // `deltaY`, else `direction` and `amount`. This door used to ignore
-            // `toElement` and `position`. An unset `amount` is still 300 here and
-            // 100 over the executor.
+            // `deltaY`, else `direction` and `amount` (100 when unset or 0). This
+            // door used to ignore `toElement` and `position`, and scrolled 300 for
+            // an unset `amount`.
             let revealed = false;
             if (scrollParams?.toElement) {
               const target = document.querySelector<HTMLElement>(scrollParams.toElement);
@@ -2733,7 +2733,7 @@ export async function executeCommand(
                   dy = scrollParams.deltaY ?? 0;
                 } else {
                   const direction = scrollParams?.direction || 'down';
-                  const amount = scrollParams?.amount || 300;
+                  const amount = scrollParams?.amount || 100;
                   dx = direction === 'right' ? amount : direction === 'left' ? -amount : 0;
                   dy = direction === 'down' ? amount : direction === 'up' ? -amount : 0;
                 }

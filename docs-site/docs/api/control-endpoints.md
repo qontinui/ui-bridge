@@ -381,8 +381,7 @@ Both doors read the same params, in this order: `toElement` (a CSS selector;
 the element it matches is scrolled into view, and a selector that matches
 nothing is refused), else `position` (`{ "x", "y" }`, the absolute scroll
 offset described under **click**), else `deltaX` / `deltaY`, else `direction`
-and `amount`. An unset `amount` scrolls 100 over the HTTP executor and 300
-over the React relay.
+and `amount` (100 when unset).
 
 ## Components
 
