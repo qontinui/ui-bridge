@@ -250,7 +250,10 @@ export function toCompareSnapshot(
     vp !== null &&
     isFiniteNumber(vp.scrollY) &&
     isFiniteNumber(vp.documentHeight) &&
-    isFiniteNumber(vp.documentWidth);
+    isFiniteNumber(vp.documentWidth) &&
+    // A zero extent is not a measured page: no area, no height to share.
+    vp.documentHeight > 0 &&
+    vp.documentWidth > 0;
   const dx = scrollKnown ? (vp.scrollX ?? 0) : 0;
   const dy = scrollKnown ? (vp.scrollY ?? 0) : 0;
   const parents = new Set<string>();
@@ -391,6 +394,10 @@ function readEnvelope(raw: Record<string, unknown>): DesignCompareSnapshot {
     const p = raw.page;
     if (!isObject(p) || !isFiniteNumber(p.scrollWidth) || !isFiniteNumber(p.scrollHeight))
       fail('snapshot.page must be null or { scrollWidth, scrollHeight }');
+    // A zero or negative extent has no area and no height to take a share or
+    // a ratio of: refused rather than read as Infinity.
+    if (p.scrollWidth <= 0 || p.scrollHeight <= 0)
+      fail('snapshot.page.scrollWidth and scrollHeight must be greater than 0 (or page null)');
     page = { scrollWidth: p.scrollWidth, scrollHeight: p.scrollHeight };
   }
   const space = raw.coordinateSpace ?? 'viewport-unknown-scroll';

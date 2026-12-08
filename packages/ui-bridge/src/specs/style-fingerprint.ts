@@ -236,13 +236,15 @@ const SPEC: Record<
     group: 'token',
     unit: 'share',
     distance: 'share-points',
-    derivation: 'share of rendered elements with any visible shadow layer',
+    derivation:
+      'share of rendered elements with any visible shadow layer, over those whose boxShadow reads (an absent or empty one does not)',
   },
   borderShare: {
     group: 'token',
     unit: 'share',
     distance: 'share-points',
-    derivation: 'share of rendered elements with a visible border',
+    derivation:
+      'share of rendered elements with a visible border, over those whose border shorthand reads (an empty one does not)',
   },
   imageShare: {
     group: 'composition',
@@ -310,15 +312,23 @@ function unknown(
   };
 }
 
-/** `lineHeight / fontSize` through #373's ratio normalisation; null for `normal` or unreadable. */
+/**
+ * `lineHeight / fontSize` through #373's ratio normalisation; null for
+ * `normal`, unreadable, or a ratio that is not a finite number > 0 (a `0px`
+ * line height or a `0px` font size), which has no logarithm to compare.
+ */
 function lineHeightRatioOf(el: CompareElement, rootFontSizePx: number): number | null {
   const lh = el.styles.lineHeight?.trim().toLowerCase();
   if (!lh || lh === 'normal') return null;
-  if (/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(lh)) return parseFloat(ratioString(parseFloat(lh)));
-  const px = lengthToPx(lh, rootFontSizePx);
-  const size = fontSizeOf(el, rootFontSizePx);
-  if (px === null || size === null) return null;
-  return parseFloat(ratioString(px / size));
+  let ratio: number;
+  if (/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(lh)) ratio = parseFloat(ratioString(parseFloat(lh)));
+  else {
+    const px = lengthToPx(lh, rootFontSizePx);
+    const size = fontSizeOf(el, rootFontSizePx);
+    if (px === null || size === null || size <= 0) return null;
+    ratio = parseFloat(ratioString(px / size));
+  }
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : null;
 }
 
 /**
@@ -333,7 +343,13 @@ function leavesOf(
   const { visible } = partitionVisible(snapshot);
   const visibleIds = new Set(visible.map((el) => el.elementId));
   const byId = new Map(snapshot.elements.map((el) => [el.elementId, el]));
-  const data: ElementDesignData[] = snapshot.elements.map((el) => {
+  // Geometric mode carries no `structure`, so `renderedLeaves` would judge
+  // each element by its own styles and rect alone and count a collected
+  // `hiddenReason` (clipped, no-layout, …) as rendered: give it the rendered
+  // elements only. DOM mode keeps every element and marks the excluded ones
+  // invisible, which its parentId chain needs.
+  const rendered = source === 'dom' ? snapshot.elements : visible;
+  const data: ElementDesignData[] = rendered.map((el) => {
     const d = asDesignData(el);
     if (source === 'dom') {
       d.structure = {
@@ -350,6 +366,12 @@ function leavesOf(
   });
   const leaves = renderedLeaves(data).map((d) => byId.get(d.elementId) as CompareElement);
   return { leaves, leafBy: source === 'dom' ? 'parentId' : 'geometry' };
+}
+
+/** The element's `boxShadow` reads as a value (`none` included); absent or empty does not. */
+function hasReadableShadow(el: CompareElement): boolean {
+  const v = el.styles.boxShadow;
+  return typeof v === 'string' && v.trim() !== '';
 }
 
 function clippedArea(rects: readonly Rect[], page: Rect): number {
@@ -528,7 +550,9 @@ export function computeStyleFingerprint(input: unknown): StyleFingerprint {
   let pills = 0;
   const blurs: number[] = [];
   let shadowed = 0;
+  let shadowReadable = 0;
   let bordered = 0;
+  let borderReadable = 0;
   for (const el of visible) {
     const r = cornerRadiusPx(el, root);
     if (r !== null) {
@@ -536,10 +560,20 @@ export function computeStyleFingerprint(input: unknown): StyleFingerprint {
       if (r >= el.rect.height / 2) pills++;
       else radii.push(r);
     }
-    const layers = shadowLayersOf(el, root);
-    if (layers.length > 0) shadowed++;
-    for (const l of layers) blurs.push(l.blur);
-    if (readBorder(el) === 'visible') bordered++;
+    // An absent or empty `boxShadow` (React Native) is unread, not "none".
+    if (hasReadableShadow(el)) {
+      shadowReadable++;
+      const layers = shadowLayersOf(el, root);
+      if (layers.length > 0) shadowed++;
+      for (const l of layers) blurs.push(l.blur);
+    }
+    // An unreadable border (an empty shorthand: Chrome's per-side border, or
+    // React Native) is left out of the share's denominator, not counted as none.
+    const border = readBorder(el);
+    if (border !== 'unreadable') {
+      borderReadable++;
+      if (border === 'visible') bordered++;
+    }
   }
   const radiusMedian = median(radii);
   components.push(
@@ -556,8 +590,16 @@ export function computeStyleFingerprint(input: unknown): StyleFingerprint {
       ? unknown('shadowSoftness', 'no-values')
       : measured('shadowSoftness', blurMedian)
   );
-  components.push(measured('shadowShare', shadowed / visible.length));
-  components.push(measured('borderShare', bordered / visible.length));
+  components.push(
+    shadowReadable === 0
+      ? unknown('shadowShare', 'no-values')
+      : measured('shadowShare', shadowed / shadowReadable)
+  );
+  components.push(
+    borderReadable === 0
+      ? unknown('borderShare', 'no-values')
+      : measured('borderShare', bordered / borderReadable)
+  );
 
   if (page === null || pageArea === null) {
     components.push(unknown('imageShare', 'page-area-unknown'));
@@ -625,7 +667,14 @@ export interface FingerprintDistanceComponent {
   deltaUnit: DistanceUnit;
   /** `equality` components only: whether the two values are equal. */
   equal?: boolean;
-  reason?: 'unknown-on-a' | 'unknown-on-b' | 'missing-on-a' | 'missing-on-b';
+  reason?:
+    | 'unknown-on-a'
+    | 'unknown-on-b'
+    | 'missing-on-a'
+    | 'missing-on-b'
+    /** A value with no distance: not finite, or (log-ratio) not > 0. */
+    | 'not-comparable-on-a'
+    | 'not-comparable-on-b';
 }
 
 export interface FingerprintDistance {
@@ -666,6 +715,14 @@ export function fingerprintDistance(a: StyleFingerprint, b: StyleFingerprint): F
       return { ...base, status: 'measured', delta: null, equal: ca.value === cb.value };
     const va = ca.value as number;
     const vb = cb.value as number;
+    // A log-ratio needs both values finite and > 0; anything else would read
+    // as Infinity or NaN under `measured`.
+    const usable = (v: number): boolean =>
+      typeof v === 'number' && Number.isFinite(v) && (s.distance !== 'log-ratio' || v > 0);
+    if (!usable(va))
+      return { ...base, status: 'unknown', delta: null, reason: 'not-comparable-on-a' };
+    if (!usable(vb))
+      return { ...base, status: 'unknown', delta: null, reason: 'not-comparable-on-b' };
     const delta = s.distance === 'log-ratio' ? Math.abs(Math.log(va / vb)) : Math.abs(va - vb);
     return { ...base, status: 'measured', delta: r4(delta) };
   });

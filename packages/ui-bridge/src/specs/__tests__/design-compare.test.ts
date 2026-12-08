@@ -593,23 +593,26 @@ describe('No aggregate', () => {
     }
   });
 
+  /** The declared numeric paths of a comparison: the one allow-list (b) and its meta-test use. */
+  const COMPARE_ALLOWED: readonly RegExp[] = [
+    /^viewport\.(reference|target)\[\]\.(width|height|devicePixelRatio)$/,
+    /^pairs\[\]\.width$/,
+    /^pairs\[\]\.matching\.(matchedBy|truncation)\./,
+    /^pairs\[\]\.matching\.unmatched\.(reference|target)\[\]\.band$/,
+    new RegExp(`^pairs\\[\\]\\.dimensions\\.(${COMPARE_DIMENSIONS.join('|')})\\.`),
+    /^unpairedViewports\./,
+    /^excluded\.(reference|target)\./,
+  ];
+  /** The numeric leaves of `value` that no declared path admits. */
+  const undeclared = (value: unknown): string[] =>
+    numericLeaves(value)
+      .map((l) => l.path)
+      .filter((path) => !COMPARE_ALLOWED.some((re) => re.test(path)));
+
   it('(b) every numeric leaf sits under a declared dimension or component path', () => {
-    const compareAllowed = [
-      /^viewport\.(reference|target)\[\]\.(width|height|devicePixelRatio)$/,
-      /^pairs\[\]\.width$/,
-      /^pairs\[\]\.matching\.(matchedBy|truncation)\./,
-      /^pairs\[\]\.matching\.unmatched\.(reference|target)\[\]\.band$/,
-      new RegExp(`^pairs\\[\\]\\.dimensions\\.(${COMPARE_DIMENSIONS.join('|')})\\.`),
-      /^unpairedViewports\./,
-      /^excluded\.(reference|target)\./,
-    ];
     const leaves = numericLeaves(comparison);
     expect(leaves.length).toBeGreaterThan(100);
-    for (const l of leaves)
-      expect(
-        compareAllowed.some((re) => re.test(l.path)),
-        l.path
-      ).toBe(true);
+    expect(undeclared(comparison)).toEqual([]);
     const fingerprintAllowed = [/^components\[\]\.value$/, /^capture\./];
     for (const l of numericLeaves(fpA))
       expect(
@@ -620,13 +623,13 @@ describe('No aggregate', () => {
       expect(/^components\[\]\.(a|b|delta)$/.test(l.path), l.path).toBe(true);
   });
 
-  it('(b) fails on a planted top-level number (the walker can fail)', () => {
+  it('(b) fails on a planted top-level number (the same allow-list catches it)', () => {
     const planted = { ...comparison, overall: 0.8 } as unknown;
-    const bad = numericLeaves(planted).filter(
-      (l) =>
-        !l.path.startsWith('pairs[]') && !/^(viewport|unpairedViewports|excluded)\./.test(l.path)
-    );
-    expect(bad.map((l) => l.path)).toEqual(['overall']);
+    expect(undeclared(planted)).toEqual(['overall']);
+    // And a number planted inside a declared object but off every declared path.
+    const nested = clone(comparison) as unknown as { pairs: Array<Record<string, unknown>> };
+    nested.pairs[0].similarity = 0.9;
+    expect(undeclared(nested)).toEqual(['pairs[].similarity']);
   });
 
   it('(c) distance is an array of per-component entries, one per fingerprint component', () => {

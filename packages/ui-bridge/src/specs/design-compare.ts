@@ -494,7 +494,8 @@ export interface LayoutDifferences {
     backgroundDeltaE: number | null;
   }>;
   /** Target page height / reference page height. */
-  pageHeightRatio: number;
+  /** Null when either page height is not > 0 (no ratio exists). */
+  pageHeightRatio: number | null;
 }
 
 export interface GeometrySide {
@@ -593,8 +594,14 @@ export interface SurfaceSide {
   pillShare: number | null;
   shadows: ShadowLayerSummary[];
   borders: Array<{ width: number; style: string }>;
-  /** Share of rendered elements with a visible border. */
-  borderShare: number;
+  /**
+   * Share of rendered elements with a visible border, over those whose border
+   * shorthand reads; null when none reads (Chrome's per-side border and React
+   * Native both serialize an empty shorthand).
+   */
+  borderShare: number | null;
+  /** Rendered elements whose border shorthand did not read, left out of `borderShare`. */
+  borderUnreadable: number;
 }
 
 export interface SurfaceDifferences {
@@ -613,7 +620,8 @@ export interface SurfaceDifferences {
   }>;
   bordersAdded: Array<{ width: number; style: string }>;
   bordersRemoved: Array<{ width: number; style: string }>;
-  borderShareDelta: number;
+  /** Null when either side's `borderShare` is null. */
+  borderShareDelta: number | null;
   pillShareDelta: number | null;
 }
 
@@ -750,7 +758,8 @@ function layoutDimension(
           backgroundDeltaE: colorDelta(r.background, t.background),
         };
       }),
-      pageHeightRatio: r4(tb.pageHeight / rb.pageHeight),
+      pageHeightRatio:
+        rb.pageHeight > 0 && tb.pageHeight > 0 ? r4(tb.pageHeight / rb.pageHeight) : null,
     },
   };
 }
@@ -761,7 +770,8 @@ function bandOrigin(side: Side, id: string): { x: number; y: number } {
   const b = side.bands as BandSegmentation;
   const idx = b.bandOf.get(id);
   if (idx === undefined) return { x: 0, y: 0 };
-  return { x: 0, y: b.bands[idx].yStart };
+  const band = b.bands[idx];
+  return { x: band.xStart, y: band.yStart };
 }
 
 function geometryDimension(
@@ -1000,6 +1010,11 @@ function shadowKey(s: ShadowLayerSummary): string {
   return `${s.offsetY}/${s.blur}/${s.spread}/${s.alpha}`;
 }
 
+/** Total order on shadow layers: blur, then offset-y, spread and alpha. */
+function compareShadows(a: ShadowLayerSummary, b: ShadowLayerSummary): number {
+  return a.blur - b.blur || a.offsetY - b.offsetY || a.spread - b.spread || a.alpha - b.alpha;
+}
+
 function surfaceSide(side: Side): SurfaceSide {
   const root = side.snapshot.rootFontSizePx;
   const visible = side.tree.elements;
@@ -1009,6 +1024,7 @@ function surfaceSide(side: Side): SurfaceSide {
   const shadows = new Map<string, ShadowLayerSummary>();
   const borders = new Map<string, { width: number; style: string }>();
   let bordered = 0;
+  let borderUnreadable = 0;
   for (const el of visible) {
     const r = cornerRadiusPx(el, root);
     if (r !== null) {
@@ -1017,7 +1033,9 @@ function surfaceSide(side: Side): SurfaceSide {
       else radii.add(r4(r));
     }
     for (const s of shadowLayersOf(el, root)) shadows.set(shadowKey(s), s);
-    if (readBorder(el) === 'visible') {
+    const border = readBorder(el);
+    if (border === 'unreadable') borderUnreadable++;
+    if (border === 'visible') {
       bordered++;
       const b = parseBorderShorthand(el);
       if (b) borders.set(`${b.width}/${b.style}`, { width: b.width, style: b.style });
@@ -1026,11 +1044,15 @@ function surfaceSide(side: Side): SurfaceSide {
   return {
     radii: [...radii].sort((a, b) => a - b),
     pillShare: radiused > 0 ? r4(pills / radiused) : null,
-    shadows: [...shadows.values()].sort((a, b) => a.blur - b.blur || a.offsetY - b.offsetY),
+    shadows: [...shadows.values()].sort(compareShadows),
     borders: [...borders.values()].sort(
       (a, b) => a.width - b.width || (a.style < b.style ? -1 : 1)
     ),
-    borderShare: visible.length > 0 ? r4(bordered / visible.length) : 0,
+    borderShare:
+      visible.length - borderUnreadable > 0
+        ? r4(bordered / (visible.length - borderUnreadable))
+        : null,
+    borderUnreadable,
   };
 }
 
@@ -1041,7 +1063,8 @@ function surfaceDimension(ref: Side, tgt: Side): CompareDimensions['surface'] {
     s.radii.length === 0 &&
     s.pillShare === null &&
     s.shadows.length === 0 &&
-    s.borders.length === 0;
+    s.borders.length === 0 &&
+    s.borderShare === null;
   if (empty(r) && empty(t)) return { status: 'unknown', reason: 'no-values' };
   const tKeys = new Set(t.shadows.map(shadowKey));
   const rKeys = new Set(r.shadows.map(shadowKey));
@@ -1068,9 +1091,13 @@ function surfaceDimension(ref: Side, tgt: Side): CompareDimensions['surface'] {
         t.shadows.length === 0
           ? []
           : r.shadows.map((s) => {
+              // Nearest by blur; ties broken by the full layer key, so element
+              // order never changes the answer.
               let best = t.shadows[0];
-              for (const x of t.shadows)
-                if (Math.abs(x.blur - s.blur) < Math.abs(best.blur - s.blur)) best = x;
+              for (const x of t.shadows) {
+                const d = Math.abs(x.blur - s.blur) - Math.abs(best.blur - s.blur);
+                if (d < 0 || (d === 0 && compareShadows(x, best) < 0)) best = x;
+              }
               return {
                 reference: s,
                 nearestTarget: best,
@@ -1082,7 +1109,8 @@ function surfaceDimension(ref: Side, tgt: Side): CompareDimensions['surface'] {
             }),
       bordersAdded: t.borders.filter((b) => !rb.has(bKey(b))),
       bordersRemoved: r.borders.filter((b) => !tb.has(bKey(b))),
-      borderShareDelta: r4(t.borderShare - r.borderShare),
+      borderShareDelta:
+        r.borderShare !== null && t.borderShare !== null ? r4(t.borderShare - r.borderShare) : null,
       pillShareDelta:
         r.pillShare !== null && t.pillShare !== null ? r4(t.pillShare - r.pillShare) : null,
     },
@@ -1201,8 +1229,16 @@ export interface DesignComparison {
   reason?: 'viewport-mismatch';
   viewport: { reference: Array<CompareViewport | null>; target: Array<CompareViewport | null> };
   pairs: ComparedPair[];
-  /** Widths present on one side only; never compared to a neighbour width. */
-  unpairedViewports: { reference: number[]; target: number[] };
+  /**
+   * Widths present on one side only; never compared to a neighbour width.
+   * `unknownWidth` counts the unpaired envelopes per side whose width is not
+   * known (`viewport: null`), which a width list cannot name.
+   */
+  unpairedViewports: {
+    reference: number[];
+    target: number[];
+    unknownWidth: { reference: number; target: number };
+  };
   /** Elements excluded from every dimension, by reason, over all envelopes of each side. */
   excluded: {
     reference: Partial<Record<ExclusionReason, number>>;
@@ -1359,6 +1395,12 @@ export function compareDesignSnapshots(
     target: tgts
       .map((e, j) => (pairsIdx.some((p) => p[1] === j) ? null : widthOf(e)))
       .filter((w): w is number => w !== null),
+    unknownWidth: {
+      reference: refs.filter((e, i) => widthOf(e) === null && !pairsIdx.some((p) => p[0] === i))
+        .length,
+      target: tgts.filter((e, j) => widthOf(e) === null && !pairsIdx.some((p) => p[1] === j))
+        .length,
+    },
   };
 
   if (pairsIdx.length === 0) {
