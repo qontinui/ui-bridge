@@ -516,6 +516,36 @@ describe('the fold itself', () => {
     };
     expect(seen).toEqual({ executor: safe, relay: safe });
   });
+
+  // The fold's edges, pinned as they stand (and as the runner's control route
+  // reads them): a `params` that is not an object is dropped once a root key
+  // is folded, the routing and addressing keys never become params, and a key
+  // that only names an Object.prototype member is an ordinary param.
+  it.each([
+    ['a null params beside a root key', { params: null, note: 'flat' }, { note: 'flat' }],
+    ['an array params beside a root key', { params: ['a'], note: 'flat' }, { note: 'flat' }],
+    ['a string params beside a root key', { params: 'x', note: 'flat' }, { note: 'flat' }],
+    ['a root tabId', { params: { data: 'x' }, tabId: 'tab-a' }, { data: 'x' }],
+    ['a root __callerUserId', { params: { data: 'x' }, __callerUserId: 'u-1' }, { data: 'x' }],
+    ['a root id', { params: { data: 'x' }, id: 'pane' }, { data: 'x' }],
+    [
+      'a root constructor',
+      { params: { data: 'x' }, constructor: 'c' },
+      { data: 'x', constructor: 'c' },
+    ],
+    ['a root toString', { params: { data: 'x' }, toString: 't' }, { data: 'x', toString: 't' }],
+  ])('%s reaches a custom action the same way on both doors', async (_shape, fields, params) => {
+    const received = paneRecordingParams();
+
+    const seen = await onBothDoors(async (door) => {
+      received.length = 0;
+      const result = await DOORS[door]('pane', { action: 'write', ...fields });
+      return { success: result.success, error: result.error, params: received[0] };
+    });
+
+    const ran = { success: true, params };
+    expect(seen).toEqual({ executor: ran, relay: ran });
+  });
 });
 
 // Follow-up 09fc659c-819d-4fef-9c8e-6c55138bd5f8: the relay answered success
