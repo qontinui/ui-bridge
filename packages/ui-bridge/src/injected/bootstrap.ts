@@ -195,7 +195,10 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     if (cfg?.uiBridgeBase) {
       startRelayClient({
         basePath: cfg.uiBridgeBase,
-        execute: api.execute,
+        // Resolved at call time, not captured now: whatever wraps `api.execute`
+        // after the import (the test fixture's case fence) is the one a relayed
+        // command goes through.
+        execute: (action, payload) => api.execute(action, payload),
         tabId: cfg.tabId,
         tabKey: cfg.tabKey,
         authHeader: () => cfg.authToken ?? null,

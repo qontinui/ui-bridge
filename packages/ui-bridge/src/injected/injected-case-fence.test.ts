@@ -175,23 +175,35 @@ describe('injected case fence', () => {
     }
   });
 
-  it('a call that never settles is waited on only up to the bound, so teardown still runs', async () => {
+  it('a call still running past the bound refuses the next boot, naming it, until it settles', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let open!: () => void;
+    const hung = new Promise<void>((r) => (open = r));
     vi.useFakeTimers();
     try {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      await bootInjected(fakeRuntime([], new Promise<void>(() => undefined)));
-      void window.__uiBridgeInjected!.execute('controlBatch', {});
+      const acted: string[] = [];
+      await bootInjected(fakeRuntime(acted, hung));
+      const running = window.__uiBridgeInjected!.execute('controlBatch', {});
 
       const settling = settleInjectedCase();
       await vi.advanceTimersByTimeAsync(20_000);
-      await settling;
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/had not all settled/));
+      await settling; // teardown still runs: the wait is bounded
+      delete window.__uiBridgeInjected;
 
-      // The hung call was dropped: the next case settles at once.
-      await expect(settleInjectedCase()).resolves.toBeUndefined();
+      // The next case cannot boot while the leaked call may still act on its page.
+      const next: string[] = [];
+      await expect(bootInjected(fakeRuntime(next, Promise.resolve()))).rejects.toThrow(
+        /case \d+'s execute\('controlBatch'\) was still running 20000 ms after its case ended/
+      );
+      expect(window.__uiBridgeInjected).toBeUndefined();
+
+      open();
+      await running;
+      expect(acted).toEqual(['controlBatch']);
+      await expect(bootInjected(fakeRuntime(next, Promise.resolve()))).resolves.toBeUndefined();
     } finally {
       vi.useRealTimers();
-      vi.restoreAllMocks();
+      warn.mockRestore();
     }
   });
 });
