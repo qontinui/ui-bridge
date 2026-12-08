@@ -195,10 +195,7 @@ const CASES: Array<[string, unknown, ReturnType<typeof contract>]> = [
   ],
 ];
 
-let api: NonNullable<Window['__uiBridgeInjected']>;
-let handlers: ReturnType<typeof createHandlers>;
-
-beforeEach(async () => {
+beforeEach(async (ctx) => {
   delete window.__uiBridgeInjected;
   delete window.__uiBridgeInjectedConfig;
   document.body.innerHTML = '';
@@ -213,14 +210,16 @@ beforeEach(async () => {
   });
 
   vi.resetModules();
-  await bootInjected(() => import('./bootstrap'));
-  api = window.__uiBridgeInjected!;
-  expect(api.ready).toBe(true);
+  const booted = await bootInjected(() => import('./bootstrap'));
+  ctx.api = booted.api;
+  expect(ctx.api.ready).toBe(true);
   // The in-process server over the SAME registry the page just populated.
   const registry = getGlobalRegistry();
-  handlers = createHandlers(
-    registry as unknown as RegistryLike,
-    new DefaultActionExecutor(registry) as never
+  ctx.handlers = booted.fenceHandlers(
+    createHandlers(
+      registry as unknown as RegistryLike,
+      new DefaultActionExecutor(registry) as never
+    )
   );
 }, 30_000);
 
@@ -232,21 +231,17 @@ afterEach(async () => {
 });
 
 describe('controlBatch · one contract on the page and in-process', () => {
-  it.each(CASES)(
-    '%s',
-    async (_name, request, expected) => {
-      const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
-      expect(contract(page)).toEqual(expected);
+  it.for(CASES)('%s', { timeout: 30_000 }, async ([, request, expected], { api, handlers }) => {
+    const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
+    expect(contract(page)).toEqual(expected);
 
-      const envelope = await handlers.controlBatch(request as never);
-      expect(envelope.success).toBe(expected.success);
-      expect(envelope.code).toBe(expected.code);
-      const inProcess = envelope.data as ControlBatchResponse;
-      expect(contract(inProcess)).toEqual(expected);
-      if (!expected.success) expect(envelope.error).toBe(inProcess.error);
-    },
-    30_000
-  );
+    const envelope = await handlers.controlBatch(request as never);
+    expect(envelope.success).toBe(expected.success);
+    expect(envelope.code).toBe(expected.code);
+    const inProcess = envelope.data as ControlBatchResponse;
+    expect(contract(inProcess)).toEqual(expected);
+    if (!expected.success) expect(envelope.error).toBe(inProcess.error);
+  });
 });
 
 // ----------------------------------------------------------------------------
@@ -544,9 +539,10 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     world = registerWorld();
   });
 
-  it.each(COMPONENT_CASES)(
+  it.for(COMPONENT_CASES)(
     '%s',
-    async (_name, request, expected, expectedCalls) => {
+    { timeout: 30_000 },
+    async ([, request, expected, expectedCalls], { api, handlers }) => {
       const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
       expect(contract(page)).toEqual(expected);
       expect(world.calls).toEqual(expectedCalls);
@@ -559,11 +555,13 @@ describe('controlBatch componentAction step · one contract on the page and in-p
       expect(contract(inProcess)).toEqual(expected);
       if (!expected.success) expect(envelope.error).toBe(inProcess.error);
       expect(world.calls).toEqual(expectedCalls);
-    },
-    30_000
+    }
   );
 
-  it('an unknown action on a known component fails its step and stops the batch', async () => {
+  it('an unknown action on a known component fails its step and stops the batch', async ({
+    api,
+    handlers,
+  }) => {
     // Each transport names the cause in its own code today (the in-page
     // `executeComponentAction` answers a bare failure, the executor a
     // `failureDetails`), so the contract pinned here is the verdict, not a code;
@@ -597,7 +595,10 @@ describe('controlBatch componentAction step · one contract on the page and in-p
   // is deliberate until the follow-up edge that unifies it lands (coord edge
   // fce1c741); that change then edits THIS test, so unifying the codes is a visible
   // edit and no drive-by. An unknown COMPONENT already agrees, in the table above.
-  it('an unknown action keeps each transport its own code: the page UB-ELEM-NOT-FOUND, in-process UB-UNSUPPORTED-ACTION', async () => {
+  it('an unknown action keeps each transport its own code: the page UB-ELEM-NOT-FOUND, in-process UB-UNSUPPORTED-ACTION', async ({
+    api,
+    handlers,
+  }) => {
     const request = { actions: [worldStep('time.warp'), { type: 'snapshot' }] };
     const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
     const envelope = await handlers.controlBatch(request as never);
@@ -612,7 +613,10 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     expect(world.calls).toEqual([]);
   });
 
-  it('a malformed step names what is wrong with it, on both transports', async () => {
+  it('a malformed step names what is wrong with it, on both transports', async ({
+    api,
+    handlers,
+  }) => {
     const request = {
       actions: [
         { type: 'componentAction', actionId: 'time.freeze' },
@@ -633,7 +637,10 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     expect(world.calls).toEqual([]);
   });
 
-  it('verifyEffect true, false and unset answer effectVerification the same way on both transports', async () => {
+  it('verifyEffect true, false and unset answer effectVerification the same way on both transports', async ({
+    api,
+    handlers,
+  }) => {
     const drawer = registerDrawer();
     const request = {
       actions: [
@@ -657,7 +664,10 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     }
   });
 
-  it('a requestId on the step is echoed by the answer on both transports', async () => {
+  it('a requestId on the step is echoed by the answer on both transports', async ({
+    api,
+    handlers,
+  }) => {
     const request = { actions: [worldStep('time.freeze', { requestId: 'req-7' })] };
     const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
     world.reset();
@@ -668,7 +678,10 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     }
   });
 
-  it('a tab key on a step is refused in the same words on both transports, and runs nothing', async () => {
+  it('a tab key on a step is refused in the same words on both transports, and runs nothing', async ({
+    api,
+    handlers,
+  }) => {
     const request = {
       actions: [
         worldStep('time.freeze', { tabId: 'tab-1' }),
@@ -705,7 +718,10 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     expect(world.calls).toEqual([]);
   });
 
-  it('__callerUserId, and tabId and targetTabId inside params, never reach the action as params', async () => {
+  it('__callerUserId, and tabId and targetTabId inside params, never reach the action as params', async ({
+    api,
+    handlers,
+  }) => {
     const request = {
       actions: [
         worldStep('time.step', {

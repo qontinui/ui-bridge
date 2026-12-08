@@ -54,8 +54,7 @@ it('the injected bootstrap serves registration.contentDropped = 11 for 510 cells
   // A driver that knows the page is content-only says what it waits for.
   window.__uiBridgeInjectedConfig = { expectSelector: 'h1' };
   // Loading the bundle's entry module is what injecting it does: it boots.
-  await bootInjected(() => import('./bootstrap'));
-  const runtime = window.__uiBridgeInjected!;
+  const { api: runtime } = await bootInjected(() => import('./bootstrap'));
   expect(runtime.ready).toBe(true);
   // Bounded below the package's 30 s testTimeout, so a wedged settle fails on the
   // settle assertions below rather than as an unexplained test timeout.

@@ -44,8 +44,7 @@ afterEach(async () => {
 
 it('injected execute("executeWithDiff") answers timeline.summary as Observations by default', async () => {
   // Running the bootstrap module installs the runtime on window.
-  await bootInjected(() => import('./bootstrap'));
-  const api = window.__uiBridgeInjected!;
+  const { api } = await bootInjected(() => import('./bootstrap'));
   expect(api).toBeDefined();
   expect(api.ready).toBe(true);
 

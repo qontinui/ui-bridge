@@ -21,7 +21,7 @@ import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/
 import { DefaultActionExecutor } from '../control/action-executor';
 import { createHandlers, type RegistryLike } from '../server/handlers';
 import type { ControlActionRequest } from '../control/types';
-import { bootInjected, settleInjectedCase } from './injected-case-fence';
+import { bootInjected, settleInjectedCase, type InjectedRuntime } from './injected-case-fence';
 
 const SECRET = 'app-return-value-7f3a';
 const KEYS_SECRET = 'MyPassw0rd';
@@ -42,10 +42,7 @@ function withBox<T extends HTMLElement>(el: T): T {
   return el;
 }
 
-let api: NonNullable<Window['__uiBridgeInjected']>;
-let handlers: ReturnType<typeof createHandlers>;
-
-beforeEach(async () => {
+beforeEach(async (ctx) => {
   delete window.__uiBridgeInjected;
   delete window.__uiBridgeInjectedConfig;
   document.body.innerHTML = '';
@@ -55,13 +52,15 @@ beforeEach(async () => {
   document.body.append(withBox(go));
 
   vi.resetModules();
-  await bootInjected(() => import('./bootstrap'));
-  api = window.__uiBridgeInjected!;
-  expect(api.ready).toBe(true);
+  const booted = await bootInjected(() => import('./bootstrap'));
+  ctx.api = booted.api;
+  expect(ctx.api.ready).toBe(true);
   const registry = getGlobalRegistry();
-  handlers = createHandlers(
-    registry as unknown as RegistryLike,
-    new DefaultActionExecutor(registry) as never
+  ctx.handlers = booted.fenceHandlers(
+    createHandlers(
+      registry as unknown as RegistryLike,
+      new DefaultActionExecutor(registry) as never
+    )
   );
 
   const pane = withBox(document.createElement('div'));
@@ -89,7 +88,7 @@ afterEach(async () => {
 
 type Entry = { eventType: string; data: Record<string, unknown> };
 
-async function history(elementId: string): Promise<Entry[]> {
+async function history(api: InjectedRuntime, elementId: string): Promise<Entry[]> {
   return (await api.execute('getElementHistory', { elementId, options: {} })) as Entry[];
 }
 
@@ -109,70 +108,70 @@ describe('controlBatch of N action steps writes exactly N pairs', () => {
     ],
   };
 
-  it('on the page', async () => {
+  it('on the page', async ({ api }) => {
     const answer = (await api.execute('controlBatch', batch)) as { success: boolean };
     expect(answer.success).toBe(true);
-    expect(eventTypes(await history('dom-go'))).toEqual([...PAIR, ...PAIR, ...PAIR]);
+    expect(eventTypes(await history(api, 'dom-go'))).toEqual([...PAIR, ...PAIR, ...PAIR]);
   });
 
-  it('in-process', async () => {
+  it('in-process', async ({ api, handlers }) => {
     const answer = await handlers.controlBatch(batch as never);
     expect(answer.success).toBe(true);
-    expect(eventTypes(await history('dom-go'))).toEqual([...PAIR, ...PAIR, ...PAIR]);
+    expect(eventTypes(await history(api, 'dom-go'))).toEqual([...PAIR, ...PAIR, ...PAIR]);
   });
 });
 
 describe('executeWithDiff records its action once', () => {
-  it('on the page', async () => {
+  it('on the page', async ({ api }) => {
     const answer = (await api.execute('executeWithDiff', {
       elementAction: { elementId: 'dom-go', action: 'click' },
       settleTimeout: 50,
     })) as { actionSuccess: boolean };
     expect(answer.actionSuccess).toBe(true);
-    expect(eventTypes(await history('dom-go'))).toEqual(PAIR);
+    expect(eventTypes(await history(api, 'dom-go'))).toEqual(PAIR);
   }, 30_000);
 
-  it('in-process (the change tracker action dependency)', async () => {
+  it('in-process (the change tracker action dependency)', async ({ api, handlers }) => {
     const answer = await handlers.executeWithDiff({
       elementAction: { elementId: 'dom-go', action: 'click' },
       settleTimeout: 50,
     } as never);
     expect((answer.data as { actionSuccess: boolean }).actionSuccess).toBe(true);
-    expect(eventTypes(await history('dom-go'))).toEqual(PAIR);
+    expect(eventTypes(await history(api, 'dom-go'))).toEqual(PAIR);
   }, 30_000);
 });
 
 describe('the in-process NL executor records the action it ran', () => {
-  it('aiExecute "click Go"', async () => {
+  it('aiExecute "click Go"', async ({ api, handlers }) => {
     const answer = await handlers.aiExecute({ instruction: 'click Go' } as never);
     expect(answer.success).toBe(true);
-    const entries = await history('dom-go');
+    const entries = await history(api, 'dom-go');
     expect(eventTypes(entries)).toEqual(PAIR);
     expect(entries[1].data).toMatchObject({ elementId: 'dom-go', action: 'click' });
   }, 30_000);
 });
 
 describe('a request naming no action records nothing', () => {
-  it.each([
+  it.for([
     ['an empty action', { action: '' }],
     ['no action', {}],
     ['a non-string action', { action: 7 }],
-  ])('in-process: %s', async (_name, request) => {
+  ])('in-process: %s', async ([, request], { api, handlers }) => {
     await handlers.executeElementAction('dom-go', request as unknown as ControlActionRequest);
-    expect(await history('dom-go')).toEqual([]);
+    expect(await history(api, 'dom-go')).toEqual([]);
   });
 
-  it.each([
+  it.for([
     ['an empty action', { id: 'dom-go', request: { action: '' } }],
     ['no request', { id: 'dom-go' }],
-  ])('on the page: %s', async (_name, payload) => {
+  ])('on the page: %s', async ([, payload], { api }) => {
     await api.execute('executeElementAction', payload);
-    expect(await history('dom-go')).toEqual([]);
+    expect(await history(api, 'dom-go')).toEqual([]);
   });
 });
 
 describe("a custom action's return value never reaches the history", () => {
-  it('on the page', async () => {
+  it('on the page', async ({ api }) => {
     const answer = (await api.execute('executeElementAction', {
       id: 'pane',
       request: { action: 'write' },
@@ -180,16 +179,16 @@ describe("a custom action's return value never reaches the history", () => {
     expect(answer.success).toBe(true);
     // The caller gets it — the log does not keep it.
     expect(JSON.stringify(answer)).toContain(SECRET);
-    const entries = await history('pane');
+    const entries = await history(api, 'pane');
     expect(eventTypes(entries)).toEqual(PAIR);
     expect(JSON.stringify(entries)).not.toContain(SECRET);
   });
 
-  it('in-process', async () => {
+  it('in-process', async ({ api, handlers }) => {
     const answer = await handlers.executeElementAction('pane', { action: 'write' });
     expect(answer.success).toBe(true);
     expect(JSON.stringify(answer)).toContain(SECRET);
-    const entries = await history('pane');
+    const entries = await history(api, 'pane');
     expect(eventTypes(entries)).toEqual(PAIR);
     expect(JSON.stringify(entries)).not.toContain(SECRET);
   });
@@ -199,8 +198,13 @@ describe('error text never reaches the history; the caller still gets it', () =>
   const sendKeys = { action: 'sendKeys', params: { keys: [KEYS_SECRET] } };
 
   /** Exactly one started/failed pair, the secret nowhere, the literal code kept. */
-  async function expectOnlyCode(elementId: string, secret: string, code: string) {
-    const entries = await history(elementId);
+  async function expectOnlyCode(
+    api: InjectedRuntime,
+    elementId: string,
+    secret: string,
+    code: string
+  ) {
+    const entries = await history(api, elementId);
     expect(eventTypes(entries)).toEqual(['action:started', 'action:failed']);
     expect(JSON.stringify(entries)).not.toContain(secret);
     expect(entries[1].data).toMatchObject({
@@ -209,38 +213,38 @@ describe('error text never reaches the history; the caller still gets it', () =>
     });
   }
 
-  it('on the page: a sendKeys whose keys echo into its error', async () => {
+  it('on the page: a sendKeys whose keys echo into its error', async ({ api }) => {
     const answer = await api.execute('executeElementAction', { id: 'dom-go', request: sendKeys });
     expect((answer as { success: boolean }).success).toBe(false);
     expect(JSON.stringify(answer)).toContain(KEYS_SECRET);
-    await expectOnlyCode('dom-go', KEYS_SECRET, 'INVALID_PARAMS');
+    await expectOnlyCode(api, 'dom-go', KEYS_SECRET, 'INVALID_PARAMS');
   });
 
-  it('in-process: a sendKeys whose keys echo into its error', async () => {
+  it('in-process: a sendKeys whose keys echo into its error', async ({ api, handlers }) => {
     const answer = await handlers.executeElementAction(
       'dom-go',
       sendKeys as unknown as ControlActionRequest
     );
     expect(answer.success).toBe(false);
     expect(JSON.stringify(answer)).toContain(KEYS_SECRET);
-    await expectOnlyCode('dom-go', KEYS_SECRET, 'UB-ACTION-FAILED');
+    await expectOnlyCode(api, 'dom-go', KEYS_SECRET, 'UB-ACTION-FAILED');
   });
 
-  it("on the page: a custom handler's thrown text", async () => {
+  it("on the page: a custom handler's thrown text", async ({ api }) => {
     const answer = await api.execute('executeElementAction', {
       id: 'pane',
       request: { action: 'explode' },
     });
     expect((answer as { success: boolean }).success).toBe(false);
     expect(JSON.stringify(answer)).toContain(THROWN_SECRET);
-    await expectOnlyCode('pane', THROWN_SECRET, 'ACTION_REJECTED');
+    await expectOnlyCode(api, 'pane', THROWN_SECRET, 'ACTION_REJECTED');
   });
 
-  it("in-process: a custom handler's thrown text", async () => {
+  it("in-process: a custom handler's thrown text", async ({ api, handlers }) => {
     const answer = await handlers.executeElementAction('pane', { action: 'explode' });
     expect(answer.success).toBe(false);
     expect(JSON.stringify(answer)).toContain(THROWN_SECRET);
-    await expectOnlyCode('pane', THROWN_SECRET, 'UB-ACTION-FAILED');
+    await expectOnlyCode(api, 'pane', THROWN_SECRET, 'UB-ACTION-FAILED');
   });
 });
 
@@ -255,7 +259,7 @@ describe('the text a type step wrote never reaches the history', () => {
     getGlobalRegistry().registerElement('note', input, { type: 'input' });
   }
 
-  it('on the page', async () => {
+  it('on the page', async ({ api }) => {
     plainInput();
     const answer = await api.execute('executeElementAction', {
       id: 'note',
@@ -263,12 +267,12 @@ describe('the text a type step wrote never reaches the history', () => {
     });
     expect((answer as { success: boolean }).success).toBe(true);
     expect((document.getElementById('note') as HTMLInputElement).value).toBe(TYPED);
-    const entries = await history('note');
+    const entries = await history(api, 'note');
     expect(eventTypes(entries)).toEqual(PAIR);
     expect(JSON.stringify(entries)).not.toContain(TYPED);
   });
 
-  it('in-process', async () => {
+  it('in-process', async ({ api, handlers }) => {
     plainInput();
     const answer = await handlers.executeElementAction('note', {
       action: 'type',
@@ -276,7 +280,7 @@ describe('the text a type step wrote never reaches the history', () => {
     });
     expect(answer.success).toBe(true);
     expect((document.getElementById('note') as HTMLInputElement).value).toBe(TYPED);
-    const entries = await history('note');
+    const entries = await history(api, 'note');
     expect(eventTypes(entries)).toEqual(PAIR);
     expect(JSON.stringify(entries)).not.toContain(TYPED);
   });
@@ -285,26 +289,26 @@ describe('the text a type step wrote never reaches the history', () => {
 describe('a verb that is neither built in nor registered is recorded as "unknown"', () => {
   const VERB = 'MyPassw0rd is the admin password';
 
-  it('on the page', async () => {
+  it('on the page', async ({ api }) => {
     await api.execute('executeElementAction', { id: 'dom-go', request: { action: VERB } });
-    const entries = await history('dom-go');
+    const entries = await history(api, 'dom-go');
     expect(eventTypes(entries)).toEqual(['action:started', 'action:failed']);
     expect(entries.map((e) => e.data.action)).toEqual(['unknown', 'unknown']);
     expect(JSON.stringify(entries)).not.toContain('MyPassw0rd');
   });
 
-  it('in-process', async () => {
+  it('in-process', async ({ api, handlers }) => {
     await handlers.executeElementAction('dom-go', { action: VERB } as ControlActionRequest);
-    const entries = await history('dom-go');
+    const entries = await history(api, 'dom-go');
     expect(eventTypes(entries)).toEqual(['action:started', 'action:failed']);
     expect(entries.map((e) => e.data.action)).toEqual(['unknown', 'unknown']);
     expect(JSON.stringify(entries)).not.toContain('MyPassw0rd');
   });
 
-  it('a custom action the element registered keeps its name', async () => {
+  it('a custom action the element registered keeps its name', async ({ api, handlers }) => {
     await api.execute('executeElementAction', { id: 'pane', request: { action: 'write' } });
     await handlers.executeElementAction('pane', { action: 'write' });
-    const entries = await history('pane');
+    const entries = await history(api, 'pane');
     expect(entries.map((e) => e.data.action)).toEqual(['write', 'write', 'write', 'write']);
   });
 });

@@ -3,9 +3,8 @@
  *
  * The cold-boot injected tests (the `injected-cold-boot` project in
  * vitest.config.ts) each boot a fresh runtime with `vi.resetModules()` +
- * `import(<bootstrap>)` and then drive it through
- * `window.__uiBridgeInjected.execute(...)`. When a case times out, vitest moves
- * on but the case's body keeps running: its still-pending
+ * `import(<bootstrap>)` and then drive its `execute(...)`. When a case times
+ * out, vitest moves on but the case's body keeps running: its still-pending
  * `execute('controlBatch', …)` then clicks the NEXT case's freshly-built DOM,
  * and that case fails on a count it never caused (finding ac099467, as read
  * by plan 2026-12-07-ui-bridge-injected-arming-tests-time-out-under-ci-load:
@@ -13,43 +12,73 @@
  *
  * Two parts, one per file:
  *
- * - `bootInjected(() => import('./bootstrap'))` in place of the bare import.
- *   The boot itself is in flight until it finishes, so a case does not end with
- *   its import still loading. It wraps the runtime's `execute` in place (so
- *   `window.__uiBridgeInjected!.execute` is the wrapped one too): every call is
- *   tracked until it settles, and a call made after its case ended is refused
- *   without touching the page. A boot that finishes after its case ended
- *   rejects, so the timed-out body stops at its `await`.
+ * - `const { api, fenceHandlers } = await bootInjected(() => import('./bootstrap'))`
+ *   in place of the bare import. The boot itself is in flight until it
+ *   finishes, so a case does not end with its import still loading. It wraps
+ *   the runtime's `execute` in place: every call is tracked until it settles,
+ *   and a call made after its case ended is refused without touching the page.
+ *   `fenceHandlers(createHandlers(…))` does the same for the in-process
+ *   handlers. A boot that finishes after its case ended rejects, so the
+ *   timed-out body stops at its `await`.
  * - `await settleInjectedCase()` FIRST in the file's `afterEach`, before the
  *   runtime or the DOM is torn down. It ends the case, then waits — at most
  *   SETTLE_BOUND_MS, below the 30 s hook timeout, so the teardown after it
- *   always runs — for the case's boots and calls to settle. A call still
- *   running at the bound cannot be cancelled (executeCommand has no
- *   cancellation path, and an abort would stop only the wait, not DOM work
- *   already dispatched), so it is carried into a leaked set and every later
- *   boot is refused, naming the case and action, until it settles — the next
- *   case fails on the cause rather than on a count it never caused.
+ *   always runs — for the case's boots and calls to settle.
  *
- * The bootstrap's relay client calls `api.execute` late-bound, so a relayed
- * command goes through the wrap above too. A late import that lands on an
- * empty window after its case ended is disposed by its own boot
- * (`api.dispose()`: observer, settle timers, capture and its `consoleCapture`
- * alias, relay client, global registry) and taken off window before that boot
- * rejects, so the next case starts clean.
+ * Each late path a timed-out body can take is closed, with the test that
+ * proves it (plan 2026-12-07-ui-bridge-injected-case-fence-residual-late-body-paths):
  *
- * Not fenced (each needs a body still running after its case settled):
- * - a stale body that resumes after the next case booted and reaches THAT
- *   case's runtime — by re-reading `window.__uiBridgeInjected`, or through a
- *   module-level `let api` / `let handlers` the next beforeEach reassigned (the
- *   three parity files). The refusal is keyed to the runtime's boot, not to
- *   the calling case, so it admits such a call. The in-process `handlers.*`
- *   path those files drive is not fenced at all: the fence never sees it.
- *   Both need a stale body still running after its own case settled — e.g.
- *   one parked on `whenSettled`, a timer or another import when it timed out,
- *   none of which settle waits for.
+ * - A call still running at the settle bound cannot be cancelled
+ *   (executeCommand has no cancellation path, and an abort would stop only the
+ *   wait, not DOM work already dispatched). It is carried into a leaked set,
+ *   and every later boot is refused, naming the case and action, until it
+ *   settles, so the next case fails on the cause rather than on a count it
+ *   never caused. Test: "a call still running past the bound refuses the next
+ *   boot" (injected-case-fence.test.ts).
+ * - A late import that lands on an empty window after its case ended is
+ *   disposed by its own boot (`api.dispose()`: observer, settle timers,
+ *   capture and its `consoleCapture` alias, relay client, global registry) and
+ *   taken off window before that boot rejects, so the next case starts clean.
+ *   Tests: "a late import's observer, capture, relay and registry are gone
+ *   before the next case boots" (injected-case-fence.bootstrap.test.ts), and
+ *   "a late import landing before the next case's bootstrap is torn down"
+ *   (injected-case-fence.test.ts).
+ * - The bootstrap's relay client calls `api.execute` late-bound, so a relayed
+ *   command goes through the wrap above. Test: "a command the relay delivers
+ *   after its case ended is refused" (injected-case-fence.bootstrap.test.ts).
+ * - A stale body that resumes after the next case booted holds only ITS
+ *   case's handles: the boot's return value, kept in a test-local `const` or,
+ *   where a file boots in `beforeEach`, in vitest's per-test context
+ *   (`ctx.api` / `ctx.handlers`, typed below). Both are refused once that case
+ *   ended. A cold-boot file reads `window.__uiBridgeInjected` only to delete
+ *   it or to assert it is absent, never to drive it, since it may by then hold
+ *   a later case's runtime. Test: "a stale body holding its case's handles is
+ *   refused through them" (injected-case-fence.test.ts).
+ *
+ * Not fenced: nothing. In-process handlers a test builds in a case that boots
+ * the runtime go through `fenceHandlers` too; a test that boots no runtime has
+ * no case for the fence to end.
  *
  * The import stays in the test file so the relative specifier resolves there.
  */
+
+import type { UIBridgeServerHandlers } from '../server/types';
+
+declare module 'vitest' {
+  /**
+   * A cold-boot file that boots in `beforeEach` hands its case's handles to the
+   * case's own tests through the per-test context — `beforeEach(async (ctx) =>
+   * { ctx.api = … })` — never through a module-level `let` the next case's
+   * `beforeEach` reassigns, so a stale body still holds ITS case's handles,
+   * which the fence refuses.
+   */
+  interface TestContext {
+    /** The case's fenced runtime (`bootInjected(…).api`). */
+    api: InjectedRuntime;
+    /** The case's fenced in-process handlers (`bootInjected(…).fenceHandlers(createHandlers(…))`). */
+    handlers: UIBridgeServerHandlers;
+  }
+}
 
 /** Below the package's 30 s hookTimeout, so the afterEach teardown still runs. */
 const SETTLE_BOUND_MS = 20_000;
@@ -69,24 +98,56 @@ const leaked = new Map<Promise<unknown>, string>();
 /** The case epoch each runtime was fenced for: each is fenced once, by the boot whose import installed it. */
 const fencedIn = new WeakMap<object, number>();
 
-function fence(api: NonNullable<Window['__uiBridgeInjected']>, bootedIn: number): void {
+/** The injected runtime a case drives. */
+export type InjectedRuntime = NonNullable<Window['__uiBridgeInjected']>;
+
+/** What a case's boot resolves to: the handles its body drives, fenced to that case. */
+export interface InjectedCase {
+  /** The runtime this case's import installed; its `execute` is refused once the case ends. */
+  api: InjectedRuntime;
+  /**
+   * Wrap in-process handlers (`createHandlers(…)` output) with the same
+   * refusal and tracking as `api.execute`: a call is refused once this case
+   * ended, and a returned promise is waited on by `settleInjectedCase`.
+   */
+  fenceHandlers<T extends object>(handlers: T): T;
+}
+
+/** A call made after the case that booted its runtime ended: refused, never run. */
+function refuse(what: string): Promise<never> {
+  const message = `injected ${what} called after the case that booted this runtime ended`;
+  console.warn(`[injected-case-fence] refused: ${message}`);
+  const refused = Promise.reject(new Error(message));
+  // Handled here so a fire-and-forget stale call is not an unhandled
+  // rejection blamed on whichever case is running; an awaiting caller
+  // still sees the rejection.
+  refused.catch(() => undefined);
+  return refused;
+}
+
+function fence(api: InjectedRuntime, bootedIn: number): void {
   fencedIn.set(api, bootedIn);
   const execute = api.execute;
   api.execute = (action: string, payload?: unknown) => {
-    if (bootedIn !== caseEpoch) {
-      const message = `injected execute('${action}') called after the case that booted this runtime ended`;
-      console.warn(`[injected-case-fence] refused: ${message}`);
-      const refused = Promise.reject(new Error(message));
-      // Handled here so a fire-and-forget stale call is not an unhandled
-      // rejection blamed on whichever case is running; an awaiting caller
-      // still sees the rejection.
-      refused.catch(() => undefined);
-      return refused;
-    }
+    if (bootedIn !== caseEpoch) return refuse(`execute('${action}')`);
     const call = execute(action, payload);
     track(call, `case ${bootedIn}'s execute('${action}')`);
     return call;
   };
+}
+
+function fenceHandlersFor<T extends object>(handlers: T, bootedIn: number): T {
+  const fenced = { ...handlers } as Record<string, unknown>;
+  for (const [name, handler] of Object.entries(handlers)) {
+    if (typeof handler !== 'function') continue;
+    fenced[name] = (...args: unknown[]) => {
+      if (bootedIn !== caseEpoch) return refuse(`handlers.${name}()`);
+      const result: unknown = (handler as (...a: unknown[]) => unknown).apply(handlers, args);
+      if (result instanceof Promise) track(result, `case ${bootedIn}'s handlers.${name}()`);
+      return result;
+    };
+  }
+  return fenced as T;
 }
 
 /**
@@ -98,8 +159,12 @@ function track(work: Promise<unknown>, label: string | null): void {
   pending.set(work, label);
 }
 
-/** Boot the injected runtime for the current case and fence its `execute`. */
-export function bootInjected(load: () => Promise<unknown>): Promise<void> {
+/**
+ * Boot the injected runtime for the current case and fence its `execute`.
+ * Resolves to the case's handles; a body drives those, never a re-read of
+ * `window.__uiBridgeInjected` (which may by then hold a later case's runtime).
+ */
+export function bootInjected(load: () => Promise<unknown>): Promise<InjectedCase> {
   const bootedIn = caseEpoch;
   if (leaked.size > 0) {
     // Refused before the import: a call an earlier case left running past the
@@ -112,7 +177,7 @@ export function bootInjected(load: () => Promise<unknown>): Promise<void> {
       )
     );
   }
-  const boot = (async () => {
+  const boot = (async (): Promise<InjectedCase> => {
     await load();
     const api = window.__uiBridgeInjected;
     const installedByThisBoot = api !== undefined && !fencedIn.has(api);
@@ -161,13 +226,14 @@ export function bootInjected(load: () => Promise<unknown>): Promise<void> {
         "injected runtime on window was installed by an earlier case's late import, not this case's boot (that case timed out mid-import)"
       );
     }
+    return { api, fenceHandlers: (handlers) => fenceHandlersFor(handlers, bootedIn) };
   })();
   track(boot, null);
   return boot;
 }
 
 /**
- * End the case, then wait (bounded) for its boots and `execute` calls. A call
+ * End the case, then wait (bounded) for its boots, `execute` and fenced handler calls. A call
  * still running at the bound is carried into the leaked set, which refuses
  * every later boot until that call settles.
  */
