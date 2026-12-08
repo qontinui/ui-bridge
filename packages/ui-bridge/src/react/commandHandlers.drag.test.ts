@@ -156,6 +156,87 @@ describe('relay drag → pointer + mouse sequence', () => {
     expect(html5).toEqual([]);
   });
 
+  /** Relay-drags `el-handle` one step to (5, 5), with `extra` merged into its params. */
+  async function relayDrag(extra: Record<string, unknown>) {
+    return (await executeCommand(
+      'executeElementAction',
+      {
+        id: 'el-handle',
+        request: {
+          action: 'drag',
+          params: {
+            targetPosition: { x: 5, y: 5 },
+            steps: 1,
+            holdDelay: 0,
+            releaseDelay: 0,
+            ...extra,
+          },
+        },
+      },
+      emptyBridge
+    )) as { success?: boolean; error?: string };
+  }
+
+  /** Records `mousedown`, which shows the drag ran, and the HTML5 drag events. */
+  function recordHtml5(): string[] {
+    const seen: string[] = [];
+    for (const t of ['mousedown', 'dragstart', 'dragover', 'drop', 'dragend'])
+      document.addEventListener(t, () => seen.push(t), { signal: listeners.signal });
+    return seen;
+  }
+
+  it.each([
+    ['null', null],
+    ['1', 1],
+  ])('html5 %s keeps the HTML5 events, as unset does', async (_label, html5) => {
+    const seen = recordHtml5();
+    const result = await relayDrag({ html5 });
+    expect(result.error).toBeUndefined();
+    expect(seen).toEqual(['mousedown', 'dragstart', 'dragover', 'drop', 'dragend']);
+  });
+
+  it('html5: 0 suppresses the HTML5 events, as false does', async () => {
+    const seen = recordHtml5();
+    const result = await relayDrag({ html5: 0 });
+    expect(result.error).toBeUndefined();
+    expect(seen).toEqual(['mousedown']);
+  });
+
+  it('carries the modifiers on every event, the HTML5 ones included, holding only an exactly-true flag', async () => {
+    const types = [
+      'pointerdown',
+      'mousedown',
+      'pointermove',
+      'mousemove',
+      'pointerup',
+      'mouseup',
+      'dragstart',
+      'dragover',
+      'drop',
+      'dragend',
+    ];
+    const seen: string[] = [];
+    const flags = new Set<string>();
+    for (const t of types) {
+      document.addEventListener(
+        t,
+        (e) => {
+          const m = e as MouseEvent;
+          seen.push(t);
+          flags.add(
+            `${m.ctrlKey ? 'c' : '-'}${m.shiftKey ? 's' : '-'}${m.altKey ? 'a' : '-'}${m.metaKey ? 'm' : '-'}`
+          );
+        },
+        { signal: listeners.signal }
+      );
+    }
+    // html5 is left unset: the relay's default turns the HTML5 events on.
+    const result = await relayDrag({ modifiers: { ctrl: true, shift: 'true' } });
+    expect(result.error).toBeUndefined();
+    for (const t of types) expect(seen).toContain(t);
+    expect([...flags]).toEqual(['c---']);
+  });
+
   it('fails honestly — not a silent success — when there is nothing to drag to', async () => {
     const result = (await executeCommand(
       'executeElementAction',
