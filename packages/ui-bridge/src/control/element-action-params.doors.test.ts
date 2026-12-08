@@ -914,6 +914,27 @@ describe('a native <select> reads value, byLabel and additive one way on both do
     }
   );
 
+  it.each([
+    ['a single', false],
+    ['a multiple', true],
+  ])(
+    'a select sent an empty array of values is refused on %s select on both doors and changes nothing',
+    async (_kind, multiple) => {
+      const select = numberedSelect(multiple);
+
+      const picked = await pickOnBothDoors(select, { value: [] }, ['2']);
+
+      const refused = {
+        success: false,
+        error: expect.stringContaining('select action was sent an empty array of values'),
+        selected: ['2'],
+        events: [],
+      };
+      expect(picked).toEqual({ executor: refused, relay: refused });
+      expect(picked.relay.error).toBe(picked.executor.error);
+    }
+  );
+
   it("the executor's final value assignment keeps every option a <select multiple> selected", async () => {
     // Assigning `value` deselects every other option (HTML spec), which undid
     // an array or `additive` selection, leaving only the last option matched.

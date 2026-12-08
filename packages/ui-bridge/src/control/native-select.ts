@@ -15,7 +15,7 @@
  *
  * A value is a string, or a number, which names the option of its string
  * (`2` matches an option `"2"`, as assigning `.value` would). Any other value
- * is refused, and so is a value that matches no option, before anything
+ * is refused, and so is an empty array or a value that matches no option, before anything
  * changes. A select that matched nothing used to answer success, either
  * leaving the selection empty or letting the browser fall back to the first
  * option.
@@ -41,6 +41,9 @@ export function selectNativeOptions(
   params: NativeSelectParams
 ): NativeSelectOutcome {
   const values: unknown[] = Array.isArray(params.value) ? params.value : [params.value];
+  // An empty array names no option. Deselecting everything and answering
+  // success let a single select fall back to its first option.
+  if (values.length === 0) return { ok: false, message: EMPTY_VALUES_MESSAGE };
   const unreadable = values.filter(
     (value) => typeof value !== 'string' && typeof value !== 'number'
   );
@@ -125,6 +128,10 @@ export function selectNativeOptions(
   select.dispatchEvent(new Event('change', { bubbles: true }));
   return { ok: true };
 }
+
+/** Why a select sent an empty array was refused. */
+const EMPTY_VALUES_MESSAGE =
+  'select action was sent an empty array of values, so the selection was left as it was. Send at least one value.';
 
 /** Why a select's value was not one it can match. Names only what was sent. */
 function notAStringMessage(unreadable: readonly unknown[]): string {
