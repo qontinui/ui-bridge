@@ -146,6 +146,25 @@ describe('a drag reads its flat fields one way on both doors', () => {
     expect(seen).toEqual({ executor: ran, relay: ran });
   });
 
+  it('a root field fills in a params key sent as undefined, on both doors', async () => {
+    const reached = await onBothDoors(async (door) => {
+      vi.mocked(performDragSequence).mockClear();
+      const result = await DOORS[door]('drag-src', {
+        action: 'drag',
+        html5: false,
+        params: { html5: undefined, targetPosition: { x: 5, y: 5 }, ...QUICK },
+      });
+      const html5 = vi
+        .mocked(performDragSequence)
+        .mock.calls.map(([, opts]) => (opts as Record<string, unknown> | undefined)?.html5);
+      return { success: result.success, error: result.error, html5 };
+    });
+
+    // An undefined `params` key carries nothing, so the root `html5: false` is read.
+    const ran = { success: true, html5: [false] };
+    expect(reached).toEqual({ executor: ran, relay: ran });
+  });
+
   it.each([
     ['stepDelay', 7],
     ['modifiers', { shift: true }],
