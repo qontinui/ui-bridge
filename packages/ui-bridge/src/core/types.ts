@@ -239,6 +239,24 @@ export interface ElementState {
    * value when asked.
    */
   ariaBusy: boolean;
+  /**
+   * Paint facts of a text element (one with a non-blank text node of its own):
+   * what decides whether its glyphs can be read against what is behind them.
+   * Measured values, never inferred; a key absent here (or `paint` itself, on
+   * an older SDK, or a non-text element) is UNKNOWN, never a default. Style
+   * values only, no page text.
+   */
+  paint?: {
+    /**
+     * The product of the element's own `opacity` and every paint ancestor's
+     * (4 decimals). `computedStyles.opacity` keeps the element's OWN value.
+     */
+    compositedOpacity?: number;
+    /** Computed `-webkit-text-fill-color` (what paints the glyphs; `transparent` hides them). */
+    textFillColor?: string;
+    /** Computed `background-clip`; `text` clips the background to the glyphs. */
+    backgroundClip?: string;
+  };
   /** Computed styles relevant for automation and visual debugging */
   computedStyles?: {
     // Visibility & interaction

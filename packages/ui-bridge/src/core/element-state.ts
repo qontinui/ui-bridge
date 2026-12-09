@@ -37,7 +37,7 @@ import {
 } from './a11y';
 import { hasExplicitAriaRole } from './aria-role';
 import { classList } from './class-name';
-import { composedAncestry, paintedAwayByAncestor } from './composed-tree';
+import { composedAncestry, effectiveOpacity, paintedAwayByAncestor } from './composed-tree';
 import {
   verdictOf,
   elementRedaction,
@@ -351,6 +351,42 @@ function isNodeRenderedForAction(el: HTMLElement): boolean {
 }
 
 /**
+ * The paint facts of a TEXT element (one with a non-blank text node of its
+ * own), as `{ paint }` to spread into the state, or `{}`. Measured, never
+ * inferred: `compositedOpacity` is the product of the element's own opacity
+ * and every paint ancestor's (`effectiveOpacity`; `computedStyles.opacity`
+ * keeps the element's own value), `textFillColor` is the computed
+ * `-webkit-text-fill-color` and `backgroundClip` the computed `background-clip`
+ * (`text` means the glyphs are a window onto the background). A field the
+ * browser could not read is left out, which is UNKNOWN, not a default. Style
+ * values only, no page text, so like `computedStyles` they ride outside the
+ * §4.6 scrub; the text-node test reads structure, not content.
+ */
+function paintFactsOf(
+  element: HTMLElement,
+  style: CSSStyleDeclaration
+): { paint?: NonNullable<ElementState['paint']> } {
+  let hasText = false;
+  for (let n = element.firstChild; n; n = n.nextSibling) {
+    if (n.nodeType === 3 && (n.nodeValue ?? '').trim() !== '') {
+      hasText = true;
+      break;
+    }
+  }
+  if (!hasText) return {};
+  const paint: NonNullable<ElementState['paint']> = {};
+  const view = element.ownerDocument?.defaultView ?? window;
+  const composited = effectiveOpacity(element, view, activeOpacityMemo);
+  if (Number.isFinite(composited)) paint.compositedOpacity = composited;
+  const fill = style.getPropertyValue('-webkit-text-fill-color');
+  if (fill) paint.textFillColor = fill;
+  const clip =
+    style.getPropertyValue('background-clip') || style.getPropertyValue('-webkit-background-clip');
+  if (clip) paint.backgroundClip = clip;
+  return Object.keys(paint).length > 0 ? { paint } : {};
+}
+
+/**
  * Get the current state of an element
  */
 export function getElementState(element: HTMLElement): ElementState {
@@ -429,6 +465,7 @@ export function getElementState(element: HTMLElement): ElementState {
     },
     textContent: readScrubbedText(element, verdict),
     computedStyles: projectComputedStyles(computedStyle),
+    ...paintFactsOf(element, computedStyle),
     inViewport,
     // Required and always set; assigned from the element's own attribute in
     // the ARIA block below.
