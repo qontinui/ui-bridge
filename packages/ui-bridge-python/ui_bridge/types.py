@@ -344,6 +344,8 @@ class ElementPaintFacts(BaseModel):
     Absent fields are UNKNOWN, never a default: an older SDK sends none.
     """
 
+    model_config = {"populate_by_name": True}
+
     composited_opacity: float | None = Field(None, alias="compositedOpacity")
     text_fill_color: str | None = Field(None, alias="textFillColor")
     background_clip: str | None = Field(None, alias="backgroundClip")
