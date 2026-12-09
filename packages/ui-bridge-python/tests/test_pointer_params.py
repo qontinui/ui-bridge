@@ -7,7 +7,8 @@ zero values and the merge with ``holdMs`` / ``settleTimeoutMs``.
 The server reads ``position`` on every pointer verb, ``clickCount`` on
 ``click`` and ``hoverClick``, and ``holdDuration`` on ``click``,
 ``doubleClick`` and ``hoverClick`` (``control/types.ts`` ``MouseAction``);
-a verb offers exactly the arguments the server reads.
+``modifiers`` on every pointer verb; a verb offers exactly the arguments
+the server reads.
 """
 
 from __future__ import annotations
@@ -77,14 +78,14 @@ VERBS = {
 
 # The pointer arguments each verb must offer -- and no others.
 OFFERED = {
-    "click": {"position", "click_count", "hold_duration"},
-    "double_click": {"position", "hold_duration"},
-    "right_click": {"position"},
-    "middle_click": {"position"},
-    "hover_click": {"position", "click_count", "hold_duration"},
-    "hover": {"position"},
+    "click": {"position", "click_count", "hold_duration", "modifiers"},
+    "double_click": {"position", "hold_duration", "modifiers"},
+    "right_click": {"position", "modifiers"},
+    "middle_click": {"position", "modifiers"},
+    "hover_click": {"position", "click_count", "hold_duration", "modifiers"},
+    "hover": {"position", "modifiers"},
 }
-POINTER_ARGS = {"position", "click_count", "hold_duration"}
+POINTER_ARGS = {"position", "click_count", "hold_duration", "modifiers"}
 
 
 def _sync_body(verb: str, kwargs: dict[str, Any]) -> dict[str, Any]:

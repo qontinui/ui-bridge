@@ -59,7 +59,7 @@ client.middle_click("btn")
 
 # Aim at a point (CSS px from the element's border-box top-left; centre when unset)
 client.click("canvas", position=(120, 48))
-client.click("btn", click_count=3)        # triple click (server holds 1-10)
+client.click("btn", click_count=3)        # triple click (server clamps to 1..10)
 client.click("btn", hold_duration=500)    # press-and-hold, ms (<= 10 000 per action)
 client.hover("canvas", position=(10, 10))
 
