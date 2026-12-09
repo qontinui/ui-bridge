@@ -64,15 +64,16 @@ def pointer_params(
 
     ``position`` is CSS px from the element's border-box top-left (the centre
     when unset); the point is neither hit-tested nor clamped to the box, so the
-    events go to the target even for a point outside it (a fully covered
-    element is still waited out by ``wait_visible``). The target is the
-    element itself, with two exceptions: ``click``, ``double_click`` and
-    ``hover_click`` on a ``<details>`` go through its child ``<summary>``
-    (measured from the summary's box; a ``<details>`` with no child
-    ``<summary>`` is refused), and a geometry element is dispatched on its host
-    at its pointer-target reader's point, which replaces ``position`` (one with
-    no reader is refused, and one that declares a custom action of the verb's
-    name runs that handler instead). ``click_count``
+    events go to the target even for a point outside it (``click``,
+    ``double_click``, ``right_click`` and ``middle_click`` still wait out a
+    fully covered element while ``wait_visible`` is on, the default). The
+    target is the element itself, with two exceptions: ``click``,
+    ``double_click`` and ``hover_click`` on a ``<details>`` go through its
+    child ``<summary>`` (measured from the summary's box; a ``<details>`` with
+    no child ``<summary>`` is refused), and a geometry element is dispatched on
+    its host at its pointer-target reader's point, which replaces ``position``
+    (one with no reader is refused, and one that declares a custom action of
+    the verb's wire name runs that handler instead). ``click_count``
     (1..10) is read by ``click`` and ``hover_click``. ``hold_duration`` is how
     long each press is held before its release, in ms; the whole action holds
     at most 10 000 ms, so each press holds at most ``10000 // n``, where n is
