@@ -219,6 +219,8 @@ export interface DOMFallbackElement {
     visibilityReason?: ElementState['visibilityReason'];
     occludedBy?: ElementState['occludedBy'];
     occludedPct?: ElementState['occludedPct'];
+    /** Measured paint facts of a text element; absent = UNKNOWN. */
+    paint?: ElementState['paint'];
     enabled: boolean;
     disabled: boolean;
     ariaDisabled: boolean;
@@ -381,6 +383,7 @@ export function scanDOMForInteractiveElementsWithRefs(
           ariaDisabled: state.ariaDisabled,
           ariaBusy: state.ariaBusy,
           focused: state.focused,
+          paint: state.paint,
           rect: {
             x: Math.round(rect.x),
             y: Math.round(rect.y),

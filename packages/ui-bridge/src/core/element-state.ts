@@ -376,8 +376,7 @@ function paintFactsOf(
   if (!hasText) return {};
   const paint: NonNullable<ElementState['paint']> = {};
   const view = element.ownerDocument?.defaultView ?? window;
-  const composited = effectiveOpacity(element, view, activeOpacityMemo);
-  if (Number.isFinite(composited)) paint.compositedOpacity = composited;
+  paint.compositedOpacity = effectiveOpacity(element, view, activeOpacityMemo);
   const fill = style.getPropertyValue('-webkit-text-fill-color');
   if (fill) paint.textFillColor = fill;
   const clip =

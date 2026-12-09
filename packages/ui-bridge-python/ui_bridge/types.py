@@ -338,6 +338,17 @@ class ElementRedaction(BaseModel):
     value: bool | None = None
 
 
+class ElementPaintFacts(BaseModel):
+    """Measured paint facts of a text element (TS ``ElementState.paint``).
+
+    Absent fields are UNKNOWN, never a default: an older SDK sends none.
+    """
+
+    composited_opacity: float | None = Field(None, alias="compositedOpacity")
+    text_fill_color: str | None = Field(None, alias="textFillColor")
+    background_clip: str | None = Field(None, alias="backgroundClip")
+
+
 class ElementState(BaseModel):
     """Current state of a UI element.
 
@@ -437,6 +448,7 @@ class ElementState(BaseModel):
     in_viewport: bool | None = Field(None, alias="inViewport")
     scroll_info: ScrollInfo | None = Field(None, alias="scrollInfo")
     redaction: ElementRedaction | None = None
+    paint: ElementPaintFacts | None = None
 
     model_config = {"populate_by_name": True}
 
