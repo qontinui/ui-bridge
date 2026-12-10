@@ -19,9 +19,11 @@
  *     transport passes through. `verifyEffect` was once missing from a
  *     hand-written copy of this list, so it was merged into `params` as if it
  *     were an action argument and the executor never saw it;
- *   - routing fields (`tabId`, `targetTabId`, `__callerUserId`), which the
- *     adapters splice into a body and the relay lifts off a request before
- *     dispatch. They are dropped from the flat keys and from the top level of
+ *   - routing fields (`tabId`, `targetTabId`, `__callerUserId`: the
+ *     `ROUTING_FIELDS` an element action's reader shares,
+ *     `../control/element-action-params.ts`), which the adapters splice into
+ *     a body and the relay lifts off a request before dispatch. They are
+ *     dropped from the flat keys and from the top level of
  *     an explicit `params`, and the reserved `__callerUserId` from any depth,
  *     so none reaches the action handler as a parameter.
  *
@@ -33,6 +35,7 @@
  * (`componentActionRequestFields`).
  */
 
+import { ROUTING_FIELDS, type RoutingField } from '../control/element-action-params';
 import type { ComponentActionRequest } from '../control/types';
 import { withoutReservedCaller } from './reserved-caller';
 
@@ -53,10 +56,6 @@ export const COMPONENT_ACTION_REQUEST_FIELDS: Readonly<Record<keyof ComponentAct
     timeoutMs: true,
     verifyEffect: true,
   };
-
-const ROUTING_FIELDS = ['tabId', 'targetTabId', '__callerUserId'] as const;
-
-type RoutingField = (typeof ROUTING_FIELDS)[number];
 
 /**
  * Whether `key` is a request field. Read by own key, at call time, so a

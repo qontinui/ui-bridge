@@ -197,6 +197,21 @@ Execute an action on an element.
 }
 ```
 
+A param may also be sent at the request root, beside `action`, instead of
+inside `params`: `{"action": "type", "text": "Hello World", "clear": true}`
+sends the same `text` and `clear` as the body above. A root key is read as the
+param of that name unless it is one of the request's own fields (the keys
+`ControlActionRequest` declares, such as `waitOptions` and `fromSnapshotId`);
+the HTTP executor and the React relay also leave out a tab key (`tabId`,
+`targetTabId`), the caller key `__callerUserId`, a settle key (`settleTimeout`,
+`skipSettle`) and the element's id (`id`, `elementId`). When a param is sent in
+both places, the `params` value is used. The runner's control route
+(`POST /ui-bridge/control/element/:id/action`) shares two parts of this: a
+request field is never a param, and `params` wins. It folds the tab, caller,
+settle and id keys into `params`. A `drag` names its drop target with `target`
+or `targetPosition`: the React relay no longer reads a `targetId`, which the
+HTTP executor never read.
+
 **Response:**
 
 ```json
@@ -320,12 +335,12 @@ them. Any other value decides on both, by JavaScript truthiness: `true` adds
 them and `false` leaves them out.
 
 `scroll` also reads `params.position`, with an unrelated meaning: it is not an
-aim point and not measured from the element's top-left. Over the HTTP executor
-it is an absolute scroll target, `scrollTo` with `left: x, top: y` on the
-nearest scroll container (the element itself included), in that container's
-scroll coordinates; it wins over `deltaX` / `deltaY` and `direction` /
-`amount`, and yields to `toElement`. The React relay's `scroll` does not read
-it. See **scroll** below.
+aim point and not measured from the element's top-left. It is an absolute
+scroll target, `scrollTo` with `left: x, top: y` on the nearest scroll
+container (the element itself included), in that container's scroll
+coordinates; it wins over `deltaX` / `deltaY` and `direction` / `amount`, and
+yields to `toElement`, over the HTTP executor and the React relay alike. See
+**scroll** below.
 
 **type**
 
@@ -352,6 +367,18 @@ it. See **scroll** below.
 }
 ```
 
+On a native `<select>`, `value` names an option by its `value` attribute, or by
+its text with `byLabel: true`. A value is a string or a number; a number names
+the option of its string (`2` selects an option whose value is `"2"`). An array
+of values selects every option it names on a `<select multiple>`, and
+`additive: true` keeps the options already selected. A value that is neither a
+string nor a number, an empty array, an array of more than one value on a
+`<select>` that is not multiple, and a value that no option has are refused,
+over the HTTP executor and the React relay alike, before the selection changes.
+The refusal of a value that is neither a string nor a number, or that no option
+has, names that value, up to its first 64 characters; the refusals of an empty
+array and of too many values name none.
+
 **scroll**
 
 ```json
@@ -365,9 +392,11 @@ it. See **scroll** below.
 }
 ```
 
-`params.position` (`{ "x", "y" }`) scrolls the nearest scroll container to that
-absolute scroll offset over the HTTP executor, as described under **click**;
-the React relay ignores it.
+Both doors read the same params, in this order: `toElement` (a CSS selector;
+the element it matches is scrolled into view, and a selector that matches
+nothing or is not a valid CSS selector is refused), else `position` (`{ "x", "y" }`, the absolute scroll
+offset described under **click**), else `deltaX` / `deltaY`, else `direction`
+and `amount` (100 when unset).
 
 ### Click by Text / Selector
 

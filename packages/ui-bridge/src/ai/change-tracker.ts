@@ -79,7 +79,7 @@ export interface ChangeTrackerDeps {
   /** Executes an element action */
   executeElementAction?: (
     elementId: string,
-    request: { action: string; params?: Record<string, unknown> }
+    request: { action: string; params?: Record<string, unknown>; fromSnapshotId?: string }
   ) => Promise<unknown>;
   /** Refresh element references before snapshotting */
   refreshElements?: () => void;
@@ -378,9 +378,18 @@ export class ChangeTracker {
       // verdict is not a success, and must not read as one downstream.
       actionSuccess = nlResult?.success === true;
     } else if (request.elementAction && this.deps.executeElementAction) {
+      // A ChangeTracker request carries `fromSnapshotId` as a param, but it is
+      // a request field: the stale-snapshot gate reads it at the request root
+      // and never in `params`. It is lifted here, once, so every transport's
+      // `executeElementAction` hands its door the same request. The gate reads
+      // only a string, so only a string is lifted.
+      const params = request.elementAction.params;
       const result = await this.deps.executeElementAction(request.elementAction.elementId, {
         action: request.elementAction.action,
-        params: request.elementAction.params,
+        params,
+        ...(typeof params?.fromSnapshotId === 'string'
+          ? { fromSnapshotId: params.fromSnapshotId }
+          : {}),
       });
       actionResult = result;
       actionSuccess =

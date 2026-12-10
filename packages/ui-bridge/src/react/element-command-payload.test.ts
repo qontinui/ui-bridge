@@ -79,7 +79,7 @@ describe('readElementActionPayload · accepted spellings', () => {
     });
   });
 
-  it('flat drag fields stay on the request root, where the drag case reads them', () => {
+  it('flat drag fields stay on the request root, where elementActionParams folds them into params', () => {
     expect(
       readElementActionPayload({ id: 'src', action: 'drag', targetId: 'dst', steps: 4 })
     ).toEqual({ ok: true, id: 'src', request: { action: 'drag', targetId: 'dst', steps: 4 } });
@@ -128,6 +128,20 @@ describe('readElementActionPayload · accepted spellings', () => {
   ])('dispatcher key "%s" beside "request" is tolerated', (key, value) => {
     expect(
       readElementActionPayload({ id: 'q', request: { action: 'click' }, [key]: value })
+    ).toEqual({ ok: true, id: 'q', request: { action: 'click' } });
+  });
+
+  it('flat: the dispatcher keys stay out of the request, as they do beside "request"', () => {
+    // The dispatcher reads them off the payload; in the request they would be
+    // read as params, which the canonical spelling never hands the action.
+    expect(
+      readElementActionPayload({
+        id: 'q',
+        action: 'click',
+        settleTimeout: 250,
+        skipSettle: true,
+        targetTabId: 'tab-a',
+      })
     ).toEqual({ ok: true, id: 'q', request: { action: 'click' } });
   });
 });
