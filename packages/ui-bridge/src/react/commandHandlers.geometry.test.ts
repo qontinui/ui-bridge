@@ -237,14 +237,13 @@ describe('relay executeCommand — geometry-backed elements', () => {
         handle.addEventListener(type, () => handleEvents.push(type));
       }
 
-      for (const params of [
-        { target: { elementId: 'plot-dt' }, steps: 1, holdDelay: 0, releaseDelay: 0 },
-        { targetId: 'plot-dt', steps: 1, holdDelay: 0, releaseDelay: 0 },
+      const quick = { steps: 1, holdDelay: 0, releaseDelay: 0 };
+      for (const request of [
+        { action: 'drag', params: { target: { elementId: 'plot-dt' }, ...quick } },
+        // The flat spelling: a `target` at the request root is a param too.
+        { action: 'drag', target: { elementId: 'plot-dt' }, params: quick },
       ]) {
-        const res = await run('executeElementAction', {
-          id: 'el-handle',
-          request: { action: 'drag', params },
-        });
+        const res = await run('executeElementAction', { id: 'el-handle', request });
         expect(res.success).toBe(false);
         expect(res.error).toBe(
           'drag target plot-dt is a geometry element (a 3D entity drawn in a canvas): it has no DOM node to drop onto'

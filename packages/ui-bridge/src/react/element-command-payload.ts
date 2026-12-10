@@ -20,7 +20,8 @@
  *       canonical  {"id":"<elementId>","request":{"action":"<action>", …}}
  *       elementId  "elementId" in place of "id" (the WebSocket protocol's name)
  *       flat       {"id":"<elementId>","action":"<action>", …} — the payload,
- *                  minus "id" / "elementId", IS the request
+ *                  minus "id" / "elementId" and the dispatcher keys, IS the
+ *                  request
  *     These are the spellings `relayExecuteWithDiff` already accepts.
  *   - `getElement` takes {"id"} or {"elementId"} under the same id rule.
  *
@@ -29,9 +30,9 @@
  * `request`, and one that would otherwise be ignored is refused. So
  * `{"id":"q","request":{"action":"type"},"text":"x"}` is refused instead of
  * typing nothing. The request fields themselves (the keys inside `request`, or
- * every key of a flat payload but the id) are not checked here: they reach the
- * action handler as sent, so a misspelt one (`"txt"` for `"text"`) is not
- * caught by this grammar.
+ * every key of a flat payload but the id and the dispatcher keys) are not
+ * checked here: they reach the action handler as sent, so a misspelt one
+ * (`"txt"` for `"text"`) is not caught by this grammar.
  *
  * Refusals name keys and the KIND of a value, never its content (a string is
  * described by its length alone): a typed value can be a secret. The one
@@ -45,6 +46,8 @@
  *
  * Plan: 2026-11-08-ui-bridge-inject-exec-mode-is-a-second-class-driver (D2, D3).
  */
+
+import { ID_KEYS } from '../control/element-action-params';
 
 /** The canonical `executeElementAction` payload, as a refusal quotes it. */
 export const ELEMENT_ACTION_PAYLOAD_SHAPE =
@@ -72,18 +75,19 @@ const DISPATCHER_KEYS: ReadonlySet<string> = new Set([
  */
 const READ_IGNORED_KEYS: ReadonlySet<string> = new Set(['includeState']);
 
-/** The keys that name the target element. */
-const ID_KEYS: ReadonlySet<string> = new Set(['id', 'elementId']);
-
-/** The request half of an element action: the verb and the fields it reads. */
+/**
+ * The request half of an element action: the verb, its params, and the request
+ * fields read at the root. An action's arms read `params` only.
+ */
 export interface ElementActionRequest {
   action: string;
-  value?: string;
   params?: Record<string, unknown>;
-  text?: string;
-  clear?: boolean;
   fromSnapshotId?: string;
-  /** Every other request-root field — the flat `drag` spelling reads several. */
+  /**
+   * Every other request-root field: another request field, or a param sent in
+   * the flat format, which `elementActionParams`
+   * (`../control/element-action-params.ts`) folds into `params`.
+   */
   [field: string]: unknown;
 }
 
@@ -220,7 +224,7 @@ const READ_SPELLINGS = `${ELEMENT_READ_PAYLOAD_SHAPE}; also accepted: "elementId
  *   field) present only at the top level or present at both levels with
  *   different values, is refused. An agreeing duplicate is accepted.
  * - When `request` is absent, a non-empty top-level `action` makes the
- *   payload, minus `id` / `elementId`, the request.
+ *   payload, minus `id` / `elementId` and the dispatcher keys, the request.
  */
 export function readElementActionPayload(payload: unknown): ElementActionPayloadReading {
   const command = 'executeElementAction';
@@ -281,8 +285,13 @@ export function readElementActionPayload(payload: unknown): ElementActionPayload
   // Defined, never assigned: `flat[key] = …` with the key `__proto__` would run
   // the prototype setter and hand the payload's object to the request as its
   // prototype, so every field it holds would read as a request field.
+  // The dispatcher keys are left out as they are beside a `request`: the
+  // dispatcher reads them off the payload, and in the request they would be
+  // folded into the action's params.
   const flat = Object.fromEntries(
-    receivedKeys.filter((key) => !ID_KEYS.has(key)).map((key) => [key, payload[key]])
+    receivedKeys
+      .filter((key) => !ID_KEYS.has(key) && !DISPATCHER_KEYS.has(key))
+      .map((key) => [key, payload[key]])
   );
   return { ok: true, id, request: flat as ElementActionRequest };
 }
