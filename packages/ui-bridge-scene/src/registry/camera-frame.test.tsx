@@ -9,7 +9,7 @@ import { POSE_A, TenBoxes } from '../fixtures/ten-boxes';
 import { CANVAS } from '../fixtures/poses';
 import { SceneBridge } from '../react/SceneBridge';
 import { invoke, mount, type ActionAnswer, type Mounted } from '../test-support/mount';
-import { Box, Cam, GroupEntity } from '../test-support/scene-parts';
+import { Box, Cam, GroupEntity, ShaderBox } from '../test-support/scene-parts';
 import type { ScreenRect } from '../types';
 
 let mounted: Mounted | null = null;
@@ -196,5 +196,51 @@ describe('camera.frame', () => {
     ));
     const answer = await invoke(mounted, 'scene:city', 'camera.frame', { entityId: 'empty-lot' });
     expect([answer.success, answer.code]).toEqual([false, 'entity_has_no_bounds']);
+  });
+
+  // A declared child entity's CPU place is no part of its undeclared group's
+  // bounds (plan
+  // 2026-12-10-ui-bridge-scene-gpu-driven-geometry-neither-occludes-nor-picks),
+  // so the group is framed by its own base, 6 units from the child.
+  function crowd(gpuDriven: boolean) {
+    return mount((registry) => (
+      <>
+        <Cam position={[0, 0, 10]} />
+        <SceneBridge id="city" registry={registry}>
+          <GroupEntity id="crowd">
+            <mesh name="crowd-base">
+              <boxGeometry args={[2, 2, 2]} />
+              <meshBasicMaterial />
+            </mesh>
+            <ShaderBox position={[6, 0, 0]} gpuDriven={gpuDriven} />
+          </GroupEntity>
+        </SceneBridge>
+      </>
+    ));
+  }
+
+  it("frames an undeclared group by its own base, leaving a declared child's CPU place out", async () => {
+    mounted = await crowd(true);
+    const answer = await invoke(mounted, 'scene:city', 'camera.frame', {
+      entityId: 'crowd',
+      padding: 0.1,
+    });
+    const result = answer.result as { projectedBounds: ScreenRect; fills: boolean };
+    expect([answer.success, result.fills]).toEqual([true, true]);
+    expect(fitsInset(result.projectedBounds, 0.1)).toEqual({ inside: true, touches: true });
+    // The base alone, about as wide as it is tall.
+    expect(result.projectedBounds.width / result.projectedBounds.height).toBeLessThan(1.5);
+  });
+
+  it("frames the same group across its child undeclared (the control: the child's place counts)", async () => {
+    mounted = await crowd(false);
+    const answer = await invoke(mounted, 'scene:city', 'camera.frame', {
+      entityId: 'crowd',
+      padding: 0.1,
+    });
+    const result = answer.result as { projectedBounds: ScreenRect };
+    expect(answer.success).toBe(true);
+    // Base and child together: 8 units wide, 2 tall.
+    expect(result.projectedBounds.width / result.projectedBounds.height).toBeGreaterThan(2);
   });
 });

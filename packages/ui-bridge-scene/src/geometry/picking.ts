@@ -65,7 +65,9 @@ export function pickAt(
       { x, y }
     );
   }
-  const hits = castThrough(scene, camera, frame, sx, sy, undefined, options.drawnElsewhere);
+  const hits = castThrough(scene, camera, frame, sx, sy, {
+    drawnElsewhere: options.drawnElsewhere,
+  });
   let hit = hits[0];
   let entityId = hit ? entityOf(hit.object) : null;
   const aimed = options.aimed;

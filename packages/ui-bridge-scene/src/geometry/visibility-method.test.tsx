@@ -337,4 +337,46 @@ describe('gpuDriven', () => {
     const group = entity(mounted, 'crowd');
     expect([group.visibility, group.visibilityMethod]).toEqual(['visible', 'raycast-grid']);
   });
+
+  it("V4: leaves a declared child entity's CPU place out of its undeclared group's bounds", async () => {
+    mounted = await mount(
+      rig(
+        <GroupEntity id="crowd">
+          <mesh name="crowd-base">
+            <boxGeometry args={[2, 2, 2]} />
+            <meshBasicMaterial />
+          </mesh>
+          <ShaderBox position={[3, 0, 0]} />
+        </GroupEntity>
+      ),
+      RIG
+    );
+    const group = entity(mounted, 'crowd');
+    // The base alone: the 2 x 2 x 2 box at the origin.
+    expect([group.visibility, group.projectedBounds]).toEqual([
+      'visible',
+      { x: 320, y: 320, width: 160, height: 160 },
+    ]);
+  });
+
+  it("V4 control: spans the same child's place in the group's bounds undeclared", async () => {
+    mounted = await mount(
+      rig(
+        <GroupEntity id="crowd">
+          <mesh name="crowd-base">
+            <boxGeometry args={[2, 2, 2]} />
+            <meshBasicMaterial />
+          </mesh>
+          <ShaderBox position={[3, 0, 0]} gpuDriven={false} />
+        </GroupEntity>
+      ),
+      RIG
+    );
+    const group = entity(mounted, 'crowd');
+    // From the base's left face (x = -1) to the child's right face (x = 4), at depth 5.
+    expect([group.visibility, group.projectedBounds]).toEqual([
+      'visible',
+      { x: 320, y: 320, width: 400, height: 160 },
+    ]);
+  });
 });

@@ -58,7 +58,9 @@ export interface SceneCameraFrameResult {
 
 /** What `camera.frame` reads from, and moves through, the scene runtime. */
 export interface SceneCameraFrameContext {
-  entity(id: string): { object: Object3D } | undefined;
+  entity(id: string): { object: Object3D; gpuDriven?: boolean } | undefined;
+  /** Whether `object` belongs to an entity declared `gpuDriven` (`SceneRuntime.drawnElsewhere`). */
+  drawnElsewhere(object: Object3D): boolean;
   camera(): Camera;
   /** Move the camera exactly as `camera.set` does. */
   setCamera(params: { position: number[]; target: number[] }): unknown;
@@ -268,7 +270,12 @@ export function cameraFrameActions(ctx: SceneCameraFrameContext): SceneComponent
           );
         }
         record.object.updateWorldMatrix(true, true);
-        const box = worldBounds(record.object);
+        // As the measurement's bounds: an undeclared entity leaves out a
+        // declared child entity's CPU geometry.
+        const box = worldBounds(
+          record.object,
+          record.gpuDriven ? undefined : (o) => ctx.drawnElsewhere(o)
+        );
         if (!box) {
           throw new SceneActionRefusal(
             'entity_has_no_bounds',

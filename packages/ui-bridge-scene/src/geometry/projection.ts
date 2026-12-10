@@ -40,14 +40,17 @@ interface Boundable {
  * The world-space bounds of the visible geometry under `root`, or `null` when
  * it has none (an empty group, or every child hidden). Instanced and skinned
  * meshes use their own `computeBoundingBox`, which covers every instance and
- * the bound pose.
+ * the bound pose. Geometry `skip` answers true for is left out: an undeclared
+ * entity passes `drawnElsewhere`, so a declared child entity's CPU geometry is
+ * not part of its bounds.
  */
-export function worldBounds(root: Object3D): Box3 | null {
+export function worldBounds(root: Object3D, skip?: (object: Object3D) => boolean): Box3 | null {
   const box = new Box3();
   const part = new Box3();
   root.traverseVisible((object) => {
     const o = object as unknown as Boundable;
     if (!(o.isMesh || o.isLine || o.isPoints) || !o.geometry) return;
+    if (skip?.(object)) return;
     let local: Box3 | null;
     if (typeof o.computeBoundingBox === 'function' && 'boundingBox' in o) {
       if (o.boundingBox === null) o.computeBoundingBox();

@@ -123,7 +123,10 @@ export function classifyPoint(
   sy: number,
   raycaster: Raycaster
 ): PointResult {
-  const hits = castThrough(ctx.scene, ctx.camera, ctx.frame, sx, sy, raycaster, ctx.drawnElsewhere);
+  const hits = castThrough(ctx.scene, ctx.camera, ctx.frame, sx, sy, {
+    raycaster,
+    drawnElsewhere: ctx.drawnElsewhere,
+  });
   const ownHit = hits.find((hit) => isWithin(hit.object, root));
   if (!ownHit) return { kind: 'miss' };
   const otherHit = hits.find((hit) => !isWithin(hit.object, root) && occludes(hit.object));
@@ -171,7 +174,8 @@ export function centroidPoints(
   const b = new Vector3();
   const c = new Vector3();
   root.traverseVisible((object) => {
-    if (!isSurface(object)) return;
+    // A declared child entity's CPU geometry is not this entity's surface.
+    if (!isSurface(object) || ctx.drawnElsewhere(object)) return;
     const mesh = object as unknown as CentroidSource;
     const position = mesh.geometry?.attributes.position;
     if (!mesh.geometry || !position || typeof mesh.getVertexPosition !== 'function') return;
@@ -221,7 +225,10 @@ export function measureEntity(
   if (!effectivelyVisible(root)) {
     return { visibility: 'hidden', projectedBounds: null, ...notMeasured };
   }
-  const box = worldBounds(root);
+  // An undeclared entity's bounds leave out geometry owned by a declared child
+  // entity (`drawnElsewhere`); its own meshes are never drawn elsewhere. A
+  // declared entity keeps all of its CPU geometry's bounds.
+  const box = worldBounds(root, options.gpuDriven ? undefined : ctx.drawnElsewhere);
   if (!box) return { visibility: 'unmeasured', projectedBounds: null, ...notMeasured };
   if (options.gpuDriven) {
     // No ray is cast: the CPU geometry is not where the GPU draws it.

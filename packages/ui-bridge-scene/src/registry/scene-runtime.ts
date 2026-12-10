@@ -1133,6 +1133,7 @@ export class SceneRuntime implements MountedScene {
       }),
       ...cameraFrameActions({
         entity: (id) => this.entities.get(id),
+        drawnElsewhere: (o) => this.drawnElsewhere(o),
         camera: () => this.view().camera,
         setCamera: (params) => this.setCamera(params),
         measure: (id) => this.measure(id),
