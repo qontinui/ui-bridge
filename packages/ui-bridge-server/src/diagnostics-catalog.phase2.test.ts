@@ -30,9 +30,11 @@ import type { APIResponse } from './types';
 type CatalogEntry = DiagnosticEntry & { code: string };
 
 /**
- * A route's JSON body. `res.json()` is `unknown`; the cast names the envelope
- * every route answers (`APIResponse`) and the `data` shape the route's handler
- * builds, and the assertions below check that shape field by field.
+ * A route's JSON body, typed. `res.json()` is untyped (`unknown` under node's
+ * types, `any` under the DOM lib this test program loads for its jsdom files);
+ * the cast names the envelope every route answers (`APIResponse`) and the
+ * `data` shape the route's handler builds, and the assertions below check that
+ * shape field by field.
  */
 async function readBody<T>(res: Response): Promise<APIResponse<T>> {
   return (await res.json()) as APIResponse<T>;

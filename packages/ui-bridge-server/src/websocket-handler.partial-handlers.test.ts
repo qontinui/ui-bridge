@@ -51,9 +51,7 @@ describe('UIBridgeWSHandler — a message whose handler is absent', () => {
     const before = ws.sent.length;
     ws.onmessage!({ data: JSON.stringify({ id: 'm1', ...message }) });
     await settle();
-    const replies: Array<{ type: string; requestId: string; payload: unknown }> = ws.sent
-      .slice(before)
-      .map((raw) => JSON.parse(raw));
+    const replies: unknown[] = ws.sent.slice(before).map((raw): unknown => JSON.parse(raw));
     expect(replies).toEqual([
       expect.objectContaining({
         type: 'response',
