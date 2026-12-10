@@ -18,7 +18,7 @@ import { POSE_A, TenBoxes } from '../fixtures/ten-boxes';
 import { SceneBridge } from '../react/SceneBridge';
 import { useSceneEntity } from '../react/useSceneEntity';
 import { mount, rectAt, type Mounted } from '../test-support/mount';
-import { Box, Cam } from '../test-support/scene-parts';
+import { Box, Cam, ShaderBox } from '../test-support/scene-parts';
 
 let mounted: Mounted | null = null;
 
@@ -523,6 +523,65 @@ describe('recording a scene — surfaces marked occludes = false', () => {
 
     expect((await session.stop()).map((r) => r.targetElementId)).toEqual([
       'scene:rig:behind-glass',
+    ]);
+  });
+});
+
+// A declared gpuDriven entity's CPU geometry is not a surface (plan
+// 2026-12-10-ui-bridge-scene-gpu-driven-geometry-neither-occludes-nor-picks): a
+// click at the canvas centre, over the box at the origin, is attributed to what
+// the ray meets behind it. Each control is the same scene with the box
+// undeclared.
+describe('recording a scene — gpuDriven entities', () => {
+  it('R1: records a click over its CPU place on the entity behind as that entity', async () => {
+    const canvas = await mountRig(
+      <>
+        <ShaderBox />
+        <Box id="behind" position={[0, 0, -4]} />
+      </>,
+      'behind'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    clickAt(canvas, { x: 400, y: 400 });
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual(['scene:rig:behind']);
+  });
+
+  it('R1 control: records the same click as the box undeclared', async () => {
+    const canvas = await mountRig(
+      <>
+        <ShaderBox gpuDriven={false} />
+        <Box id="behind" position={[0, 0, -4]} />
+      </>,
+      'behind'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    clickAt(canvas, { x: 400, y: 400 });
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual([
+      'scene:rig:shader-moved',
+    ]);
+  });
+
+  it('R2: records a click over its CPU place with only the sky behind as the host', async () => {
+    const canvas = await mountRig(<ShaderBox />, 'shader-moved');
+    const session = recorder(mounted!);
+    await session.start();
+    clickAt(canvas, { x: 400, y: 400 });
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual(['rig-canvas']);
+  });
+
+  it('R2 control: records the same click as the box undeclared', async () => {
+    const canvas = await mountRig(<ShaderBox gpuDriven={false} />, 'shader-moved');
+    const session = recorder(mounted!);
+    await session.start();
+    clickAt(canvas, { x: 400, y: 400 });
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual([
+      'scene:rig:shader-moved',
     ]);
   });
 });

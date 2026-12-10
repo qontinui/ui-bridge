@@ -5,9 +5,9 @@
  * the typed refusals, and a click through the registry delivered on the canvas
  * at the chosen point.
  */
-import { useLayoutEffect, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, type ReactNode } from 'react';
 import { useThree, type RootState } from '@react-three/fiber';
-import { Raycaster, type Group, type Mesh, type Object3D } from 'three';
+import { Raycaster, type Group, type Object3D } from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createActionExecutor, type UIBridgeRegistry } from '@qontinui/ui-bridge';
 import { POSE_A, TenBoxes, WALL_OVER_PLOT_5_CENTRE } from '../fixtures/ten-boxes';
@@ -15,7 +15,7 @@ import { SceneBridge } from '../react/SceneBridge';
 import { useSceneEntity } from '../react/useSceneEntity';
 import type { SceneRuntime } from '../registry/scene-runtime';
 import { invoke, mount, rectAt, type Mounted } from '../test-support/mount';
-import { Box, Cam, CaptureRuntime, GroupEntity } from '../test-support/scene-parts';
+import { Box, Cam, CaptureRuntime, GroupEntity, ShaderBox } from '../test-support/scene-parts';
 import type { ScenePointerTarget } from './pointer-target';
 import { classifyPoint, gridPoints, type MeasureContext } from './visibility';
 
@@ -34,25 +34,6 @@ function CaptureThree({ into }: { into: { current: RootState | null } }) {
     into.current = state;
   }, [into, state]);
   return null;
-}
-
-/**
- * The 2 x 2 x 2 box at the origin, registered the way an app registers one,
- * with its `gpuDriven` declaration (default: declared).
- */
-function ShaderBox({ gpuDriven = true }: { gpuDriven?: boolean }) {
-  const ref: RefObject<Mesh | null> = useSceneEntity({
-    id: 'shader-moved',
-    kind: 'box',
-    label: 'Shader-moved box',
-    gpuDriven,
-  });
-  return (
-    <mesh ref={ref}>
-      <boxGeometry args={[2, 2, 2]} />
-      <meshBasicMaterial />
-    </mesh>
-  );
 }
 
 interface City {
@@ -306,6 +287,46 @@ describe('pointerTargetFor — refusals read from the measurement', () => {
     const c = await city();
     const answer = await target(c.m, 'plot-404');
     expect([answer.success, answer.code]).toEqual([false, 'entity_not_found']);
+  });
+});
+
+describe('pointerTargetFor — behind a gpuDriven entity', () => {
+  // A declared entity's CPU geometry is not a surface (plan
+  // 2026-12-10-ui-bridge-scene-gpu-driven-geometry-neither-occludes-nor-picks):
+  // `behind`, a 2 x 2 x 2 box at z = -4, projects wholly inside the CPU place of
+  // the box at the origin.
+  it('T1: takes the centre of an entity behind a declared entity', async () => {
+    mounted = await mount(
+      rig(
+        <>
+          <ShaderBox />
+          <Box id="behind" position={[0, 0, -4]} />
+        </>
+      ),
+      RIG
+    );
+    const answer = await target(mounted, 'behind', 'rig');
+    expect(answer.success).toBe(true);
+    const t = answer.result as ScenePointerTarget;
+    expect([t.sample, t.index, t.canvas]).toEqual(['centre', 0, { x: 400, y: 400 }]);
+  });
+
+  it('T1 control: refuses the same entity entity_occluded behind the box undeclared', async () => {
+    mounted = await mount(
+      rig(
+        <>
+          <ShaderBox gpuDriven={false} />
+          <Box id="behind" position={[0, 0, -4]} />
+        </>
+      ),
+      RIG
+    );
+    const answer = await target(mounted, 'behind', 'rig');
+    expect([answer.success, answer.code, answer.failureDetails?.context?.by]).toEqual([
+      false,
+      'entity_occluded',
+      'shader-moved',
+    ]);
   });
 });
 

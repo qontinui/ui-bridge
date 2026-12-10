@@ -45,6 +45,7 @@ export function Box({
   visible = true,
   actions,
   state,
+  gpuDriven,
 }: {
   id: string;
   position?: [number, number, number];
@@ -53,8 +54,17 @@ export function Box({
   visible?: boolean;
   actions?: SceneEntityAction[];
   state?: SceneEntityState;
+  /** The entity's `gpuDriven` declaration. */
+  gpuDriven?: boolean;
 }) {
-  const ref = useSceneEntity<Mesh>({ id, kind: 'box', label: `Box ${id}`, actions, state });
+  const ref = useSceneEntity<Mesh>({
+    id,
+    kind: 'box',
+    label: `Box ${id}`,
+    actions,
+    state,
+    gpuDriven,
+  });
   return (
     <mesh ref={ref} position={position} rotation={rotation} visible={visible}>
       <boxGeometry args={size} />
@@ -68,16 +78,43 @@ export function GroupEntity({
   id,
   position = [0, 0, 0],
   children,
+  gpuDriven,
 }: {
   id: string;
   position?: [number, number, number];
   children?: ReactNode;
+  /** The group's `gpuDriven` declaration. */
+  gpuDriven?: boolean;
 }) {
-  const ref = useSceneEntity<Group>({ id, kind: 'group', label: `Group ${id}` });
+  const ref = useSceneEntity<Group>({ id, kind: 'group', label: `Group ${id}`, gpuDriven });
   return (
     <group ref={ref} position={position}>
       {children}
     </group>
+  );
+}
+
+/**
+ * A 2 x 2 x 2 box (at the origin by default), registered the way an app
+ * registers one, with its `gpuDriven` declaration (default: declared).
+ */
+export function ShaderBox({
+  id = 'shader-moved',
+  gpuDriven = true,
+  visible = true,
+  position = [0, 0, 0],
+}: {
+  id?: string;
+  gpuDriven?: boolean;
+  visible?: boolean;
+  position?: [number, number, number];
+}) {
+  const ref = useSceneEntity<Mesh>({ id, kind: 'box', label: 'Shader-moved box', gpuDriven });
+  return (
+    <mesh ref={ref} visible={visible} position={position}>
+      <boxGeometry args={[2, 2, 2]} />
+      <meshBasicMaterial />
+    </mesh>
   );
 }
 

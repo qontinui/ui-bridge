@@ -1,11 +1,12 @@
 /**
  * Picking (6), through the scene component's `pick` action.
  */
+import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { POSE_A, TenBoxes } from '../fixtures/ten-boxes';
 import { SceneBridge } from '../react/SceneBridge';
 import { invoke, mount, type Mounted } from '../test-support/mount';
-import { Box, Cam, GroupEntity } from '../test-support/scene-parts';
+import { Box, Cam, GroupEntity, ShaderBox } from '../test-support/scene-parts';
 
 let mounted: Mounted | null = null;
 
@@ -99,5 +100,94 @@ describe('picking', () => {
       { action: 'pick', code: 'point_outside_canvas', x: 2000, y: 100 },
     ]);
     expect(answer.error).toBe('(2000, 100) is outside the canvas at (0, 0) size 1280x800');
+  });
+});
+
+/** Scene `city` with the camera at z = 6, on an 800 x 800 canvas at (0, 0). */
+function mountRig(children: ReactNode): Promise<Mounted> {
+  return mount(
+    (registry) => (
+      <>
+        <Cam position={[0, 0, 6]} />
+        <SceneBridge id="city" registry={registry}>
+          {children}
+        </SceneBridge>
+      </>
+    ),
+    { width: 800, height: 800 }
+  );
+}
+
+/** An unregistered ground slab at z = -2: its front face (z = -1.95) is 7.95 from the camera. */
+function Ground() {
+  return (
+    <mesh name="ground" position={[0, 0, -2]}>
+      <boxGeometry args={[20, 20, 0.1]} />
+      <meshBasicMaterial />
+    </mesh>
+  );
+}
+
+// A declared gpuDriven entity's CPU geometry is not a surface (plan
+// 2026-12-10-ui-bridge-scene-gpu-driven-geometry-neither-occludes-nor-picks):
+// `pick` at the canvas centre, over the box at the origin, passes through it to
+// the next surface. Each control is the same scene with the box undeclared,
+// whose front face (z = 1) is 5 units from the camera.
+describe('picking through a gpuDriven entity', () => {
+  it('P1: answers the entity behind its CPU place', async () => {
+    mounted = await mountRig(
+      <>
+        <ShaderBox />
+        <Box id="behind" position={[0, 0, -4]} />
+      </>
+    );
+    const answer = await invoke(mounted, 'scene:city', 'pick', { x: 400, y: 400 });
+    // The front face of `behind` (z = -3) is 9 units from the camera.
+    expect(answer.result).toEqual({ entityId: 'behind', distance: 9, point: [0, 0, -3] });
+  });
+
+  it('P1 control: answers the box undeclared', async () => {
+    mounted = await mountRig(
+      <>
+        <ShaderBox gpuDriven={false} />
+        <Box id="behind" position={[0, 0, -4]} />
+      </>
+    );
+    const answer = await invoke(mounted, 'scene:city', 'pick', { x: 400, y: 400 });
+    expect(answer.result).toEqual({ entityId: 'shader-moved', distance: 5, point: [0, 0, 1] });
+  });
+
+  it('P2: answers the sky, with no distance, when only the sky is behind it', async () => {
+    mounted = await mountRig(<ShaderBox />);
+    const answer = await invoke(mounted, 'scene:city', 'pick', { x: 400, y: 400 });
+    expect([answer.success, answer.result]).toEqual([true, { entityId: null }]);
+  });
+
+  it('P2 control: answers the box undeclared against the sky', async () => {
+    mounted = await mountRig(<ShaderBox gpuDriven={false} />);
+    const answer = await invoke(mounted, 'scene:city', 'pick', { x: 400, y: 400 });
+    expect((answer.result as { entityId: string }).entityId).toBe('shader-moved');
+  });
+
+  it('P3: answers the unregistered ground behind it, with its distance', async () => {
+    mounted = await mountRig(
+      <>
+        <ShaderBox />
+        <Ground />
+      </>
+    );
+    const answer = await invoke(mounted, 'scene:city', 'pick', { x: 400, y: 400 });
+    expect(answer.result).toEqual({ entityId: null, distance: 7.95, point: [0, 0, -1.95] });
+  });
+
+  it('P3 control: answers the box undeclared in front of the ground', async () => {
+    mounted = await mountRig(
+      <>
+        <ShaderBox gpuDriven={false} />
+        <Ground />
+      </>
+    );
+    const answer = await invoke(mounted, 'scene:city', 'pick', { x: 400, y: 400 });
+    expect(answer.result).toEqual({ entityId: 'shader-moved', distance: 5, point: [0, 0, 1] });
   });
 });

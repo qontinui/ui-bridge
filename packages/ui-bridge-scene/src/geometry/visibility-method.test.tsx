@@ -12,15 +12,21 @@
  * The bespoke rig: an 800 x 800 canvas, a perspective camera at z = 6 with a
  * 90-degree fov looking at the origin (80 CSS px per world unit at depth 5).
  */
-import type { ReactNode, RefObject } from 'react';
-import type { Mesh } from 'three';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UIBridgeRegistry } from '@qontinui/ui-bridge';
 import { SceneBridge } from '../react/SceneBridge';
-import { useSceneEntity } from '../react/useSceneEntity';
 import type { SceneRuntime } from '../registry/scene-runtime';
 import { mount, rectAt, type Mounted } from '../test-support/mount';
-import { AwayPlane, Box, Cam, CaptureRuntime, DiagonalBars } from '../test-support/scene-parts';
+import {
+  AwayPlane,
+  Box,
+  Cam,
+  CaptureRuntime,
+  DiagonalBars,
+  GroupEntity,
+  ShaderBox,
+} from '../test-support/scene-parts';
 
 vi.mock('./scene-graph', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./scene-graph')>();
@@ -58,33 +64,6 @@ function rig(children: ReactNode, runtime?: { current: SceneRuntime | null }) {
         {children}
       </SceneBridge>
     </>
-  );
-}
-
-/**
- * A 2 x 2 x 2 box (at the origin by default), registered the way an app registers one,
- * with its `gpuDriven` declaration (default: declared).
- */
-function ShaderBox({
-  gpuDriven = true,
-  visible = true,
-  position = [0, 0, 0],
-}: {
-  gpuDriven?: boolean;
-  visible?: boolean;
-  position?: [number, number, number];
-}) {
-  const ref: RefObject<Mesh | null> = useSceneEntity({
-    id: 'shader-moved',
-    kind: 'box',
-    label: 'Shader-moved box',
-    gpuDriven,
-  });
-  return (
-    <mesh ref={ref} visible={visible} position={position}>
-      <boxGeometry args={[2, 2, 2]} />
-      <meshBasicMaterial />
-    </mesh>
   );
 }
 
@@ -266,5 +245,96 @@ describe('gpuDriven', () => {
     expect([undeclared.visibility, undeclared.visibilityMethod, 'gpuDriven' in undeclared]).toEqual(
       ['visible', 'raycast-grid', false]
     );
+  });
+
+  // Its CPU geometry is not a surface for any other ray (plan
+  // 2026-12-10-ui-bridge-scene-gpu-driven-geometry-neither-occludes-nor-picks):
+  // `behind`, a 2 x 2 x 2 box at z = -4, projects wholly inside the CPU place
+  // of the box at the origin, so undeclared that box hides it.
+  it('V1: reads an entity behind a declared entity visible, unoccluded by its CPU geometry', async () => {
+    mounted = await mount(
+      rig(
+        <>
+          <ShaderBox />
+          <Box id="behind" position={[0, 0, -4]} />
+        </>
+      ),
+      RIG
+    );
+    const e = entity(mounted, 'behind');
+    expect([e.visibility, e.visibilityMethod, 'occludedBy' in e]).toEqual([
+      'visible',
+      'raycast-grid',
+      false,
+    ]);
+  });
+
+  it('V1 control: reads the same entity occluded by the box undeclared', async () => {
+    mounted = await mount(
+      rig(
+        <>
+          <ShaderBox gpuDriven={false} />
+          <Box id="behind" position={[0, 0, -4]} />
+        </>
+      ),
+      RIG
+    );
+    const e = entity(mounted, 'behind');
+    expect([e.visibility, e.occludedBy, e.occludedPct]).toEqual(['occluded', 'shader-moved', 100]);
+  });
+
+  it('V2: still measures an undeclared entity registered inside a declared group', async () => {
+    mounted = await mount(
+      rig(
+        <GroupEntity id="crowd" gpuDriven>
+          <Box id="inner" />
+        </GroupEntity>
+      ),
+      RIG
+    );
+    const inner = entity(mounted, 'inner');
+    expect([inner.visibility, inner.visibilityMethod]).toEqual(['visible', 'raycast-grid']);
+    // The group's own declaration still governs its own row.
+    expect(entity(mounted, 'crowd').visibility).toBe('unmeasured');
+  });
+
+  it('V2 control: measures the same entity inside the group undeclared', async () => {
+    mounted = await mount(
+      rig(
+        <GroupEntity id="crowd" gpuDriven={false}>
+          <Box id="inner" />
+        </GroupEntity>
+      ),
+      RIG
+    );
+    const inner = entity(mounted, 'inner');
+    expect([inner.visibility, inner.visibilityMethod]).toEqual(['visible', 'raycast-grid']);
+    expect(entity(mounted, 'crowd').visibility).toBe('visible');
+  });
+
+  it("V3: does not count a declared child entity as its undeclared group's surface", async () => {
+    mounted = await mount(
+      rig(
+        <GroupEntity id="crowd">
+          <ShaderBox />
+        </GroupEntity>
+      ),
+      RIG
+    );
+    const group = entity(mounted, 'crowd');
+    expect([group.visibility, group.visibilityMethod]).toEqual(['unmeasured', 'none']);
+  });
+
+  it("V3 control: counts the same child undeclared as the group's surface", async () => {
+    mounted = await mount(
+      rig(
+        <GroupEntity id="crowd">
+          <ShaderBox gpuDriven={false} />
+        </GroupEntity>
+      ),
+      RIG
+    );
+    const group = entity(mounted, 'crowd');
+    expect([group.visibility, group.visibilityMethod]).toEqual(['visible', 'raycast-grid']);
   });
 });
