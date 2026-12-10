@@ -4,7 +4,7 @@ UI Bridge for React Three Fiber worlds. Every 3D entity you mark becomes a
 UI Bridge element: a geometry-backed row in `GET /control/snapshot` with its
 projected screen bounds and a raycast visibility verdict (`visible`,
 `occluded` with the occluder's name, `offscreen`, or `unmeasured` when nothing
-could be measured). The scene itself gets a component, `scene:<id>`, with
+could be measured), and which rays measured it (`visibilityMethod`). The scene itself gets a component, `scene:<id>`, with
 `pick`, `camera.set`, `camera.frame`, `readback` and `expect` actions, and an entry under the snapshot's
 `scenes` key carrying provenance: the frame, the camera, the world clock and
 the renderer's identity, plus a freshness token an action can be made
@@ -125,7 +125,7 @@ answer is `success: false` with the code at the top level and in
 | `entity_hidden`      | three.js hides it (`visible: false` on it or an ancestor)                       |
 | `entity_offscreen`   | it is outside the camera's frustum or the browser viewport                      |
 | `entity_sub_pixel`   | its projection is too small to hold a point                                     |
-| `entity_unmeasured`  | it has no world bounds, or no ray meets it                                      |
+| `entity_unmeasured`  | it has no world bounds, no ray meets it, or it is declared `gpuDriven`          |
 | `entity_occluded`    | every candidate is covered; `by` names the occluder (an entity or a DOM panel)  |
 | `entity_unclickable` | no candidate is found covered, but at each a pixel a click is read at misses it |
 
@@ -645,6 +645,50 @@ an entity reads `occluded` while its readback answers `differs`, and
 behind a marked opaque pane it reads `visible` while its readback answers
 `equal`, and `drawn` then reads `disagrees`.
 
+## GPU-driven geometry
+
+Visibility is measured by raycasting the CPU geometry, and each entity row
+names how: `visibilityMethod` is `raycast-grid` (rays through a 5 x 5 grid over
+its projected bounds), `raycast-centroids` (rays through its triangle
+centroids, when no grid ray met it), or `none` (no ray measured it: `hidden`,
+`offscreen`, `sub-pixel`, `unmeasured`).
+
+A shader can draw an entity somewhere its CPU geometry is not: a TSL
+`positionNode`, a vertex shader, GPU skinning or instancing written on the GPU.
+A ray then answers about geometry that is not drawn there. Measured by
+`src/gpu-driven.smoke.test.ts` on both `WebGPURenderer` legs: a box whose
+`positionNode` moves it 3 world units along x reads `visible` by raycast at its
+undisplaced place, while a [readback](#readback) of that region reads
+`differs: false`, and [health](#health)'s `drawn` reads `disagrees`.
+
+Declare such an entity, and it is never raycast:
+
+```tsx
+const ref = useSceneEntity({ id: 'flag', kind: 'flag', label: 'Flag', gpuDriven: true });
+```
+
+Its row reads `visibility: 'unmeasured'`, `visibilityMethod: 'none'` and
+`gpuDriven: true`, and its element row `visibilityReason: 'unmeasured'` with
+`inViewport: false`. Its `projectedBounds` are the CPU geometry's, which the
+`gpuDriven` flag warns are not the drawn extent. A pointer verb on it is
+refused `entity_unmeasured` (see [Clicking an entity](#clicking-an-entity)).
+`three.js`'s own `visible = false` still reads `hidden`. A changed declaration
+re-registers the row. `registerEntity` takes the same `gpuDriven` option.
+
+**Readback is the arbiter.** It draws the scene with and without the entity,
+shaders and all, so it answers whether the entity drew in its projected
+region, wherever the GPU moved it. A declared entity makes no visibility
+claim, so `drawn` then reads `unknown` with `no-visibility-claim` rather than
+`disagrees`.
+
+**Why there is no id-buffer pass yet.** One render of every entity's id into
+a buffer, read back once, would answer where every entity was drawn, GPU-moved
+ones included, in a single readback. It is the scalable option only if the
+per-entity ablation readback is too slow. That cost is measured by the
+district-scale benchmark (F7), and the pass is declined until F7 reports
+ablation too slow at district scale (plan
+`2026-12-06-game-bridge-followups-scene-adapter` D15).
+
 ## Time control (development only)
 
 ```ts
@@ -817,18 +861,19 @@ presents a frame first.
 A smoke skips when no Playwright Chromium is installed
 (`npx playwright install chromium`), unless `UI_BRIDGE_REQUIRE_CHROMIUM=1`,
 which makes the missing browser a failure. `npm run test:smoke` fails on any
-skipped test and below 140 passed (27 cases on each of the three legs, plus
+skipped test and below 144 passed (27 cases on each of the three legs, plus
 the freeze smoke's 11: T-1 to T-3 on each leg, T-4 on the two
 `WebGPURenderer` legs, plus the health smoke's 12: H-1 to H-4 on each leg,
 plus the pointer smoke's 30: P-1 to P-10 on each leg, plus the recording
-smoke's 6: R-1 and R-2 on each leg),
+smoke's 6: R-1 and R-2 on each leg, plus the gpu-driven smoke's 4: G-1 and
+G-2 on the two `WebGPURenderer` legs),
 so a run that reached fewer legs or cases is never green. CI's `Scene Bridge`
 workflow sets the variable on the hosted runner (plan D3), holds the smokes to
 that floor, and runs `scripts/mutation-check.mjs readback-ablation`, which
 shows they fail when the readback stops hiding the entity: a mutant counts as
 killed only when a test it names in `scripts/mutants.mjs` fails, never on
 another failure. ci.yml's `browser-smokes` job is the second place the smokes
-run, under the same variable and the same 140-passed floor and inside ci.yml's
+run, under the same variable and the same 144-passed floor and inside ci.yml's
 own verdict. It is routed: to the self-hosted pool only on a first attempt of
 a push, dispatch or same-repo PR run when `UIBRIDGE_CI_LINUX_LANE` (or its
 `auto` router) says so, else to the hosted floor.

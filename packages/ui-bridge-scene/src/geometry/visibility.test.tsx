@@ -11,9 +11,17 @@ import { POSE_A, POSE_B, TenBoxes } from '../fixtures/ten-boxes';
 import { SceneBridge } from '../react/SceneBridge';
 import type { SceneRuntime } from '../registry/scene-runtime';
 import { byVisibility, mount, rectAt, type Mounted } from '../test-support/mount';
-import { Box, Cam, CaptureRuntime, GroupEntity, Panel } from '../test-support/scene-parts';
+import {
+  AwayPlane,
+  Box,
+  Cam,
+  CaptureRuntime,
+  DiagonalBars,
+  GroupEntity,
+  Panel,
+} from '../test-support/scene-parts';
 import type { ReactNode } from 'react';
-import type { Group, Mesh } from 'three';
+import type { Mesh } from 'three';
 import type { UIBridgeRegistry } from '@qontinui/ui-bridge';
 import { useSceneEntity } from '../react/useSceneEntity';
 
@@ -366,32 +374,6 @@ describe('visibility', () => {
     expect(values).toEqual(['not-measured']);
   });
 });
-
-function DiagonalBars() {
-  const ref = useSceneEntity<Group>({ id: 'bars', kind: 'bars', label: 'Bars' });
-  return (
-    <group ref={ref}>
-      <mesh position={[-0.4, 0.4, 0]} rotation={[0, 0, Math.PI / 4]}>
-        <boxGeometry args={[3, 0.03, 0.03]} />
-        <meshBasicMaterial />
-      </mesh>
-      <mesh position={[0.4, -0.4, 0]} rotation={[0, 0, Math.PI / 4]}>
-        <boxGeometry args={[3, 0.03, 0.03]} />
-        <meshBasicMaterial />
-      </mesh>
-    </group>
-  );
-}
-
-function AwayPlane() {
-  const ref = useSceneEntity<Mesh>({ id: 'away', kind: 'plane', label: 'Away' });
-  return (
-    <mesh ref={ref} rotation={[0, Math.PI, 0]}>
-      <planeGeometry args={[2, 2]} />
-      <meshBasicMaterial />
-    </mesh>
-  );
-}
 
 /** A registered 2 x 2 x 2 glass box whose own mesh is marked not to occlude. */
 function MarkedGlassBox({ id }: { id: string }) {

@@ -13,6 +13,7 @@ import type {
   ActionAnswer,
   ElementActionAnswer,
   ElementStateAnswer,
+  GpuProbeChange,
   MountOptions,
   RecordedClick,
   RecordedEvent,
@@ -224,6 +225,10 @@ export class LegPage {
 
   gpuLossReported(timeoutMs: number): Promise<boolean> {
     return this.page.evaluate((ms) => window.SceneSmoke.gpuLossReported(ms), timeoutMs);
+  }
+
+  gpuProbe(change: GpuProbeChange): Promise<void> {
+    return this.page.evaluate((c) => window.SceneSmoke.gpuProbe(c), change);
   }
 
   rafTicks(): Promise<number> {

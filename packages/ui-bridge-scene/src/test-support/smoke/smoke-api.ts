@@ -36,6 +36,20 @@ export const TIME_PROBES = {
   tslTime: 'tsl-time-probe',
 } as const;
 
+/**
+ * The gpu-driven smoke's probe (`app.tsx` `GpuDrivenProbe`, `WebGPURenderer`
+ * legs only): a box whose TSL `positionNode` adds `shift` world units along x
+ * to every vertex, so the GPU draws it away from where its CPU geometry, and
+ * so the raycast, places it.
+ */
+export const GPU_DRIVEN_PROBE = {
+  id: 'gpu-driven-probe',
+  /** Where its CPU geometry stands, clear of every other entity in pose A. */
+  position: [1, 3.5, 0] as [number, number, number],
+  /** The world units its `positionNode` moves it along x at mount. */
+  shift: 3,
+} as const;
+
 export interface MountOptions {
   /** R3F's frameloop: `demand` (the default) renders only when something changed. */
   frameloop?: 'always' | 'demand' | 'never';
@@ -43,6 +57,20 @@ export interface MountOptions {
   timeProbes?: boolean;
   /** Where the fixture's wall stands (`ten-boxes.tsx` `WALL_POSITION` by default). */
   wallPosition?: [number, number, number];
+  /**
+   * Add the gpu-driven smoke's probe ({@link GPU_DRIVEN_PROBE}), undeclared and
+   * moved by its full shift. `WebGPURenderer` legs only: a mount on `webgl`
+   * refuses it.
+   */
+  gpuDrivenProbe?: boolean;
+}
+
+/** What {@link SceneSmokeApi.gpuProbe} changes; an absent field is left as it is. */
+export interface GpuProbeChange {
+  /** The world units its `positionNode` moves it along x. */
+  shift?: number;
+  /** Whether the app declares it `gpuDriven`. */
+  declared?: boolean;
 }
 
 /**
@@ -132,6 +160,12 @@ export interface SceneSmokeApi {
    * `loseContext()`. Answers whether it was reported.
    */
   gpuLossReported(timeoutMs: number): Promise<boolean>;
+  /**
+   * Change the gpu-driven probe ({@link GPU_DRIVEN_PROBE}): its shader's shift,
+   * or the app's `gpuDriven` declaration. Resolves once the snapshot's row
+   * reads the declaration asked for, or rejects when it never does.
+   */
+  gpuProbe(change: GpuProbeChange): Promise<void>;
   /** How many `requestAnimationFrame` callbacks the page has run since it loaded. */
   rafTicks(): number;
   /**
