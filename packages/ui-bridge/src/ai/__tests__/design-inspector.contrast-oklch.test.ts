@@ -42,7 +42,9 @@ describe('computeContrastRatio with no DOM', () => {
   });
 
   it('answers UNKNOWN for a non-string value instead of throwing', () => {
+    // type-boundary: the subject is a runtime-tolerance input the string parameter forbids
     expect(computeContrastRatio(undefined as unknown as string, '#fff')).toBeNull();
+    // type-boundary: the subject is a runtime-tolerance input the string parameter forbids
     expect(computeContrastRatio('#000', 42 as unknown as string)).toBeNull();
   });
 });

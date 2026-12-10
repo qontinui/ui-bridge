@@ -33,6 +33,8 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright';
 import { chromiumAvailable } from '../../../../test-support/chromium-gate.mjs';
+import type * as DesignInspector from './design-inspector';
+import type * as ForcedHover from '../control/forced-hover';
 
 const PLAYWRIGHT_AVAILABLE = chromiumAvailable();
 
@@ -138,10 +140,16 @@ const rewritesLeft = (page: Page): Promise<number> =>
     return n;
   });
 
+/** The bundle's exports, as the esbuild IIFE below publishes them on `window.FV`. */
+type FocusVisibleBundle = Pick<
+  typeof DesignInspector,
+  'captureStateVariations' | 'readFocusVisible'
+> &
+  Pick<typeof ForcedHover, 'forcePseudoState' | 'releaseForcedPseudoState'>;
+
 declare global {
   interface Window {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    FV: any;
+    FV: FocusVisibleBundle;
   }
 }
 
@@ -220,22 +228,14 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     page.evaluate(async () => {
       const el = document.getElementById('t')!;
       const states = await window.FV.captureStateVariations(el, ['focus', 'focus-visible']);
-      return states.map(
-        (s: {
-          state: string;
-          focusVisible?: unknown;
-          forced?: unknown;
-          focused?: unknown;
-          styles: Record<string, string>;
-        }) => ({
-          state: s.state,
-          focusVisible: s.focusVisible,
-          forced: s.forced,
-          focused: s.focused,
-          outline: s.styles.outline,
-          boxShadow: s.styles.boxShadow,
-        })
-      );
+      return states.map((s) => ({
+        state: s.state,
+        focusVisible: s.focusVisible,
+        forced: s.forced,
+        focused: s.focused,
+        outline: s.styles.outline,
+        boxShadow: s.styles.boxShadow,
+      }));
     });
 
   it('after a pointer focus: the focus entry reports focusVisible=false and the focus-visible entry forces the keyboard appearance', async () => {
@@ -243,7 +243,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     await prime(page, 'pointer click on a focusable element');
     const states = await readStates(page);
 
-    const byState = Object.fromEntries(states.map((s: { state: string }) => [s.state, s]));
+    const byState = Object.fromEntries(states.map((s) => [s.state, s]));
     expect(Object.keys(byState)).toEqual(['default', 'focus', 'focus-visible']);
     expect(byState.default.focusVisible).toBeUndefined();
     expect(byState.focus.focusVisible).toBe(false);
@@ -271,10 +271,10 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
   it('with no prior input: the focus entry reports focusVisible=true and already draws the keyboard appearance', async () => {
     const page = await openPage();
     const states = await readStates(page);
-    const focus = states.find((s: { state: string }) => s.state === 'focus');
-    expect(focus.focusVisible).toBe(true);
-    expect(focus.outline).toBe('rgb(255, 0, 0) dashed 5px');
-    expect(focus.boxShadow).toBe('none');
+    const focus = states.find((s) => s.state === 'focus');
+    expect(focus?.focusVisible).toBe(true);
+    expect(focus?.outline).toBe('rgb(255, 0, 0) dashed 5px');
+    expect(focus?.boxShadow).toBe('none');
     await page.close();
   }, 30_000);
 
@@ -324,12 +324,10 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       for (const r of observer.takeRecords()) written.push(r.attributeName);
       observer.disconnect();
       const by = Object.fromEntries(
-        states.map(
-          (s: { state: string; focusVisible?: unknown; forced?: unknown; focused?: unknown }) => [
-            s.state,
-            { focusVisible: s.focusVisible, forced: s.forced, focused: s.focused },
-          ]
-        )
+        states.map((s) => [
+          s.state,
+          { focusVisible: s.focusVisible, forced: s.forced, focused: s.focused },
+        ])
       );
       return {
         focus: by.focus,
@@ -361,23 +359,15 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       const inner = shadow.getElementById('sb')!;
       const states = await window.FV.captureStateVariations(inner, ['focus', 'focus-visible']);
       const by = Object.fromEntries(
-        states.map(
-          (s: {
-            state: string;
-            focusVisible?: unknown;
-            forced?: unknown;
-            focused?: unknown;
-            styles: Record<string, string>;
-          }) => [
-            s.state,
-            {
-              focusVisible: s.focusVisible,
-              forced: s.forced,
-              focused: s.focused,
-              outline: s.styles.outline,
-            },
-          ]
-        )
+        states.map((s) => [
+          s.state,
+          {
+            focusVisible: s.focusVisible,
+            forced: s.forced,
+            focused: s.focused,
+            outline: s.styles.outline,
+          },
+        ])
       );
       return {
         focusVisible: by.focus.focusVisible,
@@ -420,12 +410,10 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       for (const r of observer.takeRecords()) written.push(r.attributeName);
       observer.disconnect();
       const by = Object.fromEntries(
-        states.map(
-          (s: { state: string; focusVisible?: unknown; forced?: unknown; focused?: unknown }) => [
-            s.state,
-            { focusVisible: s.focusVisible, forced: s.forced, focused: s.focused },
-          ]
-        )
+        states.map((s) => [
+          s.state,
+          { focusVisible: s.focusVisible, forced: s.forced, focused: s.focused },
+        ])
       );
       return {
         retargeted,
@@ -460,23 +448,15 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       const target = doc.getElementById('ib')!;
       const states = await window.FV.captureStateVariations(target, ['focus', 'focus-visible']);
       const by = Object.fromEntries(
-        states.map(
-          (s: {
-            state: string;
-            focusVisible?: unknown;
-            forced?: unknown;
-            focused?: unknown;
-            styles: Record<string, string>;
-          }) => [
-            s.state,
-            {
-              focusVisible: s.focusVisible,
-              forced: s.forced,
-              focused: s.focused,
-              outline: s.styles.outline,
-            },
-          ]
-        )
+        states.map((s) => [
+          s.state,
+          {
+            focusVisible: s.focusVisible,
+            forced: s.forced,
+            focused: s.focused,
+            outline: s.styles.outline,
+          },
+        ])
       );
       return {
         focusVisible: by.focus.focusVisible,
@@ -508,23 +488,15 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       const inner = closed.getElementById('cb')!;
       const states = await window.FV.captureStateVariations(inner, ['focus', 'focus-visible']);
       const by = Object.fromEntries(
-        states.map(
-          (s: {
-            state: string;
-            focusVisible?: unknown;
-            forced?: unknown;
-            focused?: unknown;
-            styles: Record<string, string>;
-          }) => [
-            s.state,
-            {
-              focusVisible: s.focusVisible,
-              forced: s.forced,
-              focused: s.focused,
-              outline: s.styles.outline,
-            },
-          ]
-        )
+        states.map((s) => [
+          s.state,
+          {
+            focusVisible: s.focusVisible,
+            forced: s.forced,
+            focused: s.focused,
+            outline: s.styles.outline,
+          },
+        ])
       );
       return {
         hostShadowRoot: host.shadowRoot,
@@ -562,23 +534,15 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       document.head.appendChild(style);
       const states = await window.FV.captureStateVariations(host, ['focus', 'focus-visible']);
       const by = Object.fromEntries(
-        states.map(
-          (s: {
-            state: string;
-            focusVisible?: unknown;
-            forced?: unknown;
-            focused?: unknown;
-            styles: Record<string, string>;
-          }) => [
-            s.state,
-            {
-              focusVisible: s.focusVisible,
-              forced: s.forced,
-              focused: s.focused,
-              outline: s.styles.outline,
-            },
-          ]
-        )
+        states.map((s) => [
+          s.state,
+          {
+            focusVisible: s.focusVisible,
+            forced: s.forced,
+            focused: s.focused,
+            outline: s.styles.outline,
+          },
+        ])
       );
       return {
         focusVisible: by.focus.focusVisible,
@@ -613,10 +577,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       second.focus();
       const states = await window.FV.captureStateVariations(host, ['focus', 'focus-visible']);
       const by = Object.fromEntries(
-        states.map((s: { state: string; forced?: unknown; focused?: unknown }) => [
-          s.state,
-          { forced: s.forced, focused: s.focused },
-        ])
+        states.map((s) => [s.state, { forced: s.forced, focused: s.focused }])
       );
       return {
         forced: by['focus-visible'].forced,
@@ -642,8 +603,8 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       const el = document.getElementById('t')!;
       el.focus();
       const states = await window.FV.captureStateVariations(el, ['focus', 'focus-visible']);
-      const fv = states.find((s: { state: string }) => s.state === 'focus-visible');
-      return { forced: fv.forced, focused: fv.focused, active: document.activeElement?.id };
+      const fv = states.find((s) => s.state === 'focus-visible');
+      return { forced: fv?.forced, focused: fv?.focused, active: document.activeElement?.id };
     });
     expect(read).toEqual({ forced: true, focused: true, active: 't' });
     expect(await rewritesLeft(page)).toBe(0);
@@ -661,10 +622,10 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       const target = closed.getElementById('cb-target')!;
       previous.focus();
       const states = await window.FV.captureStateVariations(target, ['focus', 'focus-visible']);
-      const fv = states.find((s: { state: string }) => s.state === 'focus-visible');
+      const fv = states.find((s) => s.state === 'focus-visible');
       return {
-        forced: fv.forced,
-        focused: fv.focused,
+        forced: fv?.forced,
+        focused: fv?.focused,
         closedActive: (closed.activeElement as Element | null)?.id ?? null,
         targetFocused: window.FV.readFocusVisible(target),
       };
@@ -695,11 +656,11 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       x.focus();
       const retargeted = document.activeElement?.id;
       const states = await window.FV.captureStateVariations(target, ['focus', 'focus-visible']);
-      const fv = states.find((s: { state: string }) => s.state === 'focus-visible');
+      const fv = states.find((s) => s.state === 'focus-visible');
       return {
         retargeted,
-        forced: fv.forced,
-        focused: fv.focused,
+        forced: fv?.forced,
+        focused: fv?.focused,
         outerActive: (outer.activeElement as Element | null)?.id ?? null,
         innerActive: inner.activeElement,
         target: window.FV.readFocusVisible(target),
@@ -733,10 +694,10 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       const doc = frame.contentDocument!;
       const target = doc.getElementById('fb')!;
       const states = await window.FV.captureStateVariations(target, ['focus', 'focus-visible']);
-      const fv = states.find((s: { state: string }) => s.state === 'focus-visible');
+      const fv = states.find((s) => s.state === 'focus-visible');
       return {
-        forced: fv.forced,
-        forcedOutline: fv.styles.outline,
+        forced: fv?.forced,
+        forcedOutline: fv?.styles.outline,
         active: document.activeElement?.id,
         frameActive: doc.activeElement === doc.body ? 'body' : doc.activeElement?.id,
         target: window.FV.readFocusVisible(target),
@@ -1040,8 +1001,8 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       const before = window.scrollY;
       const offscreen = target.getBoundingClientRect().top > window.innerHeight;
       const states = await window.FV.captureStateVariations(target, ['focus', 'focus-visible']);
-      const fv = states.find((s: { state: string }) => s.state === 'focus-visible');
-      return { before, offscreen, after: window.scrollY, forced: fv.forced };
+      const fv = states.find((s) => s.state === 'focus-visible');
+      return { before, offscreen, after: window.scrollY, forced: fv?.forced };
     });
     expect(read).toEqual({ before: 0, offscreen: true, after: 0, forced: true });
     await page.close();
@@ -1071,7 +1032,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
         el.blur();
         return {
           direct,
-          entry: states.find((s: { state: string }) => s.state === 'focus').focusVisible,
+          entry: states.find((s) => s.state === 'focus')?.focusVisible,
         };
       } finally {
         Element.prototype.matches = native;

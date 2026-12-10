@@ -13,8 +13,9 @@ import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { computeDiff, describeDiff, hasSignificantChanges } from './semantic-diff';
 import { SemanticSnapshotManager } from './semantic-snapshot';
 import type { SemanticContribution, SemanticSnapshot } from './types';
-import { ChangeTracker, type ChangeTrackerDeps } from './change-tracker';
-import type { ControlSnapshot } from '../control/types';
+import { ChangeTracker } from './change-tracker';
+import { makeControlSnapshot } from '../control/__fixtures__/control-snapshot';
+import { makeSemanticSnapshotManager } from './__fixtures__/semantic-snapshot-manager';
 
 type Envelope<T> = { success: boolean; data?: T; error?: string };
 
@@ -28,13 +29,7 @@ function contribution(
 function snapshotWith(contributions?: Record<string, SemanticContribution>): SemanticSnapshot {
   const snap = new SemanticSnapshotManager({
     contributionSource: () => contributions,
-  }).createSnapshot({
-    timestamp: 0,
-    elements: [],
-    components: [],
-    workflows: [],
-    activeRuns: [],
-  } as unknown as Parameters<SemanticSnapshotManager['createSnapshot']>[0]);
+  }).createSnapshot(makeControlSnapshot());
   return snap;
 }
 
@@ -203,15 +198,14 @@ describe('contribution changes do not hold an action unsettled', () => {
     // every read, while no element changes.
     let tick = 0;
     const tracker = new ChangeTracker({
-      snapshotManager: {
-        createSnapshot: () => snapshotWith({ 'scene:city': contribution(`tick-${tick++}`) }),
-      } as unknown as SemanticSnapshotManager,
+      snapshotManager: makeSemanticSnapshotManager(() =>
+        snapshotWith({ 'scene:city': contribution(`tick-${tick++}`) })
+      ),
       idleDetector: null,
-      createControlSnapshot: () => ({}) as ControlSnapshot,
+      createControlSnapshot: () => makeControlSnapshot(),
       executeElementAction: async () => ({ success: true }),
-      executeNLAction: async () => ({ success: true }),
       refreshElements: () => undefined,
-    } as unknown as ChangeTrackerDeps);
+    });
     const result = await tracker.executeWithDiff({
       elementAction: { elementId: 'save', action: 'click' },
       settleMinStable: 20,

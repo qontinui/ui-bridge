@@ -10,8 +10,8 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { BackgroundObserver, type TimelineCapturePayload } from '../background-observer';
-import type { SemanticSnapshotManager } from '../semantic-snapshot';
-import type { ControlSnapshot } from '../../control/types';
+import { makeSemanticSnapshotManager } from '../__fixtures__/semantic-snapshot-manager';
+import { makeControlSnapshot } from '../../control/__fixtures__/control-snapshot';
 import { scrubContentRequired, verdictOf } from '../../core/redaction';
 import type { AIDiscoveredElement, SemanticSnapshot } from '../types';
 import {
@@ -71,7 +71,7 @@ function snapshot(elements: ElementSpec[], url = 'http://localhost/a'): Semantic
     elementCounts: {},
     elementsTotal: elements.length,
     elementsTruncated: false,
-  } as unknown as SemanticSnapshot;
+  };
 }
 
 describe('BackgroundObserver — concurrent observations', () => {
@@ -83,7 +83,9 @@ describe('BackgroundObserver — concurrent observations', () => {
   /** Run one tick against `snap` at the current clock. */
   async function tickWith(snap: SemanticSnapshot): Promise<void> {
     next = snap;
-    await (observer as unknown as { tick(): Promise<void> }).tick();
+    // Element access reaches the private `tick` with its declared signature
+    // still checked (a rename or signature change fails the typecheck).
+    await observer['tick']();
   }
 
   beforeEach(async () => {
@@ -93,10 +95,8 @@ describe('BackgroundObserver — concurrent observations', () => {
     captures = [];
     observer = new BackgroundObserver(
       {
-        snapshotManager: {
-          createSnapshot: () => next,
-        } as unknown as SemanticSnapshotManager,
-        createControlSnapshot: () => ({}) as ControlSnapshot,
+        snapshotManager: makeSemanticSnapshotManager(() => next),
+        createControlSnapshot: () => makeControlSnapshot(),
         onCapture: async (payload) => {
           captures.push(payload);
         },

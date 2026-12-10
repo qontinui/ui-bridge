@@ -18,6 +18,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCSSCustomProperties, indexCustomProperties } from '../design-inspector';
 
+/** A `StyleSheetList` of `sheets`, in order. */
+function styleSheetList(sheets: CSSStyleSheet[]): StyleSheetList {
+  return Object.assign([...sheets], { item: (index: number) => sheets[index] ?? null });
+}
+
 describe('indexCustomProperties', () => {
   let style: HTMLStyleElement;
   let root: HTMLDivElement;
@@ -122,16 +127,20 @@ describe('indexCustomProperties', () => {
   it('an unreadable (cross-origin) sheet before a readable one does not hide the readable one', () => {
     const card = div('card');
     const readable = style.sheet as CSSStyleSheet;
-    // A cross-origin sheet throws a SecurityError when its rules are read.
-    const crossOrigin = {
-      get cssRules(): CSSRuleList {
-        throw new DOMException('cross-origin stylesheet', 'SecurityError');
-      },
-    } as unknown as CSSStyleSheet;
-    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([
-      crossOrigin,
-      readable,
-    ] as unknown as StyleSheetList);
+    // A real sheet, detached from the document (so jsdom's own style
+    // resolution never reads it), made cross-origin: such a sheet throws a
+    // SecurityError when its rules are read. `document.styleSheets` lists it
+    // ahead of the readable one.
+    const crossOriginStyle = document.createElement('style');
+    document.head.appendChild(crossOriginStyle);
+    const crossOrigin = crossOriginStyle.sheet as CSSStyleSheet;
+    crossOriginStyle.remove();
+    vi.spyOn(crossOrigin, 'cssRules', 'get').mockImplementation(() => {
+      throw new DOMException('cross-origin stylesheet', 'SecurityError');
+    });
+    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(
+      styleSheetList([crossOrigin, readable])
+    );
 
     expect(getCSSCustomProperties(card, indexCustomProperties(document, [card]))).toEqual({
       '--pad': '8px',

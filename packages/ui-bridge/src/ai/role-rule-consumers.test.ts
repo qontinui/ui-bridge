@@ -11,11 +11,23 @@
 import { describe, expect, it } from 'vitest';
 import type { AIDiscoveredElement } from './types';
 import type { DiscoveredElement } from '../control/types';
+import type { ElementState } from '../core/types';
+import { scrubContentRequired, verdictOf } from '../core/redaction';
+import { makeElementState } from '../core/__fixtures__/element-builders';
 import { isNavigationElement } from './navigation-map';
 import { classifyRegionType } from './region-segmentation';
 import { matchElements } from './cross-app-diff';
 import { SearchEngine } from './search-engine';
 import { extractStructuredData } from './table-extraction';
+
+// Text fields are minted through the real §4.6 scrubber with the verdict an
+// element outside any redaction boundary gets, exactly as production mints them.
+const NOT_REDACTED = verdictOf(document.createElement('div'));
+
+/** The eight-field `ElementState` rect of an `x, y, width, height` box. */
+function rect(x: number, y: number, width: number, height: number): ElementState['rect'] {
+  return { x, y, width, height, top: y, right: x + width, bottom: y + height, left: x };
+}
 
 function aiElement(fields: Partial<AIDiscoveredElement>): AIDiscoveredElement {
   return {
@@ -24,17 +36,12 @@ function aiElement(fields: Partial<AIDiscoveredElement>): AIDiscoveredElement {
     tagName: 'div',
     actions: [],
     registered: true,
-    state: {
-      visible: true,
-      enabled: true,
-      focused: false,
-      rect: { x: 100, y: 100, width: 80, height: 30 },
-    },
-    description: '',
+    state: makeElementState({ rect: rect(100, 100, 80, 30) }),
+    description: scrubContentRequired('', NOT_REDACTED),
     aliases: [],
     suggestedActions: [],
     ...fields,
-  } as unknown as AIDiscoveredElement;
+  };
 }
 
 describe('navigation-map isNavigationElement', () => {
@@ -80,19 +87,15 @@ describe('search-engine role inference from the kind', () => {
     return {
       id,
       type,
-      label: id,
+      label: scrubContentRequired(id, NOT_REDACTED),
       tagName,
       actions: ['click'],
       registered: false,
-      state: {
-        visible: true,
-        enabled: true,
-        focused: false,
-        textContent: '',
-        rect: { x: 0, y: 0, width: 100, height: 30 },
-        attributes: {},
-      },
-    } as unknown as DiscoveredElement;
+      state: makeElementState({
+        textContent: scrubContentRequired('', NOT_REDACTED),
+        rect: rect(0, 0, 100, 30),
+      }),
+    };
   }
 
   function roleScore(element: DiscoveredElement, role: string): number | undefined {
@@ -120,13 +123,10 @@ describe('table-extraction extractStructuredData list candidates', () => {
       aiElement({
         id: `opt${i}`,
         role: 'x-custom Option',
-        state: {
-          visible: true,
-          enabled: true,
-          focused: false,
-          textContent: `Option ${i}`,
-          rect: { x: 10, y: 100 + i * 40, width: 80, height: 30 },
-        } as never,
+        state: makeElementState({
+          textContent: scrubContentRequired(`Option ${i}`, NOT_REDACTED),
+          rect: rect(10, 100 + i * 40, 80, 30),
+        }),
       })
     );
     expect(extractStructuredData(items).lists).toHaveLength(1);
