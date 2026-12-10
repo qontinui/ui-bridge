@@ -1,15 +1,17 @@
 /**
- * Registry integration (14): entity rows, the scene component and the `scenes`
+ * Registry integration (20): entity rows, the scene component and the `scenes`
  * snapshot key, in the core registry and through the in-process handlers.
  */
+import { StrictMode, act, useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Mesh } from 'three';
+import { BoxGeometry, Mesh, MeshBasicMaterial } from 'three';
 import type { UIBridgeRegistry } from '@qontinui/ui-bridge';
 import { POSE_A, TenBoxes } from '../fixtures/ten-boxes';
 import { mount, type Mounted } from '../test-support/mount';
-import { Box, Cam, CaptureCanvas } from '../test-support/scene-parts';
+import { Box, Cam, CaptureCanvas, CaptureRuntime } from '../test-support/scene-parts';
 import { SceneBridge } from '../react/SceneBridge';
 import { useSceneEntity } from '../react/useSceneEntity';
+import type { SceneRuntime } from './scene-runtime';
 import type { SceneEntityState, SceneEntry } from '../types';
 
 const NO_PARAMS = { type: 'object', properties: {}, additionalProperties: false };
@@ -39,15 +41,115 @@ function row(m: Mounted, id: string): Record<string, unknown> {
   return found;
 }
 
-/** Entity `x`, whose mesh React replaces under the same hook when `generation` changes. */
-function SwappedBox({ generation, state }: { generation: number; state: SceneEntityState }) {
+/** Receives the ref `useSceneEntity` returned. */
+type RefBox = { current: RefObject<Mesh | null> | null };
+/** Receives a child's own `generation` setter. */
+type SwapBox = { current: ((generation: number) => void) | null };
+
+/** Where a 2-unit box at the origin projects, from `Cam` at z 6 on the fixture canvas. */
+const AT_ORIGIN = { x: 560, y: 320, width: 160, height: 160 };
+
+/** Scene `city` holding `entity`, with its runtime handed to `runtime`. */
+function sceneOf(
+  registry: UIBridgeRegistry,
+  runtime: { current: SceneRuntime | null },
+  entity: ReactNode
+) {
+  return (
+    <>
+      <Cam position={[0, 0, 6]} />
+      <SceneBridge id="city" registry={registry}>
+        <CaptureRuntime into={runtime} />
+        {entity}
+      </SceneBridge>
+    </>
+  );
+}
+
+/** Entity `x` as its element row and its scenes entry read it. */
+function entityX(m: Mounted) {
+  const state = m.registry.getElement('scene:city:x')?.getState();
+  const rect = state?.rect;
+  return {
+    visible: state?.visible,
+    rect: rect && { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+    projectedBounds: m.scene().entities.find((e) => e.id === 'x')?.projectedBounds,
+  };
+}
+
+/** The mesh under the hook ref that `into` holds. */
+function liveMesh(into: RefBox): Mesh {
+  const mesh = into.current?.current;
+  if (!mesh) throw new Error('no mesh under the ref');
+  return mesh;
+}
+
+/**
+ * Entity `x`, whose mesh React replaces under the same hook when `generation`
+ * changes; `into` receives the hook's ref.
+ */
+function SwappedBox({
+  generation,
+  state,
+  into,
+}: {
+  generation: number;
+  state?: SceneEntityState;
+  into: RefBox;
+}) {
   const ref = useSceneEntity<Mesh>({ id: 'x', kind: 'box', label: 'Box x', state });
+  useLayoutEffect(() => {
+    into.current = ref;
+  }, [into, ref]);
   return (
     <mesh key={generation} ref={ref}>
       <boxGeometry args={[2, 2, 2]} />
       <meshBasicMaterial />
     </mesh>
   );
+}
+
+/** Entity `x`, whose mesh is rendered only while `show` holds. */
+function ToggledBox({ show, into }: { show: boolean; into: RefBox }) {
+  const ref = useSceneEntity<Mesh>({ id: 'x', kind: 'box', label: 'Box x' });
+  useLayoutEffect(() => {
+    into.current = ref;
+  }, [into, ref]);
+  return show ? (
+    <mesh ref={ref}>
+      <boxGeometry args={[2, 2, 2]} />
+      <meshBasicMaterial />
+    </mesh>
+  ) : null;
+}
+
+/** Renders a mesh under the ref it is passed, and a new one when its own `generation` changes. */
+function SwappingChild({ ref, swap }: { ref: RefObject<Mesh | null>; swap: SwapBox }) {
+  const [generation, setGeneration] = useState(0);
+  useLayoutEffect(() => {
+    swap.current = setGeneration;
+  }, [swap]);
+  return (
+    <mesh key={generation} ref={ref}>
+      <boxGeometry args={[2, 2, 2]} />
+      <meshBasicMaterial />
+    </mesh>
+  );
+}
+
+/** Entity `x`, which passes its ref to a child that swaps the mesh under it. */
+function ChildSwappedBox({ into, swap }: { into: RefBox; swap: SwapBox }) {
+  const ref = useSceneEntity<Mesh>({ id: 'x', kind: 'box', label: 'Box x' });
+  useLayoutEffect(() => {
+    into.current = ref;
+  }, [into, ref]);
+  return <SwappingChild ref={ref} swap={swap} />;
+}
+
+/** Entity `x` on a `<primitive>`, which R3F rebuilds under the ref when `object` changes. */
+function RebuiltBox({ meshes, generation }: { meshes: Mesh[]; generation: number }) {
+  const ref = useSceneEntity<Mesh>({ id: 'x', kind: 'box', label: 'Box x' });
+  return <primitive ref={ref} object={meshes[generation]} />;
 }
 
 describe('registry integration', () => {
@@ -224,25 +326,142 @@ describe('registry integration', () => {
     expect(enabled(m)).toBe(true);
   });
 
-  it('changes the state of an entity whose mesh was replaced without re-registering it', async () => {
-    const world = (registry: UIBridgeRegistry, generation: number, state: SceneEntityState) => (
-      <>
-        <Cam position={[0, 0, 6]} />
-        <SceneBridge id="city" registry={registry}>
-          <SwappedBox generation={generation} state={state} />
-        </SceneBridge>
-      </>
-    );
+  it('changes the state of an entity whose mesh was replaced, on the new mesh’s row', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: RefBox = { current: null };
+    const world = (registry: UIBridgeRegistry, generation: number, state: SceneEntityState) =>
+      sceneOf(registry, runtime, <SwappedBox generation={generation} state={state} into={into} />);
     const entry = (m: Mounted) => m.scene().entities.find((e) => e.id === 'x')?.state;
     const enabled = (m: Mounted) => (row(m, 'scene:city:x').state as { enabled?: boolean }).enabled;
     const m = await mount((registry) => world(registry, 0, { values: { v: 1 } }));
     mounted.push(m);
-    // A keyed swap puts a new mesh under the hook's ref. The registration does
-    // not run again, so the object the id holds is still the first mesh.
+    // A keyed swap puts a new mesh under the hook's ref, and the id registers
+    // again, to that mesh.
     await m.renderer.update(world(m.registry, 1, { values: { v: 1 } }));
+    expect(runtime.current?.entityOf(liveMesh(into))).toBe('x');
     await m.renderer.update(world(m.registry, 1, { enabled: false, values: { v: 2 } }));
     expect(entry(m)).toEqual({ enabled: false, values: { v: 2 } });
     expect(enabled(m)).toBe(false);
+  });
+
+  it('registers the mesh a key change puts under an entity’s ref, and no longer the one it replaced', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: RefBox = { current: null };
+    const world = (registry: UIBridgeRegistry, generation: number) =>
+      sceneOf(registry, runtime, <SwappedBox generation={generation} into={into} />);
+    const m = await mount((registry) => world(registry, 0));
+    mounted.push(m);
+    const meshes = [liveMesh(into)];
+    // Twice: the second swap replaces the mesh the first one registered.
+    for (const generation of [1, 2]) {
+      await m.renderer.update(world(m.registry, generation));
+      meshes.push(liveMesh(into));
+      expect(entityX(m)).toEqual({ visible: true, rect: AT_ORIGIN, projectedBounds: AT_ORIGIN });
+      expect([
+        runtime.current?.entityOf(meshes[generation]),
+        runtime.current?.entityOf(meshes[generation - 1]),
+      ]).toEqual(['x', null]);
+    }
+    expect(new Set(meshes).size).toBe(3);
+  });
+
+  it('removes an entity’s row and scene entry when its mesh detaches, and registers the mesh that attaches next', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: RefBox = { current: null };
+    const world = (registry: UIBridgeRegistry, show: boolean) =>
+      sceneOf(registry, runtime, <ToggledBox show={show} into={into} />);
+    const m = await mount((registry) => world(registry, true));
+    mounted.push(m);
+    const first = liveMesh(into);
+    expect(runtime.current?.entityOf(first)).toBe('x');
+    await m.renderer.update(world(m.registry, false));
+    expect([
+      m.registry.getElement('scene:city:x'),
+      m.scene().entities.map((e) => e.id),
+      into.current?.current,
+    ]).toEqual([undefined, [], null]);
+    await m.renderer.update(world(m.registry, true));
+    const second = liveMesh(into);
+    expect(entityX(m)).toEqual({ visible: true, rect: AT_ORIGIN, projectedBounds: AT_ORIGIN });
+    expect([runtime.current?.entityOf(second), runtime.current?.entityOf(first)]).toEqual([
+      'x',
+      null,
+    ]);
+  });
+
+  it('registers the mesh a child swaps under the ref the entity passed it', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: RefBox = { current: null };
+    const swap: SwapBox = { current: null };
+    const m = await mount((registry) =>
+      sceneOf(registry, runtime, <ChildSwappedBox into={into} swap={swap} />)
+    );
+    mounted.push(m);
+    const first = liveMesh(into);
+    // The child's own state changes; the entity's props and state do not.
+    await act(async () => swap.current?.(1));
+    const second = liveMesh(into);
+    expect(entityX(m)).toEqual({ visible: true, rect: AT_ORIGIN, projectedBounds: AT_ORIGIN });
+    expect([runtime.current?.entityOf(second), runtime.current?.entityOf(first)]).toEqual([
+      'x',
+      null,
+    ]);
+  });
+
+  it('moves an entity’s row and scene entry with its swapped-in mesh, moved through its ref', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: RefBox = { current: null };
+    const world = (registry: UIBridgeRegistry, generation: number) =>
+      sceneOf(registry, runtime, <SwappedBox generation={generation} into={into} />);
+    const m = await mount((registry) => world(registry, 0));
+    mounted.push(m);
+    await m.renderer.update(world(m.registry, 1));
+    expect(entityX(m)).toEqual({ visible: true, rect: AT_ORIGIN, projectedBounds: AT_ORIGIN });
+    // As a `useFrame` callback animates it: through the hook's `ref.current`.
+    const ref = into.current as RefObject<Mesh | null>;
+    ref.current!.position.x += 1;
+    await m.renderer.advanceFrames(1, 1 / 60);
+    const moved = { x: 640, y: 320, width: 160, height: 160 };
+    expect(entityX(m)).toEqual({ visible: true, rect: moved, projectedBounds: moved });
+  });
+
+  it('registers the live mesh under StrictMode, after mount and after a key change', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: RefBox = { current: null };
+    // `mount()` has no StrictMode option: the tree it renders carries it.
+    // React's dev double-invoke reaches a newly placed subtree only when its
+    // top fiber is a StrictMode or sits under a mounted one. On `mount()`'s
+    // first render that top fiber is R3F's own root provider, so the scene goes
+    // into a StrictMode mounted one commit earlier.
+    const world = (registry: UIBridgeRegistry, generation?: number) => (
+      <StrictMode>
+        {generation !== undefined &&
+          sceneOf(registry, runtime, <SwappedBox generation={generation} into={into} />)}
+      </StrictMode>
+    );
+    const m = await mount((registry) => world(registry));
+    mounted.push(m);
+    await m.renderer.update(world(m.registry, 0));
+    expect(entityX(m)).toEqual({ visible: true, rect: AT_ORIGIN, projectedBounds: AT_ORIGIN });
+    expect(runtime.current?.entityOf(liveMesh(into))).toBe('x');
+    await m.renderer.update(world(m.registry, 1));
+    expect(entityX(m)).toEqual({ visible: true, rect: AT_ORIGIN, projectedBounds: AT_ORIGIN });
+    expect(runtime.current?.entityOf(liveMesh(into))).toBe('x');
+  });
+
+  it('registers the object R3F rebuilds a primitive with when its object changes', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const meshes = [0, 1].map(() => new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial()));
+    const world = (registry: UIBridgeRegistry, generation: number) =>
+      sceneOf(registry, runtime, <RebuiltBox meshes={meshes} generation={generation} />);
+    const m = await mount((registry) => world(registry, 0));
+    mounted.push(m);
+    await m.renderer.update(world(m.registry, 1));
+    expect(entityX(m)).toEqual({ visible: true, rect: AT_ORIGIN, projectedBounds: AT_ORIGIN });
+    expect([runtime.current?.entityOf(meshes[1]), runtime.current?.entityOf(meshes[0])]).toEqual([
+      'x',
+      null,
+    ]);
   });
 
   it("keeps the second scene's entry when the first of two scenes on one registry unmounts", async () => {

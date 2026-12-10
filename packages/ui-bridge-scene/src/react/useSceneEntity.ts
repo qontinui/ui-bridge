@@ -1,17 +1,21 @@
 /**
  * `useSceneEntity`: make a mesh or a group a UI Bridge element.
  *
- * Returns a ref for the object. On mount the object is registered with the
- * nearest `<SceneBridge>` as the element `scene:<sceneId>:<id>`; on unmount
- * the row goes. Each action's `effect` and `paramSchema` are required by the
- * type: an action with no declared safety class would resolve to unknown, and
- * one with no schema would leave an agent guessing its params.
+ * Returns a ref for the object. The object the ref holds is registered with the
+ * nearest `<SceneBridge>` as the element `scene:<sceneId>:<id>` when the ref
+ * attaches, and registered again when another object replaces it (a `key`
+ * change, a conditional, a child swapping its element, or R3F rebuilding the
+ * instance); its row goes when the object detaches or the component unmounts.
+ * `ref.current` is always the live object, so `useFrame` can animate through
+ * it. Each action's `effect` and `paramSchema` are required by the type: an
+ * action with no declared safety class would resolve to unknown, and one with
+ * no schema would leave an agent guessing its params.
  *
  * `state` is the entity's domain state, read from the app state the component
  * renders from (plan 2026-12-06 D12). A render that changes it updates the
  * row in place, never re-registering it.
  */
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useState, type RefObject } from 'react';
 import type { Object3D } from 'three';
 import type { SceneEntityAction, SceneEntityState } from '../types';
 import { useSceneRuntime } from './SceneBridge';
@@ -51,7 +55,28 @@ export function useSceneEntity<T extends Object3D = Object3D>({
   state,
   gpuDriven = false,
 }: UseSceneEntityOptions): RefObject<T | null> {
-  const ref = useRef<T | null>(null);
+  // The object under the ref, as state, so the registration below follows it.
+  // React attaches and detaches an object ref by assigning `ref.current`, and
+  // R3F assigns it itself when it rebuilds the instance (a new `object` on
+  // `<primitive>`, or new `args`), so the setter hears every change of object
+  // wherever the element is rendered. The ref is made once per hook instance,
+  // with `current` an accessor of its own: React warns on a ref object with no
+  // own `current`, and detaches and re-attaches a new ref object on every
+  // commit.
+  const [object, setObject] = useState<T | null>(null);
+  const [ref] = useState((): RefObject<T | null> => {
+    let live: T | null = null;
+    return {
+      get current(): T | null {
+        return live;
+      },
+      set current(next: T | null) {
+        if (next === live) return;
+        live = next;
+        setObject(next);
+      },
+    };
+  });
   const runtime = useSceneRuntime();
 
   // Handlers are read through a box, so a re-render with new closures does
@@ -75,13 +100,7 @@ export function useSceneEntity<T extends Object3D = Object3D>({
   stateBox.current = state;
   const stateKey = valueKey(state);
 
-  // The object the registration below registered, while it stands. The state
-  // effect passes it to `setEntityState`, which changes nothing once another
-  // entity has registered the id.
-  const [registered] = useState(() => ({ current: null as Object3D | null }));
-
   useLayoutEffect(() => {
-    const object = ref.current;
     if (!runtime || !object) return;
     // The fifth slot is only the schema's key; the schema itself is read
     // from `handlers.current` below.
@@ -113,21 +132,19 @@ export function useSceneEntity<T extends Object3D = Object3D>({
         },
       })),
     });
-    registered.current = object;
     return () => {
-      registered.current = null;
       runtime.unregisterEntity(id, object);
     };
-  }, [runtime, id, kind, label, gpuDriven, shape, handlers, stateBox, registered]);
+  }, [runtime, id, kind, label, gpuDriven, shape, handlers, stateBox, object]);
 
-  // Declared after the registration, so on a mount it runs second and finds
-  // the row registered. A changed state only updates the row (D12), and only
-  // while the id holds the object this hook registered.
+  // Declared after the registration, so whenever the object changes it runs
+  // second and finds the row registered. A changed state only updates the row
+  // (D12), and only while the id holds the object this hook registered:
+  // `setEntityState` changes nothing once another entity has registered the id.
   useLayoutEffect(() => {
-    const object = registered.current;
     if (!runtime || !object) return;
     runtime.setEntityState(id, stateBox.current, object);
-  }, [runtime, id, stateKey, stateBox, registered]);
+  }, [runtime, id, object, stateKey, stateBox]);
 
   return ref;
 }

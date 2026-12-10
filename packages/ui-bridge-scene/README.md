@@ -64,6 +64,14 @@ export function City() {
 }
 ```
 
+The object the ref holds is registered when the ref attaches, and registered
+again whenever another object replaces it: a `key` change, a conditional that
+renders another element, a child the ref is passed to swapping its own
+element, or R3F rebuilding the instance (a new `object` on `<primitive>`, or
+new `args`). Its row goes when the object detaches or the component unmounts.
+`ref.current` is always the live object, so a `useFrame` callback can animate
+the entity through it.
+
 Each entity is the element `scene:<sceneId>:<entityId>`. Every action's
 `effect` (`read`, `write` or `destructive`) and `paramSchema` are required.
 
@@ -173,7 +181,9 @@ const ref = useSceneEntity({
 - A render that changes `state` updates the row in place; it never
   re-registers it. An entity given no `state` serves no `state` in its entry.
 - Once another entity registers the same id, the row is that entity's, and
-  the first one's `state` no longer reaches it. Once any other registration
+  the first one's `state` no longer reaches it until the first registers
+  again (its object is replaced, or its `kind`, `label` or actions change):
+  the last registration of an id wins. Once any other registration
   puts a row under the entity's element id, `scene:<sceneId>:<id>`, the
   entity's `state` still reaches its scenes entry, and never that row.
 
@@ -239,8 +249,12 @@ entry serves only `code` and `count`, as it redacts `label` and `kind`:
 
 A declared entity registered after the walk under the same id replaces the
 auto one, and the hook's cleanup leaves it alone; when that declared entity
-unmounts, the id is gone (the auto entity does not come back until the next
-walk). The cleanup removes exactly the objects the walk registered, so a node
+unmounts or its object detaches, the id is gone (the auto entity does not come
+back until the next walk). `useSceneEntity` registers in the render after its
+object attaches, so a declared entity that mounts in the same commit as the
+asset registers after the walk, wherever it sits in the tree, and replaces the
+auto entity rather than being refused.
+The cleanup removes exactly the objects the walk registered, so a node
 moved out of the root afterwards is still removed. `select(object)` overrides
 which nodes are candidates (default: those with a `bridge` key), so the asset
 convention can grow without a release; `cap`, `actions` and `select` are read

@@ -272,7 +272,13 @@ describe('useGltfEntities: refusals', () => {
   });
 
   it('refuses a duplicate of an entity the app declared, leaving the declared one', async () => {
-    const m = await load(town(), { assetId: 'town' }, null, <Box id="plot-2" />);
+    // `useSceneEntity` registers in the render after its mesh attaches, so the
+    // declared entity is registered before the walk only once it has mounted
+    // in an earlier commit than the asset: mount it first, then the asset.
+    const box = <Box id="plot-2" />;
+    const m = await mount((registry) => <City registry={registry} root={null} extraFirst={box} />);
+    mounted.push(m);
+    await m.renderer.update(<City registry={m.registry} root={town()} extraFirst={box} />);
     expect(lastResult?.issues).toEqual([
       { code: 'duplicate_entity_id', id: 'plot-2', path: 'plots.plot-2' },
     ]);
