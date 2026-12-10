@@ -654,8 +654,10 @@ centroids, when no grid ray met it), or `none` (no ray measured it: `hidden`,
 `offscreen`, `sub-pixel`, `unmeasured`).
 
 A shader can draw an entity somewhere its CPU geometry is not: a TSL
-`positionNode`, a vertex shader, GPU skinning or instancing written on the GPU.
-A ray then answers about geometry that is not drawn there. Measured by
+`positionNode`, a vertex shader, or skinning or instance transforms computed on
+the GPU. A ray then answers about geometry that is not drawn there. A standard
+`SkinnedMesh` is not such a case: three.js skins it on the CPU when it is
+raycast, so it is measured where it is drawn and needs no declaration. Measured by
 `src/gpu-driven.smoke.test.ts` on both `WebGPURenderer` legs: a box whose
 `positionNode` moves it 3 world units along x reads `visible` by raycast at its
 undisplaced place, while a [readback](#readback) of that region reads
@@ -674,6 +676,11 @@ Its row reads `visibility: 'unmeasured'`, `visibilityMethod: 'none'` and
 refused `entity_unmeasured` (see [Clicking an entity](#clicking-an-entity)).
 `three.js`'s own `visible = false` still reads `hidden`. A changed declaration
 re-registers the row. `registerEntity` takes the same `gpuDriven` option.
+
+The declaration covers the entity's own row only. Its CPU geometry is still a
+surface for everything else: it still occludes other entities' rays (another
+entity behind its CPU place can read `occluded` by it), and `pick` and recorded
+clicks still answer it at its CPU place, where nothing may be drawn.
 
 **Readback is the arbiter of the region it reads.** It draws the scene with and
 without the entity, shaders and all, and compares the pixels inside the
