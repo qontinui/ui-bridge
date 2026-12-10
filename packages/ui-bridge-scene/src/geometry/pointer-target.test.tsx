@@ -86,6 +86,7 @@ async function city(
       camera: state.camera,
       frame: rt.canvasFrame(),
       nameOf: (o) => rt.nameOf(o),
+      drawnElsewhere: (o) => rt.drawnElsewhere(o),
       domProbe: null,
       viewport: null,
     }),

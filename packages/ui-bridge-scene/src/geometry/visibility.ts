@@ -68,6 +68,12 @@ export interface MeasureContext {
   frame: CanvasFrame;
   /** The name a blocking object is reported by. Never ''. */
   nameOf: (object: Object3D) => string;
+  /**
+   * Whether `object` is not drawn where the CPU has it: it belongs to an
+   * entity declared `gpuDriven`. `castThrough` drops its hits, so it occludes
+   * no other entity and is not its own entity's surface either.
+   */
+  drawnElsewhere: (object: Object3D) => boolean;
   /** The DOM hit-test, or `null` where there is no layout. */
   domProbe: DomProbe | null;
   /**
@@ -114,7 +120,7 @@ export function classifyPoint(
   sy: number,
   raycaster: Raycaster
 ): PointResult {
-  const hits = castThrough(ctx.scene, ctx.camera, ctx.frame, sx, sy, raycaster);
+  const hits = castThrough(ctx.scene, ctx.camera, ctx.frame, sx, sy, raycaster, ctx.drawnElsewhere);
   const ownHit = hits.find((hit) => isWithin(hit.object, root));
   if (!ownHit) return { kind: 'miss' };
   const otherHit = hits.find((hit) => !isWithin(hit.object, root) && occludes(hit.object));

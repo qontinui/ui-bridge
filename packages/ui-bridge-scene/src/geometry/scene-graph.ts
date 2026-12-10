@@ -101,6 +101,11 @@ export function updateWorld(scene: Object3D, camera: Camera): void {
  * The surfaces a ray from the camera through canvas point (`sx`, `sy`) meets,
  * nearest first. Only what the camera renders counts: the camera's layers,
  * and nothing nearer than its near plane.
+ *
+ * `drawnElsewhere`, when given, names geometry that is not drawn where the
+ * CPU has it (the CPU geometry of an entity the app declared `gpuDriven`): its
+ * hits are dropped, so the ray passes through it to the next surface. No
+ * reader sees it as a surface: it occludes nothing and is never picked.
  */
 export function castThrough(
   scene: Object3D,
@@ -108,7 +113,8 @@ export function castThrough(
   frame: CanvasFrame,
   sx: number,
   sy: number,
-  raycaster: Raycaster = new Raycaster()
+  raycaster: Raycaster = new Raycaster(),
+  drawnElsewhere?: (object: Object3D) => boolean
 ): Intersection[] {
   const ndc = new Vector2((sx / frame.width) * 2 - 1, -((sy / frame.height) * 2 - 1));
   raycaster.setFromCamera(ndc, camera);
@@ -123,5 +129,7 @@ export function castThrough(
     raycaster.near = 0;
     raycaster.far = far - near;
   }
-  return raycaster.intersectObject(scene, true).filter((hit) => isSurface(hit.object));
+  return raycaster
+    .intersectObject(scene, true)
+    .filter((hit) => isSurface(hit.object) && !drawnElsewhere?.(hit.object));
 }

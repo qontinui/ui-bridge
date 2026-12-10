@@ -635,6 +635,7 @@ export class SceneRuntime implements MountedScene {
         (o) => this.entityOf(o),
         {
           throughMarked: true,
+          drawnElsewhere: (o: Object3D) => this.drawnElsewhere(o),
           aimed:
             aim && root
               ? { entityId: aim.entityId, owns: (o: Object3D) => isWithin(o, root) }
@@ -657,6 +658,18 @@ export class SceneRuntime implements MountedScene {
       if (id !== undefined && this.entities.get(id)?.object === o) return id;
     }
     return null;
+  }
+
+  /**
+   * Whether `object` is not drawn where the CPU has it: the registered entity
+   * it belongs to (`entityOf`, the nearest) is declared `gpuDriven`. Its hits
+   * are dropped from every ray (`castThrough`): it occludes no other entity,
+   * and `pick` and the point resolver pass through it. An undeclared entity
+   * inside a declared group is its own owner and still counts.
+   */
+  drawnElsewhere(object: Object3D): boolean {
+    const id = this.entityOf(object);
+    return id !== null && this.entities.get(id)?.gpuDriven === true;
   }
 
   /** How a blocking object is named: its registered id, then its `name`, then its `type`. */
@@ -725,6 +738,7 @@ export class SceneRuntime implements MountedScene {
       camera: view.camera,
       frame,
       nameOf: (o: Object3D) => this.nameOf(o),
+      drawnElsewhere: (o: Object3D) => this.drawnElsewhere(o),
       domProbe: this.domProbe(view),
       viewport: browserViewport(view.canvas),
     };
@@ -1029,8 +1043,14 @@ export class SceneRuntime implements MountedScene {
           const y = finiteParam(params, 'y');
           const view = this.view();
           updateWorld(view.scene, view.camera);
-          return pickAt(view.scene, view.camera, this.canvasFrame(view), x, y, (o) =>
-            this.entityOf(o)
+          return pickAt(
+            view.scene,
+            view.camera,
+            this.canvasFrame(view),
+            x,
+            y,
+            (o) => this.entityOf(o),
+            { drawnElsewhere: (o: Object3D) => this.drawnElsewhere(o) }
           );
         },
       },

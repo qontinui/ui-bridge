@@ -23,6 +23,14 @@
  * surface is under the point and no nearer surface of anything else occludes
  * it (`classifyPoint`'s rule), whether or not its own surface is marked.
  * Elsewhere the rules above apply.
+ *
+ * With `drawnElsewhere`, the CPU geometry of an entity declared `gpuDriven`
+ * is not a surface at all: every rule above reads the hits `castThrough` has
+ * already dropped it from, so the ray falls through to the next surface (the
+ * entity behind, the ground, or the sky) and that answers. Where the entity is
+ * actually drawn, the ray meets whatever is there instead; attributing those
+ * points to it needs an id-buffer pass. The scene's `pick` action and its point
+ * resolver both pass it.
  */
 import type { Camera, Object3D } from 'three';
 import { SceneActionRefusal } from '../registry/refusal';
@@ -44,6 +52,8 @@ export function pickAt(
   options: {
     throughMarked?: boolean;
     aimed?: { entityId: string; owns: (object: Object3D) => boolean };
+    /** Geometry not drawn where the CPU has it (`castThrough`): passed through. */
+    drawnElsewhere?: (object: Object3D) => boolean;
   } = {}
 ): PickResult {
   const sx = x - frame.left;
@@ -55,7 +65,7 @@ export function pickAt(
       { x, y }
     );
   }
-  const hits = castThrough(scene, camera, frame, sx, sy);
+  const hits = castThrough(scene, camera, frame, sx, sy, undefined, options.drawnElsewhere);
   let hit = hits[0];
   let entityId = hit ? entityOf(hit.object) : null;
   const aimed = options.aimed;
