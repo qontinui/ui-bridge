@@ -13,9 +13,11 @@
  * 90-degree fov looking at the origin (80 CSS px per world unit at depth 5).
  */
 import type { ReactNode } from 'react';
+import type { Mesh } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UIBridgeRegistry } from '@qontinui/ui-bridge';
 import { SceneBridge } from '../react/SceneBridge';
+import { useSceneEntity } from '../react/useSceneEntity';
 import type { SceneRuntime } from '../registry/scene-runtime';
 import { mount, type Mounted } from '../test-support/mount';
 import { AwayPlane, Box, Cam, CaptureRuntime, DiagonalBars } from '../test-support/scene-parts';
@@ -49,6 +51,31 @@ function rig(children: ReactNode, runtime?: { current: SceneRuntime | null }) {
         {children}
       </SceneBridge>
     </>
+  );
+}
+
+/**
+ * The 2 x 2 x 2 box at the origin, registered the way an app registers one,
+ * with its `gpuDriven` declaration (default: declared).
+ */
+function ShaderBox({
+  gpuDriven = true,
+  visible = true,
+}: {
+  gpuDriven?: boolean;
+  visible?: boolean;
+}) {
+  const ref = useSceneEntity<Mesh>({
+    id: 'shader-moved',
+    kind: 'box',
+    label: 'Shader-moved box',
+    gpuDriven,
+  });
+  return (
+    <mesh ref={ref} visible={visible}>
+      <boxGeometry args={[2, 2, 2]} />
+      <meshBasicMaterial />
+    </mesh>
   );
 }
 
@@ -123,7 +150,7 @@ describe('visibilityMethod', () => {
 describe('gpuDriven', () => {
   it('reads a declared entity in plain view unmeasured by no ray, keeping its CPU bounds, and never raycasts it', async () => {
     const runtime: { current: SceneRuntime | null } = { current: null };
-    mounted = await mount(rig(<Box id="shader-moved" gpuDriven />, runtime), RIG);
+    mounted = await mount(rig(<ShaderBox />, runtime), RIG);
     const rt = runtime.current as SceneRuntime | null;
     if (!rt) throw new Error('the scene did not mount');
 
@@ -153,7 +180,7 @@ describe('gpuDriven', () => {
 
   it('raycasts the same entity undeclared (the control: the spy sees its rays)', async () => {
     const runtime: { current: SceneRuntime | null } = { current: null };
-    mounted = await mount(rig(<Box id="shader-moved" />, runtime), RIG);
+    mounted = await mount(rig(<ShaderBox gpuDriven={false} />, runtime), RIG);
     const rt = runtime.current as SceneRuntime | null;
     if (!rt) throw new Error('the scene did not mount');
     await Promise.resolve();
@@ -163,7 +190,7 @@ describe('gpuDriven', () => {
   });
 
   it('still reads a declared entity hidden when three.js hides it', async () => {
-    mounted = await mount(rig(<Box id="shader-moved" gpuDriven visible={false} />), RIG);
+    mounted = await mount(rig(<ShaderBox visible={false} />), RIG);
     const e = entity(mounted, 'shader-moved');
     expect([e.visibility, e.visibilityMethod, e.gpuDriven, e.projectedBounds]).toEqual([
       'hidden',
@@ -174,16 +201,16 @@ describe('gpuDriven', () => {
   });
 
   it('re-registers the row when the declaration changes, and the reading follows it', async () => {
-    mounted = await mount(rig(<Box id="shader-moved" />), RIG);
+    mounted = await mount(rig(<ShaderBox gpuDriven={false} />), RIG);
     expect(entity(mounted, 'shader-moved').visibility).toBe('visible');
-    await mounted.renderer.update(rig(<Box id="shader-moved" gpuDriven />)(mounted.registry));
+    await mounted.renderer.update(rig(<ShaderBox />)(mounted.registry));
     const declared = entity(mounted, 'shader-moved');
     expect([declared.visibility, declared.visibilityMethod, declared.gpuDriven]).toEqual([
       'unmeasured',
       'none',
       true,
     ]);
-    await mounted.renderer.update(rig(<Box id="shader-moved" />)(mounted.registry));
+    await mounted.renderer.update(rig(<ShaderBox gpuDriven={false} />)(mounted.registry));
     const undeclared = entity(mounted, 'shader-moved');
     expect([undeclared.visibility, undeclared.visibilityMethod, 'gpuDriven' in undeclared]).toEqual(
       ['visible', 'raycast-grid', false]
