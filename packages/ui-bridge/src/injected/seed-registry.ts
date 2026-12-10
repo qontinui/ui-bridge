@@ -40,7 +40,7 @@ import {
 import { IMAGE_SLOT_ATTR } from '../react/media-capture';
 import { isInspectorPanelNode, withoutInspectorPanelRecords } from '../core/inspector-panel';
 import { composedAncestry, opacityBlockers } from '../core/composed-tree';
-import { isGeometryElement } from '../core/geometry-element';
+import { holdsOwnDomRow, isGeometryElement } from '../core/geometry-element';
 import { visibilityPassOpacityMemo, withVisibilityPass } from '../core/element-state';
 import { createBlockerWatch, isFadeEnd, type BlockerWatch } from '../react/blocker-watch';
 import {
@@ -132,7 +132,9 @@ interface RowIndex {
   /**
    * The id of a live row that holds `element`: each row the index has seen
    * holding it is checked against the registry, so when one is removed
-   * during the seed another that still holds the node answers.
+   * during the seed another that still holds the node answers. The check is
+   * core's `holdsOwnDomRow`, so an id a geometry row has since taken over
+   * answers for no node.
    */
   holding(element: HTMLElement): string | undefined;
   /** Every id a row holds now: the ids the interactive pass derives avoid them. */
@@ -154,7 +156,7 @@ function createRowIndex(registry: UIBridgeRegistry): RowIndex {
   };
   const holding = (element: HTMLElement): string | undefined => {
     for (const id of rowsOf.get(element) ?? []) {
-      if (registry.getElement(id)?.element === element) return id;
+      if (holdsOwnDomRow(registry, id, element)) return id;
     }
     return undefined;
   };
@@ -230,11 +232,12 @@ function seedWithIndex(
   let registered = 0;
   for (const item of scanned) {
     const heldId = tracked?.get(item.element);
-    if (heldId !== undefined && registry.getElement(heldId)?.element === item.element) {
-      // This seeder's own row. One seeded as content that has since become
-      // interactive (a <th> a table plugin gave a tabindex) is promoted: a
-      // content row has no actions, so left alone it could never be clicked.
-      // Anything else this element holds stays as it is.
+    if (heldId !== undefined && holdsOwnDomRow(registry, heldId, item.element)) {
+      // This seeder's own row (a geometry row under its id is not: its
+      // `element` is a host it shares). One seeded as content that has since
+      // become interactive (a <th> a table plugin gave a tabindex) is
+      // promoted: a content row has no actions, so left alone it could never
+      // be clicked. Anything else this element holds stays as it is.
       if (registry.getElement(heldId)?.category !== 'content') continue;
       registry.unregisterElement(heldId, undefined, item.element);
       tracked?.delete(item.element);
@@ -300,7 +303,7 @@ function seedWithIndex(
   const isRegistered = (el: HTMLElement): boolean => {
     const heldId = tracked?.get(el);
     if (heldId !== undefined) {
-      if (registry.getElement(heldId)?.element === el) return true;
+      if (holdsOwnDomRow(registry, heldId, el)) return true;
       tracked?.delete(el);
     }
     return rowHolding(el) !== undefined;
@@ -316,7 +319,7 @@ function seedWithIndex(
   // map, any row), and the images the pass refused for that.
   const heldByAnother = (el: HTMLElement): boolean => {
     const heldId = tracked?.get(el);
-    const own = heldId !== undefined && registry.getElement(heldId)?.element === el;
+    const own = heldId !== undefined && holdsOwnDomRow(registry, heldId, el);
     return !own && rowHolding(el) !== undefined;
   };
   const heldElsewhere: HTMLElement[] = [];

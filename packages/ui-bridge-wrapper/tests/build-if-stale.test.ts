@@ -9,9 +9,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import {
+  REPO_ROOT,
+  UI_BRIDGE,
   buildIfStale,
   buildTimeoutMs,
   staleReason,
@@ -114,6 +116,59 @@ describe('staleReason (test-support/build-if-stale.mjs)', () => {
     expect(staleReason({ ...step(dir), extraInputs: ['scripts/copy.mjs'] })).toMatch(
       /newer than its oldest output/
     );
+  });
+
+  // Every file another package's tests load from core's dist: what each import
+  // (or `require`) of core outside it resolves to through core's `exports`, and
+  // each file such a test reads by path.
+  it.each([
+    ['dist/index.mjs', 'ui-bridge-scene: `@qontinui/ui-bridge`'],
+    ['dist/server/handlers.mjs', 'ui-bridge-scene: `@qontinui/ui-bridge/server/handlers`'],
+    ['dist/index.d.ts', 'ui-bridge-scene: the declarations its build reads'],
+    [
+      'dist/injected/bundle.global.js',
+      'ui-bridge-wrapper: the injected runtime; ui-bridge-scene: the same file, by path',
+    ],
+    ['dist/ai/index.mjs', 'ui-bridge-server and e2e: `@qontinui/ui-bridge/ai`'],
+    ['dist/core/index.mjs', 'ui-bridge-server: `@qontinui/ui-bridge/core`'],
+    ['dist/diagnostics/index.mjs', 'ui-bridge-server: `@qontinui/ui-bridge/diagnostics`'],
+    ['dist/observation/index.mjs', 'ui-bridge-server: `@qontinui/ui-bridge/observation`'],
+    ['dist/server/index.mjs', 'ui-bridge-server: `@qontinui/ui-bridge/server`'],
+    ['dist/specs/index.mjs', 'ui-bridge-native: an import of `@qontinui/ui-bridge/specs`'],
+    ['dist/specs/index.js', 'ui-bridge-native: a `require` of `@qontinui/ui-bridge/specs`'],
+  ])('UI_BRIDGE is stale when %s (%s) is older than a source', (rel) => {
+    const dir = fakePackage();
+    const core = { ...UI_BRIDGE, dir };
+    // `rel` is written whether or not the step lists it, so a list without it
+    // reads fresh below instead of failing on a missing file.
+    for (const out of new Set([...UI_BRIDGE.outputs, rel])) {
+      mkdirSync(dirname(join(dir, out)), { recursive: true });
+      writeFileSync(join(dir, out), 'built');
+      at(join(dir, out), 90);
+    }
+    at(join(dir, 'src', 'index.ts'), 75); // older than every output (+90)
+    expect(staleReason(core)).toBeNull();
+    // A partial rebuild refreshed every output but `rel`.
+    at(join(dir, rel), 60);
+    expect(staleReason(core)).toMatch(/newer than its oldest output/);
+  });
+
+  // This checks the outputs against `exports` only. `exports` also names files
+  // core's build never writes (the five `dist/native/**/index.d.ts`, since the
+  // native tsup config sets `dts: false`, and `./package.json`), so an output
+  // the build never writes passes here. What catches one is buildIfStale's
+  // re-check after the build (test-support/build-if-stale.mjs), which throws
+  // "still stale after its build": that fails the global setups of the scene and
+  // wrapper suites, and the scene's mutation check, which build UI_BRIDGE.
+  it("every UI_BRIDGE output is an exports target of core's package.json", () => {
+    const pkg = JSON.parse(readFileSync(join(REPO_ROOT, UI_BRIDGE.dir, 'package.json'), 'utf8'));
+    const targets = new Set<string>();
+    const collect = (value: unknown): void => {
+      if (typeof value === 'string') targets.add(value.replace(/^\.\//, ''));
+      else if (value !== null && typeof value === 'object') Object.values(value).forEach(collect);
+    };
+    collect(pkg.exports);
+    expect(UI_BRIDGE.outputs.filter((rel) => !targets.has(rel))).toEqual([]);
   });
 });
 

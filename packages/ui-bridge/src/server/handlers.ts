@@ -1684,7 +1684,9 @@ export function createHandlers(
         const container = document.querySelector(scope);
         if (!container) return null;
 
-        // Collect IDs of all registered elements inside this container
+        // Collect IDs of all registered elements inside this container. A
+        // geometry row's `element` is the host it is drawn in: an entity lies in
+        // every scope that holds its host, as a node inside the host does.
         const ids = new Set<string>();
         const allElements = registry.getAllElements() as Array<{
           id: string;
@@ -2163,6 +2165,8 @@ export function createHandlers(
         if (!element) {
           return liftInnerFailure(elementNotFound(id, `Element ${id} not found`));
         }
+        // A geometry row's `element` is the host it is drawn in, not a node of
+        // its own: an entity whose host has detached is gone with it.
         if (!element.element?.isConnected) {
           return liftInnerFailure(elementNotFound(id, `DOM element for ${id} not found`));
         }

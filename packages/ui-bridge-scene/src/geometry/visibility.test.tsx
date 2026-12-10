@@ -1,6 +1,7 @@
 /**
- * Visibility (14): three-state visibility from raycasts, the centroid
- * fallback, `unmeasured`, occluder naming, and the element rows' mapping.
+ * Visibility (22): three-state visibility from raycasts, the centroid
+ * fallback, `unmeasured`, occluder naming, see-through marking, and the
+ * element rows' mapping.
  *
  * The bespoke rig: an 800 x 800 canvas, a perspective camera at z = 6 with a
  * 90-degree fov looking at the origin (80 CSS px per world unit at depth 5).
@@ -259,7 +260,7 @@ describe('visibility', () => {
     ]);
   });
 
-  it('never lets a translucent pane occlude: an entity behind glass reads visible', async () => {
+  it('lets an unmarked transparent pane occlude, whatever its opacity, and names it', async () => {
     mounted = await mount(
       rig(
         <>
@@ -272,29 +273,61 @@ describe('visibility', () => {
       ),
       RIG
     );
-    const glass = entity(mounted, 'rig', 'behind-glass');
-    expect([glass.visibility, glass.occludedBy, glass.occludedPct]).toEqual([
-      'visible',
-      undefined,
-      undefined,
-    ]);
+    const e = entity(mounted, 'rig', 'behind-glass');
+    expect([e.visibility, e.occludedBy, e.occludedPct]).toEqual(['occluded', 'glass', 100]);
   });
 
-  it('still lets a transparent material at full opacity occlude', async () => {
+  it('sees through a pane marked userData.occludes = false: the entity behind reads visible', async () => {
     mounted = await mount(
       rig(
         <>
-          <Box id="target" />
-          <mesh name="clear-coat" position={[0, 0, 3]}>
+          <Box id="behind-glass" />
+          <mesh name="glass" position={[0, 0, 3]} userData={{ occludes: false }}>
             <boxGeometry args={[4, 4, 0.1]} />
-            <meshBasicMaterial transparent opacity={1} />
+            <meshBasicMaterial transparent opacity={0.3} />
           </mesh>
         </>
       ),
       RIG
     );
-    const e = entity(mounted, 'rig', 'target');
-    expect([e.visibility, e.occludedBy]).toEqual(['occluded', 'clear-coat']);
+    const e = entity(mounted, 'rig', 'behind-glass');
+    expect([e.visibility, e.occludedBy, e.occludedPct]).toEqual(['visible', undefined, undefined]);
+  });
+
+  it('lets one mark on a group cover every mesh under it, at any depth', async () => {
+    // The pane is a child of the marked group and covers the whole entity;
+    // the sash bar is a grandchild and covers its middle row of grid points.
+    mounted = await mount(
+      rig(
+        <>
+          <Box id="behind-window" />
+          <group name="window" userData={{ occludes: false }}>
+            <mesh name="pane" position={[0, 0, 3]}>
+              <boxGeometry args={[4, 4, 0.1]} />
+              <meshBasicMaterial transparent opacity={0.3} />
+            </mesh>
+            <group name="sash">
+              <mesh name="sash-bar" position={[0, 0, 3.1]}>
+                <boxGeometry args={[4, 0.3, 0.1]} />
+                <meshBasicMaterial />
+              </mesh>
+            </group>
+          </group>
+        </>
+      ),
+      RIG
+    );
+    const e = entity(mounted, 'rig', 'behind-window');
+    expect([e.visibility, e.occludedBy, e.occludedPct]).toEqual(['visible', undefined, undefined]);
+  });
+
+  it('still measures a marked entity in its own right: visible, with a projected rect', async () => {
+    mounted = await mount(rig(<MarkedGlassBox id="glass-box" />), RIG);
+    const e = entity(mounted, 'rig', 'glass-box');
+    expect([e.visibility, e.projectedBounds]).toEqual([
+      'visible',
+      { x: 320, y: 320, width: 160, height: 160 },
+    ]);
   });
 
   it('gives zero entities an empty list and no element rows', async () => {
@@ -356,6 +389,17 @@ function AwayPlane() {
     <mesh ref={ref} rotation={[0, Math.PI, 0]}>
       <planeGeometry args={[2, 2]} />
       <meshBasicMaterial />
+    </mesh>
+  );
+}
+
+/** A registered 2 x 2 x 2 glass box whose own mesh is marked not to occlude. */
+function MarkedGlassBox({ id }: { id: string }) {
+  const ref = useSceneEntity<Mesh>({ id, kind: 'glass', label: `Glass ${id}` });
+  return (
+    <mesh ref={ref} userData={{ occludes: false }}>
+      <boxGeometry args={[2, 2, 2]} />
+      <meshBasicMaterial transparent opacity={0.3} />
     </mesh>
   );
 }

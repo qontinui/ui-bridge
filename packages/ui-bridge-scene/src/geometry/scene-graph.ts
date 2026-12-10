@@ -38,10 +38,11 @@ function materialVisible(object: Object3D): boolean {
 }
 
 /**
- * Whether `object` draws an opaque surface a ray can stop at: a mesh (plain,
- * instanced, skinned) that is visible with a visible material. Lines, points
- * and helpers do not occlude: a ray's line threshold is a whole world unit,
- * which would make every grid helper an occluder.
+ * Whether `object` draws a surface a ray can stop at: a mesh (plain,
+ * instanced, skinned) that is visible with a visible material, whatever the
+ * material's opacity. Lines, points and helpers do not occlude: a ray's line
+ * threshold is a whole world unit, which would make every grid helper an
+ * occluder.
  */
 export function isSurface(object: Object3D): boolean {
   return (
@@ -52,22 +53,25 @@ export function isSurface(object: Object3D): boolean {
 }
 
 /**
- * Whether `object` lets light through: every visible material it draws with is
- * `transparent` with `opacity < 1` (glass, a tinted pane). A translucent
- * surface still counts as an entity's OWN surface, so a glass entity can be
- * measured and picked, but it never occludes another entity: what is behind
- * glass can be seen.
+ * Whether `object` occludes what is behind it. Every surface does, whatever
+ * its material: a transparent pane too, as in the DOM, where `elementFromPoint`
+ * returns a translucent overlay whatever its opacity. The app opts a surface
+ * out by marking it, or any ancestor, `userData.occludes = false` (in R3F,
+ * `userData={{ occludes: false }}`): glass, foliage. Only the boolean `false`
+ * opts out; a missing key, `true` or any other value occludes.
+ *
+ * The marker is read by `classifyPoint`, for visibility and the pointer
+ * verbs' target, and by `pickAt` with `throughMarked`, for the scene's point
+ * resolver (what the interaction recorder attributes a click to). A marked
+ * object is still an entity's own surface, so a marked entity is measured like
+ * any other, and `pick` does not read it: the nearest surface under a point is
+ * picked, marked or not.
  */
-export function isTranslucent(object: Object3D): boolean {
-  const material = (object as { material?: unknown }).material;
-  if (material === undefined || material === null) return false;
-  const list = (Array.isArray(material) ? material : [material]).filter(
-    (m) => (m as { visible?: boolean }).visible !== false
-  ) as Array<{ transparent?: boolean; opacity?: number }>;
-  return (
-    list.length > 0 &&
-    list.every((m) => m.transparent === true && typeof m.opacity === 'number' && m.opacity < 1)
-  );
+export function occludes(object: Object3D): boolean {
+  for (let o: Object3D | null = object; o; o = o.parent) {
+    if ((o.userData as { occludes?: unknown } | undefined)?.occludes === false) return false;
+  }
+  return true;
 }
 
 /** True when `object` is `root` or one of its descendants. */

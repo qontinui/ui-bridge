@@ -10,11 +10,12 @@
  *   fold. Its `projectedBounds` are kept: they were measured.
  * - Otherwise a 5 x 5 grid of points (cell centres) is laid over the projected
  *   rect, one ray per point. A ray that misses the entity is not counted,
- *   whatever it hits: the ground behind a box is not an occluder. A ray that
- *   meets another opaque surface nearer than the entity is blocked by it. A
- *   translucent surface (every material `transparent` with `opacity < 1`,
- *   `isTranslucent`) never blocks: an entity behind glass is visible.
- *   Otherwise the point is visible.
+ *   whatever it hits: the ground behind a box is not an occluder. The first
+ *   surface a ray meets in front of the entity occludes it, whatever its
+ *   material (a transparent pane too, as in the DOM), unless it or an ancestor
+ *   is marked `userData.occludes = false` (`occludes`): a marked surface is
+ *   seen through, and the next surface in front decides. Otherwise the point
+ *   is visible.
  * - When no grid ray meets the entity (a silhouette thinner than the grid
  *   spacing), rays are cast again through the centroids of its triangles.
  * - When none of those meets it either, the entity is `unmeasured`: nothing was
@@ -36,8 +37,8 @@ import {
   castThrough,
   effectivelyVisible,
   isSurface,
-  isTranslucent,
   isWithin,
+  occludes,
   type CanvasFrame,
 } from './scene-graph';
 
@@ -109,7 +110,7 @@ export function classifyPoint(
   const hits = castThrough(ctx.scene, ctx.camera, ctx.frame, sx, sy, raycaster);
   const ownHit = hits.find((hit) => isWithin(hit.object, root));
   if (!ownHit) return { kind: 'miss' };
-  const otherHit = hits.find((hit) => !isWithin(hit.object, root) && !isTranslucent(hit.object));
+  const otherHit = hits.find((hit) => !isWithin(hit.object, root) && occludes(hit.object));
   const blocked = otherHit !== undefined && otherHit.distance < ownHit.distance; // MUTATION-SITE: occluder-filter
   return blocked && otherHit ? { kind: 'blocked', by: otherHit.object } : { kind: 'visible' };
 }

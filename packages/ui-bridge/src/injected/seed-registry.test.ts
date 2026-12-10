@@ -10,10 +10,11 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { UIBridgeRegistry, setGlobalRegistry } from '../core/registry';
+import { isGeometryElement } from '../core/geometry-element';
 import { executeCommand } from '../react/commandHandlers';
 import { seedRegistryFromDom, observeAndSeed } from './seed-registry';
 import { bridgeAccessOver } from './bridge-access';
-import { makeImage } from '../react/__tests__/media-fixture';
+import { makeImage, stubBox } from '../react/__tests__/media-fixture';
 
 function setBody(html: string): void {
   document.body.innerHTML = html;
@@ -89,6 +90,110 @@ describe('seedRegistryFromDom', () => {
     const ids = registry.getAllElements().map((e) => e.id);
     expect(new Set(ids).size).toBe(ids.length); // all unique
     expect(ids.length).toBe(2);
+  });
+
+  it.each([
+    ['interactive', `<canvas role="button" aria-label="Map" tabindex="0"></canvas>`],
+    // jsdom lays nothing out: the box is stubbed, as the media tests below do.
+    ['media', `<canvas></canvas>`],
+  ])(
+    'gives a canvas its %s row back once a geometry row takes the id the seeder gave it',
+    (category, markup) => {
+      setBody(markup);
+      const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+      stubBox(canvas, 300, 150);
+      const registry = new UIBridgeRegistry();
+      const tracked = new Map<HTMLElement, string>();
+      seedRegistryFromDom(registry, document.body, { tracked });
+      const seeded = tracked.get(canvas);
+      if (seeded === undefined) throw new Error('the first seed gave the canvas no row');
+      expect(registry.getElement(seeded)?.category).toBe(category);
+      // A geometry row (an entity drawn in the canvas) takes that id: its
+      // `element` is the canvas it is drawn in, but the row is the entity's.
+      registry.registerElement(seeded, canvas, {
+        geometry: () => ({ rect: null, visible: false, inViewport: false }),
+      });
+
+      const reseed = seedRegistryFromDom(registry, document.body, { tracked });
+
+      const own = registry
+        .getAllElements()
+        .filter((e) => e.element === canvas && !isGeometryElement(e))
+        .map((e) => [e.id, e.category]);
+      expect(reseed.registered).toBe(1);
+      expect(own).toEqual([[tracked.get(canvas), category]]);
+      expect(isGeometryElement(registry.getElement(seeded))).toBe(true);
+    }
+  );
+
+  it('reads no id a geometry row takes over during the seed as the canvas’s own row', () => {
+    setBody(`<button>Go</button><canvas role="button" aria-label="Map" tabindex="0"></canvas>`);
+    const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+    const registry = new UIBridgeRegistry();
+    // Another registrar's row for the canvas, which the seed's row index reads
+    // as it begins.
+    registry.registerElement('map', canvas, { label: 'Map' });
+    // Hearing the seeder register the button, a listener registers a geometry
+    // row (an entity drawn in the canvas) under that row's id.
+    const off = registry.on<{ id: string }>('element:registered', (event) => {
+      if (registry.getElement(event.data.id)?.element.tagName !== 'BUTTON') return;
+      registry.registerElement('map', canvas, {
+        geometry: () => ({ rect: null, visible: false, inViewport: false }),
+      });
+    });
+    try {
+      seedRegistryFromDom(registry, document.body);
+    } finally {
+      off();
+    }
+
+    const own = registry
+      .getAllElements()
+      .filter((e) => e.element === canvas && !isGeometryElement(e));
+    expect(isGeometryElement(registry.getElement('map'))).toBe(true);
+    expect(own.length).toBe(1);
+  });
+
+  it('reads an image again in the same seed once a listener removes the peer row that held it, when an entity took the id the seeder gave it', () => {
+    setBody('<div id="app"></div>');
+    const app = document.getElementById('app') as HTMLElement;
+    const image = makeImage({ alt: 'Logo', src: '/logo.png', natural: [100, 100], parent: app });
+    const registry = new UIBridgeRegistry();
+    const tracked = new Map<HTMLElement, string>();
+    seedRegistryFromDom(registry, app, { tracked });
+    const seeded = tracked.get(image);
+    if (seeded === undefined) throw new Error('the first seed gave the image no row');
+    // An entity takes the image's id and a peer registers a row of its own for
+    // it. Hidden, it is refused by the media gate before the gate asks who
+    // holds it, so the seeder still maps it to the entity's id when the pass
+    // asks whether another registrar's row is why it was refused.
+    registry.registerElement(seeded, image, {
+      geometry: () => ({ rect: null, visible: false, inViewport: false }),
+    });
+    registry.registerElement('peer-image', image, { label: 'Peer' });
+    image.setAttribute('aria-hidden', 'true');
+    // A later image, whose registration unhides it and removes the peer's row.
+    const later = makeImage({ alt: 'Later', src: '/later.png', natural: [100, 100], parent: app });
+    let fired = false;
+    const off = registry.on<{ id: string }>('element:registered', (event) => {
+      if (fired || registry.getElement(event.data.id)?.element !== later) return;
+      fired = true;
+      image.removeAttribute('aria-hidden');
+      registry.unregisterElement('peer-image', undefined, image);
+    });
+    try {
+      seedRegistryFromDom(registry, app, { tracked });
+    } finally {
+      off();
+    }
+
+    const own = registry
+      .getAllElements()
+      .filter((e) => e.element === image && !isGeometryElement(e))
+      .map((e) => [e.id, e.category]);
+    expect(fired).toBe(true);
+    expect(own).toEqual([[tracked.get(image), 'media']]);
+    expect(isGeometryElement(registry.getElement(seeded))).toBe(true);
   });
 });
 

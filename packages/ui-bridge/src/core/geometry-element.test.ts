@@ -33,7 +33,7 @@ import {
   readGeometry,
 } from './geometry-element';
 import { scrubValueRequired, verdictOf } from './redaction';
-import type { RegisteredElement } from './types';
+import type { GeometryReading, RegisteredElement } from './types';
 import { hashPixelRegion, PixelRegionHashError } from '../ai/media-snapshot';
 import { HOST_RECT, makeSceneHost as makeHost, reading } from './__fixtures__/geometry-scene';
 import * as root from '../index';
@@ -409,6 +409,107 @@ describe('geometry-backed elements — registry', () => {
     const mapping = computeFingerprintsWithMapping(registry);
     expect(mapping.fingerprints.size).toBe(0);
     expect([...mapping.elementIdToHash.keys()]).toEqual([]);
+  });
+
+  it("the host's guarded unregister never removes an entity that took the host's id", () => {
+    // The host's own registrar (a useUIElement on the canvas) holds the id
+    // first; an entity registered later with the same id takes it.
+    registry.registerElement('viewport', host, {});
+    const entityReader = () => reading();
+    registry.registerElement('viewport', host, { geometry: entityReader });
+
+    expect(registry.unregisterElement('viewport', undefined, host)).toBe(false);
+    expect(isGeometryElement(registry.getElement('viewport'))).toBe(true);
+    // The entity's own registrar removes it with the reader it registered, as
+    // scene-runtime does.
+    expect(
+      registry.unregisterElement('viewport', undefined, undefined, {
+        skipRemountCache: true,
+        expectedGeometry: entityReader,
+      })
+    ).toBe(true);
+    expect(registry.getElement('viewport')).toBeUndefined();
+  });
+
+  it("an entity's reader-guarded unregister removes only a row that still carries its reader", () => {
+    const ownReader = () => reading();
+    const removeOwn = (expectedGeometry: () => GeometryReading) =>
+      registry.unregisterElement('viewport', undefined, undefined, {
+        skipRemountCache: true,
+        expectedGeometry,
+      });
+    registry.registerElement('viewport', host, { geometry: ownReader });
+
+    // A DOM row takes the id: no DOM row carries a reader.
+    const domRow = registry.registerElement('viewport', host, {});
+    expect(removeOwn(ownReader)).toBe(false);
+    expect(registry.getElement('viewport')).toBe(domRow);
+
+    // Another entity takes the id: its row carries another reader.
+    const otherReader = () => reading();
+    const otherRow = registry.registerElement('viewport', host, { geometry: otherReader });
+    expect(removeOwn(ownReader)).toBe(false);
+    expect(registry.getElement('viewport')).toBe(otherRow);
+
+    // That entity's own reader removes it.
+    expect(removeOwn(otherReader)).toBe(true);
+    expect(registry.getElement('viewport')).toBeUndefined();
+  });
+
+  it("the host's route re-tag never re-tags an entity that took the host's id", () => {
+    try {
+      window.history.replaceState(null, '', '/products');
+      registry.registerElement('viewport', host, { origin: 'auto' });
+      registry.registerElement('viewport', host, { geometry: () => reading() });
+
+      window.history.replaceState(null, '', '/orders');
+      expect(registry.retagElementRoute('viewport', host)).toBe(false);
+      expect(registry.getElement('viewport')?.route).toBe('/products');
+      expect(registry.getCountsByRoute()).toEqual({
+        '/products': { count: 1, ids: ['viewport'] },
+      });
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it("the host's custom-action sync never overwrites an entity that took the host's id", () => {
+    registry.registerElement('viewport', host, {});
+    registry.registerElement('viewport', host, {
+      geometry: () => reading(),
+      customActions: { inspect: { id: 'inspect', handler: () => 'entity' } },
+    });
+
+    const zoom = { zoom: { id: 'zoom', handler: () => 'host' } };
+    expect(registry.setElementCustomActions('viewport', host, zoom)).toBe(false);
+    expect(Object.keys(registry.getElement('viewport')?.customActions ?? {})).toEqual(['inspect']);
+  });
+
+  it("refuses a geometry-backed element with origin 'auto', registering nothing", () => {
+    const hostRow = registry.registerElement('viewport', host, { origin: 'auto' });
+    const registered: unknown[] = [];
+    registry.on('element:registered', (event) => registered.push(event));
+    // The route tally: an overwrite reverses the earlier holder's count before
+    // it stores, so a refusal made after that would leave the host row uncounted.
+    const tally = registry.createSnapshot().registration;
+    expect(tally.byRoute).toEqual({ '/': { count: 1, ids: ['viewport'] } });
+
+    // Under the id the host's scanner row holds, and under a free id.
+    for (const id of ['viewport', 'entity']) {
+      const register = () =>
+        registry.registerElement(id, host, { geometry: () => reading(), origin: 'auto' });
+      expect(register).toThrow(TypeError);
+      expect(register).toThrow(`registerElement(${id}): a geometry-backed element`);
+    }
+    expect(registry.getElement('viewport')).toBe(hostRow);
+    expect(registry.getElement('entity')).toBeUndefined();
+    expect(registry.createSnapshot().registration).toEqual(tally);
+    expect(registered).toEqual([]);
+
+    // A geometry row with the default origin, `'hook'`, registers.
+    const entity = registry.registerElement('entity', host, { geometry: () => reading() });
+    expect(entity.origin).toBe('hook');
+    expect(isGeometryElement(registry.getElement('entity'))).toBe(true);
   });
 });
 

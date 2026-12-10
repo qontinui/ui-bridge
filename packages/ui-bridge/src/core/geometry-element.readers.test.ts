@@ -33,7 +33,9 @@ import {
 } from '../control/forced-hover';
 import { captureComponent } from '../control/component-capture';
 import { registerMediaInRegistry } from '../react/media-discovery';
+import { generateContentId, registerContentInRegistry } from '../react/content-discovery';
 import { trackElementBbox } from '../react/bbox-tracker';
+import { discoverForms } from '../ai/form-discovery';
 import { makeSceneHost, reading } from './__fixtures__/geometry-scene';
 
 describe('geometry-backed elements — the readers outside the registry and transports', () => {
@@ -125,6 +127,30 @@ describe('geometry-backed elements — the readers outside the registry and tran
 
       const within = engine.search({ textContains: 'Piece', within: 'plot-board' });
       expect(within.results.map((r) => r.element.id)).toEqual(['plot-in']);
+    });
+
+    it('places an entity in the container its canvas is, like a node inside that canvas', () => {
+      const page = document.createElement('section');
+      page.setAttribute('aria-label', 'Page');
+      document.body.appendChild(page);
+      page.appendChild(host);
+      host.setAttribute('role', 'region');
+      host.setAttribute('aria-label', 'Map');
+      // Fallback content inside the canvas: a DOM node drawn in the same region.
+      const fallback = document.createElement('button');
+      fallback.textContent = 'Zoom';
+      host.appendChild(fallback);
+      registry.registerElement('fallback-zoom', fallback, { type: 'button', label: 'Zoom' });
+      registry.registerElement('plot-ctx', host, { geometry: () => reading(), label: 'Red cube' });
+      // jsdom lays nothing out: without `includeHidden` the DOM node is filtered out.
+      const engine = createSearchEngine({ includeHidden: true });
+      engine.updateElements(registry.getAllElements());
+      const contextOf = (id: string) =>
+        engine.search({ idPattern: id }).results.find((r) => r.element.id === id)?.element
+          .parentContext;
+
+      expect(contextOf('fallback-zoom')).toBe('region[Map]');
+      expect(contextOf('plot-ctx')).toBe('region[Map]');
     });
 
     it("never infers icon aliases off the canvas's classes", () => {
@@ -360,6 +386,17 @@ describe('geometry-backed elements — the readers outside the registry and tran
     });
   });
 
+  describe('content registration', () => {
+    it("never takes an entity's id: the canvas it is drawn in numbers its own content row", () => {
+      const id = generateContentId(host);
+      registry.registerElement(id, host, { geometry: () => reading() });
+
+      expect(registerContentInRegistry(registry, host)).toBe(`${id}-2`);
+      expect(isGeometryRow(registry.getElement(id))).toBe(true);
+      expect(registry.getElement(`${id}-2`)?.element).toBe(host);
+    });
+  });
+
   describe('the bbox tracker', () => {
     it("never writes the canvas's rect onto a geometry row", () => {
       const updateElementBbox = vi.fn((..._args: unknown[]) => true);
@@ -379,6 +416,42 @@ describe('geometry-backed elements — the readers outside the registry and tran
       expect(updateElementBbox.mock.calls).toEqual([
         ['scene-canvas', { x: 0, y: 0, width: 800, height: 600 }, true],
       ]);
+    });
+  });
+
+  describe('form discovery', () => {
+    it("lists a form's own DOM field and submit button, never a geometry row drawn inside it", () => {
+      const form = document.createElement('form');
+      const email = document.createElement('input');
+      email.type = 'email';
+      const send = document.createElement('button');
+      send.type = 'submit';
+      send.textContent = 'Send';
+      form.append(email, send);
+      document.body.appendChild(form);
+      // The scene is drawn inside the form; its fallback text reads like a submit button's.
+      form.appendChild(host);
+      host.textContent = 'Submit order';
+
+      registry.registerElement('order-form', form, { type: 'form', label: 'Order' });
+      registry.registerElement('email-field', email, { type: 'input', label: 'Email' });
+      registry.registerElement('plot-field', host, { type: 'input', geometry: () => reading() });
+      // Registered before the DOM button, so a host read would pick it first.
+      registry.registerElement('plot-submit', host, { type: 'button', geometry: () => reading() });
+      registry.registerElement('send-button', send, { type: 'button', label: 'Send' });
+
+      const { forms } = discoverForms(registry.getAllElements());
+      expect(forms.map((f) => f.id)).toEqual(['order-form']);
+      const [order] = forms;
+      expect(order?.fields.map((f) => f.id)).toEqual(['email-field']);
+      expect(order?.fields.filter((f) => f.label === 'Scene')).toEqual([]);
+      expect(order?.submitButton).toBe('send-button');
+    });
+
+    it('makes no implicit form out of a geometry input drawn in a canvas outside any form', () => {
+      registry.registerElement('plot-orphan', host, { type: 'input', geometry: () => reading() });
+
+      expect(discoverForms(registry.getAllElements()).forms).toEqual([]);
     });
   });
 });

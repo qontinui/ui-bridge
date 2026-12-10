@@ -25,7 +25,7 @@ import {
   visibilityPassOpacityMemo,
   withVisibilityPass,
 } from '../core/element-state';
-import { isGeometryElement } from '../core/geometry-element';
+import { holdsOwnDomRow, isGeometryElement } from '../core/geometry-element';
 import { isInspectorPanelNode, isInspectorPanelRecord } from '../core/inspector-panel';
 import { createBlockerWatch, isFadeEnd, type BlockerWatch } from './blocker-watch';
 import {
@@ -50,7 +50,9 @@ import {
   matchesNonRoleOrRole,
   queryByNonRoleOrRole,
 } from '../core/interactive';
-import type { ElementLogLevel } from '../core/types';
+import type { BridgeEvent, ElementLogLevel, RegisteredElement } from '../core/types';
+import type { DragDropDetector } from '../drag-drop/drag-drop-detector';
+import type { RelationshipTracker } from '../relationships/relationship-tracker';
 import { inferElementType } from '../core/element-kind';
 import type { ContentDiscoveryOptions } from './content-discovery';
 import {
@@ -796,7 +798,10 @@ function isFirstFreeNumberedId(
  * (`useUIElement` unregisters it on a node swap and on unmount, and ignores
  * `ref(null)`), so every path that releases a row asks this first. A path that
  * finds the row is not its own only forgets the mapping, and stops the bbox
- * tracker it started for the node ({@link stopTrackerOf}) either way.
+ * tracker it started for the node ({@link stopTrackerOf}) either way. Core's
+ * {@link holdsOwnDomRow}, which this hook asks whether a node still holds an
+ * id, does not ask who registered the row, so a `useUIElement` row this hook
+ * recorded is the node's own row there.
  */
 function ownsRow(
   registry: { getElement(id: string): { element?: HTMLElement; origin?: string } | undefined },
@@ -805,6 +810,38 @@ function ownsRow(
 ): boolean {
   const holder = registry.getElement(id);
   return holder?.element === element && holder.origin === 'auto';
+}
+
+/**
+ * The `{ id, element }` pairs a DOM scan of this hook's rows reads (the
+ * relationship and drag-drop refreshes): each node in `rows` under its id, while
+ * the row under that id is still the node's own ({@link holdsOwnDomRow}). The
+ * map keeps a node paired with its id until the hook forgets the pairing, and
+ * meanwhile the row may become another holder's (an entity drawn in the node,
+ * such as a canvas, or another node took the id), or no row may hold the id at
+ * all. Scanning the node under that id would file its ARIA references, drag
+ * attributes or grab cursor as the other holder's, or under an id no row has.
+ */
+function domScanPairs(
+  registry: { getElement(id: string): RegisteredElement | undefined },
+  rows: ReadonlyMap<HTMLElement, string>
+): Array<{ id: string; element: Element }> {
+  const pairs: Array<{ id: string; element: Element }> = [];
+  for (const [element, id] of rows) {
+    if (holdsOwnDomRow(registry, id, element)) pairs.push({ id, element });
+  }
+  return pairs;
+}
+
+/**
+ * Where a hook files its relationship and drag-drop entries while they are
+ * live: the registry its pairs are read against ({@link domScanPairs}), and the
+ * bridge's relationship tracker and drag-drop detector.
+ */
+interface AutoDetectedHome {
+  registry: { getElement(id: string): RegisteredElement | undefined };
+  relationshipTracker?: RelationshipTracker;
+  dragDropDetector?: DragDropDetector;
 }
 
 /** A bbox tracker this hook started: the node it measures and its untracker. */
@@ -831,8 +868,25 @@ function stopTrackerOf(trackers: Map<string, BboxTracker>, id: string, element: 
   trackers.delete(id);
 }
 
-/** Numbers each mounted hook's `contentDropped` source key. */
-let autoRegisterInstanceCount = 0;
+/**
+ * The `globalThis` slot that numbers each mounted hook's source key. Its key is
+ * a registered symbol, so every evaluation of this module in one realm counts
+ * in one slot. A Fast Refresh edit to this file evaluates the module again; a
+ * count kept in the module would start again there, and could give a hook
+ * mounted after the edit the key a mounted hook holds.
+ */
+const SOURCE_KEY_COUNT = Symbol.for('@qontinui/ui-bridge/auto-register-source-keys');
+
+/**
+ * The next hook's source key, `useAutoRegister:<n>`. In one realm no two calls
+ * return the same key, however many times this module is evaluated.
+ */
+function nextSourceKey(): string {
+  const slots = globalThis as unknown as Record<symbol, number | undefined>;
+  const n = (slots[SOURCE_KEY_COUNT] ?? 0) + 1;
+  slots[SOURCE_KEY_COUNT] = n;
+  return `useAutoRegister:${n}`;
+}
 
 /**
  * Hook for automatic element registration
@@ -883,10 +937,12 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   // the page, or stops being registrable.
   const droppedContentElementsRef = useRef(new Set<HTMLElement>());
   // This hook's key for `reportContentDropped`, so two mounted hooks each report
-  // their own count and a later report replaces only its own.
+  // their own count and a later report replaces only its own. It is also the
+  // source this hook files its relationship and drag-drop entries under
+  // (`refreshAutoDetected`), so each hook refreshes and withdraws only its own.
   const dropSourceRef = useRef<string | null>(null);
   if (dropSourceRef.current === null) {
-    dropSourceRef.current = `useAutoRegister:${++autoRegisterInstanceCount}`;
+    dropSourceRef.current = nextSourceKey();
   }
   const registeredMediaElementsRef = useRef(new Map<HTMLElement, string>());
   // Per-registered-id lazy bbox trackers, each with the node it measures.
@@ -963,6 +1019,81 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   // recorded). The prune and effect-cleanup paths report nothing, as before.
   const reportedRegisteredRef = useRef(new WeakSet<HTMLElement>());
 
+  // Where this hook files its relationship and drag-drop entries, while the
+  // auto-detected effect below is live: null before its setup and after its
+  // cleanup, when every refresh files nothing.
+  const autoDetectedHomeRef = useRef<AutoDetectedHome | null>(null);
+  // The ids of the pairs this hook's last refresh filed. A registry event that
+  // names one, or a path that forgets this hook's row under one, refreshes.
+  const filedIdsRef = useRef<ReadonlySet<string>>(new Set());
+  // Whether a deferred refresh is queued and has not run yet.
+  const refreshQueuedRef = useRef(false);
+
+  /**
+   * File this hook's relationship and drag-drop entries afresh, under its
+   * source (`dropSourceRef`), from the pairs its interactive rows give now
+   * ({@link domScanPairs}). It replaces only this hook's entries in the
+   * bridge's tracker and detector, so every other hook's stay, and with no pair
+   * left it leaves this hook none. A no-op while the auto-detected effect is
+   * not live, so nothing files entries for a hook that has withdrawn them.
+   *
+   * It runs after each registration batch (`processPendingRegistrations`), in
+   * the auto-detected effect's setup, and, deferred, when one of the requests
+   * {@link scheduleAutoDetectedRefresh} names asks for it. A change that makes
+   * no such request, such as `registry.clear()`, which emits no per-row event,
+   * reaches the entries only at the next refresh.
+   */
+  const refreshAutoDetected = useCallback((): void => {
+    const home = autoDetectedHomeRef.current;
+    if (!home) return;
+    const source = dropSourceRef.current as string;
+    const pairs = domScanPairs(home.registry, registeredElementsRef.current);
+    filedIdsRef.current = new Set(pairs.map(({ id }) => id));
+    home.relationshipTracker?.refreshAutoDetected(pairs, source);
+    home.dragDropDetector?.refreshAutoDetected(pairs, source);
+  }, []);
+
+  /**
+   * Queue one refresh of this hook's entries ({@link refreshAutoDetected}) on a
+   * microtask, which every request made before it runs shares. Every path that
+   * forgets an interactive row this hook filed asks for it, as do
+   * {@link offerAwaitedIds} when it commits an interactive row, and an
+   * `element:registered` or `element:unregistered` event that names an id this
+   * hook filed, or after which the registry resolves its id to the own DOM row
+   * ({@link holdsOwnDomRow}) of a node this hook's interactive map pairs with
+   * that id: a pair a refresh would file. The events can fire in the middle of
+   * any of those paths. Deferred so the path that asked
+   * finishes changing this hook's maps first. A refresh that runs
+   * after the auto-detected effect's cleanup files nothing, unless a setup has
+   * made the entries live again first: then it files into the new home, as that
+   * setup did. No refresh runs between a cleanup and a setup that React runs
+   * in one commit, and the docs of the content-drop count's effect and the
+   * auto-detected effect state when React runs each. The setup makes the
+   * entries live only while the hook is enabled and its bridge has a registry
+   * and a tracker or a detector.
+   */
+  const scheduleAutoDetectedRefresh = useCallback((): void => {
+    if (refreshQueuedRef.current) return;
+    refreshQueuedRef.current = true;
+    queueMicrotask(() => {
+      refreshQueuedRef.current = false;
+      refreshAutoDetected();
+    });
+  }, [refreshAutoDetected]);
+
+  /**
+   * Refresh this hook's entries when its last refresh filed a pair under `id`:
+   * a registry event named `id` (another holder took it, or its row was
+   * unregistered), or a path forgot this hook's interactive row under `id`.
+   * Either way the pair may be gone, and its entry must go with it.
+   */
+  const refreshIfFiled = useCallback(
+    (id: string): void => {
+      if (filedIdsRef.current.has(id)) scheduleAutoDetectedRefresh();
+    },
+    [scheduleAutoDetectedRefresh]
+  );
+
   const awaitId = useCallback(
     (id: string, element: HTMLElement, kind: 'content' | 'interactive'): void => {
       let waiters = awaitingIdRef.current.get(id);
@@ -993,6 +1124,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         registeredElementsRef.current.delete(stale);
         reportedRegisteredRef.current.delete(stale);
         onUnregister?.(id);
+        refreshIfFiled(id);
       }
       if (registeredContentElementsRef.current.get(stale) === id) {
         registeredContentElementsRef.current.delete(stale);
@@ -1001,7 +1133,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         registeredMediaElementsRef.current.delete(stale);
       }
     },
-    [bridge, onUnregister]
+    [bridge, onUnregister, refreshIfFiled]
   );
 
   /**
@@ -1214,6 +1346,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
             kept.set(element, id);
           } else {
             releaseOwnRow(id, element, interactive);
+            // An interactive row is a pair the relationship and drag-drop
+            // scans read, whether released here or only forgotten (a row this
+            // hook does not own, which no registry event reports).
+            if (interactive) refreshIfFiled(id);
           }
         });
         const dropped = kept.size !== ref.current.size;
@@ -1223,7 +1359,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       const stillHolds = (element: HTMLElement, id: string): boolean =>
         element.isConnected &&
         rootElement.contains(element) &&
-        registry.getElement(id)?.element === element;
+        holdsOwnDomRow(registry, id, element);
       const isSemantic = (element: HTMLElement) => element.matches(SEMANTIC_CONTENT_SELECTOR);
 
       // 1. Rows a fresh scan would not register at all. Every verdict is read
@@ -1283,11 +1419,13 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         if (element.getAttribute('data-content-id')) return false;
         // `registerContentInRegistry` takes over a scanner row of a node that
         // left the DOM, so only another live (or developer-owned) holder counts.
+        // A geometry-backed holder whose host is this node counts as another
+        // holder (`registerContentInRegistry` numbers past it too).
         return isFirstFreeNumberedId(id, base, (candidate) => {
           const holder = registry.getElement(candidate);
           return (
             holder !== undefined &&
-            holder.element !== element &&
+            !holdsOwnDomRow(registry, candidate, element) &&
             !(holder.origin === 'auto' && !holder.element?.isConnected)
           );
         });
@@ -1302,7 +1440,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         // (`registerMediaInRegistry` counts it as taken too).
         return isFirstFreeNumberedId(id, base, (candidate) => {
           const holder = registry.getElement(candidate);
-          return holder !== undefined && (holder.element !== element || isGeometryElement(holder));
+          return holder !== undefined && !holdsOwnDomRow(registry, candidate, element);
         });
       };
       let dropped = true;
@@ -1329,6 +1467,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     [
       bridge,
       releaseOwnRow,
+      refreshIfFiled,
       passesRegistrationGate,
       contentEnabled,
       contentDiscovery,
@@ -1448,7 +1587,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
             id = numbered.base;
             writeStamp = writeStableAttribute !== false;
           }
-        } else if (baseHolder.element !== element) {
+        } else if (!holdsOwnDomRow(bridge.registry, numbered.base, element)) {
+          // Held by another node, or by a geometry-backed entity drawn in this
+          // one (its `element` is this node, but the row is the entity's).
           awaitId(numbered.base, element, 'interactive');
         }
       }
@@ -1477,28 +1618,35 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           // and this one is the same node re-rendered, it moves to the base id.
           // A direct sibling registered in this same flush is a duplicate
           // rendered beside it, not a page swap, and keeps its number.
-          const renderedTogether =
-            existing.element?.parentElement === element.parentElement &&
-            registeredInFlushRef.current.get(existing.element) === flushGenRef.current;
-          if (existing.element && existing.element !== element && !renderedTogether) {
-            awaitedBase = {
-              base: baseId,
-              holderHash: computeElementFingerprint(existing.element).hash,
-            };
+          //
+          // A geometry-backed holder (an entity drawn in a canvas) is another
+          // holder, never this node re-rendered, even when its `element` is this
+          // node: this node keeps its number and does not wait for the id.
+          if (!isGeometryElement(existing)) {
+            const renderedTogether =
+              existing.element?.parentElement === element.parentElement &&
+              registeredInFlushRef.current.get(existing.element) === flushGenRef.current;
+            if (existing.element && existing.element !== element && !renderedTogether) {
+              awaitedBase = {
+                base: baseId,
+                holderHash: computeElementFingerprint(existing.element).hash,
+              };
+            }
           }
         }
       } else if (id === existingStamp) {
-        const existing = bridge.registry.getElement(id);
-        if (existing?.element === element) {
+        if (holdsOwnDomRow(bridge.registry, id, element)) {
           // The element is already registered under its stamped id — nothing
           // for the scanner to do. Record the mapping so future mutations
           // don't re-scan it and return early.
           registeredElementsRef.current.set(element, id);
           return;
         }
-        if (existing) {
-          // Another connected node holds the id this element is stamped with.
-          // Not registered: it takes the id when that node leaves.
+        if (bridge.registry.getElement(id)) {
+          // Another connected node holds the id this element is stamped with,
+          // or a geometry-backed entity drawn in this element does (its
+          // `element` is this node, but the row is the entity's).
+          // Not registered: it takes the id when that holder leaves.
           awaitId(id, element, 'interactive');
           return;
         }
@@ -1546,8 +1694,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // it, or a `useUIElement` took this node's row): that id is live.
       const idIsLive = bridge.registry.getElement(id) !== undefined;
       if (reportedRegisteredRef.current.delete(element) && !idIsLive) onUnregister?.(id);
+      // The node's pair leaves the scans, also when its row was only forgotten.
+      refreshIfFiled(id);
     },
-    [bridge, onUnregister]
+    [bridge, onUnregister, refreshIfFiled]
   );
 
   /**
@@ -1678,7 +1828,11 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       releaseIfDisplaced(id, element);
       const existing = bridge.registry.getElement(id);
       if (existing) {
-        if (existing.element !== element) awaitId(id, element, 'content');
+        // A geometry-backed holder whose host is this node is another holder:
+        // the node waits for the id like any duplicate.
+        if (!holdsOwnDomRow(bridge.registry, id, element)) {
+          awaitId(id, element, 'content');
+        }
         return;
       }
 
@@ -1788,36 +1942,6 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   );
 
   /**
-   * Scan ARIA/HTML relationships for all currently registered elements.
-   * Called after each batch of element registrations so relationship data
-   * is always up-to-date for snapshot queries.
-   */
-  const refreshRelationships = useCallback(() => {
-    if (!bridge?.relationshipTracker) return;
-    const elements = Array.from(registeredElementsRef.current.entries()).map(([element, id]) => ({
-      id,
-      element: element as Element,
-    }));
-    if (elements.length === 0) return;
-    bridge.relationshipTracker.refreshAutoDetected(elements);
-  }, [bridge]);
-
-  /**
-   * Scan DOM/ARIA for drag sources and drop zones.
-   * Called after each batch of element registrations so drag-drop data
-   * is always up-to-date for snapshot queries.
-   */
-  const refreshDragDrop = useCallback(() => {
-    if (!bridge?.dragDropDetector) return;
-    const elements = Array.from(registeredElementsRef.current.entries()).map(([element, id]) => ({
-      id,
-      element: element as Element,
-    }));
-    if (elements.length === 0) return;
-    bridge.dragDropDetector.refreshAutoDetected(elements);
-  }, [bridge]);
-
-  /**
    * Whether `element`, waiting for `id`, takes it once it is free — the same
    * tests the hand-over loop in {@link offerAwaitedIds} applies, without its
    * side effects. `admits` is that offer's registration verdict for a stamped
@@ -1859,6 +1983,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * `style` change is how React hides a route), so a holder unregistered by its
    * own owner — a `useUIElement` that unmounted — is caught on the next such
    * pass. Waiters that have left, or that already hold the id, are dropped.
+   *
+   * An interactive row it commits is a pair this hook's relationship and
+   * drag-drop entries do not hold yet, so it queues their refresh
+   * ({@link scheduleAutoDetectedRefresh}), whichever path called it.
    */
   const offerAwaitedIds = useCallback((): void => {
     const registry = bridge?.registry;
@@ -1895,6 +2023,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         ? shouldRegister(element)
         : verdict && !registeredElementsRef.current.has(element);
     };
+    let committed = false;
     for (const [id, waiters] of Array.from(awaitingIdRef.current)) {
       for (const [element, kind] of Array.from(waiters)) {
         const holds =
@@ -1974,6 +2103,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
             id,
             writeStableAttribute !== false && stamped
           );
+          committed = true;
           if (moved !== numbered) {
             // The node stays mounted under the base id: the numbered id must
             // not be remembered for its next remount.
@@ -1987,12 +2117,14 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           // still one the scan would register (visible, not excluded).
           if (!admits(element)) continue;
           commitInteractiveRegistration(element, id, false);
+          committed = true;
           break;
         }
         // Anything else no longer waits for this id.
       }
       if (waiters.size === 0) awaitingIdRef.current.delete(id);
     }
+    if (committed) scheduleAutoDetectedRefresh();
   }, [
     bridge,
     releaseIfDisplaced,
@@ -2004,6 +2136,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     commitInteractiveRegistration,
     onUnregister,
     writeStableAttribute,
+    scheduleAutoDetectedRefresh,
   ]);
 
   /**
@@ -2029,10 +2162,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     });
     // A holder its own component unregistered frees an id no removal batch here saw.
     offerAwaitedIds();
-    // After registering a batch of elements, refresh ARIA/HTML relationships and drag-drop
-    refreshRelationships();
-    refreshDragDrop();
-  }, [shouldRegister, registerElement, offerAwaitedIds, refreshRelationships, refreshDragDrop]);
+    // This hook's ARIA/HTML relationship and drag-drop entries, from the rows
+    // the batch left it.
+    refreshAutoDetected();
+  }, [shouldRegister, registerElement, offerAwaitedIds, refreshAutoDetected]);
 
   /**
    * Process pending content registrations (debounced, separate timer).
@@ -2257,7 +2390,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // when the outer useEffect re-runs repeatedly because a caller
       // passes inline discovery option objects. Cheap — one pass over
       // whatever's currently registered.
-      const pruneDisconnected = (ref: typeof registeredElementsRef) => {
+      const pruneDisconnected = (ref: typeof registeredElementsRef, interactive: boolean) => {
         const keep = new Map<HTMLElement, string>();
         ref.current.forEach((id, element) => {
           if (element.isConnected) {
@@ -2269,12 +2402,14 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           if (bridge?.registry && ownsRow(bridge.registry, id, element)) {
             bridge.registry.unregisterElement(id, undefined, element);
           }
+          // An interactive row's pair leaves the scans either way.
+          if (interactive) refreshIfFiled(id);
         });
         ref.current = keep;
       };
-      pruneDisconnected(registeredElementsRef);
-      pruneDisconnected(registeredContentElementsRef);
-      pruneDisconnected(registeredMediaElementsRef);
+      pruneDisconnected(registeredElementsRef, true);
+      pruneDisconnected(registeredContentElementsRef, false);
+      pruneDisconnected(registeredMediaElementsRef, false);
       // The prune can free ids live nodes are waiting for.
       offerAwaitedIds();
 
@@ -2369,6 +2504,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       contentAwaitsRegistration,
       reportContentDropped,
       bridge,
+      refreshIfFiled,
       includeSelectors,
       shouldRegister,
       queueRegistration,
@@ -2646,12 +2782,44 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   );
 
   /**
-   * This hook's content-drop count lives exactly as long as the hook is enabled
-   * against one registry. It begins pending — UNKNOWN until the first content
-   * pass measures — and is withdrawn on unmount, on `enabled: false` and on a
-   * bridge change, so a hook that is gone does not keep claiming text was
-   * dropped. Its own effect, not the scan effect's cleanup: that one re-runs on
-   * every inline-option change. Declared first so it begins before the scan.
+   * This hook's content-drop count lives from this effect's setup to its
+   * cleanup, and the setup begins it only while the hook is enabled and its
+   * bridge has a registry. React shows the hook while no `<Activity>` boundary
+   * around it is hidden and no `<Suspense>` fallback stands in for the content
+   * that holds it. It runs the setup in a commit that first shows the hook or
+   * shows it again after an `<Activity>` boundary hid it, and in one that
+   * changes `enabled` or the registry and after which it shows the hook (a new
+   * bridge object that keeps the registry is no change). It runs the cleanup
+   * of each setup once: when the hook leaves the tree, when an `<Activity>`
+   * boundary hides it, or just before the next setup, whichever comes first. A
+   * `<Suspense>` fallback runs neither, and while one stands in, React commits
+   * nothing in the content it replaced: a mount, an unmount, a hide, a reveal
+   * or a change there takes effect, if still in place, in the commit that
+   * shows that content again. When the boundary itself leaves the tree, the
+   * hook leaves with it at once.
+   *
+   * In development React runs the cleanup and the setup at other times as
+   * well, and not always both. A `<StrictMode>`, or a root created in strict
+   * mode as the `unstable_strictMode` option of `createRoot` or `hydrateRoot`
+   * makes one, can add an extra cleanup and setup, but only for a hook inside
+   * it and only in a commit that mounts the component that calls the hook or
+   * an ancestor of it, moves one in a keyed reorder, or makes an `<Activity>`
+   * boundary around the hook show its content after hiding it or a
+   * `<Suspense>` boundary around it show its content in place of a fallback.
+   * Not every such commit adds one, and hydrating the component that calls the
+   * hook adds none. When a `<Suspense>` fallback still stands in for the hook
+   * after a commit that adds one, the extra cleanup comes alone, and the setup
+   * waits until React shows the hook. Fast Refresh can run the cleanup and the
+   * setup when it replaces the component that calls the hook: an edit that
+   * changes the hooks the component calls remounts the component, and an edit
+   * that keeps it mounted can run them too, or run only the auto-detected
+   * effect's, as that effect's doc states.
+   *
+   * The count begins pending — UNKNOWN until the first content pass measures —
+   * and the cleanup withdraws it, so a hook that is gone, disabled or hidden by
+   * an `<Activity>` boundary does not keep claiming text was dropped. Its own
+   * effect, not the scan effect's cleanup: that one re-runs on every
+   * inline-option change. Declared first so it begins before the scan.
    */
   const contentDropRegistry = bridge?.registry;
   useEffect(() => {
@@ -2664,6 +2832,90 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       dropped.current = new Set();
     };
   }, [enabled, contentDropRegistry]);
+
+  /**
+   * This hook's relationship and drag-drop entries live from this effect's
+   * setup to its cleanup, as its content-drop count does through its own
+   * effect, and for the same reason in their own effect, not the scan effect's
+   * cleanup. React runs this effect's setup and cleanup whenever it runs that
+   * effect's, as that effect's doc above states, and treats a change of the
+   * tracker or the detector as it treats a change of `enabled` or the registry
+   * there (a new bridge object that keeps the registry, the tracker and the
+   * detector is no change). In development it can also run them when it runs
+   * neither of that effect's: this effect's dependencies hold the hook's
+   * `useCallback` results, which Fast Refresh makes anew when it replaces the
+   * component that calls the hook, so an edit that keeps the component
+   * mounted can run this effect's cleanup and setup and not that effect's. On
+   * React 19.2.5 with react-refresh 0.14.2, while React showed the hook, such
+   * an edit did so under a `<StrictMode>` or a strict root, and with neither
+   * when the component updated its own state while it rendered.
+   *
+   * While the hook is enabled and its bridge has a registry and a tracker or a
+   * detector, the setup makes the entries live and files them from the rows the
+   * hook holds now. The hook keeps its rows across a cleanup and setup that
+   * leave its component mounted (the scan effect's cleanup releases only nodes
+   * that left the DOM), so StrictMode's cleanup and setup, `enabled` turned off
+   * and on, or an `<Activity>` boundary hiding the hook and React showing it
+   * again file them again. The setup also subscribes to
+   * `element:registered` and `element:unregistered`, whose events ask for a
+   * refresh between batches as {@link scheduleAutoDetectedRefresh} states.
+   *
+   * The cleanup withdraws them: it stops listening, makes them not live (so a
+   * refresh already queued files nothing, unless a setup has made them live
+   * again before it runs), and clears this hook's source in the tracker and
+   * the detector, leaving every other hook's entries.
+   */
+  const autoDetectedRegistry = bridge?.registry;
+  const relationshipTracker = bridge?.relationshipTracker;
+  const dragDropDetector = bridge?.dragDropDetector;
+  useEffect(() => {
+    if (!enabled || !autoDetectedRegistry || (!relationshipTracker && !dragDropDetector)) return;
+    const source = dropSourceRef.current as string;
+    autoDetectedHomeRef.current = {
+      registry: autoDetectedRegistry,
+      relationshipTracker,
+      dragDropDetector,
+    };
+    // A row event asks for a refresh when this hook filed a pair under its id,
+    // and when a refresh would file one under it now. The second covers a pair
+    // that comes back while its id is not filed and no batch follows: the
+    // registrar that owns a row registers it again on a node this hook's
+    // interactive map still pairs with the id, or a removal leaves the id to
+    // another window's row on such a node. A geometry row drawn in such a node
+    // asks nothing: it is not the node's own row, so no refresh files it.
+    const onRowEvent = (event: BridgeEvent<{ id?: unknown }>): void => {
+      const id = event.data?.id;
+      if (typeof id !== 'string') return;
+      refreshIfFiled(id);
+      const node = autoDetectedRegistry.getElement(id)?.element;
+      if (
+        node &&
+        registeredElementsRef.current.get(node) === id &&
+        holdsOwnDomRow(autoDetectedRegistry, id, node)
+      ) {
+        scheduleAutoDetectedRefresh();
+      }
+    };
+    const offRegistered = autoDetectedRegistry.on('element:registered', onRowEvent);
+    const offUnregistered = autoDetectedRegistry.on('element:unregistered', onRowEvent);
+    refreshAutoDetected();
+    return () => {
+      offRegistered();
+      offUnregistered();
+      autoDetectedHomeRef.current = null;
+      filedIdsRef.current = new Set();
+      relationshipTracker?.clearAutoDetected(source);
+      dragDropDetector?.clearAutoDetected(source);
+    };
+  }, [
+    enabled,
+    autoDetectedRegistry,
+    relationshipTracker,
+    dragDropDetector,
+    refreshAutoDetected,
+    refreshIfFiled,
+    scheduleAutoDetectedRefresh,
+  ]);
 
   /**
    * Setup observer and initial scan
@@ -2856,7 +3108,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // effect run) calls `pruneDisconnectedEntries` up front to catch
       // that leak the moment a new consumer attaches; and the scan
       // path naturally drops disconnected entries on subsequent walks.
-      const unregisterIfDisconnected = (ref: React.MutableRefObject<Map<HTMLElement, string>>) => {
+      const unregisterIfDisconnected = (
+        ref: React.MutableRefObject<Map<HTMLElement, string>>,
+        interactive: boolean
+      ) => {
         const stillAlive = new Map<HTMLElement, string>();
         ref.current.forEach((id, element) => {
           if (element.isConnected) {
@@ -2868,13 +3123,17 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           if (ownsRow(bridge.registry, id, element)) {
             bridge.registry.unregisterElement(id, undefined, element);
           }
+          // An interactive row's pair leaves the scans either way (the
+          // observer's pending records, dropped by `disconnect()` above, may
+          // never have reported the removal).
+          if (interactive) refreshIfFiled(id);
         });
         ref.current = stillAlive;
       };
 
-      unregisterIfDisconnected(registeredElementsRef);
-      unregisterIfDisconnected(registeredContentElementsRef);
-      unregisterIfDisconnected(registeredMediaElementsRef);
+      unregisterIfDisconnected(registeredElementsRef, true);
+      unregisterIfDisconnected(registeredContentElementsRef, false);
+      unregisterIfDisconnected(registeredMediaElementsRef, false);
     };
   }, [
     enabled,
@@ -2886,6 +3145,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     handleMutations,
     queueRevealed,
     flushPendingDiscovery,
+    refreshIfFiled,
   ]);
 }
 

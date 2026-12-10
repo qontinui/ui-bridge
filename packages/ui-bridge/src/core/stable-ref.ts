@@ -196,7 +196,12 @@ interface StrategyHit {
   element: RegisteredElement;
 }
 
-/** Strategy 1: direct id lookup in the registry. The only non-inferential arm. */
+/**
+ * Strategy 1: direct id lookup in the registry. The only non-inferential arm.
+ * A geometry row's `element` is the host it is drawn in, not a node of its own:
+ * it resolves only while that host is connected, since an entity drawn in a
+ * detached canvas is gone with it.
+ */
 function tryRegistryId(ref: StableElementRef): RegisteredElement | null {
   const registry = getGlobalRegistry();
   const byId = registry.getElement(ref.primaryId);

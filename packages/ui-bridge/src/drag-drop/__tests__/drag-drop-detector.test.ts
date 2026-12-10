@@ -4,6 +4,8 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { DragDropDetector } from '../drag-drop-detector';
+import { UIBridgeRegistry } from '../../core/registry';
+import { reading } from '../../core/__fixtures__/geometry-scene';
 
 // Helper to create a minimal DOM element for testing
 function createElement(
@@ -335,6 +337,101 @@ describe('DragDropDetector', () => {
 
       expect(detector.getDragSources()).toHaveLength(0);
     });
+
+    // Each mounted useAutoRegister hook refreshes under its own source.
+    describe('per source', () => {
+      /** A draggable node filed under `id`. */
+      const draggable = (id: string) => {
+        const element = createElement('div', { draggable: 'true' });
+        document.body.appendChild(element);
+        return [{ id, element }];
+      };
+      /** A list of two draggable items: drop zone `<prefix>-list`, drag sources `<prefix>-1`, `<prefix>-2`. */
+      const sortable = (prefix: string) => {
+        const list = createElement('ul');
+        const one = createElement('li', { draggable: 'true' });
+        const two = createElement('li', { draggable: 'true' });
+        list.append(one, two);
+        document.body.appendChild(list);
+        return [
+          { id: `${prefix}-list`, element: list },
+          { id: `${prefix}-1`, element: one },
+          { id: `${prefix}-2`, element: two },
+        ];
+      };
+      const sources = () =>
+        detector
+          .getDragSources()
+          .map((s) => s.id)
+          .sort();
+      const zones = () =>
+        detector
+          .getDropZones()
+          .map((z) => [z.id, z.containedDragSources])
+          .sort();
+
+      it("lists every source's drag sources and drop zones", () => {
+        // Two sources each cache a drop zone, and a third caches a drag source
+        // with no zone: a getter that read any one source alone would miss one.
+        detector.refreshAutoDetected(sortable('a'), 'hook-a');
+        detector.refreshAutoDetected(sortable('b'), 'hook-b');
+        detector.refreshAutoDetected(draggable('c'), 'hook-c');
+
+        expect(sources()).toEqual(['a-1', 'a-2', 'b-1', 'b-2', 'c']);
+        expect(zones()).toEqual([
+          ['a-list', ['a-1', 'a-2']],
+          ['b-list', ['b-1', 'b-2']],
+        ]);
+      });
+
+      it("replaces only its own source's entries, also when it finds nothing", () => {
+        detector.refreshAutoDetected(sortable('a'), 'hook-a');
+        detector.refreshAutoDetected(draggable('b'), 'hook-b');
+
+        detector.refreshAutoDetected(draggable('c'), 'hook-a');
+        expect(sources()).toEqual(['b', 'c']);
+        expect(zones()).toEqual([]);
+
+        detector.refreshAutoDetected([], 'hook-a');
+        expect(sources()).toEqual(['b']);
+      });
+
+      it('clearAutoDetected(source) clears that source only; clearAutoDetected() clears every source', () => {
+        detector.refreshAutoDetected(sortable('a'), 'hook-a');
+        detector.refreshAutoDetected(draggable('b'), 'hook-b');
+        detector.refreshAutoDetected(draggable('c'));
+
+        detector.clearAutoDetected('hook-a');
+        expect(sources()).toEqual(['b', 'c']);
+        expect(zones()).toEqual([]);
+
+        detector.clearAutoDetected();
+        expect(sources()).toEqual([]);
+      });
+
+      it("a refresh that names no source replaces only the default source's entries", () => {
+        detector.refreshAutoDetected(draggable('a'), 'hook-a');
+        detector.refreshAutoDetected(draggable('b'));
+
+        detector.refreshAutoDetected(draggable('c'));
+        expect(sources()).toEqual(['a', 'c']);
+
+        detector.refreshAutoDetected([]);
+        expect(sources()).toEqual(['a']);
+      });
+
+      it('lists a drag source and a drop zone two sources cached once, and still lists them when one clears', () => {
+        const pairs = sortable('a');
+        detector.refreshAutoDetected(pairs, 'hook-a');
+        detector.refreshAutoDetected(pairs, 'hook-b');
+        expect(sources()).toEqual(['a-1', 'a-2']);
+        expect(zones()).toEqual([['a-list', ['a-1', 'a-2']]]);
+
+        detector.clearAutoDetected('hook-a');
+        expect(sources()).toEqual(['a-1', 'a-2']);
+        expect(zones()).toEqual([['a-list', ['a-1', 'a-2']]]);
+      });
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -451,6 +548,103 @@ describe('DragDropDetector', () => {
 
       const result = detector.scanDOM([{ id: 'item', element: el }]);
       expect(result.sources[0].label).toBeUndefined();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Geometry-backed rows: a 3D entity drawn in a canvas has no node of its
+  // own; its `element` is the host canvas, shared by every entity drawn there.
+  // -------------------------------------------------------------------------
+
+  describe('geometry-backed rows', () => {
+    let registry: UIBridgeRegistry;
+
+    beforeEach(() => {
+      registry = new UIBridgeRegistry();
+    });
+
+    /** Registers the canvas's own DOM row, then two entities drawn in it. */
+    const registerCanvasAndEntities = (canvas: HTMLElement) => {
+      registry.registerElement('viewport-canvas', canvas, {});
+      registry.registerElement('scene:s:a', canvas, { geometry: () => reading() });
+      registry.registerElement('scene:s:b', canvas, { geometry: () => reading() });
+    };
+
+    /**
+     * Registers a board holding a draggable tile and a grab-cursor canvas, then
+     * two entities drawn in the canvas.
+     */
+    const registerBoard = () => {
+      const board = createElement('div');
+      const tile = createElement('div', { draggable: 'true' });
+      const canvas = createElement('canvas', { 'aria-label': 'Scene' }, ['cursor-grab']);
+      board.append(tile, canvas);
+      document.body.appendChild(board);
+      registry.registerElement('board', board, {});
+      registry.registerElement('tile', tile, {});
+      registerCanvasAndEntities(canvas);
+    };
+
+    /**
+     * Registers a canvas carrying ARIA drag-drop attributes, then two entities
+     * drawn in it.
+     */
+    const registerAriaCanvas = () => {
+      const canvas = createElement('canvas', {
+        'aria-label': 'Scene',
+        'aria-grabbed': 'false',
+        'aria-dropeffect': 'move',
+      });
+      document.body.appendChild(canvas);
+      registerCanvasAndEntities(canvas);
+    };
+
+    it("detects a grab-cursor canvas as its own row's drag source, never an entity drawn in it", () => {
+      registerBoard();
+
+      detector.refreshAutoDetected(registry.getAllElements());
+
+      expect(detector.getDragSources().map((s) => [s.id, s.label])).toEqual([
+        ['tile', undefined],
+        ['viewport-canvas', 'Scene'],
+      ]);
+      expect(detector.getDropZones().map((z) => [z.id, z.containedDragSources])).toEqual([
+        ['board', ['tile', 'viewport-canvas']],
+      ]);
+    });
+
+    it("scans a grab-cursor canvas on demand as its own row's drag source, never an entity drawn in it", () => {
+      registerBoard();
+      const elements = registry.getAllElements();
+
+      expect(detector.getDragSources(elements).map((s) => [s.id, s.label])).toEqual([
+        ['tile', undefined],
+        ['viewport-canvas', 'Scene'],
+      ]);
+      expect(detector.getDropZones(elements).map((z) => [z.id, z.containedDragSources])).toEqual([
+        ['board', ['tile', 'viewport-canvas']],
+      ]);
+    });
+
+    it("reads a canvas's ARIA drag-drop attributes as its own row's, never an entity's", () => {
+      registerAriaCanvas();
+
+      const result = detector.scanARIA(registry.getAllElements());
+
+      expect(result.sources.map((s) => s.id)).toEqual(['viewport-canvas']);
+      expect(result.zones.map((z) => z.id)).toEqual(['viewport-canvas']);
+    });
+
+    it("lists a canvas's ARIA drag source and drop zone on demand as its own row's, never an entity's", () => {
+      registerAriaCanvas();
+      const elements = registry.getAllElements();
+
+      expect(detector.getDragSources(elements).map((s) => [s.id, s.origin])).toEqual([
+        ['viewport-canvas', 'aria'],
+      ]);
+      expect(detector.getDropZones(elements).map((z) => [z.id, z.origin])).toEqual([
+        ['viewport-canvas', 'aria'],
+      ]);
     });
   });
 });

@@ -10,6 +10,7 @@
  */
 
 import type { RelationshipType, ElementRelationship, SnapshotRelationshipContext } from './types';
+import { domRowsOnly } from '../core/geometry-element';
 
 /**
  * ARIA attribute to relationship type mapping.
@@ -41,6 +42,13 @@ const ORIGIN_PRIORITY: Record<string, number> = {
   html: 2,
 };
 
+/**
+ * The source `refreshAutoDetected()` refreshes when its caller names none. It is
+ * one source like any other, so a call that names none replaces only what an
+ * earlier such call cached.
+ */
+const DEFAULT_AUTO_DETECTED_SOURCE = 'default';
+
 export class RelationshipTracker {
   /**
    * Developer-declared relationships, keyed by `${source}|${target}|${type}`.
@@ -48,11 +56,20 @@ export class RelationshipTracker {
   private declared = new Map<string, ElementRelationship>();
 
   /**
-   * Cached auto-detected relationships from the last `refreshAutoDetected()` call.
-   * Used by AutoRegisterProvider so ARIA/HTML scanning happens once per batch
-   * rather than on every snapshot request.
+   * Auto-detected (ARIA and HTML) relationships, keyed by the source that
+   * cached them: the `source` argument of `refreshAutoDetected()`, which names
+   * who files the entries (not a relationship's source element). The
+   * per-instance writer is `useAutoRegister`: each mounted hook is one source,
+   * under its own key. One source's refresh never touches another source's
+   * entries.
+   *
+   * The cache serves the reads that pass no `elements`: an app's own calls,
+   * and tooling holding the tracker `window.__UI_BRIDGE__` publishes. The
+   * registry's snapshot passes its own element pairs to
+   * `getSnapshotRelationshipContext()`, which scans them on demand whatever the
+   * cache holds.
    */
-  private cachedAutoDetected: ElementRelationship[] = [];
+  private autoDetectedBySource = new Map<string, ElementRelationship[]>();
 
   // ---------------------------------------------------------------------------
   // Developer-declared relationship management
@@ -128,7 +145,8 @@ export class RelationshipTracker {
    * Scan the DOM for ARIA relationship attributes among the provided elements.
    *
    * Only relationships where both source and target are in the provided element
-   * list are included.
+   * list are included. A geometry-backed row (a 3D entity drawn in a canvas)
+   * is skipped: its `element` is the host canvas, not a node of its own.
    *
    * @param elements - Registered elements with their DOM nodes
    * @returns Detected ARIA relationships
@@ -137,6 +155,7 @@ export class RelationshipTracker {
     if (typeof document === 'undefined') {
       return [];
     }
+    elements = domRowsOnly(elements);
 
     // Build a reverse lookup: DOM element -> bridge element ID
     const domToBridgeId = new WeakMap<Element, string>();
@@ -214,6 +233,9 @@ export class RelationshipTracker {
    * - `<label for="id">` explicit label associations
    * - `<label>` wrapping an input (implicit label association)
    *
+   * A geometry-backed row (a 3D entity drawn in a canvas) is skipped: its
+   * `element` is the host canvas, not a node of its own.
+   *
    * @param elements - Registered elements with their DOM nodes
    * @returns Detected HTML relationships
    */
@@ -221,6 +243,7 @@ export class RelationshipTracker {
     if (typeof document === 'undefined') {
       return [];
     }
+    elements = domRowsOnly(elements);
 
     // Build reverse lookups
     const domToBridgeId = new WeakMap<Element, string>();
@@ -293,24 +316,47 @@ export class RelationshipTracker {
 
   /**
    * Re-scan ARIA and HTML relationships for the given elements and cache the
-   * results. Subsequent calls to `getRelationships()` without an `elements`
-   * argument will include these cached auto-detected relationships.
+   * results as `source`'s entries, replacing only what `source` cached before.
+   * One source's refresh never touches another source's entries, and a refresh
+   * that finds nothing leaves `source` with none. `getRelationships()` without
+   * an `elements` argument lists every source's entries.
    *
-   * This is called automatically by `useAutoRegister` after each batch of
-   * element registrations, making ARIA/HTML relationship data "free" for
-   * AutoRegisterProvider users without per-snapshot DOM scanning.
+   * The per-instance writer is `useAutoRegister`: each mounted hook is one
+   * source, under its own key, which files its entries with this method and
+   * withdraws them with `clearAutoDetected(source)`. When it files, refreshes
+   * and withdraws them is stated inside that hook, on its own
+   * `refreshAutoDetected` callback, its `scheduleAutoDetectedRefresh` and its
+   * auto-detected effect. A source's entries are what its last refresh found,
+   * so they lag any later change until the source refreshes again or
+   * withdraws them. `registry.clear()` emits no per-row event, so a hook's
+   * entries outlive the cleared rows until it next refreshes or withdraws them.
+   *
+   * The entries serve the reads that pass no `elements` (an app's own calls,
+   * and tooling holding the tracker `window.__UI_BRIDGE__` publishes). The
+   * registry's snapshot scans its own element pairs on demand instead.
+   *
+   * @param source - The filer whose entries this refresh replaces. Omitted, it
+   *   is the one default source, `'default'`, so calls that name no source
+   *   replace one another's entries, and only those.
    */
-  refreshAutoDetected(elements: Array<{ id: string; element: Element }>): void {
+  refreshAutoDetected(
+    elements: Array<{ id: string; element: Element }>,
+    source: string = DEFAULT_AUTO_DETECTED_SOURCE
+  ): void {
     const aria = this.scanARIARelationships(elements);
     const html = this.scanHTMLRelationships(elements);
-    this.cachedAutoDetected = [...aria, ...html];
+    const found = [...aria, ...html];
+    if (found.length > 0) this.autoDetectedBySource.set(source, found);
+    else this.autoDetectedBySource.delete(source);
   }
 
   /**
-   * Clear the auto-detected relationship cache.
+   * Clear `source`'s auto-detected relationships, leaving every other source's
+   * entries. With no `source`, clear every source's, the default one included.
    */
-  clearAutoDetected(): void {
-    this.cachedAutoDetected = [];
+  clearAutoDetected(source?: string): void {
+    if (source === undefined) this.autoDetectedBySource.clear();
+    else this.autoDetectedBySource.delete(source);
   }
 
   // ---------------------------------------------------------------------------
@@ -321,11 +367,12 @@ export class RelationshipTracker {
    * Return all relationships (declared + ARIA + HTML), deduplicated.
    *
    * When the same source+target+type exists from multiple origins, the one
-   * with the highest priority is kept: declared > aria > html.
+   * with the highest priority is kept: declared > aria > html. One that
+   * several `refreshAutoDetected()` sources cached is listed once.
    *
    * @param elements - Optional registered elements for on-demand auto-detection
-   *   scanning. If omitted, uses cached auto-detected relationships (from
-   *   `refreshAutoDetected()`) plus declared relationships.
+   *   scanning. If omitted, uses every source's cached auto-detected
+   *   relationships (from `refreshAutoDetected()`) plus declared relationships.
    */
   getRelationships(elements?: Array<{ id: string; element: Element }>): ElementRelationship[] {
     const declared = this.getDeclared();
@@ -338,8 +385,8 @@ export class RelationshipTracker {
       aria = this.scanARIARelationships(elements);
       html = this.scanHTMLRelationships(elements);
     } else {
-      // Use cached auto-detected results
-      aria = this.cachedAutoDetected;
+      // Use every source's cached auto-detected results (ARIA and HTML alike)
+      aria = [...this.autoDetectedBySource.values()].flat();
       html = [];
     }
 

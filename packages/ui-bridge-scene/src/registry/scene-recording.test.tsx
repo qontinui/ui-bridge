@@ -3,16 +3,22 @@
  * pointer — plan `2026-12-06-game-bridge-followups-scene-adapter`, Phase 11.
  *
  * The scene registers a point resolver on its host at mount: `pick`'s rule,
- * the nearest surface under the point. A recording session (core's
+ * the nearest surface under the point, passing through a surface marked
+ * `occludes: false` as a pointer verb's click does. A recording session (core's
  * `RecordingSessionManager`, reached as an app reaches it: the WebSocket
  * handler's `recording:start` / `recording:stop`) then records a click on an
  * entity as `scene:<sceneId>:<entityId>`, and a click on the sky as the host.
  */
+import type { ReactNode } from 'react';
+import type { Mesh } from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createActionExecutor } from '@qontinui/ui-bridge';
 import { UIBridgeWSHandler, type WebSocketLike } from '@qontinui/ui-bridge/server';
 import { POSE_A, TenBoxes } from '../fixtures/ten-boxes';
+import { SceneBridge } from '../react/SceneBridge';
+import { useSceneEntity } from '../react/useSceneEntity';
 import { mount, rectAt, type Mounted } from '../test-support/mount';
+import { Box, Cam } from '../test-support/scene-parts';
 
 let mounted: Mounted | null = null;
 
@@ -262,5 +268,261 @@ describe('recording a scene', () => {
     mounted = null;
 
     expect(registry.getPointResolverFor(canvas)).toBeUndefined();
+  });
+});
+
+/** A pane 0.1 deep at z = 3, in front of a box at the origin; marked `occludes: false` when `marked`. */
+function Pane({ marked }: { marked: boolean }) {
+  return (
+    <mesh name="glass" position={[0, 0, 3]} userData={marked ? { occludes: false } : {}}>
+      <boxGeometry args={[4, 4, 0.1]} />
+      <meshBasicMaterial transparent opacity={0.3} />
+    </mesh>
+  );
+}
+
+/** A registered pane at z = 3, its own mesh marked `occludes: false`. */
+function GlassEntity({ id }: { id: string }) {
+  const ref = useSceneEntity<Mesh>({ id, kind: 'glass', label: `Glass ${id}` });
+  return (
+    <mesh ref={ref} position={[0, 0, 3]} userData={{ occludes: false }}>
+      <boxGeometry args={[4, 4, 0.1]} />
+      <meshBasicMaterial transparent opacity={0.3} />
+    </mesh>
+  );
+}
+
+/** An unregistered, unmarked ground slab at z = -2, behind everything else. */
+function Ground() {
+  return (
+    <mesh name="ground" position={[0, 0, -2]}>
+      <boxGeometry args={[20, 20, 0.1]} />
+      <meshBasicMaterial />
+    </mesh>
+  );
+}
+
+/** Mount scene `rig` (camera at z = 6) and register its canvas as the DOM row `rig-canvas`. */
+async function mountRig(children: ReactNode, anyEntity: string): Promise<HTMLElement> {
+  mounted = await mount(
+    (registry) => (
+      <>
+        <Cam position={[0, 0, 6]} />
+        <SceneBridge id="rig" registry={registry}>
+          {children}
+        </SceneBridge>
+      </>
+    ),
+    { width: 800, height: 800 }
+  );
+  const el = mounted.registry.getElement(`scene:rig:${anyEntity}`)?.element;
+  if (!el) throw new Error(`${anyEntity} is not registered`);
+  if (!el.isConnected) document.body.append(el);
+  if (!mounted.registry.findByDOMElement(el)) mounted.registry.registerElement('rig-canvas', el);
+  return el as HTMLElement;
+}
+
+describe('recording a scene — surfaces marked occludes = false', () => {
+  // The resolver passes through a marked surface as a pointer verb's click
+  // does: the nearest occluding surface decides when it is an entity's, else
+  // the nearest marked entity in front of it; an SDK verb's own click records
+  // the entity it was aimed at.
+  it('records a click on an entity behind a marked pane as that entity', async () => {
+    const canvas = await mountRig(
+      <>
+        <Box id="behind-glass" />
+        <Pane marked />
+      </>,
+      'behind-glass'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    // The box's centre, drawn at the canvas's centre, behind the pane.
+    clickAt(canvas, { x: 400, y: 400 });
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual([
+      'scene:rig:behind-glass',
+    ]);
+  });
+
+  it("records the SDK's click on an entity behind a marked pane as that entity", async () => {
+    await mountRig(
+      <>
+        <Box id="behind-glass" />
+        <Pane marked />
+      </>,
+      'behind-glass'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    const res = await createActionExecutor(mounted!.registry).executeAction(
+      'scene:rig:behind-glass',
+      { action: 'click' }
+    );
+    expect(res.success).toBe(true);
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual([
+      'scene:rig:behind-glass',
+    ]);
+  });
+
+  it('records a click on an unmarked pane in front of an entity as the host', async () => {
+    // The unmarked pane occludes, and it is no registered entity.
+    const canvas = await mountRig(
+      <>
+        <Box id="behind-glass" />
+        <Pane marked={false} />
+      </>,
+      'behind-glass'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    clickAt(canvas, { x: 400, y: 400 });
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual(['rig-canvas']);
+  });
+
+  it('records a click on a marked entity with only the sky behind it as that entity', async () => {
+    const canvas = await mountRig(<GlassEntity id="pane" />, 'pane');
+    const session = recorder(mounted!);
+    await session.start();
+    clickAt(canvas, { x: 400, y: 400 });
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual(['scene:rig:pane']);
+  });
+
+  it('records a click on a marked entity in front of another entity as the one behind', async () => {
+    const canvas = await mountRig(
+      <>
+        <Box id="behind-glass" />
+        <GlassEntity id="pane" />
+      </>,
+      'pane'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    clickAt(canvas, { x: 400, y: 400 });
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual([
+      'scene:rig:behind-glass',
+    ]);
+  });
+
+  it('records a click on a marked entity in front of the ground as that entity', async () => {
+    const canvas = await mountRig(
+      <>
+        <Ground />
+        <GlassEntity id="pane" />
+      </>,
+      'pane'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    clickAt(canvas, { x: 400, y: 400 });
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual(['scene:rig:pane']);
+  });
+
+  it("records the SDK's click on a marked entity in front of the ground as that entity", async () => {
+    await mountRig(
+      <>
+        <Ground />
+        <GlassEntity id="pane" />
+      </>,
+      'pane'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    const res = await createActionExecutor(mounted!.registry).executeAction('scene:rig:pane', {
+      action: 'click',
+    });
+    expect(res.success).toBe(true);
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual(['scene:rig:pane']);
+  });
+
+  it("records the SDK's click on a marked entity in front of another entity as the marked one, and a later click at that point as the one behind", async () => {
+    await mountRig(
+      <>
+        <Box id="behind-glass" />
+        <GlassEntity id="pane" />
+      </>,
+      'pane'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    const executor = createActionExecutor(mounted!.registry);
+    const res = await executor.executeAction('scene:rig:pane', { action: 'click' });
+    expect(res.success).toBe(true);
+    const aimed = res.pointerTarget?.detail as { client: { x: number; y: number } } | undefined;
+    expect(aimed?.client).toBeDefined();
+    // The aim lasts only for the verb's own dispatch: a human click at the
+    // same point afterwards is attributed by the pass-through rule.
+    clickAt(mounted!.registry.getElement('scene:rig:pane')!.element as HTMLElement, aimed!.client);
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual([
+      'scene:rig:pane',
+      'scene:rig:behind-glass',
+    ]);
+  });
+
+  it("records the SDK's click on a marked entity as that entity when the browser floors the click's clientX and clientY", async () => {
+    // Chromium floors a constructed MouseEvent's clientX / clientY, so a
+    // verb aimed at a fractional point is dispatched a fraction of a pixel
+    // up and left of it. The canvas sits at (0.7, 0.7), so the aim is.
+    const canvas = await mountRig(
+      <>
+        <Box id="behind-glass" />
+        <GlassEntity id="pane" />
+      </>,
+      'pane'
+    );
+    canvas.getBoundingClientRect = () => rectAt(0.7, 0.7, 800, 800);
+    const Real = globalThis.MouseEvent;
+    class Floored extends Real {
+      constructor(type: string, init: MouseEventInit = {}) {
+        super(type, {
+          ...init,
+          clientX: Math.floor(init.clientX ?? 0),
+          clientY: Math.floor(init.clientY ?? 0),
+        });
+      }
+    }
+    globalThis.MouseEvent = Floored;
+    try {
+      const session = recorder(mounted!);
+      await session.start();
+      const res = await createActionExecutor(mounted!.registry).executeAction('scene:rig:pane', {
+        action: 'click',
+      });
+      expect(res.success).toBe(true);
+      const aimed = res.pointerTarget?.detail as { client: { x: number; y: number } } | undefined;
+      expect(aimed && aimed.client.x % 1).toBeGreaterThanOrEqual(0.5);
+
+      expect((await session.stop()).map((r) => r.targetElementId)).toEqual(['scene:rig:pane']);
+    } finally {
+      globalThis.MouseEvent = Real;
+    }
+  });
+
+  it("records the SDK's click on an entity behind a marked entity as the one behind", async () => {
+    await mountRig(
+      <>
+        <Box id="behind-glass" />
+        <GlassEntity id="pane" />
+      </>,
+      'pane'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    const res = await createActionExecutor(mounted!.registry).executeAction(
+      'scene:rig:behind-glass',
+      { action: 'click' }
+    );
+    expect(res.success).toBe(true);
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual([
+      'scene:rig:behind-glass',
+    ]);
   });
 });

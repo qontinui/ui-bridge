@@ -1,11 +1,11 @@
 /**
- * Picking (5), through the scene component's `pick` action.
+ * Picking (6), through the scene component's `pick` action.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { POSE_A, TenBoxes } from '../fixtures/ten-boxes';
 import { SceneBridge } from '../react/SceneBridge';
 import { invoke, mount, type Mounted } from '../test-support/mount';
-import { Cam, GroupEntity } from '../test-support/scene-parts';
+import { Box, Cam, GroupEntity } from '../test-support/scene-parts';
 
 let mounted: Mounted | null = null;
 
@@ -62,6 +62,32 @@ describe('picking', () => {
     const answer = await invoke(mounted, 'scene:city', 'pick', { x: 400, y: 400 });
     // The camera at z = 6 meets the roof's front face (z = 1) 5 units away.
     expect(answer.result).toEqual({ entityId: 'house', distance: 5, point: [0, 0, 1] });
+  });
+
+  it('answers a pane marked occludes = false at the centre of the entity it lets be seen', async () => {
+    mounted = await mount(
+      (registry) => (
+        <>
+          <Cam position={[0, 0, 6]} />
+          <SceneBridge id="city" registry={registry}>
+            <Box id="behind-glass" />
+            <mesh name="glass" position={[0, 0, 3]} userData={{ occludes: false }}>
+              <boxGeometry args={[4, 4, 0.1]} />
+              <meshBasicMaterial transparent opacity={0.3} />
+            </mesh>
+          </SceneBridge>
+        </>
+      ),
+      { width: 800, height: 800 }
+    );
+    // The marker lets the entity be seen through the pane...
+    expect(mounted.scene().entities.find((e) => e.id === 'behind-glass')?.visibility).toBe(
+      'visible'
+    );
+    // ...but pick does not read it: the camera at z = 6 meets the pane's front
+    // face (z = 3.05) 2.95 units away, and the pane is no registered entity.
+    const answer = await invoke(mounted, 'scene:city', 'pick', centreOf(mounted, 'behind-glass'));
+    expect(answer.result).toEqual({ entityId: null, distance: 2.95, point: [0, 0, 3.05] });
   });
 
   it('refuses a point outside the canvas with point_outside_canvas', async () => {

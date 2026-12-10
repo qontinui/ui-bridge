@@ -8,8 +8,9 @@
  * so the unit suite can check the names (src/mutation-verdict.test.ts).
  *
  * Each mutant's `kills` are exactly the tests it was measured to fail, on
- * every leg the smokes run: on 2026-12-06, under each mutant, every test named
- * here failed and no other test of its required file did
+ * every leg the smokes run: on 2026-12-06, and occluder-filter's again on
+ * 2026-12-07, when its last kill was renamed, under each mutant every test
+ * named here failed and no other test of its required file did
  * (`node scripts/mutation-check.mjs <mutant>` lists each counted kill, each
  * named test that did not fail, and every other failure). Between
  * measurements, src/mutation-verdict.test.ts holds every name to the tests
@@ -95,15 +96,16 @@ export const MUTANTS = {
     requiredFile: 'src/geometry/visibility.test.tsx',
     // The visibility cases that read an occluder: the visible list beside the
     // wall, plot-7 behind it, the half-covered entity, the occluder named, and
-    // an opaque transparent material. Not the translucent pane, which must
-    // never occlude: with no occluder at all it still passes.
+    // an unmarked transparent pane, which occludes whatever its opacity. Not
+    // the panes marked userData.occludes = false, which must never occlude:
+    // with no occluder at all they still pass.
     kills: [
       'visibility pose A: plot-0 to plot-6 visible, with no occluder (the ground behind them is none)',
       'visibility pose A: plot-7 is occluded by occluder-wall at 100%',
       'visibility reads a half-covered entity visible, with occludedPct strictly between 0 and 100',
       'visibility names an unregistered occluder by its three.js name',
       "visibility names an unregistered occluder whose name is '' by its type",
-      'visibility still lets a transparent material at full opacity occlude',
+      'visibility lets an unmarked transparent pane occlude, whatever its opacity, and names it',
     ],
   },
   'readback-ablation': {

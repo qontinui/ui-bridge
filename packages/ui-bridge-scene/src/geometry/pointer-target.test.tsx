@@ -15,7 +15,7 @@ import { SceneBridge } from '../react/SceneBridge';
 import { useSceneEntity } from '../react/useSceneEntity';
 import type { SceneRuntime } from '../registry/scene-runtime';
 import { invoke, mount, rectAt, type Mounted } from '../test-support/mount';
-import { Box, Cam, CaptureRuntime } from '../test-support/scene-parts';
+import { Box, Cam, CaptureRuntime, GroupEntity } from '../test-support/scene-parts';
 import type { ScenePointerTarget } from './pointer-target';
 import { classifyPoint, gridPoints, type MeasureContext } from './visibility';
 
@@ -180,6 +180,30 @@ describe('pointerTargetFor — the DOM probe', () => {
     }
   });
 
+  it('takes a centre whose floored pixel alone a panel covers: the page is probed where a click is hit-tested, at the point', async () => {
+    const c = await city();
+    const panel = document.createElement('div');
+    panel.id = 'info-panel';
+    document.body.appendChild(panel);
+    try {
+      // The panel covers one point: the whole pixel up and left of plot-3's
+      // centre. A dispatched click is not hit-tested, and a trusted one is
+      // hit-tested at the fractional point, so neither reaches the panel.
+      let pixel = { x: NaN, y: NaN };
+      document.elementFromPoint = (x, y) => (x === pixel.x && y === pixel.y ? panel : c.canvas);
+      const rect = canvasBounds(c, 'plot-3');
+      const centre = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      pixel = { x: Math.floor(centre.x), y: Math.floor(centre.y) };
+      // The canvas sits at the origin, so client and canvas points agree.
+      expect(pixel).not.toEqual(centre);
+      const t = (await target(c.m, 'plot-3')).result as ScenePointerTarget;
+      expect([t.sample, t.dom]).toEqual(['centre', 'clear']);
+      expect(t.client).toEqual(centre);
+    } finally {
+      panel.remove();
+    }
+  });
+
   it('refuses entity_occluded, naming the panel, when every candidate is covered', async () => {
     const c = await city();
     const panel = document.createElement('div');
@@ -253,6 +277,307 @@ describe('pointerTargetFor — refusals read from the measurement', () => {
     const c = await city();
     const answer = await target(c.m, 'plot-404');
     expect([answer.success, answer.code]).toEqual([false, 'entity_not_found']);
+  });
+});
+
+describe('pointerTargetFor — see-through surfaces, by the visibility rule', () => {
+  it('refuses an entity behind an unmarked transparent pane entity_occluded, naming the pane', async () => {
+    mounted = await mount(
+      rig(
+        <>
+          <Box id="behind-glass" />
+          <mesh name="glass" position={[0, 0, 3]}>
+            <boxGeometry args={[4, 4, 0.1]} />
+            <meshBasicMaterial transparent opacity={0.3} />
+          </mesh>
+        </>
+      ),
+      RIG
+    );
+    const answer = await target(mounted, 'behind-glass', 'rig');
+    expect([answer.success, answer.code, answer.failureDetails?.context?.by]).toEqual([
+      false,
+      'entity_occluded',
+      'glass',
+    ]);
+  });
+
+  it('takes the centre of an entity behind a pane marked userData.occludes = false', async () => {
+    mounted = await mount(
+      rig(
+        <>
+          <Box id="behind-glass" />
+          <mesh name="glass" position={[0, 0, 3]} userData={{ occludes: false }}>
+            <boxGeometry args={[4, 4, 0.1]} />
+            <meshBasicMaterial transparent opacity={0.3} />
+          </mesh>
+        </>
+      ),
+      RIG
+    );
+    const answer = await target(mounted, 'behind-glass', 'rig');
+    expect(answer.success).toBe(true);
+    const t = answer.result as ScenePointerTarget;
+    expect([t.sample, t.index]).toEqual(['centre', 0]);
+  });
+
+  it('moves the target off a centre whose floored pixel, where the recorder reads a click, lies behind an occluder edge', async () => {
+    // The camera is 3 units from the occluder's plane (z = 3), and a fov of 90
+    // over 800 px puts 400/3 px in a unit there, so the occluder's right edge,
+    // at x = -0.00375, falls at canvas x 399.5. The entity's centre is at
+    // canvas x 400, visible; with the canvas at client x 0.7 its client point
+    // is 400.7. A browser that floors a dispatched click's clientX (Chromium
+    // does) reports 400, and the recorder resolves the click there, at canvas
+    // x 399.3, behind the occluder.
+    const edge = -0.5 / (400 / 3);
+    mounted = await mount(
+      rig(
+        <>
+          <Box id="beside-edge" />
+          <mesh name="edge-wall" position={[(-2 + edge) / 2, 0, 3]}>
+            <boxGeometry args={[2 + edge, 4, 0.1]} />
+            <meshBasicMaterial />
+          </mesh>
+        </>
+      ),
+      {
+        ...RIG,
+        beforeReturn: (canvas) => (canvas.getBoundingClientRect = () => rectAt(0.7, 0.7, 800, 800)),
+      }
+    );
+    const answer = await target(mounted, 'beside-edge', 'rig');
+    expect(answer.success).toBe(true);
+    const t = answer.result as ScenePointerTarget;
+    expect(t.sample).toBe('grid');
+    expect(t.canvas.x).toBeGreaterThan(400);
+  });
+
+  it('moves the target off a centre whose nearest whole canvas pixel, where R3F raycasts a click, lies behind an occluder edge', async () => {
+    // At the entity's front face (z = 1), 5 units from the camera, a unit is
+    // 80 px, so the entity at x = 0.0075 has its centre at canvas x 400.6,
+    // visible. The occluder's left edge, 3 units from the camera at x =
+    // 0.006, falls at canvas x 400.8. R3F raycasts at the click's offsetX,
+    // which Chromium rounds to 401, behind the occluder; the floored clientX,
+    // 400, with the canvas at the origin, is not.
+    const edge = 0.8 / (400 / 3);
+    mounted = await mount(
+      rig(
+        <>
+          <Box id="beside-edge" position={[0.6 / 80, 0, 0]} />
+          <mesh name="edge-wall" position={[edge + 1, 0, 3]}>
+            <boxGeometry args={[2, 4, 0.1]} />
+            <meshBasicMaterial />
+          </mesh>
+        </>
+      ),
+      {
+        ...RIG,
+        beforeReturn: (canvas) => (canvas.getBoundingClientRect = () => rectAt(0, 0, 800, 800)),
+      }
+    );
+    const answer = await target(mounted, 'beside-edge', 'rig');
+    expect(answer.success).toBe(true);
+    const t = answer.result as ScenePointerTarget;
+    expect(t.sample).toBe('grid');
+    expect(t.canvas.x).toBeLessThan(400);
+  });
+
+  it('names what covers a candidate at a later read when its first failing read misses', async () => {
+    // The sliver of the next test, from canvas x 400.03 to 401.07, with a
+    // wall 3 units from the camera whose left edge falls at canvas x 400.99,
+    // past every candidate (the grid's last column is at 400.97). Each
+    // candidate's floored read, x 400, misses the sliver; those at 400.5 or
+    // more, the centre among them, round to 401, behind the wall. Nothing
+    // else covers any candidate, so the refusal names the wall, not
+    // entity_unclickable.
+    const edge = 0.99 / (400 / 3);
+    mounted = await mount(
+      rig(
+        <>
+          <Box id="sliver" position={[0.55 / 80, 0, 0]} size={[1.04 / 80, 2, 2]} />
+          <mesh name="edge-wall" position={[edge + 1, 0, 3]}>
+            <boxGeometry args={[2, 4, 0.1]} />
+            <meshBasicMaterial />
+          </mesh>
+        </>
+      ),
+      {
+        ...RIG,
+        beforeReturn: (canvas) => (canvas.getBoundingClientRect = () => rectAt(0, 0, 800, 800)),
+      }
+    );
+    const answer = await target(mounted, 'sliver', 'rig');
+    expect([answer.success, answer.code, answer.failureDetails?.context?.by]).toEqual([
+      false,
+      'entity_occluded',
+      'edge-wall',
+    ]);
+  });
+
+  it("names a surface found past a candidate's first miss below the measurement's occluder", async () => {
+    // The sliver and wall of the test above, and a plate 3 units from the
+    // camera from canvas x 400.7 to 400.98, in front of the grid's two right
+    // columns (400.76 and 400.97) and clear of the centre (400.55) and of the
+    // wall. The centre misses at its floored read and the wall covers its
+    // rounded one; the plate covers the right columns at their points, which
+    // are among the measurement's samples, so the measurement names it. The
+    // refusal names the plate, which a click at those points would meet.
+    const unit = 400 / 3;
+    const [left, right, edge] = [0.7 / unit, 0.98 / unit, 0.99 / unit];
+    mounted = await mount(
+      rig(
+        <>
+          <Box id="sliver" position={[0.55 / 80, 0, 0]} size={[1.04 / 80, 2, 2]} />
+          <mesh name="plate" position={[(left + right) / 2, 0, 3]}>
+            <boxGeometry args={[right - left, 4, 0.1]} />
+            <meshBasicMaterial />
+          </mesh>
+          <mesh name="edge-wall" position={[edge + 1, 0, 3]}>
+            <boxGeometry args={[2, 4, 0.1]} />
+            <meshBasicMaterial />
+          </mesh>
+        </>
+      ),
+      {
+        ...RIG,
+        beforeReturn: (canvas) => (canvas.getBoundingClientRect = () => rectAt(0, 0, 800, 800)),
+      }
+    );
+    const answer = await target(mounted, 'sliver', 'rig');
+    expect([answer.success, answer.code, answer.failureDetails?.context?.by]).toEqual([
+      false,
+      'entity_occluded',
+      'plate',
+    ]);
+  });
+
+  it("names a blocker a candidate meets at a pixel a click is read at before a surface found past another's first miss", async () => {
+    // A sliver from canvas x 399.8 to 401.1, with the canvas at client x 0.5,
+    // so a candidate's floored read falls half a pixel left of its rounded
+    // one. The grid's columns are at 399.93, 400.19, 400.45 (the centre),
+    // 400.71 and 400.97. The three left ones read at 399.5, off the sliver,
+    // then at 400, where a thin post covers it; the two right ones read at
+    // 400.5, on it, then at 401, where a thin rail covers it. Neither covers a
+    // grid point, so the measurement names nothing. The rail is met at a read
+    // that showed the entity until then; the post only past a first miss.
+    const unit = 400 / 3;
+    const wall = (name: string, from: number, to: number) => (
+      <mesh name={name} position={[(from + to) / 2 / unit, 0, 3]}>
+        <boxGeometry args={[(to - from) / unit, 4, 0.01]} />
+        <meshBasicMaterial />
+      </mesh>
+    );
+    mounted = await mount(
+      rig(
+        <>
+          <Box id="sliver" position={[0.45 / 80, 0, 0]} size={[1.3 / 80, 2, 2]} />
+          {wall('post', -0.04, 0.1)}
+          {wall('rail', 0.985, 1.05)}
+        </>
+      ),
+      {
+        ...RIG,
+        beforeReturn: (canvas) => (canvas.getBoundingClientRect = () => rectAt(0.5, 0, 800, 800)),
+      }
+    );
+    // The premise: the measurement names no occluder, so only a candidate's
+    // own read can name the rail.
+    const sliver = mounted.scene('rig').entities.find((e) => e.id === 'sliver');
+    expect([sliver?.visibility, sliver?.occludedBy]).toEqual(['visible', undefined]);
+    const answer = await target(mounted, 'sliver', 'rig');
+    expect([answer.success, answer.code, answer.failureDetails?.context?.by]).toEqual([
+      false,
+      'entity_occluded',
+      'rail',
+    ]);
+  });
+
+  it('probes the page only at a point that shows the entity, never at one where it is not drawn', async () => {
+    // Two boxes either side of a gap 80 px wide at the front face, from
+    // canvas x 360 to 440, around the group's centre at 400. The centre
+    // misses the entity; a panel over it in the page covers nothing of the
+    // entity, so it is never asked about, and a grid point on a box is taken.
+    let canvasEl: HTMLCanvasElement | null = null;
+    const probed: [number, number][] = [];
+    mounted = await mount(
+      rig(
+        <GroupEntity id="pair">
+          <mesh position={[-1, 0, 0]}>
+            <boxGeometry args={[1, 2, 2]} />
+            <meshBasicMaterial />
+          </mesh>
+          <mesh position={[1, 0, 0]}>
+            <boxGeometry args={[1, 2, 2]} />
+            <meshBasicMaterial />
+          </mesh>
+        </GroupEntity>
+      ),
+      {
+        ...RIG,
+        beforeReturn: (canvas) => {
+          canvasEl = canvas;
+          canvas.getBoundingClientRect = () => rectAt(0, 0, 800, 800);
+        },
+      }
+    );
+    const panel = document.createElement('div');
+    document.elementFromPoint = (x, y) => {
+      probed.push([x, y]);
+      return Math.abs(x - 400) < 1 && Math.abs(y - 400) < 1 ? panel : canvasEl;
+    };
+    const answer = await target(mounted, 'pair', 'rig');
+    expect(answer.success).toBe(true);
+    const t = answer.result as ScenePointerTarget;
+    expect([t.sample, t.dom]).toEqual(['grid', 'clear']);
+    expect(probed.length).toBeGreaterThan(0);
+    expect(probed.filter(([x, y]) => Math.abs(x - 400) < 1 && Math.abs(y - 400) < 1)).toEqual([]);
+  });
+
+  it('refuses entity_unclickable, not entity_occluded, an entity nothing covers whose every candidate a click is read beside', async () => {
+    // A box 1.04 px wide at its front face, from canvas x 400.03 to 401.07,
+    // with nothing in front of it. Every grid column lies before 401, so the
+    // recorder would read a click at any candidate at x 400, just left of the
+    // box: each candidate misses there, none is covered. The page answers
+    // the probe at every candidate: nothing but the canvas there.
+    let canvasEl: HTMLCanvasElement | null = null;
+    mounted = await mount(
+      rig(<Box id="sliver" position={[0.55 / 80, 0, 0]} size={[1.04 / 80, 2, 2]} />),
+      {
+        ...RIG,
+        beforeReturn: (canvas) => {
+          canvasEl = canvas;
+          canvas.getBoundingClientRect = () => rectAt(0, 0, 800, 800);
+        },
+      }
+    );
+    document.elementFromPoint = () => canvasEl;
+    const answer = await target(mounted, 'sliver', 'rig');
+    const context = answer.failureDetails?.context;
+    expect([answer.success, answer.code, context?.by, context?.dom]).toEqual([
+      false,
+      'entity_unclickable',
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('marks entity_unclickable dom: not-measured when the page could not be probed at the candidates', async () => {
+    // The sliver again, with a page that answers no probe.
+    mounted = await mount(
+      rig(<Box id="sliver" position={[0.55 / 80, 0, 0]} size={[1.04 / 80, 2, 2]} />),
+      {
+        ...RIG,
+        beforeReturn: (canvas) => (canvas.getBoundingClientRect = () => rectAt(0, 0, 800, 800)),
+      }
+    );
+    document.elementFromPoint = () => null;
+    const answer = await target(mounted, 'sliver', 'rig');
+    const context = answer.failureDetails?.context;
+    expect([answer.success, answer.code, context?.dom]).toEqual([
+      false,
+      'entity_unclickable',
+      'not-measured',
+    ]);
   });
 });
 

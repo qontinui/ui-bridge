@@ -92,13 +92,38 @@ export const HEADLESS = {
 };
 
 /**
- * `@qontinui/ui-bridge`: the outputs another package's tests read, including the
- * injected runtime bundle the wrapper's `injected` transport loads. Built after
- * HEADLESS, matching the root `npm run build` order.
+ * `@qontinui/ui-bridge`. Its outputs are every dist file another package's tests
+ * load: what each `import` (or `require`) of `@qontinui/ui-bridge` or a subpath
+ * of it, outside core, resolves to through core's `exports` (the `import`
+ * condition, or `require` for a `require`), and each dist file such a test reads
+ * by path. A type-only import loads nothing.
+ * Two more are listed: `dist/index.d.ts`, the declarations the scene's build
+ * reads, and `dist/index.js`, the `require` entry. The scene's globalSetup and
+ * mutation check and the wrapper's globalSetup run this step; the server, native
+ * and e2e suites read the dist the last build left. Built after HEADLESS,
+ * matching the root `npm run build` order.
  */
 export const UI_BRIDGE = {
   dir: 'packages/ui-bridge',
-  outputs: ['dist/index.js', 'dist/index.d.ts', 'dist/injected/bundle.global.js'],
+  outputs: [
+    'dist/index.js',
+    'dist/index.d.ts',
+    // ui-bridge-scene: `@qontinui/ui-bridge`, and `/server/handlers` (src/test-support/mount.tsx).
+    'dist/index.mjs',
+    'dist/server/handlers.mjs',
+    // ui-bridge-wrapper: the injected runtime its `injected` transport loads. ui-bridge-scene:
+    // the same file, which src/registry/control-batch-scene.test.tsx reads by path and runs.
+    'dist/injected/bundle.global.js',
+    // ui-bridge-server: `/ai` (e2e too), `/core`, `/diagnostics`, `/observation`, `/server`.
+    'dist/ai/index.mjs',
+    'dist/core/index.mjs',
+    'dist/diagnostics/index.mjs',
+    'dist/observation/index.mjs',
+    'dist/server/index.mjs',
+    // ui-bridge-native: `/specs`, imported by its tests and `require`d by src/server/design-handlers.ts.
+    'dist/specs/index.mjs',
+    'dist/specs/index.js',
+  ],
   inlines: [],
 };
 

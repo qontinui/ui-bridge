@@ -2,10 +2,14 @@
  * Console Capture Sub-module
  *
  * Wraps console.error/warn/debug/log/info and listens for unhandledrejection
- * events. Wrapping is unconditional so cleanup can always restore originals;
- * an allow-list (passed via options.levels) gates which calls reach the emit
+ * events. Where there is a `window`, it wraps all five methods whatever the
+ * allow-list. Cleanup goes through them in the order listed and restores each
+ * original whose console slot still holds this capture's patch, until a slot's
+ * restore throws; a patch it leaves in place forwards without recording. An
+ * allow-list (passed via options.levels) gates which calls reach the emit
  * sink. Default allow-list preserves pre-0.5 behavior (error + warn +
- * unhandledrejection).
+ * unhandledrejection). Where there is no `window`, as in a server render, it
+ * wraps nothing and listens for nothing.
  */
 
 import type { ConsoleCapturedEvent, AnyCapturedEvent } from '../browser-capture-types';
@@ -60,6 +64,21 @@ export function installConsoleCapture(
     ignore?: (args: unknown[]) => boolean;
   }
 ): () => void {
+  // UIBridgeProvider installs this capture during render and uninstalls it in
+  // an effect's cleanup. A server render runs no effects, so a patch made
+  // there would never be undone, and each render would wrap the console once
+  // more.
+  if (typeof window === 'undefined') return () => {};
+  // Cleanup removes the listener from the window it was added to, even where
+  // the global `window` has been replaced or removed by then, or where
+  // restoring the console throws. Dropped, like `sink` below, before anything
+  // in the cleanup can throw, so a patch left under another wrapper keeps no
+  // reference to the window either. That frees only a window that is not the
+  // patch's own realm's global (a stub, or a jsdom window assigned to a Node
+  // global): a function keeps its realm's global reachable whatever it
+  // references.
+  let win: (Window & typeof globalThis) | null = window;
+
   const levels = options?.levels ?? DEFAULT_LEVELS;
   let ignore = options?.ignore;
   // Dropped on uninstall, so a patch left under another wrapper (see below)
@@ -109,18 +128,37 @@ export function installConsoleCapture(
     sink(makeEvent('unhandledrejection', message, stack));
   };
 
-  if (typeof window !== 'undefined') {
-    window.addEventListener('unhandledrejection', rejectionHandler);
-  }
+  win.addEventListener('unhandledrejection', rejectionHandler);
 
   return () => {
+    // `sink` is dropped before the restore and the removal, so this capture
+    // records nothing either of them logs, even through a patch still in place.
+    const target = win;
+    win = null;
     sink = null;
     ignore = undefined;
-    for (const { level, original, patch } of patches) {
-      if (console[level] === patch) console[level] = original;
+    // A restore that throws does not stop the removal. The cleanup throws the
+    // restore's error, even where the removal throws too, and the removal's
+    // where only the removal throws.
+    let failure: { error: unknown } | undefined;
+    try {
+      for (const { level, original, patch } of patches) {
+        if (console[level] === patch) console[level] = original;
+      }
+    } catch (error) {
+      failure = { error };
     }
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('unhandledrejection', rejectionHandler);
+    // A test environment torn down by then, as vitest tears jsdom's down when
+    // the test worker stops (after each test file, under its default
+    // isolation), has emptied that window's listeners and may have deleted the
+    // method itself. Wherever the method is missing, the removal is skipped and
+    // nothing reports it: a listener left behind records nothing, the sink
+    // being dropped.
+    try {
+      target?.removeEventListener?.('unhandledrejection', rejectionHandler);
+    } catch (error) {
+      if (!failure) failure = { error };
     }
+    if (failure) throw failure.error;
   };
 }

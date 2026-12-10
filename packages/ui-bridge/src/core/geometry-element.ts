@@ -102,6 +102,47 @@ export function isGeometryRow(row: unknown): boolean {
 }
 
 /**
+ * The rows a DOM scan may read: every row but a geometry-backed one
+ * ({@link isGeometryRow}), in their order. A geometry row (a 3D entity drawn in
+ * a canvas) has no DOM node of its own; its `element` is the host canvas,
+ * shared by every entity drawn there, so a scan that read it would answer for
+ * the canvas once per entity. The relationship tracker would give each entity
+ * the canvas's ARIA references. The drag-drop detector would make each entity a
+ * drag source or drop zone of its own, labelled from the canvas, whenever the
+ * canvas carries `aria-grabbed`, `aria-dropeffect`, `draggable` or a grab
+ * cursor, which it can (OrbitControls with `cursorStyle = 'grab'`). And a map
+ * from nodes to ids built over the rows would put the last entity's id in place
+ * of the canvas's own row, as a relationship's reference target or in a
+ * container's `containedDragSources`. A geometry row's relationships and
+ * drag-drop roles can still be declared.
+ */
+export function domRowsOnly<T extends { id: string; element: Element }>(rows: T[]): T[] {
+  return rows.filter((row) => !isGeometryRow(row));
+}
+
+/**
+ * Whether the row under `id` is `element`'s own DOM row: it points at `element`
+ * and is not a geometry row ({@link isGeometryElement}), whose `element` is the
+ * host it is drawn in, shared by every entity drawn there, while the row is the
+ * entity's. It does not ask who registered the row. `useAutoRegister` and the
+ * injected seeder ask through this whether a node still holds an id, so that a
+ * geometry row registered under an id they gave a canvas never stands for the
+ * canvas's own row. Where a read also requires the row to be a scanner's
+ * (`origin: 'auto'`), as the hook's `ownsRow` and content discovery's do, it
+ * takes the row's `element` for the node without asking this:
+ * `registerElement` refuses a geometry row with that origin. Not exported from
+ * the package.
+ */
+export function holdsOwnDomRow(
+  registry: { getElement(id: string): RegisteredElement | undefined },
+  id: string,
+  element: Element
+): boolean {
+  const holder = registry.getElement(id);
+  return holder?.element === element && !isGeometryElement(holder);
+}
+
+/**
  * The message a read that needs the element's own node (its styles, its
  * state styles, its design data) answers with for a geometry-backed element.
  * The same on every transport.

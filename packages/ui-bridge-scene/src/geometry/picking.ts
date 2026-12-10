@@ -6,10 +6,27 @@
  * entity picks the group), the answer is that entity's id; when it belongs to
  * nothing registered (the ground), `entityId` is `null` with the hit's
  * distance and point; when nothing is hit (the sky), `entityId` is `null` alone.
+ *
+ * With `throughMarked`, a surface marked `userData.occludes = false`
+ * (`occludes`) is passed through as a pointer verb's click passes through it.
+ * The nearest occluding surface decides when it belongs to an entity.
+ * Otherwise (no entity owns it, as with the ground or an unregistered prop,
+ * or no surface under the point occludes) the nearest marked surface in
+ * front of it that belongs to an entity decides, so a marked entity in front
+ * of the ground, a prop or the sky is still picked; where
+ * there is none, the answer is the nearest surface's, as above. The scene's
+ * point resolver, what the interaction recorder attributes a click to, picks
+ * this way; `pick` does not.
+ *
+ * With `aimed` (the entity an SDK pointer verb is dispatching at this point),
+ * that entity is the answer wherever the verb's click reaches it: its own
+ * surface is under the point and no nearer surface of anything else occludes
+ * it (`classifyPoint`'s rule), whether or not its own surface is marked.
+ * Elsewhere the rules above apply.
  */
 import type { Camera, Object3D } from 'three';
 import { SceneActionRefusal } from '../registry/refusal';
-import { castThrough, round, type CanvasFrame } from './scene-graph';
+import { castThrough, occludes, round, type CanvasFrame } from './scene-graph';
 
 export interface PickResult {
   entityId: string | null;
@@ -23,7 +40,11 @@ export function pickAt(
   frame: CanvasFrame,
   x: number,
   y: number,
-  entityOf: (object: Object3D) => string | null
+  entityOf: (object: Object3D) => string | null,
+  options: {
+    throughMarked?: boolean;
+    aimed?: { entityId: string; owns: (object: Object3D) => boolean };
+  } = {}
 ): PickResult {
   const sx = x - frame.left;
   const sy = y - frame.top;
@@ -34,10 +55,38 @@ export function pickAt(
       { x, y }
     );
   }
-  const [hit] = castThrough(scene, camera, frame, sx, sy);
+  const hits = castThrough(scene, camera, frame, sx, sy);
+  let hit = hits[0];
+  let entityId = hit ? entityOf(hit.object) : null;
+  const aimed = options.aimed;
+  const own = aimed ? hits.find((h) => aimed.owns(h.object)) : undefined;
+  const other = aimed ? hits.find((h) => !aimed.owns(h.object) && occludes(h.object)) : undefined;
+  if (aimed && own && !(other && other.distance < own.distance)) {
+    hit = own;
+    entityId = aimed.entityId;
+  } else if (options.throughMarked && hit) {
+    const block = hits.findIndex((h) => occludes(h.object));
+    const blockId = block < 0 ? null : entityOf(hits[block]!.object);
+    if (blockId !== null) {
+      hit = hits[block]!;
+      entityId = blockId;
+    } else {
+      // No entity owns the occluding surface (the ground, an unregistered
+      // prop), or nothing under the point occludes: the nearest
+      // passed-through surface of an entity answers.
+      const passed = block < 0 ? hits : hits.slice(0, block);
+      const named = passed.find((h) => entityOf(h.object) !== null);
+      if (named) {
+        hit = named;
+        entityId = entityOf(named.object);
+      } else {
+        entityId = null;
+      }
+    }
+  }
   if (!hit) return { entityId: null };
   return {
-    entityId: entityOf(hit.object),
+    entityId,
     distance: round(hit.distance, 4),
     point: [round(hit.point.x, 4), round(hit.point.y, 4), round(hit.point.z, 4)],
   };

@@ -62,6 +62,11 @@ export function useSceneEntity<T extends Object3D = Object3D>({
   stateBox.current = state;
   const stateKey = valueKey(state);
 
+  // The object the registration below registered, while it stands. The state
+  // effect passes it to `setEntityState`, which changes nothing once another
+  // entity has registered the id.
+  const [registered] = useState(() => ({ current: null as Object3D | null }));
+
   useLayoutEffect(() => {
     const object = ref.current;
     if (!runtime || !object) return;
@@ -94,15 +99,21 @@ export function useSceneEntity<T extends Object3D = Object3D>({
         },
       })),
     });
-    return () => runtime.unregisterEntity(id);
-  }, [runtime, id, kind, label, shape, handlers, stateBox]);
+    registered.current = object;
+    return () => {
+      registered.current = null;
+      runtime.unregisterEntity(id, object);
+    };
+  }, [runtime, id, kind, label, shape, handlers, stateBox, registered]);
 
   // Declared after the registration, so on a mount it runs second and finds
-  // the row registered. A changed state only updates the row (D12).
+  // the row registered. A changed state only updates the row (D12), and only
+  // while the id holds the object this hook registered.
   useLayoutEffect(() => {
-    if (!runtime || !ref.current) return;
-    runtime.setEntityState(id, stateBox.current);
-  }, [runtime, id, stateKey, stateBox]);
+    const object = registered.current;
+    if (!runtime || !object) return;
+    runtime.setEntityState(id, stateBox.current, object);
+  }, [runtime, id, stateKey, stateBox, registered]);
 
   return ref;
 }

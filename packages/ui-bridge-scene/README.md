@@ -90,23 +90,44 @@ at a point the bridge chose for that entity:
 - The candidates are tried in order: the centre of the entity's projected
   bounds, then the 5 x 5 sampling grid nearest the centre first, then (for an
   entity measured through its triangle centroids) those centroids.
-- A candidate is taken only when the scene's raycast meets the entity first
-  there (nothing in the scene in front of it) **and** the page's
-  `elementFromPoint` there is the canvas, not a DOM panel over it. Where the
-  page could not answer that probe, the point is reported `dom: 'not-measured'`,
-  never `clear`.
+- A candidate is taken only when the scene's ray there meets the entity with
+  no occluding surface in front of it **and** the page's `elementFromPoint`
+  there is the canvas, not a DOM panel over it. The ray must meet the entity
+  first at the points a click there is read at, too: the whole pixel up and
+  left of it, where the recorder reads a click whose `clientX` and `clientY`
+  the browser floored (Chromium does), and the nearest whole canvas pixel,
+  where R3F raycasts at the click's `offsetX` and `offsetY`, which Chromium
+  rounds. Every point is measured from the canvas's border box, while the
+  canvas draws inside its CSS border and padding, so on a canvas with either
+  every point, the client point included, is off what is drawn there by that
+  inset, and a border also puts R3F's read off the rounded one by its width.
+  The page is probed at the point alone, where a trusted click is
+  hit-tested; a dispatched one is not hit-tested at all. Occluding is the snapshot's
+  rule: a transparent pane in front of a candidate fails that candidate
+  unless it is marked `occludes: false` (see
+  [Glass, foliage and other see-through surfaces](#glass-foliage-and-other-see-through-surfaces)),
+  and the verb is refused `entity_occluded` only when every candidate fails
+  and something covers one of them, in the page over its point or at any pixel
+  a click there is read at; `by` names a surface found only past a
+  candidate's first miss last of all. When nothing does, because each fails at
+  a pixel a click there is read at that misses the entity, it is refused
+  `entity_unclickable`.
+  Where the page could not answer that probe, the point is reported
+  `dom: 'not-measured'`, never `clear`, and so is an `entity_unclickable`
+  refusal at whose candidates it could not answer.
 
 When no point qualifies, the verb is refused and nothing is dispatched: the
 answer is `success: false` with the code at the top level and in
 `failureDetails.context`:
 
-| `code`              | When                                                                           |
-| ------------------- | ------------------------------------------------------------------------------ |
-| `entity_hidden`     | three.js hides it (`visible: false` on it or an ancestor)                      |
-| `entity_offscreen`  | it is outside the camera's frustum or the browser viewport                     |
-| `entity_sub_pixel`  | its projection is too small to hold a point                                    |
-| `entity_unmeasured` | it has no world bounds, or no ray meets it                                     |
-| `entity_occluded`   | every candidate is covered; `by` names the occluder (an entity or a DOM panel) |
+| `code`               | When                                                                            |
+| -------------------- | ------------------------------------------------------------------------------- |
+| `entity_hidden`      | three.js hides it (`visible: false` on it or an ancestor)                       |
+| `entity_offscreen`   | it is outside the camera's frustum or the browser viewport                      |
+| `entity_sub_pixel`   | its projection is too small to hold a point                                     |
+| `entity_unmeasured`  | it has no world bounds, or no ray meets it                                      |
+| `entity_occluded`    | every candidate is covered; `by` names the occluder (an entity or a DOM panel)  |
+| `entity_unclickable` | no candidate is found covered, but at each a pixel a click is read at misses it |
 
 A disabled entity (`state.enabled: false`) is refused as disabled (see
 [Entity state and kind](#entity-state-and-kind)) before any point is looked
@@ -151,6 +172,10 @@ const ref = useSceneEntity({
   boundary `values` reads `[REDACTED]`, as `kind` and `label` do.
 - A render that changes `state` updates the row in place; it never
   re-registers it. An entity given no `state` serves no `state` in its entry.
+- Once another entity registers the same id, the row is that entity's, and
+  the first one's `state` no longer reaches it. Once any other registration
+  puts a row under the entity's element id, `scene:<sceneId>:<id>`, the
+  entity's `state` still reaches its scenes entry, and never that row.
 
 The entity's `kind` is also its row's `entityKind` (the row's own `kind` field
 means interactive or content). `POST /control/find` with `{ "entityKind":
@@ -315,14 +340,16 @@ Each mounted scene registers a semantic contributor, `scene:<sceneId>`, on its
 registry (core's `registerSemanticContributor`). `GET /ai/snapshot` carries it
 under `contributions['scene:<sceneId>']`:
 
-- `summary`: visible and total entities per kind, how many are disabled, the
-  camera, the tick and whether the scene is frozen;
+- `summary`: visible and total entities per kind, how many are disabled when
+  any is, the camera, the tick and whether the scene is frozen;
 - `digest`: a hash of the sorted `(id, visibility, occludedBy, position, kind,
 state)` tuples (position rounded to 1e-3; `state` is the entity's served
-  `enabled` and `values`, or none), the camera pose and the world tick. So
-  disabling an entity or changing its values changes it; a bare frame advance
-  does not, and neither does an app that only reorders its `values` keys
-  (they are hashed sorted by key);
+  `enabled` and `values`, or none), the camera's position, quaternion, fov
+  and zoom, and the world tick. So disabling an entity or changing its values
+  changes it. A bare frame advance does not, nor does an app that only
+  reorders its `values` keys (they are hashed sorted by key), nor an entity's
+  occluder changing to another that gives the same `occludedBy` (see
+  [Glass, foliage and other see-through surfaces](#glass-foliage-and-other-see-through-surfaces));
 - `facts`: `sceneId`, `entities`, `disabled`, the count of each visibility,
   `frozen`, `worldTick`, `camera`, and `kind:<kind>` as `visible/total`.
 
@@ -524,14 +551,28 @@ passive capture's relayed interaction alike. When the app passes a wrapper as
 `<SceneBridge host>`, a registered DOM control inside the wrapper (a HUD
 button over the canvas) keeps its own attribution, and a pointer verb the SDK
 dispatches on the wrapper (an entity's `click`, which lands on the row's host)
-is attributed to the entity at that point too. Such a host must contain the
+is attributed to that entity too. Such a host must contain the
 canvas: entities of a host beside the canvas are never attributed. One wrapper
 hosts one scene: two scenes sharing a wrapper over overlapping canvases would
 have an SDK verb on one recorded as whatever the later scene picks there.
 
-- The rule is `pick`'s: the nearest surface under the pointer. A click on
-  `plot-3` records `targetElementId: 'scene:city:plot-3'`; a click on a wall
-  standing in front of `plot-7` records the wall, never `plot-7` behind it.
+- The rule is `pick`'s, the nearest surface under the pointer, except that a
+  surface [marked](#glass-foliage-and-other-see-through-surfaces)
+  `occludes: false` is passed through, as a pointer verb's click passes
+  through it. A click on `plot-3` records `targetElementId: 'scene:city:plot-3'`;
+  a click on a wall standing in front of `plot-7` records the wall, never
+  `plot-7` behind it; a click on an entity behind a marked pane records the
+  entity. A click on a marked entity records the entity behind it when the
+  nearest occluding surface is another entity's, and the marked entity when
+  that surface is no entity's (the ground, an unregistered prop) or nothing
+  under the pointer occludes.
+- A click a pointer verb dispatches at an entity records that entity wherever
+  the verb's click reaches it, marked or not: the entity's reader remembers
+  the aim for the event group core dispatches next, and the resolver answers
+  it for a click within a pixel of that point (a browser may floor a
+  dispatched click's coordinates, as Chromium does). So an entity's `click`
+  on a marked pane in front of another entity records the pane, while a
+  human's click at the same point records the entity behind it.
 - The recorded interaction also carries `point`, the click in CSS px from the
   border box of the scene's host (the canvas, or the wrapper passed as
   `host`): the origin the entity's pointer verbs and `params.position` measure
@@ -543,6 +584,66 @@ have an SDK verb on one recorded as whatever the later scene picks there.
 - Passive capture still records only a human's input: a click the SDK
   dispatches on the same point is suppressed, as any SDK dispatch is.
 - The resolver goes with the scene at unmount.
+
+## Glass, foliage and other see-through surfaces
+
+By default the first surface a ray meets in front of an entity occludes it,
+whatever its material: behind a pane at `opacity: 0.3` an entity reads
+`occluded`, with the pane's name in `occludedBy`. This is the DOM's rule, where
+`elementFromPoint` returns a translucent overlay whatever its opacity.
+
+To let what is behind a surface be seen, mark the surface, or a group above
+it, with `userData.occludes = false`:
+
+```tsx
+<group name="window" userData={{ occludes: false }}>
+  <mesh name="pane">
+    <planeGeometry />
+    <meshPhysicalMaterial transmission={1} />
+  </mesh>
+</group>
+```
+
+Only the boolean `false` opts out: a missing key, `true` or any other value
+leaves the surface occluding. One mark on a group covers every mesh under it,
+so a whole window assembly or a tree's foliage takes one mark.
+
+In a glTF asset, put the mark in the node's `extras`, which GLTFLoader copies
+into its `userData`:
+
+```json
+{ "name": "Glass", "mesh": 0, "extras": { "occludes": false } }
+```
+
+`occludedBy` names what the ray hit: the id of the entity it belongs to, else
+its three.js `name`, else its `type`. For an unmarked glTF node outside every
+entity, that `name` is not always the node's own. GLTFLoader turns white
+space into `_` and drops `[`, `]`, `.`, `:` and `/`, so a node named
+`Glass Pane` reads `Glass_Pane`, and to a name it has met before it appends
+`_1`, `_2` and so on. It remembers the names it met, not the ones it gave, so
+names can repeat: nodes named `Glass`, `Glass` and `Glass_1` read `Glass`,
+`Glass_1` and `Glass_1`, and two occluders can give the same `occludedBy`. A
+node whose mesh has several primitives, one per material say, becomes a group
+over one mesh per primitive, each named after the glTF mesh (`mesh_<index>`
+where it has no name), so it reads the name of the one the ray hit. The node's
+original name is in its `userData.name`, which `occludedBy` does not read.
+
+The marker affects visibility, and so the points a pointer verb may land on
+(see [Clicking an entity](#clicking-an-entity)), and what a recorded click is
+attributed to (see [Recording a scene](#recording-a-scene)), and nothing else. A marked
+entity is still measured in its own right, and `pick` does not read the
+marker: it answers the nearest surface under the point, so a marked pane is
+still picked, and an unregistered one answers `entityId: null`. An entity
+behind a marked pane can therefore read `visible` while `pick` at its centre
+answers the pane. The two disagree by design.
+
+[Readback](#readback) does not read the marker either: it draws the scene,
+panes and all, with and without the entity, so it answers what a pane lets
+through. Behind an unmarked pane with `transparent: true` and `opacity: 0.3`
+an entity reads `occluded` while its readback answers `differs`, and
+[health](#health)'s `drawn` then reads `unknown`, with `occlusion-is-sampled`;
+behind a marked opaque pane it reads `visible` while its readback answers
+`equal`, and `drawn` then reads `disagrees`.
 
 ## Time control (development only)
 
@@ -677,7 +778,11 @@ the view can be trusted to show what the snapshot says.
     `unstable` (the readback's stability control failed; an unstable reading
     is never `disagrees`), `occlusion-is-sampled` (an `occluded` entity that
     still drew: occlusion is measured at sample points, so a sliver between
-    them may show) or `no-visibility-claim` (`unmeasured` or `sub-pixel`).
+    them may show; a see-through surface without the
+    [mark](#glass-foliage-and-other-see-through-surfaces) occludes an entity
+    that shows through it; and a DOM element over the canvas occludes an
+    entity that the [readback](#readback), which never reads the page, still
+    sees drawn) or `no-visibility-claim` (`unmeasured` or `sub-pixel`).
 
 Health is passive. The GPU watchers are installed when the scene mounts, not
 at the first readback, so a snapshot over a lost context or device says so

@@ -7,8 +7,8 @@
  * 3. DOM auto-detected: draggable attribute, cursor-grab CSS, structural heuristics
  *
  * Follows the same pattern as RelationshipTracker: developer declarations are
- * stored persistently, while auto-detected results are cached after batch
- * registration via refreshAutoDetected().
+ * stored persistently, while auto-detected results are cached per source via
+ * refreshAutoDetected(), each mounted useAutoRegister hook being one source.
  */
 
 import type {
@@ -19,6 +19,7 @@ import type {
 } from './types';
 import { hasExplicitAriaRole, readAriaLabelAttr } from '../core/a11y';
 import { textExcludingBoundaries } from '../core/redaction';
+import { domRowsOnly } from '../core/geometry-element';
 
 /** Priority order for deduplication: lower index = higher priority */
 const ORIGIN_PRIORITY: Record<DragDropOrigin, number> = {
@@ -49,6 +50,19 @@ const ARIA_DROP_EFFECT_MAP: Record<string, string> = {
   popup: 'move',
 };
 
+/**
+ * The source `refreshAutoDetected()` refreshes when its caller names none. It is
+ * one source like any other, so a call that names none replaces only what an
+ * earlier such call cached.
+ */
+const DEFAULT_AUTO_DETECTED_SOURCE = 'default';
+
+/** One source's auto-detected drag sources and drop zones. */
+interface AutoDetectedEntries {
+  sources: DragSourceInfo[];
+  zones: DropZoneInfo[];
+}
+
 export class DragDropDetector {
   /**
    * Developer-declared drag sources, keyed by element ID.
@@ -61,14 +75,19 @@ export class DragDropDetector {
   private declaredZones = new Map<string, DropZoneInfo>();
 
   /**
-   * Cached auto-detected drag sources from the last refreshAutoDetected() call.
+   * Auto-detected (ARIA and DOM) drag sources and drop zones, keyed by the
+   * source that cached them: the `source` argument of refreshAutoDetected(),
+   * which names who files the entries (not a drag source). The per-instance
+   * writer is useAutoRegister: each mounted hook is one source, under its own
+   * key. One source's refresh never touches another source's entries.
+   *
+   * The cache serves the reads that pass no `elements`: an app's own calls,
+   * and tooling holding the detector `window.__UI_BRIDGE__` publishes. The
+   * registry's snapshot passes its own element pairs to
+   * getSnapshotDragDropContext(), which scans them on demand whatever the
+   * cache holds.
    */
-  private cachedAutoSources: DragSourceInfo[] = [];
-
-  /**
-   * Cached auto-detected drop zones from the last refreshAutoDetected() call.
-   */
-  private cachedAutoZones: DropZoneInfo[] = [];
+  private autoDetectedBySource = new Map<string, AutoDetectedEntries>();
 
   // ---------------------------------------------------------------------------
   // Developer-declared drag source management
@@ -152,11 +171,15 @@ export class DragDropDetector {
    * Detects:
    * - `aria-grabbed="true"` → drag source
    * - `aria-dropeffect` → drop zone
+   *
+   * A geometry-backed row (a 3D entity drawn in a canvas) is skipped: its
+   * `element` is the host canvas, not a node of its own.
    */
   scanARIA(elements: Array<{ id: string; element: Element }>): {
     sources: DragSourceInfo[];
     zones: DropZoneInfo[];
   } {
+    elements = domRowsOnly(elements);
     const sources: DragSourceInfo[] = [];
     const zones: DropZoneInfo[] = [];
 
@@ -204,11 +227,15 @@ export class DragDropDetector {
    * - `draggable="true"` attribute
    * - CSS grab/move cursor classes or computed styles
    * - Structural heuristic: containers with multiple draggable children → sortable drop zone
+   *
+   * A geometry-backed row (a 3D entity drawn in a canvas) is skipped: its
+   * `element` is the host canvas, not a node of its own.
    */
   scanDOM(elements: Array<{ id: string; element: Element }>): {
     sources: DragSourceInfo[];
     zones: DropZoneInfo[];
   } {
+    elements = domRowsOnly(elements);
     const sources: DragSourceInfo[] = [];
     const zones: DropZoneInfo[] = [];
 
@@ -388,22 +415,49 @@ export class DragDropDetector {
 
   /**
    * Re-scan ARIA and DOM drag-drop indicators for the given elements and
-   * cache the results. Called automatically by useAutoRegister after each
-   * batch of element registrations.
+   * cache the results as `source`'s entries, replacing only what `source`
+   * cached before. One source's refresh never touches another source's
+   * entries, and a refresh that finds nothing leaves `source` with none.
+   * getDragSources() and getDropZones() without an `elements` argument list
+   * every source's entries.
+   *
+   * The per-instance writer is useAutoRegister: each mounted hook is one
+   * source, under its own key, which files its entries with this method and
+   * withdraws them with `clearAutoDetected(source)`. When it files, refreshes
+   * and withdraws them is stated inside that hook, on its own
+   * `refreshAutoDetected` callback, its `scheduleAutoDetectedRefresh` and its
+   * auto-detected effect. A source's entries are what its last refresh found,
+   * so they lag any later change until the source refreshes again or
+   * withdraws them. `registry.clear()` emits no per-row event, so a hook's
+   * entries outlive the cleared rows until it next refreshes or withdraws them.
+   *
+   * @param source - The filer whose entries this refresh replaces. Omitted, it
+   *   is the one default source, `'default'`, so calls that name no source
+   *   replace one another's entries, and only those.
    */
-  refreshAutoDetected(elements: Array<{ id: string; element: Element }>): void {
+  refreshAutoDetected(
+    elements: Array<{ id: string; element: Element }>,
+    source: string = DEFAULT_AUTO_DETECTED_SOURCE
+  ): void {
     const aria = this.scanARIA(elements);
     const dom = this.scanDOM(elements);
-    this.cachedAutoSources = [...aria.sources, ...dom.sources];
-    this.cachedAutoZones = [...aria.zones, ...dom.zones];
+    const sources = [...aria.sources, ...dom.sources];
+    const zones = [...aria.zones, ...dom.zones];
+    if (sources.length > 0 || zones.length > 0) {
+      this.autoDetectedBySource.set(source, { sources, zones });
+    } else {
+      this.autoDetectedBySource.delete(source);
+    }
   }
 
   /**
-   * Clear the auto-detected cache.
+   * Clear `source`'s auto-detected drag sources and drop zones, leaving every
+   * other source's entries. With no `source`, clear every source's, the
+   * default one included.
    */
-  clearAutoDetected(): void {
-    this.cachedAutoSources = [];
-    this.cachedAutoZones = [];
+  clearAutoDetected(source?: string): void {
+    if (source === undefined) this.autoDetectedBySource.clear();
+    else this.autoDetectedBySource.delete(source);
   }
 
   // ---------------------------------------------------------------------------
@@ -412,7 +466,9 @@ export class DragDropDetector {
 
   /**
    * Return all drag sources (declared + auto-detected), deduplicated.
-   * Declared sources take priority over auto-detected ones.
+   * Declared sources take priority over auto-detected ones. Without
+   * `elements`, the auto-detected ones are every refreshAutoDetected() source's
+   * entries, and one that several sources cached is listed once.
    */
   getDragSources(elements?: Array<{ id: string; element: Element }>): DragSourceInfo[] {
     const declared = [...this.declaredSources.values()];
@@ -423,7 +479,7 @@ export class DragDropDetector {
       const dom = this.scanDOM(elements);
       auto = [...aria.sources, ...dom.sources];
     } else {
-      auto = this.cachedAutoSources;
+      auto = [...this.autoDetectedBySource.values()].flatMap((entries) => entries.sources);
     }
 
     return this.deduplicateSources([...declared, ...auto]);
@@ -431,7 +487,9 @@ export class DragDropDetector {
 
   /**
    * Return all drop zones (declared + auto-detected), deduplicated.
-   * Declared zones take priority over auto-detected ones.
+   * Declared zones take priority over auto-detected ones. Without `elements`,
+   * the auto-detected ones are every refreshAutoDetected() source's entries,
+   * and one that several sources cached is listed once.
    */
   getDropZones(elements?: Array<{ id: string; element: Element }>): DropZoneInfo[] {
     const declared = [...this.declaredZones.values()];
@@ -442,7 +500,7 @@ export class DragDropDetector {
       const dom = this.scanDOM(elements);
       auto = [...aria.zones, ...dom.zones];
     } else {
-      auto = this.cachedAutoZones;
+      auto = [...this.autoDetectedBySource.values()].flatMap((entries) => entries.zones);
     }
 
     return this.deduplicateZones([...declared, ...auto]);

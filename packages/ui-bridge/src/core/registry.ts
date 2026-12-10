@@ -101,6 +101,7 @@ import { serializeElementCustomActions } from './element-actions';
 import {
   GEOMETRY_POINTER_VERBS,
   GEOMETRY_TAG_NAME,
+  domRowsOnly,
   geometryBbox,
   geometryElementState,
   geometryEntityKindField,
@@ -231,8 +232,9 @@ export function serializeRegisteredElement(
   // `el.element` is the host canvas every entity of its scene shares. Its
   // identity comes from its registration and its state, bbox and visibility
   // from ONE read of its reader, so none of the node reads below runs for it.
-  // Only the §4.6 verdict is still the host's: an entity drawn inside a
-  // redacted canvas is inside that boundary.
+  // Two reads are still the host's: the §4.6 verdict (an entity drawn inside a
+  // redacted canvas is inside that boundary) and the liveness that gates
+  // `stableRef` (an entity drawn in a detached canvas is gone with it).
   const geometry = isGeometryElement(el) ? el : undefined;
   const geometryReading = geometry ? readGeometry(geometry) : null;
   const uiBridgeId = geometry
@@ -328,6 +330,9 @@ export function serializeRegisteredElement(
     position: el.position,
     color: el.color,
     contextPath: el.contextPath,
+    // Emitted only while the node is connected. A geometry row's ref is built
+    // from its id (`createStableRef`), but its `element` is the host it is drawn
+    // in, so it too is emitted only while that host is connected.
     stableRef: el.element?.isConnected
       ? (() => {
           const ref = createStableRef(el);
@@ -1201,7 +1206,9 @@ export class UIBridgeRegistry {
    * - **Owner-guarded.** Ids are a shared, last-write-wins key space (see
    *   {@link unregisterElement}), so the write lands only when the entry still
    *   holds `element`. An instance whose id another instance took over cannot
-   *   overwrite that instance's handlers.
+   *   overwrite that instance's handlers. A geometry-backed entry holds no
+   *   node: its `element` is the host every entity drawn there shares, so an
+   *   instance registered on that host never writes an entity's handlers.
    * - **Window-exact.** The entry is read from `windowLabel`'s bucket alone
    *   (`undefined` is the default `"main"` window, where `registerElement`
    *   files it), never through `findElement`'s default-window-first search,
@@ -1223,7 +1230,7 @@ export class UIBridgeRegistry {
     const entry = this.elementsByWindow
       .get(windowLabel ?? UIBridgeRegistry.DEFAULT_WINDOW_LABEL)
       ?.get(id);
-    if (!entry || entry.element !== element) return false;
+    if (!entry || entry.element !== element || isGeometryElement(entry)) return false;
     entry.customActions = customActions;
     return true;
   }
@@ -1309,7 +1316,9 @@ export class UIBridgeRegistry {
     if (!labelSource && !contentSource) return 0;
     const node = entry.element;
     // A node being torn down can report an empty accessible name; keeping
-    // the last known value is strictly better than blanking it.
+    // the last known value is strictly better than blanking it. A geometry
+    // row's `element` is the host it is drawn in: an entity whose host is
+    // being torn down keeps its last value too.
     if (!node || node.isConnected === false) return 0;
     let changed = 0;
     if (labelSource) {
@@ -1469,7 +1478,11 @@ export class UIBridgeRegistry {
        * useUIComponent) or `'auto'` (DOM walker in useAutoRegister). Defaults
        * to `'hook'` so any programmatic caller that doesn't know about this
        * field is treated as a developer-instrumented registration. The
-       * auto-register path overrides to `'auto'`.
+       * auto-register path overrides to `'auto'`. Never `'auto'` with
+       * `geometry`: the reads that require `'auto'` take the row's `element`
+       * for the node the scanner registered, and a geometry row's `element` is
+       * only the host it is drawn in, so this throws a `TypeError` for the
+       * pair, before it registers anything.
        */
       origin?: 'hook' | 'auto';
       /** Disambiguation hint — semantic role/intent. See RegisteredElement.variant. */
@@ -1527,8 +1540,10 @@ export class UIBridgeRegistry {
        * the §4.6 redaction boundary it sits in: its `tagName`, identifier,
        * stable ref, role and accessible name come from `id`, `label` and
        * `role`; its type defaults to `'custom'` and its verbs to none (the
-       * six pointer verbs when `pointerTarget` is given).
-       * Unregister it with `skipRemountCache: true`.
+       * six pointer verbs when `pointerTarget` is given), and its `origin`
+       * cannot be `'auto'` (see `origin`). Unregister it with
+       * `skipRemountCache: true` and this same reader as `expectedGeometry`
+       * (see {@link unregisterElement}).
        */
       geometry?: () => GeometryReading;
       /**
@@ -1557,6 +1572,13 @@ export class UIBridgeRegistry {
     // its identifier, its state or its remount fingerprint. Its verbs default
     // to none: a host-inferred list would advertise the canvas's DOM verbs.
     const geometry = options.geometry;
+    // The scanners' reads that require `origin: 'auto'` take the row's
+    // `element` for the node they registered, which a geometry row's is not.
+    if (geometry && options.origin === 'auto') {
+      throw new TypeError(
+        `registerElement(${id}): a geometry-backed element cannot have origin 'auto', which marks a DOM node a scanner registered`
+      );
+    }
     const pointerTarget = options.pointerTarget;
     if (pointerTarget && !geometry) {
       throw new Error(
@@ -1807,7 +1829,8 @@ export class UIBridgeRegistry {
    * route, as registering it now would tag it, keeping the per-window route
    * tally consistent: the id leaves its old route bucket and joins the new one.
    * Ownership-guarded like {@link unregisterElement}: a no-op returning `false`
-   * when `id` is not registered to `expectedElement`. Emits nothing.
+   * when `id` is not registered to `expectedElement`, which a geometry-backed
+   * entry never is (its `element` is a host it shares). Emits nothing.
    *
    * It always writes the current `window.location.pathname` (or `undefined`
    * outside a DOM). A row registered with an explicit `route` option, or with
@@ -1818,7 +1841,9 @@ export class UIBridgeRegistry {
    */
   retagElementRoute(id: string, expectedElement: HTMLElement): boolean {
     const registered = this.findElement(id);
-    if (!registered || registered.element !== expectedElement) return false;
+    if (!registered || registered.element !== expectedElement || isGeometryElement(registered)) {
+      return false;
+    }
     const route = this.currentRoute();
     if (registered.route === route) return true;
     const windowLabel = registered.windowLabel ?? UIBridgeRegistry.DEFAULT_WINDOW_LABEL;
@@ -1985,7 +2010,22 @@ export class UIBridgeRegistry {
    * entry now points at a DIFFERENT node the id has been taken over by another
    * owner and the removal is a no-op returning `false`. Omitting the argument
    * keeps the historical unconditional behavior for callers that only hold an
-   * id.
+   * id. A geometry-backed entry never matches `expectedElement`: its `element`
+   * is the host every entity drawn there shares, not a node of its own, so the
+   * host's own registrar cannot remove an entity that took its id.
+   *
+   * `options.expectedGeometry` is the same guard for a geometry registrar: it
+   * passes its own reader, the `geometry` function it registered the entry
+   * with, and the removal happens only while the entry still carries that very
+   * function. Otherwise another registration has taken the id, and the removal
+   * is a no-op returning `false`, as on an `expectedElement` mismatch. A DOM
+   * entry carries no reader, so it never matches either.
+   *
+   * The two guards are exclusive: a DOM registrar passes `expectedElement`, and
+   * a geometry registrar passes `options.expectedGeometry`. No entry can pass
+   * both (a geometry entry fails `expectedElement`, a DOM entry fails
+   * `expectedGeometry`), so a call that passes both matches no row and removes
+   * nothing, returning `false`.
    *
    * `options.skipRemountCache`: do not record the node for
    * `preserveIdAcrossRemount`. For a caller that removes a registration of a
@@ -1996,7 +2036,7 @@ export class UIBridgeRegistry {
     id: string,
     windowLabel?: string,
     expectedElement?: HTMLElement | null,
-    options?: { skipRemountCache?: boolean }
+    options?: { skipRemountCache?: boolean; expectedGeometry?: () => GeometryReading }
   ): boolean {
     // Resolve which window's bucket owns this id.
     let ownerLabel: string | undefined;
@@ -2022,8 +2062,21 @@ export class UIBridgeRegistry {
     const registered = ownerLabel !== undefined ? bucket?.get(id) : undefined;
     // Ownership guard — see `expectedElement` in the doc comment above. A
     // mismatch means someone else owns this id now; deleting would strand a
-    // live element.
-    if (expectedElement != null && registered && registered.element !== expectedElement) {
+    // live element. A geometry entry is never held by a node: its `element` is
+    // a shared host.
+    if (
+      expectedElement != null &&
+      registered &&
+      (registered.element !== expectedElement || isGeometryElement(registered))
+    ) {
+      return false;
+    }
+    // The same guard keyed on the reader — see `expectedGeometry` above.
+    if (
+      options?.expectedGeometry != null &&
+      registered &&
+      registered.geometry !== options.expectedGeometry
+    ) {
       return false;
     }
     if (registered && ownerLabel !== undefined && bucket) {
@@ -3421,9 +3474,10 @@ export class UIBridgeRegistry {
         // DOM pairs only: a geometry element has no node of its own, and its
         // host paired under every entity's id would read as N copies of the
         // canvas to the relationship and drag-drop detectors.
-        elementPairs = this.getAllElements()
-          .filter((e) => !isGeometryElement(e))
-          .map((e) => ({ id: e.id, element: e.element }));
+        elementPairs = domRowsOnly(this.getAllElements()).map((e) => ({
+          id: e.id,
+          element: e.element,
+        }));
       }
       return elementPairs;
     };

@@ -9,7 +9,8 @@
  * errors, dirty tracking, and constraints.
  */
 
-import type { ElementState } from '../core/types';
+import type { ElementState, GeometryReading } from '../core/types';
+import { isGeometryRow } from '../core/geometry-element';
 import type { FormState, FormFieldState, FormsResponse } from './types';
 import { scanValidationErrors } from './validation-scanner';
 import {
@@ -33,6 +34,12 @@ export interface FormDiscoveryElement {
   type: string;
   label?: string;
   getState: () => ElementState;
+  /**
+   * The reader of a geometry-backed row (`RegisteredElement.geometry`). Such a
+   * row has no DOM node of its own: its `element` is the host it is drawn in,
+   * so {@link discoverForms} skips it.
+   */
+  geometry?: () => GeometryReading;
 }
 
 /**
@@ -40,8 +47,16 @@ export interface FormDiscoveryElement {
  *
  * This is the single source of truth for form discovery — the
  * `/control/forms` handler and the semantic snapshot both delegate here.
+ *
+ * Geometry-backed rows (a 3D entity drawn in a canvas) are skipped before any
+ * read: form discovery is a view over DOM form semantics (containment,
+ * attributes, values), and such a row's `element` is its host, shared by every
+ * entity drawn there, so each of those reads would answer for the host. The
+ * rows stay in the element snapshot and in `find`.
  */
 export function discoverForms(elements: FormDiscoveryElement[]): FormsResponse {
+  elements = elements.filter((el) => !isGeometryRow(el));
+
   // Scan for validation errors using DOM heuristics
   const validationErrors = scanValidationErrors(
     elements.map((el) => ({ id: el.id, element: el.element }))

@@ -10,19 +10,43 @@
  *
  * A candidate is taken when it passes two checks:
  * - the visibility rule (`classifyPoint`): the entity's own surface is hit
- *   there and no opaque surface is nearer, so an entity that reads `visible`
- *   is clickable at a visible point;
+ *   there and no occluding surface is nearer, so an entity that reads
+ *   `visible` is clickable at a visible point. A transparent surface occludes
+ *   too, unless it or an ancestor is marked `userData.occludes = false`
+ *   (`occludes`, in `./scene-graph`): a click passes through a marked
+ *   surface as the snapshot's rays do;
  * - the DOM probe: no page element covers the point. A dispatched event
  *   reaches the canvas under an HTML overlay where a user's click would not,
  *   so a covered point is skipped. Where the DOM cannot be probed (no
  *   `document`, a canvas with no layout) or the probe answers nothing at a
  *   point, that point is `dom: 'not-measured'`, never clear.
  *
+ * The visibility rule must also hold where a click at the point is read:
+ * at the whole client pixel up and left of it, since the recorder reads the
+ * click's `clientX` and `clientY` and a browser may floor them (Chromium
+ * does); and at the nearest whole canvas pixel, since R3F raycasts at the
+ * click's `offsetX` and `offsetY`, which Chromium rounds. The DOM is probed
+ * at the point alone: a dispatched event is not hit-tested, and a trusted
+ * click is hit-tested at the fractional point.
+ *
+ * Every point here, the client point included, takes the canvas's top-left as
+ * `getBoundingClientRect` gives it, its border box. A canvas draws inside its
+ * CSS border and padding, so on a canvas with either every point is off what
+ * is drawn there by that inset; and R3F measures `offsetX` and `offsetY` from
+ * the padding edge, so a border alone also puts R3F's read off the rounded one
+ * by the border's width.
+ *
  * The refusals are read from the entity's measurement first, and nothing is
  * dispatched on any of them: `entity_hidden`, `entity_offscreen`,
- * `entity_sub_pixel`, `entity_unmeasured`, and `entity_occluded` when no
- * candidate passes, with `by` naming what covers the centre (the nearest 3D
- * blocker, else the covering DOM element).
+ * `entity_sub_pixel`, `entity_unmeasured`; and, when no candidate passes,
+ * `entity_occluded` with `by` naming what covers it (what covers the centre
+ * or a pixel a click there is read at, else the measurement's occluder, else
+ * the first thing found covering any candidate: the nearest 3D blocker, else
+ * the covering DOM element; else a surface over the entity at a read after a
+ * candidate's first miss), or `entity_unclickable` when nothing was found
+ * covering any candidate at any pixel a click there is read at, every one
+ * failing because such a pixel misses the entity, with `dom: 'not-measured'`
+ * when the page could not be probed at a candidate that showed the entity.
  */
 import { Raycaster, type Object3D } from 'three';
 import { SceneActionRefusal } from '../registry/refusal';
@@ -154,20 +178,45 @@ export function pointerTargetFor(
     height: projectedBounds.height,
   };
   const raycaster = new Raycaster();
-  /** What covers the centre: a 3D blocker, else a DOM element; the first one found. */
+  /** What covers the centre, or a pixel a click there is read at: a 3D blocker, else a DOM element; the first one found. */
   let centreBy: string | undefined;
+  /** What covers the first candidate found covered, centre or not. */
+  let firstBy: string | undefined;
+  /** The reads after the failing one of each candidate whose failing read missed the entity, in candidate order. */
+  const unread: { x: number; y: number }[][] = [];
+  /** Whether a failing candidate showed the entity at its point while the page could not be probed there. */
+  let pageUnmeasured = false;
+  /** The visibility rule at canvas point `c`: `null` when the entity's own surface is hit there first, else what covers it, if anything. */
+  const blocked = (c: { x: number; y: number }) => {
+    const result = classifyPoint(ctx, root, c.x, c.y, raycaster);
+    if (result.kind === 'visible') return null;
+    return { by: result.kind === 'blocked' ? ctx.nameOf(result.by) : undefined };
+  };
   for (const candidate of candidates(ctx, root, rect, measurement)) {
     const { x, y } = candidate.point;
-    const result = classifyPoint(ctx, root, x, y, raycaster);
-    if (result.kind === 'blocked') {
-      if (candidate.sample === 'centre') centreBy = ctx.nameOf(result.by);
-      continue;
-    }
-    if (result.kind === 'miss') continue;
     const client = { x: x + ctx.frame.left, y: y + ctx.frame.top };
-    const dom = ctx.domProbe?.(client.x, client.y) ?? null;
-    if (dom?.covered) {
-      if (candidate.sample === 'centre') centreBy = dom.by;
+    // A click dispatched at this point is read at other points nearby, each
+    // of which must show the entity too: the recorder reads its clientX and
+    // clientY, which a browser may floor to the whole pixel up and left
+    // (Chromium does); and R3F raycasts at its offsetX and offsetY, which
+    // Chromium rounds, so at the nearest whole canvas pixel.
+    const reads = [
+      { x, y },
+      { x: Math.floor(client.x) - ctx.frame.left, y: Math.floor(client.y) - ctx.frame.top },
+      { x: Math.round(x), y: Math.round(y) },
+    ].filter((c, k, all) => all.findIndex((o) => o.x === c.x && o.y === c.y) === k);
+    const atPoint = blocked(reads[0]!);
+    // The page is probed at the point alone: a dispatched event is not
+    // hit-tested, and a trusted click is hit-tested at the fractional point.
+    const dom = atPoint ? null : (ctx.domProbe?.(client.x, client.y) ?? null);
+    let failed = atPoint ?? (dom?.covered ? { by: dom.by } : null);
+    let next = 1;
+    while (!failed && next < reads.length) failed = blocked(reads[next++]!);
+    if (failed) {
+      if (!atPoint && dom === null) pageUnmeasured = true;
+      if (candidate.sample === 'centre' && failed.by !== undefined) centreBy = failed.by;
+      firstBy ??= failed.by;
+      if (failed.by === undefined) unread.push(reads.slice(next));
       continue;
     }
     return {
@@ -181,7 +230,25 @@ export function pointerTargetFor(
       },
     };
   }
-  const by = centreBy ?? measurement.occludedBy ?? 'unknown';
+  let by = centreBy ?? measurement.occludedBy ?? firstBy;
+  // A miss at one read says nothing of the reads after it. Only when nothing
+  // else was found covering the entity, look on through them, so that a
+  // candidate a surface covers at a later read is refused as covered, not as
+  // unclickable; what is found there is named last of all, since moving it
+  // would not make that candidate clickable. The page is not probed there:
+  // where the point misses the entity, nothing in the page there covers it.
+  for (const rest of unread) {
+    for (const c of rest) {
+      by ??= blocked(c)?.by;
+    }
+  }
+  if (by === undefined) {
+    return refuse(
+      'entity_unclickable',
+      `no point on entity "${entityId}" shows its own surface at every pixel a click there is read at, and nothing was found covering it`,
+      pageUnmeasured ? { ...base, dom: 'not-measured' } : base
+    );
+  }
   return refuse(
     'entity_occluded',
     `no point on entity "${entityId}" is both its own visible surface and uncovered by the page (covered by ${by})`,
@@ -210,7 +277,7 @@ export function pointerTargetActions(deps: PointerTargetActionDeps): SceneCompon
       id: 'pointerTarget',
       label: 'Pointer target',
       description:
-        "Where a pointer verb on the entity lands: { canvas, client, frame, sample, index, dom }. `client` is the viewport CSS-pixel point a trusted click (Playwright's page.mouse) goes to. Refused as entity_hidden, entity_offscreen, entity_sub_pixel, entity_unmeasured, entity_occluded (with `by`) or entity_not_found.",
+        "Where a pointer verb on the entity lands: { canvas, client, frame, sample, index, dom }. `client` is the viewport CSS-pixel point a trusted click (Playwright's page.mouse) goes to. Refused as entity_hidden, entity_offscreen, entity_sub_pixel, entity_unmeasured, entity_occluded (with `by`), entity_unclickable or entity_not_found.",
       effect: 'read',
       paramSchema: {
         type: 'object',

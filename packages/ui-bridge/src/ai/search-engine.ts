@@ -1856,6 +1856,10 @@ export class SearchEngine {
           'getState' in container.element &&
           !isGeometryElement(container.element as RegisteredElement)
         ) {
+          // The container is a node of its own (above). The searchable may be
+          // a geometry row: its `element` is the host it is drawn in, so it is
+          // contained wherever the host is, in the host's own row too
+          // (`host.contains(host)`), as a node inside the host is.
           const containerEl = (container.element as RegisteredElement).element;
           const targetEl = (searchable.element as RegisteredElement).element;
           if (containerEl && targetEl && containerEl.contains(targetEl)) {
@@ -1897,17 +1901,21 @@ export class SearchEngine {
   /**
    * Resolve the nearest semantic container for an element.
    * Walks up the DOM tree looking for forms, dialogs, nav, sections, etc.
+   *
+   * A DOM element is not its own container, so its walk starts at its parent.
+   * A geometry element (a 3D entity) is drawn INSIDE its host, the canvas its
+   * scene shares, so its walk starts at the host: an entity lies in whatever
+   * the host is, as a node inside the host does.
    */
   private resolveParentContext(element: DiscoveredElement | RegisteredElement): string | undefined {
     try {
-      let el: HTMLElement | null = null;
-
+      let ancestor: HTMLElement | null = null;
       if ('getState' in element && typeof element.getState === 'function') {
-        el = (element as RegisteredElement).element;
+        const registered = element as RegisteredElement;
+        const el: HTMLElement | null = registered.element;
+        ancestor = el && isGeometryElement(registered) ? el : (el?.parentElement ?? null);
       }
-      if (!el) return undefined;
 
-      let ancestor = el.parentElement;
       while (ancestor) {
         // Decided and emitted as ARIA reads it: any case, first recognised token.
         const role = explicitAriaRole(ancestor);

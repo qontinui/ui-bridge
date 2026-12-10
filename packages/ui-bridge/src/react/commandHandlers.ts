@@ -2203,6 +2203,9 @@ export async function executeCommand(
           startTime
         );
       }
+      // A geometry row's `element` is the host it is drawn in, not a node of its
+      // own: an entity whose host has detached is gone with it, and answers not
+      // found as a node would.
       if (!el.element?.isConnected) {
         return createActionFailure(
           parsed.id,
@@ -2267,6 +2270,9 @@ export async function executeCommand(
           startTime
         );
       }
+      // A geometry row's `element` is the host it is drawn in, not a node of its
+      // own: an entity whose host has detached is gone with it, and answers not
+      // found as a node would.
       if (!el.element?.isConnected) {
         return createActionFailure(
           parsed.id,
@@ -6582,7 +6588,9 @@ export async function executeCommand(
         };
       }
 
-      // Detect stale elements (in registry but detached from DOM)
+      // Detect stale elements (in registry but detached from DOM). A geometry
+      // row's `element` is the host it is drawn in: an entity whose host has
+      // detached is stale with it.
       if (!el.element.isConnected) {
         return {
           passed: false,

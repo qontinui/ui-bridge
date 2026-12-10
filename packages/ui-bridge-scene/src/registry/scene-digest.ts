@@ -3,16 +3,21 @@
  * its diff (`GET /ai/diff`) (plan 2026-12-06 Phase 5, D10).
  *
  * Contributed as `scene:<sceneId>`:
- * - a summary: visible and total entities per kind, the camera, the tick and
- *   whether the scene is frozen;
+ * - a summary: visible and total entities per kind, how many are disabled
+ *   when any is, the camera, the tick and whether the scene is frozen;
  * - a digest over the sorted `(id, visibility, occludedBy, position rounded to
- *   1e-3, kind, state)` tuples, the camera pose and the world tick, so the
- *   diff reports a change exactly when an entity appears, moves, changes
- *   visibility, occluder or kind, is enabled or disabled, or its app values
- *   change, the camera moves, or the tick advances (never on a bare frame).
- *   The kind and state come from the redacted entry, so a redacting host's
- *   values reach the digest only as `[REDACTED]`, and a change to them is not
- *   reported (Phase 7, D12);
+ *   1e-3, kind, state)` tuples, the camera's position, quaternion, fov and
+ *   zoom, and the world tick, so the diff reports a change when one of those
+ *   changes: an entity comes or goes, or its rounded position, visibility,
+ *   `occludedBy`, kind or served state (its `enabled` and the values it
+ *   serves) changes, the camera's position, quaternion, fov or zoom changes
+ *   (the snapshot rounds them to 1e-6), or the tick advances, and never on a
+ *   bare frame. The kind and state come from the redacted entry, so a
+ *   redacting host's values reach the digest only as `[REDACTED]`, and a
+ *   change to them is not reported (Phase 7, D12). `occludedBy` is a name, and
+ *   two occluders can give the same one (the README's glass section says how),
+ *   so an entity whose occluder changes to another of the same name changes
+ *   nothing here;
  * - scalar facts the diff names when they change.
  *
  * Everything is built from the scene's snapshot entry, which is already

@@ -4,6 +4,8 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { RelationshipTracker } from '../relationship-tracker';
+import { UIBridgeRegistry } from '../../core/registry';
+import { reading } from '../../core/__fixtures__/geometry-scene';
 
 describe('RelationshipTracker', () => {
   let tracker: RelationshipTracker;
@@ -794,6 +796,143 @@ describe('RelationshipTracker', () => {
 
       document.body.removeChild(el1);
       document.body.removeChild(panel);
+    });
+
+    // Each mounted useAutoRegister hook refreshes under its own source.
+    describe('per source', () => {
+      afterEach(() => {
+        document.body.innerHTML = '';
+      });
+
+      /** A node with `aria-describedby` and the node it names: `<prefix>-help describes <prefix>-view`. */
+      const described = (prefix: string) => {
+        const view = document.createElement('div');
+        view.setAttribute('aria-describedby', `${prefix}-help-node`);
+        const help = document.createElement('div');
+        help.id = `${prefix}-help-node`;
+        document.body.append(view, help);
+        return [
+          { id: `${prefix}-view`, element: view },
+          { id: `${prefix}-help`, element: help },
+        ];
+      };
+      const listed = () =>
+        tracker
+          .getRelationships()
+          .map((r) => `${r.source} ${r.type} ${r.target}`)
+          .sort();
+
+      it("lists every source's entries", () => {
+        tracker.refreshAutoDetected(described('a'), 'hook-a');
+        tracker.refreshAutoDetected(described('b'), 'hook-b');
+
+        expect(listed()).toEqual(['a-help describes a-view', 'b-help describes b-view']);
+      });
+
+      it("replaces only its own source's entries, also when it finds nothing", () => {
+        tracker.refreshAutoDetected(described('a'), 'hook-a');
+        tracker.refreshAutoDetected(described('b'), 'hook-b');
+
+        tracker.refreshAutoDetected(described('c'), 'hook-a');
+        expect(listed()).toEqual(['b-help describes b-view', 'c-help describes c-view']);
+
+        tracker.refreshAutoDetected([], 'hook-a');
+        expect(listed()).toEqual(['b-help describes b-view']);
+      });
+
+      it('clearAutoDetected(source) clears that source only; clearAutoDetected() clears every source', () => {
+        tracker.refreshAutoDetected(described('a'), 'hook-a');
+        tracker.refreshAutoDetected(described('b'), 'hook-b');
+        tracker.refreshAutoDetected(described('c'));
+
+        tracker.clearAutoDetected('hook-a');
+        expect(listed()).toEqual(['b-help describes b-view', 'c-help describes c-view']);
+
+        tracker.clearAutoDetected();
+        expect(listed()).toEqual([]);
+      });
+
+      it("a refresh that names no source replaces only the default source's entries", () => {
+        tracker.refreshAutoDetected(described('a'), 'hook-a');
+        tracker.refreshAutoDetected(described('b'));
+
+        tracker.refreshAutoDetected(described('c'));
+        expect(listed()).toEqual(['a-help describes a-view', 'c-help describes c-view']);
+
+        tracker.refreshAutoDetected([]);
+        expect(listed()).toEqual(['a-help describes a-view']);
+      });
+
+      it('lists a relationship two sources cached once, and still lists it when one clears', () => {
+        const pairs = described('a');
+        tracker.refreshAutoDetected(pairs, 'hook-a');
+        tracker.refreshAutoDetected(pairs, 'hook-b');
+        expect(listed()).toEqual(['a-help describes a-view']);
+
+        tracker.clearAutoDetected('hook-a');
+        expect(listed()).toEqual(['a-help describes a-view']);
+      });
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Geometry-backed rows: a 3D entity drawn in a canvas has no node of its
+  // own; its `element` is the host canvas, shared by every entity drawn there.
+  // -------------------------------------------------------------------------
+
+  describe('geometry-backed rows', () => {
+    let registry: UIBridgeRegistry;
+    let canvas: HTMLCanvasElement;
+
+    beforeEach(() => {
+      registry = new UIBridgeRegistry();
+      canvas = document.createElement('canvas');
+      canvas.id = 'viewport';
+      canvas.setAttribute('aria-describedby', 'help');
+    });
+
+    afterEach(() => {
+      document.body.innerHTML = '';
+    });
+
+    /** The canvas's own DOM row, then two entities drawn in it. */
+    const registerCanvasAndEntities = () => {
+      registry.registerElement('viewport-canvas', canvas, {});
+      registry.registerElement('scene:s:a', canvas, { geometry: () => reading() });
+      registry.registerElement('scene:s:b', canvas, { geometry: () => reading() });
+    };
+
+    it("reads ARIA references off the canvas's own row only, never an entity drawn in it", () => {
+      const help = document.createElement('div');
+      help.id = 'help';
+      const zoom = document.createElement('button');
+      zoom.setAttribute('aria-controls', 'viewport');
+      document.body.append(help, zoom, canvas);
+      registry.registerElement('help-text', help, {});
+      registry.registerElement('zoom-button', zoom, {});
+      registerCanvasAndEntities();
+
+      const rels = tracker.getRelationships(registry.getAllElements());
+      expect(rels.map((r) => [r.source, r.type, r.target])).toEqual([
+        ['zoom-button', 'controls', 'viewport-canvas'],
+        ['help-text', 'describes', 'viewport-canvas'],
+      ]);
+    });
+
+    it("resolves a label's for attribute to the canvas's own row, never an entity drawn in it", () => {
+      const label = document.createElement('label');
+      label.setAttribute('for', 'viewport');
+      label.textContent = 'Viewport';
+      document.body.append(label, canvas);
+      registry.registerElement('viewport-label', label, {});
+      registerCanvasAndEntities();
+
+      tracker.refreshAutoDetected(registry.getAllElements());
+      const labels = tracker
+        .getRelationships()
+        .filter((r) => r.origin === 'html')
+        .map((r) => [r.source, r.type, r.target]);
+      expect(labels).toEqual([['viewport-label', 'labels', 'viewport-canvas']]);
     });
   });
 });

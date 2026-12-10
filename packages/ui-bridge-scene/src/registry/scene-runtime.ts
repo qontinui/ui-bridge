@@ -24,7 +24,7 @@ import {
   type PointerRefusal,
   type ScenePointerTarget,
 } from '../geometry/pointer-target';
-import { updateWorld, type CanvasFrame } from '../geometry/scene-graph';
+import { isWithin, updateWorld, type CanvasFrame } from '../geometry/scene-graph';
 import {
   measureEntity,
   type DomProbe,
@@ -126,6 +126,21 @@ interface EntityRecord extends Omit<EntityRegistration, 'state'> {
   elementId: string;
   /** The app's state as stored (capped); absent when the app passed none. */
   stored?: StoredEntityState;
+  /**
+   * The reader its element row was registered with. Removing this record passes
+   * it as `expectedGeometry`, so that removal never takes a row something else
+   * has since put under the same element id (a second runtime with this scene
+   * id, say), and a change of its state writes `enabled` onto the row only
+   * while the row carries it. A registration of the same entity id in this
+   * runtime replaces the record itself, and the cleanups of the package's two
+   * registering hooks check what the id holds before they remove it.
+   * `useSceneEntity`'s passes
+   * `unregisterEntity` the object it registered, and with it
+   * `unregisterEntity` removes nothing while the id holds another object;
+   * `useGltfEntities`' calls `unregisterEntity(id)` only while the id holds
+   * the object it registered, with `registration: 'auto'`.
+   */
+  geometry: () => GeometryReading;
 }
 
 /** The element id of entity `entityId` in scene `sceneId`. */
@@ -194,6 +209,14 @@ export class SceneRuntime implements MountedScene {
   private disposeDigest: (() => void) | null = null;
   /** Removes the scene's point resolver while mounted (plan 2026-12-06 Phase 11). */
   private disposePointResolver: (() => void) | null = null;
+  /**
+   * The entity an SDK pointer verb is dispatching at, and the point, in CSS
+   * px from the host's border-box top-left as core's `params.position` is.
+   * Its reader's `beforeDispatch` sets it for the event group that follows
+   * synchronously, and it is cleared at the next microtask: what the point
+   * resolver answers for the verb's own click (see `entityAtPoint`).
+   */
+  private aim: { entityId: string; hostX: number; hostY: number } | null = null;
   /** The app's `useSceneBusy` holds, kept across a remount; each token is one hold. */
   private readonly busyHolds = new Map<symbol, string>();
 
@@ -385,14 +408,26 @@ export class SceneRuntime implements MountedScene {
 
   // ----------------------------------------------------------------- entities
 
-  /** Register an entity and its element row. Re-registering an id replaces it. */
+  /**
+   * Register an entity and its element row. Re-registering an id replaces it.
+   * The cleanups of the package's two registering hooks check what the id
+   * holds before they remove it. `useSceneEntity`'s passes `unregisterEntity`
+   * the object it registered, and with it `unregisterEntity` removes nothing
+   * while the id holds another object; `useGltfEntities`' calls
+   * `unregisterEntity(id)` only while the id holds the object it registered,
+   * with `registration: 'auto'`. `useSceneEntity`'s state effect passes
+   * `setEntityState` the same object, which then changes nothing while the id
+   * holds another.
+   */
   registerEntity(entity: EntityRegistration): string {
     if (this.entities.has(entity.id)) this.unregisterEntity(entity.id);
     const elementId = entityElementId(this.sceneId, entity.id);
     const { state, ...registration } = entity;
+    const geometry = (): GeometryReading => this.reading(entity.id);
     const record: EntityRecord = {
       ...registration,
       elementId,
+      geometry,
       ...(state ? { stored: storeEntityState(state) } : {}),
     };
     this.entities.set(entity.id, record);
@@ -424,7 +459,7 @@ export class SceneRuntime implements MountedScene {
       customActions,
       category: 'interactive',
       ownedByComponent: this.componentId,
-      geometry: () => this.reading(entity.id),
+      geometry,
       pointerTarget: (verb) => this.pointerTarget(entity.id, verb),
     });
     if (record.stored) this.applyEnabled(record);
@@ -434,13 +469,19 @@ export class SceneRuntime implements MountedScene {
 
   /**
    * Replace entity `id`'s domain state (D12) without re-registering its row:
-   * `enabled` goes to the row through core's state overlay, and `values` are
+   * `enabled` goes to the row through core's state overlay, while that row is
+   * the one the entity registered (see `applyEnabled`), and `values` are
    * served by the next snapshot's scenes block. `undefined` clears it, and the
-   * row reads enabled again. Returns `false` when no such entity is registered.
+   * row reads enabled again. Given `object`, the object the caller registered
+   * under `id`, it changes nothing while `id` holds another object: the state
+   * of a registration that has since been replaced is not the replacing
+   * entity's. Returns `false` when it changed nothing, because no such entity
+   * is registered or `id` holds another object.
    */
-  setEntityState(id: string, state: SceneEntityState | undefined): boolean {
+  setEntityState(id: string, state: SceneEntityState | undefined, object?: Object3D): boolean {
     const record = this.entities.get(id);
     if (!record) return false;
+    if (object !== undefined && record.object !== object) return false;
     if (state) record.stored = storeEntityState(state);
     else delete record.stored;
     this.applyEnabled(record);
@@ -449,16 +490,30 @@ export class SceneRuntime implements MountedScene {
     return true;
   }
 
-  /** Push `record`'s `enabled` onto its element row (core's `refreshElement` overlay). */
+  /**
+   * Push `record`'s `enabled` onto its element row (core's `refreshElement`
+   * overlay), while the row under its element id is the one it registered,
+   * read by its `geometry` reader as `unregisterEntity`'s `expectedGeometry`
+   * is. Another registration that has since taken the element id (a second
+   * runtime with this scene id, say) keeps its row's state: `refreshElement`
+   * would merge into whatever row holds the id.
+   */
   private applyEnabled(record: EntityRecord): void {
+    if (this.registry.getElement(record.elementId)?.geometry !== record.geometry) return;
     const enabled = record.stored?.enabled ?? true;
     this.registry.refreshElement(record.elementId, { enabled, disabled: !enabled });
   }
 
-  /** Remove an entity and its element row. */
-  unregisterEntity(id: string): void {
+  /**
+   * Remove an entity and its element row. Given `object`, the object the caller
+   * registered under `id`, it removes nothing while `id` holds another object:
+   * a registration that has since replaced the caller's is not the caller's to
+   * remove. Without `object` it removes whatever `id` holds.
+   */
+  unregisterEntity(id: string, object?: Object3D): void {
     const record = this.entities.get(id);
     if (!record) return;
+    if (object !== undefined && record.object !== object) return;
     this.entities.delete(id);
     if (this.byObject.get(record.object) === id) this.byObject.delete(record.object);
     // Health's `drawn` speaks about a registered entity only: a re-registered
@@ -468,6 +523,7 @@ export class SceneRuntime implements MountedScene {
     this.idle?.signal.entitySetChanged();
     this.registry.unregisterElement(record.elementId, undefined, undefined, {
       skipRemountCache: true,
+      expectedGeometry: record.geometry,
     });
     this.publishElementIds();
   }
@@ -524,18 +580,50 @@ export class SceneRuntime implements MountedScene {
   }
 
   /**
-   * The element id of the entity drawn at a viewport CSS-pixel point, by
-   * `pick`'s rule (the nearest surface under the point), or `null` for the
-   * ground, the sky, or a point outside the canvas. The scene's point
-   * resolver: what the interaction recorder attributes a click to.
+   * The element id of the entity drawn at a viewport CSS-pixel point, or
+   * `null` for the ground, the sky, or a point outside the canvas. The scene's
+   * point resolver: what the interaction recorder attributes a click to. The
+   * rule is `pick`'s (the nearest surface under the point), except that a
+   * surface marked `userData.occludes = false` is passed through, as a
+   * pointer verb's click is (`pickAt`'s `throughMarked`). A click an SDK
+   * pointer verb dispatches at an entity records that entity wherever the
+   * verb's click reaches it, marked or not: its reader's `beforeDispatch`
+   * remembers the aim for the event group it precedes, and a click within a
+   * pixel of that point is answered with it (`pickAt`'s `aimed`): a browser
+   * may floor a dispatched `MouseEvent`'s `clientX` and `clientY` (Chromium
+   * does), so the click can arrive up to a pixel up and left of the aim. The
+   * window is a pixel either side, so a click a browser rounds, or one that
+   * float arithmetic between the reader and core puts a hair past the aim,
+   * matches too.
    */
   private entityAtPoint(x: number, y: number): string | null {
     const view = this.view();
     updateWorld(view.scene, view.camera);
+    const aim = this.aim;
+    const host = aim ? this.host.getBoundingClientRect() : null;
+    const root =
+      aim &&
+      host &&
+      Math.abs(aim.hostX - (x - host.left)) < 1 &&
+      Math.abs(aim.hostY - (y - host.top)) < 1
+        ? this.entities.get(aim.entityId)?.object
+        : undefined;
     let picked: PickResult;
     try {
-      picked = pickAt(view.scene, view.camera, this.canvasFrame(view), x, y, (o) =>
-        this.entityOf(o)
+      picked = pickAt(
+        view.scene,
+        view.camera,
+        this.canvasFrame(view),
+        x,
+        y,
+        (o) => this.entityOf(o),
+        {
+          throughMarked: true,
+          aimed:
+            aim && root
+              ? { entityId: aim.entityId, owns: (o: Object3D) => isWithin(o, root) }
+              : undefined,
+        }
       );
     } catch (error) {
       if (error instanceof SceneActionRefusal && error.code === 'point_outside_canvas') {
@@ -696,7 +784,8 @@ export class SceneRuntime implements MountedScene {
    * immediately before each dispatched event group (a hover's enter chain,
    * each press and each release of a click), after any frame the hover's
    * settle or a click's hold waited, so the mark always precedes the frame
-   * that follows the dispatch. A refusal dispatches
+   * that follows the dispatch; it also remembers the aim for that group, so
+   * the verb's own click is recorded as this entity. A refusal dispatches
    * nothing and marks nothing.
    */
   pointerTarget(id: string, verb: GeometryPointerVerb): GeometryPointerTarget {
@@ -711,14 +800,24 @@ export class SceneRuntime implements MountedScene {
     }
     if (!found.ok) return { ok: false, ...found.refusal };
     const host = this.host.getBoundingClientRect();
+    const hostX = found.target.client.x - host.left;
+    const hostY = found.target.client.y - host.top;
     return {
       ok: true,
-      x: found.target.client.x - host.left,
-      y: found.target.client.y - host.top,
+      x: hostX,
+      y: hostY,
       detail: { ...found.target, verb },
       // Core may call it after the scene is gone (a re-applied hover hold):
       // an unmounted scene has no signal to mark.
+      // It also remembers the aim for the group it precedes, which core
+      // dispatches synchronously after it, so the recorder attributes the
+      // verb's own click to this entity (`entityAtPoint`).
       beforeDispatch: () => {
+        const aim = { entityId: id, hostX, hostY };
+        this.aim = aim;
+        queueMicrotask(() => {
+          if (this.aim === aim) this.aim = null;
+        });
         if (this.idle) this.markPendingFrame();
       },
     };

@@ -5,12 +5,13 @@
  *
  * The server materializes registry rows itself (`materializeElements`) and
  * reads `RegisteredElement.element` in its find projection, its element-state
- * projection, its React-state and state-styles reads, its semantic-search role
- * and both wait routes. A geometry element (a 3D entity drawn in a canvas)
- * shares its host canvas with every entity of its scene, so each of those
- * reads must take nothing about the entity off the canvas. The host fixture's
- * own reads are distinctive (`core/__fixtures__/geometry-scene.ts`), so a read
- * that falls through to the canvas fails a literal assertion here.
+ * projection, its React-state and state-styles reads, its semantic-search role,
+ * its form discovery (`getForms`) and both wait routes. A geometry element (a
+ * 3D entity drawn in a canvas) shares its host canvas with every entity of its
+ * scene, so each of those reads must take nothing about the entity off the
+ * canvas. The host fixture's own reads are distinctive
+ * (`core/__fixtures__/geometry-scene.ts`), so a read that falls through to the
+ * canvas fails a literal assertion here.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -172,6 +173,35 @@ describe('server handlers — geometry-backed elements', () => {
 
     expect(await ids('button')).toEqual(['plot-q']);
     expect(await ids('img')).toEqual([]);
+  });
+
+  it("getForms lists a form's own DOM field and submit button, never a geometry row drawn inside it", async () => {
+    const form = document.createElement('form');
+    const email = document.createElement('input');
+    email.type = 'email';
+    const send = document.createElement('button');
+    send.type = 'submit';
+    send.textContent = 'Send';
+    form.append(email, send);
+    document.body.appendChild(form);
+    // The scene is drawn inside the form; its fallback text reads like a submit button's.
+    form.appendChild(host);
+    host.textContent = 'Submit order';
+    const reg = getGlobalRegistry();
+    reg.registerElement('order-form', form, { type: 'form', label: 'Order' });
+    reg.registerElement('email-field', email, { type: 'input', label: 'Email' });
+    reg.registerElement('plot-field', host, { type: 'input', geometry: () => reading() });
+    // Registered before the DOM button, so a host read would pick it first.
+    reg.registerElement('plot-submit', host, { type: 'button', geometry: () => reading() });
+    reg.registerElement('send-button', send, { type: 'button', label: 'Send' });
+
+    const res = await makeHandlers().getForms();
+
+    expect(res.success).toBe(true);
+    const forms = res.data!.forms;
+    expect(forms.map((f) => [f.id, f.fields.map((field) => field.id), f.submitButton])).toEqual([
+      ['order-form', ['email-field'], 'send-button'],
+    ]);
   });
 
   describe('waitForElementByCondition', () => {

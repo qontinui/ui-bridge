@@ -737,6 +737,29 @@ describe('the scene idle signal', () => {
       expect(await s.signal()).toMatchObject({ idle: true, entitySetSettled: true });
     });
   }
+
+  it('a cleanup that removes nothing, its id holding another object, leaves the signal idle', async () => {
+    const s = runningScene();
+    const replaced = new Mesh();
+    const holder = new Mesh();
+    vi.useFakeTimers();
+    s.runtime.registerEntity({ id: 'a', kind: 'box', label: 'A', object: replaced });
+    s.runtime.registerEntity({ id: 'a', kind: 'box', label: 'A', object: holder });
+    vi.advanceTimersByTime(SCENE_QUIET_MS);
+    expect(await s.signal()).toMatchObject({ idle: true, entitySetSettled: true });
+    const transitions: boolean[] = [];
+    s.registry.getIdleSignals()[0]?.onTransition((idle) => transitions.push(idle));
+
+    // The replaced registration's cleanup: `a` holds another object now.
+    s.runtime.unregisterEntity('a', replaced);
+    expect(await s.signal()).toMatchObject({ idle: true, entitySetSettled: true });
+    expect(transitions).toEqual([]);
+
+    // The cleanup of the registration `a` holds does remove it.
+    s.runtime.unregisterEntity('a', holder);
+    expect(await s.signal()).toMatchObject({ idle: false, entitySetSettled: false });
+    expect(transitions).toEqual([false]);
+  });
 });
 
 /** Holds the nearest scene busy while `active`. */

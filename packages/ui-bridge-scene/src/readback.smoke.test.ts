@@ -23,7 +23,8 @@
  *   the same twice reads UNKNOWN with both hashes, never `differs`.
  * - S-7: a DOM panel over plot-3 occludes it (`domOcclusion: 'measured'`),
  *   naming the panel; the readback, which renders the scene and never reads
- *   the page, still sees plot-3 drawn.
+ *   the page, still sees plot-3 drawn, so health's `drawn` reads `unknown`,
+ *   with `occlusion-is-sampled`.
  * - S-8: provenance names the renderer and backend render-lane.json expects.
  * - `readback_unavailable`: an identified renderer whose context or device is
  *   lost — before the request, or inside the readback's own first render —
@@ -342,6 +343,16 @@ for (const lane of LANES.lanes) {
             // reads the page: the panel is not in what it hashes.
             const reading = await open().reading('plot-3', task);
             expect([reading.verdict, reading.differs]).toEqual(['differs', true]);
+            // The snapshot calls plot-3 occluded and the readback saw it drawn:
+            // health cannot tell which is right.
+            expect((await open().city()).health.drawn).toEqual({
+              agreement: 'unknown',
+              unknownReason: 'occlusion-is-sampled',
+              entityId: 'plot-3',
+              frame: reading.frame,
+              visibility: 'occluded',
+              differs: true,
+            });
           } finally {
             await open().closePanel();
           }

@@ -13,6 +13,7 @@ import { classString } from '../core/class-name';
 import { truncateCodePoints } from '../core/text';
 import { isContentRedacted, textExcludingBoundaries } from '../core/redaction';
 import type { UIBridgeRegistry } from '../core/registry';
+import { isGeometryElement } from '../core/geometry-element';
 import { explicitAriaRole, hasExplicitAriaRole } from '../core/aria-role';
 import { INTERACTIVE_ROLES, queryByNonRoleOrRole } from '../core/interactive';
 import { paintedAwayByAncestor } from '../core/composed-tree';
@@ -569,6 +570,8 @@ export function generateContentId(element: HTMLElement): string {
  * deriving the same id (three cards each headed "Featured") is another element,
  * so it takes the next free number rather than being dropped: a text with no row
  * is a text no check can read, and one card's contrast must not stand for all three.
+ * A geometry-backed row drawn in this element is another holder too: its `element`
+ * is this element, but the row is an entity's.
  * An AUTHORED `data-content-id` is not numbered, as `data-ui-bridge-content` is not:
  * a suffix the author never wrote would confuse an assertion naming that id, so the
  * later element is left without a row. A holder that is a scanner registration of a
@@ -588,7 +591,10 @@ export function registerContentInRegistry(
   for (let n = 2; ; n++) {
     const holder = registry.getElement(id);
     if (holder === undefined) break;
-    if (holder.element === element) return null;
+    // This element already holds the id. A geometry-backed holder whose host is
+    // this element does not: the element is its host, not its own node, so it
+    // takes the next free number like any other element.
+    if (holder.element === element && !isGeometryElement(holder)) return null;
     // A scanner-registered holder that has left the DOM no longer owns its id
     // (ui-bridge#372): the outgoing page's heading, registered while it was
     // still mounted, must not number or refuse the incoming page's. The
