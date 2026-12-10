@@ -49,6 +49,7 @@ import type {
   SceneEntry,
   SceneHealth,
   SceneRegistrationIssue,
+  SceneVisibilityMethod,
   SceneWorldClock,
 } from '../types';
 import { cameraFrameActions } from './camera-frame';
@@ -120,6 +121,14 @@ export interface EntityRegistration {
   registration?: SceneEntityRegistration;
   /** The app's domain state (D12); change it later with `setEntityState`. */
   state?: SceneEntityState;
+  /**
+   * A shader moves what is drawn (a TSL `positionNode`, a vertex shader, or
+   * skinning or instance transforms computed on the GPU), so the CPU geometry
+   * is not where the entity is drawn. The entity's own row is then never
+   * raycast and reads `unmeasured`; its CPU geometry is still raycast by pick,
+   * the click recorder and other entities' occlusion rays.
+   */
+  gpuDriven?: boolean;
 }
 
 interface EntityRecord extends Omit<EntityRegistration, 'state'> {
@@ -152,6 +161,13 @@ export function entityElementId(sceneId: string, entityId: string): string {
 export function sceneComponentId(sceneId: string): string {
   return `scene:${sceneId}`;
 }
+
+/** The entry's `visibilityMethod` for each measurement's `sampled`. */
+const VISIBILITY_METHOD: Record<EntityMeasurement['sampled'], SceneVisibilityMethod> = {
+  grid: 'raycast-grid',
+  centroids: 'raycast-centroids',
+  none: 'none',
+};
 
 /** One frame at 60 fps, the step `advance` takes, in seconds. */
 export const FRAME_SECONDS = 1 / 60;
@@ -724,7 +740,7 @@ export class SceneRuntime implements MountedScene {
   private measureIn(set: MeasurementSet, id: string, record: EntityRecord): EntityMeasurement {
     let measurement = set.m.get(id);
     if (!measurement) {
-      measurement = measureEntity(set.ctx, record.object);
+      measurement = measureEntity(set.ctx, record.object, { gpuDriven: record.gpuDriven });
       set.m.set(id, measurement);
     }
     return measurement;
@@ -870,8 +886,10 @@ export class SceneRuntime implements MountedScene {
         projectedBounds: measurement.projectedBounds,
         visibility: measurement.visibility,
         domOcclusion: measurement.domOcclusion,
+        visibilityMethod: VISIBILITY_METHOD[measurement.sampled],
         registration: record.registration ?? 'declared',
       };
+      if (record.gpuDriven) row.gpuDriven = true;
       if (record.stored) {
         // `values` are the app's content, under the same verdict as `kind`
         // and `label`; `enabled` is the row's own state, never content.

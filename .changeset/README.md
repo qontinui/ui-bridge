@@ -27,8 +27,8 @@ Add `foo()` to the control API, and serve it from the server's `/foo` route.
   (`@qontinui/ui-bridge`, `create-ui-bridge-wrapper`). The Python package uses
   `ui-bridge-python`.
   Only publishable packages may be named: a private workspace
-  (`@qontinui/ui-bridge-scene`, `@qontinui/ui-bridge-extension`, the examples,
-  `e2e`) or an unknown name fails, naming the file and line.
+  (`@qontinui/ui-bridge-extension`, the examples, `e2e`) or an unknown name
+  fails, naming the file and line.
 - **Empty frontmatter** (`---` then `---`) means "this change needs no
   release". The fragment is still consumed by the next release.
 - **Body**: the changelog text. It becomes this package's entry under the new

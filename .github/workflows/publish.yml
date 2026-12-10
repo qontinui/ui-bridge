@@ -10,10 +10,12 @@ name: Publish to npm
 #   - ui-bridge
 #   - ui-bridge-cli-args (added 2026-07-18 — zero-dep leaf holding the shared
 #     CLI flag-guard primitives; the bottom of the build graph, so it builds
-#     FIRST. Only 0.1.0 is on npm; its later tag publishes failed with E404 on
-#     the PUT, consistent with no trusted-publisher (OIDC) policy for it. ui-bridge-headless and
-#     ui-bridge-wrapper keep it in devDependencies and tsup inlines it into
-#     their dist, so neither needs a current version on npm.)
+#     FIRST. 0.1.0 was published by hand, without provenance; 0.2.0's tag
+#     publish run failed and 0.2.0 never reached npm; 0.3.0 is on npm through
+#     this workflow, with SLSA provenance.
+#     ui-bridge-headless and ui-bridge-wrapper keep it in devDependencies and
+#     tsup inlines it into their dist, so neither needs a current version on
+#     npm.)
 #   - ui-bridge-eslint-plugin
 #   - ui-bridge-wrapper
 #   - ui-bridge-headless
@@ -24,8 +26,37 @@ name: Publish to npm
 #   - create-ui-bridge-wrapper (added 2026-08-07 — the `npx` scaffolder. It is
 #     not `private`, so it was always meant to publish, but it had no tag
 #     prefix here and so no way to ship at all. Unscoped name, hence the bare
-#     `create-ui-bridge-wrapper-v*` prefix. First publish needs its npm
-#     trusted-publisher OIDC policy set up — see ui-bridge-cli-args.)
+#     `create-ui-bridge-wrapper-v*` prefix. Never published yet: a first
+#     publish goes through the first-publish job below.)
+#   - ui-bridge-scene (added 2026-12-10 — `@qontinui/ui-bridge-scene`, the
+#     React Three Fiber scene adapter; plan
+#     2026-12-05-ui-bridge-scene-adapter-for-webgl-worlds. Its first version is
+#     bootstrapped through the first-publish job below, then published over
+#     OIDC like every other package.)
+#
+# First publish of a never-published name (the `first-publish` job):
+#   npm admits a trusted publisher only for a package that already exists, so
+#   a new name cannot ride OIDC alone. Push `<dir>-v0.0.0-bootstrap.<n>` at a
+#   landed commit. scripts/publish-derive-tag.sh accepts that tag ONLY while
+#   `npm view <package>` answers E404, so the job is inert for every name npm
+#   holds. `first-publish-build` builds, tests and packs the tarball with no
+#   secret in reach; `first-publish` then publishes that tarball as
+#   `0.0.0-bootstrap.<n>` under the dist-tag `bootstrap`, with provenance,
+#   authenticated by the `NPM_FIRST_PUBLISH_TOKEN` secret of the
+#   `npm-first-publish` environment (a short-lived granular token the operator
+#   grants). It runs no `npm ci`, so no dependency install script shares a
+#   runner with the token. Then the operator adds the trusted publisher on the
+#   package's npm Settings page, with the Environment field LEFT EMPTY (the
+#   `publish` job names no environment, so a filled-in one fails every later
+#   OIDC publish), and revokes the token; the real version publishes through
+#   the `publish` job over OIDC.
+#   What keeps the token to bootstrap tags is the environment's own settings,
+#   not this file: `npm-first-publish` must allow only tags matching
+#   `*-v0.0.0-bootstrap.*` (Deployment branches and tags: Selected). Any
+#   workflow that names the environment can otherwise read the secret.
+#   (Set 2026-12-10, read back: the environment allows only that tag rule.)
+#   The registry may point `latest` at the bootstrap version until the real
+#   version publishes; check with `npm view <pkg> dist-tags` after it.
 #
 # To release (never by editing a "version" by hand; ci.yml's "Release
 # fragments and version cells" step refuses that):
@@ -51,9 +82,12 @@ on:
       - 'ui-bridge-native-v*'
       - 'ui-bridge-server-v*'
       - 'create-ui-bridge-wrapper-v*'
+      - 'ui-bridge-scene-v*'
 
 jobs:
   publish:
+    # Every tag except a bootstrap tag, which the first-publish job takes.
+    if: ${{ !contains(github.ref_name, '-v0.0.0-bootstrap.') }}
     runs-on: ubuntu-latest
     permissions:
       # Required for npm trusted publishing — GitHub mints a short-lived
@@ -71,11 +105,14 @@ jobs:
 
       - uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          # npm trusted publishing needs Node >= 22.14.0 as well as
+          # npm >= 11.5.1 (npm's trusted-publishers documentation). '22'
+          # resolves to the newest 22.x, above that floor.
+          node-version: '22'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Upgrade npm to 11.5.1+ for trusted publishing
-        # actions/setup-node@v5 with node@20 ships npm@10.8.2, but npm
+        # actions/setup-node@v5 with node@22 ships npm@10.x, but npm
         # Trusted Publishers requires 11.5.1+. Without this, the publish
         # step sends an empty auth header and gets 404 even when the
         # OIDC + provenance flow succeeds.
@@ -83,7 +120,7 @@ jobs:
         # Pin to the 11.x line rather than `@latest`. `@latest` is a moving
         # target and it silently broke this workflow: npm 12 shipped with
         # `engines.node = ^22.22.2 || ^24.15.0 || >=26.0.0`, so on the node@20
-        # pinned above it aborts with EBADENGINE and the release never
+        # this job then pinned it aborted with EBADENGINE and the release never
         # publishes (the 0.21.0 / 0.3.0 / 0.6.0 tags all failed exactly here,
         # while the identical 0.20.0 release had passed weeks earlier — the
         # only thing that changed was what `@latest` resolved to).
@@ -100,48 +137,9 @@ jobs:
           # trigger globs, and an expanded `${{ }}` would run its substitution.
           TAG: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          tag="$TAG"
-          # Strip the `-v<version>` suffix to recover the package directory name.
-          name="${tag%-v*}"
-          if [ -z "$name" ] || [ "$name" = "$tag" ]; then
-            echo "::error::Could not derive package name from tag '$tag'"
-            exit 1
-          fi
-          if [ ! -f "packages/$name/package.json" ]; then
-            echo "::error::No package.json found at packages/$name (derived from tag '$tag')"
-            exit 1
-          fi
-          # The tag names a version as well as a package, and `npm publish`
-          # ships whatever version the TAGGED COMMIT's manifest carries. A tag
-          # pushed before its version bump has landed would otherwise publish a
-          # different version from the one it names, or fail late at the
-          # registry. Refuse here instead.
-          want="${tag##*-v}"
-          have=$(node -p 'require(process.argv[1]).version' "./packages/$name/package.json")
-          if [ "$want" != "$have" ]; then
-            echo "::error::Tag '$tag' names version $want, but packages/$name/package.json at this commit is $have. Push the tag at the commit that bumps it to $want."
-            exit 1
-          fi
-          # Version agreement alone does not prove the release was landed: a
-          # tag at an unmerged branch head that carries the bump passes it. A
-          # release ships only a commit already on the default branch.
-          if ! git rev-parse -q --verify "refs/remotes/origin/$DEFAULT_BRANCH" >/dev/null; then
-            echo "::error::No remote-tracking ref origin/$DEFAULT_BRANCH in this checkout, so the tagged commit cannot be proven landed."
-            exit 1
-          fi
-          # Exit 1 is "not an ancestor"; any other non-zero exit (128: a commit
-          # git cannot read) decides nothing, and is reported as that.
-          git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/$DEFAULT_BRANCH" && rc=0 || rc=$?
-          if [ "$rc" -eq 1 ]; then
-            echo "::error::Tag '$tag' points at $GITHUB_SHA, which is not on $DEFAULT_BRANCH. Tag the commit the release landed as on $DEFAULT_BRANCH."
-            exit 1
-          elif [ "$rc" -ne 0 ]; then
-            echo "::error::Could not decide whether $GITHUB_SHA is on $DEFAULT_BRANCH (git merge-base exit $rc)."
-            exit 1
-          fi
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "Derived package: $name@$have (commit $GITHUB_SHA, on $DEFAULT_BRANCH)"
+        # Refuses a tag whose version differs from the tagged commit's
+        # manifest, a commit not on the default branch, and a private package.
+        run: bash scripts/publish-derive-tag.sh
 
       - name: Install dependencies
         run: npm ci
@@ -212,3 +210,153 @@ jobs:
         # back to this exact commit + workflow run, signed by the OIDC
         # token. Surfaces on the package's npm page under "Provenance".
         run: npm publish --access public --provenance --workspace=packages/${{ steps.pkg.outputs.name }}
+
+  first-publish-build:
+    # A bootstrap tag (`<dir>-v0.0.0-bootstrap.<n>`) only. Builds, tests and
+    # packs with no secret in reach; the job below publishes the tarball.
+    if: ${{ contains(github.ref_name, '-v0.0.0-bootstrap.') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      package: ${{ steps.pkg.outputs.package }}
+      version: ${{ steps.pkg.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm to the 11.x line
+        run: npm install --global npm@^11
+
+      - name: Derive package name from tag
+        id: pkg
+        env:
+          TAG: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        # Accepts the bootstrap tag only while `npm view <package>` answers
+        # E404; any other answer refuses.
+        run: bash scripts/publish-derive-tag.sh
+
+      - name: Refuse anything but a first publish
+        env:
+          FIRST_PUBLISH: ${{ steps.pkg.outputs.first_publish }}
+        run: |
+          if [ "$FIRST_PUBLISH" != "true" ]; then
+            echo "::error::The first-publish jobs run only for a bootstrap tag of a name npm has never held (first_publish=$FIRST_PUBLISH)."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          DIR: ${{ steps.pkg.outputs.name }}
+        # Same topological order as the publish job.
+        run: |
+          npm run build --workspace=packages/ui-bridge-cli-args --if-present
+          npm run build --workspace=packages/ui-bridge-headless --if-present
+          npm run build --workspace=packages/ui-bridge --if-present
+          npm run build --workspace="packages/$DIR" --if-present
+
+      - name: Typecheck and test
+        env:
+          DIR: ${{ steps.pkg.outputs.name }}
+        run: |
+          npm run typecheck --workspace="packages/$DIR" --if-present
+          npm test --workspace="packages/$DIR" --if-present
+
+      - name: Dependency resolvability gate
+        env:
+          DIR: ${{ steps.pkg.outputs.name }}
+        run: node scripts/check-dep-ranges.cjs --registry --package "$DIR" --verbose
+
+      - name: Pack the bootstrap version
+        env:
+          VERSION: ${{ steps.pkg.outputs.version }}
+          DIR: ${{ steps.pkg.outputs.name }}
+        # The manifest holds the real first version (the publish job publishes
+        # it); this tarball carries the bootstrap version instead. The edit is
+        # never committed. --ignore-scripts: the Build step already built
+        # dist/, and prepublishOnly's clean-tree check would refuse the edit.
+        run: |
+          npm version "$VERSION" --no-git-tag-version --workspace="packages/$DIR"
+          mkdir -p "$RUNNER_TEMP/bootstrap"
+          npm pack --ignore-scripts --workspace="packages/$DIR" --pack-destination "$RUNNER_TEMP/bootstrap"
+          ls -l "$RUNNER_TEMP/bootstrap"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bootstrap-tarball
+          path: ${{ runner.temp }}/bootstrap/*.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  first-publish:
+    # Publishes the tarball the job above packed, on the operator-granted
+    # token. No checkout of dependencies and no `npm ci` here: nothing but
+    # npm itself runs beside the secret.
+    needs: first-publish-build
+    # Restated, so the token job never relies on skip propagation alone.
+    if: ${{ contains(github.ref_name, '-v0.0.0-bootstrap.') }}
+    runs-on: ubuntu-latest
+    # The token is an environment secret; see the header for the environment
+    # settings that confine it to bootstrap tags.
+    environment: npm-first-publish
+    permissions:
+      # Signs the provenance attestation.
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm to the 11.x line
+        run: npm install --global npm@^11
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: bootstrap-tarball
+          path: ${{ runner.temp }}/bootstrap
+
+      - name: Publish the bootstrap version
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_FIRST_PUBLISH_TOKEN }}
+          PACKAGE: ${{ needs.first-publish-build.outputs.package }}
+          VERSION: ${{ needs.first-publish-build.outputs.version }}
+        # `--tag bootstrap`: npm requires a dist-tag for a prerelease.
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::error::The npm-first-publish environment holds no NPM_FIRST_PUBLISH_TOKEN."
+            exit 1
+          fi
+          # Re-check with the token itself: an unauthenticated E404 also
+          # answers for a restricted package the token can see.
+          set +e
+          probe=$(npm view "$PACKAGE" name 2>&1)
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ] || ! printf '%s' "$probe" | grep -q 'E404'; then
+            echo "::error::$PACKAGE is not answering E404 with the publish token (npm view exit $rc); refusing a first publish."
+            printf '%s\n' "$probe"
+            exit 1
+          fi
+          set -- "$RUNNER_TEMP"/bootstrap/*.tgz
+          if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+            echo "::error::Expected exactly one bootstrap tarball, found: $*"
+            exit 1
+          fi
+          case "$1" in
+            *"-$VERSION.tgz") ;;
+            *) echo "::error::Tarball $1 does not carry version $VERSION"; exit 1 ;;
+          esac
+          npm publish "$1" --access public --provenance --tag bootstrap

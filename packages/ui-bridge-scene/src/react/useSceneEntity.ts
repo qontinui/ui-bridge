@@ -29,6 +29,17 @@ export interface UseSceneEntityOptions {
    * app values. A value, not a reader callback; see {@link SceneEntityState}.
    */
   state?: SceneEntityState;
+  /**
+   * Declare that a shader moves what is drawn (a TSL `positionNode`, a vertex
+   * shader, or skinning or instance transforms computed on the GPU): the CPU
+   * geometry the raycast would meet is not where the entity is drawn. The
+   * entity's own row is then never raycast, and reads `visibility:
+   * 'unmeasured'` with `visibilityMethod: 'none'` and `gpuDriven: true`;
+   * readback is the arbiter of what it drew. The CPU geometry still occludes
+   * other entities and is still picked. A changed declaration re-registers the
+   * row.
+   */
+  gpuDriven?: boolean;
 }
 
 export function useSceneEntity<T extends Object3D = Object3D>({
@@ -37,6 +48,7 @@ export function useSceneEntity<T extends Object3D = Object3D>({
   label,
   actions,
   state,
+  gpuDriven = false,
 }: UseSceneEntityOptions): RefObject<T | null> {
   const ref = useRef<T | null>(null);
   const runtime = useSceneRuntime();
@@ -81,6 +93,7 @@ export function useSceneEntity<T extends Object3D = Object3D>({
       label,
       object,
       state: stateBox.current,
+      ...(gpuDriven ? { gpuDriven: true } : {}),
       actions: declared.map(([actionId, actionLabel, description, effect]) => ({
         id: actionId,
         label: actionLabel ?? undefined,
@@ -104,7 +117,7 @@ export function useSceneEntity<T extends Object3D = Object3D>({
       registered.current = null;
       runtime.unregisterEntity(id, object);
     };
-  }, [runtime, id, kind, label, shape, handlers, stateBox, registered]);
+  }, [runtime, id, kind, label, gpuDriven, shape, handlers, stateBox, registered]);
 
   // Declared after the registration, so on a mount it runs second and finds
   // the row registered. A changed state only updates the row (D12), and only
