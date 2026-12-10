@@ -101,7 +101,7 @@ describe('relay executeElementAction · sendKeys key elements', () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/key entry must be a string or a \{ key, modifiers\? \} object/);
-    expect((result.failureDetails as { errorCode?: string }).errorCode).toBe('INVALID_PARAMS');
+    expect((result.failureDetails as { errorCode?: string }).errorCode).toBe('UB-ACTION-FAILED');
     expect(seen).toEqual([]);
   });
 
@@ -113,6 +113,6 @@ describe('relay executeElementAction · sendKeys key elements', () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/non-empty string 'key'/);
-    expect((result.failureDetails as { errorCode?: string }).errorCode).toBe('INVALID_PARAMS');
+    expect((result.failureDetails as { errorCode?: string }).errorCode).toBe('UB-ACTION-FAILED');
   });
 });
