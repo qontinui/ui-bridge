@@ -26,6 +26,9 @@
  *   Unless hidden, it reads `unmeasured`, sampled by no ray, with the CPU
  *   geometry's projected bounds where it has them and `inViewport` false:
  *   neither says where it was drawn. Readback is the arbiter of what it drew.
+ *   Its CPU geometry is no surface for any other entity's rays either
+ *   (`castThrough` drops its hits, by `MeasureContext.drawnElsewhere`): it
+ *   occludes nothing, and does not count as the surface of a group it sits in.
  *
  * `inViewport` is true only when the browser viewport was measured and the
  * projected rect intersects it. Without a layout (no canvas rect, no window)

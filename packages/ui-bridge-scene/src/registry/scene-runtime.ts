@@ -125,8 +125,9 @@ export interface EntityRegistration {
    * A shader moves what is drawn (a TSL `positionNode`, a vertex shader, or
    * skinning or instance transforms computed on the GPU), so the CPU geometry
    * is not where the entity is drawn. The entity's own row is then never
-   * raycast and reads `unmeasured`; its CPU geometry is still raycast by pick,
-   * the click recorder and other entities' occlusion rays.
+   * raycast and reads `unmeasured`, and its CPU geometry is not a surface for
+   * any other ray either (`drawnElsewhere`): it occludes no other entity, and
+   * `pick` and the click recorder pass through it to the next surface.
    */
   gpuDriven?: boolean;
 }
@@ -599,18 +600,19 @@ export class SceneRuntime implements MountedScene {
    * The element id of the entity drawn at a viewport CSS-pixel point, or
    * `null` for the ground, the sky, or a point outside the canvas. The scene's
    * point resolver: what the interaction recorder attributes a click to. The
-   * rule is `pick`'s (the nearest surface under the point), except that a
-   * surface marked `userData.occludes = false` is passed through, as a
-   * pointer verb's click is (`pickAt`'s `throughMarked`). A click an SDK
-   * pointer verb dispatches at an entity records that entity wherever the
-   * verb's click reaches it, marked or not: its reader's `beforeDispatch`
-   * remembers the aim for the event group it precedes, and a click within a
-   * pixel of that point is answered with it (`pickAt`'s `aimed`): a browser
-   * may floor a dispatched `MouseEvent`'s `clientX` and `clientY` (Chromium
-   * does), so the click can arrive up to a pixel up and left of the aim. The
-   * window is a pixel either side, so a click a browser rounds, or one that
-   * float arithmetic between the reader and core puts a hair past the aim,
-   * matches too.
+   * rule is `pick`'s (the nearest surface under the point, where the CPU
+   * geometry of an entity declared `gpuDriven` is no surface, so the ray passes
+   * through it: `drawnElsewhere`), except that a surface marked
+   * `userData.occludes = false` is passed through, as a pointer verb's click
+   * is (`pickAt`'s `throughMarked`). A click an SDK pointer verb dispatches at
+   * an entity records that entity wherever the verb's click reaches it, marked
+   * or not: its reader's `beforeDispatch` remembers the aim for the event group
+   * it precedes, and a click within a pixel of that point is answered with it
+   * (`pickAt`'s `aimed`): a browser may floor a dispatched `MouseEvent`'s
+   * `clientX` and `clientY` (Chromium does), so the click can arrive up to a
+   * pixel up and left of the aim. The window is a pixel either side, so a
+   * click a browser rounds, or one that float arithmetic between the reader
+   * and core puts a hair past the aim, matches too.
    */
   private entityAtPoint(x: number, y: number): string | null {
     const view = this.view();

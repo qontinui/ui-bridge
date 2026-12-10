@@ -256,7 +256,7 @@ content (for archipolis, its world client's CP2 convention).
 
 | Action          | Effect | Params                                         | Answer                                                                                                                       |
 | --------------- | ------ | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `pick`          | `read` | `{ x, y }` viewport CSS px                     | `{ entityId \| null, distance?, point? }`; refuses `point_outside_canvas`                                                    |
+| `pick`          | `read` | `{ x, y }` viewport CSS px                     | `{ entityId \| null, distance?, point? }`; refuses `point_outside_canvas`; the ray passes through a `gpuDriven` entity       |
 | `camera.set`    | `read` | `{ position, target, fov? }`                   | `{ camera }`; also moves R3F's default controls' target                                                                      |
 | `camera.frame`  | `read` | `{ entityId, padding? }`                       | `{ camera, projectedBounds, visibility, padding, fills }`; see [Expect and frame](#expect-and-frame)                         |
 | `readback`      | `read` | `{ entityId }`                                 | `{ sha256, backgroundSha256, differs, … }`; see [Readback](#readback)                                                        |
@@ -565,7 +565,9 @@ have an SDK verb on one recorded as whatever the later scene picks there.
   entity. A click on a marked entity records the entity behind it when the
   nearest occluding surface is another entity's, and the marked entity when
   that surface is no entity's (the ground, an unregistered prop) or nothing
-  under the pointer occludes.
+  under the pointer occludes. A [`gpuDriven`](#gpu-driven-geometry) entity's
+  geometry is not a surface at all, so the ray passes through it: a click over
+  its CPU place records what is behind it.
 - A click a pointer verb dispatches at an entity records that entity wherever
   the verb's click reaches it, marked or not: the entity's reader remembers
   the aim for the event group core dispatches next, and the resolver answers
@@ -578,9 +580,9 @@ have an SDK verb on one recorded as whatever the later scene picks there.
   `host`): the origin the entity's pointer verbs and `params.position` measure
   from, so a replay passes it back unchanged. An entity row has no fingerprint, so its
   `targetFingerprint` is `null` and `targetElementId` is its stable identifier.
-- A click on no entity (the ground, the sky) falls back to today's
-  attribution: the host's own registration or its nearest registered
-  ancestor, with no `point`.
+- A click on no entity (the ground, the sky, including the ground or sky behind
+  a `gpuDriven` entity's CPU place) falls back to today's attribution: the
+  host's own registration or its nearest registered ancestor, with no `point`.
 - Passive capture still records only a human's input: a click the SDK
   dispatches on the same point is suppressed, as any SDK dispatch is.
 - The resolver goes with the scene at unmount.
@@ -632,10 +634,12 @@ The marker affects visibility, and so the points a pointer verb may land on
 (see [Clicking an entity](#clicking-an-entity)), and what a recorded click is
 attributed to (see [Recording a scene](#recording-a-scene)), and nothing else. A marked
 entity is still measured in its own right, and `pick` does not read the
-marker: it answers the nearest surface under the point, so a marked pane is
-still picked, and an unregistered one answers `entityId: null`. An entity
-behind a marked pane can therefore read `visible` while `pick` at its centre
-answers the pane. The two disagree by design.
+marker: it answers the nearest surface under the point (a
+[`gpuDriven`](#gpu-driven-geometry) entity's geometry is not a surface, so the
+ray passes through it), so a marked pane is still picked, and an unregistered
+one answers `entityId: null`. An entity behind a marked pane can therefore
+read `visible` while `pick` at its centre answers the pane. The two disagree by
+design.
 
 [Readback](#readback) does not read the marker either: it draws the scene,
 panes and all, with and without the entity, so it answers what a pane lets
@@ -675,10 +679,18 @@ refused `entity_unmeasured` (see [Clicking an entity](#clicking-an-entity)).
 `three.js`'s own `visible = false` still reads `hidden`. A changed declaration
 re-registers the row. `registerEntity` takes the same `gpuDriven` option.
 
-The declaration covers the entity's own row only. Its CPU geometry is still a
-surface for everything else: it still occludes other entities' rays (another
-entity behind its CPU place can read `occluded` by it), and `pick` and recorded
-clicks still answer it at its CPU place, where nothing may be drawn.
+Its CPU geometry is not a surface for any other ray either. It occludes no
+other entity, so an entity behind its CPU place reads by what else is in front
+of it, and a pointer verb on that entity can land there. `pick` and recorded
+clicks pass through it to the next surface: the entity behind, the ground
+(`entityId: null` with a distance) or the sky (`entityId: null`). The rule
+follows the nearest registered entity owning a hit: an undeclared entity
+registered inside a declared group is still measured and picked, and a declared
+child of an undeclared group is not that group's surface. Where the entity is
+actually drawn, a click is attributed to whatever the ray meets there, until the
+id-buffer pass below. So an entity whose shader barely moves it (a waving flag)
+is never picked at its CPU place either; leave the flag off where raycast
+picking is close enough.
 
 **Readback is the arbiter of the region it reads.** It draws the scene with and
 without the entity, shaders and all, and compares the pixels inside the

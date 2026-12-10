@@ -159,7 +159,9 @@ export interface SceneEntityEntry {
    * drawn, so the CPU geometry the raycast sees is not where it is drawn. Such
    * an entity is never raycast and reads `unmeasured` with
    * `visibilityMethod: 'none'`; its `projectedBounds` are the CPU geometry's,
-   * not the drawn extent. Readback is the arbiter of what it drew.
+   * not the drawn extent. Readback is the arbiter of what it drew. Its CPU
+   * geometry is no surface for other entities' rows either: it occludes none
+   * of them, and `pick` and recorded clicks pass through it.
    */
   gpuDriven?: true;
   /**

@@ -35,9 +35,10 @@ export interface UseSceneEntityOptions {
    * geometry the raycast would meet is not where the entity is drawn. The
    * entity's own row is then never raycast, and reads `visibility:
    * 'unmeasured'` with `visibilityMethod: 'none'` and `gpuDriven: true`;
-   * readback is the arbiter of what it drew. The CPU geometry still occludes
-   * other entities and is still picked. A changed declaration re-registers the
-   * row.
+   * readback is the arbiter of what it drew. Its CPU geometry is not a surface
+   * for any other ray either: it occludes no other entity, and `pick` and
+   * recorded clicks pass through it to the next surface. A changed declaration
+   * re-registers the row.
    */
   gpuDriven?: boolean;
 }

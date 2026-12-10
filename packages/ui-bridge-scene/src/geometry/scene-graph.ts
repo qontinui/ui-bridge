@@ -62,10 +62,13 @@ export function isSurface(object: Object3D): boolean {
  *
  * The marker is read by `classifyPoint`, for visibility and the pointer
  * verbs' target, and by `pickAt` with `throughMarked`, for the scene's point
- * resolver (what the interaction recorder attributes a click to). A marked
- * object is still an entity's own surface, so a marked entity is measured like
- * any other, and `pick` does not read it: the nearest surface under a point is
- * picked, marked or not.
+ * resolver (what the interaction recorder attributes a click to). Each reads
+ * the hits `castThrough` returns, from which the CPU geometry of an entity
+ * declared `gpuDriven` has already been dropped (`drawnElsewhere`): that is
+ * not a surface at all, where a marked one is seen through but still there. A
+ * marked object is still an entity's own surface, so a marked entity is
+ * measured like any other, and `pick` does not read it: the nearest surface
+ * under a point is picked, marked or not.
  */
 export function occludes(object: Object3D): boolean {
   for (let o: Object3D | null = object; o; o = o.parent) {
