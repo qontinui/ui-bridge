@@ -29,6 +29,13 @@
  * at the point alone: a dispatched event is not hit-tested, and a trusted
  * click is hit-tested at the fractional point.
  *
+ * One limit: R3F's own event raycast does not drop the CPU geometry of an
+ * entity declared `gpuDriven`, which the visibility rule passes through
+ * (`drawnElsewhere`). A target through such geometry is taken, but if that
+ * object carries R3F pointer handlers (`onClick`, `onPointerDown` …), R3F
+ * delivers the click to them first, nearest first, and they may stop it
+ * before the entity behind sees it. The verb still reports success.
+ *
  * Every point here, the client point included, takes the canvas's top-left as
  * `getBoundingClientRect` gives it, its border box. A canvas draws inside its
  * CSS border and padding, so on a canvas with either every point is off what

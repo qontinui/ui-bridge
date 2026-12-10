@@ -120,14 +120,14 @@ When no point qualifies, the verb is refused and nothing is dispatched: the
 answer is `success: false` with the code at the top level and in
 `failureDetails.context`:
 
-| `code`               | When                                                                            |
-| -------------------- | ------------------------------------------------------------------------------- |
-| `entity_hidden`      | three.js hides it (`visible: false` on it or an ancestor)                       |
-| `entity_offscreen`   | it is outside the camera's frustum or the browser viewport                      |
-| `entity_sub_pixel`   | its projection is too small to hold a point                                     |
-| `entity_unmeasured`  | it has no world bounds, no ray meets it, or it is declared `gpuDriven`          |
-| `entity_occluded`    | every candidate is covered; `by` names the occluder (an entity or a DOM panel)  |
-| `entity_unclickable` | no candidate is found covered, but at each a pixel a click is read at misses it |
+| `code`               | When                                                                                                                          |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `entity_hidden`      | three.js hides it (`visible: false` on it or an ancestor)                                                                     |
+| `entity_offscreen`   | it is outside the camera's frustum or the browser viewport                                                                    |
+| `entity_sub_pixel`   | its projection is too small to hold a point                                                                                   |
+| `entity_unmeasured`  | it has no world bounds (a `gpuDriven` child entity's geometry does not count), no ray meets it, or it is declared `gpuDriven` |
+| `entity_occluded`    | every candidate is covered; `by` names the occluder (an entity or a DOM panel)                                                |
+| `entity_unclickable` | no candidate is found covered, but at each a pixel a click is read at misses it                                               |
 
 A disabled entity (`state.enabled: false`) is refused as disabled (see
 [Entity state and kind](#entity-state-and-kind)) before any point is looked
@@ -681,12 +681,17 @@ re-registers the row. `registerEntity` takes the same `gpuDriven` option.
 
 Its CPU geometry is not a surface for any other ray either. It occludes no
 other entity, so an entity behind its CPU place reads by what else is in front
-of it, and a pointer verb on that entity can land there. `pick` and recorded
-clicks pass through it to the next surface: the entity behind, the ground
-(`entityId: null` with a distance) or the sky (`entityId: null`). The rule
+of it, and a pointer verb on that entity can land there. One limit: R3F's own
+event raycast still meets that CPU geometry, so if the declared object carries
+R3F pointer handlers (`onClick`, `onPointerDown` …), a click there reaches them
+first, and they may stop it before the entity behind sees it, while the pointer
+verb reports success. Keep pointer handlers off a `gpuDriven` object. `pick`
+and recorded clicks pass through it to the next surface: the entity behind, the
+ground (`entityId: null` with a distance) or the sky (`entityId: null`). The rule
 follows the nearest registered entity owning a hit: an undeclared entity
 registered inside a declared group is still measured and picked, and a declared
-child of an undeclared group is not that group's surface. Where the entity is
+child of an undeclared group is not that group's surface, nor part of its
+`projectedBounds` (or of what `camera.frame` frames). Where the entity is
 actually drawn, a click is attributed to whatever the ray meets there, until the
 id-buffer pass below. So an entity whose shader barely moves it (a waving flag)
 is never picked at its CPU place either; leave the flag off where raycast
