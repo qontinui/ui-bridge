@@ -201,6 +201,22 @@ describe('gpuDriven', () => {
     expect([state?.visible, state?.inViewport]).toEqual([true, true]);
   });
 
+  it('reads a declared entity unmeasured, not offscreen, on a canvas scrolled below the fold', async () => {
+    const belowTheFold = {
+      ...RIG,
+      beforeReturn: (canvas: HTMLCanvasElement) => {
+        canvas.getBoundingClientRect = () => rectAt(0, 2000, 800, 800);
+      },
+    };
+    mounted = await mount(rig(<ShaderBox />), belowTheFold);
+    const e = entity(mounted, 'shader-moved');
+    expect([e.visibility, e.visibilityMethod, e.gpuDriven]).toEqual(['unmeasured', 'none', true]);
+    // The control: undeclared, the same box reads offscreen by the viewport.
+    await mounted.renderer.unmount();
+    mounted = await mount(rig(<ShaderBox gpuDriven={false} />), belowTheFold);
+    expect(entity(mounted, 'shader-moved').visibility).toBe('offscreen');
+  });
+
   it('reads a declared entity unmeasured, not offscreen, when its CPU geometry is behind the camera', async () => {
     mounted = await mount(rig(<ShaderBox position={[0, 0, 20]} />), LAID_OUT);
     const e = entity(mounted, 'shader-moved');

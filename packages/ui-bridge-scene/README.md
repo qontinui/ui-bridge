@@ -655,9 +655,7 @@ centroids, when no grid ray met it), or `none` (no ray measured it: `hidden`,
 
 A shader can draw an entity somewhere its CPU geometry is not: a TSL
 `positionNode`, a vertex shader, or skinning or instance transforms computed on
-the GPU. A ray then answers about geometry that is not drawn there. A standard
-`SkinnedMesh` is not such a case: three.js skins it on the CPU when it is
-raycast, so it is measured where it is drawn and needs no declaration. Measured by
+the GPU. A ray then answers about geometry that is not drawn there. Measured by
 `src/gpu-driven.smoke.test.ts` on both `WebGPURenderer` legs: a box whose
 `positionNode` moves it 3 world units along x reads `visible` by raycast at its
 undisplaced place, while a [readback](#readback) of that region reads
