@@ -70,10 +70,11 @@
  *     would have routed on it; inside its `params` they are stripped, as on the
  *     route. A `wait` or `snapshot` step refuses the key as it refuses any key
  *     it does not read. An `action` step's tab key is read by nothing: a
- *     canonical `targetTabId` is dropped, a flat one lands inside the request
- *     the executor receives and is not read, and a canonical `tabId` is refused
- *     by the element reader. So an `action` step always runs in the tab its
- *     batch was sent to;
+ *     `targetTabId` is dropped, canonical or flat; a flat `tabId` lands inside
+ *     the request the executor receives, where no param is made of it
+ *     (`./element-action-params.ts`); and a canonical `tabId` is refused by the
+ *     element reader. So an `action` step always runs in the tab its batch was
+ *     sent to;
  *   - the action runs through the executor every other component-action door
  *     runs through, so its effect class, any dev-controls refusal its handler
  *     answers and `effectVerification` apply unchanged, and a refused action
