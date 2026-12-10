@@ -243,4 +243,38 @@ describe('camera.frame', () => {
     // Base and child together: 8 units wide, 2 tall.
     expect(result.projectedBounds.width / result.projectedBounds.height).toBeGreaterThan(2);
   });
+
+  it('refuses entity_has_no_bounds for a group whose only geometry is a declared child entity', async () => {
+    mounted = await mount((registry) => (
+      <>
+        <Cam position={[0, 0, 10]} />
+        <SceneBridge id="city" registry={registry}>
+          <GroupEntity id="crowd">
+            <ShaderBox />
+          </GroupEntity>
+        </SceneBridge>
+      </>
+    ));
+    const answer = await invoke(mounted, 'scene:city', 'camera.frame', { entityId: 'crowd' });
+    expect([answer.success, answer.code, answer.error]).toEqual([
+      false,
+      'entity_has_no_bounds',
+      'entity "crowd" has no visible CPU geometry of its own to frame (a gpuDriven child entity\'s does not count)',
+    ]);
+  });
+
+  it('frames the same group by that child undeclared (the control)', async () => {
+    mounted = await mount((registry) => (
+      <>
+        <Cam position={[0, 0, 10]} />
+        <SceneBridge id="city" registry={registry}>
+          <GroupEntity id="crowd">
+            <ShaderBox gpuDriven={false} />
+          </GroupEntity>
+        </SceneBridge>
+      </>
+    ));
+    const answer = await invoke(mounted, 'scene:city', 'camera.frame', { entityId: 'crowd' });
+    expect([answer.success, (answer.result as { fills: boolean }).fills]).toEqual([true, true]);
+  });
 });

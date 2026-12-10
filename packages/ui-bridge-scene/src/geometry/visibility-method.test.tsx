@@ -13,9 +13,11 @@
  * 90-degree fov looking at the origin (80 CSS px per world unit at depth 5).
  */
 import type { ReactNode } from 'react';
+import type { Group, Mesh } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UIBridgeRegistry } from '@qontinui/ui-bridge';
 import { SceneBridge } from '../react/SceneBridge';
+import { useSceneEntity } from '../react/useSceneEntity';
 import type { SceneRuntime } from '../registry/scene-runtime';
 import { mount, rectAt, type Mounted } from '../test-support/mount';
 import {
@@ -298,7 +300,7 @@ describe('gpuDriven', () => {
     expect(entity(mounted, 'crowd').visibility).toBe('unmeasured');
   });
 
-  it('V2 control: measures the same entity inside the group undeclared', async () => {
+  it('V2 control: reads the same group by its rays undeclared, so the declaration is what V2 sees through', async () => {
     mounted = await mount(
       rig(
         <GroupEntity id="crowd" gpuDriven={false}>
@@ -307,9 +309,8 @@ describe('gpuDriven', () => {
       ),
       RIG
     );
-    const inner = entity(mounted, 'inner');
-    expect([inner.visibility, inner.visibilityMethod]).toEqual(['visible', 'raycast-grid']);
-    expect(entity(mounted, 'crowd').visibility).toBe('visible');
+    const group = entity(mounted, 'crowd');
+    expect([group.visibility, group.visibilityMethod]).toEqual(['visible', 'raycast-grid']);
   });
 
   it("V3: does not count a declared child entity as its undeclared group's surface", async () => {
@@ -379,4 +380,52 @@ describe('gpuDriven', () => {
       { x: 320, y: 320, width: 400, height: 160 },
     ]);
   });
+
+  // The centroid fallback leaves out a declared child entity's triangles. Two
+  // thin bars, which no grid point meets, and a declared 100 x 100-segment
+  // plane (20 000 triangles) listed before them: were the plane's centroids
+  // collected, the 256-centroid cap would keep every 79th of the 20 024, and
+  // none of the bars' 24 (indices 20 000 to 20 023) would survive.
+  it("V5: casts an undeclared group's centroid fallback through its own triangles only", async () => {
+    mounted = await mount(rig(<Rail planeGpuDriven />), RIG);
+    const rail = entity(mounted, 'rail');
+    expect([rail.visibility, rail.visibilityMethod]).toEqual(['visible', 'raycast-centroids']);
+  });
+
+  it('V5 control: reads the same group by its grid, the plane undeclared and part of it', async () => {
+    mounted = await mount(rig(<Rail planeGpuDriven={false} />), RIG);
+    const rail = entity(mounted, 'rail');
+    expect([rail.visibility, rail.visibilityMethod]).toEqual(['visible', 'raycast-grid']);
+  });
 });
+
+/**
+ * Entity `rail`: a group whose own geometry is the two thin diagonal bars of
+ * `DiagonalBars`, holding the entity `dense`, a 2 x 2 plane at z = -1 of 100 x
+ * 100 segments, first among its children.
+ */
+function Rail({ planeGpuDriven }: { planeGpuDriven: boolean }) {
+  const rail = useSceneEntity<Group>({ id: 'rail', kind: 'rail', label: 'Rail' });
+  const dense = useSceneEntity<Mesh>({
+    id: 'dense',
+    kind: 'plane',
+    label: 'Dense',
+    gpuDriven: planeGpuDriven,
+  });
+  return (
+    <group ref={rail}>
+      <mesh ref={dense} position={[0, 0, -1]}>
+        <planeGeometry args={[2, 2, 100, 100]} />
+        <meshBasicMaterial />
+      </mesh>
+      <mesh position={[-0.4, 0.4, 0]} rotation={[0, 0, Math.PI / 4]}>
+        <boxGeometry args={[3, 0.03, 0.03]} />
+        <meshBasicMaterial />
+      </mesh>
+      <mesh position={[0.4, -0.4, 0]} rotation={[0, 0, Math.PI / 4]}>
+        <boxGeometry args={[3, 0.03, 0.03]} />
+        <meshBasicMaterial />
+      </mesh>
+    </group>
+  );
+}
