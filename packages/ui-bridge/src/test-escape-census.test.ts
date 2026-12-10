@@ -9,16 +9,19 @@
  * compiler API rather than a regex (so prose and string literals never count,
  * and an `any` written as `Array<any>` always does). Three categories:
  *
- * - `doubleCast` — an `as` expression whose operand is an `as unknown`
- *   expression (`x as unknown as T`, parentheses allowed);
+ * - `doubleCast` — an assertion whose operand is an assertion to `unknown`, in
+ *   either spelling (`x as unknown as T`, `<T><unknown>x`), with parentheses,
+ *   `!` and `satisfies` between them allowed;
  * - `any` — every `any` keyword node, in any type position;
  * - `directive` — a `@ts-expect-error` / `@ts-ignore` / `@ts-nocheck`
- *   directive comment (a comment that BEGINS with the directive; prose that
- *   mentions one does not count). Directive comments in a `*.test-d.ts` file
- *   are EXEMPT: such a file exists to assert what does not compile, so each
- *   directive there is the type assertion by construction (and an unused one
- *   fails `npm run typecheck` with TS2578). Double casts and `any` in a
- *   `*.test-d.ts` file still count.
+ *   directive comment (a comment that BEGINS with the directive, or a
+ *   multi-line block comment whose LAST line does, which tsc also honours;
+ *   prose that mentions one does not count, and neither does JSX text that
+ *   looks like a comment). `@ts-expect-error` in a `*.test-d.ts` file is
+ *   EXEMPT: such a file exists to assert what does not compile, so each one
+ *   there is the type assertion by construction (and an unused one fails
+ *   `npm run typecheck` with TS2578). `@ts-ignore` and `@ts-nocheck` carry no
+ *   such guarantee and count there too, as do double casts and `any`.
  *
  * Each site is either UNMARKED (debt) or MARKED (a kept boundary). A site is
  * marked when a comment carrying `type-boundary: <reason>` (the reason must be
@@ -309,6 +312,21 @@ interface FileCensus {
 }
 
 const DIRECTIVE = /^(?:\/\/\/?|\/\*+)\s*@ts-(?:expect-error|ignore|nocheck)\b/;
+/** tsc also honours a suppression on the LAST line of a multi-line block comment. */
+const LAST_LINE_DIRECTIVE = /^(?:\/|\*)*\s*@ts-(?:expect-error|ignore)\b/;
+/** The one directive a type test needs: TS2578 makes an unused one a compile error. */
+const EXPECT_ERROR = /@ts-expect-error\b/;
+
+/** Whether a comment is a suppression directive tsc honours, and which one. */
+function directiveOf(commentText: string): string | undefined {
+  const first = DIRECTIVE.exec(commentText);
+  if (first) return first[0];
+  // tsc matches a block comment's last line after trimming its leading
+  // whitespace (`appendIfCommentDirective` in the scanner).
+  if (!commentText.startsWith('/*')) return undefined;
+  const lines = commentText.split(/\r?\n|\r|\u2028|\u2029/);
+  return LAST_LINE_DIRECTIVE.exec(lines[lines.length - 1].trimStart())?.[0];
+}
 const MARKER = /type-boundary:(.*)/g;
 
 /** Whether a comment's text carries a marker, and whether any marker in it is empty. */
@@ -334,9 +352,11 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
   const lineOf = (pos: number) => source.getLineAndCharacterOfPosition(pos).line;
 
   // Every comment in the file, found as the leading/trailing trivia of every
-  // token (so comment-like text inside strings, templates and JSX text is
-  // never mistaken for one).
+  // token (so comment-like text inside strings and templates is never mistaken
+  // for one). JSX text is not trivia, but the trivia scanner reads it as if it
+  // were, so any range starting inside a JsxText node is dropped below.
   const comments = new Map<number, { pos: number; end: number; text: string }>();
+  const jsxText: { pos: number; end: number }[] = [];
   const collect = (ranges: ts.CommentRange[] | undefined) => {
     for (const r of ranges ?? []) {
       if (!comments.has(r.pos)) {
@@ -345,6 +365,10 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
     }
   };
   const visitTokens = (node: ts.Node) => {
+    if (node.kind === ts.SyntaxKind.JsxText) {
+      jsxText.push({ pos: node.getFullStart(), end: node.getEnd() });
+      return;
+    }
     const children = node.getChildren(source);
     if (children.length === 0) {
       collect(ts.getLeadingCommentRanges(text, node.getFullStart()));
@@ -355,6 +379,9 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
   };
   visitTokens(source);
   collect(ts.getLeadingCommentRanges(text, source.endOfFileToken.getFullStart()));
+  for (const [pos] of comments) {
+    if (jsxText.some((j) => pos >= j.pos && pos < j.end)) comments.delete(pos);
+  }
 
   // Per line: the comments touching it, and whether it holds nothing but comment.
   const lineStarts = source.getLineStarts();
@@ -389,13 +416,20 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
   const record = (category: Category, firstLine: number, lastLine: number) =>
     bump(isMarked(firstLine, lastLine) ? census.marked : census.unmarked, category);
 
+  // Wrappers that leave the value's static type as written: parentheses, `!`
+  // and `satisfies` between the two assertions do not stop it being a double cast.
   const unwrap = (e: ts.Expression): ts.Expression =>
-    ts.isParenthesizedExpression(e) ? unwrap(e.expression) : e;
+    ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e)
+      ? unwrap(e.expression)
+      : e;
+  // Both assertion spellings: `x as T` and `<T>x`.
+  const isAssertion = (e: ts.Node): e is ts.AsExpression | ts.TypeAssertion =>
+    ts.isAsExpression(e) || ts.isTypeAssertionExpression(e);
 
   const visit = (node: ts.Node) => {
-    if (ts.isAsExpression(node)) {
+    if (isAssertion(node)) {
       const inner = unwrap(node.expression);
-      if (ts.isAsExpression(inner) && inner.type.kind === ts.SyntaxKind.UnknownKeyword) {
+      if (isAssertion(inner) && inner.type.kind === ts.SyntaxKind.UnknownKeyword) {
         record('doubleCast', lineOf(node.getStart(source)), lineOf(node.getEnd()));
       }
     } else if (node.kind === ts.SyntaxKind.AnyKeyword) {
@@ -409,7 +443,8 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
   for (const c of comments.values()) {
     const markers = readMarkers(c.text);
     if (markers.empty) census.emptyMarkers.push(lineOf(c.pos) + 1);
-    if (!isTypeTest && DIRECTIVE.test(c.text)) {
+    const directive = directiveOf(c.text);
+    if (directive && !(isTypeTest && EXPECT_ERROR.test(directive))) {
       const line = lineOf(c.pos);
       record('directive', line, line);
     }
@@ -445,18 +480,58 @@ describe('the census walker counts what it names', () => {
       '// @ts-expect-error a real directive',
       'const c: number = "no";',
       '/* @ts-ignore */',
+      '/* not a directive here, nor on the last line',
+      ' */',
+      'const n = 0;',
+      '/*',
+      ' * explanation first',
+      ' * @ts-expect-error tsc honours a directive on the last line */',
+      'const d: number = "no";',
     ].join('\n');
     expect(censusOf('probe.test.ts', text, false)).toEqual({
-      unmarked: { doubleCast: 1, any: 1, directive: 2 },
+      unmarked: { doubleCast: 1, any: 1, directive: 3 },
       marked: {},
       emptyMarkers: [],
     });
   });
 
-  it('exempts directives in a *.test-d.ts file but still counts casts and any there', () => {
-    const text = ['// @ts-expect-error assertion', 'const a = 1 as unknown as any;'].join('\n');
+  it('counts the other assertion spellings and wrappers as double casts', () => {
+    const text = [
+      'const a = <string>(<unknown>1);',
+      'const b = <string>(1 as unknown);',
+      'const c = (1 as unknown)! as string;',
+      'const d = (1 as unknown satisfies unknown) as string;',
+      'const e = 1 as unknown;',
+    ].join('\n');
+    expect(censusOf('probe.test.ts', text, false)).toEqual({
+      unmarked: { doubleCast: 4 },
+      marked: {},
+      emptyMarkers: [],
+    });
+  });
+
+  it('does not read JSX text as a comment', () => {
+    const text = [
+      'const a = <div>// @ts-ignore is text here</div>;',
+      'const b = <p>/* type-boundary: text, not a marker */ {1 as unknown as string}</p>;',
+    ].join('\n');
+    expect(censusOf('probe.test.tsx', text, false)).toEqual({
+      unmarked: { doubleCast: 1 },
+      marked: {},
+      emptyMarkers: [],
+    });
+  });
+
+  it('exempts only @ts-expect-error in a *.test-d.ts file; casts, any and other directives count', () => {
+    const text = [
+      '// @ts-nocheck',
+      '// @ts-expect-error assertion',
+      'const a = 1 as unknown as any;',
+      '// @ts-ignore',
+      'const b: number = "no";',
+    ].join('\n');
     expect(censusOf('probe.test-d.ts', text, true)).toEqual({
-      unmarked: { doubleCast: 1, any: 1 },
+      unmarked: { doubleCast: 1, any: 1, directive: 2 },
       marked: {},
       emptyMarkers: [],
     });
@@ -501,8 +576,10 @@ describe('the test type-escape census', () => {
     ])
   );
 
-  it('walks a non-empty population', () => {
-    expect(files.length).toBeGreaterThan(500);
+  // A floor just under the population at the time of writing (633), so a walk
+  // regression that drops a directory of budget-free files is caught too.
+  it('walks the whole population', () => {
+    expect(files.length).toBeGreaterThan(600);
   });
 
   it('every file holds exactly its budgeted unmarked escapes', () => {
