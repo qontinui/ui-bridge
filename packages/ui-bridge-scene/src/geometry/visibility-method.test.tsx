@@ -401,8 +401,9 @@ describe('gpuDriven', () => {
 
 /**
  * Entity `rail`: a group whose own geometry is the two thin diagonal bars of
- * `DiagonalBars`, holding the entity `dense`, a 2 x 2 plane at z = -1 of 100 x
- * 100 segments, first among its children.
+ * `DiagonalBars`, holding the entity `dense`, a 2 x 2 plane of 100 x 100
+ * segments at (5, 0, -1), first among its children. The plane lies beside the
+ * bars on screen, so no ray through one of its centroids can meet a bar.
  */
 function Rail({ planeGpuDriven }: { planeGpuDriven: boolean }) {
   const rail = useSceneEntity<Group>({ id: 'rail', kind: 'rail', label: 'Rail' });
@@ -414,7 +415,7 @@ function Rail({ planeGpuDriven }: { planeGpuDriven: boolean }) {
   });
   return (
     <group ref={rail}>
-      <mesh ref={dense} position={[0, 0, -1]}>
+      <mesh ref={dense} position={[5, 0, -1]}>
         <planeGeometry args={[2, 2, 100, 100]} />
         <meshBasicMaterial />
       </mesh>
