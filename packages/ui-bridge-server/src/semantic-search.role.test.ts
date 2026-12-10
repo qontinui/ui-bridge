@@ -42,6 +42,7 @@ function registry(elements: DiscoveredElement[]): RegistryLike {
 
 const executor: ActionExecutorLike = {
   executeAction: async () => ({ success: true }) as never,
+  executeComponentAction: async () => ({ success: true }),
 };
 
 async function searchIds(elements: DiscoveredElement[], role: string): Promise<string[]> {

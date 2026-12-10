@@ -131,7 +131,7 @@ describe('Phase 4 — effect on the wire (ui-bridge-native)', () => {
   }
 
   it('getComponents emits the annotation', async () => {
-    const resp = (await seedAndHandlers().getComponents()) as { data: unknown };
+    const resp = await seedAndHandlers().getComponents({ params: {}, query: {}, body: undefined });
     const wire = JSON.parse(JSON.stringify(resp.data)) as {
       components: Array<{ id: string; actions: Array<Record<string, unknown>> }>;
     };

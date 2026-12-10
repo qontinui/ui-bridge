@@ -36,6 +36,7 @@ import type { ReactNode, RefObject } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { NativeUIBridgeRegistry } from '../../core/registry';
+import type { NativeCustomAction } from '../../core/types';
 
 // Mock react-native before importing the hook so StyleSheet.flatten exists.
 vi.mock('react-native', () => ({
@@ -649,7 +650,7 @@ describe('ui-bridge-native useUIElement publishes customActions at commit', () =
   it('runs a changed handler and an added action in the gap, and refuses a withdrawn one', async () => {
     const ran: string[] = [];
     function Actions({ version }: { version: number }) {
-      const customActions =
+      const customActions: Record<string, NativeCustomAction> | undefined =
         version === 1
           ? {
               refresh: { id: 'refresh', handler: () => ran.push('refresh v1') },

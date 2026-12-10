@@ -34,6 +34,7 @@ function registry(read: () => Record<string, SemanticContribution> | undefined):
 
 const executor: ActionExecutorLike = {
   executeAction: async () => ({ success: true }) as never,
+  executeComponentAction: async () => ({ success: true }),
 };
 
 function contribution(digest: string, camera: string): SemanticContribution {

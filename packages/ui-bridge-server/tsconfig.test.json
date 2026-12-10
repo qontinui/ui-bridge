@@ -1,0 +1,11 @@
+{
+  "//": "Type-checks every test file (src/**/*.test.ts(x)), which tsconfig.json excludes and vitest strips without checking. There is no per-file exclude: src/test-type-gate.coverage.test.ts asserts every test file is in this program and pins this include and exclude exactly. Never exclude a test file to get green; fix its types.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["src/**/*.d.ts", "src/**/*.test.ts", "src/**/*.test.tsx"],
+  "exclude": ["node_modules", "dist"]
+}
