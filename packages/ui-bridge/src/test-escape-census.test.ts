@@ -14,10 +14,13 @@
  *   `!` and `satisfies` between them allowed;
  * - `any` — every `any` keyword node, in any type position;
  * - `directive` — a `@ts-expect-error` / `@ts-ignore` / `@ts-nocheck`
- *   directive comment (a comment that BEGINS with the directive, or a
- *   multi-line block comment whose LAST line does, which tsc also honours;
- *   prose that mentions one does not count, and neither does JSX text that
- *   looks like a comment). `@ts-expect-error` in a `*.test-d.ts` file is
+ *   directive comment, read the way tsc reads one: a `//` comment that BEGINS
+ *   with the directive, or a block comment whose LAST line does (a directive on
+ *   an earlier line of a multi-line block suppresses nothing, so it does not
+ *   count); `@ts-nocheck` matches in any letter case, as tsc's pragma does, and
+ *   is counted conservatively in a block comment too. Prose that mentions a
+ *   directive does not count, and neither does JSX text that looks like a
+ *   comment. `@ts-expect-error` in a `*.test-d.ts` file is
  *   EXEMPT: such a file exists to assert what does not compile, so each one
  *   there is the type assertion by construction (and an unused one fails
  *   `npm run typecheck` with TS2578). `@ts-ignore` and `@ts-nocheck` carry no
@@ -311,21 +314,31 @@ interface FileCensus {
   emptyMarkers: number[];
 }
 
-const DIRECTIVE = /^(?:\/\/\/?|\/\*+)\s*@ts-(?:expect-error|ignore|nocheck)\b/;
-/** tsc also honours a suppression on the LAST line of a multi-line block comment. */
-const LAST_LINE_DIRECTIVE = /^(?:\/|\*)*\s*@ts-(?:expect-error|ignore)\b/;
+// The suppression patterns are tsc's own (`commentDirectiveRegExSingleLine` /
+// `commentDirectiveRegExMultiLine` in the scanner): no trailing word boundary,
+// because tsc honours `// @ts-ignorefoo` too.
+const LINE_DIRECTIVE = /^\/\/\/?\s*@ts-(?:expect-error|ignore)/;
+const BLOCK_LAST_LINE_DIRECTIVE = /^(?:\/|\*)*\s*@ts-(?:expect-error|ignore)/;
+/**
+ * `@ts-nocheck` is a pragma: tsc reads its name up to whitespace or a colon
+ * (`[^\s:]+`) and compares it case-insensitively, so the name must end there.
+ * tsc honours it only in a `//` comment; the block form is counted too, conservatively.
+ */
+const NOCHECK = /^(?:\/\/\/?|\/\*+)[ \t]*@ts-nocheck(?=[\s:]|\*\/|$)/i;
 /** The one directive a type test needs: TS2578 makes an unused one a compile error. */
-const EXPECT_ERROR = /@ts-expect-error\b/;
+const EXPECT_ERROR = /@ts-expect-error/;
 
-/** Whether a comment is a suppression directive tsc honours, and which one. */
+/**
+ * The suppression directive a comment carries, if any. A `//` comment counts
+ * when it begins with one; a block comment counts only when its LAST line does
+ * (after trimming leading whitespace), which is the only line tsc reads.
+ */
 function directiveOf(commentText: string): string | undefined {
-  const first = DIRECTIVE.exec(commentText);
-  if (first) return first[0];
-  // tsc matches a block comment's last line after trimming its leading
-  // whitespace (`appendIfCommentDirective` in the scanner).
-  if (!commentText.startsWith('/*')) return undefined;
-  const lines = commentText.split(/\r?\n|\r|\u2028|\u2029/);
-  return LAST_LINE_DIRECTIVE.exec(lines[lines.length - 1].trimStart())?.[0];
+  const nocheck = NOCHECK.exec(commentText);
+  if (nocheck) return nocheck[0];
+  if (!commentText.startsWith('/*')) return LINE_DIRECTIVE.exec(commentText)?.[0];
+  const lines = commentText.split(/\r\n|\n|\r|\u2028|\u2029/);
+  return BLOCK_LAST_LINE_DIRECTIVE.exec(lines[lines.length - 1].trimStart())?.[0];
 }
 const MARKER = /type-boundary:(.*)/g;
 
@@ -345,7 +358,7 @@ function bump(counts: Counts, category: Category): void {
   counts[category] = (counts[category] ?? 0) + 1;
 }
 
-/** Censuses one file's source text. `isTypeTest` exempts directive comments. */
+/** Censuses one file's source text. `isTypeTest` exempts `@ts-expect-error` directives only. */
 function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCensus {
   const kind = fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, kind);
@@ -480,16 +493,21 @@ describe('the census walker counts what it names', () => {
       '// @ts-expect-error a real directive',
       'const c: number = "no";',
       '/* @ts-ignore */',
-      '/* not a directive here, nor on the last line',
+      '/* @ts-ignore on the first line of a multi-line block suppresses nothing',
       ' */',
       'const n = 0;',
+      '/*',
+      ' * @ts-expect-error on a middle line suppresses nothing either',
+      ' */',
+      'const m = 0;',
+      '// @ts-ignorefoo tsc honours this spelling too',
       '/*',
       ' * explanation first',
       ' * @ts-expect-error tsc honours a directive on the last line */',
       'const d: number = "no";',
     ].join('\n');
     expect(censusOf('probe.test.ts', text, false)).toEqual({
-      unmarked: { doubleCast: 1, any: 1, directive: 3 },
+      unmarked: { doubleCast: 1, any: 1, directive: 4 },
       marked: {},
       emptyMarkers: [],
     });
@@ -510,13 +528,15 @@ describe('the census walker counts what it names', () => {
     });
   });
 
-  it('does not read JSX text as a comment', () => {
+  it('does not read JSX text as a comment, but still reads comments inside JSX', () => {
     const text = [
       'const a = <div>// @ts-ignore is text here</div>;',
       'const b = <p>/* type-boundary: text, not a marker */ {1 as unknown as string}</p>;',
+      'const c = <div>{/* @ts-ignore a real comment in an expression container */}</div>;',
+      'const d = <div /* @ts-ignore a real comment between attributes */ id="x" />;',
     ].join('\n');
     expect(censusOf('probe.test.tsx', text, false)).toEqual({
-      unmarked: { doubleCast: 1 },
+      unmarked: { doubleCast: 1, directive: 2 },
       marked: {},
       emptyMarkers: [],
     });
@@ -532,6 +552,22 @@ describe('the census walker counts what it names', () => {
     ].join('\n');
     expect(censusOf('probe.test-d.ts', text, true)).toEqual({
       unmarked: { doubleCast: 1, any: 1, directive: 2 },
+      marked: {},
+      emptyMarkers: [],
+    });
+  });
+
+  it('counts @ts-nocheck whole and in any letter case, in either comment form', () => {
+    const text = [
+      '// @TS-NOCHECK',
+      '/* @ts-nocheck */',
+      '// @ts-nocheckfoo is another pragma name',
+      '// @ts-nocheck-x is another pragma name',
+      '// @ts-nocheck. is another pragma name too (tsc reads the name up to whitespace or a colon)',
+      '// @TS-IGNORE suppresses nothing: tsc reads suppressions case-sensitively',
+    ].join('\n');
+    expect(censusOf('probe.test.ts', text, false)).toEqual({
+      unmarked: { directive: 2 },
       marked: {},
       emptyMarkers: [],
     });
