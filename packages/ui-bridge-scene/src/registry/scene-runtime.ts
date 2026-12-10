@@ -124,8 +124,7 @@ export interface EntityRegistration {
   /**
    * A shader moves what is drawn (a TSL `positionNode`, a vertex shader, or
    * skinning or instance transforms computed on the GPU), so the CPU geometry
-   * is not where the entity is drawn. A standard `SkinnedMesh` needs no
-   * declaration: three.js skins it on the CPU when it is raycast. It is never raycast: it reads `unmeasured`.
+   * is not where the entity is drawn. It is never raycast: it reads `unmeasured`.
    */
   gpuDriven?: boolean;
 }
