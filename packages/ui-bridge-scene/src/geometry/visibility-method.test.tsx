@@ -19,7 +19,7 @@ import type { UIBridgeRegistry } from '@qontinui/ui-bridge';
 import { SceneBridge } from '../react/SceneBridge';
 import { useSceneEntity } from '../react/useSceneEntity';
 import type { SceneRuntime } from '../registry/scene-runtime';
-import { mount, type Mounted } from '../test-support/mount';
+import { mount, rectAt, type Mounted } from '../test-support/mount';
 import { AwayPlane, Box, Cam, CaptureRuntime, DiagonalBars } from '../test-support/scene-parts';
 
 vi.mock('./scene-graph', async (importOriginal) => {
@@ -31,6 +31,13 @@ const { castThrough } = await import('./scene-graph');
 const casts = vi.mocked(castThrough);
 
 const RIG = { width: 800, height: 800 };
+/** The rig with a laid-out canvas, so the browser viewport is measured. */
+const LAID_OUT = {
+  ...RIG,
+  beforeReturn: (canvas: HTMLCanvasElement) => {
+    canvas.getBoundingClientRect = () => rectAt(0, 0, 800, 800);
+  },
+};
 let mounted: Mounted | null = null;
 
 beforeEach(() => {
@@ -55,15 +62,17 @@ function rig(children: ReactNode, runtime?: { current: SceneRuntime | null }) {
 }
 
 /**
- * The 2 x 2 x 2 box at the origin, registered the way an app registers one,
+ * A 2 x 2 x 2 box (at the origin by default), registered the way an app registers one,
  * with its `gpuDriven` declaration (default: declared).
  */
 function ShaderBox({
   gpuDriven = true,
   visible = true,
+  position = [0, 0, 0],
 }: {
   gpuDriven?: boolean;
   visible?: boolean;
+  position?: [number, number, number];
 }) {
   const ref: RefObject<Mesh | null> = useSceneEntity({
     id: 'shader-moved',
@@ -72,7 +81,7 @@ function ShaderBox({
     gpuDriven,
   });
   return (
-    <mesh ref={ref} visible={visible}>
+    <mesh ref={ref} visible={visible} position={position}>
       <boxGeometry args={[2, 2, 2]} />
       <meshBasicMaterial />
     </mesh>
@@ -150,7 +159,7 @@ describe('visibilityMethod', () => {
 describe('gpuDriven', () => {
   it('reads a declared entity in plain view unmeasured by no ray, keeping its CPU bounds, and never raycasts it', async () => {
     const runtime: { current: SceneRuntime | null } = { current: null };
-    mounted = await mount(rig(<ShaderBox />, runtime), RIG);
+    mounted = await mount(rig(<ShaderBox />, runtime), LAID_OUT);
     const rt = runtime.current as SceneRuntime | null;
     if (!rt) throw new Error('the scene did not mount');
 
@@ -180,13 +189,27 @@ describe('gpuDriven', () => {
 
   it('raycasts the same entity undeclared (the control: the spy sees its rays)', async () => {
     const runtime: { current: SceneRuntime | null } = { current: null };
-    mounted = await mount(rig(<ShaderBox gpuDriven={false} />, runtime), RIG);
+    mounted = await mount(rig(<ShaderBox gpuDriven={false} />, runtime), LAID_OUT);
     const rt = runtime.current as SceneRuntime | null;
     if (!rt) throw new Error('the scene did not mount');
     rt.invalidateMeasurements();
     casts.mockClear();
     expect(rt.measure('shader-moved')?.visibility).toBe('visible');
     expect(casts).toHaveBeenCalled();
+    // The viewport is measured in this rig: undeclared, the box reads in view.
+    const state = mounted.registry.getElement('scene:rig:shader-moved')?.getState();
+    expect([state?.visible, state?.inViewport]).toEqual([true, true]);
+  });
+
+  it('reads a declared entity unmeasured, not offscreen, when its CPU geometry is behind the camera', async () => {
+    mounted = await mount(rig(<ShaderBox position={[0, 0, 20]} />), LAID_OUT);
+    const e = entity(mounted, 'shader-moved');
+    expect([e.visibility, e.visibilityMethod, e.gpuDriven, e.projectedBounds]).toEqual([
+      'unmeasured',
+      'none',
+      true,
+      null,
+    ]);
   });
 
   it('still reads a declared entity hidden when three.js hides it', async () => {

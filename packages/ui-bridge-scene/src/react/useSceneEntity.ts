@@ -31,8 +31,10 @@ export interface UseSceneEntityOptions {
   state?: SceneEntityState;
   /**
    * Declare that a shader moves what is drawn (a TSL `positionNode`, a vertex
-   * shader, GPU skinning): the CPU geometry the raycast would meet is not where
-   * the entity is drawn. The entity is then never raycast, and reads
+   * shader, or skinning or instance transforms computed on the GPU): the CPU
+   * geometry the raycast would meet is not where the entity is drawn. A
+   * standard `SkinnedMesh` needs no declaration: three.js skins it on the CPU
+   * when it is raycast. The entity is then never raycast, and reads
    * `visibility: 'unmeasured'` with `visibilityMethod: 'none'` and
    * `gpuDriven: true`; readback is the arbiter of what it drew. A changed
    * declaration re-registers the row.
