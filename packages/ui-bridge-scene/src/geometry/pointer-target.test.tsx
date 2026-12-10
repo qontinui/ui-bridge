@@ -5,7 +5,7 @@
  * the typed refusals, and a click through the registry delivered on the canvas
  * at the chosen point.
  */
-import { useLayoutEffect, type ReactNode } from 'react';
+import { useLayoutEffect, type ReactNode, type RefObject } from 'react';
 import { useThree, type RootState } from '@react-three/fiber';
 import { Raycaster, type Group, type Mesh, type Object3D } from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -41,7 +41,7 @@ function CaptureThree({ into }: { into: { current: RootState | null } }) {
  * with its `gpuDriven` declaration (default: declared).
  */
 function ShaderBox({ gpuDriven = true }: { gpuDriven?: boolean }) {
-  const ref = useSceneEntity<Mesh>({
+  const ref: RefObject<Mesh | null> = useSceneEntity({
     id: 'shader-moved',
     kind: 'box',
     label: 'Shader-moved box',

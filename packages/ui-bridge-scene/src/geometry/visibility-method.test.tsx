@@ -12,7 +12,7 @@
  * The bespoke rig: an 800 x 800 canvas, a perspective camera at z = 6 with a
  * 90-degree fov looking at the origin (80 CSS px per world unit at depth 5).
  */
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import type { Mesh } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UIBridgeRegistry } from '@qontinui/ui-bridge';
@@ -65,7 +65,7 @@ function ShaderBox({
   gpuDriven?: boolean;
   visible?: boolean;
 }) {
-  const ref = useSceneEntity<Mesh>({
+  const ref: RefObject<Mesh | null> = useSceneEntity({
     id: 'shader-moved',
     kind: 'box',
     label: 'Shader-moved box',
