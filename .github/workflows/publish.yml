@@ -54,8 +54,9 @@ name: Publish to npm
 #   not this file: `npm-first-publish` must allow only tags matching
 #   `*-v0.0.0-bootstrap.*` (Deployment branches and tags: Selected). Any
 #   workflow that names the environment can otherwise read the secret.
-#   Note: on a brand-new package npm points `latest` at the first version, so
-#   `latest` is the bootstrap version until the real version publishes.
+#   (Set 2026-12-10, read back: the environment allows only that tag rule.)
+#   The registry may point `latest` at the bootstrap version until the real
+#   version publishes; check with `npm view <pkg> dist-tags` after it.
 #
 # To release (never by editing a "version" by hand; ci.yml's "Release
 # fragments and version cells" step refuses that):
@@ -303,6 +304,8 @@ jobs:
     # token. No checkout of dependencies and no `npm ci` here: nothing but
     # npm itself runs beside the secret.
     needs: first-publish-build
+    # Restated, so the token job never relies on skip propagation alone.
+    if: ${{ contains(github.ref_name, '-v0.0.0-bootstrap.') }}
     runs-on: ubuntu-latest
     # The token is an environment secret; see the header for the environment
     # settings that confine it to bootstrap tags.
@@ -329,6 +332,7 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_FIRST_PUBLISH_TOKEN }}
           PACKAGE: ${{ needs.first-publish-build.outputs.package }}
+          VERSION: ${{ needs.first-publish-build.outputs.version }}
         # `--tag bootstrap`: npm requires a dist-tag for a prerelease.
         run: |
           if [ -z "$NODE_AUTH_TOKEN" ]; then
@@ -351,4 +355,8 @@ jobs:
             echo "::error::Expected exactly one bootstrap tarball, found: $*"
             exit 1
           fi
+          case "$1" in
+            *"-$VERSION.tgz") ;;
+            *) echo "::error::Tarball $1 does not carry version $VERSION"; exit 1 ;;
+          esac
           npm publish "$1" --access public --provenance --tag bootstrap
