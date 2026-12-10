@@ -154,8 +154,8 @@ describe('gpuDriven', () => {
     const rt = runtime.current as SceneRuntime | null;
     if (!rt) throw new Error('the scene did not mount');
 
-    // A fresh read batch measures this entity alone.
-    await Promise.resolve();
+    // Drop the mount-time readings, so this read measures the entity afresh.
+    rt.invalidateMeasurements();
     casts.mockClear();
     const measurement = rt.measure('shader-moved');
     expect(casts).not.toHaveBeenCalled();
@@ -183,7 +183,7 @@ describe('gpuDriven', () => {
     mounted = await mount(rig(<ShaderBox gpuDriven={false} />, runtime), RIG);
     const rt = runtime.current as SceneRuntime | null;
     if (!rt) throw new Error('the scene did not mount');
-    await Promise.resolve();
+    rt.invalidateMeasurements();
     casts.mockClear();
     expect(rt.measure('shader-moved')?.visibility).toBe('visible');
     expect(casts).toHaveBeenCalled();
