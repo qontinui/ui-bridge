@@ -2,17 +2,10 @@
  * The pointer input the SDK synthesizes: ONE positioned primary-click sequence
  * for every click, the secondary- and middle-button clicks, and the JS half of
  * a hover. `DefaultActionExecutor` (`action-executor.ts`), the React relay
- * (`react/commandHandlers.ts`) and the combobox trigger (`combobox-select.ts`)
- * all call it, so every click VERB lands the same way through each of those
- * doors. Some callers keep a native `element.click()` on purpose, because each
- * activates a control rather than performing a pointer gesture: the `check`,
- * `uncheck` and `toggle` arms of `control/element-arms.ts`, and the option pick
- * of `control/combobox-select.ts` (its trigger is clicked through this module,
- * its option is not). One door does NOT go through it yet: the standalone
- * server's `clickByText` / `clickBySelector` (`server/handlers.ts`) still click
- * with a native `el.click()`, whose event carries clientX/clientY 0 and no
- * pointer events. That is recorded as plan-library follow-up edge
- * 2f7009a5-3135-45ef-aeb5-ddd24ea6b10c, not covered by this module.
+ * (`react/commandHandlers.ts`), the combobox trigger (`combobox-select.ts`)
+ * and the standalone server's `clickByText` / `clickBySelector`
+ * (`server/handlers.ts`, through {@link primaryClickSyncAt}) all call it,
+ * so a click lands the same way through each of those doors.
  *
  * ## The click
  *
@@ -66,7 +59,8 @@
  *
  * - {@link primaryClickSync}: one click, no hold, in ONE scope. It returns
  *   `void` with the whole sequence delivered, for a caller that must itself
- *   return `void` (the relay's `clickByText` / `clickBySelector` adapters).
+ *   return `void`: {@link primaryClickSyncAt}, the `clickByText` /
+ *   `clickBySelector` adapter of both the relay and the standalone server.
  * - {@link primaryClick}: any `clickCount` and `holdDuration`. Every press and
  *   every release is its own scope, and the hold is awaited BETWEEN them, never
  *   inside one. Callers await it.
@@ -379,6 +373,18 @@ function dispatchPrimaryClick(element: Element, point: ClientPoint): void {
 export function primaryClickSync(element: Element, aim?: PointerAim): void {
   const point = clientPointOf(element, aim);
   sdkDispatch(() => dispatchPrimaryClick(element, point));
+}
+
+/**
+ * {@link primaryClickSync} at `position` (the centre when unset): the one
+ * synchronous, `void` click the relay's and the standalone server's
+ * `clickByText` / `clickBySelector` pass the page primitives as their
+ * `doClick` adapter (`server/page-primitives.ts`). The press focuses the
+ * target as every other click does (right after `mousedown`), so a caller adds
+ * no focus and no `sdkDispatch` scope of its own.
+ */
+export function primaryClickSyncAt(element: Element, position?: MouseAction['position']): void {
+  primaryClickSync(element, { position });
 }
 
 /**

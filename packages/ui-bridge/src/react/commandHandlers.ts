@@ -90,8 +90,8 @@ import {
   dispatchHoverEnterChain,
   dispatchMiddleClick,
   dispatchRightClick,
+  primaryClickSyncAt,
   primaryClick,
-  primaryClickSync,
 } from '../control/pointer-input';
 import {
   forcePseudoState,
@@ -1346,17 +1346,6 @@ async function awaitDOMSettledRelay(
   } catch {
     /* timeout — return whatever is registered now */
   }
-}
-
-/**
- * The relay's click for a caller that must return `void` (the page
- * primitives' `doClick` adapter for `clickByText` / `clickBySelector`): the
- * ONE primary click at the element's centre, with the focus its `mousedown`
- * gives, delivered by the time this returns (`control/pointer-input.ts`, the
- * sequence every executor, relay and combobox click shares).
- */
-function relayClickSync(el: HTMLElement): void {
-  primaryClickSync(el);
 }
 
 // Annotation store singleton (lazy-initialized)
@@ -3234,23 +3223,30 @@ export async function executeCommand(
     // their bodies with the standalone server dispatcher (`server/handlers.ts`)
     // via `server/page-primitives` (browser-safe, zero-dependency), so the
     // §4.6 redaction gates exist exactly once. This relay path supplies only
-    // its side-effect adapter (`relayClickSync` — the shared primary-click
-    // sequence at the element's centre, after the relay's focus — and
-    // `reactAwareFill`) and returns the bare data object (or
+    // its side-effect adapter (`primaryClickSyncAt` — the shared primary-click
+    // sequence at `position`, the centre when unset, the
+    // same adapter the standalone server passes — and `reactAwareFill`) and returns the bare data object (or
     // `{ success: false, error }`) that `relayCommand` re-wraps.
     case 'clickByText': {
-      const { text, tag, exact } = payload as {
+      const { text, tag, exact, position } = payload as {
         text?: string;
         tag?: string;
         exact?: boolean;
+        position?: MouseAction['position'];
       };
-      const r = clickByTextPrimitive(text, { tag, exact }, relayClickSync);
+      const r = clickByTextPrimitive(text, { tag, exact }, (el) =>
+        primaryClickSyncAt(el, position)
+      );
       return r.ok ? r.data : { success: false, error: r.error };
     }
 
     case 'clickBySelector': {
-      const { selector, index } = payload as { selector?: string; index?: number };
-      const r = clickBySelectorPrimitive(selector, index, relayClickSync);
+      const { selector, index, position } = payload as {
+        selector?: string;
+        index?: number;
+        position?: MouseAction['position'];
+      };
+      const r = clickBySelectorPrimitive(selector, index, (el) => primaryClickSyncAt(el, position));
       return r.ok ? r.data : { success: false, error: r.error };
     }
 
