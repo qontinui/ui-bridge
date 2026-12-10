@@ -10,6 +10,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { ElementState } from '../core/types';
 import { scrubContentRequired, scrubValueRequired, verdictOf } from '../core/redaction';
+import { makeControlSnapshot } from '../control/__fixtures__/control-snapshot';
 import type {
   DiscoveredElement,
   ActionExecutor,
@@ -120,13 +121,7 @@ function createMockActionExecutor(
       durationMs: 10,
       timestamp: Date.now(),
     } as FindResponse),
-    getSnapshot: vi.fn().mockResolvedValue({
-      timestamp: Date.now(),
-      elements: [],
-      components: [],
-      workflows: [],
-      activeRuns: [],
-    } as ControlSnapshot),
+    getSnapshot: vi.fn().mockResolvedValue(makeControlSnapshot({ timestamp: Date.now() })),
     // Not reached by the NL flows these tests drive; a call would reject loudly.
     predictComponentAction: vi
       .fn<ActionExecutor['predictComponentAction']>()
@@ -141,7 +136,7 @@ function createMockActionExecutor(
  * Create a control snapshot with elements for semantic snapshot testing
  */
 function createControlSnapshot(elements: DiscoveredElement[]): ControlSnapshot {
-  return {
+  return makeControlSnapshot({
     timestamp: Date.now(),
     elements: elements.map((el) => ({
       id: el.id,
@@ -152,10 +147,7 @@ function createControlSnapshot(elements: DiscoveredElement[]): ControlSnapshot {
       registeredAt: 0,
       mounted: true,
     })),
-    components: [],
-    workflows: [],
-    activeRuns: [],
-  };
+  });
 }
 
 // ============================================================================

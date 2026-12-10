@@ -80,6 +80,23 @@ function browserComputes(
 
 const VIEWPORT = { width: 1280, height: 800 };
 
+/**
+ * Simulate an engine without shadow DOM: `Element.prototype.attachShadow` reads
+ * as `undefined` until the returned function restores the original property.
+ */
+function removeShadowDom(): () => void {
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, 'attachShadow');
+  Object.defineProperty(Element.prototype, 'attachShadow', {
+    value: undefined,
+    configurable: true,
+    writable: true,
+  });
+  return () => {
+    if (original) Object.defineProperty(Element.prototype, 'attachShadow', original);
+    else Reflect.deleteProperty(Element.prototype, 'attachShadow');
+  };
+}
+
 describe('design tokens', () => {
   let style: HTMLStyleElement;
   let host: HTMLDivElement;
@@ -523,19 +540,31 @@ describe('design tokens', () => {
   it('the audit reads no stylesheets unless its guide constrains a custom property', () => {
     sheet(':root { --brand: red; }', '.b { color: var(--brand); }');
     const el = add('button', 'b');
-    const guide = (property: string): StyleGuideConfig =>
-      ({
-        version: '1',
-        name: 'g',
-        tokens: {},
-        rules: [
-          {
-            id: 'r',
-            elementType: 'button',
-            constraints: [{ type: 'exact', property, value: 'x' }],
-          },
-        ],
-      }) as unknown as StyleGuideConfig;
+    const guide = (property: string): StyleGuideConfig => ({
+      version: '1',
+      name: 'g',
+      tokens: {
+        colors: {},
+        typography: {
+          fontFamilies: {},
+          fontSizes: {},
+          fontWeights: {},
+          lineHeights: {},
+          letterSpacings: {},
+        },
+        spacing: {},
+        borderRadius: {},
+        shadows: {},
+        breakpoints: {},
+      },
+      rules: [
+        {
+          id: 'r',
+          elementType: 'button',
+          constraints: [{ type: 'exact', property, value: 'x' }],
+        },
+      ],
+    });
     const sheets = vi.spyOn(document, 'styleSheets', 'get');
     designAuditOf([{ id: 'b', element: el, type: 'button' }], { guide: guide('color') }, null);
     // No token attribution, no custom properties: the page is not walked or probed.
@@ -548,9 +577,10 @@ describe('design tokens', () => {
     const buttons = [add('button', 'x'), add('button', 'y'), add('button', 'z')];
     // jsdom lays out nothing: give each button a 30x30 box, under the 44px target.
     for (const button of buttons) {
-      const box = { x: 0, y: 0, top: 0, left: 0, width: 30, height: 30, right: 30, bottom: 30 };
-      button.getBoundingClientRect = () => box as DOMRect;
-      button.getClientRects = () => [box] as unknown as DOMRectList;
+      const box = new DOMRect(0, 0, 30, 30);
+      button.getBoundingClientRect = () => box;
+      button.getClientRects = () =>
+        Object.assign([box], { item: (i: number) => (i === 0 ? box : null) });
     }
     const report = designAuditOf(
       buttons.map((element, i) => ({ id: `b${i}`, element, type: 'button' })),
@@ -893,16 +923,14 @@ describe('design tokens', () => {
         [child, nine],
       ])
     );
-    const proto = Element.prototype as unknown as { attachShadow?: unknown };
-    const original = proto.attachShadow;
-    proto.attachShadow = undefined;
+    const restoreShadowDom = removeShadowDom();
     try {
       expect(read(child, [child]).tokenMatches?.color).toEqual({
         inherited: true,
         inheritedFrom: 'unknown',
       });
     } finally {
-      proto.attachShadow = original;
+      restoreShadowDom();
     }
   });
 
@@ -1427,9 +1455,7 @@ describe('design tokens', () => {
     const el = add('div', 'e');
     browserComputes(new Map([[el, { 'padding-left': '16px' }]]));
     document.querySelectorAll('ui-bridge-token-probe').forEach((p) => p.remove());
-    const proto = Element.prototype as unknown as { attachShadow?: unknown };
-    const original = proto.attachShadow;
-    proto.attachShadow = undefined;
+    const restoreShadowDom = removeShadowDom();
     const observer = new MutationObserver(() => undefined);
     observer.observe(document, { subtree: true, childList: true, attributes: true });
     try {
@@ -1437,7 +1463,7 @@ describe('design tokens', () => {
       expect(observer.takeRecords()).toEqual([]);
     } finally {
       observer.disconnect();
-      proto.attachShadow = original;
+      restoreShadowDom();
     }
   });
 

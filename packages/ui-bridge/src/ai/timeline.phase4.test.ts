@@ -12,8 +12,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ChangeTracker, ChangeTrackerRequestError, type ChangeTrackerDeps } from './change-tracker';
 import { buildTimelineSummary } from './timeline-summary';
 import type { SemanticSnapshot, ChangeTimeline, TimelineEvent } from './types';
-import type { ControlSnapshot } from '../control/types';
-import type { SemanticSnapshotManager } from './semantic-snapshot';
+import { makeControlSnapshot } from '../control/__fixtures__/control-snapshot';
+import { makeSemanticSnapshotManager } from './__fixtures__/semantic-snapshot-manager';
+import { CompositeIdleDetector } from '../idle';
+import { makeElementState } from '../core/__fixtures__/element-builders';
+import { scrubContentRequired, verdictOf } from '../core/redaction';
 import { redactRequestUrl } from '../network/redact-request-url';
 import type {
   TimelineCapture,
@@ -32,8 +35,23 @@ import { track } from '../core/__tests__/tracked-run';
 
 type Callback = (list: { getEntries(): PerformanceEntry[] }) => void;
 
+/**
+ * A `PerformanceEntry` of `type` carrying `fields` (a layout shift's `value`, a
+ * long task's `startTime`/`duration`, …) on top of the interface's own members.
+ */
+function perfEntry(type: string, fields: Record<string, unknown>): PerformanceEntry {
+  const entry: PerformanceEntry = {
+    name: '',
+    entryType: type,
+    startTime: 0,
+    duration: 0,
+    toJSON: () => fields,
+  };
+  return Object.assign(entry, fields);
+}
+
 class FakePerformanceObserver {
-  static supportedEntryTypes: string[] = [];
+  static supportedEntryTypes: string[] | undefined = [];
   static live = new Set<FakePerformanceObserver>();
   type: string | null = null;
   private queue: PerformanceEntry[] = [];
@@ -50,9 +68,9 @@ class FakePerformanceObserver {
   }
   /** Deliver entries to every live observer of `type`, as the browser would. */
   static emit(type: string, entries: Array<Record<string, unknown>>): void {
+    const list = entries.map((fields) => perfEntry(type, fields));
     for (const obs of FakePerformanceObserver.live) {
       if (obs.type === type) {
-        const list = entries as unknown as PerformanceEntry[];
         obs.callback({ getEntries: () => list });
       }
     }
@@ -73,6 +91,10 @@ function removePerformanceObserver(): void {
 // Fixture: snapshots read from the live jsdom document
 // ============================================================================
 
+// DOM-derived fixture fields are minted through the real §4.6 scrubbers with
+// the verdict an element outside any redaction boundary gets.
+const NOT_REDACTED = verdictOf(document.createElement('div'));
+
 function domSnapshot(): SemanticSnapshot {
   const ids = Array.from(document.querySelectorAll<HTMLElement>('[data-fixture-id]')).map(
     (el) => el.dataset.fixtureId!
@@ -84,18 +106,18 @@ function domSnapshot(): SemanticSnapshot {
     elements: ids.map((id) => ({
       id,
       type: 'button',
-      label: id,
+      label: scrubContentRequired(id, NOT_REDACTED),
       tagName: 'div',
       actions: ['click'],
-      state: {
-        visible: true,
-        enabled: true,
-        focused: false,
+      state: makeElementState({
         rect: { x: 0, y: 0, width: 100, height: 30, top: 0, right: 100, bottom: 30, left: 0 },
-        textContent: document.querySelector(`[data-fixture-id="${id}"]`)?.textContent ?? '',
-      },
+        textContent: scrubContentRequired(
+          document.querySelector(`[data-fixture-id="${id}"]`)?.textContent ?? '',
+          NOT_REDACTED
+        ),
+      }),
       registered: true,
-      description: id,
+      description: scrubContentRequired(id, NOT_REDACTED),
       aliases: [],
       suggestedActions: [],
       category: 'interactive' as const,
@@ -106,16 +128,14 @@ function domSnapshot(): SemanticSnapshot {
     elementCounts: {},
     elementsTotal: ids.length,
     elementsTruncated: false,
-  } as unknown as SemanticSnapshot;
+  };
 }
 
 function fixtureDeps(overrides: Partial<ChangeTrackerDeps> = {}): ChangeTrackerDeps {
   return {
-    snapshotManager: {
-      createSnapshot: vi.fn(() => domSnapshot()),
-    } as unknown as SemanticSnapshotManager,
+    snapshotManager: makeSemanticSnapshotManager(vi.fn(() => domSnapshot())),
     idleDetector: null,
-    createControlSnapshot: vi.fn(() => ({}) as ControlSnapshot),
+    createControlSnapshot: vi.fn(() => makeControlSnapshot()),
     executeElementAction: vi.fn().mockResolvedValue({ success: true }),
     executeNLAction: vi.fn().mockResolvedValue({ success: true }),
     refreshElements: vi.fn(),
@@ -259,10 +279,13 @@ describe('timeline default-on', () => {
     // margin eaten by any scheduling delay before the action started.
     const IDLE_AFTER_POLLS = 5;
     let polls = 0;
-    const isIdle = vi.fn(() => ++polls > IDLE_AFTER_POLLS);
+    const idleDetector = new CompositeIdleDetector();
+    const isIdle = vi
+      .spyOn(idleDetector, 'isIdle')
+      .mockImplementation(() => ++polls > IDLE_AFTER_POLLS);
     const tracker = new ChangeTracker(
       fixtureDeps({
-        idleDetector: { isIdle } as unknown as ChangeTrackerDeps['idleDetector'],
+        idleDetector,
       })
     );
     const result = await tracker.executeWithDiff({
@@ -283,15 +306,15 @@ describe('timeline default-on', () => {
     let n = 0;
     const tracker = new ChangeTracker(
       fixtureDeps({
-        snapshotManager: {
-          createSnapshot: vi.fn(() => {
+        snapshotManager: makeSemanticSnapshotManager(
+          vi.fn(() => {
             // A new element on every poll: never stable.
             const el = document.createElement('div');
             el.dataset.fixtureId = `churn-${n++}`;
             document.body.append(el);
             return domSnapshot();
-          }),
-        } as unknown as SemanticSnapshotManager,
+          })
+        ),
       })
     );
     const result = await tracker.executeWithDiff({
@@ -768,8 +791,8 @@ describe('offsets are from the action call, not the before-snapshot', () => {
     const tracker = new ChangeTracker(
       fixtureDeps({
         executeElementAction,
-        snapshotManager: {
-          createSnapshot: vi.fn(() => {
+        snapshotManager: makeSemanticSnapshotManager(
+          vi.fn(() => {
             if (calls++ === 0) {
               // Before-snapshot: takes 150ms of the (fake) clock, and a long
               // task lands BEFORE the action.
@@ -779,8 +802,8 @@ describe('offsets are from the action call, not the before-snapshot', () => {
               ]);
             }
             return domSnapshot();
-          }),
-        } as unknown as SemanticSnapshotManager,
+          })
+        ),
       })
     );
     useFakeClock();
@@ -951,8 +974,7 @@ describe('per-type cap', () => {
 describe('PerformanceObserver without a supportedEntryTypes list', () => {
   beforeEach(() => {
     installPerformanceObserver([]);
-    (FakePerformanceObserver as unknown as { supportedEntryTypes?: unknown }).supportedEntryTypes =
-      undefined;
+    FakePerformanceObserver.supportedEntryTypes = undefined;
   });
 
   it('try-observes: entries confirm support and are measured', async () => {
@@ -1000,7 +1022,8 @@ describe('getAnimations and event tracking agree', () => {
       getTiming: () => ({ duration: 400, iterations: Infinity }),
     };
     const anims = [{ playState: 'running', animationName: 'pulse', effect, id: '' }];
-    (document as unknown as { getAnimations: () => unknown[] }).getAnimations = () => anims;
+    // jsdom ships no `document.getAnimations`: install one for this test.
+    Object.defineProperty(document, 'getAnimations', { value: () => anims, configurable: true });
     try {
       const executeElementAction = vi.fn(async () => {
         const ev = new Event('animationstart', { bubbles: true });
@@ -1023,7 +1046,7 @@ describe('getAnimations and event tracking agree', () => {
       }
       expect(result.timeline!.observedSources).toContain('get-animations');
     } finally {
-      delete (document as unknown as { getAnimations?: unknown }).getAnimations;
+      Reflect.deleteProperty(document, 'getAnimations');
     }
   });
 });
