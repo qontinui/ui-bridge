@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+/// <reference lib="dom" />
 /**
  * The two semantic-search surfaces find the same elements by role.
  *
@@ -37,6 +38,7 @@ afterEach(() => {
 
 const executor: ActionExecutorLike = {
   executeAction: async () => ({ success: true }) as never,
+  executeComponentAction: async () => ({ success: true }),
 };
 
 function build(): UIBridgeRegistry {

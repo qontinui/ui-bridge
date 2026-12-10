@@ -55,6 +55,7 @@ function registry(components: unknown[] = []): RegistryLike {
 function executorFinding(result: unknown): ActionExecutorLike {
   return {
     executeAction: async () => ({ success: true }) as never,
+    executeComponentAction: async () => ({ success: true }),
     find: async () => result as never,
   };
 }
@@ -270,6 +271,7 @@ describe('pageHealth handler (sdk-server)', () => {
   it('a throwing discover → success + unknown{producer_failed} (an unknown is an answer)', async () => {
     const handlers = createHandlers(registry([{ id: 'c' }]), {
       executeAction: async () => ({ success: true }) as never,
+      executeComponentAction: async () => ({ success: true }),
       find: async () => {
         throw new Error('discover exploded');
       },

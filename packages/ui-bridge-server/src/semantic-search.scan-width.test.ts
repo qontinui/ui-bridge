@@ -43,6 +43,7 @@ function registry(): RegistryLike {
 
 const executor: ActionExecutorLike = {
   executeAction: async () => ({ success: true }) as never,
+  executeComponentAction: async () => ({ success: true }),
 };
 
 describe('aiSemanticSearch scan width', () => {

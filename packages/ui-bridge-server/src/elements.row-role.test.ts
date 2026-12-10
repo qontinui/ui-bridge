@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+/// <reference lib="dom" />
 /**
  * The server package's `getElements` / `getElement` (`/control/elements`,
  * `/control/element/:id`) answer serialized rows (`serializeRegisteredElement`
@@ -21,6 +22,7 @@ import { createHandlers, type ActionExecutorLike, type RegistryLike } from './ha
 
 const executor: ActionExecutorLike = {
   executeAction: async () => ({ success: true }) as never,
+  executeComponentAction: async () => ({ success: true }),
 };
 
 // jsdom has no `CSS.escape`, which the registry uses to build a selector for

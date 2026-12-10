@@ -45,11 +45,11 @@ function buildServer(testHooks = true) {
   return { registry, executor, server };
 }
 
-function makeFakeProvider(): KeepAwakeProvider & {
-  request: ReturnType<typeof vi.fn>;
-  release: ReturnType<typeof vi.fn>;
-} {
-  return { request: vi.fn(), release: vi.fn() };
+function makeFakeProvider() {
+  return {
+    request: vi.fn<KeepAwakeProvider['request']>(),
+    release: vi.fn<KeepAwakeProvider['release']>(),
+  } satisfies KeepAwakeProvider;
 }
 
 function post(server: NativeUIBridgeServer, body: unknown) {

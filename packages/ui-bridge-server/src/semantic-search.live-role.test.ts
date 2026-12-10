@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+/// <reference lib="dom" />
 /**
  * The server package's `aiSemanticSearch` finds an element by its live role.
  *
@@ -22,6 +23,7 @@ import { createHandlers, type ActionExecutorLike, type RegistryLike } from './ha
 
 const executor: ActionExecutorLike = {
   executeAction: async () => ({ success: true }) as never,
+  executeComponentAction: async () => ({ success: true }),
 };
 
 // jsdom has no `CSS.escape`, which the registry uses to build a selector for

@@ -50,7 +50,7 @@
     "build": "tsup && tsc -p tsconfig.build.json",
     "dev": "tsup --watch",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
     "lint": "eslint src --ext .ts,.tsx",
     "prepublishOnly": "node ../../scripts/check-clean-tree.cjs && npm run build"
   },
