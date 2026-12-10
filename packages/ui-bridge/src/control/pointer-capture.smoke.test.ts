@@ -441,7 +441,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
     }
 
     it(
-      'a handler that releases its own capture in pointerup: nothing throws, lostpointercapture fires once, nothing is left held',
+      'a handler that releases its own capture in pointerup: nothing throws, trusted input gets one lostpointercapture and no door gets two, nothing is left held',
       async () => {
         const c = CASES[0];
         const trustedRun = await runPage('self-release', c.trusted);

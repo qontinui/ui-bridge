@@ -90,6 +90,7 @@ function expected(at: { x: number; y: number }): Seen[] {
 let target: HTMLButtonElement;
 let other: HTMLInputElement;
 let seen: Seen[];
+let focusedAtPress: boolean[];
 let focusedAtRelease: boolean[];
 
 beforeEach(() => {
@@ -111,6 +112,7 @@ beforeEach(() => {
     value: () => ({ ...rect, toJSON: () => rect }) as DOMRect,
   });
   seen = [];
+  focusedAtPress = [];
   focusedAtRelease = [];
   for (const type of TYPES) {
     target.addEventListener(type, (e) => {
@@ -124,6 +126,9 @@ beforeEach(() => {
       });
     });
   }
+  target.addEventListener('pointerdown', () => {
+    focusedAtPress.push(document.activeElement === target);
+  });
   target.addEventListener('pointerup', () => {
     focusedAtRelease.push(document.activeElement === target);
   });
@@ -176,9 +181,20 @@ for (const [name, door] of Object.entries(DOORS)) {
         expect(result.clicked).toBe(true);
         expect(seen).toEqual(expected(at));
         expect(nativeClick).not.toHaveBeenCalled();
+        expect(focusedAtPress).toEqual([false]);
         expect(focusedAtRelease).toEqual([true]);
         expect(document.activeElement).toBe(target);
       });
     }
+
+    it('a prevented mousedown keeps focus where it was, and the five events still arrive at the point', async () => {
+      target.addEventListener('mousedown', (e) => e.preventDefault());
+
+      const result = await door.bySelector({ selector: '#publish', position: AIM });
+
+      expect(result.clicked).toBe(true);
+      expect(seen).toEqual(expected(AIMED));
+      expect(document.activeElement).toBe(other);
+    });
   });
 }

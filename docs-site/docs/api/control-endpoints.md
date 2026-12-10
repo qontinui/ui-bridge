@@ -389,8 +389,7 @@ element.
 { "selector": "#publish", "position": { "x": 30, "y": 40 } }
 ```
 
-The click is the shared primary-click sequence, after a focus: the target is
-focused, then `pointerdown`,
+The click is the shared primary-click sequence: `pointerdown`,
 `mousedown`, `pointerup`, `mouseup` and a dispatched `click` are sent at
 `position`, in CSS px from the matched element's border-box top-left, or at its
 centre when `position` is unset (an axis that is not a finite number falls back

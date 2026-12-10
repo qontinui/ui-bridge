@@ -5,7 +5,12 @@
  * (`react/commandHandlers.ts`), the combobox trigger (`combobox-select.ts`)
  * and the standalone server's `clickByText` / `clickBySelector`
  * (`server/handlers.ts`, through {@link primaryClickSyncAt}) all call it,
- * so a click lands the same way through each of those doors.
+ * so a click lands the same way through each of those doors. Some callers
+ * keep a native `element.click()` on purpose, because each activates a control
+ * rather than performing a pointer gesture: the `check`, `uncheck` and
+ * `toggle` arms of `control/element-arms.ts`, and the option pick of
+ * `control/combobox-select.ts` (its trigger is clicked through this module,
+ * its option is not).
  *
  * ## The click
  *
