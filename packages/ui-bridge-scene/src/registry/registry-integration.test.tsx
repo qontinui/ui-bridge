@@ -1,5 +1,5 @@
 /**
- * Registry integration (20): entity rows, the scene component and the `scenes`
+ * Registry integration (22): entity rows, the scene component and the `scenes`
  * snapshot key, in the core registry and through the in-process handlers.
  */
 import { StrictMode, act, useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
@@ -150,6 +150,35 @@ function ChildSwappedBox({ into, swap }: { into: RefBox; swap: SwapBox }) {
 function RebuiltBox({ meshes, generation }: { meshes: Mesh[]; generation: number }) {
   const ref = useSceneEntity<Mesh>({ id: 'x', kind: 'box', label: 'Box x' });
   return <primitive ref={ref} object={meshes[generation]} />;
+}
+
+/** Receives a component's commit count. */
+type CommitCount = { count: number };
+
+/**
+ * Entity `x` on a `<primitive>` given a new mesh on every render, as an inline
+ * `object={new Mesh(…)}` is; `commits` counts the component's commits.
+ */
+function FreshPrimitiveBox({ into, commits }: { into: RefBox; commits: CommitCount }) {
+  const ref = useSceneEntity<Mesh>({ id: 'x', kind: 'box', label: 'Box x' });
+  useLayoutEffect(() => {
+    into.current = ref;
+  }, [into, ref]);
+  useLayoutEffect(() => {
+    commits.count += 1;
+  });
+  return (
+    <primitive ref={ref} object={new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial())} />
+  );
+}
+
+/** Entity `x` on a mesh whose `args` hold a new geometry on every render. */
+function FreshArgsBox({ into, material }: { into: RefBox; material: MeshBasicMaterial }) {
+  const ref = useSceneEntity<Mesh>({ id: 'x', kind: 'box', label: 'Box x' });
+  useLayoutEffect(() => {
+    into.current = ref;
+  }, [into, ref]);
+  return <mesh ref={ref} args={[new BoxGeometry(2, 2, 2), material]} />;
 }
 
 describe('registry integration', () => {
@@ -459,6 +488,51 @@ describe('registry integration', () => {
     await m.renderer.update(world(m.registry, 1));
     expect(entityX(m)).toEqual({ visible: true, rect: AT_ORIGIN, projectedBounds: AT_ORIGIN });
     expect([runtime.current?.entityOf(meshes[1]), runtime.current?.entityOf(meshes[0])]).toEqual([
+      'x',
+      null,
+    ]);
+  });
+
+  it('follows a primitive given a new object on every render, rendering nothing itself', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: RefBox = { current: null };
+    const commits: CommitCount = { count: 0 };
+    const world = (registry: UIBridgeRegistry) =>
+      sceneOf(registry, runtime, <FreshPrimitiveBox into={into} commits={commits} />);
+    // Each render makes a new mesh, and R3F rebuilds the primitive with it and
+    // assigns it to the ref: a hook that rendered on that assignment would
+    // render, rebuild and assign again until React gave up, here at mount.
+    const m = await mount((registry) => world(registry));
+    mounted.push(m);
+    const first = liveMesh(into);
+    expect(runtime.current?.entityOf(first)).toBe('x');
+    const before = commits.count;
+    await m.renderer.update(world(m.registry));
+    const second = liveMesh(into);
+    expect([second === first, commits.count - before]).toEqual([false, 1]);
+    expect(entityX(m)).toEqual({ visible: true, rect: AT_ORIGIN, projectedBounds: AT_ORIGIN });
+    expect([runtime.current?.entityOf(second), runtime.current?.entityOf(first)]).toEqual([
+      'x',
+      null,
+    ]);
+  });
+
+  it('follows a mesh whose args hold a new geometry on every render', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: RefBox = { current: null };
+    const material = new MeshBasicMaterial();
+    const world = (registry: UIBridgeRegistry) =>
+      sceneOf(registry, runtime, <FreshArgsBox into={into} material={material} />);
+    // A new geometry in `args` makes R3F construct a new mesh on every render.
+    const m = await mount((registry) => world(registry));
+    mounted.push(m);
+    const first = liveMesh(into);
+    expect(runtime.current?.entityOf(first)).toBe('x');
+    await m.renderer.update(world(m.registry));
+    const second = liveMesh(into);
+    expect(second).not.toBe(first);
+    expect(entityX(m)).toEqual({ visible: true, rect: AT_ORIGIN, projectedBounds: AT_ORIGIN });
+    expect([runtime.current?.entityOf(second), runtime.current?.entityOf(first)]).toEqual([
       'x',
       null,
     ]);
