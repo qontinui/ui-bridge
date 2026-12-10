@@ -22,16 +22,13 @@ import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import { registerContentInRegistry } from '../content-discovery';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 import { waitForScan } from './scan-wait';
 
 const SECRET = 'SECRET123';
 
 function createMockBridge(registry: UIBridgeRegistry): UIBridgeContextValue {
-  return {
-    registry,
-    relationshipTracker: undefined,
-    dragDropDetector: undefined,
-  } as unknown as UIBridgeContextValue;
+  return makeUIBridgeContextValue({ registry });
 }
 
 let mockBridge: UIBridgeContextValue | null = null;

@@ -828,7 +828,7 @@ describe('a repeated hide', () => {
 function constructableSheets(
   page: { readoptsSheets?: boolean; refusesEmptySheet?: boolean } = {}
 ): () => void {
-  const view = document.defaultView as unknown as Record<string, unknown>;
+  const view = document.defaultView ?? window;
   const savedSheet = Object.getOwnPropertyDescriptor(view, 'CSSStyleSheet');
   class FakeSheet {
     cssRules: string[] = [];
@@ -855,9 +855,9 @@ function constructableSheets(
     },
   });
   return () => {
-    delete (document as unknown as Record<string, unknown>).adoptedStyleSheets;
+    Reflect.deleteProperty(document, 'adoptedStyleSheets');
     if (savedSheet) Object.defineProperty(view, 'CSSStyleSheet', savedSheet);
-    else delete view.CSSStyleSheet;
+    else Reflect.deleteProperty(view, 'CSSStyleSheet');
   };
 }
 
@@ -911,11 +911,10 @@ describe('which cause made a restore unverified', () => {
       restoredAt: 1,
     };
     expect(textHidden()).toBe(false);
-    const sl = (globalThis as unknown as Record<symbol, { schema: number; lastRestore: unknown }>)[
-      Symbol.for('@qontinui/ui-bridge/text-visibility')
-    ]!;
-    expect(sl.schema).toBe(1);
-    sl.lastRestore = older;
+    const sl: unknown = Reflect.get(globalThis, Symbol.for('@qontinui/ui-bridge/text-visibility'));
+    expect(sl).toMatchObject({ schema: 1 });
+    if (typeof sl !== 'object' || sl === null) throw new Error('no text-visibility slot');
+    Reflect.set(sl, 'lastRestore', older);
     const res = show();
     expect(res.changed).toBe(false);
     // Handed out as it is: nothing is filled in on its behalf.
@@ -1049,9 +1048,8 @@ describe('which cause made a restore unverified', () => {
 
 describe('a slot another copy owns under a different schema', () => {
   const KEY = Symbol.for('@qontinui/ui-bridge/text-visibility');
-  const g = globalThis as unknown as Record<symbol, unknown>;
   afterEach(() => {
-    delete g[KEY];
+    Reflect.deleteProperty(globalThis, KEY);
   });
 
   it('is delegated to the functions the owning copy stored, never read here', () => {
@@ -1059,7 +1057,7 @@ describe('a slot another copy owns under a different schema', () => {
     const before = document.body.innerHTML;
     const answer = { success: true, hidden: true, changed: true, owner: 'other' };
     const handle = vi.fn(() => answer);
-    g[KEY] = {
+    Reflect.set(globalThis, KEY, {
       schema: 2,
       // Records this copy must not touch: reading them would throw.
       get state(): never {
@@ -1068,7 +1066,7 @@ describe('a slot another copy owns under a different schema', () => {
       lastRestore: null,
       handle,
       hidden: () => true,
-    };
+    });
     expect(setTextVisibility({ hidden: true })).toBe(answer);
     expect(handle).toHaveBeenCalledWith({ hidden: true });
     expect(textHidden()).toBe(true);
@@ -1078,7 +1076,7 @@ describe('a slot another copy owns under a different schema', () => {
   it('is refused, typed, when the owner left nothing to delegate to', () => {
     document.body.innerHTML = PAGE;
     const before = document.body.innerHTML;
-    g[KEY] = { state: { records: 'not ours' }, lastRestore: null };
+    Reflect.set(globalThis, KEY, { state: { records: 'not ours' }, lastRestore: null });
     expect(setTextVisibility({ hidden: true })).toMatchObject({
       success: false,
       code: 'STATE_SCHEMA_MISMATCH',

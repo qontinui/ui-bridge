@@ -104,7 +104,7 @@ describe('heartbeat · tabRegistered answers from the fleet (D4)', () => {
   it('(3b) the bus answers unknown (null) → the field is omitted', async () => {
     const busB = hub.bus('B');
     const b = instance(busB);
-    vi.spyOn(busB, 'holdsElsewhere').mockResolvedValue(null as unknown as boolean);
+    vi.spyOn(busB, 'holdsElsewhere').mockResolvedValue(null);
     expect(await heartbeat(b.routes, 'tab-a', 'u1')).toEqual({ received: true });
   });
 

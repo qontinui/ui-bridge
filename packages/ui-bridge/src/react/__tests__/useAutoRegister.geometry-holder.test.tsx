@@ -18,6 +18,7 @@ import type { BridgeEvent } from '../../core/types';
 import { isGeometryRow } from '../../core/geometry-element';
 import { useAutoRegister } from '../useAutoRegister';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 import { makeSceneHost, reading } from '../../core/__fixtures__/geometry-scene';
 
 let mockBridge: UIBridgeContextValue | null = null;
@@ -46,7 +47,7 @@ describe('useAutoRegister: a geometry entity holding its canvas media id', () =>
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     window.history.replaceState(null, '', '/');
   });
 

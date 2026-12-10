@@ -21,13 +21,10 @@ import {
   type RegistryLike,
 } from './handlers';
 import { BrowserEventCapture } from '../debug/browser-capture';
+import { fakeRegistryLike } from './__fixtures__/registry-like';
 
 function emptyRegistry(): RegistryLike {
-  return {
-    getAllElements: () => [],
-    getAllComponents: () => [],
-    createSnapshot: () => ({ elements: [], components: [] }),
-  } as unknown as RegistryLike;
+  return fakeRegistryLike();
 }
 
 function handlersWith(consoleCapture?: BrowserEventCaptureLike | ConsoleCapturelike) {

@@ -31,15 +31,15 @@ import { CommandRelay } from '../server/command-relay';
 import { createRelayHandlers } from '../server/relay-handlers';
 import { createHandlers, type RegistryLike } from '../server/handlers';
 import { UI_BRIDGE_ROUTES } from '../server/types';
+import { actEnvironment, setActEnvironment } from '../react/__fixtures__/act-environment';
 
-const g = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let savedAct: boolean | undefined;
+let savedAct: unknown;
 beforeAll(() => {
-  savedAct = g.IS_REACT_ACT_ENVIRONMENT;
-  g.IS_REACT_ACT_ENVIRONMENT = true;
+  savedAct = actEnvironment();
+  setActEnvironment(true);
 });
 afterAll(() => {
-  g.IS_REACT_ACT_ENVIRONMENT = savedAct;
+  setActEnvironment(savedAct);
 });
 
 // ---------------------------------------------------------------------------

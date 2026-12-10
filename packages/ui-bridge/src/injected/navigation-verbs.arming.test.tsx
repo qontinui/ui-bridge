@@ -23,17 +23,41 @@ import {
 } from '../navigation/navigation-adapter';
 import { CommandRelay } from '../server/command-relay';
 import { createRelayHandlers } from '../server/relay-handlers';
-import { createHandlers, type RegistryLike } from '../server/handlers';
+import { createHandlers } from '../server/handlers';
 import { DefaultActionExecutor } from '../control/action-executor';
 import { UIBridgeProvider } from '../react/UIBridgeProvider';
+import { setBridgeGlobal } from '../core/__fixtures__/bridge-global';
+import { bridgeRealm } from './__fixtures__/bridge-realm';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
-type Slots = { navigationAdapter?: NavigationAdapter; navigateHandler?: (url: string) => void };
-
-function slots(): Slots {
-  const w = window as unknown as { __UI_BRIDGE__?: Slots };
-  return (w.__UI_BRIDGE__ ??= {});
+/** The page's `__UI_BRIDGE__` realm, created when absent (as the page's code does). */
+function realm(): Record<string, unknown> {
+  const existing = bridgeRealm();
+  if (existing) return existing;
+  const created: Record<string, unknown> = {};
+  setBridgeGlobal(created);
+  return created;
 }
+
+/**
+ * The navigation slots on the page's `__UI_BRIDGE__`: a write is type-checked
+ * against the slot's declared shape; a read comes back `unknown` (it is
+ * whatever the page holds).
+ */
+const slots = {
+  get navigationAdapter(): unknown {
+    return bridgeRealm()?.navigationAdapter;
+  },
+  set navigationAdapter(value: NavigationAdapter) {
+    realm().navigationAdapter = value;
+  },
+  get navigateHandler(): unknown {
+    return bridgeRealm()?.navigateHandler;
+  },
+  set navigateHandler(value: (url: string) => void) {
+    realm().navigateHandler = value;
+  },
+};
 
 /** A fresh injected runtime over the current DOM. */
 async function bootRuntime() {
@@ -46,7 +70,7 @@ async function bootRuntime() {
 beforeEach(() => {
   delete window.__uiBridgeInjected;
   delete window.__uiBridgeInjectedConfig;
-  delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
+  setBridgeGlobal(undefined);
   document.title = 'Fleet';
   window.history.pushState(null, '', '/fleet?tab=2#top');
 });
@@ -55,7 +79,7 @@ afterEach(async () => {
   await settleInjectedCase();
   cleanup();
   delete window.__uiBridgeInjected;
-  delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
+  setBridgeGlobal(undefined);
   setGlobalRegistry(new UIBridgeRegistry());
   window.history.pushState(null, '', '/');
 });
@@ -71,7 +95,7 @@ describe('injected execute("getRoutes")', () => {
   }, 30_000);
 
   it('a React Router adapter with routes: the flattened table, complete true', async () => {
-    slots().navigationAdapter = createReactRouterAdapter({
+    slots.navigationAdapter = createReactRouterAdapter({
       navigate: () => {},
       routes: [
         { path: '/', id: 'home' },
@@ -91,7 +115,7 @@ describe('injected execute("getRoutes")', () => {
   }, 30_000);
 
   it('a React Router adapter with no routes: the current page, complete false', async () => {
-    slots().navigationAdapter = createReactRouterAdapter({
+    slots.navigationAdapter = createReactRouterAdapter({
       navigate: () => {},
       state: { location: { pathname: '/fleet' } },
     });
@@ -104,7 +128,7 @@ describe('injected execute("getRoutes")', () => {
   }, 30_000);
 
   it('a Next.js-shaped adapter: the current page, source adapter, complete false', async () => {
-    slots().navigationAdapter = createNextjsAdapter({ push: () => {} });
+    slots.navigationAdapter = createNextjsAdapter({ push: () => {} });
     const api = await bootRuntime();
     expect(await api.execute('getRoutes', {})).toEqual({
       routes: [{ name: 'Fleet', path: '/fleet?tab=2' }],
@@ -114,7 +138,7 @@ describe('injected execute("getRoutes")', () => {
   }, 30_000);
 
   it('a custom adapter declaring its table complete: complete true', async () => {
-    slots().navigationAdapter = {
+    slots.navigationAdapter = {
       getRoutes: () => [{ name: 'Only', path: '/only' }],
       navigate: async () => {},
       getCurrentRoute: () => ({ name: 'Only', path: '/only' }),
@@ -130,11 +154,9 @@ describe('injected execute("getRoutes")', () => {
 
   it('the in-process getRoutes answers the same builder (and the Next.js adapter is incomplete)', async () => {
     const registry = new UIBridgeRegistry();
-    const handlers = createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never,
-      { navigationAdapter: createNextjsAdapter({ push: () => {} }) }
-    );
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never, {
+      navigationAdapter: createNextjsAdapter({ push: () => {} }),
+    });
     expect(await handlers.getRoutes()).toMatchObject({
       success: true,
       data: {
@@ -143,10 +165,7 @@ describe('injected execute("getRoutes")', () => {
         complete: false,
       },
     });
-    const bare = createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never
-    );
+    const bare = createHandlers(registry, new DefaultActionExecutor(registry) as never);
     expect(await bare.getRoutes()).toMatchObject({
       success: true,
       data: {
@@ -161,7 +180,7 @@ describe('injected execute("getRoutes")', () => {
 describe('injected execute("navigateByAdapter")', () => {
   it("{page:'settings'}, no adapter: exactly pageNavigate — the navigateHandler gets /settings", async () => {
     const navigateHandler = vi.fn((url: string) => window.history.pushState(null, '', url));
-    slots().navigateHandler = navigateHandler;
+    slots.navigateHandler = navigateHandler;
     const api = await bootRuntime();
     const answer = await api.execute('navigateByAdapter', { page: 'settings' });
     expect(navigateHandler).toHaveBeenCalledTimes(1);
@@ -172,8 +191,8 @@ describe('injected execute("navigateByAdapter")', () => {
   it("{page:'settings'}, an adapter: adapter.navigate('settings'), answered with its current route", async () => {
     const navigate = vi.fn(async (_target: string) => {});
     const navigateHandler = vi.fn();
-    slots().navigateHandler = navigateHandler;
-    slots().navigationAdapter = {
+    slots.navigateHandler = navigateHandler;
+    slots.navigationAdapter = {
       getRoutes: () => [],
       navigate,
       getCurrentRoute: () => ({ name: 'Settings', path: '/app/settings' }),
@@ -199,8 +218,8 @@ describe('injected execute("navigateByAdapter")', () => {
       'Dangerous URL protocol rejected: "javascript:". Only http, https, and relative paths are allowed.';
     const navigate = vi.fn(async () => {});
     const navigateHandler = vi.fn();
-    slots().navigateHandler = navigateHandler;
-    slots().navigationAdapter = {
+    slots.navigateHandler = navigateHandler;
+    slots.navigationAdapter = {
       getRoutes: () => [],
       navigate,
       getCurrentRoute: () => ({ name: 'x', path: '/x' }),
@@ -256,12 +275,9 @@ describe('injected execute("navigateByAdapter")', () => {
 
   it('the in-process navigateByAdapter with no adapter goes through its own pageNavigate', async () => {
     const navigateHandler = vi.fn();
-    slots().navigateHandler = navigateHandler;
+    slots.navigateHandler = navigateHandler;
     const registry = new UIBridgeRegistry();
-    const handlers = createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never
-    );
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
     const pageNavigate = vi
       .spyOn(handlers, 'pageNavigate')
       .mockResolvedValue({ success: true, data: { url: '/settings' } as never, timestamp: 1 });
@@ -283,14 +299,14 @@ describe('<UIBridgeProvider navigation={…}>', () => {
         <span />
       </UIBridgeProvider>
     );
-    expect(slots().navigationAdapter).toBe(first);
+    expect(slots.navigationAdapter).toBe(first);
     view.rerender(
       <UIBridgeProvider navigation={second}>
         <span />
       </UIBridgeProvider>
     );
-    expect(slots().navigationAdapter).toBe(second);
+    expect(slots.navigationAdapter).toBe(second);
     view.unmount();
-    expect(slots().navigationAdapter).toBeUndefined();
+    expect(slots.navigationAdapter).toBeUndefined();
   });
 });

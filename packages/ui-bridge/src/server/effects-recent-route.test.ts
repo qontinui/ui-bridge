@@ -96,6 +96,8 @@ describe('getRecentEffects handler', () => {
 
     // The GET adapter passes query values as strings.
     const res = await handlers.getRecentEffects({
+      // type-boundary: the subject is the string a query parameter arrives as,
+      // which the typed `limit: number` forbids.
       limit: '3' as unknown as number,
     });
     expect(res.data?.map((e) => e.action)).toEqual(['a5', 'a4', 'a3']);

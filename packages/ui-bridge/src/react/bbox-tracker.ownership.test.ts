@@ -216,8 +216,12 @@ describe('trackElementBbox: an untracker stops only the tracker it was returned 
  * nothing. `fire` delivers an entry at once, for a node crossing the
  * viewport edge.
  */
-class FakeIntersectionObserver {
+class FakeIntersectionObserver implements IntersectionObserver {
   static instances: FakeIntersectionObserver[] = [];
+  readonly root = null;
+  readonly rootMargin = '0px';
+  readonly scrollMargin = '0px';
+  readonly thresholds: ReadonlyArray<number> = [0];
   /** The nodes the viewport currently contains. */
   static inViewport = new Set<Element>();
   readonly targets = new Set<Element>();
@@ -241,6 +245,10 @@ class FakeIntersectionObserver {
     this.pending.delete(target);
   }
 
+  takeRecords(): IntersectionObserverEntry[] {
+    return [];
+  }
+
   disconnect(): void {
     this.disconnects += 1;
     this.targets.clear();
@@ -257,14 +265,14 @@ class FakeIntersectionObserver {
         }) as IntersectionObserverEntry
     );
     this.pending.clear();
-    if (entries.length > 0) this.callback(entries, this as unknown as IntersectionObserver);
+    if (entries.length > 0) this.callback(entries, this);
     return entries.length;
   }
 
   fire(target: Element, isIntersecting: boolean): void {
     if (!this.targets.has(target)) return;
     const entry = { target, isIntersecting } as IntersectionObserverEntry;
-    this.callback([entry], this as unknown as IntersectionObserver);
+    this.callback([entry], this);
   }
 }
 

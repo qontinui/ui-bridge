@@ -96,13 +96,14 @@ describe('R8 · disabled / ariaDisabled split and serializer parity', () => {
   function registryState(id: string): Record<string, unknown> {
     const el = registry.getElement(id);
     expect(el, `element ${id} is registered`).toBeDefined();
-    return el!.getState() as unknown as Record<string, unknown>;
+    // A spread copy: an object type with the same keys, readable as a record.
+    return { ...el!.getState() };
   }
 
   function fallbackState(id: string): Record<string, unknown> {
     const scanned = scanDOMForInteractiveElements(container).find((e) => e.id === `dom-${id}`);
     expect(scanned, `element ${id} was scanned by the DOM fallback`).toBeDefined();
-    return scanned!.state as unknown as Record<string, unknown>;
+    return { ...scanned!.state };
   }
 
   it('registry serializer reports the two signals independently', () => {

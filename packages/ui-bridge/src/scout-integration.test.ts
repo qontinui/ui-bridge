@@ -24,7 +24,7 @@ import { ChangeObserver } from './core/change-observer';
 import type { DOMChangeEvent } from './core/change-observer';
 
 import type { NormalizedRect } from './core/types';
-import type { UIBridgeRegistry } from './core/registry';
+import { UIBridgeRegistry } from './core/registry';
 
 import { computeHash } from './artifacts/hash';
 
@@ -624,16 +624,14 @@ describe('Poco: UIQuery DSL', () => {
   // UIQuery requires a UIBridgeRegistry and real DOM elements.
   // We create a minimal mock registry that returns stub elements.
 
-  function makeMockRegistry(elements: { el: HTMLElement; mounted: boolean; type?: string }[]) {
-    const registered = elements.map((e) => ({
-      element: e.el,
-      mounted: e.mounted,
-      type: e.type ?? 'generic',
-      getState: () => ({ visible: true, enabled: true }),
-    }));
-    return {
-      getAllElements: () => registered,
-    };
+  function makeMockRegistry(elements: { el: HTMLElement; mounted: boolean }[]): UIBridgeRegistry {
+    const registry = new UIBridgeRegistry();
+    elements.forEach((e, i) => {
+      const id = `scout-el-${i}`;
+      registry.registerElement(id, e.el);
+      if (!e.mounted) registry.unregisterElement(id);
+    });
+    return registry;
   }
 
   // Dynamically import UIQuery to avoid import errors if the module has DOM deps
@@ -659,7 +657,7 @@ describe('Poco: UIQuery DSL', () => {
       { el: btn2, mounted: true },
     ]);
 
-    const original = UIQuery.from(registry as unknown as UIBridgeRegistry);
+    const original = UIQuery.from(registry);
     const filtered = original.withText('Submit');
 
     // The filtered query should be a different instance
@@ -694,7 +692,7 @@ describe('Poco: UIQuery DSL', () => {
       { el: heading, mounted: true },
     ]);
 
-    const query = UIQuery.from(registry as unknown as UIBridgeRegistry);
+    const query = UIQuery.from(registry);
     const buttons = query.withRole('button').allDom();
     const headings = query.withRole('heading').allDom();
 

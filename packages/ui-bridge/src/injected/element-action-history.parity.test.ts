@@ -19,7 +19,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
-import { createHandlers, type RegistryLike } from '../server/handlers';
+import { createHandlers } from '../server/handlers';
 import type { ControlActionRequest } from '../control/types';
 import { bootInjected, settleInjectedCase, type InjectedRuntime } from './injected-case-fence';
 
@@ -57,10 +57,7 @@ beforeEach(async (ctx) => {
   expect(ctx.api.ready).toBe(true);
   const registry = getGlobalRegistry();
   ctx.handlers = booted.fenceHandlers(
-    createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never
-    )
+    createHandlers(registry, new DefaultActionExecutor(registry) as never)
   );
 
   const pane = withBox(document.createElement('div'));
@@ -157,6 +154,8 @@ describe('a request naming no action records nothing', () => {
     ['no action', {}],
     ['a non-string action', { action: 7 }],
   ])('in-process: %s', async ([, request], { api, handlers }) => {
+    // type-boundary: the subject is a request the type forbids (no action, an empty one, a
+    // number) — the handler must refuse it at runtime and record nothing.
     await handlers.executeElementAction('dom-go', request as unknown as ControlActionRequest);
     expect(await history(api, 'dom-go')).toEqual([]);
   });
@@ -195,7 +194,7 @@ describe("a custom action's return value never reaches the history", () => {
 });
 
 describe('error text never reaches the history; the caller still gets it', () => {
-  const sendKeys = { action: 'sendKeys', params: { keys: [KEYS_SECRET] } };
+  const sendKeys: ControlActionRequest = { action: 'sendKeys', params: { keys: [KEYS_SECRET] } };
 
   /** Exactly one started/failed pair, the secret nowhere, the literal code kept. */
   async function expectOnlyCode(
@@ -221,10 +220,7 @@ describe('error text never reaches the history; the caller still gets it', () =>
   });
 
   it('in-process: a sendKeys whose keys echo into its error', async ({ api, handlers }) => {
-    const answer = await handlers.executeElementAction(
-      'dom-go',
-      sendKeys as unknown as ControlActionRequest
-    );
+    const answer = await handlers.executeElementAction('dom-go', sendKeys);
     expect(answer.success).toBe(false);
     expect(JSON.stringify(answer)).toContain(KEYS_SECRET);
     await expectOnlyCode(api, 'dom-go', KEYS_SECRET, 'UB-ACTION-FAILED');

@@ -22,6 +22,7 @@ import { registerContentInRegistry } from '../content-discovery';
 import { registerMediaInRegistry } from '../media-discovery';
 import { observeAndSeed } from '../../injected/seed-registry';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 import { makeImage } from './media-fixture';
 import { SCAN_WAIT_TIMEOUT_MS } from './scan-wait';
 
@@ -86,7 +87,7 @@ describe('the discovery helpers return the id the registry kept', () => {
 
   beforeEach(() => {
     registry = new UIBridgeRegistry({ preserveIdAcrossRemount: true });
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 100, 20)
     );

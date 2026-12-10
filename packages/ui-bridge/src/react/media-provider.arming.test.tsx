@@ -25,6 +25,7 @@ import { render, cleanup, waitFor } from '@testing-library/react';
 import { UIBridgeRegistry } from '../core/registry';
 import { AutoRegisterProvider } from './AutoRegisterProvider';
 import type { UIBridgeContextValue } from './UIBridgeProvider';
+import { makeUIBridgeContextValue } from './__fixtures__/bridge-context';
 
 let bridge: UIBridgeContextValue | null = null;
 vi.mock('./UIBridgeProvider', () => ({ useUIBridgeOptional: () => bridge }));
@@ -49,7 +50,7 @@ let registry: UIBridgeRegistry;
 
 beforeEach(() => {
   registry = new UIBridgeRegistry();
-  bridge = { registry } as unknown as UIBridgeContextValue;
+  bridge = makeUIBridgeContextValue({ registry });
 });
 
 afterEach(() => {
@@ -82,16 +83,10 @@ it('the provider forwards mediaDiscovery so background images and both same-alt 
     { timeout: 3000 }
   );
   const bg = registry.getAllMediaElements().filter((e) => e.id === 'bg-sunrise')[0];
-  const obs = bg.mediaMetadata as unknown as {
-    status: string;
-    value: { mediaType: string };
-    provenance: {
-      coverage: { unmeasured: Array<{ dimension: string; count: number; code: string }> };
-    };
-  };
-  expect(obs.status).toBe('measured');
-  expect(obs.value.mediaType).toBe('background-image');
-  expect(obs.provenance.coverage.unmeasured).toContainEqual({
+  const obs = bg.mediaMetadata;
+  expect(obs?.status).toBe('measured');
+  expect(obs?.status === 'measured' ? obs.value.mediaType : undefined).toBe('background-image');
+  expect(obs?.provenance.coverage.unmeasured).toContainEqual({
     dimension: 'naturalWidth',
     count: 1,
     code: 'input_missing',

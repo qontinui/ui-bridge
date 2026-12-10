@@ -116,7 +116,9 @@ describe('readInteractionBlockers', () => {
   it('prefers a caller-supplied computed style over re-reading it', () => {
     const b = document.createElement('button');
     container.appendChild(b);
-    const fake = { pointerEvents: 'none' } as unknown as CSSStyleDeclaration;
+    // A real declaration, detached from `b`, so only the supplied one says `none`.
+    const fake = document.createElement('div').style;
+    fake.pointerEvents = 'none';
     expect(readInteractionBlockers(b, fake).pointerEventsNone).toBe(true);
     expect(readInteractionBlockers(b).pointerEventsNone).toBe(false);
   });
@@ -124,11 +126,12 @@ describe('readInteractionBlockers', () => {
   it('treats an unreadable computed style as NO evidence, never as blocked', () => {
     const b = document.createElement('button');
     container.appendChild(b);
-    const throwing = {
-      get pointerEvents(): string {
+    const throwing = document.createElement('div').style;
+    Object.defineProperty(throwing, 'pointerEvents', {
+      get(): string {
         throw new Error('degraded DOM shim');
       },
-    } as unknown as CSSStyleDeclaration;
+    });
     const blockers = readInteractionBlockers(b, throwing);
     expect(blockers.pointerEvents).toBe('');
     expect(blockers.pointerEventsNone).toBe(false);

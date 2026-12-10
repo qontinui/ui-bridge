@@ -1076,6 +1076,7 @@ describe('ControlBatchDeps.runComponentAction is a required dependency', () => {
     const omitted = () =>
       runControlBatch(
         readControlBatchRequest({ actions: [{ type: 'snapshot' }] }),
+        // type-boundary: the directive IS the type assertion — deps without runComponentAction must not compile
         // @ts-expect-error runComponentAction is required on ControlBatchDeps
         {
           runAction: async () => ({ success: true }),

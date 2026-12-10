@@ -18,7 +18,8 @@
  */
 
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
+import { makeRegistryLike } from './__fixtures__/registry-like';
 import { getGlobalRegistry, resetGlobalRegistry, REDACTED_VALUE } from '../core/registry';
 import { getElementDesignData } from '../ai/design-inspector';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
@@ -26,18 +27,6 @@ import { getGlobalBookmarkStore } from '../ai/bookmarks';
 
 const SECRET = 'Card 4111 1111 1111 1111';
 const PUBLIC = 'Save order';
-
-function makeRegistryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    getComponentState: (id) => reg.getComponentState?.(id) ?? null,
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
 
 function makeHandlers() {
   return createHandlers(
@@ -136,6 +125,8 @@ describe('aiSemanticSearch scrubs the registry label', () => {
     host.appendChild(svg);
     document.body.appendChild(host);
     mounted.push(host);
+    // type-boundary: the subject is an SVG element; registerElement's parameter
+    // is HTMLElement, which an SVGElement is not.
     getGlobalRegistry().registerElement('qr', svg as unknown as HTMLElement, {
       type: 'generic',
       label: SECRET,

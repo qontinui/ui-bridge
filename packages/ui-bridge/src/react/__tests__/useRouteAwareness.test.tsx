@@ -6,6 +6,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useRouteAwareness } from '../useRouteAwareness';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
+import { NavigationTracker } from '../../navigation';
 import type { RouteInfo } from '../../navigation/types';
 
 // Mock the UIBridgeProvider module to control what useUIBridgeOptional returns
@@ -14,47 +16,16 @@ vi.mock('../UIBridgeProvider', () => ({
   useUIBridgeOptional: () => mockUseUIBridgeOptional(),
 }));
 
+/** A real (uninstalled) tracker whose asserted methods are spies. */
 function createMockNavigationTracker() {
-  return {
-    setPageContext: vi.fn(),
-    setRouteInfo: vi.fn(),
-    install: vi.fn(),
-    uninstall: vi.fn(),
-    getCurrentPage: vi.fn(),
-    getRecentNavigations: vi.fn().mockReturnValue([]),
-    getSnapshotPageContext: vi.fn(),
-    getDeveloperContext: vi.fn(),
-    getRouteInfo: vi.fn(),
-  };
+  return Object.assign(new NavigationTracker(), {
+    setPageContext: vi.fn<NavigationTracker['setPageContext']>(),
+    setRouteInfo: vi.fn<NavigationTracker['setRouteInfo']>(),
+  });
 }
 
-function createMockBridgeContext(
-  navigationTracker: ReturnType<typeof createMockNavigationTracker>
-): UIBridgeContextValue {
-  return {
-    navigationTracker,
-    features: {},
-    config: {},
-    registry: {} as UIBridgeContextValue['registry'],
-    executor: {} as UIBridgeContextValue['executor'],
-    workflowEngine: {} as UIBridgeContextValue['workflowEngine'],
-    wsConnectionState: 'disconnected',
-    getElements: () => [],
-    getComponents: () => [],
-    createSnapshot: () =>
-      ({}) as UIBridgeContextValue extends { createSnapshot: () => infer R } ? R : never,
-    createSnapshotAsync: async () =>
-      ({}) as UIBridgeContextValue extends { createSnapshotAsync: () => Promise<infer R> }
-        ? R
-        : never,
-    on: () => () => {},
-    off: () => {},
-    initialized: true,
-    wsConnect: async () => {},
-    wsDisconnect: () => {},
-    wsSubscribe: async () => [],
-    onWsEvent: () => () => {},
-  } as unknown as UIBridgeContextValue;
+function createMockBridgeContext(navigationTracker: NavigationTracker): UIBridgeContextValue {
+  return makeUIBridgeContextValue({ navigationTracker });
 }
 
 describe('useRouteAwareness', () => {

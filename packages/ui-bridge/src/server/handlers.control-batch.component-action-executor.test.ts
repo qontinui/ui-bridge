@@ -11,21 +11,25 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
+import { createHandlers, type ActionExecutorLike } from './handlers';
+import { fakeRegistryLike } from './__fixtures__/registry-like';
+import { makeControlSnapshot } from '../control/__fixtures__/control-snapshot';
 import { componentActionInvocation } from './component-action-invocation';
 
 describe('in-process controlBatch componentAction step', () => {
   it('runs executeComponentAction(componentId, request) and never invokeComponentAction', async () => {
     const executorSeen: Array<{ id: string; request: unknown }> = [];
-    const executor = {
+    const executor: ActionExecutorLike = {
       executeAction: async () => ({ success: true }),
       executeComponentAction: async (id: string, request: unknown) => {
         executorSeen.push({ id, request });
         return { success: true };
       },
-    } as unknown as ActionExecutorLike;
-    const registry = { createSnapshot: () => ({ elements: [], timestamp: 1 }) };
-    const handlers = createHandlers(registry as unknown as RegistryLike, executor);
+    };
+    const registry = fakeRegistryLike({
+      createSnapshot: () => makeControlSnapshot({ timestamp: 1 }),
+    });
+    const handlers = createHandlers(registry, executor);
 
     const body = { params: { n: 3 }, requestId: 'r-1', timeoutMs: 500 };
     const executeSpy = vi.spyOn(handlers, 'executeComponentAction');

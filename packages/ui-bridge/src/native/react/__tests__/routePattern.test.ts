@@ -62,6 +62,8 @@ describe('expoRouterPattern', () => {
   });
 
   it('returns null for a non-string segment', () => {
+    // type-boundary: the subject is a non-string segment the type forbids; the router can
+    // still hand one over at runtime, and the reader must refuse it.
     expect(expoRouterPattern([42 as unknown as string])).toBeNull();
   });
 

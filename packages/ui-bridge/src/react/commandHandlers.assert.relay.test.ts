@@ -77,7 +77,7 @@ describe('ai/assert over the relay keeps every field', () => {
       {} as never
     );
 
-    const got = assert.mock.calls[0][0] as unknown as Record<string, unknown>;
+    const got = assert.mock.calls[0][0];
     expect(got.type).toBe('exists');
     expect(got.timeout).toBe(99);
   });
@@ -139,9 +139,7 @@ describe('ai/assert/batch over the relay keeps every field', () => {
       {} as never
     );
 
-    const [first, second] = assertBatch.mock.calls[0][0].assertions as unknown as Array<
-      Record<string, unknown>
-    >;
+    const [first, second] = assertBatch.mock.calls[0][0].assertions;
     expect(first.type).toBe('exists');
     expect(second.attributeName).toBe('lang');
   });

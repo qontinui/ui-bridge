@@ -624,7 +624,7 @@ describe('control/action-executor §4.6 — extractReactState (fourth projection
    * `success(reactState)`.
    */
   function attachFakeReact(el: HTMLElement, props: Record<string, unknown>) {
-    (el as unknown as Record<string, unknown>)['__reactProps$test'] = props;
+    Reflect.set(el, '__reactProps$test', props);
   }
 
   it('SANITY: a non-redacted React element still yields its props (guards vacuity)', () => {

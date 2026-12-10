@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { informationDensity } from '../../quality-metrics';
-import { DESKTOP, category, el, orderListPage } from './fixtures';
+import { DESKTOP, category, categoryField, el, orderListPage } from './fixtures';
 import { shiftAll } from './table-shift';
 import {
   REDUNDANCY_MIN_SHARED,
@@ -234,9 +234,13 @@ describe('informationDensity: redundant text', () => {
           text: `${word()} ${word()} ${word()}${pad}`,
         }
       );
-    type Raw = { score: number; hits: Array<{ elementIds: string[] }>; unitsCompared: number };
-    const raw = (p: ReturnType<typeof unit>[]) =>
-      category(informationDensity(p, DESKTOP).rawData, 'redundantText') as unknown as Raw;
+    const raw = (p: ReturnType<typeof unit>[]) => {
+      const { rawData } = informationDensity(p, DESKTOP);
+      return {
+        ...category(rawData, 'redundantText'),
+        unitsCompared: categoryField(rawData, 'redundantText', 'unitsCompared'),
+      };
+    };
 
     it('compares all 3000 units, the index tests far fewer than n^2/2 pairs, and a restating pair of the SHORTEST units is still charged', () => {
       const restating = [

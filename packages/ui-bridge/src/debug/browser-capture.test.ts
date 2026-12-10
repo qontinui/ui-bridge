@@ -54,7 +54,7 @@ describe('BrowserEventCapture — Phase C buffer improvements', () => {
     // capture.getConsoleRecent() filters to console/hmr — react errors are
     // excluded, so the legacy signature returns [] rather than the react
     // events. Push one console event to confirm it surfaces.
-    const emit = (capture as unknown as { buffer: unknown[]; entries: unknown[] }).buffer;
+    const emit = capture['buffer'];
     expect(Array.isArray(emit)).toBe(true);
     // Simulate a console event directly through the internal path via
     // the options overload's matching filter.
@@ -71,8 +71,9 @@ describe('BrowserEventCapture — Phase C buffer improvements', () => {
     capture.reportReactError(new Error('c'), {});
 
     // react-error isn't captured by getConsoleRecent's filter, so we
-    // reach into buffer/entries to assert the id correspondence.
-    const entries = (capture as unknown as { entries: Array<{ id: number }> }).entries;
+    // reach into the private buffer/entries (element access, type-checked) to
+    // assert the id correspondence.
+    const entries = capture['entries'];
     expect(entries.map((e) => e.id)).toEqual([1, 2, 3]);
   });
 
@@ -81,14 +82,9 @@ describe('BrowserEventCapture — Phase C buffer improvements', () => {
     // react/ws events, but the cursor logic doesn't care about source.
     const pushConsole = (message: string) => {
       const event = makeConsoleEvent(message);
-      const self = capture as unknown as {
-        buffer: unknown[];
-        entries: Array<{ id: number; event: unknown }>;
-        nextId: number;
-      };
-      const id = self.nextId++;
-      self.buffer.push(event);
-      self.entries.push({ id, event });
+      const id = capture['nextId']++;
+      capture['buffer'].push(event);
+      capture['entries'].push({ id, event });
     };
 
     pushConsole('one');
@@ -160,8 +156,7 @@ describe('BrowserEventCapture — Phase C buffer improvements', () => {
     expect(stats.droppedCount).toBe(1);
     // nextId kept monotonic across clear, so the new entry's id is 4,
     // preventing cursor aliasing with pre-clear ids.
-    const internals = c as unknown as { entries: Array<{ id: number }> };
-    expect(internals.entries[0].id).toBe(4);
+    expect(c['entries'][0].id).toBe(4);
   });
 
   it('clamps limit to the [0, 500] range', () => {

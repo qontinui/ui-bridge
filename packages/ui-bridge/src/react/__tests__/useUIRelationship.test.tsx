@@ -6,6 +6,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useUIRelationship, useUIRelationships } from '../useUIRelationship';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
+import { RelationshipTracker } from '../../relationships';
 import type { RelationshipType } from '../../relationships/types';
 
 // Mock the UIBridgeProvider module to control what useUIBridgeOptional returns
@@ -14,44 +16,17 @@ vi.mock('../UIBridgeProvider', () => ({
   useUIBridgeOptional: () => mockUseUIBridgeOptional(),
 }));
 
+/** A real (uninstalled) tracker whose asserted methods are spies. */
 function createMockRelationshipTracker() {
-  return {
-    declare: vi.fn(),
-    undeclare: vi.fn(),
-    undeclareAll: vi.fn(),
-  };
+  return Object.assign(new RelationshipTracker(), {
+    declare: vi.fn<RelationshipTracker['declare']>(),
+    undeclare: vi.fn<RelationshipTracker['undeclare']>(),
+    undeclareAll: vi.fn<RelationshipTracker['undeclareAll']>(),
+  });
 }
 
-function createMockBridgeContext(
-  relationshipTracker: ReturnType<typeof createMockRelationshipTracker>
-): UIBridgeContextValue {
-  return {
-    relationshipTracker,
-    // Minimal stubs — not used by useUIRelationship
-    navigationTracker: {} as UIBridgeContextValue['navigationTracker'],
-    shortcutTracker: {} as UIBridgeContextValue['shortcutTracker'],
-    features: {},
-    config: {},
-    registry: {} as UIBridgeContextValue['registry'],
-    executor: {} as UIBridgeContextValue['executor'],
-    workflowEngine: {} as UIBridgeContextValue['workflowEngine'],
-    wsConnectionState: 'disconnected',
-    getElements: () => [],
-    getComponents: () => [],
-    createSnapshot: () =>
-      ({}) as UIBridgeContextValue extends { createSnapshot: () => infer R } ? R : never,
-    createSnapshotAsync: async () =>
-      ({}) as UIBridgeContextValue extends { createSnapshotAsync: () => Promise<infer R> }
-        ? R
-        : never,
-    on: () => () => {},
-    off: () => {},
-    initialized: true,
-    wsConnect: async () => {},
-    wsDisconnect: () => {},
-    wsSubscribe: async () => [],
-    onWsEvent: () => () => {},
-  } as unknown as UIBridgeContextValue;
+function createMockBridgeContext(relationshipTracker: RelationshipTracker): UIBridgeContextValue {
+  return makeUIBridgeContextValue({ relationshipTracker });
 }
 
 describe('useUIRelationship', () => {

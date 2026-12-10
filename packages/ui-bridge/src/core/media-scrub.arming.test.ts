@@ -15,6 +15,7 @@
 
 import { it, expect, afterEach } from 'vitest';
 import { UIBridgeRegistry, serializeRegisteredElement } from './registry';
+import { readField } from '../server/__fixtures__/read-field';
 
 const SECRET = 'SECRET123';
 
@@ -71,20 +72,13 @@ it('a redacted media element ships no secret in its snapshot entry, in state or 
     refreshMetadata: () => secretObservation() as never,
   });
 
-  const entry = serializeRegisteredElement(registry.getElement('media-clip')!) as unknown as {
-    mediaMetadata?: { status?: string; value?: { src?: string } };
-    state: {
-      mediaMetadata?: {
-        status?: string;
-        value?: { src?: string; videoState?: { duration?: number } };
-      };
-    };
-  };
+  const entry = serializeRegisteredElement(registry.getElement('media-clip')!);
 
   expect(JSON.stringify(entry).toLowerCase()).not.toContain(SECRET.toLowerCase());
   // Scrubbed, not dropped: the observation and its structural facts survive.
   expect(entry.state.mediaMetadata?.status).toBe('measured');
-  expect(entry.state.mediaMetadata?.value?.src).toBe('[REDACTED]');
-  expect(entry.state.mediaMetadata?.value?.videoState?.duration).toBe(30);
-  expect(entry.mediaMetadata?.value?.src).toBe('[REDACTED]');
+  // `value` sits on the `measured` arm of the observation union; read it by path.
+  expect(readField(entry, 'state', 'mediaMetadata', 'value', 'src')).toBe('[REDACTED]');
+  expect(readField(entry, 'state', 'mediaMetadata', 'value', 'videoState', 'duration')).toBe(30);
+  expect(readField(entry, 'mediaMetadata', 'value', 'src')).toBe('[REDACTED]');
 });

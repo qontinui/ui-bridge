@@ -6,10 +6,9 @@
 import { describe, expect, it } from 'vitest';
 import { informationDensity } from '../../quality-metrics';
 import { combineComponents } from '../../quality/information-density';
-import { DESKTOP, category, el, orderListPage } from './fixtures';
+import { DESKTOP, category, disproportionHits, el, orderListPage } from './fixtures';
 import { shiftAll, shiftTable } from './table-shift';
 import type { ElementDesignData } from '../../../core/types';
-import type { DisproportionHit } from '../../quality/disproportionate-space';
 
 describe('informationDensity: the combined score', () => {
   it('is 100 when every component is clean', () => {
@@ -72,10 +71,8 @@ describe('informationDensity: the combined score', () => {
     // The order list with its table moved to 980 on the 800 px first screen.
     const page = shiftTable(orderListPage(), 980);
     const result = informationDensity(page, DESKTOP);
-    // rawData is untyped: the one cast is at this boundary; the union narrows the rest.
-    const hits = category(result.rawData, 'disproportionateSpace').hits as unknown as Array<
-      DisproportionHit & { regionIds: string[] }
-    >;
+    // rawData is untyped: the hits are shape-checked here; the union narrows the rest.
+    const hits = disproportionHits(result.rawData);
     const hit = hits.find(
       (h): h is Extract<(typeof hits)[number], { kind: 'primary-below-fold' }> =>
         h.kind === 'primary-below-fold'

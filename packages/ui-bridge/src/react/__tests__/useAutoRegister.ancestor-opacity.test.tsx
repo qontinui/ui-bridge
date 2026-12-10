@@ -24,6 +24,7 @@ import { useAutoRegister } from '../useAutoRegister';
 import type { ContentDiscoveryOptions } from '../content-discovery';
 import type { MediaDiscoveryOptions } from '../media-discovery';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 import { makeImage } from './media-fixture';
 import { waitForScan } from './scan-wait';
 import { visibilityPassOpacityMemo } from '../../core/element-state';
@@ -112,7 +113,7 @@ describe('useAutoRegister: an opacity-0 ancestor on the paint-parent chain refus
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 100, 20)
     );
@@ -334,7 +335,7 @@ describe('useAutoRegister: a debounced pass reads a shared ancestor once', () =>
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 100, 20)
     );
@@ -422,7 +423,7 @@ describe('useAutoRegister: what re-reads a control an opacity-0 ancestor refused
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 100, 20)
     );
@@ -837,7 +838,7 @@ describe('useAutoRegister: a callback that throws mid-flush', () => {
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 100, 20)
     );
@@ -897,7 +898,7 @@ describe('useAutoRegister: no registry event is emitted inside a visibility pass
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 100, 20)
     );

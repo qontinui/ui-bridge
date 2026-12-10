@@ -95,8 +95,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function construct<T>(name: 'WebSocket' | 'EventSource', url: string): T {
-  return new (window[name] as unknown as new (u: string) => T)(url);
+/**
+ * Construct through the (patched) global slot, then narrow the result back to
+ * the stub the test planted there — a runtime check, not a type assertion.
+ */
+function construct<T>(
+  name: 'WebSocket' | 'EventSource',
+  url: string,
+  stub: abstract new (...args: never[]) => T
+): T {
+  const made: unknown = new window[name](url);
+  if (!(made instanceof stub)) throw new Error(`${name} slot did not construct the planted stub`);
+  return made;
 }
 
 describe('HMR capture prunes an ended transport', () => {
@@ -104,7 +114,7 @@ describe('HMR capture prunes an ended transport', () => {
     const uninstall = installHmrCapture(emit);
     const sockets: StubWebSocket[] = [];
     for (let i = 0; i < 5; i++) {
-      const socket = construct<StubWebSocket>('WebSocket', WS_URL);
+      const socket = construct('WebSocket', WS_URL, StubWebSocket);
       expect(socket.count('message')).toBe(1);
       socket.readyState = StubWebSocket.CLOSED;
       socket.fire('close');
@@ -121,7 +131,7 @@ describe('HMR capture prunes an ended transport', () => {
 
   it('(b) an EventSource error in OPEN or CONNECTING keeps the handler; in CLOSED it is pruned', () => {
     const uninstall = installHmrCapture(emit);
-    const source = construct<StubEventSource>('EventSource', ES_URL);
+    const source = construct('EventSource', ES_URL, StubEventSource);
 
     source.readyState = StubEventSource.OPEN;
     source.fire('error');
@@ -144,7 +154,7 @@ describe('HMR capture prunes an ended transport', () => {
 
   it('(b2) the EventSource prune reads the constructor CLOSED, not the WebSocket one', () => {
     const uninstall = installHmrCapture(emit);
-    const source = construct<StubEventSource>('EventSource', ES_URL);
+    const source = construct('EventSource', ES_URL, StubEventSource);
     // 3 is a WebSocket's CLOSED; for this EventSource it is no known state.
     source.readyState = 3;
     source.fire('error');
@@ -154,8 +164,8 @@ describe('HMR capture prunes an ended transport', () => {
 
   it('(c) a still-open transport keeps emitting HMR errors beside a pruned one', () => {
     const uninstall = installHmrCapture(emit);
-    const dead = construct<StubWebSocket>('WebSocket', WS_URL);
-    const live = construct<StubWebSocket>('WebSocket', WS_URL);
+    const dead = construct('WebSocket', WS_URL, StubWebSocket);
+    const live = construct('WebSocket', WS_URL, StubWebSocket);
     dead.fire('close');
     live.message(HMR_ERROR);
     live.message(HMR_ERROR);
@@ -167,9 +177,9 @@ describe('HMR capture prunes an ended transport', () => {
 
   it('(d) uninstall after a prune does not throw, detaches what remains, and closes nothing', () => {
     const uninstall = installHmrCapture(emit);
-    const pruned = construct<StubWebSocket>('WebSocket', WS_URL);
-    const remaining = construct<StubWebSocket>('WebSocket', WS_URL);
-    const es = construct<StubEventSource>('EventSource', ES_URL);
+    const pruned = construct('WebSocket', WS_URL, StubWebSocket);
+    const remaining = construct('WebSocket', WS_URL, StubWebSocket);
+    const es = construct('EventSource', ES_URL, StubEventSource);
     pruned.fire('close');
 
     expect(() => uninstall()).not.toThrow();
@@ -193,14 +203,14 @@ describe('HMR capture prunes an EventSource the app closed itself (review A1)', 
   it('a new source sweeps the closed one; N reconnect cycles leave only the live source tracked', () => {
     const uninstall = installHmrCapture(emit);
     const sources: StubEventSource[] = [];
-    let current = construct<StubEventSource>('EventSource', ES_URL);
+    let current = construct('EventSource', ES_URL, StubEventSource);
     sources.push(current);
     for (let i = 0; i < 5; i++) {
       appClosesOnError(current);
       // The capture's listener sees CONNECTING; the app's then closes it.
       current.readyState = StubEventSource.CONNECTING;
       current.fire('error');
-      current = construct<StubEventSource>('EventSource', ES_URL);
+      current = construct('EventSource', ES_URL, StubEventSource);
       sources.push(current);
     }
     const old = sources.slice(0, -1);
@@ -217,7 +227,7 @@ describe('HMR capture prunes an EventSource the app closed itself (review A1)', 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const uninstall = installHmrCapture(emit);
-      const source = construct<StubEventSource>('EventSource', ES_URL);
+      const source = construct('EventSource', ES_URL, StubEventSource);
       appClosesOnError(source);
       source.readyState = StubEventSource.CONNECTING;
       await source.fireAsBrowser('error');
@@ -238,11 +248,11 @@ describe('HMR capture prunes an EventSource the app closed itself (review A1)', 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const uninstall = installHmrCapture(emit);
-      const source = construct<StubEventSource>('EventSource', ES_URL);
+      const source = construct('EventSource', ES_URL, StubEventSource);
       source.readyState = StubEventSource.CONNECTING;
       await source.fireAsBrowser('error');
       vi.advanceTimersByTime(0);
-      construct<StubEventSource>('EventSource', ES_URL);
+      construct('EventSource', ES_URL, StubEventSource);
       expect(source.count('message')).toBe(1);
       uninstall();
     } finally {
@@ -254,7 +264,7 @@ describe('HMR capture prunes an EventSource the app closed itself (review A1)', 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const uninstall = installHmrCapture(emit);
-      const source = construct<StubEventSource>('EventSource', ES_URL);
+      const source = construct('EventSource', ES_URL, StubEventSource);
       source.readyState = StubEventSource.CONNECTING;
       await source.fireAsBrowser('error');
       expect(vi.getTimerCount()).toBe(1);
@@ -275,13 +285,13 @@ describe('an EventSource constructor with no numeric CLOSED is never pruned by s
   it('an error in any state keeps the handler, and no error-prune listener is attached', async () => {
     vi.stubGlobal('EventSource', NoConstantsEventSource);
     const uninstall = installHmrCapture(emit);
-    const source = construct<NoConstantsEventSource>('EventSource', ES_URL);
+    const source = construct('EventSource', ES_URL, NoConstantsEventSource);
     expect(source.count('error')).toBe(0);
     for (const state of [0, 1, 2, 3, undefined]) {
       (source as { readyState: unknown }).readyState = state;
       source.fire('error');
       await Promise.resolve();
-      construct<NoConstantsEventSource>('EventSource', ES_URL);
+      construct('EventSource', ES_URL, NoConstantsEventSource);
     }
     expect(source.count('message')).toBe(1);
     source.message(HMR_ERROR);

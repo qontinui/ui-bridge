@@ -74,6 +74,7 @@ import type {
   StandardAction,
 } from '../core/types';
 import type { DiscoveredElement, FindResponse } from './types';
+import { relayFindResponse } from './__fixtures__/relay-find';
 
 /** The five app-defined actions from the live evidence above. */
 const CUSTOM_ACTION_IDS = [
@@ -131,7 +132,13 @@ function makeCustomActions(): Record<string, CustomAction> {
  * The projection every producer is supposed to agree on: the two action
  * fields, read off whatever payload shape the producer returned.
  */
-function actionProjection(el: Record<string, unknown> | undefined) {
+/** The two action fields every producer's row carries. */
+interface ActionFields {
+  actions?: unknown;
+  customActions?: unknown;
+}
+
+function actionProjection(el: ActionFields | undefined) {
   return {
     actions: el?.actions,
     customActions: el?.customActions,
@@ -301,15 +308,13 @@ describe('find/discover payloads advertise custom actions', () => {
       const found = await findOne('pane-mounted');
       const canonical = serializeRegisteredElement(
         registry.getElement('pane-mounted') as RegisteredElement
-      ) as unknown as Record<string, unknown>;
+      );
 
       // The load-bearing assertion: not "the field is there" but "the two
       // paths say the same thing". A producer that merged the ids into
       // `actions`, emitted them as bare strings, emitted them in a different
       // order, or emitted `[]` instead of `undefined`, fails here.
-      expect(actionProjection(found as unknown as Record<string, unknown>)).toEqual(
-        actionProjection(canonical)
-      );
+      expect(actionProjection(found)).toEqual(actionProjection(canonical));
     });
 
     it('emits undefined — not [] — for an element with NO custom actions', async () => {
@@ -321,16 +326,14 @@ describe('find/discover payloads advertise custom actions', () => {
       const found = await findOne('plain');
       const canonical = serializeRegisteredElement(
         registry.getElement('plain') as RegisteredElement
-      ) as unknown as Record<string, unknown>;
+      );
 
       // Matching the serializer's undefined-vs-empty convention is what lets a
       // consumer compare the two payloads at all. `[]` here would read as
       // "asked and there are none" on one path and "never asked" on the other.
       expect(found!.customActions).toBeUndefined();
       expect(canonical.customActions).toBeUndefined();
-      expect(actionProjection(found as unknown as Record<string, unknown>)).toEqual(
-        actionProjection(canonical)
-      );
+      expect(actionProjection(found)).toEqual(actionProjection(canonical));
     });
 
     // `find()` builds its payload in THREE separate push sites — one per
@@ -359,7 +362,7 @@ describe('find/discover payloads advertise custom actions', () => {
 
       const canonical = serializeRegisteredElement(
         registry.getElement('pane-content') as RegisteredElement
-      ) as unknown as Record<string, unknown>;
+      );
       expect(element!.customActions).toEqual(canonical.customActions);
     });
 
@@ -378,7 +381,7 @@ describe('find/discover payloads advertise custom actions', () => {
 
       const canonical = serializeRegisteredElement(
         registry.getElement('pane-media') as RegisteredElement
-      ) as unknown as Record<string, unknown>;
+      );
       expect(element!.customActions).toEqual(canonical.customActions);
       // Its built-in verbs are the ones its registration read from the verb
       // table (`core/element-kind`) — the snapshot row's, keyboard input
@@ -413,11 +416,13 @@ describe('find/discover payloads advertise custom actions', () => {
 
     async function relayFind(): Promise<FindResponse> {
       const registry = getGlobalRegistry();
-      return (await executeCommand(
-        'find',
-        { include_hidden: true },
-        { ...bridge, elements: registry.getAllElements() }
-      )) as unknown as FindResponse;
+      return relayFindResponse(
+        await executeCommand(
+          'find',
+          { include_hidden: true },
+          { ...bridge, elements: registry.getAllElements() }
+        )
+      );
     }
 
     it('advertises custom actions and agrees with serializeRegisteredElement', async () => {
@@ -437,10 +442,8 @@ describe('find/discover payloads advertise custom actions', () => {
 
       const canonical = serializeRegisteredElement(
         registry.getElement('pane-mounted') as RegisteredElement
-      ) as unknown as Record<string, unknown>;
-      expect(actionProjection(element as unknown as Record<string, unknown>)).toEqual(
-        actionProjection(canonical)
       );
+      expect(actionProjection(element)).toEqual(actionProjection(canonical));
     });
 
     it('emits undefined — not [] — for an element with NO custom actions', async () => {
@@ -485,7 +488,7 @@ describe('find/discover payloads advertise custom actions', () => {
 
       const canonical = serializeRegisteredElement(
         registry.getElement('pane-mounted') as RegisteredElement
-      ) as unknown as Record<string, unknown>;
+      );
 
       expect(hit!.element.customActions).toEqual(EXPECTED_CUSTOM_ACTIONS);
       expect(hit!.element.customActions).toEqual(canonical.customActions);
@@ -518,9 +521,7 @@ describe('find/discover payloads advertise custom actions', () => {
 
       expect(fromRegistryArm).toBeDefined();
       expect(fromPassthroughArm).toBeDefined();
-      expect(actionProjection(fromRegistryArm as unknown as Record<string, unknown>)).toEqual(
-        actionProjection(fromPassthroughArm as unknown as Record<string, unknown>)
-      );
+      expect(actionProjection(fromRegistryArm)).toEqual(actionProjection(fromPassthroughArm));
     });
   });
 
@@ -542,13 +543,13 @@ describe('find/discover payloads advertise custom actions', () => {
         (e) => e.id === 'pane-mounted'
       );
 
-      const fromRelay = (
-        (await executeCommand('find', { include_hidden: true }, {
+      const fromRelay = relayFindResponse(
+        await executeCommand('find', { include_hidden: true }, {
           elements: registry.getAllElements(),
           getElement: () => undefined,
           components: [],
           workflows: [],
-        } as BridgeAccess)) as unknown as FindResponse
+        } as BridgeAccess)
       ).elements.find((e) => e.id === 'pane-mounted');
 
       const fromMaterialize = materializeElements([registered]).find(
@@ -573,14 +574,12 @@ describe('find/discover payloads advertise custom actions', () => {
         ['serializeRegisteredElement', fromCanonical],
       ] as const) {
         expect(
-          actionProjection(payload as unknown as Record<string, unknown>),
+          actionProjection(payload),
           `${name} must advertise the same actions as every other producer`
         ).toEqual(expected);
         // …and none of them may manufacture the safety class the author did
         // not declare. The `toEqual` above cannot see an explicit `undefined`.
-        expectUndefaultedEffect(
-          (payload as unknown as { customActions?: SerializedElementAction[] }).customActions
-        );
+        expectUndefaultedEffect(payload?.customActions);
       }
     });
   });

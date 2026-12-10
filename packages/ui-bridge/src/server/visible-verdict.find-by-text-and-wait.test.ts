@@ -23,10 +23,11 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { findByTextPrimitive } from './page-primitives';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
-import { createActionExecutor } from '../control/action-executor';
+import { createActionExecutor, DefaultActionExecutor } from '../control/action-executor';
+import { makeRegistryLike } from './__fixtures__/registry-like';
 import { getClickVisibilityReason } from '../control/action-wait';
 import { createCtrEntry, getGlobalCtr, resetGlobalCtr } from '../ctr/registry';
 
@@ -122,23 +123,12 @@ const emptyBridge: BridgeAccess = {
   workflows: [],
 };
 
-function registryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
-
 type Condition = 'visible' | 'clickable';
 type Arm = (id: string, condition: Condition) => Promise<{ matched: boolean }>;
 
 const serverArm: Arm = async (id, condition) => {
   const handlers = createHandlers(
-    registryLike(),
+    makeRegistryLike(),
     {
       executeAction: async () => ({ success: true }),
       executeComponentAction: async () => ({ success: true }),
@@ -165,7 +155,7 @@ type RegisteredArm = (id: string) => Promise<{ element?: { id: string }; reason?
 
 const serverRegisteredArm: RegisteredArm = async (id) => {
   const handlers = createHandlers(
-    registryLike(),
+    makeRegistryLike(),
     {
       executeAction: async () => ({ success: true }),
       executeComponentAction: async () => ({ success: true }),
@@ -269,7 +259,7 @@ describe('relay wait-for-element visible ignores the registry bbox hint when a n
       label: 'below',
     });
     // The tracker's bounding-box hint, as the registry carries it.
-    (registry.getElement('below') as unknown as { visible?: boolean }).visible = true;
+    Reflect.set(registry.getElement('below')!, 'visible', true);
     expect((await relayRegisteredArm('below')).element).toBeUndefined();
   });
 });
@@ -348,7 +338,7 @@ describe('clickable per arm', () => {
     place(original, 0, 300, 80, 24);
     registry.registerElement('swap', original, { type: 'button', label: 'swap' });
     const withExecutor = async () => {
-      const handlers = createHandlers(registryLike(), createActionExecutor(registry), {
+      const handlers = createHandlers(makeRegistryLike(), createActionExecutor(registry), {
         consoleCapture: null as never,
       });
       const resp = await handlers.waitForElementByCondition({
@@ -414,7 +404,7 @@ describe('waitForElementRegistered visible, server DOM-selector fallback (unregi
   // fallback runs.
   async function waitSelector(selector: string) {
     const handlers = createHandlers(
-      registryLike(),
+      makeRegistryLike(),
       {
         executeAction: async () => ({ success: true }),
         executeComponentAction: async () => ({ success: true }),
@@ -519,7 +509,9 @@ describe('server clickable probes the executor target without mutating it', () =
   });
 
   async function clickableWait(executor: ReturnType<typeof createActionExecutor>, id: string) {
-    const handlers = createHandlers(registryLike(), executor, { consoleCapture: null as never });
+    const handlers = createHandlers(makeRegistryLike(), executor, {
+      consoleCapture: null as never,
+    });
     const resp = await handlers.waitForElementByCondition({
       selector: { id },
       condition: 'clickable',
@@ -565,9 +557,8 @@ describe('server clickable probes the executor target without mutating it', () =
     place(original, 0, 300, 80, 24);
     registry.registerElement('stale-x', original, { type: 'button', label: 'stale' });
     original.remove();
-    const executor = createActionExecutor(registry);
-    const cache = (executor as unknown as { discoveryCache: Map<string, HTMLElement> })
-      .discoveryCache;
+    const executor = new DefaultActionExecutor(registry);
+    const cache = executor['discoveryCache'];
     cache.set('stale-x', original);
     expect(await clickableWait(executor, 'stale-x')).toBe(false);
     expect(cache.get('stale-x')).toBe(original);
@@ -596,7 +587,7 @@ describe('render-check refusals agree on every arm: an <option> (own style, optg
   }
 
   async function serverClickable(id: string): Promise<boolean> {
-    const handlers = createHandlers(registryLike(), createActionExecutor(getGlobalRegistry()), {
+    const handlers = createHandlers(makeRegistryLike(), createActionExecutor(getGlobalRegistry()), {
       consoleCapture: null as never,
     });
     const resp = await handlers.waitForElementByCondition({

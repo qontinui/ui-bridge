@@ -11,6 +11,7 @@ import type { ControlSnapshot, SnapshotViewportContext } from '../../../control/
 import type { BridgeSnapshot, ElementState } from '../../../core/types';
 import type { Scrubbed } from '../../../core/redaction';
 import type { ElementRelationship } from '../../../relationships/types';
+import type { DensityItem } from '../../schema';
 
 /** A snapshot row, plus the fields the registry serializer emits beyond `ControlSnapshot`'s declared row. */
 export type DensityTestSnapshotElement = ControlSnapshot['elements'][number] & {
@@ -244,3 +245,45 @@ export const DENSITY_TEST_PRODUCER = {
   version: '0.0.0-test',
   package: '@qontinui/ui-bridge',
 } as const;
+
+/**
+ * A full `DensityItem` with every field at its "unknown / absent" value, then
+ * `overrides` on top — for the unit tests of a helper that reads two or three
+ * fields of an item and would otherwise hand-build a partial one.
+ */
+export function densityTestItem(overrides: Partial<DensityItem> = {}): DensityItem {
+  return {
+    id: 'app.item',
+    parent: null,
+    path: null,
+    structureBy: 'xpath',
+    tag: 'div',
+    role: null,
+    interactive: false,
+    authorId: false,
+    landmark: null,
+    rect: null,
+    visibility: null,
+    chars: null,
+    ownChars: null,
+    charsDrawn: null,
+    blockKey: null,
+    siblingKey: null,
+    cousinKey: null,
+    cousinRowKey: null,
+    landmarkKey: null,
+    textHash: null,
+    shape: null,
+    fontPx: null,
+    lineHeightPx: null,
+    position: null,
+    truncated: null,
+    recoverable: null,
+    expanded: null,
+    controls: null,
+    selected: null,
+    filters: null,
+    href: null,
+    ...overrides,
+  };
+}

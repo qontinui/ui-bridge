@@ -112,9 +112,8 @@ describe('InteractionInterceptor (default config, as RecordingSessionManager bui
 /**
  * Pointer attribution (plan 2026-12-06-game-bridge-followups-scene-adapter,
  * Phase 11): a click inside a host that registered a point resolver is
- * recorded against the geometry row the resolver names. `registerPointResolver`
- * is reached optionally, so the null-resolver control runs at a base that has
- * no such method and records today's attribution there too.
+ * recorded against the geometry row the resolver names. The resolver answering
+ * `null` is the control: the click keeps its DOM attribution.
  */
 describe('InteractionInterceptor pointer attribution (a click on a canvas entity)', () => {
   let registry: UIBridgeRegistry;
@@ -126,11 +125,7 @@ describe('InteractionInterceptor pointer attribution (a click on a canvas entity
 
   type Resolve = (clientX: number, clientY: number) => string | null;
   const withResolver = (host: HTMLElement, resolve: Resolve): (() => void) =>
-    (
-      registry as unknown as {
-        registerPointResolver?: (host: HTMLElement, resolve: Resolve) => () => void;
-      }
-    ).registerPointResolver?.(host, resolve) ?? (() => {});
+    registry.registerPointResolver(host, resolve);
 
   /** A geometry row drawn in `host` (a reader, and no node of its own). */
   const entity = (id: string, host: HTMLElement) =>

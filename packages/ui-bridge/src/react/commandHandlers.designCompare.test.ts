@@ -17,7 +17,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { executeCommand, type BridgeAccess } from './commandHandlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
-import { createHandlers, type RegistryLike } from '../server/handlers';
+import { createHandlers } from '../server/handlers';
 import { createRelayHandlers } from '../server/relay-handlers';
 import { CommandRelay } from '../server/command-relay';
 import { DefaultActionExecutor } from '../control/action-executor';
@@ -43,11 +43,7 @@ const emptyBridge: BridgeAccess = {
 
 function serverHandlers(): ReturnType<typeof createHandlers> {
   const registry = getGlobalRegistry();
-  return createHandlers(
-    registry as unknown as RegistryLike,
-    new DefaultActionExecutor(registry) as never,
-    { idleDetection: false }
-  );
+  return createHandlers(registry, new DefaultActionExecutor(registry), { idleDetection: false });
 }
 
 const openRelays: Array<{ relay: CommandRelay; unsubscribe: () => void }> = [];
