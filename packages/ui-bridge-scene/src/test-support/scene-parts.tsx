@@ -45,7 +45,6 @@ export function Box({
   visible = true,
   actions,
   state,
-  gpuDriven,
 }: {
   id: string;
   position?: [number, number, number];
@@ -54,16 +53,8 @@ export function Box({
   visible?: boolean;
   actions?: SceneEntityAction[];
   state?: SceneEntityState;
-  gpuDriven?: boolean;
 }) {
-  const ref = useSceneEntity<Mesh>({
-    id,
-    kind: 'box',
-    label: `Box ${id}`,
-    actions,
-    state,
-    gpuDriven,
-  });
+  const ref = useSceneEntity<Mesh>({ id, kind: 'box', label: `Box ${id}`, actions, state });
   return (
     <mesh ref={ref} position={position} rotation={rotation} visible={visible}>
       <boxGeometry args={size} />

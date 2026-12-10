@@ -7,7 +7,7 @@
  */
 import { useLayoutEffect, type ReactNode } from 'react';
 import { useThree, type RootState } from '@react-three/fiber';
-import { Raycaster, type Group, type Object3D } from 'three';
+import { Raycaster, type Group, type Mesh, type Object3D } from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createActionExecutor, type UIBridgeRegistry } from '@qontinui/ui-bridge';
 import { POSE_A, TenBoxes, WALL_OVER_PLOT_5_CENTRE } from '../fixtures/ten-boxes';
@@ -34,6 +34,25 @@ function CaptureThree({ into }: { into: { current: RootState | null } }) {
     into.current = state;
   }, [into, state]);
   return null;
+}
+
+/**
+ * The 2 x 2 x 2 box at the origin, registered the way an app registers one,
+ * with its `gpuDriven` declaration (default: declared).
+ */
+function ShaderBox({ gpuDriven = true }: { gpuDriven?: boolean }) {
+  const ref = useSceneEntity<Mesh>({
+    id: 'shader-moved',
+    kind: 'box',
+    label: 'Shader-moved box',
+    gpuDriven,
+  });
+  return (
+    <mesh ref={ref}>
+      <boxGeometry args={[2, 2, 2]} />
+      <meshBasicMaterial />
+    </mesh>
+  );
 }
 
 interface City {
@@ -274,12 +293,12 @@ describe('pointerTargetFor — refusals read from the measurement', () => {
   });
 
   it('refuses a gpuDriven entity entity_unmeasured, though its CPU geometry is in plain view', async () => {
-    mounted = await mount(rig(<Box id="shader-moved" gpuDriven />), RIG);
+    mounted = await mount(rig(<ShaderBox />), RIG);
     const answer = await target(mounted, 'shader-moved', 'rig');
     expect([answer.success, answer.code]).toEqual([false, 'entity_unmeasured']);
     // The control: the same box undeclared is clickable at its centre.
     await mounted.renderer.unmount();
-    mounted = await mount(rig(<Box id="shader-moved" />), RIG);
+    mounted = await mount(rig(<ShaderBox gpuDriven={false} />), RIG);
     expect((await target(mounted, 'shader-moved', 'rig')).success).toBe(true);
   });
 
