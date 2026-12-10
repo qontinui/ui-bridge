@@ -160,7 +160,6 @@ const ESCAPE_BUDGET: Record<string, Counts> = {
   'src/react/__tests__/useAutoRegister.content-dropped.test.tsx': { doubleCast: 1 },
   'src/react/__tests__/useAutoRegister.content-duplicates.test.tsx': { doubleCast: 1 },
   'src/react/__tests__/useAutoRegister.explicit-role.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useAutoRegister.geometry-holder.test.tsx': { doubleCast: 1 },
   'src/react/__tests__/useAutoRegister.hidden-route.test.tsx': { doubleCast: 2 },
   'src/react/__tests__/useAutoRegister.media.test.tsx': { doubleCast: 3 },
   'src/react/__tests__/useAutoRegister.redaction.test.tsx': { doubleCast: 1 },

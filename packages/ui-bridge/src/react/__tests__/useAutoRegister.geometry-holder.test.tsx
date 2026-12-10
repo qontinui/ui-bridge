@@ -34,6 +34,7 @@ import { generateContentId } from '../content-discovery';
 import { useAutoRegister, type AutoRegisterOptions } from '../useAutoRegister';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
 import { makeSceneHost, reading } from '../../core/__fixtures__/geometry-scene';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 
 let mockBridge: UIBridgeContextValue | null = null;
 vi.mock('../UIBridgeProvider', () => ({
@@ -204,7 +205,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     window.history.replaceState(null, '', '/');
   });
 
@@ -337,7 +338,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
 
   it('stops listing the canvas as a drag source under the id an entity drawn in it took', async () => {
     const detector = new DragDropDetector();
-    mockBridge = { registry, dragDropDetector: detector } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry, dragDropDetector: detector });
     const sources = () => detector.getDragSources().map((s) => [s.id, s.label]);
     // A canvas with a grab cursor (OrbitControls with `cursorStyle = 'grab'`).
     const host = interactiveHost('viewport');
@@ -356,7 +357,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
 
   it('stops relating the canvas’s ARIA references to the id an entity drawn in it took', async () => {
     const tracker = new RelationshipTracker();
-    mockBridge = { registry, relationshipTracker: tracker } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry, relationshipTracker: tracker });
     const relationships = () => tracker.getRelationships().map((r) => [r.source, r.target, r.type]);
     const host = interactiveHost('viewport');
     host.setAttribute('aria-describedby', 'scene-help');
@@ -376,7 +377,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
 
   it('stops listing the canvas as a drag source when an entity took the id of every row the hook scans', async () => {
     const detector = new DragDropDetector();
-    mockBridge = { registry, dragDropDetector: detector } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry, dragDropDetector: detector });
     const sources = () => detector.getDragSources().map((s) => [s.id, s.label]);
     const host = interactiveHost('viewport');
     host.classList.add('cursor-grab');
@@ -394,7 +395,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
 
   it('stops listing the canvas as a drag source after a route change leaves the hook no row', async () => {
     const detector = new DragDropDetector();
-    mockBridge = { registry, dragDropDetector: detector } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry, dragDropDetector: detector });
     const sources = () => detector.getDragSources().map((s) => [s.id, s.label]);
     const host = interactiveHost('viewport');
     host.classList.add('cursor-grab');
@@ -414,7 +415,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
 
   it('stops relating the canvas’s ARIA references when an entity took the id of every row the hook scans', async () => {
     const tracker = new RelationshipTracker();
-    mockBridge = { registry, relationshipTracker: tracker } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry, relationshipTracker: tracker });
     const relationships = () => tracker.getRelationships().map((r) => [r.source, r.target, r.type]);
     const host = interactiveHost('viewport');
     host.setAttribute('aria-describedby', 'scene-help');
@@ -435,7 +436,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
 
   it('stops relating the canvas’s ARIA references after a route change leaves the hook no row', async () => {
     const tracker = new RelationshipTracker();
-    mockBridge = { registry, relationshipTracker: tracker } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry, relationshipTracker: tracker });
     const relationships = () => tracker.getRelationships().map((r) => [r.source, r.target, r.type]);
     const host = interactiveHost('viewport');
     host.setAttribute('aria-describedby', 'scene-help');
@@ -457,7 +458,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
 
   it('stops listing the canvas as a drag source under the id a DOM node took', async () => {
     const detector = new DragDropDetector();
-    mockBridge = { registry, dragDropDetector: detector } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry, dragDropDetector: detector });
     const sources = () => detector.getDragSources().map((s) => [s.id, s.label]);
     const host = interactiveHost('viewport');
     host.classList.add('cursor-grab');
@@ -476,7 +477,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
 
   it('stops relating the canvas’s ARIA references to the id a DOM node took', async () => {
     const tracker = new RelationshipTracker();
-    mockBridge = { registry, relationshipTracker: tracker } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry, relationshipTracker: tracker });
     const relationships = () => tracker.getRelationships().map((r) => [r.source, r.target, r.type]);
     const host = interactiveHost('viewport');
     host.setAttribute('aria-describedby', 'help');
@@ -497,7 +498,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
 
   it('keeps the drag source another hook on the bridge filed when a hook that filed nothing scans', async () => {
     const detector = new DragDropDetector();
-    mockBridge = { registry, dragDropDetector: detector } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry, dragDropDetector: detector });
     const sources = () => detector.getDragSources().map((s) => [s.id, s.label]);
     const [rootA, rootB] = twoRoots();
     interactiveHost('viewport', rootA).classList.add('cursor-grab');
@@ -516,7 +517,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
 
   it('keeps the ARIA relationships another hook on the bridge filed when a hook that filed nothing scans', async () => {
     const tracker = new RelationshipTracker();
-    mockBridge = { registry, relationshipTracker: tracker } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry, relationshipTracker: tracker });
     const relationships = () => tracker.getRelationships().map((r) => [r.source, r.target, r.type]);
     const [rootA, rootB] = twoRoots();
     interactiveHost('viewport', rootA).setAttribute('aria-describedby', 'scene-help');
@@ -548,7 +549,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
   beforeEach(() => {
     registry = new UIBridgeRegistry();
     detector = new DragDropDetector();
-    mockBridge = { registry, dragDropDetector: detector } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry, dragDropDetector: detector });
     window.history.replaceState(null, '', '/');
   });
 
@@ -984,7 +985,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
 
   it("withdraws a hook's ARIA relationships when it unmounts, and leaves another hook's", async () => {
     const tracker = new RelationshipTracker();
-    mockBridge = { registry, relationshipTracker: tracker } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry, relationshipTracker: tracker });
     const relationships = () =>
       tracker
         .getRelationships()
@@ -1067,7 +1068,10 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
     const first = detector;
     detector = new DragDropDetector();
-    mockBridge = { registry, dragDropDetector: detector } as unknown as UIBridgeContextValue;
+    // Only the detector changes: the relationship tracker stays the same
+    // object, so the rerender changes no other dependency of the effect.
+    if (mockBridge === null) throw new Error('the describe hands the hook a bridge');
+    mockBridge = { ...mockBridge, dragDropDetector: detector };
 
     // The effect's cleanup withdraws from the detector it was handed, and its
     // next setup files in the new one, both in the rerender.
@@ -1078,7 +1082,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
 
   it('withdraws from a tracker it is no longer handed, and files in the one it is', async () => {
     let tracker = new RelationshipTracker();
-    mockBridge = { registry, relationshipTracker: tracker } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry, relationshipTracker: tracker });
     const relationshipsOf = (t: RelationshipTracker) =>
       t.getRelationships().map((r) => `${r.source} ${r.type} ${r.target}`);
     interactiveHost('viewport').setAttribute('aria-describedby', 'help-node');
@@ -1087,7 +1091,10 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     await vi.waitFor(() => expect(relationshipsOf(tracker)).toEqual(['help describes viewport']));
     const first = tracker;
     tracker = new RelationshipTracker();
-    mockBridge = { registry, relationshipTracker: tracker } as unknown as UIBridgeContextValue;
+    // Only the tracker changes: the drag-drop detector stays the same object,
+    // so the rerender changes no other dependency of the effect.
+    if (mockBridge === null) throw new Error('the test hands the hook a bridge');
+    mockBridge = { ...mockBridge, relationshipTracker: tracker };
 
     // The effect's cleanup withdraws from the tracker it was handed, and its
     // next setup files in the new one, both in the rerender.
