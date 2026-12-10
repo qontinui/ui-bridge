@@ -195,7 +195,11 @@ describe('camera.frame', () => {
       </>
     ));
     const answer = await invoke(mounted, 'scene:city', 'camera.frame', { entityId: 'empty-lot' });
-    expect([answer.success, answer.code]).toEqual([false, 'entity_has_no_bounds']);
+    expect([answer.success, answer.code, answer.error]).toEqual([
+      false,
+      'entity_has_no_bounds',
+      'entity "empty-lot" draws no visible geometry, so there is nothing to frame',
+    ]);
   });
 
   // A declared child entity's CPU place is no part of its undeclared group's
@@ -277,4 +281,34 @@ describe('camera.frame', () => {
     const answer = await invoke(mounted, 'scene:city', 'camera.frame', { entityId: 'crowd' });
     expect([answer.success, (answer.result as { fills: boolean }).fills]).toEqual([true, true]);
   });
+
+  // A declared entity framed directly keeps its own CPU geometry's bounds: the
+  // skip is for an undeclared entity's declared children only.
+  for (const gpuDriven of [true, false]) {
+    it(`frames a ${gpuDriven ? 'declared' : 'undeclared (the control)'} entity by its own CPU geometry`, async () => {
+      mounted = await mount((registry) => (
+        <>
+          <Cam position={[0, 0, 10]} />
+          <SceneBridge id="city" registry={registry}>
+            <ShaderBox gpuDriven={gpuDriven} />
+          </SceneBridge>
+        </>
+      ));
+      const answer = await invoke(mounted, 'scene:city', 'camera.frame', {
+        entityId: 'shader-moved',
+        padding: 0.1,
+      });
+      const result = answer.result as {
+        projectedBounds: ScreenRect;
+        visibility: string;
+        fills: boolean;
+      };
+      expect([answer.success, result.visibility, result.fills]).toEqual([
+        true,
+        gpuDriven ? 'unmeasured' : 'visible',
+        true,
+      ]);
+      expect(fitsInset(result.projectedBounds, 0.1)).toEqual({ inside: true, touches: true });
+    });
+  }
 });

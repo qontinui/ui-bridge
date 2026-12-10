@@ -285,32 +285,29 @@ describe('gpuDriven', () => {
     expect([e.visibility, e.occludedBy, e.occludedPct]).toEqual(['occluded', 'shader-moved', 100]);
   });
 
-  it('V2: still measures an undeclared entity registered inside a declared group', async () => {
-    mounted = await mount(
-      rig(
-        <GroupEntity id="crowd" gpuDriven>
-          <Box id="inner" />
-        </GroupEntity>
-      ),
-      RIG
-    );
+  // Ownership is per entity: the group's own pane (at z = 2, in front of
+  // `inner`) is drawn elsewhere, while `inner`, its own entity, is measured.
+  it("V2: measures an undeclared entity inside a declared group through the group's own mesh", async () => {
+    mounted = await mount(rig(<CrowdWithPane gpuDriven />), RIG);
     const inner = entity(mounted, 'inner');
-    expect([inner.visibility, inner.visibilityMethod]).toEqual(['visible', 'raycast-grid']);
+    expect([inner.visibility, inner.visibilityMethod, 'occludedBy' in inner]).toEqual([
+      'visible',
+      'raycast-grid',
+      false,
+    ]);
     // The group's own declaration still governs its own row.
     expect(entity(mounted, 'crowd').visibility).toBe('unmeasured');
   });
 
-  it('V2 control: reads the same group by its rays undeclared, so the declaration is what V2 sees through', async () => {
-    mounted = await mount(
-      rig(
-        <GroupEntity id="crowd" gpuDriven={false}>
-          <Box id="inner" />
-        </GroupEntity>
-      ),
-      RIG
-    );
-    const group = entity(mounted, 'crowd');
-    expect([group.visibility, group.visibilityMethod]).toEqual(['visible', 'raycast-grid']);
+  it("V2 control: reads the same entity occluded by the group's own mesh, the group undeclared", async () => {
+    mounted = await mount(rig(<CrowdWithPane gpuDriven={false} />), RIG);
+    const inner = entity(mounted, 'inner');
+    expect([inner.visibility, inner.occludedBy, inner.occludedPct]).toEqual([
+      'occluded',
+      'crowd',
+      100,
+    ]);
+    expect(entity(mounted, 'crowd').visibility).toBe('visible');
   });
 
   it("V3: does not count a declared child entity as its undeclared group's surface", async () => {
@@ -392,12 +389,25 @@ describe('gpuDriven', () => {
     expect([rail.visibility, rail.visibilityMethod]).toEqual(['visible', 'raycast-centroids']);
   });
 
-  it('V5 control: reads the same group by its grid, the plane undeclared and part of it', async () => {
+  it("V5 control: counts the plane in the group's bounds undeclared, so the grid path meets it", async () => {
     mounted = await mount(rig(<Rail planeGpuDriven={false} />), RIG);
     const rail = entity(mounted, 'rail');
     expect([rail.visibility, rail.visibilityMethod]).toEqual(['visible', 'raycast-grid']);
   });
 });
+
+/** Group `crowd`, its own 4 x 4 pane at z = 2 in front of the entity `inner` at the origin. */
+function CrowdWithPane({ gpuDriven }: { gpuDriven: boolean }) {
+  return (
+    <GroupEntity id="crowd" gpuDriven={gpuDriven}>
+      <mesh name="crowd-pane" position={[0, 0, 2]}>
+        <boxGeometry args={[4, 4, 0.1]} />
+        <meshBasicMaterial />
+      </mesh>
+      <Box id="inner" />
+    </GroupEntity>
+  );
+}
 
 /**
  * Entity `rail`: a group whose own geometry is the two thin diagonal bars of

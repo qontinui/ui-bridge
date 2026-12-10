@@ -89,17 +89,20 @@ export function GroupEntity({
  * registers one, with its `gpuDriven` declaration (default: declared).
  */
 export function ShaderBox({
-  id = 'shader-moved',
   gpuDriven = true,
   visible = true,
   position = [0, 0, 0],
 }: {
-  id?: string;
   gpuDriven?: boolean;
   visible?: boolean;
   position?: [number, number, number];
 }) {
-  const ref = useSceneEntity<Mesh>({ id, kind: 'box', label: 'Shader-moved box', gpuDriven });
+  const ref = useSceneEntity<Mesh>({
+    id: 'shader-moved',
+    kind: 'box',
+    label: 'Shader-moved box',
+    gpuDriven,
+  });
   return (
     <mesh ref={ref} visible={visible} position={position}>
       <boxGeometry args={[2, 2, 2]} />
