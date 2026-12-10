@@ -32,10 +32,12 @@ export interface UseSceneEntityOptions {
   /**
    * Declare that a shader moves what is drawn (a TSL `positionNode`, a vertex
    * shader, or skinning or instance transforms computed on the GPU): the CPU
-   * geometry the raycast would meet is not where the entity is drawn. The entity is then never raycast, and reads
-   * `visibility: 'unmeasured'` with `visibilityMethod: 'none'` and
-   * `gpuDriven: true`; readback is the arbiter of what it drew. A changed
-   * declaration re-registers the row.
+   * geometry the raycast would meet is not where the entity is drawn. The
+   * entity's own row is then never raycast, and reads `visibility:
+   * 'unmeasured'` with `visibilityMethod: 'none'` and `gpuDriven: true`;
+   * readback is the arbiter of what it drew. The CPU geometry still occludes
+   * other entities and is still picked. A changed declaration re-registers the
+   * row.
    */
   gpuDriven?: boolean;
 }
