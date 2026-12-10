@@ -1,5 +1,5 @@
 {
-  "//": "Type-checks every test file (src/**/*.test.ts(x)), which tsconfig.json excludes and vitest strips without checking. There is no per-file exclude: src/test-type-gate.coverage.test.ts asserts every test file is in this program and pins this include and exclude exactly. Never exclude a test file to get green; fix its types.",
+  "//": "Type-checks every test file (src/**/*.test.ts(x)), which tsconfig.json excludes and vitest strips without checking. DOM types are program-wide here: the jsdom test files (// @vitest-environment jsdom) carry /// <reference lib=\"dom\" />, and a lib reference applies to the whole program, so in this test program fetch's Response.json() is any and document is declared for every test file; the production program (tsconfig.json) stays lib ES2020 without DOM. There is no per-file exclude: src/test-type-gate.coverage.test.ts asserts every test file is in this program and pins this include and exclude exactly. Never exclude a test file to get green; fix its types.",
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,

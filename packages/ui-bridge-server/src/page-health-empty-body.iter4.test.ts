@@ -20,7 +20,8 @@ import type { PageHealthObservation } from './page-health';
 import type { APIResponse } from './types';
 
 /**
- * The route's JSON body. `res.json()` is `unknown`; the cast names the
+ * The route's JSON body, typed. `res.json()` is untyped (`unknown` under
+ * node's types, `any` under the DOM lib this test program loads); the cast names the
  * envelope (`APIResponse`) and the `data` the page-health handler answers
  * (`PageHealthObservation`), and the assertions below check it field by field.
  */

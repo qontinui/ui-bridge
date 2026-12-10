@@ -37,6 +37,8 @@ import {
 // from the build rather than `../../ui-bridge/src`, because importing the
 // engine's source roots its whole DOM-typed source graph in this package's
 // test program (`lib: ["ES2020"]`), which then cannot type-check.
+// The comparison is only as current as the last `npm run build` of
+// `@qontinui/ui-bridge`; CI builds it before testing.
 import {
   COMPONENT_ACTION_REQUEST_FIELDS as ENGINE_FIELDS,
   componentActionInvocation as engineComponentActionInvocation,
