@@ -7,8 +7,16 @@
  * `{ find } as unknown as UIBridgeServerHandlers`, which hides every member
  * the adapter might call and the stub's own signature. Here the base is the
  * real thing — `createHandlers` over an empty registry and an executor that
- * runs nothing, with the browser monitors off — and the test's stubs go on
- * top, each checked against the member it replaces.
+ * runs nothing, with network monitoring and idle detection off — and the
+ * test's stubs go on top, each checked against the member it replaces.
+ *
+ * Even with network monitoring off, `createHandlers` installs a standalone
+ * `NetworkChainTracker`, which patches `window.fetch` and the
+ * `XMLHttpRequest` prototype, and the handlers have no destroy hook to undo
+ * it. A transport test makes real HTTP calls through the global `fetch`, so
+ * the builder restores every global the tracker replaced: the test's traffic
+ * never runs through ui-bridge's interceptor, and repeated builds do not stack
+ * wrappers.
  */
 
 import { createHandlers, type ActionExecutorLike } from '../handlers';
@@ -25,9 +33,28 @@ const inertExecutor: ActionExecutorLike = {
 export function makeServerHandlers(
   overrides: Partial<UIBridgeServerHandlers> = {}
 ): UIBridgeServerHandlers {
-  const base = createHandlers(fakeRegistryLike(), inertExecutor, {
-    networkMonitoring: false,
-    idleDetection: false,
-  });
-  return { ...base, ...overrides };
+  const restore = snapshotNetworkGlobals();
+  try {
+    const base = createHandlers(fakeRegistryLike(), inertExecutor, {
+      networkMonitoring: false,
+      idleDetection: false,
+    });
+    return { ...base, ...overrides };
+  } finally {
+    restore();
+  }
+}
+
+/** Records the globals a standalone `NetworkChainTracker` patches; the result puts them back. */
+function snapshotNetworkGlobals(): () => void {
+  const page = typeof window === 'undefined' ? undefined : window;
+  const fetchBefore = page?.fetch;
+  const xhr = typeof XMLHttpRequest === 'undefined' ? undefined : XMLHttpRequest.prototype;
+  const xhrMembers = xhr
+    ? { open: xhr.open, send: xhr.send, setRequestHeader: xhr.setRequestHeader }
+    : undefined;
+  return () => {
+    if (page && fetchBefore && page.fetch !== fetchBefore) page.fetch = fetchBefore;
+    if (xhr && xhrMembers) Object.assign(xhr, xhrMembers);
+  };
 }

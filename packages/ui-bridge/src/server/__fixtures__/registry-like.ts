@@ -15,7 +15,6 @@
  */
 
 import { getGlobalRegistry, type UIBridgeRegistry } from '../../core/registry';
-import type { ControlSnapshot } from '../../control/types';
 import { makeControlSnapshot } from '../../control/__fixtures__/control-snapshot';
 import type { RegistryLike } from '../handlers';
 
@@ -33,7 +32,7 @@ export function makeRegistryLike(
     getAllComponents: () => registry.getAllComponents(),
     getComponent: (id) => registry.getComponent(id),
     getComponentState: (id) => registry.getComponentState?.(id) ?? null,
-    createSnapshot: () => registry.createSnapshot() as ControlSnapshot,
+    createSnapshot: () => registry.createSnapshot(),
     ...overrides,
   };
 }

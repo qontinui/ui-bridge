@@ -233,9 +233,13 @@ describe('toCompareSnapshot', () => {
 
   it('keeps only the read set', () => {
     const s = toCompareSnapshot([full('a')]);
-    const input = full('a').styles;
-    const readable = COMPARE_READ_SET.filter((k) => k in input);
-    expect(Object.keys(s.elements[0].styles).sort()).toEqual([...readable].sort());
+    // Kept, by a hand-written list independent of COMPARE_READ_SET's contents.
+    expect(s.elements[0].styles).toMatchObject({
+      display: 'block',
+      color: 'rgb(0, 0, 0)',
+      fontSize: '16px',
+      paddingTop: '0px',
+    });
     for (const k of Object.keys(s.elements[0].styles)) expect(COMPARE_READ_SET).toContain(k);
     // Properties outside the read set are dropped, whatever the input carried.
     for (const k of ['transform', 'cursor', 'zIndex', 'transition'])

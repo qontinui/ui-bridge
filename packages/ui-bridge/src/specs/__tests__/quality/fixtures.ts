@@ -19,12 +19,10 @@ export type Group = NonNullable<Structure['group']>;
 export const DESKTOP: ViewportDimensions = { width: 1280, height: 800 };
 
 export function styles(overrides: Partial<ExtendedComputedStyles> = {}): ExtendedComputedStyles {
-  // A browser computes the `overflow-x` / `overflow-y` longhands from the
-  // `overflow` shorthand, so a test that states only `overflow` gets both.
-  const longhands =
-    overrides.overflow === undefined
-      ? {}
-      : { overflowX: overrides.overflow, overflowY: overrides.overflow };
+  // A test that states only the `overflow` shorthand gets EMPTY longhands, which
+  // the overflow reader treats as absent, so it parses the shorthand itself
+  // (one value or `x y`) — the path those tests exist to exercise.
+  const longhands = overrides.overflow === undefined ? {} : { overflowX: '', overflowY: '' };
   return makeExtendedComputedStyles({
     ...longhands,
     color: '#111111',

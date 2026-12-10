@@ -233,9 +233,11 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
 
 /**
  * Every test-only TypeScript file under `dir`, package-relative with `/`: each
- * `*.test.ts(x)` / `*.test-d.ts`, plus every `.ts(x)` helper module inside a
- * `__tests__/` or `__fixtures__/` directory (shared builders and seams there
- * are test code too, and an escape moved into one is still an escape).
+ * `*.test.ts(x)` / `*.test-d.ts`, every `.ts(x)` helper module inside a
+ * `__tests__/` or `__fixtures__/` directory, the vitest setup file
+ * (`test-setup.ts`) and any `*-test-fixture.ts(x)` beside the code (shared
+ * builders and seams are test code too, and an escape moved into one is still
+ * an escape).
  */
 function testFiles(dir: string, inTestDir = false): string[] {
   const out: string[] = [];
@@ -247,7 +249,7 @@ function testFiles(dir: string, inTestDir = false): string[] {
         ...testFiles(full, inTestDir || entry.name === '__tests__' || entry.name === '__fixtures__')
       );
     } else if (
-      /\.test\.tsx?$|\.test-d\.ts$/.test(entry.name) ||
+      /\.test\.tsx?$|\.test-d\.ts$|^test-setup\.tsx?$|-test-fixture\.tsx?$/.test(entry.name) ||
       (inTestDir && /\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts'))
     ) {
       out.push(relative(PACKAGE_DIR, full).replace(/\\/g, '/'));
@@ -387,10 +389,20 @@ describe('the test type-escape census', () => {
     ])
   );
 
-  // A floor just under the population at the time of writing (633), so a walk
-  // regression that drops a directory of budget-free files is caught too.
+  // A floor just under the population at the time of writing (670), so a walk
+  // regression that drops a directory of escape-free files is caught too; and
+  // one file from each arm of the walk beyond `*.test.*`, so dropping an arm
+  // is caught even when the floor still holds.
   it('walks the whole population', () => {
-    expect(files.length).toBeGreaterThan(600);
+    expect(files.length).toBeGreaterThan(660);
+    for (const helper of [
+      'src/server/__fixtures__/server-handlers.ts',
+      'src/react/__tests__/scan-wait.ts',
+      'src/test-setup.ts',
+      'src/control/scroll-test-fixture.ts',
+    ]) {
+      expect(files).toContain(helper);
+    }
   });
 
   it('no file holds an unmarked escape', () => {
