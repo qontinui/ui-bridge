@@ -53,7 +53,7 @@ if [ "$is_private" = "true" ]; then
 fi
 
 first_publish=false
-if [[ "$want" =~ ^0\.0\.0-bootstrap\.[0-9]+$ ]]; then
+if [[ "$want" =~ ^0\.0\.0-bootstrap\.(0|[1-9][0-9]*)$ ]]; then
   # The registry decides, and only an E404 means "never published".
   set +e
   probe=$(npm view "$package" name 2>&1)
