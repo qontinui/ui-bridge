@@ -690,8 +690,9 @@ declared object and to every ancestor carrying R3F pointer handlers
 receives a click there first and may stop it before the entity behind sees it,
 while the pointer verb reports success. Keep pointer handlers off a `gpuDriven`
 object and its ancestors, or have such a handler ignore an `e.object` owned by
-a `gpuDriven` entity. `pick` and recorded clicks pass through it to the next surface: the entity behind, the
-ground (`entityId: null` with a distance) or the sky (`entityId: null`). The rule
+a `gpuDriven` entity. `pick` and recorded clicks pass through it to the next
+surface: the entity behind, the ground (`entityId: null` with a distance) or the
+sky (`entityId: null`). The rule
 follows the nearest registered entity owning a hit: an undeclared entity
 registered inside a declared group is still measured and picked, and a declared
 child of an undeclared group is not that group's surface, nor part of its

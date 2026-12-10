@@ -285,7 +285,7 @@ describe('camera.frame', () => {
   // A declared entity framed directly keeps its own CPU geometry's bounds: the
   // skip is for an undeclared entity's declared children only.
   for (const gpuDriven of [true, false]) {
-    it(`frames a ${gpuDriven ? 'declared' : 'undeclared (the control)'} entity by its own CPU geometry`, async () => {
+    it(`frames ${gpuDriven ? 'a declared entity' : 'an undeclared entity (the control)'} by its own CPU geometry`, async () => {
       mounted = await mount((registry) => (
         <>
           <Cam position={[0, 0, 10]} />
@@ -298,6 +298,9 @@ describe('camera.frame', () => {
         entityId: 'shader-moved',
         padding: 0.1,
       });
+      // Settle the refusal first, so a regression names its code rather than
+      // failing on a missing result.
+      expect([answer.success, answer.code]).toEqual([true, undefined]);
       const result = answer.result as {
         projectedBounds: ScreenRect;
         visibility: string;
