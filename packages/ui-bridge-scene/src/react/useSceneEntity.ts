@@ -5,16 +5,19 @@
  * nearest `<SceneBridge>` as the element `scene:<sceneId>:<id>` in the commit
  * its ref attaches in, and registered again, in the commit that changes it,
  * when another object replaces it (a `key` change, a conditional, a child
- * swapping its element, or R3F rebuilding the instance); its row goes when the
- * object detaches or the component unmounts. `ref.current` is always the live
- * object, so `useFrame` can animate through it. Each action's `effect` and
- * `paramSchema` are required by the type: an action with no declared safety
- * class would resolve to unknown, and one with no schema would leave an agent
- * guessing its params.
+ * swapping its element, or R3F rebuilding the instance). Its row goes when the
+ * component unmounts, or when its object detaches and nothing takes its place:
+ * a detach is heard in a microtask, after the commit that made it, because
+ * React detaches a callback ref and attaches it again, with the same object,
+ * in every commit, and that pair registers nothing. `ref.current` is always
+ * the live object, so `useFrame` can animate through it. Each action's
+ * `effect` and `paramSchema` are required by the type: an action with no
+ * declared safety class would resolve to unknown, and one with no schema
+ * would leave an agent guessing its params.
  *
  * `state` is the entity's domain state, read from the app state the component
- * renders from (plan 2026-12-06 D12). A render that changes it updates the
- * row in place, never re-registering it.
+ * renders from (plan 2026-12-06 D12). A commit that changes it updates the row
+ * in place, never re-registering it.
  */
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import type { Object3D } from 'three';
@@ -61,11 +64,21 @@ export function useSceneEntity<T extends Object3D = Object3D>({
   const [cell] = useState(() => objectRefCell<T>());
   const runtime = useSceneRuntime();
 
-  // Handlers are read through a box, so a re-render with new closures does
-  // not re-register the row; the declared shape (ids, labels, effects,
-  // schemas) does — a changed schema re-registers the row.
-  const [handlers] = useState(() => ({ current: actions ?? [] }));
-  handlers.current = actions ?? [];
+  // What this component's last commit rendered. The registration reads its
+  // state, and each action's schema and handler, from here and never from a
+  // render: the ref's listener registers a new object in whichever commit
+  // attaches it, which this component may not have rendered in, and a render
+  // that never committed (a transition that suspended) must not reach the row
+  // or run an action. Declared first, so the effects below read this commit's
+  // values.
+  const [committed] = useState(() => ({ state, actions: actions ?? [] }));
+  useLayoutEffect(() => {
+    committed.state = state;
+    committed.actions = actions ?? [];
+  });
+
+  // A new handler alone does not re-register the row; the declared shape
+  // (ids, labels, effects, schemas) does — a changed schema re-registers it.
   const shape = JSON.stringify(
     (actions ?? []).map((a) => [
       a.id,
@@ -75,21 +88,19 @@ export function useSceneEntity<T extends Object3D = Object3D>({
       schemaKey(a.paramSchema),
     ])
   );
-
-  // The state is read through a box too: a changed state is applied in place
-  // by the effect below, so it never joins the registration's dependencies.
-  const [stateBox] = useState(() => ({ current: state }));
-  stateBox.current = state;
+  // A changed state is applied in place by the effect below, so it never
+  // joins the registration's dependencies.
   const stateKey = valueKey(state);
 
-  // Registers the object under the ref, then follows it: the ref's setter
-  // hands each later change of object to the listener, which unregisters the
-  // object it replaced and registers the new one under the same id, in the
-  // commit that made the change. A changed declaration runs the effect again.
+  // Registers the object under the ref, then follows it: the listener
+  // unregisters the object it stood on and registers the one that replaced
+  // it, under the same id, and the stop unregisters the object it stands on.
+  // Given that object, the runtime removes nothing once another entity has
+  // registered the id. A changed declaration runs the effect again.
   useLayoutEffect(() => {
     if (!runtime) return;
     // The fifth slot is only the schema's key; the schema itself is read
-    // from `handlers.current` below.
+    // from `committed.actions` below.
     const declared = JSON.parse(shape) as Array<
       [string, string | null, string | null, SceneEntityAction['effect'], unknown]
     >;
@@ -99,7 +110,7 @@ export function useSceneEntity<T extends Object3D = Object3D>({
         kind,
         label,
         object,
-        state: stateBox.current,
+        state: committed.state,
         ...(gpuDriven ? { gpuDriven: true } : {}),
         actions: declared.map(([actionId, actionLabel, description, effect]) => ({
           id: actionId,
@@ -107,56 +118,51 @@ export function useSceneEntity<T extends Object3D = Object3D>({
           description: description ?? undefined,
           effect,
           // The author's own object, not the `shape` key's JSON copy, so the
-          // row serves it verbatim. `shape` is derived from these same
-          // actions, so the find always hits; an untyped caller's absent
-          // schema stays absent (`undefined`, never `null`).
-          paramSchema: handlers.current.find((a) => a.id === actionId)
+          // row serves it verbatim. `shape` is derived from the actions of
+          // the commit that ran this effect, and a commit with another shape
+          // runs it again, so the find always hits; an untyped caller's
+          // absent schema stays absent (`undefined`, never `null`).
+          paramSchema: committed.actions.find((a) => a.id === actionId)
             ?.paramSchema as SceneEntityAction['paramSchema'],
           handler: (params, options) => {
-            const current = handlers.current.find((a) => a.id === actionId);
+            const current = committed.actions.find((a) => a.id === actionId);
             if (!current) throw new Error(`action "${actionId}" is no longer declared on "${id}"`);
             return current.handler(params, options);
           },
         })),
       });
     };
-    const attached = cell.ref.current;
-    if (attached) register(attached);
-    const stop = cell.listen((next, previous) => {
+    return cell.follow((next, previous) => {
       if (previous) runtime.unregisterEntity(id, previous);
       if (next) register(next);
     });
-    return () => {
-      stop();
-      // Every change of object since this run went through the listener, so
-      // the live object is the one registered. Given it, the runtime removes
-      // nothing once another entity has registered the id.
-      const live = cell.ref.current;
-      if (live) runtime.unregisterEntity(id, live);
-    };
-  }, [runtime, id, kind, label, gpuDriven, shape, handlers, stateBox, cell]);
+  }, [runtime, id, kind, label, gpuDriven, shape, committed, cell]);
 
   // A changed state only updates the row (D12), and only while the id holds
   // the live object: `setEntityState` changes nothing once another entity has
   // registered the id. A new object needs no run here, because its
-  // registration carries the state.
+  // registration carries the committed state.
   useLayoutEffect(() => {
     const live = cell.ref.current;
     if (!runtime || !live) return;
-    runtime.setEntityState(id, stateBox.current, live);
-  }, [runtime, id, stateKey, stateBox, cell]);
+    runtime.setEntityState(id, committed.state, live);
+  }, [runtime, id, stateKey, committed, cell]);
 
   return cell.ref;
 }
 
-/** Hears each object put under the ref, and the one it replaced. */
+/** Hears the object under the ref, and the one it stood on before. */
 type ObjectListener<T> = (next: T | null, previous: T | null) => void;
 
-/** The hook's ref, and the door its registration effect hears the ref through. */
+/** The hook's ref, and the door its registration effect follows the ref through. */
 interface ObjectRefCell<T> {
   readonly ref: RefObject<T | null>;
-  /** Hands each later change of object to `listener`, until the returned stop runs. */
-  listen(listener: ObjectListener<T>): () => void;
+  /**
+   * Hands `listener` the object under the ref now, then each object that
+   * takes its place, until the returned stop runs, which hands it `null` in
+   * place of the object it stands on.
+   */
+  follow(listener: ObjectListener<T>): () => void;
 }
 
 /**
@@ -169,10 +175,27 @@ interface ObjectRefCell<T> {
  * new object (`object={new Mesh()}`, or `args` holding a new geometry) would
  * have R3F rebuild the instance and assign the ref again, render after render,
  * until React gave up.
+ *
+ * An attach is heard at once, in the commit that makes it. A detach is heard
+ * in a microtask, after the commit that made it, and only if no object has
+ * taken its place by then: React detaches a callback ref with `null` and
+ * attaches it again, with the same object, in every commit, so an entity
+ * whose ref is merged through one (`ref={(m) => { ref.current = m; … }}`)
+ * would otherwise be unregistered and registered again on every commit of its
+ * owner.
  */
 function objectRefCell<T>(): ObjectRefCell<T> {
+  // The object under the ref, and the object the listener stands on.
   let live: T | null = null;
+  let heard: T | null = null;
   let listener: ObjectListener<T> | null = null;
+  let settling = false;
+  const settle = (): void => {
+    if (!listener || live === heard) return;
+    const previous = heard;
+    heard = live;
+    listener(live, previous);
+  };
   return {
     ref: {
       get current(): T | null {
@@ -180,15 +203,29 @@ function objectRefCell<T>(): ObjectRefCell<T> {
       },
       set current(next: T | null) {
         if (next === live) return;
-        const previous = live;
         live = next;
-        listener?.(next, previous);
+        if (next !== null) {
+          settle();
+        } else if (!settling) {
+          settling = true;
+          queueMicrotask(() => {
+            settling = false;
+            settle();
+          });
+        }
       },
     },
-    listen(next: ObjectListener<T>): () => void {
+    follow(next: ObjectListener<T>): () => void {
       listener = next;
+      heard = null;
+      settle();
       return () => {
-        if (listener === next) listener = null;
+        // A newer listener is not this stop's to clear.
+        if (listener !== next) return;
+        listener = null;
+        const previous = heard;
+        heard = null;
+        if (previous) next(null, previous);
       };
     },
   };

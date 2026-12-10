@@ -69,11 +69,21 @@ registered again, in the commit that changes it, whenever another object
 replaces it: a `key` change, a conditional that renders another element, a
 child the ref is passed to swapping its own element, or R3F rebuilding the
 instance (a new `object` on `<primitive>`, or new `args`). Its row goes when the
-object detaches or the component unmounts. `ref.current` is always the live
-object, so a `useFrame` callback can animate the entity through it. Following
-the object renders nothing, but a `<primitive>` given a new `object` on every
-render, or `args` holding a new object, is rebuilt by R3F on every render and
-registered again each time: create that object once, with `useMemo`.
+component unmounts, or when the object detaches and no object takes its place:
+a detach is heard in a microtask, after the commit that made it. So a ref
+merged with a second one through an inline callback
+(`ref={(mesh) => { ref.current = mesh; otherRef.current = mesh; }}`), which
+React hands `null` and then the same object on every commit, registers nothing
+again. `ref.current` is always the live object, so a `useFrame` callback can
+animate the entity through it. Following the object renders nothing, but a
+`<primitive>` given a new `object` on every render, or `args` holding a new
+object, is rebuilt by R3F on every render and registered again each time:
+create that object once, with `useMemo`.
+
+A registration carries what the entity's component last committed: its
+`state`, and each action's schema and handler. A render that never commits (a
+transition that suspended) reaches neither the row nor a later registration,
+and an action dispatched to the entity runs the handler of the last commit.
 
 Each entity is the element `scene:<sceneId>:<entityId>`. Every action's
 `effect` (`read`, `write` or `destructive`) and `paramSchema` are required.
@@ -181,7 +191,7 @@ const ref = useSceneEntity({
   strings are cut to 256 characters; when a cap cut anything the entry says
   `truncated: true`. Inside a `data-bridge-redact`
   boundary `values` reads `[REDACTED]`, as `kind` and `label` do.
-- A render that changes `state` updates the row in place; it never
+- A commit that changes `state` updates the row in place; it never
   re-registers it. An entity given no `state` serves no `state` in its entry.
 - Once another entity registers the same id, the row is that entity's, and
   the first one's `state` no longer reaches it until the first registers

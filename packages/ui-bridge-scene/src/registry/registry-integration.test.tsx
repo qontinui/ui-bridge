@@ -1,9 +1,19 @@
 /**
- * Registry integration (22): entity rows, the scene component and the `scenes`
+ * Registry integration (25): entity rows, the scene component and the `scenes`
  * snapshot key, in the core registry and through the in-process handlers.
  */
-import { StrictMode, act, useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import {
+  StrictMode,
+  Suspense,
+  act,
+  startTransition,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BoxGeometry, Mesh, MeshBasicMaterial } from 'three';
 import type { UIBridgeRegistry } from '@qontinui/ui-bridge';
 import { POSE_A, TenBoxes } from '../fixtures/ten-boxes';
@@ -109,6 +119,27 @@ function SwappedBox({
   );
 }
 
+/**
+ * Rendered after entity `x`, so its layout effect runs in each commit after
+ * the entity's subtree has attached its mesh: records, per commit, the id the
+ * mesh under the hook ref `into` holds is registered as.
+ */
+function RegisteredInCommit({
+  runtime,
+  into,
+  seen,
+}: {
+  runtime: { current: SceneRuntime | null };
+  into: RefBox;
+  seen: Array<string | null>;
+}) {
+  useLayoutEffect(() => {
+    const mesh = into.current?.current;
+    seen.push(mesh ? (runtime.current?.entityOf(mesh) ?? null) : null);
+  });
+  return null;
+}
+
 /** Entity `x`, whose mesh is rendered only while `show` holds. */
 function ToggledBox({ show, into }: { show: boolean; into: RefBox }) {
   const ref = useSceneEntity<Mesh>({ id: 'x', kind: 'box', label: 'Box x' });
@@ -138,12 +169,84 @@ function SwappingChild({ ref, swap }: { ref: RefObject<Mesh | null>; swap: SwapB
 }
 
 /** Entity `x`, which passes its ref to a child that swaps the mesh under it. */
-function ChildSwappedBox({ into, swap }: { into: RefBox; swap: SwapBox }) {
-  const ref = useSceneEntity<Mesh>({ id: 'x', kind: 'box', label: 'Box x' });
+function ChildSwappedBox({
+  state,
+  into,
+  swap,
+}: {
+  state?: SceneEntityState;
+  into: RefBox;
+  swap: SwapBox;
+}) {
+  const ref = useSceneEntity<Mesh>({ id: 'x', kind: 'box', label: 'Box x', state });
   useLayoutEffect(() => {
     into.current = ref;
   }, [into, ref]);
   return <SwappingChild ref={ref} swap={swap} />;
+}
+
+/** Receives a state setter. */
+type SetStateBox = { current: ((state: SceneEntityState) => void) | null };
+
+/** A promise that never settles: a render that throws it stays suspended. */
+const NEVER = new Promise<void>(() => {});
+
+/** Suspends while `on` holds. */
+function SuspendWhile({ on }: { on: boolean }) {
+  if (on) throw NEVER;
+  return null;
+}
+
+/**
+ * Holds entity `x`'s state, from `{ enabled: true, values: { v: 1 } }`, and
+ * hands its setter to `set`; the entity passes its ref to a child that swaps
+ * the mesh under it. A render of a state whose `v` is 2 suspends.
+ */
+function SuspendingStateBox({
+  set,
+  into,
+  swap,
+}: {
+  set: SetStateBox;
+  into: RefBox;
+  swap: SwapBox;
+}) {
+  const [state, setState] = useState<SceneEntityState>({ enabled: true, values: { v: 1 } });
+  useLayoutEffect(() => {
+    set.current = setState;
+  }, [set]);
+  return (
+    <Suspense fallback={null}>
+      <ChildSwappedBox state={state} into={into} swap={swap} />
+      <SuspendWhile on={state.values?.v === 2} />
+    </Suspense>
+  );
+}
+
+/**
+ * Entity `x`, whose ref is merged with the component's own through an inline
+ * callback: React detaches that callback with `null` and attaches it again,
+ * with the same mesh, on every commit. `into` receives the component's ref,
+ * and `tick` re-renders it.
+ */
+function MergedRefBox({ tick, into }: { tick: number; into: RefBox }) {
+  const ref = useSceneEntity<Mesh>({ id: 'x', kind: 'box', label: 'Box x' });
+  const ownRef = useRef<Mesh | null>(null);
+  useLayoutEffect(() => {
+    into.current = ownRef;
+  }, [into]);
+  return (
+    <mesh
+      ref={(mesh: Mesh | null) => {
+        ref.current = mesh;
+        ownRef.current = mesh;
+      }}
+      userData={{ tick }}
+    >
+      <boxGeometry args={[2, 2, 2]} />
+      <meshBasicMaterial />
+    </mesh>
+  );
 }
 
 /** Entity `x` on a `<primitive>`, which R3F rebuilds under the ref when `object` changes. */
@@ -355,22 +458,23 @@ describe('registry integration', () => {
     expect(enabled(m)).toBe(true);
   });
 
-  it('changes the state of an entity whose mesh was replaced, on the new mesh’s row', async () => {
+  it('carries an entity’s state to the mesh a key change registers, and changes it on that mesh’s row', async () => {
     const runtime: { current: SceneRuntime | null } = { current: null };
     const into: RefBox = { current: null };
     const world = (registry: UIBridgeRegistry, generation: number, state: SceneEntityState) =>
       sceneOf(registry, runtime, <SwappedBox generation={generation} state={state} into={into} />);
     const entry = (m: Mounted) => m.scene().entities.find((e) => e.id === 'x')?.state;
     const enabled = (m: Mounted) => (row(m, 'scene:city:x').state as { enabled?: boolean }).enabled;
-    const m = await mount((registry) => world(registry, 0, { values: { v: 1 } }));
+    const m = await mount((registry) => world(registry, 0, { enabled: false, values: { v: 1 } }));
     mounted.push(m);
     // A keyed swap puts a new mesh under the hook's ref, and the id registers
-    // again, to that mesh.
-    await m.renderer.update(world(m.registry, 1, { values: { v: 1 } }));
+    // again, to that mesh, with the state unchanged: no state change runs the
+    // state effect, so the registration itself carries the state.
+    await m.renderer.update(world(m.registry, 1, { enabled: false, values: { v: 1 } }));
     expect(runtime.current?.entityOf(liveMesh(into))).toBe('x');
-    await m.renderer.update(world(m.registry, 1, { enabled: false, values: { v: 2 } }));
-    expect(entry(m)).toEqual({ enabled: false, values: { v: 2 } });
-    expect(enabled(m)).toBe(false);
+    expect([entry(m), enabled(m)]).toEqual([{ enabled: false, values: { v: 1 } }, false]);
+    await m.renderer.update(world(m.registry, 1, { enabled: true, values: { v: 2 } }));
+    expect([entry(m), enabled(m)]).toEqual([{ enabled: true, values: { v: 2 } }, true]);
   });
 
   it('registers the mesh a key change puts under an entity’s ref, and no longer the one it replaced', async () => {
@@ -392,6 +496,27 @@ describe('registry integration', () => {
       ]).toEqual(['x', null]);
     }
     expect(new Set(meshes).size).toBe(3);
+  });
+
+  it('registers the mesh a key change puts under an entity’s ref in the commit that attaches it', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: RefBox = { current: null };
+    const seen: Array<string | null> = [];
+    const world = (registry: UIBridgeRegistry, generation: number) =>
+      sceneOf(
+        registry,
+        runtime,
+        <>
+          <SwappedBox generation={generation} into={into} />
+          <RegisteredInCommit runtime={runtime} into={into} seen={seen} />
+        </>
+      );
+    const m = await mount((registry) => world(registry, 0));
+    mounted.push(m);
+    seen.length = 0;
+    await m.renderer.update(world(m.registry, 1));
+    // One commit, and in it the id already holds the mesh it attached.
+    expect(seen).toEqual(['x']);
   });
 
   it('removes an entity’s row and scene entry when its mesh detaches, and registers the mesh that attaches next', async () => {
@@ -536,6 +661,55 @@ describe('registry integration', () => {
       'x',
       null,
     ]);
+  });
+
+  it('registers nothing again when a ref merged through an inline callback re-attaches its mesh on each commit', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: RefBox = { current: null };
+    const world = (registry: UIBridgeRegistry, tick: number) =>
+      sceneOf(registry, runtime, <MergedRefBox tick={tick} into={into} />);
+    const m = await mount((registry) => world(registry, 0));
+    mounted.push(m);
+    const mesh = liveMesh(into);
+    expect(runtime.current?.entityOf(mesh)).toBe('x');
+    const scene = runtime.current as SceneRuntime;
+    const registered = vi.spyOn(scene, 'registerEntity');
+    const unregistered = vi.spyOn(scene, 'unregisterEntity');
+    // Each update commits the owner, and React hands the new callback `null`
+    // and then the same mesh: a pair that changes no object.
+    for (const tick of [1, 2, 3]) await m.renderer.update(world(m.registry, tick));
+    expect([registered.mock.calls.length, unregistered.mock.calls.length]).toEqual([0, 0]);
+    expect([liveMesh(into), runtime.current?.entityOf(mesh)]).toEqual([mesh, 'x']);
+    expect(entityX(m)).toEqual({ visible: true, rect: AT_ORIGIN, projectedBounds: AT_ORIGIN });
+  });
+
+  it('registers the mesh a child swaps in with the state its entity committed, not a suspended render’s', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: RefBox = { current: null };
+    const swap: SwapBox = { current: null };
+    const set: SetStateBox = { current: null };
+    const m = await mount((registry) =>
+      sceneOf(registry, runtime, <SuspendingStateBox set={set} into={into} swap={swap} />)
+    );
+    mounted.push(m);
+    const first = liveMesh(into);
+    // A transition to a state whose render suspends: the entity renders that
+    // state, React keeps the committed tree, and the render never commits.
+    await act(async () => {
+      startTransition(() => set.current?.({ enabled: false, values: { v: 2 } }));
+    });
+    // The child swaps the mesh under the ref, in a commit the entity does not
+    // render in.
+    await act(async () => swap.current?.(1));
+    const second = liveMesh(into);
+    expect([runtime.current?.entityOf(second), runtime.current?.entityOf(first)]).toEqual([
+      'x',
+      null,
+    ]);
+    expect([
+      m.scene().entities.find((e) => e.id === 'x')?.state,
+      (row(m, 'scene:city:x').state as { enabled?: boolean }).enabled,
+    ]).toEqual([{ enabled: true, values: { v: 1 } }, true]);
   });
 
   it("keeps the second scene's entry when the first of two scenes on one registry unmounts", async () => {
