@@ -217,7 +217,7 @@ describe('error text never reaches the history; the caller still gets it', () =>
     const answer = await api.execute('executeElementAction', { id: 'dom-go', request: sendKeys });
     expect((answer as { success: boolean }).success).toBe(false);
     expect(JSON.stringify(answer)).toContain(KEYS_SECRET);
-    await expectOnlyCode(api, 'dom-go', KEYS_SECRET, 'INVALID_PARAMS');
+    await expectOnlyCode(api, 'dom-go', KEYS_SECRET, 'UB-ACTION-FAILED');
   });
 
   it('in-process: a sendKeys whose keys echo into its error', async ({ api, handlers }) => {

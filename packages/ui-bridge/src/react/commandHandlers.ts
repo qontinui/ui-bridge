@@ -38,11 +38,7 @@ import { pageSentinelState, resolvePageSentinel } from '../core/page-sentinel';
 import { focusAndReadBack } from '../core/composed-tree';
 import { truncateCodePoints } from '../core/text';
 import { withoutInspectorPanelRecords } from '../core/inspector-panel';
-import {
-  buildKeyboardEventInit,
-  normalizeKeyDescriptors,
-  type KeyDescriptor,
-} from '../core/key-events';
+import { buildKeyboardEventInit, normalizeKeyDescriptors } from '../core/key-events';
 import {
   computeSnapshotSignature,
   evaluateSnapshotFreshness,
@@ -71,10 +67,15 @@ import { computeFingerprint, extractSourceLocation } from '../debug/error-finger
 import { hasNestedQuantifiers, getDefaultParamValidationMode } from '../core/param-schema';
 import { gateActionParams, type ParamGateRefusal } from '../core/param-gate';
 import {
+  applyKeyToTextField,
   forcedHoverTiming,
   readHandlerErrorEnvelope,
   DefaultActionExecutor,
   requestFormSubmit,
+  SELECT_VALUE_REQUIRED_MESSAGE,
+  SEND_KEYS_KEYS_REQUIRED_MESSAGE,
+  SET_VALUE_REQUIRED_MESSAGE,
+  typeTextRequiredMessage,
 } from '../control/action-executor';
 import {
   MAX_ACTION_WAIT_TIMEOUT_MS,
@@ -115,6 +116,8 @@ import type {
   MouseAction,
 } from '../control/types';
 import { autocompleteSelect, comboboxSelect } from '../control/combobox-select';
+import { selectNativeOptions } from '../control/native-select';
+import { findScrollToElement } from '../control/scroll-to-element';
 import {
   checkArm,
   clearArm,
@@ -140,6 +143,7 @@ import {
   type GeometryRegisteredElement,
 } from '../core/geometry-element';
 import { performDragSequence } from '../control/drag-sequence';
+import { elementActionParams } from '../control/element-action-params';
 import { pageScrollContainer, pageViewportContext } from '../control/page-scroll-container';
 import {
   NO_SCROLL_EFFECT,
@@ -198,7 +202,7 @@ import {
   type WaitForElementState,
   type ElementSnapshot,
 } from '../ai/wait-for-element';
-import { isTypedWithKeys } from '../core/element-kind';
+import { isTypedWithKeys, textEntryControl } from '../core/element-kind';
 import { buildActionFailureDetails, mapInternalErrorCode } from '../diagnostics';
 import { describeUnknownAction, unknownActionContext } from '../control/actionVocabulary';
 import { devControlsDisabledResponse, devControlsEnabled } from '../core/dev-controls';
@@ -1753,31 +1757,31 @@ async function buildRelayChangeTracker(
         { instruction, skipSettle: true },
         bridgeNow()
       )) as NLActionResponse,
-    // The `executeElementAction` arm reads BOTH request shapes: the flat keys
-    // (`request.text`, `request.value`, `request.clear`, `request.fromSnapshotId`)
-    // and the nested bag (`request.params` — every registered custom action's
-    // handler argument, and the built-in `sendKeys` / `scroll` /
-    // `scrollIntoView` / `rightClick` / `middleClick` / `select.byLabel` reads).
-    // Carrying only the flat spread handed a custom action `undefined`, so
-    // send both. The flat spread is deliberate: it is how `text` / `value` /
-    // `clear` reach the built-ins and how a `fromSnapshotId` param reaches the
-    // stale-snapshot gate on this path. `params` is written after the spread
-    // so a param of that name cannot replace the bag, and `action` last so a
-    // param of that name cannot retarget the verb.
-    executeElementAction: async (elementId, request) =>
-      executeCommand(
+    // The action goes to the `executeElementAction` arm in the documented
+    // spelling: `action`, and the params bag whole. Every arm reads `params`
+    // (`../control/element-action-params`), and a registered custom action's
+    // handler receives the bag itself, so nothing else needs to be at the
+    // request root. Nothing is spread there either, so a param named `params`
+    // cannot replace the bag and a param named `action` cannot retarget the
+    // verb. `fromSnapshotId` arrives at the root already, lifted out of the
+    // bag by ChangeTracker itself (`../ai/change-tracker`), and is passed on.
+    executeElementAction: async (elementId, request) => {
+      return executeCommand(
         'executeElementAction',
         {
           id: elementId,
           request: {
-            ...request.params,
-            ...(request.params !== undefined ? { params: request.params } : {}),
             action: request.action,
+            ...(request.params !== undefined ? { params: request.params } : {}),
+            ...(request.fromSnapshotId !== undefined
+              ? { fromSnapshotId: request.fromSnapshotId }
+              : {}),
           },
           skipSettle: true,
         },
         bridgeNow()
-      ),
+      );
+    },
     // The same tracker the idle detector listens on, minus relay traffic.
     subscribeNetworkEvents: (callback) =>
       network.onEvent((event) =>
@@ -2325,10 +2329,15 @@ export async function executeCommand(
           ELEMENT_ACTION_PAYLOAD_SHAPE
         );
       }
-      const { id, request } = parsed;
+      const { id } = parsed;
+      // Every arm below reads `params` only: the request's `params` with its
+      // flat root fields folded in, the same way as on the HTTP executor
+      // (`../control/element-action-params`). A new object, so the caller's
+      // request is never written to.
+      const request = { ...parsed.request, params: elementActionParams(parsed.request) };
       // `waitOptions` is checked here, before anything reads it: the request's
       // fields reach this case as sent, and the shared wait takes a typed value.
-      const waitOptionsReading = readWaitOptions(request.waitOptions, {
+      const waitOptionsReading = readWaitOptions(parsed.request.waitOptions, {
         maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS,
       });
       if (!waitOptionsReading.ok) {
@@ -2692,15 +2701,18 @@ export async function executeCommand(
             const sivParams = request.params as
               | { smooth?: boolean; block?: ScrollLogicalPos; inline?: ScrollLogicalPos }
               | undefined;
-            const sivBehavior =
-              sivParams?.smooth !== false ? ('smooth' as const) : ('auto' as const);
+            // `smooth` is read as the executor reads it: truthy is smooth,
+            // anything else (unset included) instant. This door read
+            // `smooth !== false`, so an unset `smooth` scrolled smoothly here
+            // and instantly over the executor.
+            const sivSmooth = Boolean(sivParams?.smooth);
             const sivBlock = sivParams?.block || 'center';
             const sivInline = sivParams?.inline || 'nearest';
             // Measured against the element's scroll containers, not the window
             // alone, then re-read after the native call (which can be a real
             // no-op, e.g. under an `overflow:hidden` ancestor).
             const siv = await scrollIntoViewVerified(dom, {
-              smooth: sivBehavior === 'smooth',
+              smooth: sivSmooth,
               block: sivBlock,
               inline: sivInline,
             });
@@ -2726,6 +2738,8 @@ export async function executeCommand(
                   amount?: number;
                   deltaY?: number;
                   deltaX?: number;
+                  position?: { x: number; y: number };
+                  toElement?: string;
                   smooth?: boolean;
                 }
               | undefined;
@@ -2766,23 +2780,54 @@ export async function executeCommand(
               scrollTop: scrollTarget.scrollTop,
               scrollLeft: scrollTarget.scrollLeft,
             };
-            let dx: number;
-            let dy: number;
-            if (scrollParams?.deltaY !== undefined || scrollParams?.deltaX !== undefined) {
-              // deltaY/deltaX use wheel-event semantics: positive = down/right, negative = up/left.
-              dx = scrollParams.deltaX ?? 0;
-              dy = scrollParams.deltaY ?? 0;
+            // The params are read in the order the executor's `performScroll`
+            // reads them: `toElement`, else `position`, else `deltaX` /
+            // `deltaY`, else `direction` and `amount` (100 when unset or 0). This
+            // door used to ignore `toElement` and `position`, and scrolled 300 for
+            // an unset `amount`.
+            let revealed = false;
+            if (scrollParams?.toElement) {
+              const lookup = findScrollToElement(scrollParams.toElement);
+              if (!lookup.ok)
+                return refuse(
+                  createActionFailure(id, 'UB-ACTION-FAILED', lookup.message, startTime)
+                );
+              const r = await scrollIntoViewVerified(lookup.target, {
+                smooth: behavior === 'smooth',
+                block: 'start',
+              });
+              revealed = r.alreadyVisible || r.scrolled;
             } else {
-              const direction = scrollParams?.direction || 'down';
-              const amount = scrollParams?.amount || 300;
-              dx = direction === 'right' ? amount : direction === 'left' ? -amount : 0;
-              dy = direction === 'down' ? amount : direction === 'up' ? -amount : 0;
+              if (scrollParams?.position) {
+                scrollTarget.scrollTo({
+                  left: scrollParams.position.x,
+                  top: scrollParams.position.y,
+                  behavior,
+                });
+              } else {
+                let dx: number;
+                let dy: number;
+                if (scrollParams?.deltaY !== undefined || scrollParams?.deltaX !== undefined) {
+                  // deltaY/deltaX use wheel-event semantics: positive = down/right, negative = up/left.
+                  dx = scrollParams.deltaX ?? 0;
+                  dy = scrollParams.deltaY ?? 0;
+                } else {
+                  const direction = scrollParams?.direction || 'down';
+                  const amount = scrollParams?.amount || 100;
+                  dx = direction === 'right' ? amount : direction === 'left' ? -amount : 0;
+                  dy = direction === 'down' ? amount : direction === 'up' ? -amount : 0;
+                }
+                scrollTarget.scrollBy({ left: dx, top: dy, behavior });
+              }
             }
-            scrollTarget.scrollBy({ left: dx, top: dy, behavior });
-            // Use setTimeout instead of requestAnimationFrame — rAF doesn't fire
-            // when the tab is backgrounded, which causes SSE relay timeouts.
-            // scrollBy with behavior:'auto' is synchronous, so a minimal yield suffices.
-            // Smooth scrolls animate: wait (bounded) for the position to settle.
+            // After every branch, `toElement` included, as the executor waits:
+            // a smooth scroll can still be moving the container after the
+            // target's own settle, and `scrollInfo.after` must not be read
+            // mid-scroll. Use setTimeout instead of requestAnimationFrame —
+            // rAF doesn't fire when the tab is backgrounded, which causes SSE
+            // relay timeouts. scrollBy with behavior:'auto' is synchronous, so
+            // a minimal yield suffices; a smooth scroll waits (bounded) for the
+            // position to settle.
             await settleScroll(
               () => `${scrollTarget.scrollTop}:${scrollTarget.scrollLeft}`,
               behavior === 'smooth'
@@ -2794,8 +2839,9 @@ export async function executeCommand(
             const scrollChanged =
               before.scrollTop !== after.scrollTop || before.scrollLeft !== after.scrollLeft;
             const scrollInfo = { before, after, changed: scrollChanged };
-            if (!scrollChanged) {
-              // Not scrollable that way, or already at the boundary: nothing moved.
+            if (!scrollChanged && !revealed) {
+              // Not scrollable that way, or already at the boundary: nothing
+              // moved, and no `toElement` was brought into view.
               return createNoScrollEffectFailure(
                 id,
                 'scroll had no effect: the scroll position did not change (the target is not ' +
@@ -2827,8 +2873,21 @@ export async function executeCommand(
             const arm = typeArm(dom);
             if (!arm.ok)
               return refuse(createKindRefusalFailure(id, request.action, arm, startTime));
-            const text = (request.params?.text as string) || request.text || '';
-            arm.apply(text, Boolean(request.params?.clear || request.clear));
+            // No `text` string is refused, as on the executor and with its
+            // message: typing '' in its place answered success and wrote nothing.
+            const text = request.params?.text;
+            if (typeof text !== 'string')
+              return refuse(
+                createActionFailure(
+                  id,
+                  'UB-ACTION-FAILED',
+                  typeTextRequiredMessage(request.params),
+                  startTime
+                )
+              );
+            // Cleared first only on `clear === true`, as on the executor: a
+            // truthy `"true"` or `1` used to clear here and append there.
+            arm.apply(text, request.params?.clear === true);
             break;
           }
           case 'clear': {
@@ -2844,7 +2903,15 @@ export async function executeCommand(
             const arm = setValueArm(dom);
             if (!arm.ok)
               return refuse(createKindRefusalFailure(id, request.action, arm, startTime));
-            arm.apply(request.value || (request.params?.value as string) || '');
+            // No `value` is refused, as on the executor and with its message:
+            // writing '' in its place answered success.
+            const value = request.params?.value as string | null | undefined;
+            // `null` is no value: written, it became `''`.
+            if (value === undefined || value === null)
+              return refuse(
+                createActionFailure(id, 'UB-ACTION-FAILED', SET_VALUE_REQUIRED_MESSAGE, startTime)
+              );
+            arm.apply(value);
             break;
           }
           case 'autocomplete': {
@@ -2856,7 +2923,7 @@ export async function executeCommand(
               return refuse(
                 createActionFailure(
                   id,
-                  'INVALID_PARAMS',
+                  'UB-ACTION-FAILED',
                   'Autocomplete action requires searchText parameter',
                   startTime
                 )
@@ -2875,9 +2942,33 @@ export async function executeCommand(
             const arm = selectArm(dom);
             if (!arm.ok)
               return refuse(createKindRefusalFailure(id, request.action, arm, startTime));
+            // No `value` is refused before either arm, as on the executor and
+            // with its message: a native <select> used to be set to '' and
+            // answer success.
+            if (request.params?.value === undefined || request.params.value === null)
+              return refuse(
+                createActionFailure(
+                  id,
+                  'UB-ACTION-FAILED',
+                  SELECT_VALUE_REQUIRED_MESSAGE,
+                  startTime
+                )
+              );
             if (arm.arm === 'native') {
-              arm.control.value = request.value || '';
-              arm.control.dispatchEvent(new Event('change', { bubbles: true }));
+              // The executor's native arm (`control/native-select`): this door
+              // used to set `.value` from `value` alone, ignoring `byLabel`,
+              // `additive` and an array value, and fired `change` without
+              // `input`. A value no option matches is refused before anything
+              // changes, with the executor's message.
+              const outcome = selectNativeOptions(arm.control, {
+                value: request.params.value,
+                byLabel: request.params.byLabel,
+                additive: request.params.additive,
+              });
+              if (!outcome.ok)
+                return refuse(
+                  createActionFailure(id, 'UB-ACTION-FAILED', outcome.message, startTime)
+                );
             } else {
               // A Radix/shadcn `<SelectTrigger>` is a `<button role="combobox">`.
               // The snapshot reports it as `role: "combobox"`, and the HTTP
@@ -2886,7 +2977,7 @@ export async function executeCommand(
               // payload advertised a contract only one of the two action paths
               // honoured. Both now call one implementation.
               const outcome = await comboboxSelect(dom, {
-                value: (request.value ?? (request.params?.value as string)) as string,
+                value: request.params?.value as string,
                 byLabel: request.params?.byLabel as boolean | undefined,
               });
               if (!outcome.ok) {
@@ -2935,26 +3026,42 @@ export async function executeCommand(
           }
           case 'sendKeys': {
             const rawKeys = request.params?.keys;
-            // Normalize an array through the ONE shared key grammar before
-            // anything is dispatched: a bare string is shorthand for
-            // `{ key }`, and any other malformed element fails the action.
-            // This loop used to `continue` past an element with no usable
-            // `key`, so `keys: [42]` dispatched nothing and reported success.
-            let arrayKeys: KeyDescriptor[] | undefined;
-            if (Array.isArray(rawKeys)) {
-              const normalized = normalizeKeyDescriptors(rawKeys);
-              if (!normalized.ok)
-                return refuse(
-                  createActionFailure(
-                    id,
-                    'INVALID_PARAMS',
-                    `sendKeys: ${normalized.error}`,
-                    startTime
-                  )
-                );
-              arrayKeys = normalized.keys;
-            }
+            // A non-empty `keys` array is the one spelling, as on the
+            // executor and with its message, refused before anything is
+            // dispatched. This door used to type a string `keys` (or a `text`)
+            // character by character, so `keys: "Enter"` typed E-n-t-e-r here
+            // while the array element "Enter" is the Enter key on both doors.
+            if (!Array.isArray(rawKeys) || rawKeys.length === 0 || request.params?.text != null)
+              return refuse(
+                createActionFailure(
+                  id,
+                  'UB-ACTION-FAILED',
+                  SEND_KEYS_KEYS_REQUIRED_MESSAGE,
+                  startTime
+                )
+              );
+            // Normalize through the ONE shared key grammar before anything is
+            // dispatched: a bare string element is shorthand for `{ key }`,
+            // and any other malformed element fails the action. This loop
+            // used to `continue` past an element with no usable `key`, so
+            // `keys: [42]` dispatched nothing and reported success.
+            const normalized = normalizeKeyDescriptors(rawKeys);
+            if (!normalized.ok)
+              return refuse(
+                createActionFailure(
+                  id,
+                  'UB-ACTION-FAILED',
+                  `sendKeys: ${normalized.error}`,
+                  startTime
+                )
+              );
             dom.focus();
+            const keyDelay = (request.params?.delay as number | undefined) || 0;
+            // A key edits the value of a text field only, with the helper the
+            // executor's sendKeys uses (`applyKeyToTextField`): this door used
+            // to dispatch the key events alone, so the value never changed.
+            // Every element still receives the key events.
+            const field = textEntryControl(dom);
             // Helper: determine if a key should produce a keypress event.
             // Only printable characters (single char, no ctrl/alt/meta modifiers) generate keypress.
             const shouldKeypress = (
@@ -2962,73 +3069,37 @@ export async function executeCommand(
               mods: { ctrl?: boolean; alt?: boolean; meta?: boolean }
             ) => key.length === 1 && !mods.ctrl && !mods.alt && !mods.meta;
 
-            // Both arms build their events with the ONE shared builder in
-            // `core/key-events`, which supplies `code` and the legacy
-            // `keyCode`/`which`/`charCode` fields. Hand-rolled inits here used
-            // to omit all four, so an app handler reading `e.keyCode` saw 0
-            // and the dispatch reached nothing.
-            if (arrayKeys) {
-              // Spec-compliant: array of KeyboardAction objects [{key: "a", modifiers?: {...}}, ...]
-              // or key-name strings, already normalized above.
-              for (const { key, modifiers } of arrayKeys) {
-                const mods = modifiers || {};
+            // The events come from the ONE shared builder in `core/key-events`,
+            // which supplies `code` and the legacy `keyCode`/`which`/`charCode`
+            // fields. Hand-rolled inits here used to omit all four, so an app
+            // handler reading `e.keyCode` saw 0 and the dispatch reached
+            // nothing.
+            for (const { key, modifiers } of normalized.keys) {
+              const mods = modifiers || {};
+              dom.dispatchEvent(
+                new KeyboardEvent('keydown', buildKeyboardEventInit(key, mods, 'keydown'))
+              );
+              if (shouldKeypress(key, mods)) {
                 dom.dispatchEvent(
-                  new KeyboardEvent('keydown', buildKeyboardEventInit(key, mods, 'keydown'))
-                );
-                if (shouldKeypress(key, mods)) {
-                  dom.dispatchEvent(
-                    new KeyboardEvent('keypress', buildKeyboardEventInit(key, mods, 'keypress'))
-                  );
-                }
-                dom.dispatchEvent(
-                  new KeyboardEvent('keyup', buildKeyboardEventInit(key, mods, 'keyup'))
+                  new KeyboardEvent('keypress', buildKeyboardEventInit(key, mods, 'keypress'))
                 );
               }
-            } else {
-              // Legacy: string of characters (from text param or keys-as-string)
-              const text =
-                (typeof rawKeys === 'string' ? rawKeys : (request.params?.text as string)) || '';
-              for (const char of text) {
-                dom.dispatchEvent(
-                  new KeyboardEvent('keydown', buildKeyboardEventInit(char, {}, 'keydown'))
-                );
-                if (shouldKeypress(char, {})) {
-                  dom.dispatchEvent(
-                    new KeyboardEvent('keypress', buildKeyboardEventInit(char, {}, 'keypress'))
-                  );
-                }
-                dom.dispatchEvent(
-                  new KeyboardEvent('keyup', buildKeyboardEventInit(char, {}, 'keyup'))
-                );
-              }
+              if (field) applyKeyToTextField(field, key, mods);
+              dom.dispatchEvent(
+                new KeyboardEvent('keyup', buildKeyboardEventInit(key, mods, 'keyup'))
+              );
+              // `delay` ms after each key, read as the executor's sendKeys
+              // reads it. This door did not read `delay` and sent every key at
+              // once.
+              if (keyDelay > 0) await new Promise((r) => setTimeout(r, keyDelay));
             }
             break;
           }
           case 'drag': {
-            // Accept params from either request.params or the request root (flat format)
-            const req = request as unknown as Record<string, unknown>;
-            const dragParams = {
-              ...(req.params as Record<string, unknown> | undefined),
-              ...Object.fromEntries(
-                [
-                  'targetPosition',
-                  'target',
-                  'targetId',
-                  'targetOffset',
-                  'sourceOffset',
-                  'steps',
-                  'stepDelay',
-                  'holdDelay',
-                  'releaseDelay',
-                  'html5',
-                ]
-                  .filter((k) => req[k] !== undefined)
-                  .map((k) => [k, req[k]])
-              ),
-            } as DragAction & { targetId?: string };
-            const { targetId, ...dragOptions } = dragParams;
-            const dragTarget =
-              dragOptions.target ?? (targetId ? { elementId: targetId } : undefined);
+            // The flat root fields are already in `params`, folded the same
+            // way as on the executor; the target is `target` alone, as there.
+            const dragOptions = (request.params ?? {}) as DragAction;
+            const dragTarget = dragOptions.target;
             // A geometry drop target has no node to drop onto (its `element`
             // is the host canvas): refused before anything is dispatched, as
             // the executor refuses it. The target is resolved only when no
@@ -3054,11 +3125,7 @@ export async function executeCommand(
             // HTML5 events this path always sent.
             await performDragSequence(
               dom as HTMLElement,
-              {
-                ...dragOptions,
-                target: dragTarget,
-                html5: dragOptions.html5 ?? true,
-              },
+              { ...dragOptions, html5: dragOptions.html5 ?? true },
               (t) => {
                 if (t.elementId) {
                   const registered = getElement(t.elementId)?.element as HTMLElement | undefined;
