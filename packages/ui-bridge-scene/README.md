@@ -675,11 +675,14 @@ refused `entity_unmeasured` (see [Clicking an entity](#clicking-an-entity)).
 `three.js`'s own `visible = false` still reads `hidden`. A changed declaration
 re-registers the row. `registerEntity` takes the same `gpuDriven` option.
 
-**Readback is the arbiter.** It draws the scene with and without the entity,
-shaders and all, so it answers whether the entity drew in its projected
-region, wherever the GPU moved it. A declared entity makes no visibility
-claim, so `drawn` then reads `unknown` with `no-visibility-claim` rather than
-`disagrees`.
+**Readback is the arbiter of the region it reads.** It draws the scene with and
+without the entity, shaders and all, and compares the pixels inside the
+entity's `projectedBounds`: for a GPU-moved entity that is the CPU geometry's
+region, so `differs: false` says the entity drew nothing there, not that it drew
+nothing at all. Where a GPU-moved entity was drawn is not something any reading
+answers today; that is the id-buffer pass below. A declared entity makes no
+visibility claim, so `drawn` then reads `unknown` with `no-visibility-claim`
+rather than `disagrees`.
 
 **Why there is no id-buffer pass yet.** One render of every entity's id into
 a buffer, read back once, would answer where every entity was drawn, GPU-moved
