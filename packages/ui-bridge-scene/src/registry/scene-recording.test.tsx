@@ -584,4 +584,73 @@ describe('recording a scene — gpuDriven entities', () => {
       'scene:rig:shader-moved',
     ]);
   });
+
+  it('R3: records a click over its CPU place with the ground behind as the host', async () => {
+    // The ground is no registered entity, so the click falls back to the host.
+    const canvas = await mountRig(
+      <>
+        <ShaderBox />
+        <Ground />
+      </>,
+      'shader-moved'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    clickAt(canvas, { x: 400, y: 400 });
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual(['rig-canvas']);
+  });
+
+  it('R3 control: records the same click as the box undeclared', async () => {
+    const canvas = await mountRig(
+      <>
+        <ShaderBox gpuDriven={false} />
+        <Ground />
+      </>,
+      'shader-moved'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    clickAt(canvas, { x: 400, y: 400 });
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual([
+      'scene:rig:shader-moved',
+    ]);
+  });
+
+  it("R4: records the SDK's click on the entity behind a declared entity as that entity", async () => {
+    await mountRig(
+      <>
+        <ShaderBox />
+        <Box id="behind" position={[0, 0, -4]} />
+      </>,
+      'behind'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    const res = await createActionExecutor(mounted!.registry).executeAction('scene:rig:behind', {
+      action: 'click',
+    });
+    expect(res.success).toBe(true);
+
+    expect((await session.stop()).map((r) => r.targetElementId)).toEqual(['scene:rig:behind']);
+  });
+
+  it("R4 control: refuses the SDK's click on the same entity behind the box undeclared, and records nothing", async () => {
+    await mountRig(
+      <>
+        <ShaderBox gpuDriven={false} />
+        <Box id="behind" position={[0, 0, -4]} />
+      </>,
+      'behind'
+    );
+    const session = recorder(mounted!);
+    await session.start();
+    const res = await createActionExecutor(mounted!.registry).executeAction('scene:rig:behind', {
+      action: 'click',
+    });
+    expect(res.success).toBe(false);
+
+    expect(await session.stop()).toEqual([]);
+  });
 });

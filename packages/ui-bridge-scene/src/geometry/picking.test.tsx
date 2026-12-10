@@ -190,4 +190,61 @@ describe('picking through a gpuDriven entity', () => {
     const answer = await invoke(mounted, 'scene:city', 'pick', { x: 400, y: 400 });
     expect(answer.result).toEqual({ entityId: 'shader-moved', distance: 5, point: [0, 0, 1] });
   });
+
+  // Ownership is the nearest registered entity's: a declared group's own mesh
+  // (a pane at z = 2, 3.95 from the camera) is passed through to the
+  // undeclared entity inside it, which still answers.
+  it("P4: passes a declared group's own mesh through to an undeclared entity inside it", async () => {
+    mounted = await mountRig(
+      <GroupEntity id="crowd" gpuDriven>
+        <mesh name="crowd-pane" position={[0, 0, 2]}>
+          <boxGeometry args={[4, 4, 0.1]} />
+          <meshBasicMaterial />
+        </mesh>
+        <Box id="inner" />
+      </GroupEntity>
+    );
+    const answer = await invoke(mounted, 'scene:city', 'pick', { x: 400, y: 400 });
+    expect(answer.result).toEqual({ entityId: 'inner', distance: 5, point: [0, 0, 1] });
+  });
+
+  it("P4 control: answers the group's own mesh, the group undeclared", async () => {
+    mounted = await mountRig(
+      <GroupEntity id="crowd" gpuDriven={false}>
+        <mesh name="crowd-pane" position={[0, 0, 2]}>
+          <boxGeometry args={[4, 4, 0.1]} />
+          <meshBasicMaterial />
+        </mesh>
+        <Box id="inner" />
+      </GroupEntity>
+    );
+    const answer = await invoke(mounted, 'scene:city', 'pick', { x: 400, y: 400 });
+    expect(answer.result).toEqual({ entityId: 'crowd', distance: 3.95, point: [0, 0, 2.05] });
+  });
+
+  it('P4: passes a declared child of an undeclared group through to the entity behind', async () => {
+    mounted = await mountRig(
+      <>
+        <GroupEntity id="crowd">
+          <ShaderBox />
+        </GroupEntity>
+        <Box id="behind" position={[0, 0, -4]} />
+      </>
+    );
+    const answer = await invoke(mounted, 'scene:city', 'pick', { x: 400, y: 400 });
+    expect(answer.result).toEqual({ entityId: 'behind', distance: 9, point: [0, 0, -3] });
+  });
+
+  it('P4 control: answers the same child of the group undeclared', async () => {
+    mounted = await mountRig(
+      <>
+        <GroupEntity id="crowd">
+          <ShaderBox gpuDriven={false} />
+        </GroupEntity>
+        <Box id="behind" position={[0, 0, -4]} />
+      </>
+    );
+    const answer = await invoke(mounted, 'scene:city', 'pick', { x: 400, y: 400 });
+    expect(answer.result).toEqual({ entityId: 'shader-moved', distance: 5, point: [0, 0, 1] });
+  });
 });
