@@ -44,20 +44,22 @@ const MESSAGES: Array<[handler: string, message: Record<string, unknown>]> = [
 ];
 
 describe('UIBridgeWSHandler — a message whose handler is absent', () => {
-  it.each(MESSAGES)('%s: answers a failed response naming the handler', async (name, message) => {
-    const handler = new UIBridgeWSHandler({}, { log: () => {} });
-    const ws = fakeWs();
-    handler.handleConnection(ws);
-    const before = ws.sent.length;
-    ws.onmessage!({ data: JSON.stringify({ id: 'm1', ...message }) });
-    await settle();
-    const replies: unknown[] = ws.sent.slice(before).map((raw): unknown => JSON.parse(raw));
-    expect(replies).toEqual([
-      expect.objectContaining({
-        type: 'response',
-        requestId: 'm1',
-        payload: { success: false, error: `${name} handler not available` },
-      }),
-    ]);
+  it('answers a failed response naming the absent handler, for every handler-backed message', async () => {
+    for (const [name, message] of MESSAGES) {
+      const handler = new UIBridgeWSHandler({}, { log: () => {} });
+      const ws = fakeWs();
+      handler.handleConnection(ws);
+      const before = ws.sent.length;
+      ws.onmessage!({ data: JSON.stringify({ id: 'm1', ...message }) });
+      await settle();
+      const replies: unknown[] = ws.sent.slice(before).map((raw): unknown => JSON.parse(raw));
+      expect(replies, name).toEqual([
+        expect.objectContaining({
+          type: 'response',
+          requestId: 'm1',
+          payload: { success: false, error: `${name} handler not available` },
+        }),
+      ]);
+    }
   });
 });
