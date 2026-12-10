@@ -210,7 +210,19 @@ describe('gpuDriven', () => {
     };
     mounted = await mount(rig(<ShaderBox />), belowTheFold);
     const e = entity(mounted, 'shader-moved');
-    expect([e.visibility, e.visibilityMethod, e.gpuDriven]).toEqual(['unmeasured', 'none', true]);
+    expect([e.visibility, e.visibilityMethod, e.gpuDriven, e.projectedBounds]).toEqual([
+      'unmeasured',
+      'none',
+      true,
+      // The CPU geometry's projection, carried below the fold with the canvas.
+      { x: 320, y: 2320, width: 160, height: 160 },
+    ]);
+    const state = mounted.registry.getElement('scene:rig:shader-moved')?.getState();
+    expect([state?.visible, state?.inViewport, state?.visibilityReason]).toEqual([
+      false,
+      false,
+      'unmeasured',
+    ]);
     // The control: undeclared, the same box reads offscreen by the viewport.
     await mounted.renderer.unmount();
     mounted = await mount(rig(<ShaderBox gpuDriven={false} />), belowTheFold);
