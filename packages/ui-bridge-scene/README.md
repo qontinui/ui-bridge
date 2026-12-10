@@ -394,7 +394,9 @@ target too. It answers the camera, the entity's `projectedBounds` and
 `visibility` afterwards (framing does not move what stands in front of it),
 and `fills`: `false` when the near plane stopped the camera before the bounds
 reached the inset. It refuses `entity_not_found`, `entity_hidden`,
-`entity_has_no_bounds` (nothing drawn to frame) and `entity_exceeds_frustum`
+`entity_has_no_bounds` (no visible CPU geometry of its own to frame; a
+[`gpuDriven`](#gpu-driven-geometry) child entity's does not count) and
+`entity_exceeds_frustum`
 (no distance between the near and far planes holds the entity).
 
 ```ts
@@ -694,7 +696,7 @@ child of an undeclared group is not that group's surface, nor part of its
 `projectedBounds` (or of what `camera.frame` frames). Where the entity is
 actually drawn, a click is attributed to whatever the ray meets there, until the
 id-buffer pass below. So an entity whose shader barely moves it (a waving flag)
-is never picked at its CPU place either; leave the flag off where raycast
+is never picked at its CPU place either; leave `gpuDriven` off where raycast
 picking is close enough.
 
 **Readback is the arbiter of the region it reads.** It draws the scene with and

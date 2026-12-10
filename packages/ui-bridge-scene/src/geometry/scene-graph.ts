@@ -105,11 +105,12 @@ export function updateWorld(scene: Object3D, camera: Camera): void {
  * nearest first. Only what the camera renders counts: the camera's layers,
  * and nothing nearer than its near plane.
  *
- * `raycaster` is reused when given. `drawnElsewhere`, when given, names
+ * `raycaster` is reused when given. `drawnElsewhere` is required: it names
  * geometry that is not drawn where the CPU has it (the CPU geometry of an
- * entity the app declared `gpuDriven`): its hits are dropped, so the ray
+ * entity the app declared `gpuDriven`), whose hits are dropped, so the ray
  * passes through it to the next surface. No reader sees it as a surface: it
- * occludes nothing and is never picked.
+ * occludes nothing and is never picked. A caller with no runtime to ask passes
+ * `() => false`.
  */
 export function castThrough(
   scene: Object3D,
@@ -120,7 +121,7 @@ export function castThrough(
   {
     raycaster = new Raycaster(),
     drawnElsewhere,
-  }: { raycaster?: Raycaster; drawnElsewhere?: (object: Object3D) => boolean } = {}
+  }: { raycaster?: Raycaster; drawnElsewhere: (object: Object3D) => boolean }
 ): Intersection[] {
   const ndc = new Vector2((sx / frame.width) * 2 - 1, -((sy / frame.height) * 2 - 1));
   raycaster.setFromCamera(ndc, camera);
@@ -135,6 +136,9 @@ export function castThrough(
     raycaster.near = 0;
     raycaster.far = far - near;
   }
+  // `?.` on a required predicate is deliberate: the domain_spec claim
+  // `scene-gpu-driven-geometry-is-not-a-surface-for-other-rays` anchors on
+  // this exact text.
   return raycaster
     .intersectObject(scene, true)
     .filter((hit) => isSurface(hit.object) && !drawnElsewhere?.(hit.object));

@@ -279,7 +279,7 @@ export function cameraFrameActions(ctx: SceneCameraFrameContext): SceneComponent
         if (!box) {
           throw new SceneActionRefusal(
             'entity_has_no_bounds',
-            `entity "${entityId}" draws no visible geometry, so there is nothing to frame`,
+            `entity "${entityId}" has no visible CPU geometry of its own to frame (a gpuDriven child entity's does not count)`,
             { entityId }
           );
         }

@@ -52,9 +52,12 @@ export function pickAt(
   options: {
     throughMarked?: boolean;
     aimed?: { entityId: string; owns: (object: Object3D) => boolean };
-    /** Geometry not drawn where the CPU has it (`castThrough`): passed through. */
-    drawnElsewhere?: (object: Object3D) => boolean;
-  } = {}
+    /**
+     * Geometry not drawn where the CPU has it (`castThrough`): passed through.
+     * Required; a caller with no runtime to ask passes `() => false`.
+     */
+    drawnElsewhere: (object: Object3D) => boolean;
+  }
 ): PickResult {
   const sx = x - frame.left;
   const sy = y - frame.top;
