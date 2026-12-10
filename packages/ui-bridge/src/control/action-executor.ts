@@ -71,7 +71,8 @@ import type { BrowserEventCapture } from '../debug/browser-capture';
 import { classifyEvent, filterBySeverity } from '../debug/error-severity';
 import { computeFingerprint, extractSourceLocation } from '../debug/error-fingerprint';
 import { fillSingleField } from './fill-form';
-import { readLiveValue } from './value-mutation';
+import { selectNativeOptions } from './native-select';
+import { findScrollToElement } from './scroll-to-element';
 import { autocompleteSelect, comboboxSelect } from './combobox-select';
 import {
   canonicalLabelFromName,
@@ -130,6 +131,7 @@ import {
   NON_PRINTABLE_KEYS,
   buildKeyboardEventInit,
   normalizeKeyDescriptors,
+  type KeyModifiers,
 } from '../core/key-events';
 import {
   verdictFromState,
@@ -175,6 +177,8 @@ import type { SemanticSnapshotManager } from '../ai/semantic-snapshot';
 import type { SemanticSnapshot } from '../ai/types';
 import type { ComponentSignatureArms, SignatureLookup } from './effect-signatures';
 import { performDragSequence } from './drag-sequence';
+import { elementActionParams } from './element-action-params';
+import { readLiveValue, resetValueTracker, setNativeValue } from './value-mutation';
 import {
   describeUnknownAction,
   unknownActionContext,
@@ -734,6 +738,108 @@ function placeCaret(
 ): void {
   if (caret.settable) field.selectionStart = field.selectionEnd = at;
 }
+
+/**
+ * A key's edit to a text field's value: written through the native prototype
+ * setter, with React's `_valueTracker` reset to the value before the edit
+ * (`./value-mutation.ts`, the path `type` and `setValue` take), so the
+ * `input` event that follows reaches a React-controlled input's `onChange`.
+ * An assignment to `field.value` went through the instance setter React
+ * installs, which updated the tracker too, so React saw no change and put its
+ * own value back.
+ */
+function writeKeyEdit(field: HTMLInputElement | HTMLTextAreaElement, next: string): void {
+  // Raw live read: written back to the tracker, never emitted to a client.
+  const prior = readLiveValue(field);
+  setNativeValue(field, next);
+  resetValueTracker(field, prior);
+}
+
+/**
+ * The edit one `sendKeys` key makes to a text field's value, and the `input`
+ * event that reports it. A dispatched key event never edits a field by
+ * itself, so the edit is made here, between the key's keypress and its keyup:
+ * a printable key is inserted at the caret, over any selection; `Backspace`
+ * and `Delete` remove the selection, else the character before or after the
+ * caret. A key held with Ctrl, Alt or Meta, and any other key, edits nothing.
+ *
+ * The executor's `sendKeys` and the React relay's both call this, so a key
+ * writes the same value, and fires the same `input` event, on either door.
+ */
+export function applyKeyToTextField(
+  field: HTMLInputElement | HTMLTextAreaElement,
+  key: string,
+  modifiers: KeyModifiers
+): void {
+  if (modifiers.ctrl || modifiers.alt || modifiers.meta) return;
+  if (key.length === 1 && !NON_PRINTABLE_KEYS.has(key)) {
+    const caret = caretOf(field);
+    writeKeyEdit(field, field.value.slice(0, caret.start) + key + field.value.slice(caret.end));
+    placeCaret(field, caret.start + 1, caret);
+    field.dispatchEvent(
+      new InputEvent('input', { bubbles: true, data: key, inputType: 'insertText' })
+    );
+  } else if (key === 'Backspace') {
+    // Remove the selection, else the character before the caret.
+    const caret = caretOf(field);
+    if (caret.start !== caret.end) {
+      writeKeyEdit(field, field.value.slice(0, caret.start) + field.value.slice(caret.end));
+      placeCaret(field, caret.start, caret);
+    } else if (caret.start > 0) {
+      writeKeyEdit(field, field.value.slice(0, caret.start - 1) + field.value.slice(caret.start));
+      placeCaret(field, caret.start - 1, caret);
+    }
+    field.dispatchEvent(
+      new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' })
+    );
+  } else if (key === 'Delete') {
+    // Remove the selection, else the character after the caret.
+    const caret = caretOf(field);
+    if (caret.start !== caret.end) {
+      writeKeyEdit(field, field.value.slice(0, caret.start) + field.value.slice(caret.end));
+      placeCaret(field, caret.start, caret);
+    } else if (caret.start < field.value.length) {
+      writeKeyEdit(field, field.value.slice(0, caret.start) + field.value.slice(caret.start + 1));
+      placeCaret(field, caret.start, caret);
+    }
+    field.dispatchEvent(
+      new InputEvent('input', { bubbles: true, inputType: 'deleteContentForward' })
+    );
+  }
+}
+
+/**
+ * Why a `type` cannot run with `params`: it carries no `text` string. Names a
+ * `value` sent in its place, the spelling `select` and `setValue` take. The
+ * executor's `type` and the React relay's refuse with this one message.
+ */
+export function typeTextRequiredMessage(params: unknown): string {
+  const sentValue =
+    params != null && typeof (params as Record<string, unknown>)['value'] === 'string';
+  const hint = sentValue
+    ? ' Got `value` — the `type` action expects `text` instead. (Tip: `select`/`setValue` use `value`, but `type` uses `text`.)'
+    : '';
+  return `Type action requires a 'text' string parameter (the characters to type into the field).${hint}`;
+}
+
+// The refusals below are the executor's, and the React relay answers the same
+// requests with the same words, so the two doors refuse one request one way.
+
+/** Why a `select` cannot run: it names no option `value`. */
+export const SELECT_VALUE_REQUIRED_MESSAGE =
+  "select action requires a 'value' parameter (string or string[]) — the option value(s) to select.";
+
+/** Why a `setValue` cannot run: it carries no `value`, or a `null` one. */
+export const SET_VALUE_REQUIRED_MESSAGE = 'setValue requires a "value" parameter';
+
+/**
+ * Why a `sendKeys` cannot run: it carries no non-empty `keys` array, or it
+ * carries a string `keys` or a `text`. A `keys` array is the one spelling: a
+ * string's characters are not keys (`"Enter"` would be E-n-t-e-r, while the
+ * array element `"Enter"` is the Enter key), and characters belong to `type`.
+ */
+export const SEND_KEYS_KEYS_REQUIRED_MESSAGE =
+  "sendKeys action requires a non-empty 'keys' array of key names or {key: '<KeyName>', modifiers?} descriptors, e.g. { keys: ['h', 'i'] } or { keys: [{ key: 'Enter' }] }. It takes no string 'keys' and no 'text': to type characters into a field, use the 'type' action with 'text'.";
 
 /**
  * Resolve after the next animation frame so a hover-driven style/layout
@@ -1407,31 +1513,10 @@ export class DefaultActionExecutor implements ActionExecutor {
       // Capture UI state before action for impact assessment
       this.impactAssessor?.captureBeforeState();
 
-      // Execute the action.
-      // For drag, accept params from either request.params or the request root (flat format).
-      // Other actions already use flat params at the root, so drag should be consistent.
-      let actionParams = request.params;
-      if (request.action === 'drag') {
-        const req = request as unknown as Record<string, unknown>;
-        const dragRootFields: Record<string, unknown> = {};
-        for (const key of [
-          'targetPosition',
-          'target',
-          'targetOffset',
-          'sourceOffset',
-          'steps',
-          'holdDelay',
-          'releaseDelay',
-          'html5',
-        ]) {
-          if (req[key] !== undefined) {
-            dragRootFields[key] = req[key];
-          }
-        }
-        if (Object.keys(dragRootFields).length > 0) {
-          actionParams = { ...dragRootFields, ...request.params };
-        }
-      }
+      // Execute the action with the params every verb arm reads: `params`, with
+      // the request's flat root fields folded in, the same way as on the relay
+      // (`./element-action-params`).
+      const actionParams = elementActionParams(request);
       // D3 effect calculus: when enabled AND a signature resolves for this
       // (action, element), wrap the execution in a predict-then-verify cycle.
       // Default-off and signature-gated, so the common path is unchanged. The
@@ -3205,16 +3290,10 @@ export class DefaultActionExecutor implements ActionExecutor {
     // produces a silent no-op: `options?.text || ''` was the empty string,
     // the loop typed zero characters, and the action returned success — an
     // invisible failure mode that costs minutes to diagnose. Throw a
-    // descriptive error instead so misuse surfaces immediately.
-    const optsAsRecord = options as unknown as Record<string, unknown> | undefined;
+    // descriptive error instead so misuse surfaces immediately. The React
+    // relay refuses with the same message.
     if (typeof options?.text !== 'string') {
-      const hasValueAlias = optsAsRecord != null && typeof optsAsRecord['value'] === 'string';
-      const hint = hasValueAlias
-        ? ' Got `value` — the `type` action expects `text` instead. (Tip: `select`/`setValue` use `value`, but `type` uses `text`.)'
-        : '';
-      throw new ActionValidationError(
-        `Type action requires a 'text' string parameter (the characters to type into the field).${hint}`
-      );
+      throw new ActionValidationError(typeTextRequiredMessage(options));
     }
 
     // The arm routes through the single shared value-mutation helper, so the
@@ -3233,14 +3312,18 @@ export class DefaultActionExecutor implements ActionExecutor {
    * keyboard events (xterm.js terminals, CodeMirror, Monaco, canvas games).
    */
   private async performSendKeys(element: HTMLElement, options?: SendKeysAction): Promise<void> {
-    // Validate that the caller provided a non-empty `keys` array. The previous
-    // `if (!options?.keys?.length) return;` returned silent success when the
-    // caller forgot the array (or sent it as `value: "Enter"` — a common
-    // mistake), making the misuse undebuggable.
-    if (!Array.isArray(options?.keys) || options.keys.length === 0) {
-      throw new ActionValidationError(
-        "sendKeys action requires a non-empty 'keys' array of {key: '<KeyName>', modifiers?} descriptors or key-name strings. (Example: { keys: [{ key: 'Enter' }] } or { keys: ['Enter'] }.)"
-      );
+    // Validate that the caller provided a non-empty `keys` array, and no
+    // `text`. The previous `if (!options?.keys?.length) return;` returned
+    // silent success when the caller forgot the array (or sent it as
+    // `value: "Enter"` — a common mistake), making the misuse undebuggable.
+    // A `text` beside the array was ignored; the React relay refuses the same
+    // requests with the same message.
+    if (
+      !Array.isArray(options?.keys) ||
+      options.keys.length === 0 ||
+      (options as { text?: unknown }).text != null
+    ) {
+      throw new ActionValidationError(SEND_KEYS_KEYS_REQUIRED_MESSAGE);
     }
 
     // Normalize through the ONE shared key grammar (`core/key-events`), the
@@ -3281,42 +3364,10 @@ export class DefaultActionExecutor implements ActionExecutor {
         element.dispatchEvent(
           new KeyboardEvent('keypress', buildKeyboardEventInit(key, mods, 'keypress'))
         );
-        // Insert character into the field's value (keypress alone doesn't update .value)
-        if (field) {
-          const caret = caretOf(field);
-          field.value = field.value.slice(0, caret.start) + key + field.value.slice(caret.end);
-          placeCaret(field, caret.start + 1, caret);
-          field.dispatchEvent(
-            new InputEvent('input', { bubbles: true, data: key, inputType: 'insertText' })
-          );
-        }
-      } else if (key === 'Backspace' && field && unmodified) {
-        // Handle Backspace: remove character before cursor
-        const caret = caretOf(field);
-        if (caret.start !== caret.end) {
-          field.value = field.value.slice(0, caret.start) + field.value.slice(caret.end);
-          placeCaret(field, caret.start, caret);
-        } else if (caret.start > 0) {
-          field.value = field.value.slice(0, caret.start - 1) + field.value.slice(caret.start);
-          placeCaret(field, caret.start - 1, caret);
-        }
-        field.dispatchEvent(
-          new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' })
-        );
-      } else if (key === 'Delete' && field && unmodified) {
-        // Handle Delete: remove character after cursor (or selection)
-        const caret = caretOf(field);
-        if (caret.start !== caret.end) {
-          field.value = field.value.slice(0, caret.start) + field.value.slice(caret.end);
-          placeCaret(field, caret.start, caret);
-        } else if (caret.start < field.value.length) {
-          field.value = field.value.slice(0, caret.start) + field.value.slice(caret.start + 1);
-          placeCaret(field, caret.start, caret);
-        }
-        field.dispatchEvent(
-          new InputEvent('input', { bubbles: true, inputType: 'deleteContentForward' })
-        );
       }
+      // The key's edit to a text field's value (keypress alone doesn't update
+      // .value), made by the one helper the React relay's sendKeys calls too.
+      if (field) applyKeyToTextField(field, key, mods);
 
       element.dispatchEvent(new KeyboardEvent('keyup', buildKeyboardEventInit(key, mods, 'keyup')));
 
@@ -3343,9 +3394,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     // matches no <option>, and the action returns success with the select
     // unchanged — an invisible failure mode.
     if (options?.value === undefined || options.value === null) {
-      throw new ActionValidationError(
-        "select action requires a 'value' parameter (string or string[]) — the option value(s) to select."
-      );
+      throw new ActionValidationError(SELECT_VALUE_REQUIRED_MESSAGE);
     }
 
     // Handle Radix/headless combobox elements (render as <button> with
@@ -3360,74 +3409,11 @@ export class DefaultActionExecutor implements ActionExecutor {
       }
       return;
     }
-    const select = arm.control;
-
-    const values = Array.isArray(options?.value) ? options.value : [options?.value];
-
-    // Save the old value before any changes — needed for React's value tracker.
-    // Raw live read (written back to the tracker, never emitted to a client).
-    const previousValue = readLiveValue(select);
-
-    if (!options?.additive) {
-      for (const option of select.options) {
-        option.selected = false;
-      }
-    }
-
-    let selectedValue: string | undefined;
-    for (const option of select.options) {
-      const matchValue = options?.byLabel ? option.text : option.value;
-      if (values.includes(matchValue)) {
-        option.selected = true;
-        selectedValue = option.value;
-      }
-    }
-
-    // React uses _valueTracker to compare old vs new values when handling
-    // change events. Setting option.selected updates the DOM value through
-    // React's intercepted setter, which also updates the tracker — making
-    // React think old === new and skip the onChange call.
-    // Fix: reset the tracker to the previous value so React detects the diff.
-    const tracker = (select as unknown as { _valueTracker?: { setValue(v: string): void } })
-      ._valueTracker;
-    if (tracker) {
-      tracker.setValue(previousValue);
-    }
-    // Also try calling React's onChange handler directly via internal props.
-    // React 18+ stores event handlers on __reactProps$<key> on the DOM element.
-    const el = select as unknown as Record<string, unknown>;
-    const reactPropsKey = Object.keys(el).find((k) => k.startsWith('__reactProps$'));
-    if (reactPropsKey) {
-      const props = el[reactPropsKey] as Record<string, unknown> | undefined;
-      if (props?.onChange && typeof props.onChange === 'function') {
-        const syntheticEvent = {
-          target: select,
-          currentTarget: select,
-          type: 'change',
-          bubbles: true,
-          preventDefault: () => {},
-          stopPropagation: () => {},
-          nativeEvent: new Event('change'),
-        };
-        (props.onChange as (e: unknown) => void)(syntheticEvent);
-        return; // React handler called directly, no need for native events
-      }
-    }
-
-    // Use the native setter as well, for non-React environments
-    if (selectedValue !== undefined) {
-      const nativeSelectValueSetter = Object.getOwnPropertyDescriptor(
-        HTMLSelectElement.prototype,
-        'value'
-      )?.set;
-      if (nativeSelectValueSetter) {
-        nativeSelectValueSetter.call(select, selectedValue);
-      }
-    }
-
-    // Dispatch events — React's event delegation will pick these up
-    select.dispatchEvent(new Event('input', { bubbles: true }));
-    select.dispatchEvent(new Event('change', { bubbles: true }));
+    // The native arm the React relay runs too (`./native-select`): `value`,
+    // `byLabel` and `additive` read one way, and a value no option matches is
+    // refused before anything changes.
+    const outcome = selectNativeOptions(arm.control, options);
+    if (!outcome.ok) throw new ActionValidationError(outcome.message);
   }
 
   /**
@@ -3483,13 +3469,9 @@ export class DefaultActionExecutor implements ActionExecutor {
     let revealed = false;
 
     if (options?.toElement) {
-      const target = document.querySelector<HTMLElement>(options.toElement);
-      if (!target) {
-        throw new ActionValidationError(
-          `scroll toElement: no element matches "${options.toElement}"`
-        );
-      }
-      const r = await scrollIntoViewVerified(target, { smooth: isSmooth, block: 'start' });
+      const lookup = findScrollToElement(options.toElement);
+      if (!lookup.ok) throw new ActionValidationError(lookup.message);
+      const r = await scrollIntoViewVerified(lookup.target, { smooth: isSmooth, block: 'start' });
       revealed = r.alreadyVisible || r.scrolled;
     } else if (options?.position) {
       scrollTarget.scrollTo({
@@ -3614,9 +3596,10 @@ export class DefaultActionExecutor implements ActionExecutor {
     // typed refusal now, matching the relay.
     const arm = setValueArm(element);
     if (!arm.ok) throw new ElementKindRefusalError(arm);
-    const value = params?.value as string | undefined;
-    if (value === undefined) {
-      throw new ActionValidationError('setValue requires a "value" parameter');
+    const value = params?.value as string | null | undefined;
+    // `null` is no value: written, it became `''`.
+    if (value === undefined || value === null) {
+      throw new ActionValidationError(SET_VALUE_REQUIRED_MESSAGE);
     }
     arm.apply(value);
   }
