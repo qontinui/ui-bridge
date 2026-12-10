@@ -82,6 +82,7 @@ import { buildComponentNotFoundError } from './component-not-found';
 import { describeInnerFailure } from './inner-failure';
 import { noCapture } from '../core/instrument-unavailable';
 import { readControlBatchRequest, runControlBatch } from '../control/control-batch';
+import { elementActionParams } from '../control/element-action-params';
 import {
   readValuePrimitive,
   findByTextPrimitive,
@@ -2298,7 +2299,7 @@ export function createHandlers(
             id: `action-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
             target: id,
             action: request.action,
-            params: request.params,
+            params: elementActionParams(request),
           });
         }
 
