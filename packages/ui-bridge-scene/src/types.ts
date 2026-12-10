@@ -137,13 +137,31 @@ export interface SceneEntityEntry {
    * `null` when the entity is `hidden`, `unmeasured` with no box, or
    * `offscreen` outside the camera's frustum or with no rect on the canvas. An
    * entity `offscreen` only because its rect lies outside the viewport keeps
-   * its bounds.
+   * its bounds. A {@link SceneEntityEntry.gpuDriven} entity's are its CPU
+   * geometry's, not the drawn extent.
    */
   projectedBounds: ScreenRect | null;
   visibility: SceneVisibility;
   occludedBy?: string;
   occludedPct?: number;
   domOcclusion: DomOcclusion;
+  /**
+   * How `visibility` was measured: `raycast-grid` by rays through a 5 x 5
+   * grid over the projected bounds, `raycast-centroids` by rays through the
+   * entity's triangle centroids (no grid ray met it), or `none` when no ray
+   * measured it — `hidden`, `offscreen`, `sub-pixel`, `unmeasured`, and every
+   * {@link SceneEntityEntry.gpuDriven} entity.
+   */
+  visibilityMethod: SceneVisibilityMethod;
+  /**
+   * Present only when the app declared the entity GPU-driven (`gpuDriven:
+   * true` on `useSceneEntity` or `registerEntity`): a shader moves what is
+   * drawn, so the CPU geometry the raycast sees is not where it is drawn. Such
+   * an entity is never raycast and reads `unmeasured` with
+   * `visibilityMethod: 'none'`; its `projectedBounds` are the CPU geometry's,
+   * not the drawn extent. Readback is the arbiter of what it drew.
+   */
+  gpuDriven?: true;
   /**
    * How the entity was registered: `declared` by the app's `useSceneEntity`,
    * or `auto` by `useGltfEntities` from a loaded asset's `extras.bridge`.
@@ -152,6 +170,9 @@ export interface SceneEntityEntry {
   /** The app's domain state for the entity; absent when the app passed none. */
   state?: SceneEntityStateEntry;
 }
+
+/** How an entity's visibility was measured (see {@link SceneEntityEntry.visibilityMethod}). */
+export type SceneVisibilityMethod = 'raycast-grid' | 'raycast-centroids' | 'none';
 
 /** How an entity was registered (see {@link SceneEntityEntry.registration}). */
 export type SceneEntityRegistration = 'declared' | 'auto';

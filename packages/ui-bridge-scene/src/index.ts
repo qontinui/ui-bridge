@@ -68,6 +68,7 @@ export type {
   SceneRegistrationIssue,
   SceneRegistrationIssueCode,
   SceneVisibility,
+  SceneVisibilityMethod,
   SceneWorldClock,
   ScreenRect,
 } from './types';

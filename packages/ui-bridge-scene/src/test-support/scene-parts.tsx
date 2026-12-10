@@ -45,6 +45,7 @@ export function Box({
   visible = true,
   actions,
   state,
+  gpuDriven,
 }: {
   id: string;
   position?: [number, number, number];
@@ -53,8 +54,16 @@ export function Box({
   visible?: boolean;
   actions?: SceneEntityAction[];
   state?: SceneEntityState;
+  gpuDriven?: boolean;
 }) {
-  const ref = useSceneEntity<Mesh>({ id, kind: 'box', label: `Box ${id}`, actions, state });
+  const ref = useSceneEntity<Mesh>({
+    id,
+    kind: 'box',
+    label: `Box ${id}`,
+    actions,
+    state,
+    gpuDriven,
+  });
   return (
     <mesh ref={ref} position={position} rotation={rotation} visible={visible}>
       <boxGeometry args={size} />
@@ -78,6 +87,41 @@ export function GroupEntity({
     <group ref={ref} position={position}>
       {children}
     </group>
+  );
+}
+
+/**
+ * Entity `bars`: two thin parallel bars along the (1, 1) diagonal, 0.57 units
+ * either side of it. The bounding box is centred between them, so in the
+ * bespoke rig no grid point lies on a bar and only triangle centroids meet it.
+ */
+export function DiagonalBars() {
+  const ref = useSceneEntity<Group>({ id: 'bars', kind: 'bars', label: 'Bars' });
+  return (
+    <group ref={ref}>
+      <mesh position={[-0.4, 0.4, 0]} rotation={[0, 0, Math.PI / 4]}>
+        <boxGeometry args={[3, 0.03, 0.03]} />
+        <meshBasicMaterial />
+      </mesh>
+      <mesh position={[0.4, -0.4, 0]} rotation={[0, 0, Math.PI / 4]}>
+        <boxGeometry args={[3, 0.03, 0.03]} />
+        <meshBasicMaterial />
+      </mesh>
+    </group>
+  );
+}
+
+/**
+ * Entity `away`: a plane turned away from the camera. Front-side culling means
+ * no ray meets it, through the grid or through its centroids.
+ */
+export function AwayPlane() {
+  const ref = useSceneEntity<Mesh>({ id: 'away', kind: 'plane', label: 'Away' });
+  return (
+    <mesh ref={ref} rotation={[0, Math.PI, 0]}>
+      <planeGeometry args={[2, 2]} />
+      <meshBasicMaterial />
+    </mesh>
   );
 }
 

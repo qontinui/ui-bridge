@@ -16,14 +16,15 @@
  * dev-controls opt-in, then `enableSceneTimeControl` over the fixture clock.
  * The bundle defines `process.env.NODE_ENV` as `"test"`, so its dev body is
  * kept. A mount with `timeProbes` adds the freeze smoke's two probes
- * (`TimeProbes`).
+ * (`TimeProbes`); one with `gpuDrivenProbe` adds the gpu-driven smoke's probe
+ * (`GpuDrivenProbe`).
  */
-import { useMemo } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Canvas, useFrame, type RootState } from '@react-three/fiber';
 import { ShaderMaterial, type Material, type Mesh, type MeshBasicMaterial } from 'three';
 import { MeshBasicNodeMaterial, WebGPURenderer } from 'three/webgpu';
-import { float, fract, time, uniform, vec3 } from 'three/tsl';
+import { float, fract, positionLocal, time, uniform, vec3 } from 'three/tsl';
 import { createActionExecutor, enableDevControls, getGlobalRegistry } from '@qontinui/ui-bridge';
 import { createHandlers } from '@qontinui/ui-bridge/server/handlers';
 import { executeCommand, type RelayBridgeAccess } from './relay';
@@ -37,6 +38,7 @@ import { POSE_A, TenBoxes, createFixtureClock } from '../../fixtures/ten-boxes';
 import { useSceneEntity } from '../../react/useSceneEntity';
 import type { SceneEntry } from '../../types';
 import {
+  GPU_DRIVEN_PROBE,
   TIME_PROBES,
   type ActionAnswer,
   type ElementActionAnswer,
@@ -177,6 +179,54 @@ function TimeProbes({ leg }: { leg: LegId }) {
 }
 
 /**
+ * The gpu-driven probe's shader shift, in world units along x: a TSL uniform,
+ * so the smoke can set it between renders.
+ */
+const gpuShift = uniform(GPU_DRIVEN_PROBE.shift);
+
+/** Whether the app declares the gpu-driven probe `gpuDriven`, as an external store. */
+const gpuDeclaration = {
+  declared: false,
+  listeners: new Set<() => void>(),
+  set(declared: boolean) {
+    gpuDeclaration.declared = declared;
+    for (const listener of gpuDeclaration.listeners) listener();
+  },
+  subscribe(listener: () => void) {
+    gpuDeclaration.listeners.add(listener);
+    return () => void gpuDeclaration.listeners.delete(listener);
+  },
+};
+
+/**
+ * `gpu-driven-probe` (`WebGPURenderer` legs): a box whose TSL `positionNode`
+ * adds {@link gpuShift} along x to every vertex. The GPU draws it there; its
+ * CPU geometry, which the raycast meets, stays at its `position`. Declared
+ * `gpuDriven` while {@link gpuDeclaration} says so; a changed declaration
+ * re-registers its row.
+ */
+function GpuDrivenProbe() {
+  const declared = useSyncExternalStore(gpuDeclaration.subscribe, () => gpuDeclaration.declared);
+  const material = useMemo(() => {
+    const m = new MeshBasicNodeMaterial();
+    m.colorNode = vec3(1, 0.55, 0);
+    m.positionNode = positionLocal.add(vec3(gpuShift, 0, 0));
+    return m;
+  }, []);
+  const ref = useSceneEntity<Mesh>({
+    id: GPU_DRIVEN_PROBE.id,
+    kind: 'probe',
+    label: 'GPU-driven probe',
+    gpuDriven: declared,
+  });
+  return (
+    <mesh ref={ref} position={GPU_DRIVEN_PROBE.position} material={material}>
+      <boxGeometry args={[1, 1, 1]} />
+    </mesh>
+  );
+}
+
+/**
  * A recording session as an app reaches core's `RecordingSessionManager`: the
  * WebSocket handler's `recording:start` / `recording:stop`, over an in-page
  * socket that keeps what the handler sends.
@@ -257,14 +307,27 @@ async function scenes(): Promise<SceneEntry[]> {
 
 async function mount(
   leg: LegId,
-  { frameloop = 'demand', timeProbes = false, wallPosition }: MountOptions = {}
+  {
+    frameloop = 'demand',
+    timeProbes = false,
+    wallPosition,
+    gpuDrivenProbe = false,
+  }: MountOptions = {}
 ): ReturnType<SceneSmokeApi['mount']> {
   if (mountedLeg !== null) return { ok: false, error: `already mounted on ${mountedLeg}` };
+  if (gpuDrivenProbe && leg === 'webgl') {
+    return {
+      ok: false,
+      error: 'the gpu-driven probe needs a WebGPURenderer leg (a TSL positionNode)',
+    };
+  }
+  gpuShift.value = GPU_DRIVEN_PROBE.shift;
+  gpuDeclaration.set(false);
   const stage = document.getElementById('stage');
   if (!stage) return { ok: false, error: 'the page has no #stage' };
   // The ten-boxes fixture's 11 entities, plus a probe on every leg and the
-  // TSL probe on the WebGPURenderer legs.
-  const entityCount = 11 + (timeProbes ? (leg === 'webgl' ? 1 : 2) : 0);
+  // TSL probe on the WebGPURenderer legs, plus the gpu-driven probe.
+  const entityCount = 11 + (timeProbes ? (leg === 'webgl' ? 1 : 2) : 0) + (gpuDrivenProbe ? 1 : 0);
   try {
     const created = new Promise<RootState>((done) => {
       createRoot(stage).render(
@@ -277,6 +340,7 @@ async function mount(
             wallPosition={wallPosition}
           >
             {timeProbes ? <TimeProbes leg={leg} /> : null}
+            {gpuDrivenProbe ? <GpuDrivenProbe /> : null}
           </TenBoxes>
         </Canvas>
       );
@@ -456,6 +520,18 @@ const api: SceneSmokeApi = {
       device.lost.then(() => true),
       new Promise<boolean>((done) => setTimeout(() => done(false), timeoutMs)),
     ]);
+  },
+  async gpuProbe({ shift, declared }) {
+    if (shift !== undefined) gpuShift.value = shift;
+    if (declared === undefined) return;
+    gpuDeclaration.set(declared);
+    for (let i = 0; i < 300; i++) {
+      await nextFrame();
+      const city = (await scenes()).find((s) => s.sceneId === 'city');
+      const row = city?.entities.find((e) => e.id === GPU_DRIVEN_PROBE.id);
+      if (row && (row.gpuDriven === true) === declared) return;
+    }
+    throw new Error(`the gpu-driven probe's row never read gpuDriven ${String(declared)}`);
   },
   rafTicks: () => rafTicks,
   async loseGpuDuringReadback(entityId) {

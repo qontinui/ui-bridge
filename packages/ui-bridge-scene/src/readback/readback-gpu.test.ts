@@ -353,6 +353,7 @@ function request(gl: FakeRenderer, overrides: Partial<ReadbackRequest> = {}): Re
     projectedBounds: { ...BOUNDS },
     visibility: 'visible',
     domOcclusion: 'not-measured',
+    visibilityMethod: 'raycast-grid',
     registration: 'declared',
   };
   const provenance: SceneProvenance = {

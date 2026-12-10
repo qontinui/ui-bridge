@@ -21,6 +21,11 @@
  * - When none of those meets it either, the entity is `unmeasured`: nothing was
  *   measured, so nothing is claimed. Core's DOM rule reads an unsampled
  *   element as visible (`core/element-state.ts`); that rule is not copied.
+ * - An entity the app declared `gpuDriven` (a shader moves what is drawn, so
+ *   the CPU geometry a ray meets is not where it is drawn) is never raycast.
+ *   Unless hidden, it reads `unmeasured`, sampled by no ray, with the CPU
+ *   geometry's projected bounds where it has them and `inViewport` false:
+ *   neither says where it was drawn. Readback is the arbiter of what it drew.
  *
  * `inViewport` is true only when the browser viewport was measured and the
  * projected rect intersects it. Without a layout (no canvas rect, no window)
@@ -77,7 +82,9 @@ export interface EntityMeasurement {
   /**
    * Viewport CSS px, clipped to the canvas. `null` when `hidden`, `unmeasured`
    * with no box, or `offscreen` outside the frustum or with no rect on the
-   * canvas; `offscreen` only by the viewport keeps its bounds.
+   * canvas; `offscreen` only by the viewport keeps its bounds. A `gpuDriven`
+   * entity's are its CPU geometry's, `null` when that is outside the frustum
+   * or has no rect on the canvas.
    */
   projectedBounds: ScreenRect | null;
   occludedBy?: string;
@@ -185,8 +192,18 @@ export function centroidPoints(
   return points;
 }
 
+/** What the app declared about an entity that changes how it is measured. */
+export interface MeasureOptions {
+  /** A shader moves what is drawn: the entity is not raycast, and reads `unmeasured`. */
+  gpuDriven?: boolean;
+}
+
 /** Measure one entity, rooted at `root`. */
-export function measureEntity(ctx: MeasureContext, root: Object3D): EntityMeasurement {
+export function measureEntity(
+  ctx: MeasureContext,
+  root: Object3D,
+  options: MeasureOptions = {}
+): EntityMeasurement {
   const notMeasured = {
     domOcclusion: 'not-measured' as const,
     sampled: 'none' as const,
@@ -197,6 +214,14 @@ export function measureEntity(ctx: MeasureContext, root: Object3D): EntityMeasur
   }
   const box = worldBounds(root);
   if (!box) return { visibility: 'unmeasured', projectedBounds: null, ...notMeasured };
+  if (options.gpuDriven) {
+    // No ray is cast: the CPU geometry is not where the GPU draws it.
+    const cpuRect = inFrustum(box, ctx.camera)
+      ? projectBoxToCanvas(box, ctx.camera, ctx.frame)
+      : null;
+    const projectedBounds = cpuRect ? toViewport(cpuRect, ctx.frame) : null;
+    return { visibility: 'unmeasured', projectedBounds, ...notMeasured };
+  }
   if (!inFrustum(box, ctx.camera)) {
     return { visibility: 'offscreen', projectedBounds: null, ...notMeasured };
   }

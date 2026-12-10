@@ -166,25 +166,27 @@ jobs:
         # Under UI_BRIDGE_REQUIRE_CHROMIUM=1 a missing Chromium is a failure:
         # test-support/chromium-gate.mjs throws instead of skipping. The
         # package's test:smoke writes .smoke-report.json (gitignored) and ends
-        # with assert-no-skipped-tests.mjs --min-passed=140, which fails on any
+        # with assert-no-skipped-tests.mjs --min-passed=144, which fails on any
         # skipped test and below the floor, wherever test:smoke runs.
         env:
           UI_BRIDGE_REQUIRE_CHROMIUM: '1'
         run: npm run test:smoke -w packages/ui-bridge-scene
 
-      - name: Smoke floor (at least 140 passed; none pending, todo or failed)
-        # 140 = 27 cases (S-1 to S-8 and two readback_unavailable cases) on each
+      - name: Smoke floor (at least 144 passed; none pending, todo or failed)
+        # 144 = 27 cases (S-1 to S-8 and two readback_unavailable cases) on each
         # of three legs, the plan's enumerated matrix (the plan's own minimum is
         # 26 with WebGPU), plus the freeze smoke's 11 (T-1 to T-3 on each leg,
         # T-4 on the two WebGPURenderer legs; plan
         # 2026-12-06-game-bridge-followups-scene-adapter Phase 2), plus the
         # health smoke's 12 (H-1 to H-4 on each leg; the same plan's Phase 9),
         # plus the pointer smoke's 30 (P-1 to P-10 on each leg; Phase 1),
-        # plus the recording smoke's 6 (R-1 and R-2 on each leg; Phase 11).
+        # plus the recording smoke's 6 (R-1 and R-2 on each leg; Phase 11),
+        # plus the gpu-driven smoke's 4 (G-1 and G-2 on the two WebGPURenderer
+        # legs; Phase 10).
         # The unit job self-tests this counter. test:smoke applies the same floor
         # itself; this step names it in this verdict.
         working-directory: packages/ui-bridge-scene
-        run: node ../../test-support/assert-no-skipped-tests.mjs .smoke-report.json --min-passed=140
+        run: node ../../test-support/assert-no-skipped-tests.mjs .smoke-report.json --min-passed=144
 
       - name: Readback ablation mutation check
         # Swaps the line marked `MUTATION-SITE: readback-ablation` for a mutant

@@ -273,6 +273,16 @@ describe('pointerTargetFor — refusals read from the measurement', () => {
     expect([answer.success, answer.code]).toEqual([false, 'entity_unmeasured']);
   });
 
+  it('refuses a gpuDriven entity entity_unmeasured, though its CPU geometry is in plain view', async () => {
+    mounted = await mount(rig(<Box id="shader-moved" gpuDriven />), RIG);
+    const answer = await target(mounted, 'shader-moved', 'rig');
+    expect([answer.success, answer.code]).toEqual([false, 'entity_unmeasured']);
+    // The control: the same box undeclared is clickable at its centre.
+    await mounted.renderer.unmount();
+    mounted = await mount(rig(<Box id="shader-moved" />), RIG);
+    expect((await target(mounted, 'shader-moved', 'rig')).success).toBe(true);
+  });
+
   it('refuses an entity that is not registered entity_not_found', async () => {
     const c = await city();
     const answer = await target(c.m, 'plot-404');
