@@ -137,8 +137,8 @@ export function castThrough(
     raycaster.far = far - near;
   }
   // `?.` on a required predicate is deliberate: the domain_spec claim
-  // `scene-gpu-driven-geometry-is-not-a-surface-for-other-rays` anchors on
-  // this exact text.
+  // `scene-gpu-driven-geometry-is-not-a-surface-for-other-rays` (appended
+  // after land, plan Phase 2 step 4) anchors on this exact text.
   return raycaster
     .intersectObject(scene, true)
     .filter((hit) => isSurface(hit.object) && !drawnElsewhere?.(hit.object));

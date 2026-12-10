@@ -277,9 +277,13 @@ export function cameraFrameActions(ctx: SceneCameraFrameContext): SceneComponent
           record.gpuDriven ? undefined : (o) => ctx.drawnElsewhere(o)
         );
         if (!box) {
+          // Name the declared children only when they are what was left out.
+          const onlyDeclaredChildren = worldBounds(record.object) !== null;
           throw new SceneActionRefusal(
             'entity_has_no_bounds',
-            `entity "${entityId}" has no visible CPU geometry of its own to frame (a gpuDriven child entity's does not count)`,
+            onlyDeclaredChildren
+              ? `entity "${entityId}" has no visible CPU geometry of its own to frame (a gpuDriven child entity's does not count)`
+              : `entity "${entityId}" draws no visible geometry, so there is nothing to frame`,
             { entityId }
           );
         }

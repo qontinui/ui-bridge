@@ -31,10 +31,13 @@
  *
  * One limit: R3F's own event raycast does not drop the CPU geometry of an
  * entity declared `gpuDriven`, which the visibility rule passes through
- * (`drawnElsewhere`). A target through such geometry is taken, but if that
- * object carries R3F pointer handlers (`onClick`, `onPointerDown` …), R3F
- * delivers the click to them first, nearest first, and they may stop it
- * before the entity behind sees it. The verb still reports success.
+ * (`drawnElsewhere`). A target through such geometry is taken, but R3F
+ * delivers the click to the declared object, or any ancestor carrying R3F
+ * pointer handlers (`onClick`, `onPointerDown` …), first: it bubbles a hit up
+ * every ancestor with handlers, with `e.object` the declared mesh, and any of
+ * them may stop it before the entity behind sees it. The verb still reports
+ * success. Keep handlers off a `gpuDriven` object and its ancestors, or have
+ * such a handler ignore an `e.object` owned by a `gpuDriven` entity.
  *
  * Every point here, the client point included, takes the canvas's top-left as
  * `getBoundingClientRect` gives it, its border box. A canvas draws inside its

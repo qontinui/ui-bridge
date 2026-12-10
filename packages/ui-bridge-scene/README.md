@@ -394,8 +394,8 @@ target too. It answers the camera, the entity's `projectedBounds` and
 `visibility` afterwards (framing does not move what stands in front of it),
 and `fills`: `false` when the near plane stopped the camera before the bounds
 reached the inset. It refuses `entity_not_found`, `entity_hidden`,
-`entity_has_no_bounds` (no visible CPU geometry of its own to frame; a
-[`gpuDriven`](#gpu-driven-geometry) child entity's does not count) and
+`entity_has_no_bounds` (nothing drawn to frame, or only the CPU geometry of
+[`gpuDriven`](#gpu-driven-geometry) child entities, which does not count) and
 `entity_exceeds_frustum`
 (no distance between the near and far planes holds the entity).
 
@@ -684,11 +684,13 @@ re-registers the row. `registerEntity` takes the same `gpuDriven` option.
 Its CPU geometry is not a surface for any other ray either. It occludes no
 other entity, so an entity behind its CPU place reads by what else is in front
 of it, and a pointer verb on that entity can land there. One limit: R3F's own
-event raycast still meets that CPU geometry, so if the declared object carries
-R3F pointer handlers (`onClick`, `onPointerDown` …), a click there reaches them
-first, and they may stop it before the entity behind sees it, while the pointer
-verb reports success. Keep pointer handlers off a `gpuDriven` object. `pick`
-and recorded clicks pass through it to the next surface: the entity behind, the
+event raycast still meets that CPU geometry, and R3F bubbles the hit to the
+declared object and to every ancestor carrying R3F pointer handlers
+(`onClick`, `onPointerDown` …), with `e.object` the declared mesh. Any of them
+receives a click there first and may stop it before the entity behind sees it,
+while the pointer verb reports success. Keep pointer handlers off a `gpuDriven`
+object and its ancestors, or have such a handler ignore an `e.object` owned by
+a `gpuDriven` entity. `pick` and recorded clicks pass through it to the next surface: the entity behind, the
 ground (`entityId: null` with a distance) or the sky (`entityId: null`). The rule
 follows the nearest registered entity owning a hit: an undeclared entity
 registered inside a declared group is still measured and picked, and a declared
