@@ -7,8 +7,9 @@ import { ChangeTracker, analyzeStructuredChanges } from './change-tracker';
 import type { ChangeTrackerDeps } from './change-tracker';
 import type { SemanticSnapshot, SemanticDiff } from './types';
 import type { ControlSnapshot } from '../control/types';
-import type { SemanticSnapshotManager } from './semantic-snapshot';
-import type { CompositeIdleDetector } from '../idle';
+import { makeControlSnapshot } from '../control/__fixtures__/control-snapshot';
+import { makeSemanticSnapshotManager } from './__fixtures__/semantic-snapshot-manager';
+import { CompositeIdleDetector } from '../idle';
 import { __resetGlobalBookmarkStoreForTest } from './bookmarks';
 import { scrubContentRequired, verdictOf } from '../core/redaction';
 
@@ -110,11 +111,9 @@ function createMockSnapshot(
 function createMockDeps(overrides?: Partial<ChangeTrackerDeps>): ChangeTrackerDeps {
   const mockSnapshot = createMockSnapshot([{ id: 'btn-1', description: 'Save button' }]);
   return {
-    snapshotManager: {
-      createSnapshot: vi.fn().mockReturnValue(mockSnapshot),
-    } as unknown as SemanticSnapshotManager,
+    snapshotManager: makeSemanticSnapshotManager(vi.fn().mockReturnValue(mockSnapshot)),
     idleDetector: null,
-    createControlSnapshot: vi.fn().mockReturnValue({} as ControlSnapshot),
+    createControlSnapshot: vi.fn().mockReturnValue(makeControlSnapshot()),
     executeNLAction: vi.fn().mockResolvedValue({ success: true, executedAction: 'clicked' }),
     executeElementAction: vi.fn().mockResolvedValue({ success: true }),
     refreshElements: vi.fn(),
@@ -700,16 +699,16 @@ describe('ChangeTracker', () => {
       ]);
 
       let callCount = 0;
-      const mockSnapshotManager = {
-        createSnapshot: vi.fn(() => {
+      const mockSnapshotManager = makeSemanticSnapshotManager(
+        vi.fn(() => {
           callCount++;
           return callCount <= 1 ? snap1 : snap2;
-        }),
-      };
+        })
+      );
 
       const testTracker = new ChangeTracker({
         ...deps,
-        snapshotManager: mockSnapshotManager as unknown as SemanticSnapshotManager,
+        snapshotManager: mockSnapshotManager,
       });
 
       const result = await testTracker.executeWithDiff({
@@ -743,12 +742,12 @@ describe('ChangeTracker', () => {
       const snap2 = createMockSnapshot([{ id: 'btn-1', enabled: false }]);
 
       let callCount = 0;
-      deps.snapshotManager = {
-        createSnapshot: vi.fn(() => {
+      deps.snapshotManager = makeSemanticSnapshotManager(
+        vi.fn(() => {
           callCount++;
           return callCount <= 1 ? snap1 : snap2;
-        }),
-      } as unknown as SemanticSnapshotManager;
+        })
+      );
 
       const testTracker = new ChangeTracker(deps);
       const result = await testTracker.executeWithDiff({
@@ -783,14 +782,12 @@ describe('ChangeTracker', () => {
     });
 
     it('should use idle detector when available', async () => {
-      const mockIdleDetector = {
-        waitForIdle: vi.fn().mockResolvedValue(undefined),
-      };
+      const idleDetector = new CompositeIdleDetector();
+      const waitForIdle = vi
+        .spyOn(idleDetector, 'waitForIdle')
+        .mockResolvedValue(idleDetector.getStatus());
 
-      const testTracker = new ChangeTracker({
-        ...deps,
-        idleDetector: mockIdleDetector as unknown as CompositeIdleDetector,
-      });
+      const testTracker = new ChangeTracker({ ...deps, idleDetector });
 
       await testTracker.executeWithDiff({
         instruction: 'click save',
@@ -799,21 +796,17 @@ describe('ChangeTracker', () => {
         settleMinStable: 100,
       });
 
-      expect(mockIdleDetector.waitForIdle).toHaveBeenCalledWith({
+      expect(waitForIdle).toHaveBeenCalledWith({
         timeout: 2000,
         minStableMs: 100,
       });
     });
 
     it('should set settleTimedOut when idle detector times out', async () => {
-      const mockIdleDetector = {
-        waitForIdle: vi.fn().mockRejectedValue(new Error('timeout')),
-      };
+      const idleDetector = new CompositeIdleDetector();
+      vi.spyOn(idleDetector, 'waitForIdle').mockRejectedValue(new Error('timeout'));
 
-      const testTracker = new ChangeTracker({
-        ...deps,
-        idleDetector: mockIdleDetector as unknown as CompositeIdleDetector,
-      });
+      const testTracker = new ChangeTracker({ ...deps, idleDetector });
 
       const result = await testTracker.executeWithDiff({
         instruction: 'click save',
@@ -836,12 +829,12 @@ describe('ChangeTracker', () => {
       ]);
 
       let callCount = 0;
-      deps.snapshotManager = {
-        createSnapshot: vi.fn(() => {
+      deps.snapshotManager = makeSemanticSnapshotManager(
+        vi.fn(() => {
           callCount++;
           return callCount <= 1 ? snap1 : snap2;
-        }),
-      } as unknown as SemanticSnapshotManager;
+        })
+      );
 
       const testTracker = new ChangeTracker(deps);
       const result = await testTracker.executeWithDiff({
@@ -863,12 +856,12 @@ describe('ChangeTracker', () => {
       ]);
 
       let callCount = 0;
-      deps.snapshotManager = {
-        createSnapshot: vi.fn(() => {
+      deps.snapshotManager = makeSemanticSnapshotManager(
+        vi.fn(() => {
           callCount++;
           return callCount <= 1 ? snap1 : snap2;
-        }),
-      } as unknown as SemanticSnapshotManager;
+        })
+      );
 
       const testTracker = new ChangeTracker(deps);
       const result = await testTracker.executeWithDiff({
@@ -888,12 +881,12 @@ describe('ChangeTracker', () => {
       const snap2 = createMockSnapshot([{ id: 'btn-1' }, { id: 'btn-2' }]);
 
       let callCount = 0;
-      deps.snapshotManager = {
-        createSnapshot: vi.fn(() => {
+      deps.snapshotManager = makeSemanticSnapshotManager(
+        vi.fn(() => {
           callCount++;
           return callCount <= 1 ? snap1 : snap2;
-        }),
-      } as unknown as SemanticSnapshotManager;
+        })
+      );
 
       const testTracker = new ChangeTracker(deps);
       const result = await testTracker.executeWithDiff({
@@ -1141,12 +1134,12 @@ describe('ChangeTracker', () => {
       let callCount = 0;
       const testTracker = new ChangeTracker({
         ...deps,
-        snapshotManager: {
-          createSnapshot: vi.fn(() => {
+        snapshotManager: makeSemanticSnapshotManager(
+          vi.fn(() => {
             callCount++;
             return callCount <= 1 ? snap1 : snap2;
-          }),
-        } as unknown as SemanticSnapshotManager,
+          })
+        ),
       });
 
       const result = await testTracker.executeWithDiff({
@@ -1189,16 +1182,16 @@ describe('ChangeTracker', () => {
 
       const testTracker = new ChangeTracker({
         ...deps,
-        snapshotManager: {
-          createSnapshot: vi.fn(() => {
+        snapshotManager: makeSemanticSnapshotManager(
+          vi.fn(() => {
             callCount++;
             // First call: before snapshot
             // Second+ calls: intermediate/after snapshots
             if (callCount <= 1) return snap1;
             if (callCount <= 2) return snap2;
             return snap3; // Stable (same as snap2)
-          }),
-        } as unknown as SemanticSnapshotManager,
+          })
+        ),
       });
 
       const result = await testTracker.executeWithDiff({
@@ -1266,16 +1259,16 @@ describe('ChangeTracker', () => {
         { id: 'btn-2', description: 'New button' },
       ]);
       let callCount = 0;
-      const snapshotManager = {
-        createSnapshot: vi.fn(() => {
+      const snapshotManager = makeSemanticSnapshotManager(
+        vi.fn(() => {
           callCount++;
           return callCount <= 1 ? baselineSnapshot : changedSnapshot;
-        }),
-      };
+        })
+      );
 
       const pushDeps = createMockDeps({
         subscribeChanges,
-        snapshotManager: snapshotManager as unknown as SemanticSnapshotManager,
+        snapshotManager,
       });
 
       const pushTracker = new ChangeTracker(pushDeps, { defaultWaitTimeout: 3000 });
@@ -1299,16 +1292,16 @@ describe('ChangeTracker', () => {
         { id: 'btn-2', description: 'New button' },
       ]);
       let callCount = 0;
-      const snapshotManager = {
-        createSnapshot: vi.fn(() => {
+      const snapshotManager = makeSemanticSnapshotManager(
+        vi.fn(() => {
           callCount++;
           return callCount <= 1 ? baselineSnapshot : changedSnapshot;
-        }),
-      };
+        })
+      );
 
       const pollDeps = createMockDeps({
         subscribeChanges: undefined, // No push support
-        snapshotManager: snapshotManager as unknown as SemanticSnapshotManager,
+        snapshotManager,
       });
 
       const pollTracker = new ChangeTracker(pollDeps, {
@@ -1332,13 +1325,11 @@ describe('ChangeTracker', () => {
 
       // Always return the same snapshot — no changes
       const staticSnapshot = createMockSnapshot([{ id: 'btn-1' }]);
-      const snapshotManager = {
-        createSnapshot: vi.fn().mockReturnValue(staticSnapshot),
-      };
+      const snapshotManager = makeSemanticSnapshotManager(vi.fn().mockReturnValue(staticSnapshot));
 
       const pushDeps = createMockDeps({
         subscribeChanges,
-        snapshotManager: snapshotManager as unknown as SemanticSnapshotManager,
+        snapshotManager,
       });
 
       const pushTracker = new ChangeTracker(pushDeps, { defaultWaitTimeout: 100 });
@@ -1359,16 +1350,16 @@ describe('ChangeTracker', () => {
       const baselineSnapshot = createMockSnapshot([]);
       const changedSnapshot = createMockSnapshot([{ id: 'btn-1', description: 'Appeared' }]);
       let callCount = 0;
-      const snapshotManager = {
-        createSnapshot: vi.fn(() => {
+      const snapshotManager = makeSemanticSnapshotManager(
+        vi.fn(() => {
           callCount++;
           return callCount <= 1 ? baselineSnapshot : changedSnapshot;
-        }),
-      };
+        })
+      );
 
       const pushDeps = createMockDeps({
         subscribeChanges,
-        snapshotManager: snapshotManager as unknown as SemanticSnapshotManager,
+        snapshotManager,
       });
 
       const pushTracker = new ChangeTracker(pushDeps, { defaultWaitTimeout: 3000 });

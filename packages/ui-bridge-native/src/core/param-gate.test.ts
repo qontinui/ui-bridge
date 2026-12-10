@@ -51,10 +51,13 @@ afterEach(() => {
 
 describe('native paramSchema on element custom actions', () => {
   it('the row carries a declared paramSchema verbatim, and leaves it absent otherwise', () => {
-    const out = serializeElementCustomActions({
+    // The element's own record type (`RegisteredNativeElement.customActions`), so
+    // an action's `id` and `handler` are carried as a registered row carries them.
+    const actions: Record<string, CustomAction> = {
       pay: payAction([]),
       ping: { id: 'ping', handler: () => undefined },
-    });
+    };
+    const out = serializeElementCustomActions(actions);
     expect(out).toEqual([
       { id: 'pay', effect: 'write', paramSchema: AMOUNT_SCHEMA },
       { id: 'ping' },

@@ -29,12 +29,20 @@ import {
   componentActionInvocation,
   withCheckedFields,
 } from './component-action-request';
-// The engine's list and split, read from source: this package resolves
-// `@qontinui/ui-bridge` by range, and no published version exports them.
+// The engine's list and split, read from the in-repo build of
+// `@qontinui/ui-bridge` (the workspace link, built before tests run, as the
+// `/core`, `/server` and `/diagnostics` imports in this package's other tests
+// are). This package's own dependency RANGE admits older releases that export
+// neither, which is why its copy exists; the in-repo engine exports both. Read
+// from the build rather than `../../ui-bridge/src`, because importing the
+// engine's source roots its whole DOM-typed source graph in this package's
+// test program (`lib: ["ES2020"]`), which then cannot type-check.
+// The comparison is only as current as the last `npm run build` of
+// `@qontinui/ui-bridge`; CI builds it before testing.
 import {
   COMPONENT_ACTION_REQUEST_FIELDS as ENGINE_FIELDS,
   componentActionInvocation as engineComponentActionInvocation,
-} from '../../ui-bridge/src/server/component-action-invocation';
+} from '@qontinui/ui-bridge/control';
 import { createHandlers, type RegistryLike } from './handlers';
 import { UIBridgeWSHandler } from './websocket-handler';
 import { createExpressApp, createExpressRouter } from './express';

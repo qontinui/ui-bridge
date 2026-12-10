@@ -2,10 +2,26 @@ import { describe, it, expect, vi } from 'vitest';
 import { NativeUIBridgeRegistry } from './registry';
 import type {
   NativeElementRef,
+  NativeModalDetectorLike,
+  NativeSnapshotEnricher,
   NativeSnapshotModalContext,
   NativeSnapshotToastContext,
   NativeSnapshotUndoContext,
 } from './types';
+
+/**
+ * A full `NativeModalDetectorLike` whose snapshot context comes from `context`.
+ * The snapshot path reads only `getSnapshotModalContext`; the other three
+ * methods are inert here.
+ */
+function modalDetector(context: () => NativeSnapshotModalContext): NativeModalDetectorLike {
+  return {
+    getSnapshotModalContext: context,
+    pushModal: () => {},
+    dismissModal: () => {},
+    getActive: () => [],
+  };
+}
 
 function makeRef(): React.RefObject<NativeElementRef> {
   return { current: {} as NativeElementRef };
@@ -80,7 +96,7 @@ describe('NativeUIBridgeRegistry snapshot enrichers', () => {
     registry.registerElement('a', makeRef(), {});
 
     registry.setEnrichers({
-      modalDetector: { getSnapshotModalContext: () => makeModalContext() },
+      modalDetector: modalDetector(() => makeModalContext()),
     });
 
     const snap = registry.createSnapshot();
@@ -98,7 +114,7 @@ describe('NativeUIBridgeRegistry snapshot enrichers', () => {
   it('populates all three fields when all three enrichers are registered', () => {
     const registry = new NativeUIBridgeRegistry();
     registry.setEnrichers({
-      modalDetector: { getSnapshotModalContext: () => makeModalContext() },
+      modalDetector: modalDetector(() => makeModalContext()),
       toastCapture: { getSnapshotToastContext: () => makeToastContext() },
       undoTracker: { getSnapshotUndoContext: () => makeUndoContext() },
     });
@@ -115,7 +131,7 @@ describe('NativeUIBridgeRegistry snapshot enrichers', () => {
   it('merges enrichers across multiple setEnrichers calls (HMR-safe)', () => {
     const registry = new NativeUIBridgeRegistry();
     registry.setEnrichers({
-      modalDetector: { getSnapshotModalContext: () => makeModalContext() },
+      modalDetector: modalDetector(() => makeModalContext()),
     });
     // Second call should NOT clobber the first
     registry.setEnrichers({
@@ -134,11 +150,9 @@ describe('NativeUIBridgeRegistry snapshot enrichers', () => {
     const registry = new NativeUIBridgeRegistry({ verbose: true });
     registry.registerElement('a', makeRef(), {});
     registry.setEnrichers({
-      modalDetector: {
-        getSnapshotModalContext: () => {
-          throw new Error('boom');
-        },
-      },
+      modalDetector: modalDetector(() => {
+        throw new Error('boom');
+      }),
       toastCapture: { getSnapshotToastContext: () => makeToastContext() },
     });
 
@@ -159,11 +173,9 @@ describe('NativeUIBridgeRegistry snapshot enrichers', () => {
 
     const registry = new NativeUIBridgeRegistry();
     registry.setEnrichers({
-      modalDetector: {
-        getSnapshotModalContext: () => {
-          throw new Error('boom');
-        },
-      },
+      modalDetector: modalDetector(() => {
+        throw new Error('boom');
+      }),
     });
 
     const snap = registry.createSnapshot();
@@ -208,7 +220,7 @@ describe('NativeUIBridgeRegistry snapshot enrichers', () => {
   it('passes elements + currentRoute to custom enrichers', () => {
     const registry = new NativeUIBridgeRegistry();
     registry.registerElement('a', makeRef(), { registrationRoute: '/x' });
-    const fn = vi.fn(() => ({ runnerTabs: { ok: true } }));
+    const fn = vi.fn<NativeSnapshotEnricher>(() => ({ runnerTabs: { ok: true } }));
     registry.registerSnapshotEnricher('runner-tabs', fn);
 
     registry.createSnapshot({ currentRoute: '/x', segments: ['x'] });

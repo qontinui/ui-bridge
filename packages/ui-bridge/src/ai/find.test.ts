@@ -13,8 +13,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { find } from './find';
 import { SearchEngine } from './search-engine';
-import type { RegisteredElement, ElementState } from '../core/types';
-import { scrubContentRequired, verdictOf } from '../core/redaction';
+import type { RegisteredElement, ElementType } from '../core/types';
+import { scrubContentRequired, scrubValueRequired, verdictOf } from '../core/redaction';
+import { inferElementType } from '../core/element-kind';
+import { makeElementState, makeRegisteredElement } from '../core/__fixtures__/element-builders';
 
 // DOM-derived fixture fields (text, value, accessible name, label) are minted
 // through the real §4.6 scrubbers with the verdict an element outside any
@@ -25,55 +27,46 @@ const NOT_REDACTED = verdictOf(document.createElement('div'));
 // Helpers
 // ---------------------------------------------------------------------------
 
-function defaultState(
-  rect: ElementState['rect'] = {
-    x: 0,
-    y: 0,
-    width: 200,
-    height: 30,
-    top: 0,
-    right: 200,
-    bottom: 30,
-    left: 0,
-  }
-): ElementState {
-  return {
-    visible: true,
-    enabled: true,
-    disabled: false,
-    ariaDisabled: false,
-    ariaBusy: false,
-    focused: false,
-    checked: false,
-    textContent: scrubContentRequired('', NOT_REDACTED),
-    rect,
-  };
-}
-
 function makeRegistered(
   id: string,
   el: HTMLElement,
-  options: { type?: string; label?: string } = {}
+  options: { type?: ElementType; label?: string } = {}
 ): RegisteredElement {
-  const { type = el.tagName.toLowerCase(), label } = options;
-  return {
-    id,
+  // The element type the registry itself would infer for `el` unless the test
+  // registers it as something else.
+  const { type = inferElementType(el), label } = options;
+  return makeRegisteredElement(id, el, {
     type,
     label: label ?? id,
-    element: el,
-    actions: ['click', 'fill'],
+    actions: ['click', 'type'],
     aliases: [],
     description: '',
     getState: () => {
       const rect = el.getBoundingClientRect();
-      return {
-        ...defaultState(),
-        textContent: el.textContent || '',
-        rect: { x: rect.x, y: rect.y, width: rect.width || 200, height: rect.height || 30 },
-        value: (el as HTMLInputElement).value,
-      };
+      const width = rect.width || 200;
+      const height = rect.height || 30;
+      return makeElementState({
+        checked: false,
+        textContent: scrubContentRequired(el.textContent || '', NOT_REDACTED),
+        rect: {
+          x: rect.x,
+          y: rect.y,
+          width,
+          height,
+          top: rect.y,
+          right: rect.x + width,
+          bottom: rect.y + height,
+          left: rect.x,
+        },
+        // Every form-ish element (input, button, select, …) carries a string
+        // `value`; a plain element carries none.
+        value:
+          'value' in el && typeof el.value === 'string'
+            ? scrubValueRequired(el.value, NOT_REDACTED)
+            : undefined,
+      });
     },
-  } as unknown as RegisteredElement;
+  });
 }
 
 function attachToDocument(...nodes: Node[]): void {
@@ -617,7 +610,7 @@ describe('find() — Phase B2 fixture: literal-text precedence', () => {
 
     engine.updateElements([
       makeRegistered('productivity.plan-list-04-tsx', planList, {
-        type: 'list',
+        type: 'generic',
         label: 'Plans',
       }),
       makeRegistered('productivity.decompose-plan-button', decomposeBtn, {
@@ -629,7 +622,7 @@ describe('find() — Phase B2 fixture: literal-text precedence', () => {
         label: 'Coordinator',
       }),
       makeRegistered('productivity.task-list-04-tsx', taskList, {
-        type: 'list',
+        type: 'generic',
         label: 'Tasks',
       }),
       makeRegistered('button-refresh-plans-1', refreshBtn, {
@@ -637,7 +630,7 @@ describe('find() — Phase B2 fixture: literal-text precedence', () => {
         label: 'Refresh plans',
       }),
       makeRegistered('heading-2-plans', heading, {
-        type: 'heading',
+        type: 'generic',
         label: 'Plans',
       }),
     ]);

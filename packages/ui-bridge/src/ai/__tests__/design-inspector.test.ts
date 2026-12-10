@@ -544,7 +544,7 @@ describe('captureStateVariations', () => {
     // Ensure it exists (vitest jsdom usually provides it, but let's be safe).
     if (!globalThis.requestAnimationFrame) {
       globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
-        return setTimeout(() => cb(Date.now()), 0) as unknown as number;
+        return window.setTimeout(() => cb(Date.now()), 0);
       };
     }
   });
@@ -1164,7 +1164,7 @@ describe('captureResponsiveSnapshots', () => {
 
     if (!globalThis.requestAnimationFrame) {
       globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
-        return setTimeout(() => cb(Date.now()), 0) as unknown as number;
+        return window.setTimeout(() => cb(Date.now()), 0);
       };
     }
   });
@@ -1407,7 +1407,7 @@ describe('edge cases', () => {
 
       if (!globalThis.requestAnimationFrame) {
         globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
-          return setTimeout(() => cb(Date.now()), 0) as unknown as number;
+          return window.setTimeout(() => cb(Date.now()), 0);
         };
       }
 

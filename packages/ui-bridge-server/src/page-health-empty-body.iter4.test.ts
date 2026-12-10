@@ -16,6 +16,18 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { StandaloneServer } from './standalone';
 import { createHandlers } from './handlers';
 import type { RegistryLike, ActionExecutorLike } from './handlers';
+import type { PageHealthObservation } from './page-health';
+import type { APIResponse } from './types';
+
+/**
+ * The route's JSON body, typed. `res.json()` is untyped (`unknown` under
+ * node's types, `any` under the DOM lib this test program loads); the cast names the
+ * envelope (`APIResponse`) and the `data` the page-health handler answers
+ * (`PageHealthObservation`), and the assertions below check it field by field.
+ */
+async function readBody(res: Response): Promise<APIResponse<PageHealthObservation>> {
+  return (await res.json()) as APIResponse<PageHealthObservation>;
+}
 
 const registry: RegistryLike = {
   getAllElements: () => [],
@@ -34,6 +46,7 @@ const registry: RegistryLike = {
 
 const actionExecutor: ActionExecutorLike = {
   executeAction: async () => ({ success: true }) as never,
+  executeComponentAction: async () => ({ success: true }),
   find: async () => ({ elements: [] }) as never,
 };
 
@@ -61,13 +74,14 @@ describe('iter-4 Item B — POST /control/page-health empty body', () => {
       // No body — this is the curl case from the manual test report.
     });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await readBody(res);
     expect(body.success).toBe(true);
     expect(body.data).toBeDefined();
     // The answer is an Observation envelope. This registry is EMPTY (zero
     // elements, zero components), so the honest answer is "nothing to look
     // at yet" — never a report that calls an empty registry unhealthy.
-    expect(body.data.status).toBe('unknown');
+    expect(body.data?.status).toBe('unknown');
+    if (body.data?.status !== 'unknown') throw new Error('expected an unknown Observation');
     expect(body.data.unknown.code).toBe('producer_not_run');
     expect(body.data.provenance.producer.id).toBe('sdk-server/page-health');
     expect(JSON.stringify(body)).not.toContain('unhealthy');
@@ -80,7 +94,7 @@ describe('iter-4 Item B — POST /control/page-health empty body', () => {
       body: '{}',
     });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await readBody(res);
     expect(body.success).toBe(true);
   });
 
@@ -89,7 +103,7 @@ describe('iter-4 Item B — POST /control/page-health empty body', () => {
       method: 'POST',
     });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = await readBody(res);
     expect(body.success).toBe(true);
   });
 });

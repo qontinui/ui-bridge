@@ -20,6 +20,7 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { executeCommand, __resetRelayForTest, type BridgeAccess } from './commandHandlers';
 import { BrowserEventCapture } from '../debug/browser-capture';
+import { setBridgeGlobal } from '../core/__fixtures__/bridge-global';
 
 const idle = vi.hoisted(() => ({
   create: null as null | (() => unknown),
@@ -52,7 +53,7 @@ type Failure = {
 };
 
 function setRealm(root: Record<string, unknown>): void {
-  (globalThis as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = root;
+  setBridgeGlobal(root);
 }
 
 function expectUnavailable(result: unknown, errorCode: string): void {

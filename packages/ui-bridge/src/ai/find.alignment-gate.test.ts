@@ -31,7 +31,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { find } from './find';
 import { SearchEngine } from './search-engine';
-import type { RegisteredElement, ElementState } from '../core/types';
+import type { RegisteredElement } from '../core/types';
+import { makeElementState, makeRegisteredElement } from '../core/__fixtures__/element-builders';
 import { scrubContentRequired, verdictOf } from '../core/redaction';
 
 // DOM-derived fixture fields (text, value, accessible name, label) are minted
@@ -39,31 +40,17 @@ import { scrubContentRequired, verdictOf } from '../core/redaction';
 // redaction boundary gets, exactly as production mints them.
 const NOT_REDACTED = verdictOf(document.createElement('div'));
 
-function defaultState(): ElementState {
-  return {
-    visible: true,
-    enabled: true,
-    disabled: false,
-    ariaDisabled: false,
-    ariaBusy: false,
-    focused: false,
-    checked: false,
-    textContent: scrubContentRequired('', NOT_REDACTED),
-    rect: { x: 0, y: 0, width: 200, height: 30, top: 0, right: 200, bottom: 30, left: 0 },
-  };
-}
-
-function makeRegistered(id: string, el: HTMLElement, type = 'button'): RegisteredElement {
-  return {
-    id,
-    type,
+function makeRegistered(id: string, el: HTMLElement): RegisteredElement {
+  return makeRegisteredElement(id, el, {
     label: id,
-    element: el,
-    actions: ['click'],
     aliases: [],
     description: '',
-    getState: () => ({ ...defaultState(), textContent: el.textContent || '' }),
-  } as unknown as RegisteredElement;
+    getState: () =>
+      makeElementState({
+        checked: false,
+        textContent: scrubContentRequired(el.textContent || '', NOT_REDACTED),
+      }),
+  });
 }
 
 function page(...labels: string[]): SearchEngine {

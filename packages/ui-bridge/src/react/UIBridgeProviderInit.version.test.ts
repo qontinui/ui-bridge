@@ -12,6 +12,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { exposeProviderOnWindow, type UIBridgeInternals } from './UIBridgeProviderInit';
+import { bridgeGlobal } from '../core/__fixtures__/bridge-global';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const pkg = require('../../package.json') as { version: string };
 
@@ -32,14 +33,16 @@ describe('exposeProviderOnWindow · version reflection', () => {
     const stub = {} as unknown as UIBridgeInternals;
     exposeProviderOnWindow(stub);
 
-    const root = (window as unknown as { __UI_BRIDGE__?: { version?: string } }).__UI_BRIDGE__;
+    const root = bridgeGlobal();
     expect(root).toBeDefined();
-    expect(root?.version).toBe(pkg.version);
+    const version =
+      typeof root === 'object' && root !== null && 'version' in root ? root.version : undefined;
+    expect(version).toBe(pkg.version);
     // Also assert the literal current shape so a regression where the field
     // stops being a string is caught (e.g. a future refactor that forgets
     // to JSON.stringify the define value would surface as `undefined`).
-    expect(typeof root?.version).toBe('string');
-    expect(root?.version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(typeof version).toBe('string');
+    expect(version).toMatch(/^\d+\.\d+\.\d+/);
   });
 
   it('preserves an existing __UI_BRIDGE__ object when assigning version', () => {

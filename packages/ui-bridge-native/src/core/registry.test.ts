@@ -5,6 +5,7 @@ import {
   deriveActiveTabFromSegments,
 } from './registry';
 import type { NativeElementRef } from './types';
+import type { RouteProvider } from '../server/types';
 
 function makeRef(): React.RefObject<NativeElementRef> {
   return { current: {} as NativeElementRef };
@@ -371,10 +372,13 @@ describe('matchesCurrentRoute — route-agnostic + current-route filter (Item 4)
 describe('createSnapshot with currentRouteOnly=true (Item 4)', () => {
   it('includes route-agnostic elements alongside current-route elements', () => {
     const registry = new NativeUIBridgeRegistry();
-    registry.setRouteProvider({
+    // A full server-layer `RouteProvider` (it adds `subscribe`) is accepted where the
+    // registry's structural subset is declared.
+    const provider: RouteProvider = {
       getCurrentRoute: () => '/dashboard',
       subscribe: () => () => {},
-    });
+    };
+    registry.setRouteProvider(provider);
 
     // Tab bar registered at the app root — no `registrationRoute`.
     registry.registerElement('tab-home', makeRef(), { type: 'button' });
@@ -401,10 +405,13 @@ describe('createSnapshot with currentRouteOnly=true (Item 4)', () => {
     // When the route provider returns null, currentRouteOnly is a no-op —
     // the filter is gated on `resolvedRoute.currentRoute` being truthy.
     const registry = new NativeUIBridgeRegistry();
-    registry.setRouteProvider({
+    // A full server-layer `RouteProvider` (it adds `subscribe`) is accepted where the
+    // registry's structural subset is declared.
+    const provider: RouteProvider = {
       getCurrentRoute: () => null,
       subscribe: () => () => {},
-    });
+    };
+    registry.setRouteProvider(provider);
 
     registry.registerElement('a', makeRef(), { type: 'view' });
     registry.registerElement('b', makeRef(), {

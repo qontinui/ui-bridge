@@ -273,9 +273,11 @@ describe('reactNavigationPattern', () => {
   });
 
   it('never reads route params', () => {
-    const state = {
-      routes: [{ name: 'Profile', params: { id: 'secret-sentinel' } }],
-    } as NavigationStateLike;
+    // A real React Navigation route carries `params`; `NavigationStateLike`
+    // declares none. Held in a variable first so the state is built from the
+    // route as React Navigation would hand it over, params included.
+    const routes = [{ name: 'Profile', params: { id: 'secret-sentinel' } }];
+    const state: NavigationStateLike = { routes };
     const result = reactNavigationPattern(state);
     expect(result).toBe('/Profile');
     expect(result).not.toContain('secret-sentinel');

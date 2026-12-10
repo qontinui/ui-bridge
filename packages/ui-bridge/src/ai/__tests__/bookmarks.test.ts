@@ -18,7 +18,8 @@ import {
 import { ChangeTracker } from '../change-tracker';
 import type { ChangeTrackerDeps } from '../change-tracker';
 import type { SemanticSnapshot } from '../types';
-import type { ControlSnapshot } from '../../control/types';
+import { makeControlSnapshot } from '../../control/__fixtures__/control-snapshot';
+import { makeSemanticSnapshotManager } from '../__fixtures__/semantic-snapshot-manager';
 import { scrubContentRequired, verdictOf } from '../../core/redaction';
 
 // DOM-derived fixture fields (text, value, accessible name, label) are minted
@@ -84,9 +85,9 @@ function makeTrackerDeps(snapshots: SemanticSnapshot[]): {
     return next;
   });
   const deps: ChangeTrackerDeps = {
-    snapshotManager: { createSnapshot } as unknown as ChangeTrackerDeps['snapshotManager'],
+    snapshotManager: makeSemanticSnapshotManager(createSnapshot),
     idleDetector: null,
-    createControlSnapshot: vi.fn().mockReturnValue({} as ControlSnapshot),
+    createControlSnapshot: vi.fn().mockReturnValue(makeControlSnapshot()),
     refreshElements: vi.fn(),
   };
   return { deps, createSnapshot };

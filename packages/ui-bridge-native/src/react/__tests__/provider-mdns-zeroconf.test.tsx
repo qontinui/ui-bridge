@@ -21,6 +21,7 @@ vi.mock('react-native', () => ({
 
 import { UIBridgeNativeProvider } from '../UIBridgeNativeProvider';
 import type { ZeroconfConstructor } from '../../transport/DeviceAnnouncer';
+import type { NativeUIBridgeConfig } from '../../core/types';
 
 /**
  * The phone never advertised `_uibridge._tcp`. The host passed
@@ -66,7 +67,10 @@ class FakeZeroconf {
 const FakeCtor: ZeroconfConstructor = FakeZeroconf;
 
 const DEVICE_ID = 'abcdef0123456789';
-const CONFIG = { serverPort: 8087, appInfo: { appId: 'io.qontinui.mobile' } };
+const CONFIG: NativeUIBridgeConfig = {
+  serverPort: 8087,
+  appInfo: { appId: 'io.qontinui.mobile', appName: 'Qontinui Mobile', appType: 'mobile' },
+};
 
 /** Let the provider's effect and the announcer's async start settle. */
 async function flush(): Promise<void> {

@@ -306,6 +306,13 @@ What each verb dispatches at that point:
 | `hover`       | Forces the CSS `:hover` state; `pointerover`, `mouseover`, `pointerenter`, `mouseenter` (on the nearest hover-revealing ancestor, if there is one, then on the element), then `pointermove`, `mousemove` |
 | `hoverClick`  | The hover, then the click, at the same point                                                                                                                                                             |
 
+Both clicks of `doubleClick` are full, activating clicks, as a browser's
+double-click is: a checkbox toggles twice, and a link or a submit button
+activates twice. Like `click`, it lands on a `<details>`'s `<summary>` and is
+refused on a `<details>` that has none (use `toggle`). Before 0.84.0 the React
+relay's `doubleClick` dispatched a lone `dblclick` on the element itself: no
+clicks, so no activation, and no retargeting or refusal.
+
 Every pointer event carries `pointerId: 1`, Chromium's always-active mouse id,
 which `setPointerCapture` accepts (so a handler that captures the pointer on
 `pointerdown` does not throw), and `buttons` is `0` from the release on. The
@@ -390,6 +397,38 @@ the element it matches is scrolled into view, and a selector that matches
 nothing or is not a valid CSS selector is refused), else `position` (`{ "x", "y" }`, the absolute scroll
 offset described under **click**), else `deltaX` / `deltaY`, else `direction`
 and `amount` (100 when unset).
+
+### Click by Text / Selector
+
+```
+POST /control/page/click-by-text
+POST /control/page/click-by-selector
+```
+
+Clicks the first element whose visible text matches (`text`, with optional
+`tag` and `exact`), or the element a CSS `selector` matches (`index` picks
+among several), and echoes a descriptor of it. Neither needs a registered
+element.
+
+```json
+{ "text": "Publish", "exact": true, "position": { "x": 30, "y": 40 } }
+```
+
+```json
+{ "selector": "#publish", "position": { "x": 30, "y": 40 } }
+```
+
+The click is the shared primary-click sequence: `pointerdown`,
+`mousedown`, `pointerup`, `mouseup` and a dispatched `click` are sent at
+`position`, in CSS px from the matched element's border-box top-left, or at its
+centre when `position` is unset (an axis that is not a finite number falls back
+to the centre on its own). As a browser's press does, it focuses the nearest
+focusable inclusive ancestor of the target right after an un-prevented
+`mousedown`, so a previously focused field can see `blur` / `change`. The
+standalone server and the React relay send the same sequence. Unlike the `click` verb, no click-target retargeting is
+applied: a match on a `<details>` is clicked on the `<details>` itself, not
+its `<summary>`, and is not refused. Before this, the standalone server called the element's native
+`click()`, whose event carries `clientX` / `clientY` 0 and no pointer events.
 
 ## Components
 
