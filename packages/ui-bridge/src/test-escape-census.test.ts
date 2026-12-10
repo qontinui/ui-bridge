@@ -389,7 +389,7 @@ describe('the test type-escape census', () => {
     ])
   );
 
-  // A floor just under the population at the time of writing (670), so a walk
+  // A floor just under the population at the time of writing (671), so a walk
   // regression that drops a directory of escape-free files is caught too; and
   // one file from each arm of the walk beyond `*.test.*`, so dropping an arm
   // is caught even when the floor still holds.

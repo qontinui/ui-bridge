@@ -124,8 +124,8 @@ if (typeof CSS.escape !== 'function') {
 //   proactive snapshots off the registration arms only an inert timer, so it
 //   is not recorded.
 //
-// The private method is reached through an `unknown` cast, and every wrapped
-// method is checked at setup: a renamed one throws here rather than leaving
+// Private members are read through `Reflect.get`, and every wrapped method is
+// checked at setup (and its replacement checked to have taken): a renamed one throws here rather than leaving
 // the guard silently disarmed. One boundary remains: a test that calls
 // `vi.resetModules()` and then imports `command-relay` dynamically gets a
 // fresh, unwrapped class. No test does that today. This file's `afterAll` is
@@ -155,6 +155,16 @@ if (!Array.isArray(installedRecords)) {
 /** Wrap the `CommandRelay` methods that open and close a transport, once per class. */
 function installRelayGuard(): void {
   const relayPrototype = CommandRelay.prototype;
+
+  /** Installs `wrapper` as `CommandRelay.prototype[name]`, or throws when the slot refuses it. */
+  function replaceRelayMethod(name: string, wrapper: unknown): void {
+    if (!Reflect.set(relayPrototype, name, wrapper)) {
+      throw new Error(
+        `test-setup: CommandRelay.prototype.${name} could not be replaced, so the ` +
+          'open-subscription guard is not installed on it.'
+      );
+    }
+  }
 
   /** The prototype method `name`, or a setup-time throw that names it. */
   function relayMethod<F extends (...args: never[]) => unknown>(name: string): F {
@@ -202,27 +212,23 @@ function installRelayGuard(): void {
     return value;
   }
 
-  Reflect.set(
-    relayPrototype,
-    'addCommandListener',
-    function (this: CommandRelay, ...args: unknown[]) {
-      const stream = addCommandListener.apply(this, args);
-      const transport: RelayTransport = {
-        door: 'sse',
-        relay: this,
-        opened: openedHere(),
-        closed: false,
-      };
-      relayTransports.push(transport);
-      return {
-        ...stream,
-        unsubscribe: () => {
-          transport.closed = true;
-          stream.unsubscribe();
-        },
-      };
-    }
-  );
+  replaceRelayMethod('addCommandListener', function (this: CommandRelay, ...args: unknown[]) {
+    const stream = addCommandListener.apply(this, args);
+    const transport: RelayTransport = {
+      door: 'sse',
+      relay: this,
+      opened: openedHere(),
+      closed: false,
+    };
+    relayTransports.push(transport);
+    return {
+      ...stream,
+      unsubscribe: () => {
+        transport.closed = true;
+        stream.unsubscribe();
+      },
+    };
+  });
 
   /** The `globalPrefix` whose shared state `relay` reads and `destroy()` tears down. */
   function relayPrefix(relay: CommandRelay): string {
@@ -236,7 +242,7 @@ function installRelayGuard(): void {
     return prefix;
   }
 
-  Reflect.set(relayPrototype, 'destroy', function (this: CommandRelay) {
+  replaceRelayMethod('destroy', function (this: CommandRelay) {
     // Every subscription open now, through either door, on ANY relay sharing
     // this one's prefix: the transports live in prefix-shared state, so
     // `destroy()` tears all of them down. One opened after `destroy()` is live.
@@ -247,8 +253,7 @@ function installRelayGuard(): void {
     destroy.call(this);
   });
 
-  Reflect.set(
-    relayPrototype,
+  replaceRelayMethod(
     'registerWebSocketClient',
     function (this: CommandRelay, client: WebSocketClient) {
       registerWebSocketClient.call(this, client);
@@ -264,26 +269,22 @@ function installRelayGuard(): void {
     }
   );
 
-  Reflect.set(
-    relayPrototype,
-    'unregisterWebSocketClient',
-    function (this: CommandRelay, clientId: string) {
-      // By prefix, as `destroy()` closes them: the WebSocket client registry is
-      // prefix-shared, so unregistering through a sibling relay on the same
-      // prefix removes a client registered through this one.
-      const prefix = relayPrefix(this);
-      for (const transport of relayTransports) {
-        if (
-          transport.door === 'ws' &&
-          transport.clientId === clientId &&
-          relayPrefix(transport.relay) === prefix
-        ) {
-          transport.closed = true;
-        }
+  replaceRelayMethod('unregisterWebSocketClient', function (this: CommandRelay, clientId: string) {
+    // By prefix, as `destroy()` closes them: the WebSocket client registry is
+    // prefix-shared, so unregistering through a sibling relay on the same
+    // prefix removes a client registered through this one.
+    const prefix = relayPrefix(this);
+    for (const transport of relayTransports) {
+      if (
+        transport.door === 'ws' &&
+        transport.clientId === clientId &&
+        relayPrefix(transport.relay) === prefix
+      ) {
+        transport.closed = true;
       }
-      unregisterWebSocketClient.call(this, clientId);
     }
-  );
+    unregisterWebSocketClient.call(this, clientId);
+  });
 }
 
 /**

@@ -233,6 +233,12 @@ describe('toCompareSnapshot', () => {
 
   it('keeps only the read set', () => {
     const s = toCompareSnapshot([full('a')]);
+    // Complete: every read-set property the input carries is kept, empty
+    // strings included.
+    const input = full('a').styles;
+    expect(Object.keys(s.elements[0].styles).sort()).toEqual(
+      COMPARE_READ_SET.filter((k) => k in input).sort()
+    );
     // Kept, by a hand-written list independent of COMPARE_READ_SET's contents.
     expect(s.elements[0].styles).toMatchObject({
       display: 'block',
