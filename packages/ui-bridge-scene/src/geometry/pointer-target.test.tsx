@@ -1459,8 +1459,41 @@ describe('pointerTargetFor — a redacting host names no unregistered blocker', 
     });
   });
 
+  it('names the receiver and the object hit apart: a group carrying onClick around an unhandled pane', async () => {
+    // R3F calls the group's handler for a hit on the pane inside it, so `by`
+    // names the group and `through` the pane; both are unregistered.
+    const scene = (
+      <>
+        <group name="Secret Group" onClick={noop}>
+          <Pane name="Secret Mesh" />
+        </group>
+        {BEHIND}
+      </>
+    );
+    const hidden = aim(await rigged(scene, host(true)));
+    expect(outcome(hidden)).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: '[REDACTED]',
+      through: '[REDACTED]',
+    });
+    expect(JSON.stringify(hidden)).not.toMatch(/secret/i);
+    await mounted?.renderer.unmount();
+    mounted = null;
+    // The control, outside a boundary: the two names differ, so a mix-up of
+    // receiver and hit fails here.
+    expect(outcome(aim(await rigged(scene, host(false))))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'Secret Group',
+      through: 'Secret Mesh',
+    });
+  });
+
   it('still names a registered occluder by its entity id: plot-7 is covered by occluder-wall', async () => {
     const c = await city(undefined, { layout: false, host: host(true) });
+    const row = c.m.scene().entities.find((e) => e.id === 'plot-7');
+    expect([row?.visibility, row?.occludedBy]).toEqual(['occluded', 'occluder-wall']);
     const answer = await target(c.m, 'plot-7');
     expect([answer.success, answer.code, answer.failureDetails?.context?.by]).toEqual([
       false,

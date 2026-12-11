@@ -180,6 +180,8 @@ export const FRAME_SECONDS = 1 / 60;
  */
 interface MeasurementSet {
   frame: CanvasFrame;
+  /** The host's content verdict, read once when the set opened. */
+  redacted: boolean;
   ctx: MeasureContext;
   m: Map<string, EntityMeasurement>;
 }
@@ -794,7 +796,7 @@ export class SceneRuntime implements MountedScene {
       domProbe: this.domProbe(view),
       viewport: browserViewport(view.canvas),
     };
-    const set: MeasurementSet = { frame, ctx, m: new Map() };
+    const set: MeasurementSet = { frame, redacted, ctx, m: new Map() };
     this.measurements = set;
     queueMicrotask(() => {
       if (this.measurements === set) this.measurements = null;
@@ -819,10 +821,15 @@ export class SceneRuntime implements MountedScene {
    * batch, and the `scenes` entry measures only the entities its own batch
    * has not read.
    */
-  private measureAll(): { view: SceneView; frame: CanvasFrame; m: Map<string, EntityMeasurement> } {
+  private measureAll(): {
+    view: SceneView;
+    frame: CanvasFrame;
+    redacted: boolean;
+    m: Map<string, EntityMeasurement>;
+  } {
     const set = this.measurementSet();
     for (const [id, record] of this.entities) this.measureIn(set, id, record);
-    return { view: this.view(), frame: set.frame, m: set.m };
+    return { view: this.view(), frame: set.frame, redacted: set.redacted, m: set.m };
   }
 
   /** Entity `id`'s reading; measures that entity alone (see `measurementSet`). */
@@ -943,11 +950,12 @@ export class SceneRuntime implements MountedScene {
 
   /** The scene's snapshot entry. */
   entry(): SceneEntry {
-    const { view, m } = this.measureAll();
+    const { view, m, redacted } = this.measureAll();
     const identity = rendererIdentity(view.gl);
     // The entry is scrubbed by the host's verdict exactly as each element row
-    // is: inside a `data-bridge-redact` boundary no label or kind leaves.
-    const redacted = verdictOf(this.host).content;
+    // is: inside a `data-bridge-redact` boundary no label or kind leaves. It is
+    // the measurement set's verdict, the one its blockers were named under, so
+    // a row's `kind` and its `occludedBy` never answer to two readings.
     const entities: SceneEntityEntry[] = [];
     for (const [id, record] of this.entities) {
       const measurement = m.get(id) as EntityMeasurement;

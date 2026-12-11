@@ -186,15 +186,15 @@ When no point qualifies, the verb is refused and nothing is dispatched: the
 answer is `success: false` with the code at the top level and in
 `failureDetails.context`:
 
-| `code`               | When                                                                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `entity_hidden`      | three.js hides it (`visible: false` on it or an ancestor)                                                                                  |
-| `entity_offscreen`   | it is outside the camera's frustum or the browser viewport                                                                                 |
-| `entity_sub_pixel`   | its projection is too small to hold a point                                                                                                |
-| `entity_unmeasured`  | it has no world bounds (a `gpuDriven` child entity's geometry does not count), no ray meets it, or it is declared `gpuDriven`              |
-| `entity_occluded`    | every candidate is covered; `by` names the occluder (an entity or a DOM panel; `[REDACTED]` for an unregistered one in a redacting host)   |
-| `entity_intercepted` | nothing covers a candidate, but at each R3F calls another object's handlers first; `by` names it, `through` what it hit (named as `by` is) |
-| `entity_unclickable` | no candidate is found covered, but at each a pixel a click is read at misses it                                                            |
+| `code`               | When                                                                                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entity_hidden`      | three.js hides it (`visible: false` on it or an ancestor)                                                                                             |
+| `entity_offscreen`   | it is outside the camera's frustum or the browser viewport                                                                                            |
+| `entity_sub_pixel`   | its projection is too small to hold a point                                                                                                           |
+| `entity_unmeasured`  | it has no world bounds (a `gpuDriven` child entity's geometry does not count), no ray meets it, or it is declared `gpuDriven`                         |
+| `entity_occluded`    | every candidate is covered; `by` names the occluder (an entity, a DOM panel, or `[REDACTED]` for an unregistered three.js object in a redacting host) |
+| `entity_intercepted` | nothing covers a candidate, but at each R3F calls another object's handlers first; `by` names it, `through` what it hit (named as `by` is)            |
+| `entity_unclickable` | no candidate is found covered, but at each a pixel a click is read at misses it                                                                       |
 
 A disabled entity (`state.enabled: false`) is refused as disabled (see
 [Entity state and kind](#entity-state-and-kind)) before any point is looked
@@ -458,10 +458,12 @@ snapshot entry, so inside a `data-bridge-redact` boundary kinds and state
 values read `[REDACTED]` (a change to a redacted value does not move the
 digest), no label is ever read, and a refusal carries only its `code` and
 `count`, so the registration issues bring no refused node's `id` or `path`
-into the summary, the facts or the digest. A blocker that belongs to no
-registered entity reads `[REDACTED]` in `occludedBy` (see
+into the summary, the facts or the digest. A three.js blocker that belongs to
+no registered entity reads `[REDACTED]` in `occludedBy` (see
 [Glass, foliage and other see-through surfaces](#glass-foliage-and-other-see-through-surfaces)),
-so renaming it does not move the digest either.
+so renaming it does not move the digest either. A DOM element over the canvas
+is named as core names it (its tag, id and classes), which this boundary does
+not redact.
 
 An issue can change without one being added or cleared: an
 `entity_cap_exceeded` entry's `count`, a `shared_object` issue's `ids`, or a
@@ -744,7 +746,7 @@ over one mesh per primitive, each named after the glTF mesh (`mesh_<index>`
 where it has no name), so it reads the name of the one the ray hit. The node's
 original name is in its `userData.name`, which `occludedBy` does not read.
 
-Inside a `data-bridge-redact` boundary an occluder that belongs to no
+Inside a `data-bridge-redact` boundary a three.js occluder that belongs to no
 registered entity reads `[REDACTED]`, neither its `name` nor its `type`: the
 name comes from the asset, as a label does. One that belongs to a registered
 entity still reads that entity's id, which rows serve inside the boundary. So
