@@ -173,8 +173,9 @@ at a point the bridge chose for that entity:
   raycast meets what the visibility rule passes through (a
   [`gpuDriven`](#gpu-driven-geometry) entity's CPU geometry, a pane marked
   `occludes: false`, an invisible mesh) and calls the handlers of each hit and
-  its ancestors, nearest first. So a candidate is skipped where the first
-  object in front of the entity carrying a handler the verb fires (`onClick`,
+  its ancestors, nearest first. So a candidate is skipped where, before the
+  ray meets any of the entity's own objects (or level with its surface), it
+  meets another object whose first handler the verb fires (`onClick`,
   `onPointerDown`, `onPointerUp` for a click; `onPointerOver`,
   `onPointerEnter`, `onPointerMove` for a hover; `onDoubleClick` and
   `onContextMenu` for their verbs) is not the entity's own, at the point or a
@@ -782,14 +783,17 @@ geometry, as it meets a pane marked `occludes: false` and an invisible mesh,
 and calls the handlers of the object hit and of each ancestor carrying them
 (`onClick`, `onPointerDown` …), nearest hit first, with `e.object` the object
 hit; any of them may stop the click before the entity behind sees it. So a
-pointer verb skips a point where the first object in front of the entity whose
-handlers the verb fires is not the entity's own, and is refused
+pointer verb skips a point where, before R3F's ray meets any of the entity's
+own objects, it meets another object whose first handler the verb fires is not
+the entity's own (an object level with the entity's surface counts too, since
+R3F's order at a tie is its own), and is refused
 `entity_intercepted` (`by` that object, `through` the object its hit met) when
 no point is left. A shared ancestor counts: a `<group onClick>` around the
 whole world is called first, with `e.object` a declared box in front of the
 entity, and a handler such as `e.stopPropagation(); select(e.object)` selects
 the box. The entity's own handler does not: its group's `onClick` around a
-nested declared child, or its own invisible hit-area. To keep such geometry
+nested declared child. Nor does anything met through the entity's own object,
+such as its own invisible hit-area, since R3F then calls it for the entity. To keep such geometry
 out of R3F's raycast, and so out of the check, give it `raycast={() => null}`,
 or put the handlers on the entities themselves. The check models R3F's default
 raycaster (layer 0, `near` 0, `far` Infinity); an app that sets

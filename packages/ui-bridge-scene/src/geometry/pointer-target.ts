@@ -34,15 +34,19 @@
  * an entity declared `gpuDriven`, a surface marked `occludes = false`, and
  * anything that is not a surface (an invisible mesh); R3F's own raycast meets
  * them all, and calls the handlers of each hit and its ancestors, nearest
- * first, with `e.object` the object hit. So a candidate is skipped where the
- * first object in front of the entity whose R3F handlers the verb's events
- * invoke (`onClick`, `onPointerDown` …; for a hover `onPointerOver` …; with
- * no verb, any of them) is not the entity's own: a shared ancestor, such as a
- * `<group onClick>` around the whole world, counts, since R3F calls it with
- * `e.object` the object in front. The entity's own handler, around a nested
- * `gpuDriven` child or on its own invisible hit-area, does not. R3F's cast is
- * modelled at its defaults (layer 0, `near` 0, `far` Infinity), and an object
- * whose `raycast` answers nothing is never met.
+ * first, with `e.object` the object hit. So a candidate is skipped where,
+ * before R3F's ray meets any of the entity's own objects, it meets another
+ * object whose first handler the verb's events invoke (`onClick`,
+ * `onPointerDown` …; for a hover `onPointerOver` …; with no verb, any of them)
+ * is not the entity's own: a shared ancestor, such as a `<group onClick>`
+ * around the whole world, counts, since R3F calls it with `e.object` the
+ * object in front. The entity's own handler, around a nested `gpuDriven`
+ * child, does not, and nor does anything met through the entity's own object
+ * (its own invisible hit-area, say), since R3F then calls it for the entity.
+ * Another object's handler met at the entity's own distance counts too: R3F's
+ * order at a tie is not the bridge's to know. R3F's cast is modelled at its
+ * defaults (layer 0, `near` 0, `far` Infinity), and an object whose `raycast`
+ * answers nothing is never met.
  *
  * Every point here, the client point included, takes the canvas's top-left as
  * `getBoundingClientRect` gives it, its border box. A canvas draws inside its
@@ -76,7 +80,9 @@ import {
   R3F_HANDLERS_BY_VERB,
   interceptorAt,
   isPointerVerb,
+  sceneHasReceivers,
   type Interception,
+  type InterceptorRays,
 } from './r3f-delivery';
 import {
   centroidPoints,
@@ -207,6 +213,11 @@ export function pointerTargetFor(
     height: projectedBounds.height,
   };
   const raycaster = new Raycaster();
+  // R3F's cast, only where something in the scene carries a handler the verb
+  // fires: with none, R3F calls nothing anywhere.
+  const rays: InterceptorRays | null = sceneHasReceivers(ctx.scene, verb)
+    ? { camera: raycaster, r3f: new Raycaster() }
+    : null;
   /** What covers the centre, or a pixel a click there is read at: a 3D blocker, else a DOM element; the first one found. */
   let centreBy: string | undefined;
   /** What covers the first candidate found covered, centre or not. */
@@ -255,9 +266,8 @@ export function pointerTargetFor(
     // The point shows the entity at every read; R3F raycasts a click at
     // these reads too, and must hand its events to the entity first there.
     let intercepted: Interception | null = null;
-    for (const c of reads) {
-      intercepted = interceptorAt(ctx, root, c.x, c.y, verb);
-      if (intercepted) break;
+    for (let k = 0; rays && !intercepted && k < reads.length; k++) {
+      intercepted = interceptorAt(ctx, root, reads[k]!.x, reads[k]!.y, verb, rays);
     }
     if (intercepted) {
       if (candidate.sample === 'centre') centreIntercept = intercepted;

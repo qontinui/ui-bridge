@@ -20,6 +20,8 @@ export interface Mutant extends MutantTests {
 export declare const MUTANTS: Record<
   | 'occluder-filter'
   | 'pointer-interceptor'
+  | 'pointer-interceptor-gpu-owned'
+  | 'pointer-interceptor-own-hit'
   | 'readback-ablation'
   | 'readback-loss'
   | 'readback-stability'

@@ -77,8 +77,12 @@ export interface MountOptions {
  * The pointer smoke's interceptor (`app.tsx` `Interceptor`): a box 10 units
  * from the pose-A camera, 2 units in front of `plot-3`, over x from `left` to
  * 6.6 and y from 0 to 1.8. `plot-3`'s centre is at x 6 there; `centre-half`
- * starts just left of it (canvas x 317.6, the centre at 320 and the next grid
- * column left at 311.7), `whole` left of all of `plot-3`.
+ * starts just left of it, so it covers the centre and the grid's right
+ * columns and leaves the two left ones clear, and `whole` starts left of all
+ * of `plot-3`. By three.js's projection of pose A on the 640 x 400 canvas,
+ * `centre-half`'s left edge falls at canvas x 317.6, `plot-3`'s centre at 320
+ * (where P-11's answer read it before the fix) and the next grid column left
+ * at 311.7.
  */
 export const INTERCEPTOR = {
   id: 'interceptor',

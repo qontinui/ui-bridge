@@ -80,6 +80,22 @@ export function r3fReceiverFor(object: Object3D, verb?: GeometryPointerVerb): Ob
   return null;
 }
 
+/**
+ * Whether any object in `scene` carries an R3F handler that `verb`'s events
+ * invoke (any verb's, without one). With none, R3F calls nothing for the verb
+ * anywhere in the scene, and no point can be intercepted.
+ */
+export function sceneHasReceivers(scene: Object3D, verb?: GeometryPointerVerb): boolean {
+  const names = verb ? R3F_HANDLERS_BY_VERB[verb] : ANY_VERB;
+  let found = false;
+  scene.traverse((o) => {
+    if (found) return;
+    const handlers = r3fHandlersOf(o);
+    if (handlers && names.some((name) => typeof handlers[name] === 'function')) found = true;
+  });
+  return found;
+}
+
 /** Who R3F would hand a verb's events to first: the receiver's name, and the name of the object its hit met. */
 export interface Interception {
   by: string;
@@ -87,39 +103,77 @@ export interface Interception {
 }
 
 /**
+ * The raycasters {@link interceptorAt} reuses: `camera` for the entity's own
+ * hit (`castThrough` sets its layers and near/far), `r3f` for R3F's cast
+ * (left at a raycaster's defaults, which nothing here changes).
+ */
+export interface InterceptorRays {
+  camera: Raycaster;
+  r3f: Raycaster;
+}
+
+/** How far apart two hit distances may be and still be one distance: floating rounding, relative to the distance. */
+const TIE = 1e-9;
+
+/**
  * Whether R3F, delivering `verb` at canvas point (`sx`, `sy`), would call
  * another object's handlers before the entity rooted at `root`.
  *
- * The cast is R3F's own: a fresh raycaster aimed like the camera's
- * (`aimRay`), at its defaults (layer 0, `near` 0, `far` Infinity), over the
- * whole scene with no surface filter. The entity's own hit is the visibility
- * rule's (`castThrough`, on the camera's layers). Walking the hits in front
- * of it, nearest first, the first one with a receiver
- * ({@link r3fReceiverFor}) decides: an entity's own receiver (within `root`
- * and not drawn elsewhere, such as its own handler around a nested
- * `gpuDriven` child, or its own invisible hit-area) is no interception;
- * anything else is, named by that receiver and the hit's object. With no
- * receiver in front, or no own hit at all, it answers `null`.
+ * The cast is R3F's own: a raycaster aimed like the camera's (`aimRay`), at
+ * its defaults (layer 0, `near` 0, `far` Infinity), over the whole scene with
+ * no surface filter. The entity's own hit is the visibility rule's
+ * (`castThrough`, on the camera's layers). The hits in front of it are walked
+ * nearest first:
+ * - a hit on the entity's own object (within `root`, not drawn elsewhere),
+ *   such as its own invisible hit-area, ends the walk with no interception:
+ *   whatever R3F calls first, it calls it for the entity, as it would at the
+ *   entity's surface;
+ * - a hit on any other object with no receiver ({@link r3fReceiverFor}) is
+ *   passed over, since R3F calls nothing for it;
+ * - a hit on any other object with a receiver decides: the entity's own
+ *   receiver (within `root` and not drawn elsewhere, such as its own handler
+ *   around a nested `gpuDriven` child) is no interception, anyone else's is,
+ *   named by that receiver and the hit's object.
+ *
+ * A tie is counted against the entity: R3F sorts hits by distance alone, so
+ * the order of two hits at one distance (to within floating rounding) is its
+ * own bookkeeping's, and another object's receiver met there may be called
+ * first. So when nothing in front decides, any other object met at the
+ * entity's own distance whose receiver is not the entity's own intercepts.
+ * With no own hit at all, it answers `null`.
  */
 export function interceptorAt(
   ctx: MeasureContext,
   root: Object3D,
   sx: number,
   sy: number,
-  verb?: GeometryPointerVerb
+  verb?: GeometryPointerVerb,
+  rays: InterceptorRays = { camera: new Raycaster(), r3f: new Raycaster() }
 ): Interception | null {
   const own = castThrough(ctx.scene, ctx.camera, ctx.frame, sx, sy, {
+    raycaster: rays.camera,
     drawnElsewhere: ctx.drawnElsewhere,
   }).find((hit) => isWithin(hit.object, root));
   if (!own) return null;
-  const r3fRay = new Raycaster();
-  aimRay(r3fRay, ctx.camera, ctx.frame, sx, sy);
-  for (const hit of r3fRay.intersectObject(ctx.scene, true)) {
-    if (hit.distance >= own.distance) break;
+  const tie = TIE * Math.max(1, own.distance);
+  aimRay(rays.r3f, ctx.camera, ctx.frame, sx, sy);
+  for (const hit of rays.r3f.intersectObject(ctx.scene, true)) {
+    if (hit.distance > own.distance + tie) break;
+    const level = hit.distance >= own.distance - tie;
+    const ownObject = isWithin(hit.object, root) && !ctx.drawnElsewhere(hit.object); // MUTATION-SITE: pointer-interceptor-own-hit
+    if (ownObject) {
+      if (level) continue;
+      return null;
+    }
     const receiver = r3fReceiverFor(hit.object, verb);
     if (!receiver) continue;
-    const ownReceiver = isWithin(receiver, root) && !ctx.drawnElsewhere(receiver); // MUTATION-SITE: pointer-interceptor
-    return ownReceiver ? null : { by: ctx.nameOf(receiver), through: ctx.nameOf(hit.object) };
+    const receiverWithin = isWithin(receiver, root); // MUTATION-SITE: pointer-interceptor
+    const receiverDrawnHere = !ctx.drawnElsewhere(receiver); // MUTATION-SITE: pointer-interceptor-gpu-owned
+    if (receiverWithin && receiverDrawnHere) {
+      if (level) continue;
+      return null;
+    }
+    return { by: ctx.nameOf(receiver), through: ctx.nameOf(hit.object) };
   }
   return null;
 }

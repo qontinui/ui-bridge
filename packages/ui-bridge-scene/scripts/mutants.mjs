@@ -9,8 +9,8 @@
  *
  * Each mutant's `kills` are exactly the tests it was measured to fail, on
  * every leg the smokes run: on 2026-12-06, occluder-filter's again on
- * 2026-12-07, when its last kill was renamed, and pointer-interceptor's on
- * 2026-12-11, when it was added, under each mutant every test
+ * 2026-12-07, when its last kill was renamed, and the three pointer-interceptor
+ * mutants' on 2026-12-11, when they were added, under each mutant every test
  * named here failed and no other test of its required file did
  * (`node scripts/mutation-check.mjs <mutant>` lists each counted kill, each
  * named test that did not fail, and every other failure). Between
@@ -114,20 +114,53 @@ export const MUTANTS = {
       {
         file: 'src/geometry/r3f-delivery.ts',
         site: 'pointer-interceptor',
-        original: 'isWithin(receiver, root) && !ctx.drawnElsewhere(receiver)',
+        original: 'isWithin(receiver, root)',
         mutant: 'false /* MUTANT: pointer-interceptor */',
       },
     ],
     suite: 'unit',
     requiredFile: 'src/geometry/pointer-target.test.tsx',
-    // The cases whose first R3F receiver in front of the entity is the
-    // entity's own: its handler-bearing group around a nested gpuDriven
-    // child, and its own invisible hit-area (alone, and in front of a pane
-    // carrying onClick). Read as anyone's, each would be refused.
+    // The case whose first R3F receiver in front of the entity's surface is
+    // the entity's own, met through another object: its handler-bearing group
+    // around a nested gpuDriven child. Read as anyone's, it would be refused.
     kills: [
-      "pointerTargetFor — R3F would deliver the click elsewhere first 10 control: takes the centre in front of which the entity's own invisible hit-area carries onClick",
       "pointerTargetFor — R3F would deliver the click elsewhere first 18 control: takes the centre of a group carrying onClick around a nested declared entity in front of the group's own surface",
-      "pointerTargetFor — R3F would deliver the click elsewhere first 19 control: takes the centre when the entity's own invisible hit-area carrying onClick is in front of a pane carrying onClick",
+    ],
+  },
+  'pointer-interceptor-gpu-owned': {
+    sites: [
+      {
+        file: 'src/geometry/r3f-delivery.ts',
+        site: 'pointer-interceptor-gpu-owned',
+        original: '!ctx.drawnElsewhere(receiver)',
+        mutant: 'true /* MUTANT: pointer-interceptor-gpu-owned */',
+      },
+    ],
+    suite: 'unit',
+    requiredFile: 'src/geometry/pointer-target.test.tsx',
+    // The case whose first receiver is inside the entity but drawn
+    // elsewhere: a nested gpuDriven child's own onClick. Read as the
+    // entity's, it would be taken.
+    kills: [
+      'pointerTargetFor — R3F would deliver the click elsewhere first 23: refuses an entity whose nested declared child carrying onClick stands in front of its surface, naming the child',
+    ],
+  },
+  'pointer-interceptor-own-hit': {
+    sites: [
+      {
+        file: 'src/geometry/r3f-delivery.ts',
+        site: 'pointer-interceptor-own-hit',
+        original: 'isWithin(hit.object, root) && !ctx.drawnElsewhere(hit.object)',
+        mutant: 'false /* MUTANT: pointer-interceptor-own-hit */',
+      },
+    ],
+    suite: 'unit',
+    requiredFile: 'src/geometry/pointer-target.test.tsx',
+    // The case where the entity's own object in front of its surface carries
+    // no handler, so its first receiver is a shared ancestor: walked past as
+    // another object's, it would be refused.
+    kills: [
+      "pointerTargetFor — R3F would deliver the click elsewhere first 22 control: takes the centre when the entity's own handler-less invisible hit-box is in front of its surface, under a root group carrying onClick",
     ],
   },
   'readback-ablation': {
