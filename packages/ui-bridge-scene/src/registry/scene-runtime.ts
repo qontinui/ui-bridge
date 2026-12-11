@@ -713,10 +713,18 @@ export class SceneRuntime implements MountedScene {
     return id !== null && this.entities.get(id)?.gpuDriven === true;
   }
 
-  /** How a blocking object is named: its registered id, then its `name`, then its `type`. */
-  nameOf(object: Object3D): string {
+  /**
+   * How a blocking object is named: its registered id, then its `name`, then
+   * its `type`. Inside a redacting host (`redacted`, the host's content
+   * verdict) an object that belongs to no registered entity reads
+   * `REDACTED_VALUE`: its `name` comes from the asset, as a label does, and
+   * its `type` would still tell the hidden objects apart. A registered
+   * entity's id is served inside the boundary, so a registered blocker keeps it.
+   */
+  nameOf(object: Object3D, redacted: boolean): string {
     const id = this.entityOf(object);
     if (id !== null) return id;
+    if (redacted) return REDACTED_VALUE;
     if (object.name) return object.name;
     return object.type || 'Object3D';
   }
@@ -774,11 +782,14 @@ export class SceneRuntime implements MountedScene {
     const view = this.view();
     updateWorld(view.scene, view.camera);
     const frame = this.canvasFrame(view);
+    // The host's verdict, read once per set: every blocker this set names
+    // (rows, element rows, pointer refusals, `expect`) is named under it.
+    const redacted = verdictOf(this.host).content;
     const ctx: MeasureContext = {
       scene: view.scene,
       camera: view.camera,
       frame,
-      nameOf: (o: Object3D) => this.nameOf(o),
+      nameOf: (o: Object3D) => this.nameOf(o, redacted),
       drawnElsewhere: (o: Object3D) => this.drawnElsewhere(o),
       domProbe: this.domProbe(view),
       viewport: browserViewport(view.canvas),

@@ -692,6 +692,57 @@ describe('useGltfEntities: lifecycle and rows', () => {
     );
   });
 
+  it('names a refused node that blocks an entity [REDACTED] inside a redacting host, so its name reaches no row and no digest', async () => {
+    // `plot-1` (at x -2) behind a node refused for its invalid id, so the node
+    // belongs to no entity: big enough, and near enough the camera, to cover it.
+    const walk = (name: string, redact: boolean) => {
+      const host = document.createElement('div');
+      if (redact) host.setAttribute('data-bridge-redact', 'true');
+      const root = town();
+      const vault = node(name, { bridge: { id: 'Bad:Id' } });
+      vault.position.set(-2, 0, 4);
+      vault.scale.set(3, 3, 1);
+      root.add(vault);
+      return load(root, { assetId: 'town' }, null, null, { host });
+    };
+    const read = async (m: Mounted) => {
+      const row = m.scene().entities.find((e) => e.id === 'plot-1');
+      const state = (await m.handlers.getElementState('scene:city:plot-1')) as unknown as {
+        data: { occludedBy?: string };
+      };
+      return { row: [row?.visibility, row?.occludedBy], element: state.data.occludedBy };
+    };
+    const drop = async (m: Mounted) => {
+      await m.renderer.unmount();
+      mounted = [];
+    };
+
+    const secret = await walk('Secret Vault', true);
+    expect(await read(secret)).toEqual({
+      row: ['occluded', '[REDACTED]'],
+      element: '[REDACTED]',
+    });
+    const c = await aiContribution(secret);
+    expect(JSON.stringify([secret.scene(), c.summary, c.facts])).not.toMatch(/secret/i);
+    await drop(secret);
+    // Renaming the hidden node moves nothing: not the summary, the facts or the digest.
+    const hidden = await walk('Hidden Vault', true);
+    const h = await aiContribution(hidden);
+    expect([h.summary, h.facts, h.digest]).toEqual([c.summary, c.facts, c.digest]);
+    await drop(hidden);
+
+    // The control, which fails if `nameOf` redacts outside a boundary: a host
+    // that does not redact names the node, and the rename moves the digest.
+    const open = await walk('Secret Vault', false);
+    expect(await read(open)).toEqual({
+      row: ['occluded', 'Secret_Vault'],
+      element: 'Secret_Vault',
+    });
+    const openDigest = (await aiContribution(open)).digest;
+    await drop(open);
+    expect((await aiContribution(await walk('Hidden Vault', false))).digest).not.toBe(openDigest);
+  });
+
   it("reads registration 'auto' on hook rows and 'declared' on useSceneEntity rows", async () => {
     const m = await load(town(), { assetId: 'town' }, <Box id="declared-box" />);
     const reg = Object.fromEntries(m.scene().entities.map((e) => [e.id, e.registration]));

@@ -249,6 +249,38 @@ describe('scene expect', () => {
     ]);
   });
 
+  it("reads an unregistered blocker's name as [REDACTED] inside a redacting host, so an occludedBy guess fails without leaking it", async () => {
+    const panelScene = (redact: boolean) => {
+      const host = document.createElement('div');
+      if (redact) host.setAttribute('data-bridge-redact', 'true');
+      return (registry: Parameters<Parameters<typeof mount>[0]>[0]) => (
+        <>
+          <Cam position={[0, 0, 6]} />
+          <SceneBridge id="city" registry={registry} host={host}>
+            <Box id="behind" />
+            <mesh name="Secret Panel" position={[0, 0, 3]}>
+              <boxGeometry args={[4, 4, 0.1]} />
+              <meshBasicMaterial />
+            </mesh>
+          </SceneBridge>
+        </>
+      );
+    };
+    mounted = await mount(panelScene(true));
+    const answer = await expectOn(mounted, { entityId: 'behind', occludedBy: 'Secret Panel' });
+    expect([answer.code, failures(answer)]).toEqual([
+      'expectation_failed',
+      [{ predicate: 'occludedBy', expected: 'Secret Panel', actual: '[REDACTED]' }],
+    ]);
+    await mounted.renderer.unmount();
+
+    // The control, which fails if the blocker is redacted outside a boundary:
+    // there the same guess passes.
+    mounted = await mount(panelScene(false));
+    const open = await expectOn(mounted, { entityId: 'behind', occludedBy: 'Secret Panel' });
+    expect(open.success).toBe(true);
+  });
+
   it('stops polling and rejects with the reason when the signal aborts', async () => {
     const ctx: SceneExpectContext = {
       entity: () => undefined,
