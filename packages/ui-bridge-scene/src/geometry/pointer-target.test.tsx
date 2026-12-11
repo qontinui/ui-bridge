@@ -7,7 +7,7 @@
  */
 import { useLayoutEffect, type ReactNode } from 'react';
 import { useThree, type RootState } from '@react-three/fiber';
-import { Layers, Raycaster, type Group, type Object3D } from 'three';
+import { Layers, Raycaster, Vector2, type Group, type Object3D } from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   createActionExecutor,
@@ -1154,6 +1154,78 @@ describe('pointerTargetFor — R3F would deliver the click elsewhere first', () 
       code: 'entity_intercepted',
       by: 'pane',
       through: 'pane',
+    });
+  });
+
+  it("22 control: takes the centre when the entity's own handler-less invisible hit-box is in front of its surface, under a root group carrying onClick", async () => {
+    // R3F's first call is the root group's either way, with e.object the
+    // entity's own hit-box here and its own surface without it.
+    const r = await rigged(
+      <group name="world" onClick={noop}>
+        <GroupEntity id="behind" position={[0, 0, -4]}>
+          <mesh>
+            <boxGeometry args={[2, 2, 2]} />
+            <meshBasicMaterial />
+          </mesh>
+          <mesh name="own-hit-box" position={[0, 0, 3]} visible={false}>
+            <boxGeometry args={[4, 4, 0.1]} />
+            <meshBasicMaterial />
+          </mesh>
+        </GroupEntity>
+      </group>
+    );
+    expect(outcome(aim(r))).toEqual(CENTRE);
+  });
+
+  it('23: refuses an entity whose nested declared child carrying onClick stands in front of its surface, naming the child', async () => {
+    // The child is drawn elsewhere: not the entity's surface, and its handler
+    // is not the entity's own.
+    const r = await rigged(
+      <GroupEntity id="behind">
+        <mesh position={[0, 0, -4]}>
+          <boxGeometry args={[2, 2, 2]} />
+          <meshBasicMaterial />
+        </mesh>
+        <ShaderBox meshProps={{ onClick: noop }} />
+      </GroupEntity>
+    );
+    expect(outcome(aim(r))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'shader-moved',
+      through: 'shader-moved',
+    });
+  });
+
+  it('24: refuses an entity level with an unregistered copy of it carrying onClick, which R3F may call first', async () => {
+    // A see-through shell with the entity's own geometry and place, after it
+    // in the scene: every ray meets the two at one distance, and R3F's
+    // distance sort leaves their order to its own bookkeeping.
+    const three: { current: RootState | null } = { current: null };
+    const r = await rigged(
+      <>
+        <CaptureThree into={three} />
+        {BEHIND}
+        <mesh name="shell" position={[0, 0, -4]} userData={{ occludes: false }} onClick={noop}>
+          <boxGeometry args={[2, 2, 2]} />
+          <meshBasicMaterial transparent opacity={0.3} />
+        </mesh>
+      </>
+    );
+    // The premise: at the centre the two are met at exactly one distance.
+    const state = three.current;
+    if (!state) throw new Error('no R3F state');
+    const ray = new Raycaster();
+    ray.setFromCamera(new Vector2(0, 0), state.camera);
+    const hits = ray.intersectObject(state.scene, true);
+    const first = (name: string) => hits.find((h) => h.object.name === name)?.distance;
+    expect(first('shell')).toBeDefined();
+    expect(first('shell')).toBe(first(''));
+    expect(outcome(aim(r))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'shell',
+      through: 'shell',
     });
   });
 
