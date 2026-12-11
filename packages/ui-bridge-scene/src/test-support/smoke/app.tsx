@@ -28,6 +28,7 @@ import { MeshBasicNodeMaterial, WebGPURenderer } from 'three/webgpu';
 import { float, fract, positionLocal, time, uniform, vec3 } from 'three/tsl';
 import { createActionExecutor, enableDevControls, getGlobalRegistry } from '@qontinui/ui-bridge';
 import { createHandlers } from '@qontinui/ui-bridge/server/handlers';
+import { pollUntilReported, raceUntilReported } from '../loss-report-wait';
 import { executeCommand, type RelayBridgeAccess } from './relay';
 // The WebSocket handler's own module, not the server index (`core-source.d.ts`).
 import {
@@ -552,19 +553,12 @@ const api: SceneSmokeApi = {
   async gpuLossReported(timeoutMs) {
     if (mountedLeg !== 'webgpu') {
       // The canvas fires `webglcontextlost` from a task queued by `loseContext()`.
-      const deadline = performance.now() + timeoutMs;
-      while (!contextLostSeen && performance.now() < deadline) {
-        await new Promise((done) => setTimeout(done, 5));
-      }
-      return contextLostSeen;
+      return pollUntilReported(() => contextLostSeen, timeoutMs);
     }
     const device = (state().gl as unknown as { backend?: { device?: { lost: Promise<unknown> } } })
       .backend?.device;
     if (!device) return false;
-    return Promise.race([
-      device.lost.then(() => true),
-      new Promise<boolean>((done) => setTimeout(() => done(false), timeoutMs)),
-    ]);
+    return raceUntilReported(device.lost, timeoutMs);
   },
   async gpuProbe({ shift, declared }) {
     if (shift !== undefined) gpuShift.value = shift;

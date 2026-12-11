@@ -22,7 +22,7 @@
  * says: scene-bridge.yml's `unit` job holds the scene package's suite to
  * --min-passed=30 (plan 2026-12-05-ui-bridge-scene-adapter-for-webgl-worlds,
  * "Test layout"), and the scene package's own `test:smoke` holds its smokes to
- * --min-passed=144, wherever it runs. The floor reads the four counters vitest's JSON reporter
+ * --min-passed=150, wherever it runs. The floor reads the four counters vitest's JSON reporter
  * writes at the top level -- numPassedTests, numPendingTests (which counts the
  * skipped tests), numTodoTests and numFailedTests -- and passes only when at
  * least n passed and the other three are 0. It also refuses a test whose own

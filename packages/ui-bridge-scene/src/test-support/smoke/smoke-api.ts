@@ -179,10 +179,12 @@ export interface SceneSmokeApi {
   /**
    * Wait, up to `timeoutMs`, until the browser has reported a {@link loseGpu}
    * loss: on the WebGPU leg, until the device's `lost` promise settles, which
-   * it does on the content timeline after `destroy()` returns (`readback/gpu.ts`
-   * LOSS_SETTLE_MS); on the WebGL legs, until the canvas has fired
-   * `webglcontextlost`, which Chromium fires from a task queued by
-   * `loseContext()`. Answers whether it was reported.
+   * it does on the content timeline after `destroy()` returns; on the WebGL
+   * legs, until the canvas has fired `webglcontextlost`, which Chromium fires
+   * from a task queued by `loseContext()`. Answers, as soon as it is reported,
+   * whether it was. How fast that is depends on the host's load, so callers
+   * pass a deadline (`../loss-report-wait.ts` `lossReportBudgetMs`), not an
+   * expectation of how fast.
    */
   gpuLossReported(timeoutMs: number): Promise<boolean>;
   /**

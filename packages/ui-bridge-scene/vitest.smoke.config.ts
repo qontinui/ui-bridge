@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { SMOKE_TEST_TIMEOUT_MS } from './src/test-support/loss-report-wait';
 
 /**
  * The real-browser smokes (`npm run test:smoke`): each `*.smoke.test.ts` opens
@@ -17,7 +18,9 @@ export default defineConfig({
     // Each file launches a software-rendered Chromium per lane: one file at a
     // time keeps two of them from competing for the same cores.
     fileParallelism: false,
-    testTimeout: 120_000,
+    // Shared with the health smoke's H-2, whose loss-report wait spends what
+    // is left of it (`src/test-support/loss-report-wait.ts`).
+    testTimeout: SMOKE_TEST_TIMEOUT_MS,
     hookTimeout: 240_000,
   },
 });
