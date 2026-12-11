@@ -28,7 +28,7 @@ afterEach(() => {
 describe('canvas / svg altText — boundary below the media element', () => {
   async function payloads(): Promise<string[]> {
     const registry = getGlobalRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
     const find = JSON.stringify(await handlers.find({ mediaOnly: true, skipSettle: true }));
     const snapshot = JSON.stringify(registry.createSnapshot());
     return [find, snapshot];

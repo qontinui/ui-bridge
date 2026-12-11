@@ -402,7 +402,7 @@ describe("the page's navigateByAdapter (exec mode) and the in-process handler", 
   it.each(TABLE)('in-process: $url → $gate', async ({ url, gate, gateMessage, withAdapter }) => {
     const { adapter, navigate } = stubAdapter();
     const registry = new UIBridgeRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never, {
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry), {
       navigationAdapter: adapter,
     });
     const result = await handlers.navigateByAdapter({ page: url });
@@ -490,7 +490,7 @@ describe('pageNavigate on the page (exec mode) and in-process: one gate', () => 
 
   function inProcess() {
     const registry = new UIBridgeRegistry();
-    return createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    return createHandlers(registry, new DefaultActionExecutor(registry));
   }
 
   it.each(TABLE)(
@@ -684,7 +684,7 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
     async (base) => {
       location = stubLocation(base);
       const registry = new UIBridgeRegistry();
-      const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+      const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
       expect(await handlers.navigateByAdapter({ page: 'settings' })).toMatchObject({
         success: true,
         data: { navigated: true },
@@ -709,9 +709,7 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
         navigated: true,
       });
       const registry = new UIBridgeRegistry();
-      const handlers = fenceHandlers(
-        createHandlers(registry, new DefaultActionExecutor(registry) as never)
-      );
+      const handlers = fenceHandlers(createHandlers(registry, new DefaultActionExecutor(registry)));
       expect(await handlers.navigateByAdapter({ page: 'httpbin' })).toMatchObject({
         success: true,
         data: { navigated: true },
@@ -728,9 +726,7 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
       vi.resetModules();
       const { api, fenceHandlers } = await bootInjected(() => import('../injected/bootstrap'));
       const registry = new UIBridgeRegistry();
-      const handlers = fenceHandlers(
-        createHandlers(registry, new DefaultActionExecutor(registry) as never)
-      );
+      const handlers = fenceHandlers(createHandlers(registry, new DefaultActionExecutor(registry)));
       for (const page of ['\t/evil.test/x', ' /settings']) {
         expect(await api.execute('navigateByAdapter', { page })).toMatchObject({ navigated: true });
         expect(await handlers.navigateByAdapter({ page })).toMatchObject({ success: true });
@@ -758,7 +754,7 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
       });
       const registry = new UIBridgeRegistry();
       const handlers = fenceHandlers(
-        createHandlers(registry, new DefaultActionExecutor(registry) as never, {
+        createHandlers(registry, new DefaultActionExecutor(registry), {
           navigationAdapter: adapter,
         })
       );
@@ -824,7 +820,7 @@ describe('navigateByAdapter: a whitespace-only page is the payload error, on eve
 
   it.each(pages)('in-process: %j', async (page) => {
     const registry = new UIBridgeRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
     expect(await handlers.navigateByAdapter({ page })).toMatchObject({
       success: false,
       error: PAGE_REFUSAL,
@@ -926,7 +922,7 @@ describe('pageNavigate never hands on a derived path that changes origin', () =>
 
   it('in-process, soft mode: refused, nothing pushed', async () => {
     const registry = new UIBridgeRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
     const pushState = vi.spyOn(window.history, 'pushState');
     try {
       expect(await handlers.pageNavigate({ url: EVIL, mode: 'soft' })).toMatchObject({
@@ -996,7 +992,7 @@ describe('the adapter gets the target as gated: cleaned, unprefixed', () => {
     await api.execute('navigateByAdapter', { page });
     const registry = new UIBridgeRegistry();
     await fenceHandlers(
-      createHandlers(registry, new DefaultActionExecutor(registry) as never, {
+      createHandlers(registry, new DefaultActionExecutor(registry), {
         navigationAdapter: adapter,
       })
     ).navigateByAdapter({ page });
@@ -1055,7 +1051,7 @@ describe('soft pageNavigate refuses another origin (page and in-process)', () =>
 
   it('in-process: nothing pushed', async () => {
     const registry = new UIBridgeRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
     const pushState = vi.spyOn(window.history, 'pushState');
     try {
       expect(await handlers.pageNavigate({ url: CROSS, mode: 'soft' })).toMatchObject({
@@ -1099,10 +1095,9 @@ describe('pageNavigate: a whitespace-only url is INVALID_REQUEST (page and in-pr
   it.each(urls)('in-process: %j', async (url) => {
     location = stubLocation();
     const registry = new UIBridgeRegistry();
-    const result = await createHandlers(
-      registry,
-      new DefaultActionExecutor(registry) as never
-    ).pageNavigate({ url });
+    const result = await createHandlers(registry, new DefaultActionExecutor(registry)).pageNavigate(
+      { url }
+    );
     expect(result).toMatchObject({ success: false, error: 'URL is required' });
     expect(location.assigned).toEqual([]);
   });
@@ -1126,10 +1121,9 @@ describe('in-process hard pageNavigate decides on the normalized form', () => {
   ])('%j assigns %j', async (url, assigned) => {
     location = stubLocation();
     const registry = new UIBridgeRegistry();
-    const result = await createHandlers(
-      registry,
-      new DefaultActionExecutor(registry) as never
-    ).pageNavigate({ url });
+    const result = await createHandlers(registry, new DefaultActionExecutor(registry)).pageNavigate(
+      { url }
+    );
     expect(result).toMatchObject({ success: true });
     expect(location.assigned).toEqual(assigned);
   });
@@ -1195,7 +1189,7 @@ describe('an adapter is a soft navigator: only a same-origin path (or a bare nam
         const registry = new UIBridgeRegistry();
         expect(
           await fenceHandlers(
-            createHandlers(registry, new DefaultActionExecutor(registry) as never, {
+            createHandlers(registry, new DefaultActionExecutor(registry), {
               navigationAdapter: adapter,
             })
           ).navigateByAdapter({ page })
@@ -1271,7 +1265,7 @@ describe('soft navigation resolves against the origin root', () => {
   it('in-process, soft mode on /app/page: "settings" is pushed as /settings', async () => {
     window.history.pushState(null, '', '/app/page');
     const registry = new UIBridgeRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
     const pushState = vi.spyOn(window.history, 'pushState');
     try {
       expect(await handlers.pageNavigate({ url: 'settings', mode: 'soft' })).toMatchObject({
@@ -1304,7 +1298,7 @@ describe('in-process hard pageNavigate: a tab ID is decided before the URL gate'
         const registry = new UIBridgeRegistry();
         const result = await createHandlers(
           registry,
-          new DefaultActionExecutor(registry) as never
+          new DefaultActionExecutor(registry)
         ).pageNavigate({ url: 'activity-timeline' });
         expect(result).toMatchObject({
           success: true,
@@ -1407,7 +1401,7 @@ describe('a router adapter gets relative references unchanged (page and in-proce
     const { api, fenceHandlers } = await bootInjected(() => import('../injected/bootstrap'));
     const registry = new UIBridgeRegistry();
     const handlers = fenceHandlers(
-      createHandlers(registry, new DefaultActionExecutor(registry) as never, {
+      createHandlers(registry, new DefaultActionExecutor(registry), {
         navigationAdapter: adapter,
       })
     );
@@ -1483,7 +1477,7 @@ describe('an adapter target with an empty path segment is refused at any depth',
         const registry = new UIBridgeRegistry();
         expect(
           await fenceHandlers(
-            createHandlers(registry, new DefaultActionExecutor(registry) as never, {
+            createHandlers(registry, new DefaultActionExecutor(registry), {
               navigationAdapter: adapter,
             })
           ).navigateByAdapter({ page })
@@ -1509,7 +1503,7 @@ describe('an adapter target with an empty path segment is refused at any depth',
     const { api, fenceHandlers } = await bootInjected(() => import('../injected/bootstrap'));
     const registry = new UIBridgeRegistry();
     const handlers = fenceHandlers(
-      createHandlers(registry, new DefaultActionExecutor(registry) as never, {
+      createHandlers(registry, new DefaultActionExecutor(registry), {
         navigationAdapter: adapter,
       })
     );
@@ -1545,7 +1539,7 @@ describe('in-process, no adapter, on /app/page: a relative reference navigates',
 
   function inProcessHandlers() {
     const registry = new UIBridgeRegistry();
-    return createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    return createHandlers(registry, new DefaultActionExecutor(registry));
   }
 
   /** Where the browser would go: the assigned string resolved against the page. */
@@ -1641,7 +1635,7 @@ describe('with a navigateHandler on /app/page, non-bare targets resolve against 
   it('in-process pageNavigate soft pushes the same paths', async () => {
     window.history.pushState(null, '', '/app/page');
     const registry = new UIBridgeRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
     const pushState = vi.spyOn(window.history, 'pushState').mockImplementation(() => {});
     try {
       for (const [url] of EXPECTED) {

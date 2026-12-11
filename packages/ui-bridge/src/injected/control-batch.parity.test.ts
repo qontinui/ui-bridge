@@ -216,7 +216,7 @@ beforeEach(async (ctx) => {
   // The in-process server over the SAME registry the page just populated.
   const registry = getGlobalRegistry();
   ctx.handlers = booted.fenceHandlers(
-    createHandlers(registry, new DefaultActionExecutor(registry) as never)
+    createHandlers(registry, new DefaultActionExecutor(registry))
   );
 }, 30_000);
 

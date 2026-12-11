@@ -67,7 +67,7 @@ beforeEach(async () => {
 
   const registry = new UIBridgeRegistry();
   registry.registerElement('save', button, { type: 'button' });
-  const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+  const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
 
   servedHandlers = handlers;
 });

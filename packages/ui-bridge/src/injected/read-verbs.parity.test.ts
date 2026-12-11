@@ -55,7 +55,7 @@ function handlersOver(
   registry: RegistryLike,
   executorRegistry: UIBridgeRegistry = getGlobalRegistry()
 ) {
-  return createHandlers(registry, new DefaultActionExecutor(executorRegistry) as never);
+  return createHandlers(registry, new DefaultActionExecutor(executorRegistry));
 }
 
 beforeEach(async (ctx) => {
@@ -161,7 +161,7 @@ describe('getDiagnostics · one builder on the page and in-process', () => {
     const capture = bridgeRealm()?.browserCapture;
     expect(capture).toBeTruthy();
     const withCapture = fenceHandlers(
-      createHandlers(getGlobalRegistry(), new DefaultActionExecutor(getGlobalRegistry()) as never, {
+      createHandlers(getGlobalRegistry(), new DefaultActionExecutor(getGlobalRegistry()), {
         consoleCapture: capture as never,
       })
     );
