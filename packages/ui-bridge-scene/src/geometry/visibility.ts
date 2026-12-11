@@ -106,14 +106,14 @@ export interface EntityMeasurement {
 }
 
 /**
- * What a ray through one canvas point says about an entity. Where the ray
- * meets the entity, `hit` is its own nearest hit, so a caller that needs it
+ * What a ray through one canvas point says about an entity. Where the entity
+ * is visible there, `hit` is its own nearest hit, so a caller that needs it
  * (the pointer target's R3F check, `interceptorAt`) does not cast again.
  */
 export type PointResult =
   | { kind: 'miss' }
   | { kind: 'visible'; hit: Intersection }
-  | { kind: 'blocked'; by: Object3D; hit: Intersection };
+  | { kind: 'blocked'; by: Object3D };
 
 /**
  * What a ray through canvas point (`sx`, `sy`) says about `root`. Shared by
@@ -136,7 +136,7 @@ export function classifyPoint(
   const otherHit = hits.find((hit) => !isWithin(hit.object, root) && occludes(hit.object));
   const blocked = otherHit !== undefined && otherHit.distance < ownHit.distance; // MUTATION-SITE: occluder-filter
   return blocked && otherHit
-    ? { kind: 'blocked', by: otherHit.object, hit: ownHit }
+    ? { kind: 'blocked', by: otherHit.object }
     : { kind: 'visible', hit: ownHit };
 }
 
