@@ -176,11 +176,13 @@ interface ObjectRefCell<T> {
  * object to the ref the element had before that render (`setFiberRef` assigns
  * the ref on the element's fiber and on its alternate), so a render that gives
  * the element another entity's ref and rebuilds it leaves the object in both
- * refs; the README tells apps to key such elements. The setter hands the change
- * to the listener and renders nothing: a render of the entity's component that
- * made a new object (`object={new Mesh()}`, or `args` holding a new geometry)
- * would have R3F rebuild the instance and assign the ref again, render after
- * render, until React gave up.
+ * refs, and both entities registered with it: the scene entry reports a
+ * `shared_object` registration issue, and the README tells apps to key such
+ * elements. The setter hands the change to the listener and renders nothing:
+ * a render of the entity's component that made a new object
+ * (`object={new Mesh()}`, or `args` holding a new geometry) would have R3F
+ * rebuild the instance and assign the ref again, render after render, until
+ * React gave up.
  *
  * An attach is heard at once, in the commit that makes it. A detach is heard
  * in a microtask, after the commit that made it, and only if no object has

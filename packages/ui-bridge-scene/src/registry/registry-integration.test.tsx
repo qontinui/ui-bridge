@@ -1,5 +1,5 @@
 /**
- * Registry integration (30): entity rows, the scene component and the `scenes`
+ * Registry integration (31): entity rows, the scene component and the `scenes`
  * snapshot key, in the core registry and through the in-process handlers.
  */
 import {
@@ -371,6 +371,29 @@ function DoorOrWall({
     <primitive key={keyed ? 'door' : undefined} ref={doorRef} object={door} />
   ) : (
     <primitive key={keyed ? 'wall' : undefined} ref={wallRef} object={wall} />
+  );
+}
+
+/**
+ * Entities `a` and `b` on one mesh: an inline callback ref assigns it to `a`'s
+ * ref, and to `b`'s while `both` holds. `into` receives `a`'s ref.
+ */
+function TwoOnOneMesh({ both, into }: { both: boolean; into: RefBox }) {
+  const a = useSceneEntity<Mesh>({ id: 'a', kind: 'box', label: 'Box a' });
+  const b = useSceneEntity<Mesh>({ id: 'b', kind: 'box', label: 'Box b' });
+  useLayoutEffect(() => {
+    into.current = a;
+  }, [into, a]);
+  return (
+    <mesh
+      ref={(mesh: Mesh | null) => {
+        a.current = mesh;
+        if (both) b.current = mesh;
+      }}
+    >
+      <boxGeometry args={[2, 2, 2]} />
+      <meshBasicMaterial />
+    </mesh>
   );
 }
 
@@ -767,6 +790,7 @@ describe('registry integration', () => {
     const read = () => [
       ['door', 'wall'].map((id) => m.registry.getElement(`scene:city:${id}`)?.getState().visible),
       [door, wall].map((mesh) => runtime.current?.entityOf(mesh) ?? null),
+      m.scene().registrationIssues,
     ];
     const steps: Record<string, unknown> = { open: read() };
     await m.renderer.update(world(m.registry, false));
@@ -774,18 +798,9 @@ describe('registry integration', () => {
     await m.renderer.update(world(m.registry, true));
     steps.reopened = read();
     expect(steps).toEqual({
-      open: [
-        [true, undefined],
-        ['door', null],
-      ],
-      closed: [
-        [undefined, true],
-        [null, 'wall'],
-      ],
-      reopened: [
-        [true, undefined],
-        ['door', null],
-      ],
+      open: [[true, undefined], ['door', null], []],
+      closed: [[undefined, true], [null, 'wall'], []],
+      reopened: [[true, undefined], ['door', null], []],
     });
   });
 
@@ -793,8 +808,9 @@ describe('registry integration', () => {
     // R3F 9's `setFiberRef` assigns the object it rebuilds an element with to
     // the ref on the element's fiber and to the ref on its alternate, which
     // still holds the ref the element had before. So both refs hold the new
-    // object, and both entities register it: the README's keying note. If
-    // this fails because R3F no longer assigns the old ref, drop that note.
+    // object, and both entities register it, which the scene reports as a
+    // `shared_object` issue: the README's keying note. If this fails because
+    // R3F no longer assigns the old ref, drop that note.
     const runtime: { current: SceneRuntime | null } = { current: null };
     const into: DoorWallRefs = { current: null };
     const [door, wall] = [0, 1].map(
@@ -813,16 +829,41 @@ describe('registry integration', () => {
     const read = () => [
       [into.current?.door.current, into.current?.wall.current].map(name),
       ['door', 'wall'].filter((id) => m.registry.getElement(`scene:city:${id}`) !== undefined),
+      m.scene().registrationIssues,
     ];
     const steps: Record<string, unknown> = { open: read() };
     await m.renderer.update(world(m.registry, false));
     steps.closed = read();
     expect(steps).toEqual({
-      open: [['door', null], ['door']],
+      open: [['door', null], ['door'], []],
       closed: [
         ['wall', 'wall'],
         ['door', 'wall'],
+        [{ code: 'shared_object', ids: ['door', 'wall'] }],
       ],
+    });
+  });
+
+  it('reports a mesh two entities hold as shared_object, and picks the one left holding it once the other lets go', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: RefBox = { current: null };
+    const world = (registry: UIBridgeRegistry, both: boolean) =>
+      sceneOf(registry, runtime, <TwoOnOneMesh both={both} into={into} />);
+    const m = await mount((registry) => world(registry, true));
+    mounted.push(m);
+    const read = () => [
+      ['a', 'b'].filter((id) => m.registry.getElement(`scene:city:${id}`) !== undefined),
+      m.scene().registrationIssues,
+      runtime.current?.entityOf(liveMesh(into)),
+    ];
+    const steps: Record<string, unknown> = { both: read() };
+    // `b` registered last, so a pick answers `b`; when `b` lets go, `a`, which
+    // still holds the mesh, answers it.
+    await m.renderer.update(world(m.registry, false));
+    steps.aAlone = read();
+    expect(steps).toEqual({
+      both: [['a', 'b'], [{ code: 'shared_object', ids: ['a', 'b'] }], 'b'],
+      aAlone: [['a'], [], 'a'],
     });
   });
 

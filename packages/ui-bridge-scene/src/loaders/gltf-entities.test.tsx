@@ -14,7 +14,8 @@ import { BoxGeometry, Group, Mesh, MeshBasicMaterial, type Object3D } from 'thre
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { SceneBridge, useSceneRuntime } from '../react/SceneBridge';
 import { mount, type Mounted } from '../test-support/mount';
-import { Box, Cam } from '../test-support/scene-parts';
+import { Box, Cam, CaptureRuntime } from '../test-support/scene-parts';
+import type { SceneRuntime } from '../registry/scene-runtime';
 import type { SceneEntityAction, SceneEntry } from '../types';
 import {
   useGltfEntities,
@@ -510,6 +511,48 @@ describe('useGltfEntities: lifecycle and rows', () => {
     expect(sceneRows(m.registry)).toEqual(['scene:city:plot-1']);
   });
 
+  it('raises shared_object for each node declared entities share, none for a node the walk holds, and picks the last registered holder left', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const root = town();
+    const [plot1, plot2, tree] = root.children[0].children;
+    // `mine` declares a walked node under its own id; `d` and `c` share the
+    // tree, `b` and `a` the other plot, registered in that order.
+    const declared = (withA: boolean) => (
+      <>
+        <Declare id="mine" object={plot1} />
+        <Declare id="d" object={tree} />
+        <Declare id="b" object={plot2} />
+        <Declare id="c" object={tree} />
+        {withA ? <Declare id="a" object={plot2} /> : null}
+      </>
+    );
+    const capture = <CaptureRuntime into={runtime} />;
+    const m = await load(root, { assetId: 'town' }, declared(true), capture);
+    const read = () => [
+      m.scene().registrationIssues,
+      [plot1, plot2, tree].map((o) => runtime.current?.entityOf(o)),
+    ];
+    const steps: Record<string, unknown> = { declared: read() };
+    // Without `a`, the plot's holders are `plot-2` and then `b`.
+    await m.renderer.update(
+      <City registry={m.registry} root={root} extra={declared(false)} extraFirst={capture} />
+    );
+    steps.withoutA = read();
+    await m.renderer.update(<City registry={m.registry} root={root} extraFirst={capture} />);
+    steps.walkedOnly = read();
+    expect(steps).toEqual({
+      declared: [
+        [
+          { code: 'shared_object', ids: ['a', 'b'] },
+          { code: 'shared_object', ids: ['c', 'd'] },
+        ],
+        ['mine', 'a', 'c'],
+      ],
+      withoutA: [[{ code: 'shared_object', ids: ['c', 'd'] }], ['mine', 'b', 'c']],
+      walkedOnly: [[], ['plot-1', 'plot-2', null]],
+    });
+  });
+
   it('re-walks on a new root or a new assetId, dropping the old walk and its issues', async () => {
     const first = town();
     first.add(node('Dup', { bridge: { id: 'plot-1' } }));
@@ -529,16 +572,26 @@ describe('useGltfEntities: lifecycle and rows', () => {
     expect(lastResult?.entityIds).toEqual(['village.lot-a']);
   });
 
-  it('serves only code and count of each issue inside a data-bridge-redact host', async () => {
+  it('serves only code and count of each refusal inside a data-bridge-redact host, and the ids of a shared_object issue', async () => {
     const host = document.createElement('div');
     host.setAttribute('data-bridge-redact', 'true');
     const root = town();
     root.add(node('Secret Vault', { bridge: { id: 'Bad:Id' } }));
     for (let i = 0; i < 3; i++) root.add(node(`Lot ${i}`, { bridge: {} }));
-    const m = await load(root, { assetId: 'town', cap: 4 }, null, null, { host });
+    const tree = root.children[0].children[2];
+    const shared = (
+      <>
+        <Declare id="a" object={tree} />
+        <Declare id="b" object={tree} />
+      </>
+    );
+    const m = await load(root, { assetId: 'town', cap: 4 }, shared, null, { host });
+    // Entity ids, which every row serves inside the boundary too.
+    expect(m.scene().entities.map((e) => e.id)).toContain('a');
     expect(m.scene().registrationIssues).toEqual([
       { code: 'invalid_bridge_extras' },
       { code: 'entity_cap_exceeded', count: 2 },
+      { code: 'shared_object', ids: ['a', 'b'] },
     ]);
     expect(lastResult?.issues[0]).toEqual({
       code: 'invalid_bridge_extras',

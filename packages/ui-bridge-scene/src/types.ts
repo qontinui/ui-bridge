@@ -179,23 +179,32 @@ export type SceneVisibilityMethod = 'raycast-grid' | 'raycast-centroids' | 'none
 /** How an entity was registered (see {@link SceneEntityEntry.registration}). */
 export type SceneEntityRegistration = 'declared' | 'auto';
 
-/** Why an auto-registration source left a node unregistered. */
+/**
+ * Why an auto-registration source left a node unregistered
+ * (`duplicate_entity_id`, `entity_cap_exceeded`, `invalid_bridge_extras`), or
+ * that two or more declared entities are registered with one object
+ * (`shared_object`).
+ */
 export type SceneRegistrationIssueCode =
   | 'duplicate_entity_id'
   | 'entity_cap_exceeded'
-  | 'invalid_bridge_extras';
+  | 'invalid_bridge_extras'
+  | 'shared_object';
 
 /**
- * One node an auto-registration source (`useGltfEntities`) refused. `id` is
- * the entity id it would have had (sanitised, when it came from the asset),
- * `path` the node's slugified name path, and `count` how many nodes one
- * `entity_cap_exceeded` issue stands for.
+ * One node an auto-registration source (`useGltfEntities`) refused, or one
+ * object several declared entities hold. For a refusal, `id` is the entity id
+ * it would have had (sanitised, when it came from the asset), `path` the
+ * node's slugified name path, and `count` how many nodes one
+ * `entity_cap_exceeded` issue stands for. A `shared_object` issue names, in
+ * `ids` (sorted), every declared entity registered with the object.
  */
 export interface SceneRegistrationIssue {
   code: SceneRegistrationIssueCode;
   id?: string;
   path?: string;
   count?: number;
+  ids?: string[];
 }
 
 /** The camera as provenance. Numbers are rounded to 1e-6. */
@@ -340,7 +349,11 @@ export interface SceneEntry {
   /** GPU loss and undrawn entities (README "Health"). */
   health: SceneHealth;
   entities: SceneEntityEntry[];
-  /** What the scene's auto-registration sources refused; empty when nothing was. */
+  /**
+   * What the scene's auto-registration sources refused, then one
+   * `shared_object` issue for each object two or more declared entities are
+   * registered with; empty when there is neither.
+   */
   registrationIssues: SceneRegistrationIssue[];
 }
 

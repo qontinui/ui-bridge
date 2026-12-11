@@ -525,14 +525,25 @@ export class SceneRuntime implements MountedScene {
    * Remove an entity and its element row. Given `object`, the object the caller
    * registered under `id`, it removes nothing while `id` holds another object:
    * a registration that has since replaced the caller's is not the caller's to
-   * remove. Without `object` it removes whatever `id` holds.
+   * remove. Without `object` it removes whatever `id` holds. When other
+   * entities are registered with the same object, `entityOf` answers the last
+   * registered of them from then on.
    */
   unregisterEntity(id: string, object?: Object3D): void {
     const record = this.entities.get(id);
     if (!record) return;
     if (object !== undefined && record.object !== object) return;
     this.entities.delete(id);
-    if (this.byObject.get(record.object) === id) this.byObject.delete(record.object);
+    if (this.byObject.get(record.object) === id) {
+      // `entities` iterates in registration order (a re-registration moves to
+      // the end), so the last holder found is the last registered.
+      let holder: string | undefined;
+      for (const [other, held] of this.entities) {
+        if (held.object === record.object) holder = other;
+      }
+      if (holder === undefined) this.byObject.delete(record.object);
+      else this.byObject.set(record.object, holder);
+    }
     // Health's `drawn` speaks about a registered entity only: a re-registered
     // one (a glTF re-walk keeps its stable id) has not been read back yet.
     if (this.lastReadback?.entityId === id) this.lastReadback = null;
@@ -582,11 +593,40 @@ export class SceneRuntime implements MountedScene {
   /**
    * Record what auto-registration source `source` refused, replacing what it
    * reported before; an empty list clears it. The scenes block serves every
-   * source's issues as `registrationIssues`.
+   * source's issues as `registrationIssues`, before its `shared_object` ones.
    */
   setRegistrationIssues(source: object, issues: readonly SceneRegistrationIssue[]): void {
     if (issues.length === 0) this.registrationIssues.delete(source);
     else this.registrationIssues.set(source, [...issues]);
+  }
+
+  /**
+   * One `shared_object` issue for each object two or more declared entities
+   * are registered with, naming them in `ids`, sorted; the issues are ordered
+   * by their first id. A pick on such an object answers only one of them
+   * (`byObject` keeps the last registration), and R3F leaves an object in two
+   * entities' refs when it rebuilds an unkeyed element that took the other
+   * entity's ref (see `useSceneEntity`). An auto entity is left out: a
+   * declared entity on a node the glTF walk registered under another id is
+   * the app declaring that node. Read from what is registered when the
+   * snapshot is taken, so the issue goes as soon as the object is no longer
+   * shared. (A check at registration would also fire on a hand-over: an
+   * entity that gives up an object another takes in the same commit is heard
+   * a microtask later.)
+   */
+  private sharedObjectIssues(): SceneRegistrationIssue[] {
+    const holders = new Map<Object3D, string[]>();
+    for (const [id, record] of this.entities) {
+      if (record.registration === 'auto') continue;
+      const ids = holders.get(record.object);
+      if (ids) ids.push(id);
+      else holders.set(record.object, [id]);
+    }
+    return [...holders.values()]
+      .filter((ids) => ids.length > 1)
+      .map((ids) => ids.sort())
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+      .map((ids) => ({ code: 'shared_object' as const, ids }));
   }
 
   private publishElementIds(): void {
@@ -952,15 +992,20 @@ export class SceneRuntime implements MountedScene {
       },
       health: this.health(),
       entities,
-      // An issue's `id` and `path` come from the asset's names, as a label
-      // does, so a redacting host serves only the code and count.
-      registrationIssues: [...this.registrationIssues.values()]
-        .flat()
-        .map((issue) =>
-          redacted
-            ? { code: issue.code, ...(issue.count !== undefined ? { count: issue.count } : {}) }
-            : issue
-        ),
+      registrationIssues: [
+        // A refusal's `id` and `path` come from the asset's names, as a label
+        // does, so a redacting host serves only the code and count.
+        ...[...this.registrationIssues.values()]
+          .flat()
+          .map((issue) =>
+            redacted
+              ? { code: issue.code, ...(issue.count !== undefined ? { count: issue.count } : {}) }
+              : issue
+          ),
+        // A `shared_object` issue's `ids` are entity ids, which every row
+        // serves inside a redaction boundary too.
+        ...this.sharedObjectIssues(),
+      ],
     };
     this.tickEntry = result;
     queueMicrotask(() => {
