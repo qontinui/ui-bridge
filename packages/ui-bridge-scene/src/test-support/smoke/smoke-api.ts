@@ -81,8 +81,7 @@ export interface MountOptions {
  * columns and leaves the two left ones clear, and `whole` starts left of all
  * of `plot-3`. By three.js's projection of pose A on the 640 x 400 canvas,
  * `centre-half`'s left edge falls at canvas x 317.6, `plot-3`'s centre at 320
- * (where P-11's answer read it before the fix) and the next grid column left
- * at 311.7.
+ * and the next grid column left at 311.7.
  */
 export const INTERCEPTOR = {
   id: 'interceptor',

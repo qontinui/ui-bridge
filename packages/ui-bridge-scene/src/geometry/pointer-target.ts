@@ -35,14 +35,16 @@
  * anything that is not a surface (an invisible mesh); R3F's own raycast meets
  * them all, and calls the handlers of each hit and its ancestors, nearest
  * first, with `e.object` the object hit. So a candidate is skipped where,
- * before R3F's ray meets any of the entity's own objects, it meets another
- * object whose first handler the verb's events invoke (`onClick`,
+ * before R3F's ray meets an object of the entity's own that it calls a
+ * handler for, it meets another object whose first handler the verb's events invoke (`onClick`,
  * `onPointerDown` …; for a hover `onPointerOver` …; with no verb, any of them)
  * is not the entity's own: a shared ancestor, such as a `<group onClick>`
  * around the whole world, counts, since R3F calls it with `e.object` the
  * object in front. The entity's own handler, around a nested `gpuDriven`
- * child, does not, and nor does anything met through the entity's own object
- * (its own invisible hit-area, say), since R3F then calls it for the entity.
+ * child, does not, and nor does a handler R3F calls through the entity's own
+ * object (its own invisible hit-area, say), since R3F then calls it with
+ * `e.object` the entity's own. An own object whose chain carries no handler
+ * the verb fires is passed over: R3F calls nothing for it.
  * Another object's handler met at the entity's own distance counts too: R3F's
  * order at a tie is not the bridge's to know. R3F's cast is modelled at its
  * defaults (layer 0, `near` 0, `far` Infinity), and an object whose `raycast`
