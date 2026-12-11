@@ -169,6 +169,17 @@ at a point the bridge chose for that entity:
   Where the page could not answer that probe, the point is reported
   `dom: 'not-measured'`, never `clear`, and so is an `entity_unclickable`
   refusal at whose candidates it could not answer.
+- R3F must also hand the verb's events to the entity first there. R3F's own
+  raycast meets what the visibility rule passes through (a
+  [`gpuDriven`](#gpu-driven-geometry) entity's CPU geometry, a pane marked
+  `occludes: false`, an invisible mesh) and calls the handlers of each hit and
+  its ancestors, nearest first. So a candidate is skipped where the first
+  object in front of the entity carrying a handler the verb fires (`onClick`,
+  `onPointerDown`, `onPointerUp` for a click; `onPointerOver`,
+  `onPointerEnter`, `onPointerMove` for a hover; `onDoubleClick` and
+  `onContextMenu` for their verbs) is not the entity's own, at the point or a
+  pixel a click there is read at. When every candidate is skipped this way and
+  none is found covered, the verb is refused `entity_intercepted`.
 
 When no point qualifies, the verb is refused and nothing is dispatched: the
 answer is `success: false` with the code at the top level and in
@@ -181,6 +192,7 @@ answer is `success: false` with the code at the top level and in
 | `entity_sub_pixel`   | its projection is too small to hold a point                                                                                   |
 | `entity_unmeasured`  | it has no world bounds (a `gpuDriven` child entity's geometry does not count), no ray meets it, or it is declared `gpuDriven` |
 | `entity_occluded`    | every candidate is covered; `by` names the occluder (an entity or a DOM panel)                                                |
+| `entity_intercepted` | nothing covers a candidate, but at each R3F calls another object's handlers first; `by` names it, `through` what it hit       |
 | `entity_unclickable` | no candidate is found covered, but at each a pixel a click is read at misses it                                               |
 
 A disabled entity (`state.enabled: false`) is refused as disabled (see
@@ -196,7 +208,9 @@ The dispatched events are synthetic (`isTrusted: false`). For a game that
 reads trusted input only, ask the scene's `pointerTarget` read action for the
 point and click there yourself (Playwright's `page.mouse.click(client.x,
 client.y)`): it answers the same `ScenePointerTarget` and the same refusals,
-plus `entity_not_found`, and dispatches nothing.
+plus `entity_not_found`, and dispatches nothing. Pass it the `verb` you will
+perform (`pointerTarget({ entityId, verb: 'click' })`) so only the R3F
+handlers that verb fires count; without one, a handler any verb fires does.
 
 ### Entity state and kind
 
@@ -716,6 +730,12 @@ one answers `entityId: null`. An entity behind a marked pane can therefore
 read `visible` while `pick` at its centre answers the pane. The two disagree by
 design.
 
+A marked pane that carries R3F pointer handlers, or sits under an ancestor
+that does, is not clicked through: R3F's own raycast still meets it and calls
+those handlers first, so a pointer verb skips a point behind it, and is
+refused `entity_intercepted` where no other point shows the entity (see
+[GPU-driven geometry](#gpu-driven-geometry) for the rule and the opt-out).
+
 [Readback](#readback) does not read the marker either: it draws the scene,
 panes and all, with and without the entity, so it answers what a pane lets
 through. Behind an unmarked pane with `transparent: true` and `opacity: 0.3`
@@ -756,14 +776,25 @@ re-registers the row. `registerEntity` takes the same `gpuDriven` option.
 
 Its CPU geometry is not a surface for any other ray either. It occludes no
 other entity, so an entity behind its CPU place reads by what else is in front
-of it, and a pointer verb on that entity can land there. One limit: R3F's own
-event raycast still meets that CPU geometry, and R3F bubbles the hit to the
-declared object and to every ancestor carrying R3F pointer handlers
-(`onClick`, `onPointerDown` …), with `e.object` the declared mesh. Any of them
-receives a click there first and may stop it before the entity behind sees it,
-while the pointer verb reports success. Keep pointer handlers off a `gpuDriven`
-object and its ancestors, or have such a handler ignore an `e.object` owned by
-a `gpuDriven` entity. `pick` and recorded clicks pass through it to the next
+of it, and a pointer verb on that entity can land there, unless R3F would hand
+the click to another object first. R3F's own event raycast still meets that CPU
+geometry, as it meets a pane marked `occludes: false` and an invisible mesh,
+and calls the handlers of the object hit and of each ancestor carrying them
+(`onClick`, `onPointerDown` …), nearest hit first, with `e.object` the object
+hit; any of them may stop the click before the entity behind sees it. So a
+pointer verb skips a point where the first object in front of the entity whose
+handlers the verb fires is not the entity's own, and is refused
+`entity_intercepted` (`by` that object, `through` the object its hit met) when
+no point is left. A shared ancestor counts: a `<group onClick>` around the
+whole world is called first, with `e.object` a declared box in front of the
+entity, and a handler such as `e.stopPropagation(); select(e.object)` selects
+the box. The entity's own handler does not: its group's `onClick` around a
+nested declared child, or its own invisible hit-area. To keep such geometry
+out of R3F's raycast, and so out of the check, give it `raycast={() => null}`,
+or put the handlers on the entities themselves. The check models R3F's default
+raycaster (layer 0, `near` 0, `far` Infinity); an app that sets
+`events.filter`, `events.priority` or its own `raycaster` may see R3F deliver
+otherwise. `pick` and recorded clicks pass through it to the next
 surface: the entity behind, the ground (`entityId: null` with a distance) or the
 sky (`entityId: null`). The rule
 follows the nearest registered entity owning a hit: an undeclared entity

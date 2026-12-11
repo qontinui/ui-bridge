@@ -29,15 +29,20 @@
  * at the point alone: a dispatched event is not hit-tested, and a trusted
  * click is hit-tested at the fractional point.
  *
- * One limit: R3F's own event raycast does not drop the CPU geometry of an
- * entity declared `gpuDriven`, which the visibility rule passes through
- * (`drawnElsewhere`). A target through such geometry is taken, but R3F
- * delivers the click to the declared object, or any ancestor carrying R3F
- * pointer handlers (`onClick`, `onPointerDown` …), first: it bubbles a hit up
- * every ancestor with handlers, with `e.object` the declared mesh, and any of
- * them may stop it before the entity behind sees it. The verb still reports
- * success. Keep handlers off a `gpuDriven` object and its ancestors, or have
- * such a handler ignore an `e.object` owned by a `gpuDriven` entity.
+ * R3F must also hand the verb's events to the entity first at every read
+ * (`./r3f-delivery`). The visibility rule passes through the CPU geometry of
+ * an entity declared `gpuDriven`, a surface marked `occludes = false`, and
+ * anything that is not a surface (an invisible mesh); R3F's own raycast meets
+ * them all, and calls the handlers of each hit and its ancestors, nearest
+ * first, with `e.object` the object hit. So a candidate is skipped where the
+ * first object in front of the entity whose R3F handlers the verb's events
+ * invoke (`onClick`, `onPointerDown` …; for a hover `onPointerOver` …; with
+ * no verb, any of them) is not the entity's own: a shared ancestor, such as a
+ * `<group onClick>` around the whole world, counts, since R3F calls it with
+ * `e.object` the object in front. The entity's own handler, around a nested
+ * `gpuDriven` child or on its own invisible hit-area, does not. R3F's cast is
+ * modelled at its defaults (layer 0, `near` 0, `far` Infinity), and an object
+ * whose `raycast` answers nothing is never met.
  *
  * Every point here, the client point included, takes the canvas's top-left as
  * `getBoundingClientRect` gives it, its border box. A canvas draws inside its
@@ -57,6 +62,10 @@
  * covering any candidate at any pixel a click there is read at, every one
  * failing because such a pixel misses the entity, with `dom: 'not-measured'`
  * when the page could not be probed at a candidate that showed the entity.
+ * Between the two, when nothing was found covering any candidate and R3F
+ * would hand the events to another object first at some, `entity_intercepted`,
+ * with `by` naming that object (the centre's, else the first found) and
+ * `through` the object its hit met.
  */
 import { Raycaster, type Object3D } from 'three';
 import type { GeometryPointerVerb } from '@qontinui/ui-bridge';
@@ -315,11 +324,12 @@ export interface PointerTargetActionDeps {
 }
 
 /**
- * The read action `pointerTarget({ entityId })`: the point an entity's
+ * The read action `pointerTarget({ entityId, verb? })`: the point an entity's
  * pointer verb would land on, for a trusted-input vehicle such as Playwright's
  * `page.mouse` (click at its `client` point). The same rule as the pointer
- * verbs; it dispatches nothing, so it never marks a pending frame. Refuses as
- * the verbs do, plus `entity_not_found`.
+ * verbs, for `verb` when given and for any verb's R3F handlers when not; it
+ * dispatches nothing, so it never marks a pending frame. Refuses as the verbs
+ * do, plus `entity_not_found`, and `invalid_params` for an unknown verb.
  */
 export function pointerTargetActions(deps: PointerTargetActionDeps): SceneComponentAction[] {
   return [
@@ -327,7 +337,7 @@ export function pointerTargetActions(deps: PointerTargetActionDeps): SceneCompon
       id: 'pointerTarget',
       label: 'Pointer target',
       description:
-        "Where a pointer verb on the entity lands: { canvas, client, frame, sample, index, dom }. `client` is the viewport CSS-pixel point a trusted click (Playwright's page.mouse) goes to. Refused as entity_hidden, entity_offscreen, entity_sub_pixel, entity_unmeasured, entity_occluded (with `by`), entity_unclickable or entity_not_found.",
+        "Where a pointer verb on the entity lands: { canvas, client, frame, sample, index, dom }. `client` is the viewport CSS-pixel point a trusted click (Playwright's page.mouse) goes to. Refused as entity_hidden, entity_offscreen, entity_sub_pixel, entity_unmeasured, entity_occluded (with `by`), entity_intercepted (with `by` and `through`: React Three Fiber would hand the events to another object's handlers first at every point that shows the entity), entity_unclickable or entity_not_found. `verb` (one of the pointer verbs) names whose R3F handlers count; without it, any verb's do.",
       effect: 'read',
       paramSchema: {
         type: 'object',
