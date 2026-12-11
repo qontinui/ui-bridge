@@ -23,9 +23,9 @@
  * it, so a change in R3F reds that pin rather than silently disabling the
  * check.
  */
-import { Raycaster, type Object3D } from 'three';
+import { Raycaster, type Intersection, type Object3D } from 'three';
 import type { GeometryPointerVerb } from '@qontinui/ui-bridge';
-import { aimRay, castThrough, isWithin } from './scene-graph';
+import { aimRay, isWithin } from './scene-graph';
 import type { MeasureContext } from './visibility';
 
 const PRESS = ['onPointerDown', 'onPointerUp'] as const;
@@ -102,16 +102,6 @@ export interface Interception {
   through: string;
 }
 
-/**
- * The raycasters {@link interceptorAt} reuses: `camera` for the entity's own
- * hit (`castThrough` sets its layers and near/far), `r3f` for R3F's cast
- * (left at a raycaster's defaults, which nothing here changes).
- */
-export interface InterceptorRays {
-  camera: Raycaster;
-  r3f: Raycaster;
-}
-
 /** How far apart two hit distances may be and still be one distance: floating rounding, relative to the distance. */
 const TIE = 1e-9;
 
@@ -121,8 +111,9 @@ const TIE = 1e-9;
  *
  * The cast is R3F's own: a raycaster aimed like the camera's (`aimRay`), at
  * its defaults (layer 0, `near` 0, `far` Infinity), over the whole scene with
- * no surface filter. The entity's own hit is the visibility rule's
- * (`castThrough`, on the camera's layers). The hits in front of it are walked
+ * no surface filter. The entity's own hit, `own`, is the visibility rule's
+ * (`classifyPoint`'s, on the camera's layers, at this same point): the caller
+ * passes it in rather than this casting it again. The hits in front of it are walked
  * nearest first:
  * - a hit with no receiver ({@link r3fReceiverFor}) on its chain is passed
  *   over, whoever's object it met, since R3F calls nothing for it;
@@ -141,24 +132,22 @@ const TIE = 1e-9;
  * own bookkeeping's, and another object's receiver met there may be called
  * first. So when nothing in front decides, any other object met at the
  * entity's own distance whose receiver is not the entity's own intercepts.
- * With no own hit at all, it answers `null`.
+ *
+ * `r3f` is the raycaster to cast R3F's ray with, reused across calls and left
+ * at a raycaster's defaults, which nothing here changes.
  */
 export function interceptorAt(
   ctx: MeasureContext,
   root: Object3D,
+  own: Intersection,
   sx: number,
   sy: number,
   verb?: GeometryPointerVerb,
-  rays: InterceptorRays = { camera: new Raycaster(), r3f: new Raycaster() }
+  r3f: Raycaster = new Raycaster()
 ): Interception | null {
-  const own = castThrough(ctx.scene, ctx.camera, ctx.frame, sx, sy, {
-    raycaster: rays.camera,
-    drawnElsewhere: ctx.drawnElsewhere,
-  }).find((hit) => isWithin(hit.object, root));
-  if (!own) return null;
   const tie = TIE * Math.max(1, own.distance);
-  aimRay(rays.r3f, ctx.camera, ctx.frame, sx, sy);
-  for (const hit of rays.r3f.intersectObject(ctx.scene, true)) {
+  aimRay(r3f, ctx.camera, ctx.frame, sx, sy);
+  for (const hit of r3f.intersectObject(ctx.scene, true)) {
     if (hit.distance > own.distance + tie) break;
     const level = hit.distance >= own.distance - tie;
     const receiver = r3fReceiverFor(hit.object, verb);
