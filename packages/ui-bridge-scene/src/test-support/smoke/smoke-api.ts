@@ -63,7 +63,29 @@ export interface MountOptions {
    * refuses it.
    */
   gpuDrivenProbe?: boolean;
+  /**
+   * Add the pointer smoke's interceptor ({@link INTERCEPTOR}): a box declared
+   * `gpuDriven`, drawn with a plain material (so on every leg), in front of
+   * `plot-3` in pose A, whose R3F `onClick` records itself and stops the
+   * event. `centre-half` covers the half of `plot-3` that holds its centre,
+   * `whole` all of it.
+   */
+  interceptor?: 'centre-half' | 'whole';
 }
+
+/**
+ * The pointer smoke's interceptor (`app.tsx` `Interceptor`): a box 10 units
+ * from the pose-A camera, 2 units in front of `plot-3`, over x from `left` to
+ * 6.6 and y from 0 to 1.8. `plot-3`'s centre is at x 6 there; `centre-half`
+ * starts just left of it (canvas x 317.6, the centre at 320 and the next grid
+ * column left at 311.7), `whole` left of all of `plot-3`.
+ */
+export const INTERCEPTOR = {
+  id: 'interceptor',
+  left: { 'centre-half': 5.95, whole: 5.4 },
+  right: 6.6,
+  z: 2,
+} as const;
 
 /** What {@link SceneSmokeApi.gpuProbe} changes; an absent field is left as it is. */
 export interface GpuProbeChange {

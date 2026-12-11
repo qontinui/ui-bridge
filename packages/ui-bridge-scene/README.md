@@ -964,10 +964,10 @@ presents a frame first.
 A smoke skips when no Playwright Chromium is installed
 (`npx playwright install chromium`), unless `UI_BRIDGE_REQUIRE_CHROMIUM=1`,
 which makes the missing browser a failure. `npm run test:smoke` fails on any
-skipped test and below 144 passed (27 cases on each of the three legs, plus
+skipped test and below 150 passed (27 cases on each of the three legs, plus
 the freeze smoke's 11: T-1 to T-3 on each leg, T-4 on the two
 `WebGPURenderer` legs, plus the health smoke's 12: H-1 to H-4 on each leg,
-plus the pointer smoke's 30: P-1 to P-10 on each leg, plus the recording
+plus the pointer smoke's 36: P-1 to P-12 on each leg, plus the recording
 smoke's 6: R-1 and R-2 on each leg, plus the gpu-driven smoke's 4: G-1 and
 G-2 on the two `WebGPURenderer` legs),
 so a run that reached fewer legs or cases is never green. CI's `Scene Bridge`
@@ -976,7 +976,7 @@ that floor, and runs `scripts/mutation-check.mjs readback-ablation`, which
 shows they fail when the readback stops hiding the entity: a mutant counts as
 killed only when a test it names in `scripts/mutants.mjs` fails, never on
 another failure. ci.yml's `browser-smokes` job is the second place the smokes
-run, under the same variable and the same 144-passed floor and inside ci.yml's
+run, under the same variable and the same 150-passed floor and inside ci.yml's
 own verdict. It is routed: to the self-hosted pool only on a first attempt of
 a push, dispatch or same-repo PR run when `UIBRIDGE_CI_LINUX_LANE` (or its
 `auto` router) says so, else to the hosted floor.

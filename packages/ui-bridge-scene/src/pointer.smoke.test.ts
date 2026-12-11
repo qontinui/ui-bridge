@@ -23,8 +23,16 @@
  * - P-8: `hover` fires `onPointerOver`, then `onPointerMove`, on `plot-3`.
  * - P-9: `doubleClick` fires `onDoubleClick` on `plot-3`.
  * - P-10: `rightClick` fires `onContextMenu` on `plot-3`.
+ * - P-11: with the interceptor (a box declared `gpuDriven`, whose R3F
+ *   `onClick` stops the event) over the half of `plot-3` that holds its
+ *   centre, the click lands on a point clear of it, as `onClick(plot-3)`, and
+ *   the interceptor's `onClick` never fires (plan
+ *   2026-12-11-ui-bridge-scene-pointer-verb-skips-points-r3f-delivers-elsewhere-first).
+ * - P-12: with the interceptor over all of `plot-3`, the click is refused
+ *   `entity_intercepted`, `by: 'interceptor'`, and nothing fires.
  *
- * 30 executions: ten cases on each of three legs. No case reads a pixel.
+ * 36 executions: twelve cases on each of three legs. No case reads a pixel.
+ * P-4, P-11 and P-12 each open a page of their own.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromiumAvailable } from '../../../test-support/chromium-gate.mjs';
@@ -32,7 +40,12 @@ import { WALL_OVER_PLOT_5_CENTRE } from './fixtures/poses';
 import { startFixtureServer, type FixtureServer } from './test-support/smoke/fixture-server';
 import { renderLanes } from './test-support/smoke/lanes';
 import { launchLane, openLeg, type LaneBrowser, type LegPage } from './test-support/smoke/page';
-import type { ElementActionAnswer, RecordedEvent } from './test-support/smoke/smoke-api';
+import {
+  INTERCEPTOR,
+  type ElementActionAnswer,
+  type MountOptions,
+  type RecordedEvent,
+} from './test-support/smoke/smoke-api';
 
 const PLAYWRIGHT_AVAILABLE = chromiumAvailable();
 const LANES = renderLanes();
@@ -82,7 +95,7 @@ for (const lane of LANES.lanes) {
 
     for (const leg of lane.legs) {
       describe(`leg ${leg.id}`, () => {
-        // Every case but P-4 shares one page; each clears the recorder first.
+        // Every case but P-4, P-11 and P-12 shares one page; each clears the recorder first.
         let page: LegPage | undefined;
         const open = async (): Promise<LegPage> => {
           if (!page) throw new Error(`the ${leg.id} page did not open`);
@@ -238,6 +251,45 @@ for (const lane of LANES.lanes) {
           expect(answer, p.errors.join(' | ')).toMatchObject({ success: true });
           const menus = ofType(await p.events(), 'onContextMenu');
           expect(menus.map((e) => e.object)[0]).toBe('plot-3');
+        });
+
+        /** Runs `body` on a page of its own, mounted with `options`, its recorder cleared. */
+        const onOwnPage = async (options: MountOptions, body: (own: LegPage) => Promise<void>) => {
+          if (!browser || !server) throw new Error('the lane did not start');
+          const own = await openLeg(browser, lane, leg, server.origin, options);
+          try {
+            await own.clearEvents();
+            await body(own);
+          } finally {
+            await own.close();
+          }
+        };
+
+        it(`P-11 ${leg.id}: with the interceptor over the centre half of plot-3, the click lands clear of it as onClick(plot-3), and the interceptor never sees it`, async () => {
+          await onOwnPage({ interceptor: 'centre-half' }, async (own) => {
+            const answer = await own.act('scene:city:plot-3', { action: 'click' });
+            expect(answer, own.errors.join(' | ')).toMatchObject({ success: true });
+            const events = await own.events();
+            expect(
+              events.filter((e) => e.object === INTERCEPTOR.id),
+              JSON.stringify(answer)
+            ).toEqual([]);
+            expectOneClickOnPlot3(events, JSON.stringify(answer));
+            // R3F would hand a click at the centre to the interceptor first.
+            expect(answer.pointerTarget?.detail).toMatchObject({ sample: 'grid' });
+          });
+        });
+
+        it(`P-12 ${leg.id}: with the interceptor over all of plot-3, the click is refused entity_intercepted by the interceptor, and nothing fires`, async () => {
+          await onOwnPage({ interceptor: 'whole' }, async (own) => {
+            const answer = await own.act('scene:city:plot-3', { action: 'click' });
+            expect([answer.success, answer.code, answer.failureDetails?.context?.by]).toEqual([
+              false,
+              'entity_intercepted',
+              INTERCEPTOR.id,
+            ]);
+            expect(await own.events()).toEqual([]);
+          });
         });
       });
     }
