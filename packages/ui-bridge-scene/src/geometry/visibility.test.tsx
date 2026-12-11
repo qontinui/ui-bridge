@@ -156,19 +156,31 @@ describe('visibility', () => {
     // The grid's middle column (5 of 25 points) behind the registered
     // `screen`; the top three points of its left and of its right column
     // behind the unregistered `Secret A` and `Secret B`, 3 each.
-    const scene = (redact: boolean) => {
+    const SCREEN = <Box id="screen" position={[0, 0, 3]} size={[0.2, 2, 0.1]} />;
+    const A = <Panel name="Secret A" position={[-0.53, 0.29, 3]} size={[0.34, 0.82, 0.1]} />;
+    const B = <Panel name="Secret B" position={[0.53, 0.29, 3]} size={[0.34, 0.82, 0.1]} />;
+    const scene = (redact: boolean, blockers: ReactNode = [SCREEN, A, B]) => {
       const host = document.createElement('div');
       if (redact) host.setAttribute('data-bridge-redact', 'true');
       return rig(
         <>
           <Box id="target" />
-          <Box id="screen" position={[0, 0, 3]} size={[0.2, 2, 0.1]} />
-          <Panel name="Secret A" position={[-0.53, 0.29, 3]} size={[0.34, 0.82, 0.1]} />
-          <Panel name="Secret B" position={[0.53, 0.29, 3]} size={[0.34, 0.82, 0.1]} />
+          {blockers}
         </>,
         host
       );
     };
+    // The construction, one blocker at a time: `screen` covers 5 of the 25
+    // grid points (20%), each hidden mesh 3 (12%), so each hidden one alone
+    // covers fewer than `screen` and the two together cover more.
+    const alone = async (blocker: ReactNode) => {
+      mounted = await mount(scene(false, blocker), RIG);
+      const pct = entity(mounted, 'rig', 'target').occludedPct;
+      await mounted.renderer.unmount();
+      mounted = null;
+      return pct;
+    };
+    expect([await alone(SCREEN), await alone(A), await alone(B)]).toEqual([20, 12, 12]);
     mounted = await mount(scene(true), RIG);
     const hidden = entity(mounted, 'rig', 'target');
     await mounted.renderer.unmount();
@@ -182,6 +194,22 @@ describe('visibility', () => {
       44,
     ]);
     expect([open.visibility, open.occludedBy, open.occludedPct]).toEqual(['visible', 'screen', 44]);
+  });
+
+  it('names a nameless unregistered occluder [REDACTED] inside a redacting host, not by its type', async () => {
+    const host = document.createElement('div');
+    host.setAttribute('data-bridge-redact', 'true');
+    mounted = await mount(
+      rig(
+        <>
+          <Box id="target" />
+          <Panel name="" position={[0, 0, 3]} size={[4, 4, 0.1]} />
+        </>,
+        host
+      ),
+      RIG
+    );
+    expect(entity(mounted, 'rig', 'target').occludedBy).toBe('[REDACTED]');
   });
 
   it("names an unregistered occluder whose name is '' by its type", async () => {

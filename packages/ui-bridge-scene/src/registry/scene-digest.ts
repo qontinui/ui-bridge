@@ -30,9 +30,11 @@
  * boundary, kinds read `[REDACTED]`, no label is ever read, and a refusal
  * carries only its `code` and `count`, so the registration issues bring no
  * refused node's `id` or `path` into the summary, the facts or the digest,
- * and a blocker of no registered entity reads `[REDACTED]` in `occludedBy`,
- * so renaming it moves nothing here either. The summary and the facts name an
- * issue by its code alone, never by an id or a path.
+ * and a three.js blocker of no registered entity reads `[REDACTED]` in
+ * `occludedBy`, so renaming it moves nothing here either. A DOM element over
+ * the canvas is not covered: it is named by the page's own rule (its tag, id
+ * and classes), outside the scene's redaction. The summary and the facts name
+ * an issue by its code alone, never by an id or a path.
  */
 import type { UIBridgeRegistry, SemanticContribution } from '@qontinui/ui-bridge';
 import type {
