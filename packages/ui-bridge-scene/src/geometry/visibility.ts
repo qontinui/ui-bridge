@@ -38,7 +38,7 @@
  * panel over the canvas occludes too. Without a layout the entry says
  * `domOcclusion: 'not-measured'`.
  */
-import { Matrix4, Raycaster, Vector3, type Camera, type Object3D } from 'three';
+import { Matrix4, Raycaster, Vector3, type Camera, type Intersection, type Object3D } from 'three';
 import type { DomOcclusion, ScreenRect, SceneVisibility } from '../types';
 import { inFrustum, projectBoxToCanvas, projectPoint, toViewport, worldBounds } from './projection';
 import {
@@ -105,11 +105,15 @@ export interface EntityMeasurement {
   sampled: 'grid' | 'centroids' | 'none';
 }
 
-/** What a ray through one canvas point says about an entity. */
+/**
+ * What a ray through one canvas point says about an entity. Where the ray
+ * meets the entity, `hit` is its own nearest hit, so a caller that needs it
+ * (the pointer target's R3F check, `interceptorAt`) does not cast again.
+ */
 export type PointResult =
   | { kind: 'miss' }
-  | { kind: 'visible' }
-  | { kind: 'blocked'; by: Object3D };
+  | { kind: 'visible'; hit: Intersection }
+  | { kind: 'blocked'; by: Object3D; hit: Intersection };
 
 /**
  * What a ray through canvas point (`sx`, `sy`) says about `root`. Shared by
@@ -131,7 +135,9 @@ export function classifyPoint(
   if (!ownHit) return { kind: 'miss' };
   const otherHit = hits.find((hit) => !isWithin(hit.object, root) && occludes(hit.object));
   const blocked = otherHit !== undefined && otherHit.distance < ownHit.distance; // MUTATION-SITE: occluder-filter
-  return blocked && otherHit ? { kind: 'blocked', by: otherHit.object } : { kind: 'visible' };
+  return blocked && otherHit
+    ? { kind: 'blocked', by: otherHit.object, hit: ownHit }
+    : { kind: 'visible', hit: ownHit };
 }
 
 /** The grid points (cell centres) over a canvas-relative rect, row by row. */
