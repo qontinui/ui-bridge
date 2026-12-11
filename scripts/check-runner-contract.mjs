@@ -60,8 +60,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { isEntry } from './lib/is-entry.mjs';
 
 // ── Floors ──────────────────────────────────────────────────────────────────
 // Deliberately tighter than the runner test's own (50 SDK routes): that floor
@@ -970,15 +971,17 @@ function main() {
 
 // Run the CLI only when invoked as one. Importing this module (the test does)
 // must not execute a contract check or set an exit code.
-const isEntry =
-  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+// Real paths are compared (scripts/lib/is-entry.mjs): run through a symlinked
+// directory, a raw comparison was false, so a flagged run tripped the guard
+// below and a no-flag run exited 0 having checked nothing.
+const invokedAsCli = isEntry(import.meta.url);
 
 // If this detection ever went wrong the CLI would do NOTHING and exit 0 —
 // silent green, the exact failure class this whole file exists to end, and the
 // worst possible bug to introduce while closing it. So the not-entry path is
 // only allowed to be quiet when it looks like an import: a real CLI invocation
 // always passes flags, and seeing them here means the guard misfired.
-if (!isEntry && process.argv.slice(2).some((a) => a.startsWith('--'))) {
+if (!invokedAsCli && process.argv.slice(2).some((a) => a.startsWith('--'))) {
   throw new Error(
     'check-runner-contract.mjs was given CLI flags but did not detect itself as the entry ' +
       `module (argv[1]=${JSON.stringify(process.argv[1])}, import.meta.url=${import.meta.url}). ` +
@@ -986,7 +989,7 @@ if (!isEntry && process.argv.slice(2).some((a) => a.startsWith('--'))) {
   );
 }
 
-if (isEntry) {
+if (invokedAsCli) {
   try {
     process.exitCode = main();
   } catch (e) {

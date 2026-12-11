@@ -87,11 +87,12 @@
 //   node scripts/check-browser-test-placement.test.mjs   # its table tests
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { smokeSelection } from '../test-support/smoke-selection.mjs';
+import { isEntry } from './lib/is-entry.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // The packages that launch a browser: playwright and playwright-core, plus the two
@@ -558,9 +559,5 @@ function main() {
 
 // Run the check only when invoked as a script: importing this module, which
 // check-browser-test-placement.test.mjs does, must not start one or set an exit
-// code. Both sides are resolved, so a symlinked invocation still counts as one.
-const entry = process.argv[1];
-const isEntry =
-  entry !== undefined && realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
-
-if (isEntry) process.exitCode = main();
+// code. isEntry compares real paths, so a symlinked invocation still counts as one.
+if (isEntry(import.meta.url)) process.exitCode = main();

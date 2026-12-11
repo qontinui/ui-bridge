@@ -37,17 +37,10 @@
 //
 // Plan: 2026-11-23-ui-bridge-measures-information-density-as-reach-per-role-and-plans-the-change, Phase 2 (D-A).
 
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isEntry } from './lib/is-entry.mjs';
 // TypeScript parses each source, so the import scan never has to tell a regex
 // from a division or a template from code (the root devDependency; CI runs
 // `npm ci` before this script).
@@ -474,16 +467,6 @@ export function main(argv, root = DEFAULT_ROOT, out = console) {
   }
 }
 
-const invokedAsScript = (() => {
-  try {
-    return (
-      process.argv[1] !== undefined &&
-      realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
-    );
-  } catch {
-    return false;
-  }
-})();
-if (invokedAsScript) {
+if (isEntry(import.meta.url)) {
   process.exit(main(process.argv.slice(2)));
 }

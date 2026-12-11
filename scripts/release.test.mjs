@@ -18,6 +18,7 @@
  * Exit:   0 all passed / 1 one or more failed (or a case missing)
  *
  * Plan: 2026-12-08-ui-bridge-feature-prs-hand-bump-the-package-version-so-concurrent-prs-conflict, Phases 2-3.
+ * Case 13: plan 2026-12-11-ui-bridge-release-check-runs-nothing-through-a-symlinked-path.
  */
 
 import assert from 'node:assert/strict';
@@ -30,6 +31,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -71,6 +73,7 @@ const CASES = [
   '12e',
   '10b',
   '11e',
+  '13',
 ];
 
 const ENV = {
@@ -1170,6 +1173,51 @@ test('11e', 'check, feature arm: renaming a pending fragment is not deleting it'
   assert.equal(r.status, 1, `rename + edit: exit ${r.status}`);
   assert.match(r.stderr, /\.changeset\/old-name\.md is a pending fragment deleted/);
 });
+
+test(
+  '13',
+  'check through a symlinked scripts directory runs the check, as the direct path does',
+  () => {
+    // Node resolves the main module's import.meta.url through symlinks while
+    // process.argv[1] stays the typed path, so a raw comparison of the two made
+    // main() never run: exit 0, no output, a silent false pass for anyone who
+    // runs the check by an absolute path through a linked worktree.
+    const root = makeRepo('case13');
+    const base = gitOut(root, 'rev-parse', 'HEAD');
+    branch(root, 'src-change');
+    edit(root, 'packages/ui-bridge/src/x.ts', 'export const x = 1;\n');
+    commitAll(root, 'feat: x');
+
+    const direct = check(root, base);
+    assert.equal(
+      direct.status,
+      1,
+      `direct: exit ${direct.status}: ${direct.stdout}${direct.stderr}`
+    );
+
+    const link = path.join(TMP, 'case13-linked-scripts');
+    try {
+      symlinkSync(HERE, link, 'dir');
+    } catch (e) {
+      if (['EPERM', 'EACCES', 'ENOSYS'].includes(e.code)) {
+        console.log(`       (skipped: this platform cannot create a symlink: ${e.code})`);
+        return;
+      }
+      throw e;
+    }
+    const r = spawnSync(
+      process.execPath,
+      [path.join(link, 'release.mjs'), 'check', '--base', base],
+      { cwd: root, env: ENV, encoding: 'utf8' }
+    );
+    assert.equal(
+      r.status,
+      1,
+      `linked: exit ${r.status}, stdout ${JSON.stringify(r.stdout)}, stderr ${JSON.stringify(r.stderr)}`
+    );
+    assert.equal(r.stderr, direct.stderr, 'the linked run must report what the direct run reports');
+  }
+);
 
 // ---------------------------------------------------------------- verdict
 
