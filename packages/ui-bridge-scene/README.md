@@ -81,6 +81,17 @@ animate the entity through it. Following the object renders nothing, but a
 object, is rebuilt by R3F on every render and registered again each time:
 create that object once, with `useMemo`.
 
+R3F assigns an object it rebuilds an element with to the element's ref, and
+also to the ref the element had before that render (`setFiberRef` in
+`@react-three/fiber` 9). So a render that gives an element another entity's
+ref and a new `object` or new `args` leaves both refs holding the new object,
+and both entities registered to it. A conditional that renders one type in
+one slot does this: closing
+`open ? <primitive ref={doorRef} object={door} /> : <primitive ref={wallRef} object={wall} />`
+registers `door` to the wall as well as `wall`, and a pick on the wall can
+answer `door`. Give each such element its own `key`, so React mounts a new
+element in place of the old one.
+
 While a Suspense fallback or a hidden `<Activity>` hides the entity's
 component, the entity has no row, even when R3F rebuilds its object
 meanwhile. Shown again, it is registered with the object then under its ref.
@@ -198,15 +209,15 @@ const ref = useSceneEntity({
   boundary `values` reads `[REDACTED]`, as `kind` and `label` do.
 - A commit that changes `state` updates the row in place; it never
   re-registers it. An entity given no `state` serves no `state` in its entry.
-- Once another entity registers the same id, the row is that entity's, and
-  the first one's `state` no longer reaches it until the first registers
-  again (its object is replaced; it is shown again after a Suspense fallback
-  or a hidden `<Activity>`; its `kind`, `label` or `gpuDriven` changes; or an
-  action is added, removed or reordered, or changes its id, label,
-  description, effect or schema, while a new handler alone does not): the last
-  registration of an id wins. Once any other registration
-  puts a row under the entity's element id, `scene:<sceneId>:<id>`, the
-  entity's `state` still reaches its scenes entry, and never that row.
+- Once another entity registers the same id, the row is that entity's, and the
+  first one's `state` no longer reaches it until the first registers again (its
+  object is replaced, or attaches again after a detach; it is shown again after
+  a Suspense fallback or a hidden `<Activity>`; its `kind`, `label` or
+  `gpuDriven` changes; or an action is added, removed or reordered, or changes
+  its id, label, description, effect or schema, while a new handler alone does
+  not): the last registration of an id wins. Once any other registration puts a
+  row under the entity's element id, `scene:<sceneId>:<id>`, the entity's
+  `state` still reaches its scenes entry, and never that row.
 
 The entity's `kind` is also its row's `entityKind` (the row's own `kind` field
 means interactive or content). `POST /control/find` with `{ "entityKind":

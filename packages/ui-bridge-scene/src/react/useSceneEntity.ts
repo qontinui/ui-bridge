@@ -172,11 +172,15 @@ interface ObjectRefCell<T> {
  * without one). React attaches and detaches an object ref by assigning
  * `ref.current`, and R3F assigns it itself when it rebuilds the instance (a new
  * `object` on `<primitive>`, or new `args`), so the setter hears every change
- * of object wherever the element is rendered. It hands the change to the
- * listener and renders nothing: a render of the entity's component that made a
- * new object (`object={new Mesh()}`, or `args` holding a new geometry) would
- * have R3F rebuild the instance and assign the ref again, render after render,
- * until React gave up.
+ * of object wherever the element is rendered. R3F also assigns the rebuilt
+ * object to the ref the element had before that render (`setFiberRef` assigns
+ * the ref on the element's fiber and on its alternate), so a render that gives
+ * the element another entity's ref and rebuilds it leaves the object in both
+ * refs; the README tells apps to key such elements. The setter hands the change
+ * to the listener and renders nothing: a render of the entity's component that
+ * made a new object (`object={new Mesh()}`, or `args` holding a new geometry)
+ * would have R3F rebuild the instance and assign the ref again, render after
+ * render, until React gave up.
  *
  * An attach is heard at once, in the commit that makes it. A detach is heard
  * in a microtask, after the commit that made it, and only if no object has
@@ -219,6 +223,10 @@ function objectRefCell<T>(): ObjectRefCell<T> {
     },
     follow(next: ObjectListener<T>): () => void {
       listener = next;
+      // A new listener has heard nothing, so settle() hands it the object
+      // under the ref, if there is one. React runs the previous stop first,
+      // which has left `heard` null already; this covers a follow out of that
+      // order, as the stop's guard does.
       heard = null;
       settle();
       return () => {

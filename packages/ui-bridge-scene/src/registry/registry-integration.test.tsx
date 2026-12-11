@@ -1,5 +1,5 @@
 /**
- * Registry integration (27): entity rows, the scene component and the `scenes`
+ * Registry integration (30): entity rows, the scene component and the `scenes`
  * snapshot key, in the core registry and through the in-process handlers.
  */
 import {
@@ -331,6 +331,49 @@ function FreshArgsBox({ into, material }: { into: RefBox; material: MeshBasicMat
   return <mesh ref={ref} args={[new BoxGeometry(2, 2, 2), material]} />;
 }
 
+/** Entity `x` labelled `label`, on `mesh` as a `<primitive>` rendered only while `show` holds. */
+function ToggledPrimitive({ show, mesh, label }: { show: boolean; mesh: Mesh; label: string }) {
+  const ref = useSceneEntity<Mesh>({ id: 'x', kind: 'box', label });
+  return show ? <primitive ref={ref} object={mesh} /> : null;
+}
+
+/** Receives the hook refs `DoorOrWall` holds. */
+type DoorWallRefs = {
+  current: { door: RefObject<Mesh | null>; wall: RefObject<Mesh | null> } | null;
+};
+
+/**
+ * Entities `door` and `wall`, each on its own `<primitive>`, which a
+ * conditional renders in one slot: `door`'s while `open` holds, `wall`'s
+ * otherwise. With `keyed`, each element's `key` is its entity's id, so React
+ * mounts a new element at each swap; without it, both are one element of one
+ * type, which React keeps, and which R3F rebuilds with the other object.
+ */
+function DoorOrWall({
+  open,
+  keyed,
+  door,
+  wall,
+  into,
+}: {
+  open: boolean;
+  keyed: boolean;
+  door: Mesh;
+  wall: Mesh;
+  into: DoorWallRefs;
+}) {
+  const doorRef = useSceneEntity<Mesh>({ id: 'door', kind: 'box', label: 'Door' });
+  const wallRef = useSceneEntity<Mesh>({ id: 'wall', kind: 'box', label: 'Wall' });
+  useLayoutEffect(() => {
+    into.current = { door: doorRef, wall: wallRef };
+  }, [into, doorRef, wallRef]);
+  return open ? (
+    <primitive key={keyed ? 'door' : undefined} ref={doorRef} object={door} />
+  ) : (
+    <primitive key={keyed ? 'wall' : undefined} ref={wallRef} object={wall} />
+  );
+}
+
 describe('registry integration', () => {
   it("gives each entity row the entity's projectedBounds as its bbox, not the canvas rect", async () => {
     const m = await city();
@@ -595,6 +638,43 @@ describe('registry integration', () => {
     ]);
   });
 
+  it('registers its mesh again when it attaches after a detach, taking back the id another entity took meanwhile', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const [first, rival] = [0, 1].map(
+      () => new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial())
+    );
+    const world = (registry: UIBridgeRegistry, show: boolean, rivalled: boolean) =>
+      sceneOf(
+        registry,
+        runtime,
+        <>
+          <ToggledPrimitive show={show} mesh={first} label="First x" />
+          {rivalled && <ToggledPrimitive show mesh={rival} label="Rival x" />}
+        </>
+      );
+    const m = await mount((registry) => world(registry, true, false));
+    mounted.push(m);
+    const read = () => [
+      row(m, 'scene:city:x').label,
+      [first, rival].map((mesh) => runtime.current?.entityOf(mesh) ?? null),
+    ];
+    const steps: Record<string, unknown> = { mounted: read() };
+    // The rival takes the id; the first entity's mesh then detaches, which
+    // leaves the rival's row, and attaches again, which registers it again.
+    await m.renderer.update(world(m.registry, true, true));
+    steps.rivalled = read();
+    await m.renderer.update(world(m.registry, false, true));
+    steps.detached = read();
+    await m.renderer.update(world(m.registry, true, true));
+    steps.attachedAgain = read();
+    expect(steps).toEqual({
+      mounted: ['First x', ['x', null]],
+      rivalled: ['Rival x', [null, 'x']],
+      detached: ['Rival x', [null, 'x']],
+      attachedAgain: ['First x', ['x', null]],
+    });
+  });
+
   it('registers the mesh a child swaps under the ref the entity passed it', async () => {
     const runtime: { current: SceneRuntime | null } = { current: null };
     const into: RefBox = { current: null };
@@ -668,6 +748,82 @@ describe('registry integration', () => {
       'x',
       null,
     ]);
+  });
+
+  it('moves each entity’s row with its own mesh when a conditional swaps keyed primitives in one slot', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: DoorWallRefs = { current: null };
+    const [door, wall] = [0, 1].map(
+      () => new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial())
+    );
+    const world = (registry: UIBridgeRegistry, open: boolean) =>
+      sceneOf(
+        registry,
+        runtime,
+        <DoorOrWall open={open} keyed door={door} wall={wall} into={into} />
+      );
+    const m = await mount((registry) => world(registry, true));
+    mounted.push(m);
+    const read = () => [
+      ['door', 'wall'].map((id) => m.registry.getElement(`scene:city:${id}`)?.getState().visible),
+      [door, wall].map((mesh) => runtime.current?.entityOf(mesh) ?? null),
+    ];
+    const steps: Record<string, unknown> = { open: read() };
+    await m.renderer.update(world(m.registry, false));
+    steps.closed = read();
+    await m.renderer.update(world(m.registry, true));
+    steps.reopened = read();
+    expect(steps).toEqual({
+      open: [
+        [true, undefined],
+        ['door', null],
+      ],
+      closed: [
+        [undefined, true],
+        [null, 'wall'],
+      ],
+      reopened: [
+        [true, undefined],
+        ['door', null],
+      ],
+    });
+  });
+
+  it('leaves both entities on the object R3F rebuilds an unkeyed element with when the element takes the other entity’s ref', async () => {
+    // R3F 9's `setFiberRef` assigns the object it rebuilds an element with to
+    // the ref on the element's fiber and to the ref on its alternate, which
+    // still holds the ref the element had before. So both refs hold the new
+    // object, and both entities register it: the README's keying note. If
+    // this fails because R3F no longer assigns the old ref, drop that note.
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const into: DoorWallRefs = { current: null };
+    const [door, wall] = [0, 1].map(
+      () => new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial())
+    );
+    const world = (registry: UIBridgeRegistry, open: boolean) =>
+      sceneOf(
+        registry,
+        runtime,
+        <DoorOrWall open={open} keyed={false} door={door} wall={wall} into={into} />
+      );
+    const m = await mount((registry) => world(registry, true));
+    mounted.push(m);
+    const name = (mesh: Mesh | null | undefined) =>
+      mesh === door ? 'door' : mesh === wall ? 'wall' : (mesh ?? null);
+    const read = () => [
+      [into.current?.door.current, into.current?.wall.current].map(name),
+      ['door', 'wall'].filter((id) => m.registry.getElement(`scene:city:${id}`) !== undefined),
+    ];
+    const steps: Record<string, unknown> = { open: read() };
+    await m.renderer.update(world(m.registry, false));
+    steps.closed = read();
+    expect(steps).toEqual({
+      open: [['door', null], ['door']],
+      closed: [
+        ['wall', 'wall'],
+        ['door', 'wall'],
+      ],
+    });
   });
 
   it('follows a primitive given a new object on every render, rendering nothing itself', async () => {
