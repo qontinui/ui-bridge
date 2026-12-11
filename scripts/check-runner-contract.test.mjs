@@ -287,6 +287,144 @@ test('the tripwire fires if the guard ever misses a flagged invocation', () => {
   assert.match(r.stdout, /tripped/);
 });
 
+// -- entry detection through a symlinked path --------------------------------
+//
+// Node resolves the main module's import.meta.url through symlinks while
+// process.argv[1] stays the path as typed. Compared raw, the two differ when
+// the checker is run through a symlinked directory (as this fleet's agent
+// worktrees are reached), so the flagged form tripped the misfire guard and
+// the no-flag form (`npm run contract:runner`) exited 0 having run nothing.
+// Plan 2026-12-11-ui-bridge-release-check-runs-nothing-through-a-symlinked-path.
+
+console.log('entry detection through a symlink');
+
+/**
+ * A throwaway copy of the checker (and the helpers it imports) under a temp
+ * root with no qontinui-runner beside it, so a run's verdict does not depend on
+ * what this machine has checked out, plus a symlink to that copy's scripts dir.
+ * Returns null where the platform cannot create a symlink.
+ */
+function linkedChecker() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-link-'));
+  const realScripts = path.join(root, 'repo', 'scripts');
+  fs.mkdirSync(realScripts, { recursive: true });
+  fs.copyFileSync(CHECKER, path.join(realScripts, 'check-runner-contract.mjs'));
+  fs.cpSync(path.join(HERE, 'lib'), path.join(realScripts, 'lib'), { recursive: true });
+  const linked = path.join(root, 'linked-scripts');
+  try {
+    fs.symlinkSync(realScripts, linked, 'dir');
+  } catch (e) {
+    fs.rmSync(root, { recursive: true, force: true });
+    if (['EPERM', 'EACCES', 'ENOSYS'].includes(e.code)) return null;
+    throw e;
+  }
+  return {
+    root,
+    direct: path.join(realScripts, 'check-runner-contract.mjs'),
+    linked: path.join(linked, 'check-runner-contract.mjs'),
+  };
+}
+
+/** Run a test body against linkedChecker(), skipping where symlinks are unavailable. */
+function withLinkedChecker(fn) {
+  const fx = linkedChecker();
+  if (!fx) {
+    console.log('       (skipped: this platform cannot create a symlink)');
+    return;
+  }
+  try {
+    fn(fx);
+  } finally {
+    fs.rmSync(fx.root, { recursive: true, force: true });
+  }
+}
+
+const runChecker = (file, args, env = {}) =>
+  spawnSync(process.execPath, [file, ...args], {
+    encoding: 'utf8',
+    cwd: os.tmpdir(),
+    env: { ...process.env, RUNNER_CHECKOUT: '', ...env },
+  });
+
+test('with flags, through a symlinked path, the check runs as it does on the direct path', () =>
+  withLinkedChecker(({ direct, linked }) => {
+    const env = { SIBLING_SOURCE: '', SIBLING_SHA: '' };
+    const d = runChecker(direct, ['--expect-sibling', 'pinned'], env);
+    const l = runChecker(linked, ['--expect-sibling', 'pinned'], env);
+    assert.match(d.stderr, /contract check could not run/, `direct run: ${d.stderr}`);
+    assert.doesNotMatch(l.stderr, /did not detect itself as the entry/, 'the linked run tripped the misfire guard');
+    assert.equal(l.status, d.status, `linked exit ${l.status} vs direct ${d.status}`);
+    assert.equal(l.stderr, d.stderr, 'the linked run must report what the direct run reports');
+  }));
+
+test('with no flags, through a symlinked path, it fails loudly as the direct path does', () =>
+  withLinkedChecker(({ direct, linked }) => {
+    const d = runChecker(direct, []);
+    const l = runChecker(linked, []);
+    assert.notEqual(d.status, 0, `the direct fixture run must fail (no runner): ${d.stdout}${d.stderr}`);
+    assert.notEqual(l.status, 0, 'a no-flag CLI run exited 0: it ran nothing');
+    assert.ok(l.stdout + l.stderr, 'a no-flag CLI run printed nothing');
+    assert.equal(l.status, d.status, `linked exit ${l.status} vs direct ${d.status}`);
+    assert.equal(l.stderr, d.stderr, 'the linked run must report what the direct run reports');
+  }));
+
+// The helper is imported lazily so that its absence is a failing test here
+// rather than a crash that takes every other test in this file down with it.
+const isEntryMod = await import('./lib/is-entry.mjs').catch((e) => e);
+const isEntryFn = () => {
+  if (isEntryMod instanceof Error) throw isEntryMod;
+  return isEntryMod.isEntry;
+};
+
+test('isEntry: true for the real path, false for another file and for an empty argv1', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-isentry-'));
+  try {
+    const isEntry = isEntryFn();
+    const file = path.join(dir, 'cli.mjs');
+    const other = path.join(dir, 'other.mjs');
+    fs.writeFileSync(file, '');
+    fs.writeFileSync(other, '');
+    const url = pathToFileURL(file).href;
+    assert.equal(isEntry(url, file), true, 'the real path');
+    assert.equal(isEntry(url, path.relative(process.cwd(), file)), true, 'a relative path');
+    assert.equal(isEntry(url, other), false, 'another file');
+    assert.equal(isEntry(url, ''), false, 'an empty argv1');
+    assert.equal(isEntry(url, undefined), false, 'an absent argv1');
+    assert.equal(isEntry(url, 'argv1-placeholder'), false, 'an argv1 that names no file');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('isEntry: true through a symlinked file and a symlinked directory', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-isentry-'));
+  try {
+    const isEntry = isEntryFn();
+    const realDir = path.join(dir, 'real');
+    fs.mkdirSync(realDir);
+    const file = path.join(realDir, 'cli.mjs');
+    fs.writeFileSync(file, '');
+    try {
+      fs.symlinkSync(realDir, path.join(dir, 'linked-dir'), 'dir');
+      fs.symlinkSync(file, path.join(dir, 'linked.mjs'), 'file');
+    } catch (e) {
+      if (['EPERM', 'EACCES', 'ENOSYS'].includes(e.code)) {
+        console.log(`       (skipped: this platform cannot create a symlink: ${e.code})`);
+        return;
+      }
+      throw e;
+    }
+    const url = pathToFileURL(file).href;
+    assert.equal(isEntry(url, path.join(dir, 'linked-dir', 'cli.mjs')), true, 'symlinked directory');
+    assert.equal(isEntry(url, path.join(dir, 'linked.mjs')), true, 'symlinked file');
+    // The loader's view under --preserve-symlinks-main: the typed path is the URL.
+    const linkedUrl = pathToFileURL(path.join(dir, 'linked-dir', 'cli.mjs')).href;
+    assert.equal(isEntry(linkedUrl, file), true, 'preserved symlink in the URL, real argv1');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // ── The runner's accepted-divergence lists ──────────────────────────────────
 //
 // qontinui-runner 786329ddb hoisted runner_only_baseline out of the test into
