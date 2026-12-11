@@ -180,7 +180,7 @@ export const FRAME_SECONDS = 1 / 60;
  */
 interface MeasurementSet {
   frame: CanvasFrame;
-  /** The host's content verdict, read once when the set opened. */
+  /** The host's content verdict the set was opened under; a change drops the set. */
   redacted: boolean;
   ctx: MeasureContext;
   m: Map<string, EntityMeasurement>;
@@ -217,6 +217,8 @@ export class SceneRuntime implements MountedScene {
   private measurements: MeasurementSet | null = null;
   /** The last `entry()` of the current synchronous tick (see `batchEntry`). */
   private tickEntry: SceneEntry | null = null;
+  /** The host's content verdict `tickEntry` was built under. */
+  private tickEntryRedacted = false;
   /** The passive GPU watch health reads, installed at mount (plan D14). */
   private gpuWatch: GpuWatch | null = null;
   /** The last readback that completed since mount, for health. */
@@ -780,13 +782,17 @@ export class SceneRuntime implements MountedScene {
    * it at once. Reads within the same synchronous tick share it.
    */
   private measurementSet(): MeasurementSet {
-    if (this.measurements) return this.measurements;
+    // The host's verdict, read on every use: a set opened under the other
+    // verdict is dropped, so a host that turns redacting mid-tick is never
+    // served a set whose blockers were named, or whose entry would be scrubbed,
+    // under the verdict it no longer has.
+    const redacted = verdictOf(this.host).content;
+    if (this.measurements?.redacted === redacted) return this.measurements;
     const view = this.view();
     updateWorld(view.scene, view.camera);
     const frame = this.canvasFrame(view);
-    // The host's verdict, read once per set: every blocker this set names
-    // (rows, element rows, pointer refusals, `expect`) is named under it.
-    const redacted = verdictOf(this.host).content;
+    // Every blocker this set names (rows, element rows, pointer refusals,
+    // `expect`) is named under that verdict.
     const ctx: MeasureContext = {
       scene: view.scene,
       camera: view.camera,
@@ -1034,6 +1040,7 @@ export class SceneRuntime implements MountedScene {
       ],
     };
     this.tickEntry = result;
+    this.tickEntryRedacted = redacted;
     queueMicrotask(() => {
       if (this.tickEntry === result) this.tickEntry = null;
     });
@@ -1045,10 +1052,14 @@ export class SceneRuntime implements MountedScene {
    * else a fresh one. A semantic snapshot runs the registry's enrichers and
    * then its contributors in one synchronous call, so the digest reuses the
    * enricher's reading instead of measuring every entity a second time. The
-   * entry is dropped at the next microtask, like the measurement set.
+   * entry is dropped at the next microtask, like the measurement set, and is
+   * not reused under a verdict other than the one it was built under.
    */
   batchEntry(): SceneEntry {
-    return this.tickEntry ?? this.entry();
+    if (this.tickEntry && this.tickEntryRedacted === verdictOf(this.host).content) {
+      return this.tickEntry;
+    }
+    return this.entry();
   }
 
   // ---------------------------------------------------------------- freshness
