@@ -179,17 +179,23 @@ export type SceneVisibilityMethod = 'raycast-grid' | 'raycast-centroids' | 'none
 /** How an entity was registered (see {@link SceneEntityEntry.registration}). */
 export type SceneEntityRegistration = 'declared' | 'auto';
 
-/** Why an auto-registration source (`useGltfEntities`) left a node unregistered. */
+/**
+ * Why an auto-registration source (`useGltfEntities`) reports a node it does
+ * not hold: it refused the node at the walk, or a later registration replaced
+ * the entity the walk registered for it. An id other code unregisters is not
+ * reported.
+ */
 export type SceneRegistrationRefusalCode =
   | 'duplicate_entity_id'
   | 'entity_cap_exceeded'
   | 'invalid_bridge_extras';
 
 /**
- * One node an auto-registration source refused: `id` is the entity id it would
- * have had (sanitised, when it came from the asset), `path` the node's
- * slugified name path, and `count` how many nodes one `entity_cap_exceeded`
- * refusal stands for.
+ * One node an auto-registration source does not hold: a node it refused at
+ * the walk, or a node the walk registered that a later registration replaced.
+ * `id` is the entity id the node has, or would have had (sanitised, when it
+ * came from the asset), `path` the node's slugified name path, and `count` how
+ * many nodes one `entity_cap_exceeded` refusal stands for.
  */
 export interface SceneRegistrationRefusal {
   code: SceneRegistrationRefusalCode;
@@ -356,7 +362,8 @@ export interface SceneEntry {
   health: SceneHealth;
   entities: SceneEntityEntry[];
   /**
-   * What the scene's auto-registration sources refused, then one
+   * The issues of the scene's auto-registration sources, for the nodes each
+   * refused at its walk or lost to a later registration, then one
    * `shared_object` issue for each object two or more entities, declared or
    * auto, are registered with; empty when there is neither.
    */
