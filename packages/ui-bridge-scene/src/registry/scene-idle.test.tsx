@@ -472,6 +472,7 @@ describe('the scene idle signal', () => {
       s.scene.add(mesh);
       mesh.updateMatrixWorld(true);
       s.runtime.registerEntity({ id, kind: 'plot', label: id, object: mesh });
+      return mesh;
     };
     const clickAndWait = (s: ReturnType<typeof runningScene>, id: string) => {
       const state = { answered: false };
@@ -552,6 +553,55 @@ describe('the scene idle signal', () => {
       expect((response.data as { matched?: boolean } | undefined)?.matched).toBe(true);
       expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
       expect(s.invalidations.count).toBe(invalidated);
+    });
+
+    it("a pointer verb's waitOptions wait keeps asking its reader while it waits and marks nothing until the verb dispatches", async () => {
+      const s = runningScene();
+      boxEntity(s, 'plot-7', -5);
+      const wall = boxEntity(s, 'occluder-wall', -3, 4);
+      await quietWindow();
+      expect(await s.signal()).toMatchObject({ idle: true });
+      const invalidated = s.invalidations.count;
+      const reader = vi.spyOn(s.runtime, 'pointerTarget');
+
+      // The wall covers plot-7, so the reader answers no point and the wait
+      // keeps polling.
+      const state = { answered: false };
+      const answer = (
+        s.handlers.executeElementAction('scene:city:plot-7', {
+          action: 'click',
+          waitOptions: { visible: true, timeout: 5000, interval: 10 },
+        }) as Promise<Envelope>
+      ).then((response) => {
+        state.answered = true;
+        return response;
+      });
+      // Wait for the polls rather than a fixed time: on a loaded host the
+      // wait's own timer can run late.
+      await vi.waitFor(() => expect(reader.mock.calls.length).toBeGreaterThan(2), {
+        timeout: 5000,
+        interval: 10,
+      });
+
+      expect(state.answered).toBe(false);
+      // Each poll asked the reader about this verb on this entity: a read.
+      expect(reader.mock.calls.every((call) => call[0] === 'plot-7' && call[1] === 'click')).toBe(
+        true
+      );
+      // The polls marked nothing: no pending frame, no invalidated frame.
+      expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
+      expect(s.invalidations.count).toBe(invalidated);
+
+      // The wall moves aside, the reader answers a point, and the verb
+      // dispatches: the marks this call makes (one before each event group).
+      wall.position.set(100, 0, -3);
+      wall.updateMatrixWorld(true);
+      const response = await answer;
+      const data = response.data as { success: boolean; error?: string };
+      expect(data.success, data.error).toBe(true);
+      expect(await s.signal()).toMatchObject({ idle: false, pendingFrame: true });
+      s.renderFrame();
+      expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
     });
 
     it("hoverClick's waitAfter answers only after a frame that follows the click, though the hover's settle rendered one", async () => {

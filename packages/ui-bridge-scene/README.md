@@ -538,7 +538,12 @@ It is busy while any of these holds:
   frozen loop back (disposing the time control, or rolling back a freeze the
   clock refused); a refused pointer verb dispatched nothing and marks none,
   and `pick`, `expect`, `readback`, `pointerTarget` and a `waitFor`
-  `clickable` check only read, so they mark none. A pointer verb marks
+  `clickable` check only read, so they mark none. So does the wait an
+  action's `waitOptions` runs before a pointer verb: unless it turns
+  `visible` off, the wait asks the entity's `pointerTarget` reader on each
+  poll (an entity with its own action of that name is read from its state
+  instead, and that action marks like any other entity action), and the verb
+  marks only when it dispatches. A pointer verb marks
   immediately before each event group it dispatches: the hover's enter
   events, and each press and each release of a click (so again after a
   `holdDuration` hold, between the presses of a `doubleClick`, and after a
