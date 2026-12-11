@@ -186,15 +186,15 @@ When no point qualifies, the verb is refused and nothing is dispatched: the
 answer is `success: false` with the code at the top level and in
 `failureDetails.context`:
 
-| `code`               | When                                                                                                                          |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `entity_hidden`      | three.js hides it (`visible: false` on it or an ancestor)                                                                     |
-| `entity_offscreen`   | it is outside the camera's frustum or the browser viewport                                                                    |
-| `entity_sub_pixel`   | its projection is too small to hold a point                                                                                   |
-| `entity_unmeasured`  | it has no world bounds (a `gpuDriven` child entity's geometry does not count), no ray meets it, or it is declared `gpuDriven` |
-| `entity_occluded`    | every candidate is covered; `by` names the occluder (an entity or a DOM panel)                                                |
-| `entity_intercepted` | nothing covers a candidate, but at each R3F calls another object's handlers first; `by` names it, `through` what it hit       |
-| `entity_unclickable` | no candidate is found covered, but at each a pixel a click is read at misses it                                               |
+| `code`               | When                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `entity_hidden`      | three.js hides it (`visible: false` on it or an ancestor)                                                                                  |
+| `entity_offscreen`   | it is outside the camera's frustum or the browser viewport                                                                                 |
+| `entity_sub_pixel`   | its projection is too small to hold a point                                                                                                |
+| `entity_unmeasured`  | it has no world bounds (a `gpuDriven` child entity's geometry does not count), no ray meets it, or it is declared `gpuDriven`              |
+| `entity_occluded`    | every candidate is covered; `by` names the occluder (an entity or a DOM panel; `[REDACTED]` for an unregistered one in a redacting host)   |
+| `entity_intercepted` | nothing covers a candidate, but at each R3F calls another object's handlers first; `by` names it, `through` what it hit (named as `by` is) |
+| `entity_unclickable` | no candidate is found covered, but at each a pixel a click is read at misses it                                                            |
 
 A disabled entity (`state.enabled: false`) is refused as disabled (see
 [Entity state and kind](#entity-state-and-kind)) before any point is looked
@@ -458,10 +458,10 @@ snapshot entry, so inside a `data-bridge-redact` boundary kinds and state
 values read `[REDACTED]` (a change to a redacted value does not move the
 digest), no label is ever read, and a refusal carries only its `code` and
 `count`, so the registration issues bring no refused node's `id` or `path`
-into the summary, the facts or the digest. That holds for the issues' own
-fields: a refused node is still in the scene, and when it blocks an entity,
-that entity's `occludedBy` names it as it names any occluder (see
-[Glass, foliage and other see-through surfaces](#glass-foliage-and-other-see-through-surfaces)).
+into the summary, the facts or the digest. A blocker that belongs to no
+registered entity reads `[REDACTED]` in `occludedBy` (see
+[Glass, foliage and other see-through surfaces](#glass-foliage-and-other-see-through-surfaces)),
+so renaming it does not move the digest either.
 
 An issue can change without one being added or cleared: an
 `entity_cap_exceeded` entry's `count`, a `shared_object` issue's `ids`, or a
@@ -486,7 +486,10 @@ never passes unread.
 Past the timeout it refuses `expectation_failed`, and `failures` lists EVERY
 predicate that did not hold as `{ predicate, expected, actual }`, beside the
 `frame` they were read at; an entity that is not registered fails `present`.
-Inside a redaction boundary `kind` reads `[REDACTED]`, as the entry serves it.
+Inside a redaction boundary `kind` reads `[REDACTED]`, as the entry serves it,
+and so does `occludedBy` for a blocker of no registered entity: an
+`occludedBy` predicate naming that blocker's asset name fails with `actual`
+`[REDACTED]`.
 
 ```ts
 import type { SceneExpectFailure, SceneExpectParams } from '@qontinui/ui-bridge-scene';
@@ -741,6 +744,17 @@ over one mesh per primitive, each named after the glTF mesh (`mesh_<index>`
 where it has no name), so it reads the name of the one the ray hit. The node's
 original name is in its `userData.name`, which `occludedBy` does not read.
 
+Inside a `data-bridge-redact` boundary an occluder that belongs to no
+registered entity reads `[REDACTED]`, neither its `name` nor its `type`: the
+name comes from the asset, as a label does. One that belongs to a registered
+entity still reads that entity's id, which rows serve inside the boundary. So
+in a redacting host the hidden occluders share one name: when two of them each
+cover fewer of an entity's points than a registered one but together more,
+`occludedBy` reads `[REDACTED]`. The same name reaches every output that names
+a blocker: the entity row and its element row, a pointer verb's
+`entity_occluded` `by` and its `entity_intercepted` `by` and `through` (and
+their messages), and `expect`'s `occludedBy` `actual`.
+
 The marker affects visibility, and so the points a pointer verb may land on
 (see [Clicking an entity](#clicking-an-entity)), and what a recorded click is
 attributed to (see [Recording a scene](#recording-a-scene)), and nothing else. A marked
@@ -808,8 +822,9 @@ pointer verb skips a point where, before R3F's ray meets an object of the
 entity's own that R3F calls a handler for, it meets another object whose first handler the verb fires is not
 the entity's own (an object level with the entity's surface counts too, since
 R3F's order at a tie is its own), and is refused
-`entity_intercepted` (`by` that object, `through` the object its hit met) when
-no point is left. A shared ancestor counts: a `<group onClick>` around the
+`entity_intercepted` (`by` that object, `through` the object its hit met, each
+named as `occludedBy` names an occluder, so `[REDACTED]` for an unregistered
+one in a redacting host) when no point is left. A shared ancestor counts: a `<group onClick>` around the
 whole world is called first, with `e.object` a declared box in front of the
 entity, and a handler such as `e.stopPropagation(); select(e.object)` selects
 the box. The entity's own handler does not: its group's `onClick` around a

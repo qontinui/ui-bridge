@@ -98,7 +98,7 @@ async function city(
       scene: state.scene,
       camera: state.camera,
       frame: rt.canvasFrame(),
-      nameOf: (o) => rt.nameOf(o),
+      nameOf: (o) => rt.nameOf(o, false),
       drawnElsewhere: (o) => rt.drawnElsewhere(o),
       domProbe: null,
       viewport: null,
@@ -246,11 +246,11 @@ describe('pointerTargetFor — the DOM probe', () => {
 
 const RIG = { width: 800, height: 800 };
 
-function rig(children: ReactNode) {
+function rig(children: ReactNode, host?: HTMLElement) {
   return (registry: UIBridgeRegistry) => (
     <>
       <Cam position={[0, 0, 6]} />
-      <SceneBridge id="rig" registry={registry}>
+      <SceneBridge id="rig" registry={registry} host={host}>
         {children}
       </SceneBridge>
     </>
@@ -769,7 +769,7 @@ interface Rigged {
 }
 
 /** The bespoke rig over `children`, with its runtime and canvas (no layout: the page is not probed). */
-async function rigged(children: ReactNode): Promise<Rigged> {
+async function rigged(children: ReactNode, host?: HTMLElement): Promise<Rigged> {
   const runtime: { current: SceneRuntime | null } = { current: null };
   let canvas: HTMLCanvasElement | null = null;
   mounted = await mount(
@@ -777,7 +777,8 @@ async function rigged(children: ReactNode): Promise<Rigged> {
       <>
         {children}
         <CaptureRuntime into={runtime} />
-      </>
+      </>,
+      host
     ),
     { ...RIG, beforeReturn: (c) => void (canvas = c) }
   );
@@ -1362,5 +1363,109 @@ describe('pointerTargetFor — the R3F check reuses the visibility rule’s own 
     expect(without.r3f).toBe(0);
     expect(withHandler.r3f).toBeGreaterThan(0);
     expect(withHandler.camera).toBe(without.camera);
+  });
+});
+
+describe('pointerTargetFor — a redacting host names no unregistered blocker', () => {
+  /** A host inside a `data-bridge-redact` boundary, or one outside every boundary. */
+  function host(redact: boolean): HTMLElement {
+    const el = document.createElement('div');
+    if (redact) el.setAttribute('data-bridge-redact', 'true');
+    return el;
+  }
+
+  /** An opaque, undeclared mesh in front of `behind`, named from an asset. */
+  const PANEL = (
+    <mesh name="Secret Panel" position={[0, 0, 3]}>
+      <boxGeometry args={[4, 4, 0.1]} />
+      <meshBasicMaterial />
+    </mesh>
+  );
+
+  it('refuses entity_occluded behind an unregistered mesh naming it [REDACTED], in the detail and the message', async () => {
+    const answer = aim(
+      await rigged(
+        <>
+          {PANEL}
+          {BEHIND}
+        </>,
+        host(true)
+      )
+    );
+    expect(outcome(answer)).toEqual({
+      ok: false,
+      code: 'entity_occluded',
+      by: '[REDACTED]',
+      through: undefined,
+    });
+    expect(JSON.stringify(answer)).not.toMatch(/secret/i);
+  });
+
+  it('control: outside a boundary the same refusal names the mesh', async () => {
+    expect(
+      outcome(
+        aim(
+          await rigged(
+            <>
+              {PANEL}
+              {BEHIND}
+            </>,
+            host(false)
+          )
+        )
+      )
+    ).toEqual({
+      ok: false,
+      code: 'entity_occluded',
+      by: 'Secret Panel',
+      through: undefined,
+    });
+  });
+
+  it('refuses entity_intercepted behind an unregistered pane carrying onClick naming it [REDACTED] by and through', async () => {
+    const answer = aim(
+      await rigged(
+        <>
+          <Pane name="Secret Handler" onClick={noop} />
+          {BEHIND}
+        </>,
+        host(true)
+      )
+    );
+    expect(outcome(answer)).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: '[REDACTED]',
+      through: '[REDACTED]',
+    });
+    expect(JSON.stringify(answer)).not.toMatch(/secret/i);
+  });
+
+  it('control: outside a boundary the intercepting pane is named by and through', async () => {
+    const answer = aim(
+      await rigged(
+        <>
+          <Pane name="Secret Handler" onClick={noop} />
+          {BEHIND}
+        </>,
+        host(false)
+      )
+    );
+    expect(outcome(answer)).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'Secret Handler',
+      through: 'Secret Handler',
+    });
+  });
+
+  it('still names a registered occluder by its entity id: plot-7 is covered by occluder-wall', async () => {
+    const c = await city(undefined, { layout: false, host: host(true) });
+    const answer = await target(c.m, 'plot-7');
+    expect([answer.success, answer.code, answer.failureDetails?.context?.by]).toEqual([
+      false,
+      'entity_occluded',
+      'occluder-wall',
+    ]);
   });
 });
