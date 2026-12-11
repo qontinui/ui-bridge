@@ -243,9 +243,11 @@ describe('visibility', () => {
     expect(row(rt.entry())).toEqual(['box', 'Box target', 'Secret Panel']);
     host.setAttribute('data-bridge-redact', 'true');
     expect(row(rt.batchEntry())).toEqual(HIDDEN);
-    // A caller that passes no verdict gets the host's own, not the asset name.
+    // A caller that passes no verdict gets the host's own, in both directions.
     const panel = mounted.renderer.scene.instance.getObjectByName('Secret Panel');
     expect(panel && rt.nameOf(panel)).toBe('[REDACTED]');
+    host.removeAttribute('data-bridge-redact');
+    expect(panel && rt.nameOf(panel)).toBe('Secret Panel');
   });
 
   it("names an unregistered occluder whose name is '' by its type", async () => {
