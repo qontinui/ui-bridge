@@ -33,11 +33,11 @@ afterEach(async () => {
   mounted = null;
 });
 
-function rig(children: ReactNode) {
+function rig(children: ReactNode, host?: HTMLElement) {
   return (registry: UIBridgeRegistry) => (
     <>
       <Cam position={[0, 0, 6]} />
-      <SceneBridge id="rig" registry={registry}>
+      <SceneBridge id="rig" registry={registry} host={host}>
         {children}
       </SceneBridge>
     </>
@@ -150,6 +150,38 @@ describe('visibility', () => {
     );
     const e = entity(mounted, 'rig', 'target');
     expect([e.visibility, e.occludedBy, e.occludedPct]).toEqual(['occluded', 'billboard', 100]);
+  });
+
+  it('names the hidden occluders of a redacting host [REDACTED] together, so two that each cover fewer points than a registered one outweigh it', async () => {
+    // The grid's middle column (5 of 25 points) behind the registered
+    // `screen`; the top three points of its left and of its right column
+    // behind the unregistered `Secret A` and `Secret B`, 3 each.
+    const scene = (redact: boolean) => {
+      const host = document.createElement('div');
+      if (redact) host.setAttribute('data-bridge-redact', 'true');
+      return rig(
+        <>
+          <Box id="target" />
+          <Box id="screen" position={[0, 0, 3]} size={[0.2, 2, 0.1]} />
+          <Panel name="Secret A" position={[-0.53, 0.29, 3]} size={[0.34, 0.82, 0.1]} />
+          <Panel name="Secret B" position={[0.53, 0.29, 3]} size={[0.34, 0.82, 0.1]} />
+        </>,
+        host
+      );
+    };
+    mounted = await mount(scene(true), RIG);
+    const hidden = entity(mounted, 'rig', 'target');
+    await mounted.renderer.unmount();
+    // The control, which fails if the hidden occluders keep their own names
+    // inside the boundary: outside it each is counted apart, and `screen` wins.
+    mounted = await mount(scene(false), RIG);
+    const open = entity(mounted, 'rig', 'target');
+    expect([hidden.visibility, hidden.occludedBy, hidden.occludedPct]).toEqual([
+      'visible',
+      '[REDACTED]',
+      44,
+    ]);
+    expect([open.visibility, open.occludedBy, open.occludedPct]).toEqual(['visible', 'screen', 44]);
   });
 
   it("names an unregistered occluder whose name is '' by its type", async () => {

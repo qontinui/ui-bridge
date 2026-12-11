@@ -29,11 +29,10 @@
  * scrubbed by the host's redaction verdict: inside a `data-bridge-redact`
  * boundary, kinds read `[REDACTED]`, no label is ever read, and a refusal
  * carries only its `code` and `count`, so the registration issues bring no
- * refused node's `id` or `path` into the summary, the facts or the digest.
- * That holds for the issues' own fields: a refused node is still in the scene,
- * and when it blocks an entity, that entity's `occludedBy` names it as it
- * names any occluder. The summary and the facts name an issue by its code
- * alone, never by an id or a path.
+ * refused node's `id` or `path` into the summary, the facts or the digest,
+ * and a blocker of no registered entity reads `[REDACTED]` in `occludedBy`,
+ * so renaming it moves nothing here either. The summary and the facts name an
+ * issue by its code alone, never by an id or a path.
  */
 import type { UIBridgeRegistry, SemanticContribution } from '@qontinui/ui-bridge';
 import type {
