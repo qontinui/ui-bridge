@@ -511,12 +511,13 @@ describe('useGltfEntities: lifecycle and rows', () => {
     expect(sceneRows(m.registry)).toEqual(['scene:city:plot-1']);
   });
 
-  it('raises shared_object for each node declared entities share, none for a node the walk holds, and picks the last registered holder left', async () => {
+  it('raises shared_object for each node two entities share, a walked node declared under another id included, and picks the last registered holder left', async () => {
     const runtime: { current: SceneRuntime | null } = { current: null };
     const root = town();
     const [plot1, plot2, tree] = root.children[0].children;
-    // `mine` declares a walked node under its own id; `d` and `c` share the
-    // tree, `b` and `a` the other plot, registered in that order.
+    // `mine` declares a walked node under its own id, so it shares the node
+    // with `plot-1`; `d` and `c` share the tree, and `b` and `a` share the
+    // other plot with `plot-2`, registered in that order.
     const declared = (withA: boolean) => (
       <>
         <Declare id="mine" object={plot1} />
@@ -543,12 +544,20 @@ describe('useGltfEntities: lifecycle and rows', () => {
     expect(steps).toEqual({
       declared: [
         [
-          { code: 'shared_object', ids: ['a', 'b'] },
+          { code: 'shared_object', ids: ['a', 'b', 'plot-2'] },
           { code: 'shared_object', ids: ['c', 'd'] },
+          { code: 'shared_object', ids: ['mine', 'plot-1'] },
         ],
         ['mine', 'a', 'c'],
       ],
-      withoutA: [[{ code: 'shared_object', ids: ['c', 'd'] }], ['mine', 'b', 'c']],
+      withoutA: [
+        [
+          { code: 'shared_object', ids: ['b', 'plot-2'] },
+          { code: 'shared_object', ids: ['c', 'd'] },
+          { code: 'shared_object', ids: ['mine', 'plot-1'] },
+        ],
+        ['mine', 'b', 'c'],
+      ],
       walkedOnly: [[], ['plot-1', 'plot-2', null]],
     });
   });

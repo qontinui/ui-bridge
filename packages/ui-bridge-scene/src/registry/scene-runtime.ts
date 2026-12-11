@@ -601,23 +601,21 @@ export class SceneRuntime implements MountedScene {
   }
 
   /**
-   * One `shared_object` issue for each object two or more declared entities
-   * are registered with, naming them in `ids`, sorted; the issues are ordered
-   * by their first id. A pick on such an object answers only one of them
-   * (`byObject` keeps the last registration), and R3F leaves an object in two
-   * entities' refs when it rebuilds an unkeyed element that took the other
-   * entity's ref (see `useSceneEntity`). An auto entity is left out: a
-   * declared entity on a node the glTF walk registered under another id is
-   * the app declaring that node. Read from what is registered when the
-   * snapshot is taken, so the issue goes as soon as the object is no longer
-   * shared. (A check at registration would also fire on a hand-over: an
-   * entity that gives up an object another takes in the same commit is heard
-   * a microtask later.)
+   * One `shared_object` issue for each object two or more entities, declared
+   * or auto, are registered with, naming them in `ids`, sorted; the issues
+   * are ordered by their first id. A pick on such an object answers only one
+   * of them (`byObject` keeps the last registration). R3F leaves an object in
+   * two entities' refs when it rebuilds an unkeyed element that took the other
+   * entity's ref (see `useSceneEntity`), and a declared entity on a node the
+   * glTF walk registered under another id shares the node with the auto
+   * entity. Read from what is registered when the snapshot is taken, so the
+   * issue goes as soon as the object is no longer shared. (A check at
+   * registration would also fire on a hand-over: an entity that gives up an
+   * object another takes in the same commit is heard a microtask later.)
    */
   private sharedObjectIssues(): SceneRegistrationIssue[] {
     const holders = new Map<Object3D, string[]>();
     for (const [id, record] of this.entities) {
-      if (record.registration === 'auto') continue;
       const ids = holders.get(record.object);
       if (ids) ids.push(id);
       else holders.set(record.object, [id]);

@@ -95,9 +95,10 @@ registers `door` to the wall as well as `wall`, and a pick on the wall can
 answer `door`. Give each such element its own `key`, so React mounts a new
 element in place of the old one.
 
-While two or more declared entities are registered with one object, whatever
-the cause, the scene entry's `registrationIssues` carries one
-`{ code: 'shared_object', ids }` for that object, naming them, sorted: here
+While two or more entities are registered with one object, whatever the cause
+(an auto entity of `useGltfEntities` counts too), the scene entry's
+`registrationIssues` carries one `{ code: 'shared_object', ids }` for that
+object, naming them, sorted: here
 `{ code: 'shared_object', ids: ['door', 'wall'] }`. It goes once they no longer
 share it. Its `ids` are entity ids, which every row serves inside a
 `data-bridge-redact` boundary too, so a redacting host serves them as well. A
@@ -295,9 +296,19 @@ entry serves only `code` and `count`, as it redacts `label` and `kind`:
 | `entity_cap_exceeded`   | past `cap` (default 256) entities; one issue, `count` nodes                                                                                                            |
 | `invalid_bridge_extras` | `bridge` is not an object, an authored id is outside the grammar (named in `id`), or a generated id is too long (`path`) or has no named node on its path (no locator) |
 
-The scene entry lists these before its `shared_object` issues (under Use). An
-auto entity is not counted in those: a declared entity on a node the walk
-registered under another id raises none.
+The scene entry lists these before its `shared_object` issues (see [Use](#use),
+the paragraph after the note on keys), which count auto entities too: a
+declared entity on a node the walk registered under another id raises one
+naming both, and a pick on the node answers whichever of the two registered
+last, so a re-walk (a new root or `assetId`) can change it. To give the node
+one entity, declare it under the walk's id (below), or leave it out of the walk
+with `select`. A walk refuses an id that is registered when it runs
+(`duplicate_entity_id`; the holder stays, as the table says). A later walk (a
+new root or `assetId`) computes the same id again for a node with an authored
+id, and for one with a generated id under the same `assetId`, so it refuses
+that id while a declaration still holds it. Under a new `assetId` alone, a
+declaration still under a generated id's old `<assetId>.<path>` shares the
+node again. A node `select` leaves out raises neither issue.
 
 A declared entity registered after the walk under the same id replaces the auto
 one, and the hook's cleanup leaves it alone; when that declared entity unmounts
