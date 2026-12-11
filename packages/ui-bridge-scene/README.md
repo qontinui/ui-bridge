@@ -429,17 +429,26 @@ registry (core's `registerSemanticContributor`). `GET /ai/snapshot` carries it
 under `contributions['scene:<sceneId>']`:
 
 - `summary`: visible and total entities per kind, how many are disabled when
-  any is, the camera, the tick and whether the scene is frozen;
+  any is, how many registration issues the scene has, per code, when it has
+  any (codes and counts only, never an id or a path:
+  `2 registration issues (duplicate_entity_id 1, shared_object 1)`), the
+  camera, the tick and whether the scene is frozen;
 - `digest`: a hash of the sorted `(id, visibility, occludedBy, position, kind,
 state)` tuples (position rounded to 1e-3; `state` is the entity's served
   `enabled` and `values`, or none), the camera's position, quaternion, fov
-  and zoom, and the world tick. So disabling an entity or changing its values
-  changes it. A bare frame advance does not, nor does an app that only
-  reorders its `values` keys (they are hashed sorted by key), nor an entity's
-  occluder changing to another that gives the same `occludedBy` (see
+  and zoom, the world tick, and the scene's `registrationIssues` (sorted, so
+  the order they are listed in does not move it). So disabling an entity or
+  changing its values changes it, and so does a registration issue
+  appearing, clearing or changing. A bare frame advance does not, nor does an
+  app that only reorders its `values` keys (they are hashed sorted by key),
+  nor an entity's occluder changing to another that gives the same
+  `occludedBy` (see
   [Glass, foliage and other see-through surfaces](#glass-foliage-and-other-see-through-surfaces));
 - `facts`: `sceneId`, `entities`, `disabled`, the count of each visibility,
-  `frozen`, `worldTick`, `camera`, and `kind:<kind>` as `visible/total`.
+  `frozen`, `worldTick`, `camera`, `kind:<kind>` as `visible/total`,
+  `registrationIssues` (the number of entries, `0` when there are none), and
+  `issue:<code>` (that code's number of entries; one `entity_cap_exceeded`
+  entry counts 1, whatever its `count`) for each code present.
 
 `GET /ai/diff` lists `contributionChanges: [{ name, before, after, changedFacts }]`
 when the digest changed between its two reads (on the in-process and
@@ -447,7 +456,19 @@ when the digest changed between its two reads (on the in-process and
 diff, so compare two relay snapshots' digests there). Both are built from the scene's
 snapshot entry, so inside a `data-bridge-redact` boundary kinds and state
 values read `[REDACTED]` (a change to a redacted value does not move the
-digest) and no label is ever read.
+digest), no label is ever read, and a refusal carries only its `code` and
+`count`, so the registration issues bring no refused node's `id` or `path`
+into the summary, the facts or the digest. That holds for the issues' own
+fields: a refused node is still in the scene, and when it blocks an entity,
+that entity's `occludedBy` names it as it names any occluder (see
+[Glass, foliage and other see-through surfaces](#glass-foliage-and-other-see-through-surfaces)).
+
+An issue can change without one being added or cleared: an
+`entity_cap_exceeded` entry's `count`, a `shared_object` issue's `ids`, or a
+refusal's `id` or `path` where the host serves them. That moves the digest and
+no issue fact, so `GET /ai/diff` lists `scene:<sceneId>` with the same issue
+clause in both summaries; the scene entry's `registrationIssues` says what
+changed.
 
 ### Expect and frame
 
