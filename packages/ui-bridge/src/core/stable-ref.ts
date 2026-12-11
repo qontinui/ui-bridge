@@ -62,9 +62,9 @@ export interface StableElementRef {
  * Produces something like "main > div.container > button.submit".
  * Used as a last-resort resolution strategy.
  */
-function buildSemanticPath(element: HTMLElement): string | undefined {
+function buildSemanticPath(element: HTMLElement | SVGElement): string | undefined {
   const parts: string[] = [];
-  let current: HTMLElement | null = element;
+  let current: HTMLElement | SVGElement | null = element;
   let depth = 0;
 
   while (current && current.tagName !== 'BODY' && current.tagName !== 'HTML' && depth < 8) {

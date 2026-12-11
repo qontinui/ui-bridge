@@ -84,7 +84,7 @@ const FORMATTED_VALUE_TARGETS = 'a date, time or colour <input>';
 
 /** `autocomplete`: the text field it types the search text into. */
 export function textEntryArm(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   action: 'autocomplete'
 ): ArmOutcome<{ control: HTMLInputElement | HTMLTextAreaElement }> {
   const control = textEntryControl(element);
@@ -97,7 +97,7 @@ export function textEntryArm(
  * value. `clearFirst` empties a text field before appending (`clear: true`).
  */
 export function typeArm(
-  element: HTMLElement
+  element: HTMLElement | SVGElement
 ): ArmOutcome<{ apply: (text: string, clearFirst: boolean) => void }> {
   const control = typeControl(element);
   if (!control) {
@@ -119,7 +119,7 @@ export function typeArm(
  * `clear`: empty a text field, a date, time or colour `<input>` (a colour has
  * no empty value and returns to `#000000`), or a file `<input>`'s selection.
  */
-export function clearArm(element: HTMLElement): ArmOutcome<{ apply: () => void }> {
+export function clearArm(element: HTMLElement | SVGElement): ArmOutcome<{ apply: () => void }> {
   const control = clearControl(element);
   if (!control) {
     return refused(
@@ -135,7 +135,9 @@ export function clearArm(element: HTMLElement): ArmOutcome<{ apply: () => void }
 }
 
 /** `setValue`: how to write a whole value into this element. */
-export function setValueArm(element: HTMLElement): ArmOutcome<{ apply: (value: string) => void }> {
+export function setValueArm(
+  element: HTMLElement | SVGElement
+): ArmOutcome<{ apply: (value: string) => void }> {
   const control = valueControl(element);
   if (control) {
     return {
@@ -166,7 +168,7 @@ export function setValueArm(element: HTMLElement): ArmOutcome<{ apply: (value: s
  * `focus_not_taken`. The read-back after the call (`focusAndReadBack`) still
  * decides whether a focusable node actually took it.
  */
-export function focusArm(element: HTMLElement): ArmOutcome<Record<never, never>> {
+export function focusArm(element: HTMLElement | SVGElement): ArmOutcome<Record<never, never>> {
   return focusable(element)
     ? { ok: true }
     : refused(
@@ -179,7 +181,7 @@ export function focusArm(element: HTMLElement): ArmOutcome<Record<never, never>>
 
 /** `select`: a native `<select>`, or a combobox driven through its popup. */
 export function selectArm(
-  element: HTMLElement
+  element: HTMLElement | SVGElement
 ): ArmOutcome<{ arm: 'native'; control: HTMLSelectElement } | { arm: 'combobox' }> {
   if (element instanceof HTMLSelectElement) return { ok: true, arm: 'native', control: element };
   if (isComboboxLike(element)) return { ok: true, arm: 'combobox' };
@@ -192,13 +194,28 @@ export function selectArm(
 }
 
 /**
+ * `el.click()` for an HTML element, inside the SDK dispatch scope. An SVG node
+ * has no `click()`, so it gets the bubbling, cancelable `click` event that
+ * `click()` would have fired.
+ */
+function dispatchClick(el: HTMLElement | SVGElement): void {
+  sdkDispatch(() => {
+    if ('click' in el) el.click();
+    else
+      el.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })
+      );
+  });
+}
+
+/**
  * `check` / `uncheck`. A checkbox or radio `<input>` is set directly; an ARIA
  * switch, checkbox or menu checkbox item is clicked when `aria-checked`
  * disagrees, as a user would. An ARIA radio or menu radio item can be checked
  * but never unchecked by clicking it ({@link ariaCheckedClickMode}).
  */
 export function checkArm(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   checked: boolean
 ): ArmOutcome<{ apply: () => void }> {
   const input = checkableInput(element);
@@ -218,7 +235,7 @@ export function checkArm(
       ok: true,
       apply: () => {
         const isChecked = element.getAttribute('aria-checked') === 'true';
-        if (isChecked !== checked) sdkDispatch(() => element.click());
+        if (isChecked !== checked) dispatchClick(element);
       },
     };
   }
@@ -237,7 +254,7 @@ export function checkArm(
  * refused rather than clicked, so a toggle that changed nothing never reports
  * success.
  */
-export function toggleArm(element: HTMLElement): ArmOutcome<{ apply: () => void }> {
+export function toggleArm(element: HTMLElement | SVGElement): ArmOutcome<{ apply: () => void }> {
   // A checkbox <input>: flip `checked` and fire `change`.
   const input = checkableInput(element);
   if (input?.type === 'checkbox') {
@@ -293,7 +310,7 @@ export function toggleArm(element: HTMLElement): ArmOutcome<{ apply: () => void 
       apply: () => {
         const next = element.getAttribute('aria-expanded') === 'true' ? 'false' : 'true';
         element.setAttribute('aria-expanded', next);
-        sdkDispatch(() => element.click());
+        dispatchClick(element);
       },
     };
   }
@@ -303,7 +320,7 @@ export function toggleArm(element: HTMLElement): ArmOutcome<{ apply: () => void 
   // so the click is the gesture, and the attribute follows it. A radio or menu
   // radio item only selects, so it is refused here.
   if (hasClickToggledState(element)) {
-    return { ok: true, apply: () => sdkDispatch(() => element.click()) };
+    return { ok: true, apply: () => dispatchClick(element) };
   }
 
   return refused(
@@ -316,7 +333,7 @@ export function toggleArm(element: HTMLElement): ArmOutcome<{ apply: () => void 
 
 /** `submit` / `reset`: the form they act on — the element's own, or its owner. */
 export function formOwnerArm(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   action: 'submit' | 'reset'
 ): ArmOutcome<{ form: HTMLFormElement }> {
   const form = resolveOwnerForm(element);
@@ -335,7 +352,9 @@ export function formOwnerArm(
  * is retargeted to its first `<summary>`; one with none is refused, naming
  * `toggle` as the route. Every other element is clicked as itself.
  */
-export function clickTargetArm(element: HTMLElement): ArmOutcome<{ target: HTMLElement }> {
+export function clickTargetArm(
+  element: HTMLElement | SVGElement
+): ArmOutcome<{ target: HTMLElement | SVGElement }> {
   if (element instanceof HTMLDetailsElement) {
     const summary = Array.from(element.children).find((c) => c.localName === 'summary');
     if (summary) return { ok: true, target: summary as HTMLElement };
@@ -381,7 +400,7 @@ export interface GeometryDisabledRefusal {
 export interface GeometryPointerArm {
   readonly ok: true;
   readonly pointer: {
-    readonly host: HTMLElement;
+    readonly host: HTMLElement | SVGElement;
     readonly position: { readonly x: number; readonly y: number };
     readonly target: { x: number; y: number; detail?: Record<string, unknown> };
     /**

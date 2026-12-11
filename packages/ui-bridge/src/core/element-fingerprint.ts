@@ -83,7 +83,7 @@ const IMPLICIT_LANDMARKS: Record<string, string> = {
 };
 
 /** Tag name to implicit ARIA role mapping */
-const IMPLICIT_ROLES: Record<string, string | ((el: HTMLElement) => string)> = {
+const IMPLICIT_ROLES: Record<string, string | ((el: HTMLElement | SVGElement) => string)> = {
   BUTTON: 'button',
   A: (el) => (el.hasAttribute('href') ? 'link' : ''),
   INPUT: (el) => {
@@ -139,9 +139,9 @@ const DYNAMIC_PATTERNS = [
  * Walks up from the element to <body>, collecting only tag names.
  * Example: "main > section > div > button"
  */
-function computeStructuralPath(element: HTMLElement): string {
+function computeStructuralPath(element: HTMLElement | SVGElement): string {
   const parts: string[] = [];
-  let current: HTMLElement | null = element;
+  let current: HTMLElement | SVGElement | null = element;
 
   while (current && current.tagName !== 'BODY' && current.tagName !== 'HTML') {
     parts.unshift(current.tagName.toLowerCase());
@@ -154,9 +154,9 @@ function computeStructuralPath(element: HTMLElement): string {
 /**
  * Determine the position zone of an element based on viewport-relative position.
  */
-function computePositionZone(element: HTMLElement): string {
+function computePositionZone(element: HTMLElement | SVGElement): string {
   // Check for modal first (walk up ancestors)
-  let ancestor: HTMLElement | null = element;
+  let ancestor: HTMLElement | SVGElement | null = element;
   while (ancestor) {
     if (
       hasExplicitAriaRole(ancestor, 'dialog') ||
@@ -191,7 +191,7 @@ function computePositionZone(element: HTMLElement): string {
  * lower-cased, so the fingerprint carries one spelling (`role="Dialog"` and
  * `role="x-custom dialog"` both fingerprint as `dialog`).
  */
-function computeRole(element: HTMLElement): string {
+function computeRole(element: HTMLElement | SVGElement): string {
   const explicit = explicitAriaRole(element);
   if (explicit) return explicit;
 
@@ -207,7 +207,7 @@ function computeRole(element: HTMLElement): string {
  * Priority: aria-label → resolved aria-labelledby → textContent for buttons/links.
  * Dynamic patterns (numbers, dates, UUIDs) are replaced with {…}.
  */
-function computeAccessibleName(element: HTMLElement): string | undefined {
+function computeAccessibleName(element: HTMLElement | SVGElement): string | undefined {
   // §4.6: inside a boundary no attribute or text of the element is read.
   if (isContentRedacted(element)) return REDACTED_VALUE;
   // aria-label
@@ -290,7 +290,7 @@ function normalizeName(name: string): string {
 /**
  * Compute the size category based on element area relative to viewport.
  */
-function computeSizeCategory(element: HTMLElement): string {
+function computeSizeCategory(element: HTMLElement | SVGElement): string {
   const rect = element.getBoundingClientRect();
   const viewportArea = window.innerWidth * window.innerHeight;
 
@@ -311,11 +311,11 @@ function computeSizeCategory(element: HTMLElement): string {
  * Find the nearest ARIA landmark context by walking up ancestors.
  * Returns { landmark, label } tuple.
  */
-function computeLandmarkContext(element: HTMLElement): {
+function computeLandmarkContext(element: HTMLElement | SVGElement): {
   landmark: string;
   label: string | undefined;
 } {
-  let current: HTMLElement | null = element.parentElement;
+  let current: HTMLElement | SVGElement | null = element.parentElement;
 
   while (current && current.tagName !== 'BODY' && current.tagName !== 'HTML') {
     // Explicit landmark role (ARIA's token rule; the normalized token is emitted)
@@ -339,7 +339,7 @@ function computeLandmarkContext(element: HTMLElement): {
 /**
  * Detect if an element is part of a repeating pattern (list, grid, table).
  */
-function computeRepeatPattern(element: HTMLElement): RepeatPatternData | undefined {
+function computeRepeatPattern(element: HTMLElement | SVGElement): RepeatPatternData | undefined {
   const parent = element.parentElement;
   if (!parent) return undefined;
 
@@ -388,7 +388,7 @@ function computeRepeatPattern(element: HTMLElement): RepeatPatternData | undefin
 /**
  * Generate a simple CSS selector for an element (for container references only).
  */
-function generateSimpleSelector(element: HTMLElement): string {
+function generateSimpleSelector(element: HTMLElement | SVGElement): string {
   if (element.id) return `#${CSS.escape(element.id)}`;
   const testId = element.getAttribute('data-testid');
   if (testId) return `[data-testid="${CSS.escape(testId)}"]`;
@@ -438,7 +438,9 @@ function computeHashSync(
  * This is synchronous — uses the sync hash function.
  * For async SHA-256 hashing, use computeElementFingerprintAsync().
  */
-export function computeElementFingerprint(element: HTMLElement): ElementFingerprintData {
+export function computeElementFingerprint(
+  element: HTMLElement | SVGElement
+): ElementFingerprintData {
   const structuralPath = computeStructuralPath(element);
   const positionZone = computePositionZone(element);
   const role = computeRole(element);
@@ -550,10 +552,10 @@ export function computeFingerprintsWithMapping(registry: UIBridgeRegistry): {
  * Used by the interaction interceptor to map DOM events to registered elements.
  */
 export function findNearestRegisteredElement(
-  target: HTMLElement,
+  target: HTMLElement | SVGElement,
   registry: UIBridgeRegistry
 ): RegisteredElement | undefined {
-  let current: HTMLElement | null = target;
+  let current: HTMLElement | SVGElement | null = target;
 
   while (current && current.tagName !== 'BODY') {
     const registered = registry.findByDOMElement(current);

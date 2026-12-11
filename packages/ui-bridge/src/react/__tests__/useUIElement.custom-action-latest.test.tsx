@@ -228,7 +228,7 @@ function sampleInGap<T>(name: string, next: TargetOptions, probe: () => T): Prom
 
 interface GapCall {
   /** The DOM node the id resolved to in the registry at the sample. */
-  element: HTMLElement | undefined;
+  element: HTMLElement | SVGElement | undefined;
   /** The custom-action names the registry entry advertised at the sample. */
   advertised: string[] | undefined;
   /** The handlers that ran during the call — inside the gap. */

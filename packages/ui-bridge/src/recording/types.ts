@@ -99,7 +99,7 @@ export interface InteractionEvent {
   timestamp: number;
   actionType: InteractionActionType;
   targetElementId: string;
-  targetElement: HTMLElement;
+  targetElement: HTMLElement | SVGElement;
   /** §4.6 VALUE-bearing — `Scrubbed<string>`; gated where the value enters (interceptor). */
   value?: Scrubbed<string>;
   /**

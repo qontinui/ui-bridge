@@ -781,7 +781,7 @@ function pictureSources(picture: Element): MediaFacts['sources'] {
   }));
 }
 
-function measureMedia(element: HTMLElement): FactsBuilder {
+function measureMedia(element: HTMLElement | SVGElement): FactsBuilder {
   const tag = element.tagName.toLowerCase();
   const rect = element.getBoundingClientRect();
   const dpr = readDevicePixelRatio();
@@ -840,7 +840,7 @@ function measureMedia(element: HTMLElement): FactsBuilder {
  * Capture a media element's observation: `img`, `picture`, `svg`, `video`,
  * `canvas`, or any element with `role="img"`.
  */
-export function captureMediaMetadata(element: HTMLElement): MediaObservation {
+export function captureMediaMetadata(element: HTMLElement | SVGElement): MediaObservation {
   const at = new Date();
   try {
     return toObservation(measureMedia(element), at);
@@ -862,7 +862,9 @@ export function backgroundImageUrl(element: Element): string | undefined {
  * background, so its natural size and effective resolution are always
  * unmeasured (`input_missing`) rather than guessed.
  */
-export function captureBackgroundImageMetadata(element: HTMLElement): MediaObservation | null {
+export function captureBackgroundImageMetadata(
+  element: HTMLElement | SVGElement
+): MediaObservation | null {
   const src = backgroundImageUrl(element);
   if (!src) return null;
   const at = new Date();

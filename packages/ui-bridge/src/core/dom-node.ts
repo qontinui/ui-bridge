@@ -11,11 +11,10 @@
 /**
  * Is `node` an element (realm-safe: no `instanceof`)?
  *
- * True for any element node that can query its subtree — an `HTMLElement`,
- * and also an `SVGElement` (the guard's `HTMLElement` narrowing is the shape
- * the redaction and role readers take; both only read `Element` members).
+ * True for any element node that can query its subtree — an `HTMLElement` or
+ * an `SVGElement`, and the predicate says both.
  */
-export function isDomElement(node: unknown): node is HTMLElement {
+export function isDomElement(node: unknown): node is HTMLElement | SVGElement {
   return (
     node !== null &&
     typeof node === 'object' &&

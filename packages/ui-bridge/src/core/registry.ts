@@ -127,8 +127,8 @@ const BRIDGE_INVISIBLE_ATTR = 'data-bridge-invisible';
  * element — invisible elements never enter the registry, so they don't
  * appear in snapshots and the bridge cannot drive them by id.
  */
-export function isBridgeInvisible(el: HTMLElement): boolean {
-  let cursor: HTMLElement | null = el;
+export function isBridgeInvisible(el: HTMLElement | SVGElement): boolean {
+  let cursor: HTMLElement | SVGElement | null = el;
   while (cursor !== null) {
     if (cursor.getAttribute(BRIDGE_INVISIBLE_ATTR) === 'true') return true;
     cursor = cursor.parentElement;
@@ -177,7 +177,7 @@ function geometryStateWithOverlay(
  * off-screen elements retain their last-known bbox.
  */
 export function measureFreshBbox(
-  element: HTMLElement | undefined
+  element: HTMLElement | SVGElement | undefined
 ): { bbox: ElementBbox; visible: true } | null {
   if (!element?.isConnected || typeof element.getBoundingClientRect !== 'function') {
     return null;
@@ -584,7 +584,7 @@ export class UIBridgeRegistry {
   // count is the UNION across sources less the elements some source has since
   // given a row — two sources over one page cannot double-count. Served as
   // `registration.contentDropped`; only the size leaves the registry.
-  private contentDroppedBySource = new Map<string, ReadonlySet<HTMLElement> | null>();
+  private contentDroppedBySource = new Map<string, ReadonlySet<HTMLElement | SVGElement> | null>();
 
   // ── Snapshot identity ─────────────────────────────────────────────────────
   // The identity of the most recent snapshot this registry stamped. Set by
@@ -1223,7 +1223,7 @@ export class UIBridgeRegistry {
    */
   setElementCustomActions(
     id: string,
-    element: HTMLElement,
+    element: HTMLElement | SVGElement,
     customActions: Record<string, CustomAction> | undefined,
     windowLabel?: string
   ): boolean {
@@ -1421,7 +1421,7 @@ export class UIBridgeRegistry {
 
   registerElement(
     id: string,
-    element: HTMLElement,
+    element: HTMLElement | SVGElement,
     options: {
       type?: ElementType;
       label?: string;
@@ -1839,7 +1839,7 @@ export class UIBridgeRegistry {
    * registered instead of re-registering it, and passes only rows it
    * registered itself, never with a `route` option. Not a user-facing API.
    */
-  retagElementRoute(id: string, expectedElement: HTMLElement): boolean {
+  retagElementRoute(id: string, expectedElement: HTMLElement | SVGElement): boolean {
     const registered = this.findElement(id);
     if (!registered || registered.element !== expectedElement || isGeometryElement(registered)) {
       return false;
@@ -1858,7 +1858,7 @@ export class UIBridgeRegistry {
    */
   registerContentElement(
     id: string,
-    element: HTMLElement,
+    element: HTMLElement | SVGElement,
     options: {
       contentType: string;
       contentMetadata: ContentMetadata;
@@ -1930,12 +1930,12 @@ export class UIBridgeRegistry {
    */
   registerMediaElement(
     id: string,
-    element: HTMLElement,
+    element: HTMLElement | SVGElement,
     options: {
       mediaType: MediaType;
       mediaMetadata: MediaObservation;
       label?: string;
-      refreshMetadata?: (el: HTMLElement) => MediaObservation;
+      refreshMetadata?: (el: HTMLElement | SVGElement) => MediaObservation;
       /** Defaults to `'auto'` — media elements only flow from the DOM scanner. */
       origin?: 'hook' | 'auto';
     }
@@ -2035,7 +2035,7 @@ export class UIBridgeRegistry {
   unregisterElement(
     id: string,
     windowLabel?: string,
-    expectedElement?: HTMLElement | null,
+    expectedElement?: HTMLElement | SVGElement | null,
     options?: { skipRemountCache?: boolean; expectedGeometry?: () => GeometryReading }
   ): boolean {
     // Resolve which window's bucket owns this id.
@@ -2131,7 +2131,7 @@ export class UIBridgeRegistry {
   /**
    * Find element by DOM element reference
    */
-  findByDOMElement(element: HTMLElement): RegisteredElement | undefined {
+  findByDOMElement(element: HTMLElement | SVGElement): RegisteredElement | undefined {
     for (const registered of this.allElements()) {
       // A geometry element's `element` is only its host: the node is the
       // host's own registration's, never one of the entities drawn in it.
@@ -3179,7 +3179,7 @@ export class UIBridgeRegistry {
    * the source's whole current set, not an increment: a later report from the
    * same source replaces it. The registry keeps a copy; only its size is served.
    */
-  reportContentDropped(source: string, refused: Iterable<HTMLElement>): void {
+  reportContentDropped(source: string, refused: Iterable<HTMLElement | SVGElement>): void {
     this.contentDroppedBySource.set(source, new Set(refused));
   }
 
@@ -3198,13 +3198,13 @@ export class UIBridgeRegistry {
    * source is pending (UNKNOWN); 0 when no source refused anything.
    */
   getContentDropped(): number | undefined {
-    const refused = new Set<HTMLElement>();
+    const refused = new Set<HTMLElement | SVGElement>();
     for (const set of this.contentDroppedBySource.values()) {
       if (set === null) return undefined;
       set.forEach((el) => refused.add(el));
     }
     if (refused.size === 0) return 0;
-    const held = new Set<HTMLElement>();
+    const held = new Set<HTMLElement | SVGElement>();
     // A geometry element holds no node: its `element` is a host it shares.
     for (const row of this.allElements()) {
       if (!isGeometryElement(row)) held.add(row.element);

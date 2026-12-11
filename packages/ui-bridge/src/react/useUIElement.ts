@@ -129,7 +129,7 @@ export interface UseUIElementReturn {
   /** Ref to attach to the element */
   ref: React.RefCallback<HTMLElement>;
   /** Current element reference */
-  element: HTMLElement | null;
+  element: HTMLElement | SVGElement | null;
   /** Whether the element is registered */
   registered: boolean;
   /** Get current state */
@@ -176,7 +176,7 @@ export function useUIElement(options: UseUIElementOptions): UseUIElementReturn {
   const bridge = useUIBridgeOptional();
   const ownedByComponent = useOwningComponent();
   const contextWindowLabel = useUIBridgeWindowLabel();
-  const elementRef = useRef<HTMLElement | null>(null);
+  const elementRef = useRef<HTMLElement | SVGElement | null>(null);
   const registeredRef = useRef(false);
 
   const {
@@ -219,7 +219,7 @@ export function useUIElement(options: UseUIElementOptions): UseUIElementReturn {
   // fallback attribute so runners (or future fallback polls) can resolve
   // the same node without holding the React ref.
   const startBboxTracking = useCallback(
-    (node: HTMLElement) => {
+    (node: HTMLElement | SVGElement) => {
       if (!bridge) return;
       untrackBboxRef.current?.();
       // Stamp the fallback attribute on the element so runners and the

@@ -180,7 +180,7 @@ export function visibilityPassOpacityMemo(): Map<Element, number> | undefined {
   return activeOpacityMemo;
 }
 
-function readLayout(element: HTMLElement): LayoutReads {
+function readLayout(element: HTMLElement | SVGElement): LayoutReads {
   const rect = element.getBoundingClientRect();
   const computedStyle = window.getComputedStyle(element);
   const inViewport =
@@ -193,7 +193,10 @@ function readLayout(element: HTMLElement): LayoutReads {
   return { rect, computedStyle, inViewport };
 }
 
-function visibilityFields(element: HTMLElement, layout: LayoutReads): ElementVisibility {
+function visibilityFields(
+  element: HTMLElement | SVGElement,
+  layout: LayoutReads
+): ElementVisibility {
   const v = computeVisibilityVerdict(
     element,
     layout.rect,
@@ -221,7 +224,7 @@ function visibilityFields(element: HTMLElement, layout: LayoutReads): ElementVis
  * `2026-11-24-ui-bridge-find-visibility-and-fallback-label-read-the-canonical-verdicts`,
  * D1). One algorithm: do not derive `visible` any other way.
  */
-export function readElementVisibility(element: HTMLElement): ElementVisibility {
+export function readElementVisibility(element: HTMLElement | SVGElement): ElementVisibility {
   return visibilityFields(element, readLayout(element));
 }
 
@@ -272,7 +275,7 @@ export function readElementVisibility(element: HTMLElement): ElementVisibility {
  * It replaced an `offsetParent !== null` test, which a browser also fails for
  * a control that is itself `position: fixed` (plan-library edge e11dd943).
  */
-export function isRenderedForAction(el: HTMLElement): boolean {
+export function isRenderedForAction(el: HTMLElement | SVGElement): boolean {
   if (el.localName === 'option') {
     // The option's OWN computed style first (an `<option hidden>` placeholder
     // computes `display: none`; a `visibility: hidden` / `collapse` option),
@@ -301,7 +304,7 @@ export function isHiddenVisibility(visibility: string): boolean {
   return visibility === 'hidden' || visibility === 'collapse';
 }
 
-function isNodeRenderedForAction(el: HTMLElement): boolean {
+function isNodeRenderedForAction(el: HTMLElement | SVGElement): boolean {
   if (!el.isConnected) return false;
   const view = el.ownerDocument.defaultView ?? window;
   // One read of the node's own style for both of its own signals.
@@ -363,7 +366,7 @@ function isNodeRenderedForAction(el: HTMLElement): boolean {
  * §4.6 scrub; the text-node test reads structure, not content.
  */
 function paintFactsOf(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   style: CSSStyleDeclaration
 ): { paint?: NonNullable<ElementState['paint']> } {
   let hasText = false;
@@ -388,7 +391,7 @@ function paintFactsOf(
 /**
  * Get the current state of an element
  */
-export function getElementState(element: HTMLElement): ElementState {
+export function getElementState(element: HTMLElement | SVGElement): ElementState {
   const layout = readLayout(element);
   const { rect, computedStyle, inViewport } = layout;
 
@@ -798,7 +801,7 @@ export function describeOccluderAt(x: number, y: number): string | null {
  * the second is actionable, and the identity used to be discarded here.
  */
 function computeVisibilityVerdict(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   rect: DOMRect,
   style: CSSStyleDeclaration,
   inViewport: boolean,
@@ -924,7 +927,7 @@ function computeVisibilityVerdict(
  * Check if an element is a scroll container (has overflowing scrollable content).
  * Reuses the already-computed style to avoid an extra getComputedStyle call.
  */
-function isScrollContainer(element: HTMLElement, style: CSSStyleDeclaration): boolean {
+function isScrollContainer(element: HTMLElement | SVGElement, style: CSSStyleDeclaration): boolean {
   // Quick check: if content doesn't overflow, skip
   if (element.scrollHeight <= element.clientHeight && element.scrollWidth <= element.clientWidth) {
     return false;

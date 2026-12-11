@@ -32,7 +32,7 @@ import { findNearestRegisteredElement } from '../core/element-fingerprint';
 export interface PointerAttribution {
   elementId: string;
   /** The row's `element`: its host node. */
-  element: HTMLElement;
+  element: HTMLElement | SVGElement;
   /**
    * The click in CSS px from the border box of the row's `element` (its host):
    * the origin the row's pointer verbs and `params.position` measure from, so a

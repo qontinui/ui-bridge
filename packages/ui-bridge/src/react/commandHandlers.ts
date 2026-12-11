@@ -773,7 +773,7 @@ function resolveElementWithFallback(id: string): RegisteredElement | undefined {
  * by every entity there, whose attributes, text, visibility and layout are
  * not the entity's.
  */
-function ownNodeOf(el: RegisteredElement): HTMLElement | null {
+function ownNodeOf(el: RegisteredElement): HTMLElement | SVGElement | null {
   return isGeometryElement(el) ? null : (el.element ?? null);
 }
 
@@ -807,7 +807,7 @@ function ownNodeOf(el: RegisteredElement): HTMLElement | null {
  * nothing on the page.
  */
 async function dispatchRelayPointerVerb(
-  dom: HTMLElement,
+  dom: HTMLElement | SVGElement,
   action: GeometryPointerVerb,
   params: Record<string, unknown> | undefined,
   revealSource: ForcedPseudoElementSource,
@@ -1049,9 +1049,12 @@ async function executeGeometryPointerArm(
  * node found by identifier. A geometry element names none — its `element` is
  * the host canvas, which is not the container the caller meant.
  */
-function scrollContainerOf(id: string, entry: RegisteredElement | undefined): HTMLElement | null {
+function scrollContainerOf(
+  id: string,
+  entry: RegisteredElement | undefined
+): HTMLElement | SVGElement | null {
   if (isGeometryElement(entry)) return null;
-  return (entry?.element as HTMLElement | null | undefined) ?? findElementByIdentifier(id) ?? null;
+  return entry?.element ?? findElementByIdentifier(id) ?? null;
 }
 
 function elementToSnapshot(e: RegisteredElement) {
@@ -4187,7 +4190,10 @@ export async function executeCommand(
           ? predicate.label.toLowerCase()
           : null;
 
-      const predicateMatches = (el: RegisteredElement, domEl: HTMLElement | null): boolean => {
+      const predicateMatches = (
+        el: RegisteredElement,
+        domEl: HTMLElement | SVGElement | null
+      ): boolean => {
         if (typeof predicate.id === 'string' && predicate.id.length > 0) {
           if (el.id !== predicate.id) return false;
         }
@@ -4230,7 +4236,10 @@ export async function executeCommand(
         return true;
       };
 
-      const requirementMet = (el: RegisteredElement, domEl: HTMLElement | null): boolean => {
+      const requirementMet = (
+        el: RegisteredElement,
+        domEl: HTMLElement | SVGElement | null
+      ): boolean => {
         if (requirement === 'registered') return true;
 
         if (requirement === 'visible') {
@@ -4264,7 +4273,7 @@ export async function executeCommand(
 
       const started = Date.now();
 
-      type Match = { element: Record<string, unknown>; domEl: HTMLElement | null };
+      type Match = { element: Record<string, unknown>; domEl: HTMLElement | SVGElement | null };
 
       const attempt = (): Match | null => {
         try {
@@ -4440,7 +4449,10 @@ export async function executeCommand(
         return true;
       };
 
-      const checkCondition = (el: RegisteredElement, domEl: HTMLElement | null): boolean => {
+      const checkCondition = (
+        el: RegisteredElement,
+        domEl: HTMLElement | SVGElement | null
+      ): boolean => {
         switch (condition) {
           case 'present':
             return true;
@@ -5249,9 +5261,9 @@ export async function executeCommand(
       // `success:true, changed:false` when the page cannot move; with a NAMED
       // container (selector/elementId) a no-op is NO_SCROLL_EFFECT, because the
       // caller asked for that specific container to move.
-      let container: HTMLElement;
+      let container: HTMLElement | SVGElement;
       if (scrollReq?.selector || scrollReq?.elementId) {
-        const named: HTMLElement | null = scrollReq.elementId
+        const named: HTMLElement | SVGElement | null = scrollReq.elementId
           ? scrollContainerOf(scrollReq.elementId, getElement(scrollReq.elementId))
           : (() => {
               try {
@@ -5275,7 +5287,7 @@ export async function executeCommand(
       const viewport =
         !(scrollReq?.selector || scrollReq?.elementId) &&
         container === (document.scrollingElement ?? document.documentElement);
-      const target: Window | HTMLElement = viewport ? window : container;
+      const target: Window | HTMLElement | SVGElement = viewport ? window : container;
       const position = () =>
         viewport
           ? { scrollX: window.scrollX, scrollY: window.scrollY }

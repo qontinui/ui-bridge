@@ -451,7 +451,7 @@ export class RecordingSessionManager {
     });
   }
 
-  private getElementLabel(el: HTMLElement): string {
+  private getElementLabel(el: HTMLElement | SVGElement): string {
     // §4.6: this scrapes aria-label / <label> text / placeholder — the exact
     // content a boundary hides. Gate here so neither the stored `label` NOR the
     // derived `suggestedParamName` smuggles the secret out.

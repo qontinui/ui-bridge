@@ -279,8 +279,7 @@ describe('design-inspection routes · the browser path answers the full model', 
   it('getDesignSnapshot reports unknown ids and elements it could not read', async () => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     container.appendChild(svg);
-    // type-boundary: the subject is an SVG element in the registry, which registerElement's HTMLElement parameter forbids
-    getGlobalRegistry().registerElement('chart', svg as unknown as HTMLElement, {
+    getGlobalRegistry().registerElement('chart', svg, {
       type: 'generic',
     });
     const out = await browser<DesignSnapshotResponse>('getDesignSnapshot', {

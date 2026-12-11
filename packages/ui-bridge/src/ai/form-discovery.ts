@@ -30,7 +30,7 @@ import { readAriaLabelAttr, readPlaceholderAttr } from '../core/a11y';
  */
 export interface FormDiscoveryElement {
   id: string;
-  element: HTMLElement;
+  element: HTMLElement | SVGElement;
   type: string;
   label?: string;
   getState: () => ElementState;
@@ -164,7 +164,7 @@ export function discoverForms(elements: FormDiscoveryElement[]): FormsResponse {
  * The one label reader for both `/control/forms` and the form-diff snapshot
  * (`form-diff.ts`), so the §4.6 boundary exclusion cannot drift between them.
  */
-export function getLabelText(element: HTMLElement): string | undefined {
+export function getLabelText(element: HTMLElement | SVGElement): string | undefined {
   if (typeof document === 'undefined') return undefined;
 
   // Check for <label for="id">

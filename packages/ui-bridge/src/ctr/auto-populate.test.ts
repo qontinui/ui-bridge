@@ -62,7 +62,7 @@ describe('autoPopulateCtr', () => {
   it('hands `filter` the registry row, DOM element included', () => {
     const registry = new UIBridgeRegistry();
     const ctr = new CentralTargetRegistry();
-    const seen: Array<HTMLElement | undefined> = [];
+    const seen: Array<HTMLElement | SVGElement | undefined> = [];
     const stop = autoPopulateCtr(registry, ctr, {
       filter: (row) => {
         seen.push(row.element);

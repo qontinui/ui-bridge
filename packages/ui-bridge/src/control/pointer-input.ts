@@ -283,7 +283,7 @@ function sleep(ms: number): Promise<void> {
  * skipped, as a browser skips it. `null` when there is none. Climbs out of
  * shadow roots through their hosts.
  */
-export function focusablePressTarget(element: Element): HTMLElement | null {
+export function focusablePressTarget(element: Element): HTMLElement | SVGElement | null {
   let current: Element | null = element;
   while (current) {
     if (focusable(current) && !current.matches(':disabled')) return current as HTMLElement;
@@ -521,8 +521,8 @@ const MAX_HOVER_ANCESTOR_DEPTH = 12;
  * Climbs at most {@link MAX_HOVER_ANCESTOR_DEPTH} levels; `null` when none is
  * found (the target alone is then hovered).
  */
-function findHoverableAncestor(element: Element): HTMLElement | null {
-  let pointerNoneCandidate: HTMLElement | null = null;
+function findHoverableAncestor(element: Element): HTMLElement | SVGElement | null {
+  let pointerNoneCandidate: HTMLElement | SVGElement | null = null;
   let current = element.parentElement;
   let depth = 0;
 

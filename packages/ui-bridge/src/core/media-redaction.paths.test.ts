@@ -113,8 +113,7 @@ describe('§4.6 — a redacted media element ships no secret on any path', () =>
     svg.appendChild(title);
     stubBox(svg, 200, 100);
     boundary.appendChild(svg);
-    // type-boundary: the subject is an inline <svg> registered as media; the registry's element parameter admits only HTMLElement
-    registerMedia(getGlobalRegistry(), 'media-chart', svg as unknown as HTMLElement);
+    registerMedia(getGlobalRegistry(), 'media-chart', svg);
   });
 
   afterEach(() => {

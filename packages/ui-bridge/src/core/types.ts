@@ -1059,9 +1059,10 @@ export interface RegisteredElement {
    * {@link RegisteredElement.geometry}) this is the HOST node the element is
    * drawn inside — shared by every entity drawn there — and never the
    * element's own node: read the element's rect, state and identity through
-   * the registry, never off this node.
+   * the registry, never off this node. An inline `<svg>` (or any SVG node) is
+   * registered as itself, so the type admits `SVGElement`.
    */
-  element: HTMLElement;
+  element: HTMLElement | SVGElement;
   /**
    * The reader of a geometry-backed element (see {@link GeometryReading}):
    * present only for an element with no DOM node of its own. The registry

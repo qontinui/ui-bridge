@@ -91,7 +91,7 @@ export interface AutoRegisterOptions {
   /** Enable auto-registration (default: true in dev mode) */
   enabled?: boolean;
   /** Root element to observe (default: document.body) */
-  root?: HTMLElement | null;
+  root?: HTMLElement | SVGElement | null;
   /** ID generation strategy (default: 'prefer-existing') */
   idStrategy?: IdStrategy;
   /** Debounce time for mutation handling (ms, default: 100) */
@@ -103,9 +103,9 @@ export interface AutoRegisterOptions {
   /** Exclude elements matching these selectors */
   excludeSelectors?: string[];
   /** Custom ID generator function */
-  generateId?: (element: HTMLElement) => string;
+  generateId?: (element: HTMLElement | SVGElement) => string;
   /** Callback when element is registered */
-  onRegister?: (id: string, element: HTMLElement) => void;
+  onRegister?: (id: string, element: HTMLElement | SVGElement) => void;
   /** Callback when element is unregistered */
   onUnregister?: (id: string) => void;
   /** Content discovery options (enabled by default) */
@@ -192,7 +192,7 @@ function autoRegisterNonRoleSelector(includeSelectors: readonly string[]): strin
 function queryAutoRegisterCandidates(
   root: ParentNode,
   includeSelectors: readonly string[]
-): HTMLElement[] {
+): (HTMLElement | SVGElement)[] {
   return queryByNonRoleOrRole(
     root,
     autoRegisterNonRoleSelector(includeSelectors),
@@ -234,7 +234,7 @@ const MUTATION_BACKGROUND_SCAN_LIMIT = 500;
 /**
  * Get accessible label for element
  */
-function getAccessibleLabel(element: HTMLElement): string | undefined {
+function getAccessibleLabel(element: HTMLElement | SVGElement): string | undefined {
   // §4.6 F7 — SOURCE defense-in-depth: never SCRAPE a label out of a
   // `data-bridge-redact` boundary. This function reads `aria-label` / `title` /
   // `<label>` text / `innerText` / `placeholder` with no boundary check; every
@@ -338,7 +338,7 @@ function getAccessibleLabel(element: HTMLElement): string | undefined {
  * it shares the pass's memo, so each ancestor's style is read once per pass;
  * outside one it is unmemoised.
  */
-function isElementVisible(element: HTMLElement): boolean {
+function isElementVisible(element: HTMLElement | SVGElement): boolean {
   const style = window.getComputedStyle(element);
   if (style.display === 'none' || isHiddenVisibility(style.visibility)) {
     return false;
@@ -361,9 +361,9 @@ function isElementVisible(element: HTMLElement): boolean {
  * re-checks "already registered" for the one that threw.
  */
 function actOnBatch(
-  batch: readonly HTMLElement[],
-  queue: Set<HTMLElement>,
-  act: (element: HTMLElement) => void
+  batch: readonly (HTMLElement | SVGElement)[],
+  queue: Set<HTMLElement | SVGElement>,
+  act: (element: HTMLElement | SVGElement) => void
 ): void {
   let i = 0;
   try {
@@ -407,7 +407,7 @@ function slugify(text: string, maxLen = 30): string {
  * Walks up the DOM looking for the nearest ancestor with an id, data-testid,
  * aria-label, or semantic landmark tag to provide positional context.
  */
-function getAncestorContext(element: HTMLElement): string | undefined {
+function getAncestorContext(element: HTMLElement | SVGElement): string | undefined {
   let current = element.parentElement;
   let depth = 0;
   while (current && depth < 5) {
@@ -446,7 +446,7 @@ function getAncestorContext(element: HTMLElement): string | undefined {
  * Get a sibling index among same-type elements in the same parent.
  * Returns undefined if the element is the only one of its type.
  */
-function getSiblingIndex(element: HTMLElement): number | undefined {
+function getSiblingIndex(element: HTMLElement | SVGElement): number | undefined {
   const parent = element.parentElement;
   if (!parent) return undefined;
 
@@ -471,7 +471,7 @@ function getSiblingIndex(element: HTMLElement): number | undefined {
  * {@link INTERACTIVE_CLOSEST_ROLES}, by ARIA's token rule).
  * Returns null if the element is not nested inside another interactive element.
  */
-function findParentInteractive(element: HTMLElement): HTMLElement | null {
+function findParentInteractive(element: HTMLElement | SVGElement): HTMLElement | SVGElement | null {
   const parent = element.parentElement;
   if (!parent) return null;
   const match = closestWhere(parent, (e) =>
@@ -485,7 +485,7 @@ function findParentInteractive(element: HTMLElement): HTMLElement | null {
  * Checks for common close/action patterns: aria-label on the element,
  * title attribute, small size heuristic, or SVG-only children.
  */
-function inferIconAction(element: HTMLElement): string | undefined {
+function inferIconAction(element: HTMLElement | SVGElement): string | undefined {
   // aria-label or title would have been caught by getAccessibleLabel,
   // but check for common class-name hints
   const lower = classString(element).toLowerCase();
@@ -547,8 +547,8 @@ function inferIconAction(element: HTMLElement): string | undefined {
  * `getSiblingIndex`. Returns undefined when the element is not component-owned,
  * so un-scoped elements keep the readable text-derived id below.
  */
-function getComponentScopeId(element: HTMLElement): string | undefined {
-  let scope: HTMLElement | null = element.parentElement;
+function getComponentScopeId(element: HTMLElement | SVGElement): string | undefined {
+  let scope: HTMLElement | SVGElement | null = element.parentElement;
   let componentId: string | null = null;
   let depth = 0;
   while (scope && depth < 12) {
@@ -566,11 +566,11 @@ function getComponentScopeId(element: HTMLElement): string | undefined {
   const sameType = Array.from(scope.querySelectorAll<HTMLElement>('*')).filter(
     (el) => inferElementType(el) === type
   );
-  const idx = sameType.indexOf(element);
+  const idx = sameType.findIndex((el) => el === element);
   return idx > 0 ? `${componentId}-${type}-${idx}` : `${componentId}-${type}`;
 }
 
-function generateSemanticId(element: HTMLElement): string {
+function generateSemanticId(element: HTMLElement | SVGElement): string {
   const type = inferElementType(element);
 
   // Component-owned elements get a stable structural key (component id + type)
@@ -647,7 +647,7 @@ function generateSemanticId(element: HTMLElement): string {
 /**
  * Generate unique auto ID
  */
-function generateAutoId(element: HTMLElement): string {
+function generateAutoId(element: HTMLElement | SVGElement): string {
   const type = inferElementType(element);
   return `${type}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -661,9 +661,9 @@ function generateAutoId(element: HTMLElement): string {
  * the existing strategy-based derivation runs as before.
  */
 function generateIdForElement(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   strategy: IdStrategy,
-  customGenerator?: (element: HTMLElement) => string
+  customGenerator?: (element: HTMLElement | SVGElement) => string
 ): string {
   // Item 10: `data-ui-bridge-test-id` wins over everything else so authors
   // can pin a stable id onto an auto-discovered element. Trimmed to tolerate
@@ -730,7 +730,7 @@ function slugifyForDetails(text: string, maxLen = 40): string {
  * Collisions are resolved by the caller (registerElement loop) via `-1`,
  * `-2`, ... suffixes the same way generic interactive elements disambiguate.
  */
-function generateDetailsId(element: HTMLElement): string {
+function generateDetailsId(element: HTMLElement | SVGElement): string {
   // Summary child first — it's the canonical "label" for a <details>.
   const summary = element.querySelector(':scope > summary');
   // §4.6: an id is emitted verbatim, so boundary text never reaches the slug.
@@ -743,7 +743,7 @@ function generateDetailsId(element: HTMLElement): string {
   // Fall back to the nearest ancestor heading in the same document order —
   // useful when the <details> has no summary text but sits under a labelled
   // section (e.g. "Advanced" card's per-stage disclosures).
-  let cursor: HTMLElement | null = element.parentElement;
+  let cursor: HTMLElement | SVGElement | null = element.parentElement;
   let depth = 0;
   while (cursor && depth < 4) {
     const heading = cursor.querySelector<HTMLElement>('h1, h2, h3, h4, h5, h6');
@@ -804,9 +804,11 @@ function isFirstFreeNumberedId(
  * recorded is the node's own row there.
  */
 function ownsRow(
-  registry: { getElement(id: string): { element?: HTMLElement; origin?: string } | undefined },
+  registry: {
+    getElement(id: string): { element?: HTMLElement | SVGElement; origin?: string } | undefined;
+  },
   id: string,
-  element: HTMLElement
+  element: HTMLElement | SVGElement
 ): boolean {
   const holder = registry.getElement(id);
   return holder?.element === element && holder.origin === 'auto';
@@ -824,7 +826,7 @@ function ownsRow(
  */
 function domScanPairs(
   registry: { getElement(id: string): RegisteredElement | undefined },
-  rows: ReadonlyMap<HTMLElement, string>
+  rows: ReadonlyMap<HTMLElement | SVGElement, string>
 ): Array<{ id: string; element: Element }> {
   const pairs: Array<{ id: string; element: Element }> = [];
   for (const [element, id] of rows) {
@@ -846,7 +848,7 @@ interface AutoDetectedHome {
 
 /** A bbox tracker this hook started: the node it measures and its untracker. */
 interface BboxTracker {
-  element: HTMLElement;
+  element: HTMLElement | SVGElement;
   untrack: () => void;
 }
 
@@ -861,7 +863,11 @@ interface BboxTracker {
  * registrar started under the same id (a `useUIElement` on this same node) is
  * never the one stopped.
  */
-function stopTrackerOf(trackers: Map<string, BboxTracker>, id: string, element: HTMLElement): void {
+function stopTrackerOf(
+  trackers: Map<string, BboxTracker>,
+  id: string,
+  element: HTMLElement | SVGElement
+): void {
   const tracker = trackers.get(id);
   if (tracker?.element !== element) return;
   tracker.untrack();
@@ -929,13 +935,13 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   const mediaEnabled = mediaDiscovery?.enabled !== false;
 
   const bridge = useUIBridgeOptional();
-  const registeredElementsRef = useRef(new Map<HTMLElement, string>());
-  const registeredContentElementsRef = useRef(new Map<HTMLElement, string>());
+  const registeredElementsRef = useRef(new Map<HTMLElement | SVGElement, string>());
+  const registeredContentElementsRef = useRef(new Map<HTMLElement | SVGElement, string>());
   // Content elements that passed `shouldRegisterContent` but were refused a row
   // because `maxContentElements` was full. Reported to the registry as this
   // hook's `contentDropped`; an element leaves the set when it gets a row, leaves
   // the page, or stops being registrable.
-  const droppedContentElementsRef = useRef(new Set<HTMLElement>());
+  const droppedContentElementsRef = useRef(new Set<HTMLElement | SVGElement>());
   // This hook's key for `reportContentDropped`, so two mounted hooks each report
   // their own count and a later report replaces only its own. It is also the
   // source this hook files its relationship and drag-drop entries under
@@ -944,16 +950,16 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   if (dropSourceRef.current === null) {
     dropSourceRef.current = nextSourceKey();
   }
-  const registeredMediaElementsRef = useRef(new Map<HTMLElement, string>());
+  const registeredMediaElementsRef = useRef(new Map<HTMLElement | SVGElement, string>());
   // Per-registered-id lazy bbox trackers, each with the node it measures.
   // Keyed by id (not element) so mid-mount node swaps that re-run track()
   // under the same id correctly teardown the prior observer; the node lets a
   // path that forgets one node stop only that node's tracker
   // (`stopTrackerOf`).
   const bboxUntrackersRef = useRef(new Map<string, BboxTracker>());
-  const pendingRegistrationsRef = useRef(new Set<HTMLElement>());
-  const pendingContentRegistrationsRef = useRef(new Set<HTMLElement>());
-  const pendingMediaRegistrationsRef = useRef(new Set<HTMLElement>());
+  const pendingRegistrationsRef = useRef(new Set<HTMLElement | SVGElement>());
+  const pendingContentRegistrationsRef = useRef(new Set<HTMLElement | SVGElement>());
+  const pendingMediaRegistrationsRef = useRef(new Set<HTMLElement | SVGElement>());
   const debounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const contentDebounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mediaDebounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -981,14 +987,16 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   // waiters are either registered under `<id>-<n>` (see `numberedRef`), or
   // carry a `data-ui-bridge-id` stamp naming a connected node's id (registered
   // under it when it frees).
-  const awaitingIdRef = useRef(new Map<string, Map<HTMLElement, 'content' | 'interactive'>>());
+  const awaitingIdRef = useRef(
+    new Map<string, Map<HTMLElement | SVGElement, 'content' | 'interactive'>>()
+  );
   // Which debounced flush registered each interactive node. Two siblings
   // registered in the SAME flush were rendered side by side (a list); a sibling
   // that arrives in a later flush can be an exit-animation swap inside one
   // container (keyed children of an `<AnimatePresence>`), and waits like any
   // other incoming node.
   const flushGenRef = useRef(0);
-  const registeredInFlushRef = useRef(new WeakMap<HTMLElement, number>());
+  const registeredInFlushRef = useRef(new WeakMap<HTMLElement | SVGElement, number>());
 
   // Nodes this hook registered under a NUMBERED id because a connected holder
   // had the base id: the base id, the numbered id, and the holder's
@@ -1010,14 +1018,14 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   // node it still registers: a numbered node stays registered across it and
   // takes the base id back through its waiter entry and `offerAwaitedIds`.)
   const numberedRef = useRef(
-    new WeakMap<HTMLElement, { base: string; numbered: string; holderHash: string }>()
+    new WeakMap<HTMLElement | SVGElement, { base: string; numbered: string; holderHash: string }>()
   );
 
   // Elements this hook reported to `onRegister`. The removal handler closes
   // each pair with `onUnregister`, also when another path already removed the
   // row, and reports no row it never registered (a `useUIElement` row it only
   // recorded). The prune and effect-cleanup paths report nothing, as before.
-  const reportedRegisteredRef = useRef(new WeakSet<HTMLElement>());
+  const reportedRegisteredRef = useRef(new WeakSet<HTMLElement | SVGElement>());
 
   // Where this hook files its relationship and drag-drop entries, while the
   // auto-detected effect below is live: null before its setup and after its
@@ -1095,7 +1103,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   );
 
   const awaitId = useCallback(
-    (id: string, element: HTMLElement, kind: 'content' | 'interactive'): void => {
+    (id: string, element: HTMLElement | SVGElement, kind: 'content' | 'interactive'): void => {
       let waiters = awaitingIdRef.current.get(id);
       if (!waiters) {
         waiters = new Map();
@@ -1115,7 +1123,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * is never the one stopped.
    */
   const releaseStaleHolder = useCallback(
-    (id: string, stale: HTMLElement): void => {
+    (id: string, stale: HTMLElement | SVGElement): void => {
       if (!bridge?.registry) return;
       if (bridge.registry.getElement(id)?.element !== stale) return;
       stopTrackerOf(bboxUntrackersRef.current, id, stale);
@@ -1158,7 +1166,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * it.
    */
   const releaseOwnRow = useCallback(
-    (id: string, element: HTMLElement, interactive: boolean): void => {
+    (id: string, element: HTMLElement | SVGElement, interactive: boolean): void => {
       const registry = bridge?.registry;
       if (!registry) return;
       stopTrackerOf(bboxUntrackersRef.current, id, element);
@@ -1195,7 +1203,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * (the same limit as for a disconnected holder).
    */
   const releaseIfDisplaced = useCallback(
-    (id: string, element: HTMLElement, allowHidden = true): void => {
+    (id: string, element: HTMLElement | SVGElement, allowHidden = true): void => {
       const holder = bridge?.registry?.getElement(id);
       if (!holder || holder.element === element || holder.origin !== 'auto') return;
       const holderEl = holder.element;
@@ -1222,7 +1230,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
 
   /** Whether `element` reads as the node whose fingerprint was `holderHash`. */
   const sameNodeAs = useCallback(
-    (element: HTMLElement, holderHash: string): boolean =>
+    (element: HTMLElement | SVGElement, holderHash: string): boolean =>
       computeElementFingerprint(element).hash === holderHash,
     []
   );
@@ -1235,7 +1243,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * caller asks {@link shouldRegister}.
    */
   const passesRegistrationGate = useCallback(
-    (element: HTMLElement): boolean => {
+    (element: HTMLElement | SVGElement): boolean => {
       // A queued element that left the DOM before the debounce flushed is
       // never registered. The visibility gate below used to reject it, but a
       // persistent element skips that gate, so a detached persistent node
@@ -1290,7 +1298,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * Check if element should be registered
    */
   const shouldRegister = useCallback(
-    (element: HTMLElement): boolean =>
+    (element: HTMLElement | SVGElement): boolean =>
       // Already registered: the cheapest check first. Every check in the gate
       // only ever answers `false` except the final selector match, so the
       // order is free and only changes the cost. It matters on a forced
@@ -1330,17 +1338,17 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * states, transitions, workflows and every subscription are untouched.
    */
   const revalidateOwnRows = useCallback(
-    (rootElement: HTMLElement): void => {
+    (rootElement: HTMLElement | SVGElement): void => {
       const registry = bridge?.registry;
       if (!registry) return;
 
       /** Drop each row `keep` refuses; returns whether any was dropped. */
       const sweep = (
         ref: typeof registeredElementsRef,
-        keep: (element: HTMLElement, id: string) => boolean,
+        keep: (element: HTMLElement | SVGElement, id: string) => boolean,
         interactive: boolean
       ): boolean => {
-        const kept = new Map<HTMLElement, string>();
+        const kept = new Map<HTMLElement | SVGElement, string>();
         ref.current.forEach((id, element) => {
           if (keep(element, id)) {
             kept.set(element, id);
@@ -1356,11 +1364,12 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         ref.current = kept;
         return dropped;
       };
-      const stillHolds = (element: HTMLElement, id: string): boolean =>
+      const stillHolds = (element: HTMLElement | SVGElement, id: string): boolean =>
         element.isConnected &&
         rootElement.contains(element) &&
         holdsOwnDomRow(registry, id, element);
-      const isSemantic = (element: HTMLElement) => element.matches(SEMANTIC_CONTENT_SELECTOR);
+      const isSemantic = (element: HTMLElement | SVGElement) =>
+        element.matches(SEMANTIC_CONTENT_SELECTOR);
 
       // 1. Rows a fresh scan would not register at all. Every verdict is read
       // in ONE visibility pass, and the releases run after it ends: a release
@@ -1368,9 +1377,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // inside the pass (its memo would outlive a DOM change that code makes).
       const refusedBy = (
         ref: typeof registeredElementsRef,
-        keep: (element: HTMLElement, id: string) => boolean
-      ): Set<HTMLElement> => {
-        const refused = new Set<HTMLElement>();
+        keep: (element: HTMLElement | SVGElement, id: string) => boolean
+      ): Set<HTMLElement | SVGElement> => {
+        const refused = new Set<HTMLElement | SVGElement>();
         ref.current.forEach((id, element) => {
           if (!keep(element, id)) refused.add(element);
         });
@@ -1409,7 +1418,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // step 1 so the holders that left are already gone, and to a fixed
       // point: releasing one numbered row can free a lower id another row's
       // number depended on.
-      const contentIdIsFresh = (element: HTMLElement, id: string): boolean => {
+      const contentIdIsFresh = (element: HTMLElement | SVGElement, id: string): boolean => {
         if (isSemantic(element)) {
           return element.getAttribute(UI_BRIDGE_CONTENT_ATTR)?.trim() === id;
         }
@@ -1430,7 +1439,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           );
         });
       };
-      const mediaIdIsFresh = (element: HTMLElement, id: string): boolean => {
+      const mediaIdIsFresh = (element: HTMLElement | SVGElement, id: string): boolean => {
         const base = isMediaCandidate(element)
           ? generateMediaId(element)
           : generateBackgroundImageId(element);
@@ -1483,7 +1492,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * registered it under (`preserveIdAcrossRemount` can substitute one).
    */
   const commitInteractiveRegistration = useCallback(
-    (element: HTMLElement, id: string, writeStamp: boolean): string | null => {
+    (element: HTMLElement | SVGElement, id: string, writeStamp: boolean): string | null => {
       if (!bridge?.registry) return null;
       // The one inferrer and verb table (`core/element-kind`): a `<details>`
       // is a `disclosure`, which toggles, like every other path reports it.
@@ -1534,7 +1543,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * Elements are identified through the internal registry, not DOM attributes.
    */
   const registerElement = useCallback(
-    (element: HTMLElement): void => {
+    (element: HTMLElement | SVGElement): void => {
       if (!bridge?.registry || registeredElementsRef.current.has(element)) {
         return;
       }
@@ -1679,7 +1688,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * which is what `preserveIdAcrossRemount` records.
    */
   const unregisterElement = useCallback(
-    (element: HTMLElement): void => {
+    (element: HTMLElement | SVGElement): void => {
       const id = registeredElementsRef.current.get(element);
       if (!id || !bridge?.registry) return;
       registeredElementsRef.current.delete(element);
@@ -1706,7 +1715,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * registration, so a second "Featured" heading mounted later still gets a row.
    */
   const contentAwaitsRegistration = useCallback(
-    (element: HTMLElement): boolean =>
+    (element: HTMLElement | SVGElement): boolean =>
       !registeredContentElementsRef.current.has(element) &&
       shouldRegisterContent(element, contentDiscovery),
     [contentDiscovery]
@@ -1716,7 +1725,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * Register a single content element
    */
   const registerContentElement = useCallback(
-    (element: HTMLElement): void => {
+    (element: HTMLElement | SVGElement): void => {
       if (!bridge?.registry || registeredContentElementsRef.current.has(element)) {
         return;
       }
@@ -1779,7 +1788,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * Unregister a single content element
    */
   const unregisterContentElement = useCallback(
-    (element: HTMLElement): void => {
+    (element: HTMLElement | SVGElement): void => {
       const id = registeredContentElementsRef.current.get(element);
       if (!id || !bridge?.registry) return;
       registeredContentElementsRef.current.delete(element);
@@ -1809,7 +1818,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * ids with `content-` / `heading-` prefixes.
    */
   const registerSemanticContentElement = useCallback(
-    (element: HTMLElement): void => {
+    (element: HTMLElement | SVGElement): void => {
       if (!bridge?.registry || registeredContentElementsRef.current.has(element)) {
         return;
       }
@@ -1848,7 +1857,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // Normalized text: collapse runs of whitespace (including newlines
       // introduced by JSX formatting) so assertions don't need to know
       // exactly how the template wrapped its spans.
-      const deriveSemanticContent = (el: HTMLElement): string => {
+      const deriveSemanticContent = (el: HTMLElement | SVGElement): string => {
         // computeVisibleText reads a card that WRAPS a boundary with the
         // boundary replaced by the sentinel (§4.6 ancestor reads).
         const raw = isContentRedacted(el) ? '' : (computeVisibleText(el) ?? '');
@@ -1864,7 +1873,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // Label defaults to the first 50 chars of the normalized text so the
       // snapshot has something human-readable in the `label` slot for tools
       // that don't render `content` yet.
-      const deriveSemanticLabel = (el: HTMLElement): string | undefined => {
+      const deriveSemanticLabel = (el: HTMLElement | SVGElement): string | undefined => {
         if (isContentRedacted(el)) return undefined;
         const text = (computeVisibleText(el) ?? '').replace(/\s+/g, ' ');
         return text ? truncateCodePoints(text, 50) : undefined;
@@ -1905,7 +1914,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * Register a single media element (standard or background-image)
    */
   const registerMediaElement = useCallback(
-    (element: HTMLElement): void => {
+    (element: HTMLElement | SVGElement): void => {
       if (!bridge?.registry || registeredMediaElementsRef.current.has(element)) {
         return;
       }
@@ -1930,7 +1939,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * Unregister a single media element
    */
   const unregisterMediaElement = useCallback(
-    (element: HTMLElement): void => {
+    (element: HTMLElement | SVGElement): void => {
       const id = registeredMediaElementsRef.current.get(element);
       if (!id || !bridge?.registry) return;
       registeredMediaElementsRef.current.delete(element);
@@ -1949,10 +1958,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    */
   const waiterWouldTake = useCallback(
     (
-      element: HTMLElement,
+      element: HTMLElement | SVGElement,
       kind: 'content' | 'interactive',
       id: string,
-      admits: (element: HTMLElement) => boolean
+      admits: (element: HTMLElement | SVGElement) => boolean
     ): boolean => {
       if (kind === 'content') {
         // `registerSemanticContentElement` registers only a node not yet
@@ -2000,7 +2009,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     // reaches without a verdict (its id freed during the offer, or a displaced
     // holder that joined it) is read unmemoised.
     const verdicts = watchedPass(blockerWatchRef.current, () => {
-      const read = new Map<HTMLElement, boolean>();
+      const read = new Map<HTMLElement | SVGElement, boolean>();
       awaitingIdRef.current.forEach((waiters, id) => {
         const holder = registry.getElement(id);
         if (holder?.element?.isConnected && holder.origin !== 'auto') return;
@@ -2017,7 +2026,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       });
       return read;
     });
-    const admits = (element: HTMLElement): boolean => {
+    const admits = (element: HTMLElement | SVGElement): boolean => {
       const verdict = verdicts.get(element);
       return verdict === undefined
         ? shouldRegister(element)
@@ -2041,7 +2050,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // (a numbered duplicate of another node, or a stamped node the scan would
       // refuse, would leave the id held by nobody). The waiters' ancestor walks
       // run only when the holder itself reads hidden, or the id is free.
-      let taker: HTMLElement | undefined;
+      let taker: HTMLElement | SVGElement | undefined;
       const holder = registry.getElement(id);
       if (holder) {
         const holderEl = holder.element;
@@ -2067,7 +2076,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // The id is free. The waiter it was freed for takes it; otherwise the
       // first eligible waiter, rendered before hidden (a displaced holder joined
       // the waiters just now, hidden). The rest keep waiting.
-      const rank = (element: HTMLElement) =>
+      const rank = (element: HTMLElement | SVGElement) =>
         element === taker ? 0 : isOffscreenHidden(element) ? 2 : 1;
       const candidates = Array.from(waiters)
         .map((entry) => ({ entry, r: rank(entry[0]) }))
@@ -2191,7 +2200,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
     // the loop below reaches without a verdict (its row was released, or its
     // semantic attribute removed, during the loop) is read unmemoised.
     const verdicts = watchedPass(blockerWatchRef.current, () => {
-      const read = new Map<HTMLElement, boolean>();
+      const read = new Map<HTMLElement | SVGElement, boolean>();
       for (const element of pending) {
         if (
           element.isConnected &&
@@ -2261,7 +2270,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * Queue element for registration (with debounce)
    */
   const queueRegistration = useCallback(
-    (element: HTMLElement): void => {
+    (element: HTMLElement | SVGElement): void => {
       pendingRegistrationsRef.current.add(element);
 
       if (debounceTimeoutRef.current) {
@@ -2299,7 +2308,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * Queue content element for registration (separate debounce timer)
    */
   const queueContentRegistration = useCallback(
-    (element: HTMLElement): void => {
+    (element: HTMLElement | SVGElement): void => {
       pendingContentRegistrationsRef.current.add(element);
 
       if (contentDebounceTimeoutRef.current) {
@@ -2319,7 +2328,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * Queue media element for registration (separate debounce timer)
    */
   const queueMediaRegistration = useCallback(
-    (element: HTMLElement): void => {
+    (element: HTMLElement | SVGElement): void => {
       pendingMediaRegistrationsRef.current.add(element);
 
       if (mediaDebounceTimeoutRef.current) {
@@ -2346,9 +2355,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * bounded — every visited node costs a style read.
    */
   const queueMediaSubtree = useCallback(
-    (root: HTMLElement): void => {
-      const isMediaRegistered = (el: HTMLElement) => registeredMediaElementsRef.current.has(el);
-      const consider = (el: HTMLElement) => {
+    (root: HTMLElement | SVGElement): void => {
+      const isMediaRegistered = (el: HTMLElement | SVGElement) =>
+        registeredMediaElementsRef.current.has(el);
+      const consider = (el: HTMLElement | SVGElement) => {
         if (shouldRegisterMedia(el, mediaDiscovery, isMediaRegistered)) {
           queueMediaRegistration(el);
         }
@@ -2384,14 +2394,17 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * the background-image walk.
    */
   const scanAndRegister = useCallback(
-    (rootElement: HTMLElement, { includeMedia = true }: { includeMedia?: boolean } = {}): void => {
+    (
+      rootElement: HTMLElement | SVGElement,
+      { includeMedia = true }: { includeMedia?: boolean } = {}
+    ): void => {
       // Prune any leaked entries from prior effect re-runs where the
       // DOM node has since been removed. This keeps the registry bounded
       // when the outer useEffect re-runs repeatedly because a caller
       // passes inline discovery option objects. Cheap — one pass over
       // whatever's currently registered.
       const pruneDisconnected = (ref: typeof registeredElementsRef, interactive: boolean) => {
-        const keep = new Map<HTMLElement, string>();
+        const keep = new Map<HTMLElement | SVGElement, string>();
         ref.current.forEach((id, element) => {
           if (element.isConnected) {
             keep.set(element, id);
@@ -2460,7 +2473,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
           // Scan media elements
           if (mediaEnabled && includeMedia) {
             const mediaElements = queryMediaCandidates(rootElement);
-            const isMediaRegistered = (el: HTMLElement) =>
+            const isMediaRegistered = (el: HTMLElement | SVGElement) =>
               registeredMediaElementsRef.current.has(el);
 
             mediaElements.forEach((element) => {
@@ -2527,7 +2540,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * queues: no registry event is emitted.
    */
   const queueRevealed = useCallback(
-    (target: HTMLElement): void => {
+    (target: HTMLElement | SVGElement): void => {
       // Rescan the target and its descendants for newly-visible interactive elements
       if (shouldRegister(target)) {
         queueRegistration(target);
@@ -3109,10 +3122,10 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       // that leak the moment a new consumer attaches; and the scan
       // path naturally drops disconnected entries on subsequent walks.
       const unregisterIfDisconnected = (
-        ref: React.MutableRefObject<Map<HTMLElement, string>>,
+        ref: React.MutableRefObject<Map<HTMLElement | SVGElement, string>>,
         interactive: boolean
       ) => {
-        const stillAlive = new Map<HTMLElement, string>();
+        const stillAlive = new Map<HTMLElement | SVGElement, string>();
         ref.current.forEach((id, element) => {
           if (element.isConnected) {
             stillAlive.set(element, id);

@@ -125,9 +125,7 @@ describe('aiSemanticSearch scrubs the registry label', () => {
     host.appendChild(svg);
     document.body.appendChild(host);
     mounted.push(host);
-    // type-boundary: the subject is an SVG element; registerElement's parameter
-    // is HTMLElement, which an SVGElement is not.
-    getGlobalRegistry().registerElement('qr', svg as unknown as HTMLElement, {
+    getGlobalRegistry().registerElement('qr', svg, {
       type: 'generic',
       label: SECRET,
     });

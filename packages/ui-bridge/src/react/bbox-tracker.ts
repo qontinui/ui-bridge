@@ -44,7 +44,7 @@ interface Tracked {
   /** Registered element ID. */
   id: string;
   /** DOM node being observed. */
-  element: HTMLElement;
+  element: HTMLElement | SVGElement;
   /** Per-element ResizeObserver. In eager mode, created once on track().
    *  In lazy mode, created when the element enters the viewport and torn
    *  down when it leaves. */
@@ -88,7 +88,7 @@ class BboxTrackerGroup {
    *             scanner-registered elements where total count may exceed
    *             what eager tracking can afford.
    */
-  track(id: string, element: HTMLElement, lazy = false): Tracked {
+  track(id: string, element: HTMLElement | SVGElement, lazy = false): Tracked {
     this.untrack(id);
 
     const entry: Tracked = {
@@ -381,7 +381,7 @@ export interface TrackElementBboxOptions {
 export function trackElementBbox(
   registry: UIBridgeRegistry,
   id: string,
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   options: TrackElementBboxOptions = {}
 ): () => void {
   const group = getGroup(registry);
@@ -403,7 +403,7 @@ export function pollForTaggedElement(
   id: string,
   attempts = 3,
   intervalMs = 100
-): Promise<HTMLElement | null> {
+): Promise<HTMLElement | SVGElement | null> {
   return new Promise((resolve) => {
     if (typeof document === 'undefined') {
       resolve(null);

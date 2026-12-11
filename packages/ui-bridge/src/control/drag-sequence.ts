@@ -17,7 +17,7 @@ function sleep(ms: number): Promise<void> {
  * Safe wrapper around document.elementFromPoint that returns null if unavailable.
  * (elementFromPoint is not implemented in some test environments like jsdom.)
  */
-function elementFromPointSafe(x: number, y: number): HTMLElement | null {
+function elementFromPointSafe(x: number, y: number): HTMLElement | SVGElement | null {
   if (typeof document.elementFromPoint === 'function') {
     return document.elementFromPoint(x, y) as HTMLElement | null;
   }
@@ -128,15 +128,15 @@ function dispatchDragPair(
  * for apps that use the HTML5 Drag and Drop API instead of mouse events.
  */
 export async function performDragSequence(
-  sourceElement: HTMLElement,
+  sourceElement: HTMLElement | SVGElement,
   options: DragAction | undefined,
-  resolveTarget: (target: NonNullable<DragAction['target']>) => HTMLElement | null
+  resolveTarget: (target: NonNullable<DragAction['target']>) => HTMLElement | SVGElement | null
 ): Promise<{ warning?: string }> {
   const modifiers = modifierFlagsOf(options?.modifiers);
   // Check if element appears to be draggable
   const computedStyle = window.getComputedStyle(sourceElement);
   const isDraggable =
-    sourceElement.draggable ||
+    ('draggable' in sourceElement && sourceElement.draggable) ||
     sourceElement.getAttribute('aria-grabbed') !== null ||
     hasExplicitAriaRole(sourceElement, 'slider') ||
     computedStyle.cursor === 'grab' ||
@@ -146,7 +146,7 @@ export async function performDragSequence(
   // Resolve (and scroll to) a named target BEFORE measuring anything: a
   // scroll moves the source too, so a source rect read first would put the
   // down event and the whole path off by the scroll distance.
-  let targetElement: HTMLElement | null = null;
+  let targetElement: HTMLElement | SVGElement | null = null;
   if (!options?.targetPosition && options?.target) {
     targetElement = resolveTarget(options.target);
     if (!targetElement) {

@@ -89,7 +89,9 @@ export type VisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'no-layout
  * here; it remains a valid discriminator populated by other paths.
  * Precedence: hidden > no-layout > off-screen.
  */
-export function getClickVisibilityReason(element: HTMLElement): VisibilityReason | null {
+export function getClickVisibilityReason(
+  element: HTMLElement | SVGElement
+): VisibilityReason | null {
   // Not rendered at all: disconnected, `display: none` on a flat-tree
   // ancestor (or itself), unslotted, or `visibility: hidden` / `collapse` —
   // the SAME check the relay dispatch gate and the relay `clickable`
@@ -133,7 +135,7 @@ export function getClickVisibilityReason(element: HTMLElement): VisibilityReason
  * accepts it.
  */
 export function actionVisibilityReason(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   action: string
 ): VisibilityReason | null {
   if (CLICK_LIKE_ACTIONS.has(action)) return getClickVisibilityReason(element);
@@ -216,7 +218,7 @@ export function refusedWhenNativelyDisabled(action: string, custom: boolean): bo
  * the executor path (and the element's own `enabled: false`) refused it.
  */
 export function getClickRefusal(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   action: string
 ): { signals: ClickDisabledSignals; reasons: string[] } | null {
   if (!CLICK_LIKE_ACTIONS.has(action)) return null;
@@ -250,7 +252,7 @@ export function getClickRefusal(
  * verdict the executor's `assertActionable` and the relay's gate each reach.
  */
 export function actionAcceptsAsEnabled(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   action: string,
   custom: boolean
 ): boolean {
@@ -262,7 +264,7 @@ export function actionAcceptsAsEnabled(
 }
 
 /** An element action's target: a DOM node, or a geometry element (a 3D entity drawn in a canvas). */
-export type ActionTarget = HTMLElement | GeometryRegisteredElement;
+export type ActionTarget = HTMLElement | SVGElement | GeometryRegisteredElement;
 
 /**
  * A door's own pre-dispatch gate for one action: what its `visible` and
@@ -273,9 +275,9 @@ export interface ActionGate {
   /** The action the door will dispatch. */
   readonly action: string;
   /** The door's visibility gate accepts the node. */
-  rendered(element: HTMLElement): boolean;
+  rendered(element: HTMLElement | SVGElement): boolean;
   /** The door's disabled refusals let the action through on the node. */
-  enabled(element: HTMLElement): boolean;
+  enabled(element: HTMLElement | SVGElement): boolean;
 }
 
 /**
@@ -470,7 +472,7 @@ export function waitForActionTarget(
  *   by whatever lies beneath it, while the action is dispatched on the element
  *   itself.
  */
-function occlusionWaived(element: HTMLElement, action: string): boolean {
+function occlusionWaived(element: HTMLElement | SVGElement, action: string): boolean {
   if (action === 'unhover') return true;
   const gateIgnoresPointerEvents =
     !CLICK_LIKE_ACTIONS.has(action) || POINTER_EVENTS_TOLERANT_ACTIONS.has(action);
@@ -486,7 +488,7 @@ function occlusionWaived(element: HTMLElement, action: string): boolean {
  * pass at once under a real overlay. Read as: the element's computed value is
  * `none`, and its parent's is not.
  */
-function ownsPointerEventsNone(element: HTMLElement): boolean {
+function ownsPointerEventsNone(element: HTMLElement | SVGElement): boolean {
   if (!readInteractionBlockers(element).pointerEventsNone) return false;
   const parent = element.parentElement;
   return parent === null || !readInteractionBlockers(parent).pointerEventsNone;

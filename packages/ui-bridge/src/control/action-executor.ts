@@ -261,7 +261,7 @@ import {
  * case). Registry elements outside this set (content, media, a
  * `[data-ui-bridge-id]` div) join the candidate set separately.
  */
-function executorScan(root: ParentNode): HTMLElement[] {
+function executorScan(root: ParentNode): (HTMLElement | SVGElement)[] {
   return queryByNonRoleOrRole(
     root,
     INTERACTIVE_NON_ROLE_SELECTOR,
@@ -271,7 +271,7 @@ function executorScan(root: ParentNode): HTMLElement[] {
 
 /** A `find()` row plus the node the canonical filter's DOM predicates read. */
 type ExecutorFindCandidate = DiscoveredElement & {
-  element: HTMLElement;
+  element: HTMLElement | SVGElement;
   /**
    * A geometry element's reader, carried so the canonical filter knows
    * `element` is only the host it is drawn in (no text, role, test id or
@@ -329,7 +329,7 @@ function validRequestId(request: { requestId?: unknown } | undefined): string | 
  * this is the one place that still wants the OR. It is exactly
  * `!ElementState.enabled` because both derive from `isInteractionBlocked`.
  */
-function isDisabled(element: HTMLElement): boolean {
+function isDisabled(element: HTMLElement | SVGElement): boolean {
   return isInteractionBlocked(readInteractionBlockers(element));
 }
 
@@ -404,7 +404,10 @@ type ValidatableControl = HTMLElement & { validity: ValidityState; name?: string
  * submitter, so `event.submitter` and the button's `name`/`value` in the form
  * data match a real click.
  */
-export function requestFormSubmit(form: HTMLFormElement, target: HTMLElement): string | null {
+export function requestFormSubmit(
+  form: HTMLFormElement,
+  target: HTMLElement | SVGElement
+): string | null {
   const submitter =
     ((target instanceof HTMLButtonElement && target.type === 'submit') ||
       (target instanceof HTMLInputElement &&
@@ -486,7 +489,11 @@ class ElementNotVisibleError extends Error {
  * Both refusals are classed not-dispatched by `executeAction`, so a held
  * forced hover survives them.
  */
-function assertActionable(element: HTMLElement, action: string, custom: boolean): void {
+function assertActionable(
+  element: HTMLElement | SVGElement,
+  action: string,
+  custom: boolean
+): void {
   const clickLike = CLICK_LIKE_ACTIONS.has(action);
   const visibilityReason = actionVisibilityReason(element, action);
   if (visibilityReason) {
@@ -826,7 +833,7 @@ export class DefaultActionExecutor implements ActionExecutor {
    * Cleared at the start of each find() call so stale references don't
    * accumulate.
    */
-  private discoveryCache = new Map<string, HTMLElement>();
+  private discoveryCache = new Map<string, HTMLElement | SVGElement>();
   private maxDiscoveryCacheSize: number;
 
   // ---- D3 effect calculus (opt-in; default off = zero hot-path cost) ----
@@ -963,7 +970,7 @@ export class DefaultActionExecutor implements ActionExecutor {
   private captureUIStateSnapshot(): UIStateSnapshot {
     const allElements = this.registry.getAllElements() as Array<{
       id: string;
-      element?: HTMLElement;
+      element?: HTMLElement | SVGElement;
     }>;
 
     const elementIds = new Set<string>();
@@ -1026,7 +1033,7 @@ export class DefaultActionExecutor implements ActionExecutor {
    * self-heal its selectors (`resolveInDOM`) for a refusal. `undefined` when
    * neither holds a connected node.
    */
-  private resolveUnregisteredNode(elementId: string): HTMLElement | undefined {
+  private resolveUnregisteredNode(elementId: string): HTMLElement | SVGElement | undefined {
     const byIdentifier = findElementByIdentifier(elementId);
     if (byIdentifier) return byIdentifier;
     const cached = this.discoveryCache.get(elementId);
@@ -1047,7 +1054,7 @@ export class DefaultActionExecutor implements ActionExecutor {
    * wait-for-element `clickable` condition, polled every 100 ms), which must
    * not change the state it observes the way an acting resolution does.
    */
-  probeActionTarget(elementId: string): HTMLElement | null {
+  probeActionTarget(elementId: string): HTMLElement | SVGElement | null {
     return this.resolveActionTarget(elementId, { probe: true });
   }
 
@@ -1067,11 +1074,11 @@ export class DefaultActionExecutor implements ActionExecutor {
       onHit?: (strategy: ElementResolutionStrategy) => void;
       probe?: boolean;
     } = {}
-  ): HTMLElement | null {
+  ): HTMLElement | SVGElement | null {
     const wantAlternates = options.wantAlternates === true;
     const probe = options.probe === true;
     const recordHit = (strategy: ElementResolutionStrategy): void => options.onHit?.(strategy);
-    let element: HTMLElement | null = null;
+    let element: HTMLElement | SVGElement | null = null;
 
     const registered = this.registry.getElement(elementId);
     // A geometry element has no node to act on: its `element` is the host
@@ -1326,7 +1333,8 @@ export class DefaultActionExecutor implements ActionExecutor {
         },
       });
       if (geometry) hits.push(scoreResolution('registry-id', elementId));
-      const target: HTMLElement | GeometryRegisteredElement | null = geometry ?? element;
+      const target: HTMLElement | SVGElement | GeometryRegisteredElement | null =
+        geometry ?? element;
 
       // First hit wins, exactly as before — `hits[0]` is the arm that actually
       // produced `element`. Later entries exist only when the caller asked for
@@ -2303,7 +2311,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     if (isGeometryElement(registered)) {
       return waitForState(() => registered.getState(), options);
     }
-    let element: HTMLElement | null = registered?.element ?? null;
+    let element: HTMLElement | SVGElement | null = registered?.element ?? null;
 
     if (!element) {
       element = findElementByIdentifier(elementId);
@@ -2450,7 +2458,10 @@ export class DefaultActionExecutor implements ActionExecutor {
    * `selector` yields none here — the canonical filter refuses it, typed —
    * so the scan only has to not throw.
    */
-  private scanFindCandidates(root?: string | null, selector?: string | null): HTMLElement[] {
+  private scanFindCandidates(
+    root?: string | null,
+    selector?: string | null
+  ): (HTMLElement | SVGElement)[] {
     try {
       const scanRoot = (root ? document.querySelector(root) : null) ?? document.body;
       return selector
@@ -2463,7 +2474,7 @@ export class DefaultActionExecutor implements ActionExecutor {
 
   /** A DOM-scanned (or registered interactive) element's find row. */
   private scannedFindRow(
-    el: HTMLElement,
+    el: HTMLElement | SVGElement,
     registered: RegisteredElement | undefined
   ): ExecutorFindCandidate {
     const id = registered?.id || this.getElementId(el);
@@ -2716,7 +2727,7 @@ export class DefaultActionExecutor implements ActionExecutor {
           errorCount++;
           continue;
         }
-        let element: HTMLElement | null = registered?.element ?? null;
+        let element: HTMLElement | SVGElement | null = registered?.element ?? null;
         if (!element) {
           element = findElementByIdentifier(fieldId);
         }
@@ -2848,7 +2859,7 @@ export class DefaultActionExecutor implements ActionExecutor {
    * resolved element's OWN registration rather than on a global name check.
    */
   private async performAction(
-    element: HTMLElement,
+    element: HTMLElement | SVGElement,
     action: string,
     params?: Record<string, unknown>,
     registered?: RegisteredElement | null,
@@ -3019,7 +3030,7 @@ export class DefaultActionExecutor implements ActionExecutor {
    * hold), the right and middle clicks' single group.
    */
   private async performPointerVerb(
-    element: HTMLElement,
+    element: HTMLElement | SVGElement,
     action: GeometryPointerVerb,
     params?: Record<string, unknown>,
     beforeDispatch?: () => void
@@ -3048,7 +3059,7 @@ export class DefaultActionExecutor implements ActionExecutor {
    * arm accepts the target, immediately before each press and each release.
    */
   private async performClick(
-    clicked: HTMLElement,
+    clicked: HTMLElement | SVGElement,
     options?: MouseAction,
     beforeGroup?: () => void
   ): Promise<void> {
@@ -3089,7 +3100,7 @@ export class DefaultActionExecutor implements ActionExecutor {
    * LIMIT: app JS that reads `el.matches(':hover')` still sees `false`.
    */
   private async performForcedHover(
-    element: HTMLElement,
+    element: HTMLElement | SVGElement,
     params?: Record<string, unknown>,
     beforeDispatch?: () => void
   ): Promise<ForcedHoverResult> {
@@ -3144,7 +3155,7 @@ export class DefaultActionExecutor implements ActionExecutor {
    * `pointer-events`, and the pointer-events gate is waived for `hoverClick`.
    */
   private async performHoverClick(
-    element: HTMLElement,
+    element: HTMLElement | SVGElement,
     params?: Record<string, unknown>,
     beforeDispatch?: () => void
   ): Promise<ForcedHoverResult> {
@@ -3180,22 +3191,25 @@ export class DefaultActionExecutor implements ActionExecutor {
 
   /** Two clicks (`detail` 1, then 2) and the `dblclick` after the second, at one point. */
   private performDoubleClick(
-    element: HTMLElement,
+    element: HTMLElement | SVGElement,
     options?: MouseAction,
     beforeGroup?: () => void
   ): Promise<void> {
     return this.performClick(element, { ...options, clickCount: 2 }, beforeGroup);
   }
 
-  private performRightClick(element: HTMLElement, options?: MouseAction): void {
+  private performRightClick(element: HTMLElement | SVGElement, options?: MouseAction): void {
     dispatchRightClick(element, options);
   }
 
-  private performMiddleClick(element: HTMLElement, options?: MouseAction): void {
+  private performMiddleClick(element: HTMLElement | SVGElement, options?: MouseAction): void {
     dispatchMiddleClick(element, options);
   }
 
-  private async performType(element: HTMLElement, options?: TypeAction): Promise<void> {
+  private async performType(
+    element: HTMLElement | SVGElement,
+    options?: TypeAction
+  ): Promise<void> {
     const arm = typeArm(element);
     if (!arm.ok) throw new ElementKindRefusalError(arm);
 
@@ -3232,7 +3246,10 @@ export class DefaultActionExecutor implements ActionExecutor {
    * This is the correct way to interact with elements that consume raw
    * keyboard events (xterm.js terminals, CodeMirror, Monaco, canvas games).
    */
-  private async performSendKeys(element: HTMLElement, options?: SendKeysAction): Promise<void> {
+  private async performSendKeys(
+    element: HTMLElement | SVGElement,
+    options?: SendKeysAction
+  ): Promise<void> {
     // Validate that the caller provided a non-empty `keys` array. The previous
     // `if (!options?.keys?.length) return;` returned silent success when the
     // caller forgot the array (or sent it as `value: "Enter"` — a common
@@ -3326,7 +3343,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     }
   }
 
-  private performClear(element: HTMLElement): void {
+  private performClear(element: HTMLElement | SVGElement): void {
     // Not a silent success on an element with no value to clear: that is a
     // status signal that observes nothing.
     const arm = clearArm(element);
@@ -3334,7 +3351,10 @@ export class DefaultActionExecutor implements ActionExecutor {
     arm.apply();
   }
 
-  private async performSelect(element: HTMLElement, options?: SelectAction): Promise<void> {
+  private async performSelect(
+    element: HTMLElement | SVGElement,
+    options?: SelectAction
+  ): Promise<void> {
     const arm = selectArm(element);
     if (!arm.ok) throw new ElementKindRefusalError(arm);
 
@@ -3436,7 +3456,7 @@ export class DefaultActionExecutor implements ActionExecutor {
    * share (`combobox-select.ts` `autocompleteSelect`).
    */
   private async performAutocomplete(
-    element: HTMLElement,
+    element: HTMLElement | SVGElement,
     options?: import('./types').AutocompleteAction
   ): Promise<void> {
     const arm = textEntryArm(element, 'autocomplete');
@@ -3448,7 +3468,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     if (!outcome.ok) throw new Error(outcome.message);
   }
 
-  private performFocus(element: HTMLElement): void {
+  private performFocus(element: HTMLElement | SVGElement): void {
     const arm = focusArm(element);
     if (!arm.ok) throw new ElementKindRefusalError(arm);
     // Read back: a browser silently ignores `focus()` on a node that cannot
@@ -3459,13 +3479,13 @@ export class DefaultActionExecutor implements ActionExecutor {
     if (!focusAndReadBack(element)) throw new FocusNotTakenError();
   }
 
-  private performBlur(element: HTMLElement): void {
+  private performBlur(element: HTMLElement | SVGElement): void {
     // A real `blur()` fires blur/focusout itself, exactly as the relay's does.
     element.blur();
   }
 
   private async performScroll(
-    element: HTMLElement,
+    element: HTMLElement | SVGElement,
     options?: ScrollAction
   ): Promise<{
     scrollInfo: {
@@ -3570,8 +3590,8 @@ export class DefaultActionExecutor implements ActionExecutor {
     return { scrollInfo };
   }
 
-  private findScrollableElement(element: HTMLElement): HTMLElement {
-    let current: HTMLElement | null = element;
+  private findScrollableElement(element: HTMLElement | SVGElement): HTMLElement | SVGElement {
+    let current: HTMLElement | SVGElement | null = element;
     while (current && current !== document.body) {
       const style = getComputedStyle(current);
       const overflowY = style.overflowY;
@@ -3591,7 +3611,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     return pageScrollContainer();
   }
 
-  private performCheck(element: HTMLElement, checked: boolean): void {
+  private performCheck(element: HTMLElement | SVGElement, checked: boolean): void {
     // Not a silent success on an element with no checked state: that is a
     // status signal that observes nothing.
     const arm = checkArm(element, checked);
@@ -3599,7 +3619,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     arm.apply();
   }
 
-  private performToggle(element: HTMLElement): void {
+  private performToggle(element: HTMLElement | SVGElement): void {
     // Its checkbox, details/summary, dialog, aria-expanded and switch arms
     // (`./element-arms`). An element with none is refused, not clicked: a
     // generic click reported success over whatever the click did or did not do.
@@ -3608,7 +3628,10 @@ export class DefaultActionExecutor implements ActionExecutor {
     arm.apply();
   }
 
-  private performSetValue(element: HTMLElement, params?: Record<string, unknown>): void {
+  private performSetValue(
+    element: HTMLElement | SVGElement,
+    params?: Record<string, unknown>
+  ): void {
     // An element with no value to set used to fall through to a silent
     // success; a file <input> threw the browser's own error. Both are the
     // typed refusal now, matching the relay.
@@ -3621,7 +3644,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     arm.apply(value);
   }
 
-  private performSubmit(element: HTMLElement): void {
+  private performSubmit(element: HTMLElement | SVGElement): void {
     const arm = formOwnerArm(element, 'submit');
     if (!arm.ok) throw new ElementKindRefusalError(arm);
     // `requestSubmit()` fires the one cancelable `submit` event itself, so a
@@ -3631,7 +3654,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     if (refused) throw new ActionValidationError(refused);
   }
 
-  private performReset(element: HTMLElement): void {
+  private performReset(element: HTMLElement | SVGElement): void {
     const arm = formOwnerArm(element, 'reset');
     if (!arm.ok) throw new ElementKindRefusalError(arm);
     // `reset()` fires the `reset` event itself; dispatching another made every
@@ -3640,7 +3663,7 @@ export class DefaultActionExecutor implements ActionExecutor {
   }
 
   private performDrag(
-    sourceElement: HTMLElement,
+    sourceElement: HTMLElement | SVGElement,
     options?: DragAction
   ): Promise<{ warning?: string }> {
     return performDragSequence(sourceElement, options, (t) => this.resolveTargetElement(t));
@@ -3649,7 +3672,9 @@ export class DefaultActionExecutor implements ActionExecutor {
   /**
    * Resolve a drag target element from a target descriptor.
    */
-  private resolveTargetElement(target: NonNullable<DragAction['target']>): HTMLElement | null {
+  private resolveTargetElement(
+    target: NonNullable<DragAction['target']>
+  ): HTMLElement | SVGElement | null {
     if (target.elementId) {
       const registered = this.registry.getElement(target.elementId);
       // A geometry element has no node to drop onto: its `element` is the
@@ -3689,7 +3714,7 @@ export class DefaultActionExecutor implements ActionExecutor {
    * Suppress it there — the element stays addressable by its structural
    * `tag`(-index) id.
    */
-  private executorIdText(element: HTMLElement): string {
+  private executorIdText(element: HTMLElement | SVGElement): string {
     return isContentRedacted(element)
       ? ''
       : readAriaLabelAttr(element) ||
@@ -3724,7 +3749,7 @@ export class DefaultActionExecutor implements ActionExecutor {
    * verbatim author-supplied value name two elements with no collision
    * counter to separate them.
    */
-  private getElementId(element: HTMLElement): string {
+  private getElementId(element: HTMLElement | SVGElement): string {
     // Item 10 alias — wins over everything, matching `getBestIdentifier`.
     const pinnedId = element.getAttribute('data-ui-bridge-test-id')?.trim();
     if (pinnedId) return pinnedId;

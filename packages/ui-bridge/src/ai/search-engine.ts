@@ -1909,10 +1909,10 @@ export class SearchEngine {
    */
   private resolveParentContext(element: DiscoveredElement | RegisteredElement): string | undefined {
     try {
-      let ancestor: HTMLElement | null = null;
+      let ancestor: HTMLElement | SVGElement | null = null;
       if ('getState' in element && typeof element.getState === 'function') {
         const registered = element as RegisteredElement;
-        const el: HTMLElement | null = registered.element;
+        const el: HTMLElement | SVGElement | null = registered.element;
         ancestor = el && isGeometryElement(registered) ? el : (el?.parentElement ?? null);
       }
 
@@ -2038,7 +2038,7 @@ export class SearchEngine {
    */
   private inferIconAliases(element: DiscoveredElement | RegisteredElement): string[] {
     try {
-      let el: HTMLElement | null = null;
+      let el: HTMLElement | SVGElement | null = null;
       // A geometry element's `element` is its host canvas (shared by its whole
       // scene): the canvas's classes and icon children are not the entity's.
       if (

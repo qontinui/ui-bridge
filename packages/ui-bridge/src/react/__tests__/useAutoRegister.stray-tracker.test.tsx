@@ -29,7 +29,12 @@ vi.mock('../UIBridgeProvider', () => ({
 // Every bbox tracker started, with a spy on the untracker it returned. The real
 // tracker still runs: the wrapper only records.
 const trackedBboxes = vi.hoisted(
-  () => [] as Array<{ id: string; element: HTMLElement; untrack: ReturnType<typeof vi.fn> }>
+  () =>
+    [] as Array<{
+      id: string;
+      element: HTMLElement | SVGElement;
+      untrack: ReturnType<typeof vi.fn>;
+    }>
 );
 vi.mock('../bbox-tracker', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../bbox-tracker')>();

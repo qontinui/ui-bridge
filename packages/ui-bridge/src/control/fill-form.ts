@@ -52,7 +52,7 @@ export function fillFormFields(
     try {
       // Resolve element: try findElementByIdentifier (handles id, data-testid, etc.)
       // then fall back to querySelector
-      let element: HTMLElement | null = findElementByIdentifier(fieldId);
+      let element: HTMLElement | SVGElement | null = findElementByIdentifier(fieldId);
       if (!element && typeof document !== 'undefined') {
         try {
           element = document.querySelector<HTMLElement>(fieldId);
@@ -106,7 +106,7 @@ export function fillFormFields(
  * (React, Vue, Angular) detects the changes.
  */
 export function fillSingleField(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   value: string | boolean | string[],
   // fill always replaces the full value, so the clear-first flag is a no-op for
   // the input/textarea branch and unused by the checkbox/radio/select branches.

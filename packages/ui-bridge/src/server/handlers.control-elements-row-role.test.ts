@@ -61,9 +61,7 @@ beforeEach(() => {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('role', 'img');
   document.body.appendChild(svg);
-  // type-boundary: the subject is an <svg> row; registerElement's parameter is
-  // HTMLElement, which an SVGElement is not.
-  reg.registerElement('chart', svg as unknown as HTMLElement, {
+  reg.registerElement('chart', svg, {
     type: 'custom' as never,
     label: 'Chart',
   });

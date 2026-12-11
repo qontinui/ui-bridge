@@ -59,7 +59,7 @@ export function readLiveValue(
  * emitted to a client (outside §4.6 projection scope). Scrubbing here would
  * corrupt what the user is typing into a contenteditable inside a boundary.
  */
-export function readLiveText(el: HTMLElement): string {
+export function readLiveText(el: HTMLElement | SVGElement): string {
   return el.textContent ?? '';
 }
 

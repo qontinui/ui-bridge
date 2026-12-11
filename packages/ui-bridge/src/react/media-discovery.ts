@@ -75,7 +75,7 @@ export function isMediaCandidate(el: Element): boolean {
 }
 
 /** Every media-discovery candidate under `root`, in document order, each once. */
-export function queryMediaCandidates(root: ParentNode): HTMLElement[] {
+export function queryMediaCandidates(root: ParentNode): (HTMLElement | SVGElement)[] {
   return queryByNonRoleOrRole(root, MEDIA_NON_ROLE_SELECTOR, MEDIA_ROLES) as HTMLElement[];
 }
 
@@ -122,7 +122,7 @@ export const MEDIA_EXCLUDE_SELECTORS = [
  * The ancestor read shares the memo of the visibility pass in progress
  * (`withVisibilityPass`), and is unmemoised outside one.
  */
-function isMediaVisible(element: HTMLElement, readOwnOpacity = true): boolean {
+function isMediaVisible(element: HTMLElement | SVGElement, readOwnOpacity = true): boolean {
   const style = window.getComputedStyle(element);
   if (style.display === 'none' || isHiddenVisibility(style.visibility)) {
     return false;
@@ -144,7 +144,7 @@ function isMediaVisible(element: HTMLElement, readOwnOpacity = true): boolean {
 /**
  * Check if an element is an interactive element (should not be registered as media)
  */
-function isInteractiveElement(element: HTMLElement): boolean {
+function isInteractiveElement(element: HTMLElement | SVGElement): boolean {
   const tag = element.tagName.toLowerCase();
   if (['button', 'input', 'select', 'textarea', 'a'].includes(tag)) return true;
   // ARIA's token rule: `role="Button"` and `role="x-custom button"` are a button.
@@ -160,9 +160,9 @@ function isInteractiveElement(element: HTMLElement): boolean {
  * left it invisible to every media find and audit.
  */
 export function shouldRegisterMedia(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   _options: MediaDiscoveryOptions = {},
-  isRegistered: (element: HTMLElement) => boolean
+  isRegistered: (element: HTMLElement | SVGElement) => boolean
 ): boolean {
   return passesMediaGate(element, isRegistered, true);
 }
@@ -176,8 +176,8 @@ export function shouldRegisterMedia(
  * that refusal.
  */
 export function mediaRefusedForOwnOpacityAlone(
-  element: HTMLElement,
-  isRegistered: (element: HTMLElement) => boolean
+  element: HTMLElement | SVGElement,
+  isRegistered: (element: HTMLElement | SVGElement) => boolean
 ): boolean {
   return (
     parseFloat(window.getComputedStyle(element).opacity) === 0 &&
@@ -187,8 +187,8 @@ export function mediaRefusedForOwnOpacityAlone(
 
 /** The media gate, with the element's own opacity read or not. */
 function passesMediaGate(
-  element: HTMLElement,
-  isRegistered: (element: HTMLElement) => boolean,
+  element: HTMLElement | SVGElement,
+  isRegistered: (element: HTMLElement | SVGElement) => boolean,
   readOwnOpacity: boolean
 ): boolean {
   // Check exclusion selectors
@@ -236,11 +236,11 @@ export function hasBackgroundImage(element: Element): boolean {
  * full-document style pass.
  */
 export function findBackgroundImageElements(
-  root: HTMLElement,
+  root: HTMLElement | SVGElement,
   maxElements: number = 50,
   maxVisited: number = Number.POSITIVE_INFINITY
-): HTMLElement[] {
-  const results: HTMLElement[] = [];
+): (HTMLElement | SVGElement)[] {
+  const results: (HTMLElement | SVGElement)[] = [];
   const mediaTags = new Set(['img', 'svg', 'picture', 'video', 'canvas']);
 
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
@@ -289,7 +289,10 @@ function slugify(text: string, maxLength: number = 30): string {
  * redaction boundary a landmark's `aria-label` is content, so only its role
  * is used.
  */
-function getAncestorContext(element: HTMLElement, redacted: boolean): string | undefined {
+function getAncestorContext(
+  element: HTMLElement | SVGElement,
+  redacted: boolean
+): string | undefined {
   let current = element.parentElement;
   let depth = 0;
   while (current && depth < 5) {
@@ -317,7 +320,7 @@ function getAncestorContext(element: HTMLElement, redacted: boolean): string | u
 /**
  * Get sibling index among same-tag siblings
  */
-function getSiblingIndex(element: HTMLElement): number | undefined {
+function getSiblingIndex(element: HTMLElement | SVGElement): number | undefined {
   const parent = element.parentElement;
   if (!parent) return undefined;
   const tag = element.tagName;
@@ -369,7 +372,7 @@ function sourceStem(url: string): string | undefined {
  *   3rd img in a gallery → "img-gallery-2"
  *   <img src="/_next/image?url=%2Fhero.png&w=1920"> → "img-hero"
  */
-export function generateMediaId(element: HTMLElement): string {
+export function generateMediaId(element: HTMLElement | SVGElement): string {
   // Respect explicit data-media-id if present
   const explicitId = element.getAttribute('data-media-id');
   if (explicitId) return explicitId;
@@ -439,7 +442,7 @@ export function generateMediaId(element: HTMLElement): string {
  * Generate a stable BASE id for a background-image element (see
  * {@link generateMediaId} for the redaction and uniqueness rules).
  */
-export function generateBackgroundImageId(element: HTMLElement): string {
+export function generateBackgroundImageId(element: HTMLElement | SVGElement): string {
   const explicitId = element.getAttribute('data-media-id');
   if (explicitId) return explicitId;
 
@@ -493,7 +496,7 @@ export function disambiguateMediaId(baseId: string, isTaken: (id: string) => boo
  */
 export function registerMediaInRegistry(
   registry: UIBridgeRegistry,
-  element: HTMLElement
+  element: HTMLElement | SVGElement
 ): string | null {
   const isStandardMedia = isMediaCandidate(element);
   const metadata = isStandardMedia
@@ -515,7 +518,7 @@ export function registerMediaInRegistry(
   const facts = metadata.status === 'measured' ? metadata.value : undefined;
   const refresh = isStandardMedia
     ? captureMediaMetadata
-    : (el: HTMLElement) => captureBackgroundImageMetadata(el) ?? metadata;
+    : (el: HTMLElement | SVGElement) => captureBackgroundImageMetadata(el) ?? metadata;
   // The row's own id, which `preserveIdAcrossRemount` can make differ from the
   // id asked for (see `registerContentInRegistry`).
   const registered = registry.registerMediaElement(id, element, {
