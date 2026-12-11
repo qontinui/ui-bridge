@@ -111,6 +111,14 @@ export {
 } from '../server/page-primitives';
 export type { FindByTextHit, ClickEcho } from '../server/page-primitives';
 
+// The positioned primary click the relay's and the standalone server's
+// `clickByText` / `clickBySelector` pass those primitives as their `doClick`
+// adapter: the full pointer + mouse sequence at `position` (the centre when
+// unset), focusing as a browser does, inside its own `sdkDispatch` scopes.
+// Exported so a host answering click-by-text / click-by-selector over its own
+// transport sends the same click instead of a bare `element.click()`.
+export { primaryClickSyncAt } from './pointer-input';
+
 // Component capture — the structural wire shape the vision-core
 // `matches_isolated_render` assertion compares (plan
 // 2026-11-13-ui-bridge-matches-isolated-render-assertion). Served by

@@ -31,6 +31,7 @@ import {
   clickByTextPrimitive,
   clickBySelectorPrimitive,
 } from '../server/page-primitives';
+import { primaryClickSyncAt } from '../control/pointer-input';
 
 describe('§4.6 redaction predicates on the public entries', () => {
   it.each([
@@ -67,5 +68,12 @@ describe('the gated text primitives on the public entries', () => {
     expect(mod.findByTextPrimitive).toBe(findByTextPrimitive);
     expect(mod.clickByTextPrimitive).toBe(clickByTextPrimitive);
     expect(mod.clickBySelectorPrimitive).toBe(clickBySelectorPrimitive);
+  });
+
+  it.each([
+    ['@qontinui/ui-bridge', root],
+    ['@qontinui/ui-bridge/control', control],
+  ])('%s exports the positioned click adapter itself, not a copy', (_entry, mod) => {
+    expect(mod.primaryClickSyncAt).toBe(primaryClickSyncAt);
   });
 });
