@@ -73,7 +73,8 @@ component unmounts, or when the object detaches and no object takes its place:
 a detach is heard in a microtask, after the commit that made it. So a ref
 merged with a second one through an inline callback
 (`ref={(mesh) => { ref.current = mesh; otherRef.current = mesh; }}`), which
-React hands `null` and then the same object on every commit, registers nothing
+React detaches with `null` and attaches again with the same object on every
+commit of its owner (each render makes it a new callback), registers nothing
 again. `ref.current` is always the live object, so a `useFrame` callback can
 animate the entity through it. Following the object renders nothing, but a
 `<primitive>` given a new `object` on every render, or `args` holding a new
@@ -196,8 +197,8 @@ const ref = useSceneEntity({
 - Once another entity registers the same id, the row is that entity's, and
   the first one's `state` no longer reaches it until the first registers
   again (its object is replaced; its `kind`, `label` or `gpuDriven` changes;
-  or an action is added, removed, or changes its id, label, description,
-  effect or schema, while a new handler alone does not): the last
+  or an action is added, removed or reordered, or changes its id, label,
+  description, effect or schema, while a new handler alone does not): the last
   registration of an id wins. Once any other registration
   puts a row under the entity's element id, `scene:<sceneId>:<id>`, the
   entity's `state` still reaches its scenes entry, and never that row.

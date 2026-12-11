@@ -1,5 +1,5 @@
 /**
- * Registry integration (25): entity rows, the scene component and the `scenes`
+ * Registry integration (26): entity rows, the scene component and the `scenes`
  * snapshot key, in the core registry and through the in-process handlers.
  */
 import {
@@ -223,11 +223,57 @@ function SuspendingStateBox({
   );
 }
 
+/** Receives a version setter. */
+type SetVersionBox = { current: ((version: number) => void) | null };
+
+/** Entity `x`, whose action `which` records, in `calls`, the version it was rendered with. */
+function VersionedActionBox({ version, calls }: { version: number; calls: number[] }) {
+  const ref = useSceneEntity<Mesh>({
+    id: 'x',
+    kind: 'box',
+    label: 'Box x',
+    actions: [
+      {
+        id: 'which',
+        effect: 'read',
+        paramSchema: NO_PARAMS,
+        handler: () => {
+          calls.push(version);
+          return version;
+        },
+      },
+    ],
+  });
+  return (
+    <mesh ref={ref}>
+      <boxGeometry args={[2, 2, 2]} />
+      <meshBasicMaterial />
+    </mesh>
+  );
+}
+
+/**
+ * Holds entity `x`'s version, from 1, and hands its setter to `set`. A render
+ * of version 2 suspends.
+ */
+function SuspendingActionBox({ set, calls }: { set: SetVersionBox; calls: number[] }) {
+  const [version, setVersion] = useState(1);
+  useLayoutEffect(() => {
+    set.current = setVersion;
+  }, [set]);
+  return (
+    <Suspense fallback={null}>
+      <VersionedActionBox version={version} calls={calls} />
+      <SuspendWhile on={version === 2} />
+    </Suspense>
+  );
+}
+
 /**
  * Entity `x`, whose ref is merged with the component's own through an inline
- * callback: React detaches that callback with `null` and attaches it again,
- * with the same mesh, on every commit. `into` receives the component's ref,
- * and `tick` re-renders it.
+ * callback: on each commit of the component React detaches the old callback
+ * with `null` and attaches the new one with the same mesh. `into` receives the
+ * component's ref, and `tick` re-renders it.
  */
 function MergedRefBox({ tick, into }: { tick: number; into: RefBox }) {
   const ref = useSceneEntity<Mesh>({ id: 'x', kind: 'box', label: 'Box x' });
@@ -675,8 +721,8 @@ describe('registry integration', () => {
     const scene = runtime.current as SceneRuntime;
     const registered = vi.spyOn(scene, 'registerEntity');
     const unregistered = vi.spyOn(scene, 'unregisterEntity');
-    // Each update commits the owner, and React hands the new callback `null`
-    // and then the same mesh: a pair that changes no object.
+    // Each update commits the owner, and React hands the old callback `null`
+    // and the new one the same mesh: a pair that changes no object.
     for (const tick of [1, 2, 3]) await m.renderer.update(world(m.registry, tick));
     expect([registered.mock.calls.length, unregistered.mock.calls.length]).toEqual([0, 0]);
     expect([liveMesh(into), runtime.current?.entityOf(mesh)]).toEqual([mesh, 'x']);
@@ -710,6 +756,34 @@ describe('registry integration', () => {
       m.scene().entities.find((e) => e.id === 'x')?.state,
       (row(m, 'scene:city:x').state as { enabled?: boolean }).enabled,
     ]).toEqual([{ enabled: true, values: { v: 1 } }, true]);
+  });
+
+  it('runs the handler its entity last committed, not a suspended render’s, and registers nothing for a new handler', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const set: SetVersionBox = { current: null };
+    const calls: number[] = [];
+    const m = await mount((registry) =>
+      sceneOf(registry, runtime, <SuspendingActionBox set={set} calls={calls} />)
+    );
+    mounted.push(m);
+    const registered = vi.spyOn(runtime.current as SceneRuntime, 'registerEntity');
+    const which = async () =>
+      (
+        (await m.handlers.executeElementAction('scene:city:x', {
+          action: 'which',
+          params: {},
+        })) as { success: boolean }
+      ).success;
+    // A transition to version 2, whose render suspends: the entity renders
+    // version 2's handler, and that render never commits.
+    await act(async () => {
+      startTransition(() => set.current?.(2));
+    });
+    expect([await which(), calls]).toEqual([true, [1]]);
+    // Version 3 commits: its handler is the one an action runs, and a new
+    // handler alone registers nothing.
+    await act(async () => set.current?.(3));
+    expect([await which(), calls, registered.mock.calls.length]).toEqual([true, [1, 3], 0]);
   });
 
   it("keeps the second scene's entry when the first of two scenes on one registry unmounts", async () => {

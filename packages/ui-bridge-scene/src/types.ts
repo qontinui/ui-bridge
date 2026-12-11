@@ -60,7 +60,7 @@ export type SceneEntityValue = string | number | boolean | null;
 /**
  * An entity's domain state, read from the app state the component renders
  * from: a value, never a reader callback (plan 2026-12-06 D12). Passed as
- * `useSceneEntity({ state })`; each render that changes it updates the row
+ * `useSceneEntity({ state })`; each commit that changes it updates the row
  * without re-registering it.
  *
  * - `enabled: false` marks the entity unavailable: its element row reads

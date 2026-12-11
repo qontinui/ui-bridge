@@ -7,13 +7,14 @@
  * when another object replaces it (a `key` change, a conditional, a child
  * swapping its element, or R3F rebuilding the instance). Its row goes when the
  * component unmounts, or when its object detaches and nothing takes its place:
- * a detach is heard in a microtask, after the commit that made it, because
- * React detaches a callback ref and attaches it again, with the same object,
- * in every commit, and that pair registers nothing. `ref.current` is always
- * the live object, so `useFrame` can animate through it. Each action's
- * `effect` and `paramSchema` are required by the type: an action with no
- * declared safety class would resolve to unknown, and one with no schema
- * would leave an agent guessing its params.
+ * a detach is heard in a microtask, after the commit that made it, because in
+ * a commit that gives an element a new callback ref (an inline one, on every
+ * commit of its owner) React detaches the old callback with `null` and
+ * attaches the new one with the same object, and that pair registers nothing.
+ * `ref.current` is always the live object, so `useFrame` can animate through
+ * it. Each action's `effect` and `paramSchema` are required by the type: an
+ * action with no declared safety class would resolve to unknown, and one with
+ * no schema would leave an agent guessing its params.
  *
  * `state` is the entity's domain state, read from the app state the component
  * renders from (plan 2026-12-06 D12). A commit that changes it updates the row
@@ -78,7 +79,8 @@ export function useSceneEntity<T extends Object3D = Object3D>({
   });
 
   // A new handler alone does not re-register the row; the declared shape
-  // (ids, labels, effects, schemas) does — a changed schema re-registers it.
+  // (the actions in order, with their ids, labels, descriptions, effects and
+  // schemas) does — a changed schema, or a reorder, re-registers it.
   const shape = JSON.stringify(
     (actions ?? []).map((a) => [
       a.id,
@@ -178,11 +180,11 @@ interface ObjectRefCell<T> {
  *
  * An attach is heard at once, in the commit that makes it. A detach is heard
  * in a microtask, after the commit that made it, and only if no object has
- * taken its place by then: React detaches a callback ref with `null` and
- * attaches it again, with the same object, in every commit, so an entity
- * whose ref is merged through one (`ref={(m) => { ref.current = m; … }}`)
- * would otherwise be unregistered and registered again on every commit of its
- * owner.
+ * taken its place by then: in a commit that gives an element a new callback
+ * ref, React detaches the old callback with `null` and attaches the new one
+ * with the same object, so an entity whose ref is merged through an inline
+ * callback (`ref={(m) => { ref.current = m; … }}`), new on every commit of its
+ * owner, would otherwise be unregistered and registered again on each of them.
  */
 function objectRefCell<T>(): ObjectRefCell<T> {
   // The object under the ref, and the object the listener stands on.
@@ -220,7 +222,9 @@ function objectRefCell<T>(): ObjectRefCell<T> {
       heard = null;
       settle();
       return () => {
-        // A newer listener is not this stop's to clear.
+        // React runs each stop before it follows again, so `listener` is
+        // `next` here; the guard keeps a stop run out of that order from
+        // clearing a newer listener.
         if (listener !== next) return;
         listener = null;
         const previous = heard;
