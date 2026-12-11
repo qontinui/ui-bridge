@@ -8,7 +8,7 @@
 import { useLayoutEffect, type ReactNode } from 'react';
 import { useThree, type RootState } from '@react-three/fiber';
 import { Layers, Raycaster, Vector2, type Group, type Mesh, type Object3D } from 'three';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createActionExecutor,
   type GeometryPointerTarget,
@@ -1310,5 +1310,57 @@ describe('pointerTargetFor — R3F would deliver the click elsewhere first', () 
       'entity_intercepted',
     ]);
     expect([unknown.success, unknown.code]).toEqual([false, 'invalid_params']);
+  });
+});
+
+describe('pointerTargetFor — the R3F check reuses the visibility rule’s own hit', () => {
+  /**
+   * The camera-layer casts (`castThrough`: `far` is the camera's, finite) a
+   * pointer read makes, and R3F's casts (a default raycaster: `far`
+   * Infinity), counted on `Raycaster.prototype.intersectObject`.
+   */
+  function countCasts(read: () => void): { camera: number; r3f: number } {
+    const counts = { camera: 0, r3f: 0 };
+    const original = Raycaster.prototype.intersectObject;
+    const spy = vi.spyOn(Raycaster.prototype, 'intersectObject').mockImplementation(function (
+      this: Raycaster,
+      ...args
+    ) {
+      if (this.far === Infinity) counts.r3f++;
+      else counts.camera++;
+      return original.apply(this, args);
+    });
+    try {
+      read();
+    } finally {
+      spy.mockRestore();
+    }
+    return counts;
+  }
+
+  it('casts no camera-layer ray more for a scene with an R3F handler than for the same scene without one (follow-up 9f3aabc0)', async () => {
+    // The same geometry twice: a declared box behind the entity, once bare and
+    // once carrying onClick. The handler adds R3F's cast at each read, and
+    // must add no second camera-layer cast for the entity's own hit there,
+    // which classifyPoint has already found at that read.
+    const bare = await rigged(
+      <>
+        <ShaderBox position={[0, 0, -8]} />
+        {BEHIND}
+      </>
+    );
+    const without = countCasts(() => expect(outcome(aim(bare))).toEqual(CENTRE));
+    await mounted?.renderer.unmount();
+    mounted = null;
+    const handled = await rigged(
+      <>
+        <ShaderBox position={[0, 0, -8]} meshProps={{ onClick: noop }} />
+        {BEHIND}
+      </>
+    );
+    const withHandler = countCasts(() => expect(outcome(aim(handled))).toEqual(CENTRE));
+    expect(without.r3f).toBe(0);
+    expect(withHandler.r3f).toBeGreaterThan(0);
+    expect(withHandler.camera).toBe(without.camera);
   });
 });
