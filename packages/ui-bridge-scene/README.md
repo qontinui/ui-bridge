@@ -105,8 +105,12 @@ pick on an object several entities hold answers the one registered last, and,
 once its row goes, the last registered of the rest.
 
 While a Suspense fallback or a hidden `<Activity>` hides the entity's
-component, the entity has no row, even when R3F rebuilds its object
-meanwhile. Shown again, it is registered with the object then under its ref.
+component, the entity has no row. A hidden `<Activity>` still commits updates
+to its content, so R3F can rebuild the entity's object meanwhile, and that
+registers nothing either. A Suspense boundary commits nothing under its
+fallback, so a new `object` or new `args` reaches R3F only when the content is
+shown again. Shown again, the entity is registered with the object then under
+its ref.
 
 A registration carries what the entity's component last committed: its
 `state`, and each action's schema and handler. A render that never commits (a

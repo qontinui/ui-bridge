@@ -1,5 +1,5 @@
 /**
- * Registry integration (31): entity rows, the scene component and the `scenes`
+ * Registry integration (32): entity rows, the scene component and the `scenes`
  * snapshot key, in the core registry and through the in-process handlers.
  */
 import {
@@ -1021,6 +1021,47 @@ describe('registry integration', () => {
       hidden: [false, [null, null]],
       rebuiltWhileHidden: [false, [null, null]],
       shown: [true, [null, 'x']],
+    });
+  });
+
+  it('registers nothing while a Suspense fallback hides an entity, and registers the object R3F rebuilds it with when it is shown', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const meshes = [0, 1].map(() => new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial()));
+    // Rendered outside a transition, so a render that suspends shows the
+    // fallback and hides the entity's component.
+    const world = (registry: UIBridgeRegistry, generation: number, suspended: boolean) =>
+      sceneOf(
+        registry,
+        runtime,
+        <Suspense fallback={null}>
+          <RebuiltBox meshes={meshes} generation={generation} />
+          <SuspendWhile on={suspended} />
+        </Suspense>
+      );
+    const m = await mount((registry) => world(registry, 0, false));
+    mounted.push(m);
+    const read = () => [
+      m.registry.getElement('scene:city:x') !== undefined,
+      meshes.map((mesh) => runtime.current?.entityOf(mesh)),
+      // Which mesh R3F has in the scene.
+      meshes.map((mesh) => mesh.parent !== null),
+    ];
+    const steps: Record<string, unknown> = { mounted: read() };
+    // Hiding runs the registration effect's stop. A boundary commits nothing
+    // under its fallback, so the new object reaches R3F only when the
+    // content is shown, where it is registered: unlike a hidden Activity's
+    // (the test above), the rebuild does not happen while hidden.
+    await m.renderer.update(world(m.registry, 0, true));
+    steps.hidden = read();
+    await m.renderer.update(world(m.registry, 1, true));
+    steps.newObjectWhileHidden = read();
+    await m.renderer.update(world(m.registry, 1, false));
+    steps.shown = read();
+    expect(steps).toEqual({
+      mounted: [true, ['x', null], [true, false]],
+      hidden: [false, [null, null], [true, false]],
+      newObjectWhileHidden: [false, [null, null], [true, false]],
+      shown: [true, [null, 'x'], [false, true]],
     });
   });
 
