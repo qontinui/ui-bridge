@@ -275,6 +275,12 @@ export function pointerTargetFor(
     // The point shows the entity at every read; R3F raycasts a click at
     // these reads too, and must hand its events to the entity first there.
     let intercepted: Interception | null = null;
+    // Every read was found visible, each pushing its own hit, in read order.
+    if (r3f && ownHits.length !== reads.length) {
+      throw new Error(
+        'pointerTargetFor: an own hit is missing for a read the visibility rule passed'
+      );
+    }
     for (let k = 0; r3f && !intercepted && k < reads.length; k++) {
       const read = reads[k]!;
       intercepted = interceptorAt(ctx, root, ownHits[k]!, read.x, read.y, verb, r3f);
