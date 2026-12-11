@@ -7,7 +7,7 @@
  */
 import { useLayoutEffect, type ReactNode } from 'react';
 import { useThree, type RootState } from '@react-three/fiber';
-import { Layers, Raycaster, Vector2, type Group, type Object3D } from 'three';
+import { Layers, Raycaster, Vector2, type Group, type Mesh, type Object3D } from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   createActionExecutor,
@@ -802,6 +802,17 @@ function outcome(answer: GeometryPointerTarget) {
 
 const CENTRE = { ok: true, sample: 'centre', index: 0 };
 
+/** A registered 2 x 2 x 2 box, written out here rather than taken from the scene parts. */
+function PlainEntity({ id, position }: { id: string; position: [number, number, number] }) {
+  const ref = useSceneEntity<Mesh>({ id, kind: 'box', label: `Box ${id}` });
+  return (
+    <mesh ref={ref} position={position}>
+      <boxGeometry args={[2, 2, 2]} />
+      <meshBasicMaterial />
+    </mesh>
+  );
+}
+
 /** `behind`: a 2 x 2 x 2 box at z = -4, from canvas x 355.6 to 444.4 (front face 9 units away). */
 const BEHIND = <Box id="behind" position={[0, 0, -4]} />;
 
@@ -1030,6 +1041,29 @@ describe('pointerTargetFor — R3F would deliver the click elsewhere first', () 
       <>
         <ShaderBox meshProps={{ onClick: noop }} />
         {BEHIND}
+      </>
+    );
+    const events: string[] = [];
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      r.canvas.addEventListener(type, () => events.push(type));
+    }
+    const res = await createActionExecutor(r.m.registry).executeAction('scene:rig:behind', {
+      action: 'click',
+    });
+    expect([res.success, res.code]).toEqual([false, 'entity_intercepted']);
+    expect(events).toEqual([]);
+  });
+
+  it('13b: an executor click behind an invisible mesh carrying onClick is refused and dispatches nothing', async () => {
+    // The arming case: it enters through core's executor alone, over parts
+    // written out here, so it names no scene part this change touches.
+    const r = await rigged(
+      <>
+        <mesh name="hit-area" position={[0, 0, 3]} visible={false} onClick={noop}>
+          <boxGeometry args={[4, 4, 0.1]} />
+          <meshBasicMaterial />
+        </mesh>
+        <PlainEntity id="behind" position={[0, 0, -4]} />
       </>
     );
     const events: string[] = [];
