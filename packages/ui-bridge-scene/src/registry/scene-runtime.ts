@@ -724,8 +724,11 @@ export class SceneRuntime implements MountedScene {
    * `REDACTED_VALUE`: its `name` comes from the asset, as a label does, and
    * its `type` would still tell the hidden objects apart. A registered
    * entity's id is served inside the boundary, so a registered blocker keeps it.
+   * `redacted` defaults to the host's verdict read now, so a caller that does
+   * not pass one is never served an asset name inside the boundary; the
+   * measurement set passes the verdict it was opened under.
    */
-  nameOf(object: Object3D, redacted: boolean): string {
+  nameOf(object: Object3D, redacted: boolean = verdictOf(this.host).content): string {
     const id = this.entityOf(object);
     if (id !== null) return id;
     if (redacted) return REDACTED_VALUE;
@@ -773,13 +776,17 @@ export class SceneRuntime implements MountedScene {
   /**
    * The current read batch's measurement set, opened on first use. Within one
    * batch every read of an entity shares one reading: the element rows of a
-   * synchronous snapshot and its `scenes` entry (read last, which then drops
-   * the set) agree. The set is also dropped at the next microtask, so no read
+   * synchronous snapshot and its `scenes` entry agree, unless the host's
+   * redaction verdict changes between them (a set is never reused under a
+   * verdict other than the one it was opened under, so rows read in the clear
+   * keep their names while the entry is measured again, redacted). The set is
+   * also dropped at the next microtask, so no read
    * in a later task or microtask is served a stale verdict — a DOM panel
    * opened over the canvas, or an unregistered occluder moved, is seen
    * without waiting for a frame, which an idle `demand` loop or a frozen
    * scene never runs. A camera move, a driven frame and an entity change drop
-   * it at once. Reads within the same synchronous tick share it.
+   * it at once. Reads within the same synchronous tick share it while the
+   * verdict holds.
    */
   private measurementSet(): MeasurementSet {
     // The host's verdict, read on every use: a set opened under the other
