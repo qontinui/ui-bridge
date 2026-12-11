@@ -165,10 +165,18 @@ jobs:
     # coord-pools: [self-hosted, Linux, X64, ram-16g] | [ubuntu-24.04]
     runs-on: ${{ fromJSON(github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (vars.UIBRIDGE_CI_LINUX_LANE == 'self-hosted' && '["self-hosted","Linux","X64","ram-16g"]' || needs.route.outputs.labels) || '["ubuntu-24.04"]') }}
     # A backstop: on the pool a hung job holds one of six registrations for the
-    # 360-minute default. Slowest seen (samples, 2026-11-03): 9.5 min hosted,
-    # 15.2 min pool (pool times track the host's load). Generous on purpose: a
-    # false timeout costs a whole candidate cycle, a later one only a slot.
-    timeout-minutes: 45
+    # 360-minute default. Sized 2026-12-11 against the 40 most recent first
+    # attempts on the pool (main push runs started 2026-12-07T14:28Z to
+    # 2026-12-11T17:16Z; started_at..completed_at, queue time excluded):
+    # median 16.7 min, p95 38.1 (inclusive linear interpolation), max 45.4 -
+    # censored: the old 45-minute bound cancelled job 150155458268 at 45m26s.
+    # Its steps before Test took ~40.7 min, and Test took 10.3 min in job
+    # 150057746300, so its uncensored runtime is ~51-55 min. On slow runs every
+    # step slows together (Install 1.4 -> 4.8 min, Build 3.0 -> 8.5 min), which
+    # is host load, not suite growth; 120 is ~2.2x that loaded tail.
+    # Generous on purpose: a false timeout costs a whole candidate cycle, a
+    # later one only a slot.
+    timeout-minutes: 120
 
     strategy:
       matrix:
