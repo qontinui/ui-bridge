@@ -7,6 +7,10 @@
  * - `occluder-filter` (Scene Bridge `unit`): a nearer hit by another object no
  *   longer blocks the point. Must fail src/geometry/visibility.test.tsx's six
  *   occluder cases.
+ * - `pointer-interceptor` (by hand): the pointer target reads every R3F
+ *   receiver in front of the entity as another object's, its own included.
+ *   Must fail src/geometry/pointer-target.test.tsx's three cases whose first
+ *   receiver is the entity's own (10, 18 and 19).
  * - `readback-ablation` (Scene Bridge `smoke`): the readback's ablation render
  *   no longer hides the entity. Must fail src/readback.smoke.test.ts's S-2 and
  *   S-3 "drew in its region" cases, S-6's flicker case and S-7, on every leg.

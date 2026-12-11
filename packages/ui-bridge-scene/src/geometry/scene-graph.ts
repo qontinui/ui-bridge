@@ -101,6 +101,25 @@ export function updateWorld(scene: Object3D, camera: Camera): void {
 }
 
 /**
+ * Aim `raycaster` from the camera through canvas point (`sx`, `sy`), in CSS px
+ * from the canvas's top-left, as R3F's pointer compute does (`setFromCamera`
+ * at the point's normalised device coordinates). It leaves the raycaster's
+ * layers and near/far as they are: `castThrough` takes the camera's, the
+ * pointer target's interceptor cast keeps R3F's defaults
+ * (`./r3f-delivery`).
+ */
+export function aimRay(
+  raycaster: Raycaster,
+  camera: Camera,
+  frame: CanvasFrame,
+  sx: number,
+  sy: number
+): void {
+  const ndc = new Vector2((sx / frame.width) * 2 - 1, -((sy / frame.height) * 2 - 1));
+  raycaster.setFromCamera(ndc, camera);
+}
+
+/**
  * The surfaces a ray from the camera through canvas point (`sx`, `sy`) meets,
  * nearest first. Only what the camera renders counts: the camera's layers,
  * and nothing nearer than its near plane.
@@ -123,8 +142,7 @@ export function castThrough(
     drawnElsewhere,
   }: { raycaster?: Raycaster; drawnElsewhere: (object: Object3D) => boolean }
 ): Intersection[] {
-  const ndc = new Vector2((sx / frame.width) * 2 - 1, -((sy / frame.height) * 2 - 1));
-  raycaster.setFromCamera(ndc, camera);
+  aimRay(raycaster, camera, frame, sx, sy);
   raycaster.layers.mask = camera.layers.mask;
   const near = (camera as { near?: number }).near ?? 0;
   const far = (camera as { far?: number }).far ?? Infinity;

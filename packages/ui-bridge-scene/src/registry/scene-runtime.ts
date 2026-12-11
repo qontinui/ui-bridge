@@ -832,15 +832,23 @@ export class SceneRuntime implements MountedScene {
   /**
    * Where a pointer verb on entity `id` lands now (D5), with the frame it was
    * chosen at, or why it cannot land; `null` when no such entity is
-   * registered. Reads only: marks nothing.
+   * registered. `verb` (any verb, when absent) names which R3F handlers count
+   * in front of it (`pointerTargetFor`). Reads only: marks nothing.
    */
   locatePointer(
-    id: string
+    id: string,
+    verb?: GeometryPointerVerb
   ): { ok: true; target: ScenePointerTarget } | { ok: false; refusal: PointerRefusal } | null {
     const record = this.entities.get(id);
     if (!record) return null;
     const set = this.measurementSet();
-    const found = pointerTargetFor(set.ctx, record.object, this.measureIn(set, id, record), id);
+    const found = pointerTargetFor(
+      set.ctx,
+      record.object,
+      this.measureIn(set, id, record),
+      id,
+      verb
+    );
     if (!found.ok) return found;
     return { ok: true, target: { ...found.target, frame: this.frame } };
   }
@@ -860,7 +868,7 @@ export class SceneRuntime implements MountedScene {
    * nothing and marks nothing.
    */
   pointerTarget(id: string, verb: GeometryPointerVerb): GeometryPointerTarget {
-    const found = this.locatePointer(id);
+    const found = this.locatePointer(id, verb);
     if (found === null) {
       return {
         ok: false,
@@ -1183,7 +1191,7 @@ export class SceneRuntime implements MountedScene {
         measure: (id) => this.measure(id),
         canvasFrame: () => this.canvasFrame(),
       }),
-      ...pointerTargetActions({ locate: (id) => this.locatePointer(id) }),
+      ...pointerTargetActions({ locate: (id, verb) => this.locatePointer(id, verb) }),
     ];
   }
 

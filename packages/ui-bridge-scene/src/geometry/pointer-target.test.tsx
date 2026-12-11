@@ -1156,4 +1156,26 @@ describe('pointerTargetFor — R3F would deliver the click elsewhere first', () 
       through: 'pane',
     });
   });
+
+  it("the read action's verb names whose handlers count; with none, any verb's do; an unknown verb is refused", async () => {
+    const r = await rigged(
+      <>
+        <Pane name="glass" onPointerOver={noop} />
+        {BEHIND}
+      </>
+    );
+    const read = (params: Record<string, unknown>) =>
+      invoke(r.m, 'scene:rig', 'pointerTarget', { entityId: 'behind', ...params });
+    expect((await read({ verb: 'click' })).success).toBe(true);
+    const hover = await read({ verb: 'hover' });
+    const verbless = await read({});
+    const unknown = await read({ verb: 'tap' });
+    expect([hover.success, hover.code, verbless.success, verbless.code]).toEqual([
+      false,
+      'entity_intercepted',
+      false,
+      'entity_intercepted',
+    ]);
+    expect([unknown.success, unknown.code]).toEqual([false, 'invalid_params']);
+  });
 });
