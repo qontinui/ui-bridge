@@ -156,9 +156,9 @@ export const MUTANTS = {
     ],
     suite: 'unit',
     requiredFile: 'src/geometry/pointer-target.test.tsx',
-    // The case where the entity's own object in front of its surface carries
-    // no handler, so its first receiver is a shared ancestor: walked past as
-    // another object's, it would be refused.
+    // The case where R3F calls a shared ancestor's handler through the
+    // entity's own object in front of its surface (a handler-less hit-box):
+    // walked past as another object's, it would be refused.
     kills: [
       "pointerTargetFor — R3F would deliver the click elsewhere first 22 control: takes the centre when the entity's own handler-less invisible hit-box is in front of its surface, under a root group carrying onClick",
     ],

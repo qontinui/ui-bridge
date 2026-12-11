@@ -124,13 +124,14 @@ const TIE = 1e-9;
  * no surface filter. The entity's own hit is the visibility rule's
  * (`castThrough`, on the camera's layers). The hits in front of it are walked
  * nearest first:
- * - a hit on the entity's own object (within `root`, not drawn elsewhere),
- *   such as its own invisible hit-area, ends the walk with no interception:
- *   whatever R3F calls first, it calls it for the entity, as it would at the
- *   entity's surface;
- * - a hit on any other object with no receiver ({@link r3fReceiverFor}) is
- *   passed over, since R3F calls nothing for it;
- * - a hit on any other object with a receiver decides: the entity's own
+ * - a hit with no receiver ({@link r3fReceiverFor}) on its chain is passed
+ *   over, whoever's object it met, since R3F calls nothing for it;
+ * - a hit with a receiver on the entity's own object (within `root`, not
+ *   drawn elsewhere), such as its own invisible hit-area, ends the walk with
+ *   no interception: R3F's first call is then made with `e.object` the
+ *   entity's own object, as it would be at the entity's surface, even when
+ *   the receiver is a shared ancestor;
+ * - a hit with a receiver on any other object decides: the entity's own
  *   receiver (within `root` and not drawn elsewhere, such as its own handler
  *   around a nested `gpuDriven` child) is no interception, anyone else's is,
  *   named by that receiver and the hit's object.
@@ -160,13 +161,13 @@ export function interceptorAt(
   for (const hit of rays.r3f.intersectObject(ctx.scene, true)) {
     if (hit.distance > own.distance + tie) break;
     const level = hit.distance >= own.distance - tie;
+    const receiver = r3fReceiverFor(hit.object, verb);
+    if (!receiver) continue;
     const ownObject = isWithin(hit.object, root) && !ctx.drawnElsewhere(hit.object); // MUTATION-SITE: pointer-interceptor-own-hit
     if (ownObject) {
       if (level) continue;
       return null;
     }
-    const receiver = r3fReceiverFor(hit.object, verb);
-    if (!receiver) continue;
     const receiverWithin = isWithin(receiver, root); // MUTATION-SITE: pointer-interceptor
     const receiverDrawnHere = !ctx.drawnElsewhere(receiver); // MUTATION-SITE: pointer-interceptor-gpu-owned
     if (receiverWithin && receiverDrawnHere) {

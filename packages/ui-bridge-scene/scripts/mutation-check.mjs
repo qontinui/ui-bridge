@@ -15,8 +15,9 @@
  *   counts as the entity's own even when it is drawn elsewhere. Must fail
  *   the same file's case 23, a nested gpuDriven child's own onClick.
  * - `pointer-interceptor-own-hit` (by hand): a hit on the entity's own object
- *   in front of its surface no longer ends the walk. Must fail the same
- *   file's case 22, an own handler-less hit-box under a shared handler.
+ *   that R3F calls a handler for, in front of its surface, no longer ends the
+ *   walk. Must fail the same file's case 22, an own handler-less hit-box
+ *   whose chain reaches a shared handler.
  * - `readback-ablation` (Scene Bridge `smoke`): the readback's ablation render
  *   no longer hides the entity. Must fail src/readback.smoke.test.ts's S-2 and
  *   S-3 "drew in its region" cases, S-6's flicker case and S-7, on every leg.
