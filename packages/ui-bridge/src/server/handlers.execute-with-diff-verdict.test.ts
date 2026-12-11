@@ -116,8 +116,7 @@ describe('direct executeWithDiff · a cited snapshot reaches the stale-snapshot 
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    const executor = new DefaultActionExecutor(registry);
-    handlers = createHandlers(registry as unknown as RegistryLike, executor as never);
+    handlers = createHandlers(registry, new DefaultActionExecutor(registry));
   });
 
   afterEach(() => {

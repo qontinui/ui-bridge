@@ -71,11 +71,11 @@ type Door = 'executor' | 'relay';
 
 /** Each SDK door, reached the way a caller reaches it, with the same request. */
 const DOORS: Record<Door, (id: string, request: Record<string, unknown>) => Promise<Outcome>> = {
-  executor: async (id, request) =>
-    (await new DefaultActionExecutor(getGlobalRegistry()).executeAction(
-      id,
-      request as never
-    )) as unknown as Outcome,
+  // Spread into a fresh object: the executor's ActionResponse is a closed
+  // interface, and a fresh object literal is what carries the index signature.
+  executor: async (id, request) => ({
+    ...(await new DefaultActionExecutor(getGlobalRegistry()).executeAction(id, request as never)),
+  }),
   relay: async (id, request) =>
     (await executeCommand('executeElementAction', { id, request }, emptyBridge)) as Outcome,
 };
