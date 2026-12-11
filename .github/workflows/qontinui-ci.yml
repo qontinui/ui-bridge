@@ -107,9 +107,18 @@ jobs:
     # coord-pools: [self-hosted, Linux, X64, ram-16g] | [ubuntu-24.04]
     runs-on: ${{ fromJSON(github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (vars.UIBRIDGE_CI_LINUX_LANE == 'self-hosted' && '["self-hosted","Linux","X64","ram-16g"]' || needs.route.outputs.labels) || '["ubuntu-24.04"]') }}
     # Backstop for a hung job: on the pool it would hold one of six
-    # registrations for the 360-minute default (slowest seen 2026-11-03:
-    # 7.3 min hosted, 10.8 min pool).
-    timeout-minutes: 30
+    # registrations for the 360-minute default. Sized 2026-12-11 against the
+    # 40 most recent first attempts on the pool (main push runs started
+    # 2026-12-07T14:28Z to 2026-12-11T17:17Z; started_at..completed_at, queue
+    # time excluded): median 9.5 min, p95 26.5 (inclusive linear
+    # interpolation), max 30.4 - censored: the old 30-minute bound cancelled
+    # jobs 150155459439 (30m25s) and 149967124930 (30m20s). 150155459439 was
+    # cut 5.5 min into Test, which took 9.9 min in job 150057745901, so its
+    # uncensored runtime is ~35 min.
+    # Every step slows together on loaded runs (host load, not suite growth),
+    # so 75 is ~2.1x that loaded tail. A false timeout costs a whole candidate
+    # cycle, a later one only a slot.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       # SELF-HOSTED ONLY: a HOME, XDG dirs and TMPDIR of the job's own (every
