@@ -131,6 +131,45 @@ export interface EntityRegistration {
    * `pick` and the click recorder pass through it to the next surface.
    */
   gpuDriven?: boolean;
+  /**
+   * Called with the entity's id when a later registration of the same id
+   * replaces this one, once the replacing entity and its element row are
+   * registered. Core emits `element:registered` inside that row's
+   * registration, and a listener there that registers the id again replaces
+   * the replacement first: that one's callback is then called before this
+   * one, which reads the listener's entity. It is called too when the
+   * replacement's registration throws after this entity was removed, or when
+   * this entity's own removal throws (a throwing core `onEvent` hook, for
+   * one), before `registerEntity` rethrows. Never called when the entity is
+   * unregistered. Re-registering
+   * the same id replaces the entity, so it is also called when the same caller
+   * re-registers it: pass it only where a replacement should be heard. What it
+   * throws is logged with `console.error` and goes no further: the replacing
+   * entity stays registered, and the caller of `registerEntity` never sees the
+   * error. A callback that registers the id again replaces the replacement,
+   * whose own callback is then called in turn. One `registerEntity` call and
+   * every call nested in it replace at most `MAX_HOLDERS_REPLACED` (16)
+   * holders of an id between them, so a callback or a registry listener that
+   * registers the id again on every replacement stops there: the call that
+   * would replace one more calls this for each holder it removed and throws
+   * without registering its entity, and the id stays with the holder
+   * registered last. A throw inside a callback is logged as any callback's
+   * throw. `useGltfEntities` passes one with each auto
+   * entity, so its result reports an id a declared entity takes after the
+   * walk, as it reports one the walk finds taken.
+   */
+  onDisplaced?: (id: string) => void;
+  /**
+   * Who registered the entity: any object, compared by identity. The runtime
+   * keeps it to itself: no read returns it, so a registration built from what
+   * the runtime serves cannot carry it. Code that registered an entity asks
+   * `entityHeldBy(id, owner)` before it removes the id, so it removes only an
+   * entity it registered. Another registration under the same id, even with
+   * the same object, carries its own `owner` or none. `useGltfEntities`
+   * registers each walk's entities under one new owner, and its cleanup
+   * removes only what that owner still holds.
+   */
+  owner?: object;
 }
 
 interface EntityRecord extends Omit<EntityRegistration, 'state'> {
@@ -148,8 +187,8 @@ interface EntityRecord extends Omit<EntityRegistration, 'state'> {
    * `useSceneEntity`'s passes
    * `unregisterEntity` the object it registered, and with it
    * `unregisterEntity` removes nothing while the id holds another object;
-   * `useGltfEntities`' calls `unregisterEntity(id)` only while the id holds
-   * the object it registered, with `registration: 'auto'`.
+   * `useGltfEntities`' calls `unregisterEntity(id)` only while
+   * `entityHeldBy(id, owner)` answers true for its walk's `owner`.
    */
   geometry: () => GeometryReading;
 }
@@ -173,6 +212,19 @@ const VISIBILITY_METHOD: Record<EntityMeasurement['sampled'], SceneVisibilityMet
 
 /** One frame at 60 fps, the step `advance` takes, in seconds. */
 export const FRAME_SECONDS = 1 / 60;
+
+/**
+ * The most holders of one id that one `registerEntity` call and every call
+ * nested in it replace between them. A holder past the first was registered
+ * under the id by code its predecessor's replacement ran: a core
+ * `element:unregistered` listener, the predecessor's `onDisplaced`, or an
+ * `element:registered` listener inside the predecessor's own row
+ * registration, which replaces the predecessor before it is heard. Code
+ * that does that on every replacement would never let the id go free, and one
+ * total over the whole nest bounds the two together, which separate bounds
+ * would multiply.
+ */
+const MAX_HOLDERS_REPLACED = 16;
 
 /**
  * The measurements of one read batch: the context they are measured against
@@ -208,6 +260,11 @@ export class SceneRuntime implements MountedScene {
   private readonly world: () => SceneWorldClock | undefined;
   private readonly entities = new Map<string, EntityRecord>();
   private readonly byObject = new WeakMap<Object3D, string>();
+  /**
+   * For each id a `registerEntity` call is replacing, how many such calls are
+   * on the stack and how many holders they have replaced between them.
+   */
+  private readonly replacing = new Map<string, { calls: number; replaced: number }>();
   private readonly extensions = new Map<string, SceneExtension>();
   /** Each auto-registration source's refusals, keyed by the source. */
   private readonly registrationIssues = new Map<object, readonly SceneRegistrationRefusal[]>();
@@ -427,18 +484,59 @@ export class SceneRuntime implements MountedScene {
   // ----------------------------------------------------------------- entities
 
   /**
-   * Register an entity and its element row. Re-registering an id replaces it.
-   * The cleanups of the package's two registering hooks check what the id
-   * holds before they remove it. `useSceneEntity`'s passes `unregisterEntity`
-   * the object it registered, and with it `unregisterEntity` removes nothing
-   * while the id holds another object; `useGltfEntities`' calls
-   * `unregisterEntity(id)` only while the id holds the object it registered,
-   * with `registration: 'auto'`. `useSceneEntity`'s state effect passes
-   * `setEntityState` the same object, which then changes nothing while the id
-   * holds another.
+   * Register an entity and its element row. Re-registering an id replaces it,
+   * and then calls the replaced registration's `onDisplaced`, once the new one
+   * and its row are registered, so code in it that reads the runtime or the
+   * registry sees the replacement, unless an `element:registered` listener
+   * registered the id again inside the replacement's row registration: that
+   * replaces the replacement first, whose callback is called before this
+   * one's, and the runtime then holds the listener's entity. If registering
+   * `entity` throws, or a holder's removal does, the holders already removed
+   * are still heard before the error is rethrown. Core emits `element:unregistered` inside
+   * the replaced entity's removal, and a listener there can register the id
+   * again before it is free. That holder is replaced too, and its
+   * `onDisplaced` is called after the first one's. Each call is isolated as
+   * core isolates each event listener: what it throws is logged with
+   * `console.error` and never rethrown, so a callback's throw neither undoes
+   * the replacement nor escapes this call. A callback that registers the id
+   * again nests a call to this inside it. This call and every call nested in
+   * it replace at most `MAX_HOLDERS_REPLACED` (16) holders of the id between
+   * them. The call that finds the id held once they have calls the callbacks
+   * of the holders it removed and throws without registering its entity, and
+   * the id stays with the holder registered last; inside a callback, that
+   * throw is logged. The cleanups
+   * of the package's two registering hooks check what the id holds before
+   * they remove it. `useSceneEntity`'s
+   * passes `unregisterEntity` the object it registered, and with it
+   * `unregisterEntity` removes nothing while the id holds another object;
+   * `useGltfEntities`' calls `unregisterEntity(id)` only while
+   * `entityHeldBy(id, owner)` answers true for its walk's `owner`.
+   * `useSceneEntity`'s state effect passes `setEntityState` the same object,
+   * which then changes nothing while the id holds another.
    */
   registerEntity(entity: EntityRegistration): string {
-    if (this.entities.has(entity.id)) this.unregisterEntity(entity.id);
+    const episode = this.replacing.get(entity.id) ?? { calls: 0, replaced: 0 };
+    this.replacing.set(entity.id, episode);
+    episode.calls += 1;
+    try {
+      const displaced = this.removeHolders(entity.id, episode);
+      try {
+        return this.addEntity(entity);
+      } finally {
+        // Heard even when the registration throws: the holders are gone.
+        this.notifyDisplaced(displaced, entity.id);
+      }
+    } finally {
+      episode.calls -= 1;
+      if (episode.calls === 0) this.replacing.delete(entity.id);
+    }
+  }
+
+  /**
+   * Register `entity` and its element row under an id no entity holds, and
+   * return the row's element id. `registerEntity` frees the id first.
+   */
+  private addEntity(entity: EntityRegistration): string {
     const elementId = entityElementId(this.sceneId, entity.id);
     const { state, ...registration } = entity;
     const geometry = (): GeometryReading => this.reading(entity.id);
@@ -466,23 +564,80 @@ export class SceneRuntime implements MountedScene {
         },
       ])
     );
-    this.registry.registerElement(elementId, this.host, {
-      type: 'custom',
-      label: entity.label,
-      // Passed raw, as `label` is: core scrubs it by the host's verdict
-      // wherever it leaves the registry (D12).
-      entityKind: entity.kind,
-      // No `actions`: with a `pointerTarget` reader, core advertises the six
-      // pointer verbs on the row.
-      customActions,
-      category: 'interactive',
-      ownedByComponent: this.componentId,
-      geometry,
-      pointerTarget: (verb) => this.pointerTarget(entity.id, verb),
-    });
-    if (record.stored) this.applyEnabled(record);
-    this.publishElementIds();
+    // Published even when core throws (a throwing onEvent hook): the row may be in.
+    try {
+      this.registry.registerElement(elementId, this.host, {
+        type: 'custom',
+        label: entity.label,
+        // Passed raw, as `label` is: core scrubs it by the host's verdict
+        // wherever it leaves the registry (D12).
+        entityKind: entity.kind,
+        // No `actions`: with a `pointerTarget` reader, core advertises the six
+        // pointer verbs on the row.
+        customActions,
+        category: 'interactive',
+        ownedByComponent: this.componentId,
+        geometry,
+        pointerTarget: (verb) => this.pointerTarget(entity.id, verb),
+      });
+      if (record.stored) this.applyEnabled(record);
+    } finally {
+      this.publishElementIds();
+    }
     return elementId;
+  }
+
+  /**
+   * Remove each entity that holds `id` until the id is free, and return them in
+   * the order they were removed, for `registerEntity` to notify once its
+   * replacement is registered. A listener of a removal can register the id
+   * again, so this removes holders until `episode`, the count this call shares
+   * with the `registerEntity` calls it is nested in, reaches
+   * `MAX_HOLDERS_REPLACED`. If the id is held after that, it calls the
+   * `onDisplaced` of the holders it removed and throws, leaving the id with
+   * its newest holder. A holder's removal that throws (a throwing core
+   * `onEvent` hook, for one) has already taken it out of the runtime, so this
+   * then calls the callbacks of every holder removed so far, that one
+   * included, and rethrows.
+   */
+  private removeHolders(id: string, episode: { replaced: number }): EntityRecord[] {
+    const removed: EntityRecord[] = [];
+    for (let held = this.entities.get(id); held; held = this.entities.get(id)) {
+      if (episode.replaced === MAX_HOLDERS_REPLACED) {
+        this.notifyDisplaced(removed, id);
+        throw new Error(
+          `Entity "${id}" in scene "${this.sceneId}" was registered again each time it was replaced, ${MAX_HOLDERS_REPLACED} times in one registerEntity call and the calls nested in it, so registerEntity did not replace it`
+        );
+      }
+      episode.replaced += 1;
+      removed.push(held);
+      try {
+        this.unregisterEntity(id);
+      } catch (error) {
+        this.notifyDisplaced(removed, id);
+        throw error;
+      }
+    }
+    return removed;
+  }
+
+  /**
+   * Call the `onDisplaced` of each of `records`, holders of `id` in the order
+   * they were replaced. What one throws is logged, as core logs a throwing
+   * event listener, and the rest are still called.
+   */
+  private notifyDisplaced(records: readonly EntityRecord[], id: string): void {
+    for (const record of records) {
+      if (!record.onDisplaced) continue;
+      try {
+        record.onDisplaced(id);
+      } catch (error) {
+        console.error(
+          `[ui-bridge-scene] Error in onDisplaced of entity "${id}" in scene "${this.sceneId}":`,
+          error
+        );
+      }
+    }
   }
 
   /**
@@ -550,11 +705,15 @@ export class SceneRuntime implements MountedScene {
     if (this.lastReadback?.entityId === id) this.lastReadback = null;
     this.invalidateMeasurements();
     this.idle?.signal.entitySetChanged();
-    this.registry.unregisterElement(record.elementId, undefined, undefined, {
-      skipRemountCache: true,
-      expectedGeometry: record.geometry,
-    });
-    this.publishElementIds();
+    // Published even when core throws (a throwing onEvent hook): the row is out.
+    try {
+      this.registry.unregisterElement(record.elementId, undefined, undefined, {
+        skipRemountCache: true,
+        expectedGeometry: record.geometry,
+      });
+    } finally {
+      this.publishElementIds();
+    }
   }
 
   /**
@@ -592,8 +751,24 @@ export class SceneRuntime implements MountedScene {
   }
 
   /**
-   * Record what auto-registration source `source` refused, replacing what it
-   * reported before; an empty list clears it. The scenes block serves every
+   * True when entity `id` is registered with `owner` as its
+   * `EntityRegistration.owner`, compared by identity; false when no entity has
+   * the id, or it has another owner or none, whatever `owner` is. An owner
+   * that is not an object or a function, such as `null` or one a JavaScript
+   * caller leaves out, counts as none. Code that registered an entity passes
+   * the owner it registered with, before it removes the id.
+   */
+  entityHeldBy(id: string, owner: object): boolean {
+    const held: unknown = this.entities.get(id)?.owner;
+    const isOwner = (typeof held === 'object' && held !== null) || typeof held === 'function';
+    return isOwner && held === owner;
+  }
+
+  /**
+   * Record the nodes auto-registration source `source` reports it does not
+   * hold, replacing what it reported before: those it refused, and those a
+   * later registration replaced (an id other code unregisters is not
+   * reported). An empty list clears it. The scenes block serves every
    * source's issues as `registrationIssues`, before its `shared_object` ones.
    */
   setRegistrationIssues(source: object, issues: readonly SceneRegistrationRefusal[]): void {

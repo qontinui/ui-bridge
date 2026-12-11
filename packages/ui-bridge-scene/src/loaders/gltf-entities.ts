@@ -63,9 +63,20 @@ export interface GltfEntitiesOptions {
 }
 
 export interface GltfEntitiesResult {
-  /** The entity ids this call registered, in walk order. */
+  /**
+   * The entity ids this call registered, in walk order, less those a later
+   * registration of the same id has replaced. An id that other code
+   * unregisters stays listed, also once the freed id is registered again:
+   * neither is a replacement, so neither is reported.
+   */
   entityIds: readonly string[];
-  /** What it refused, as the scene entry's `registrationIssues` also carries. */
+  /**
+   * What it refused. The scene entry's `registrationIssues` carries the same
+   * issues, grouped by source with any other source's. An id another
+   * registration takes after the walk joins them as `duplicate_entity_id`,
+   * appended here after the walk's own issues, and in `registrationIssues`
+   * after this hook's other issues, so not necessarily last there.
+   */
   issues: readonly SceneRegistrationRefusal[];
 }
 
@@ -169,10 +180,41 @@ function assertOptions(options: GltfEntitiesOptions): void {
   if (Array.isArray(options.actions)) assertReadOnly(options.actions);
 }
 
-/** What one walk registered: the public result plus the object behind each id. */
+/**
+ * What one walk registered: its result as it returned it, the object behind
+ * each id it registered that no later registration has taken, and the owner
+ * of its entities.
+ */
 export interface GltfEntitiesRegistration extends GltfEntitiesResult {
-  /** The object each registered id was registered with, for ownership at cleanup. */
+  /**
+   * The ids the walk registered that no registration took while it ran, in
+   * walk order. An id other code unregisters stays listed, also once the freed
+   * id is registered again. A take after
+   * the walk returns leaves this list as it is: it reaches `objects` and
+   * `onDisplaced`.
+   */
+  entityIds: readonly string[];
+  /**
+   * What the walk refused, then the ids taken while it registered, as it
+   * returned them. A take after the walk returns is not appended here: it
+   * reaches `onDisplaced`.
+   */
+  issues: readonly SceneRegistrationRefusal[];
+  /**
+   * The object behind each id the walk registered that no later registration
+   * has taken. An id another registration takes leaves the map, then or later.
+   * An id that other code unregisters stays, also once the freed id is
+   * registered again.
+   */
   objects: ReadonlyMap<string, Object3D>;
+  /**
+   * The `owner` each of the walk's entities was registered with: a new object
+   * for each walk, and the runtime returns no owner, so no other registration
+   * can carry it. The cleanup removes an id only while
+   * `runtime.entityHeldBy(id, owner)` answers true, so it leaves every entity
+   * another registration made, one on the same node included.
+   */
+  owner: object;
 }
 
 /** One node the walk will register, fully resolved before anything registers. */
@@ -182,6 +224,85 @@ interface PlannedEntity {
   label: string;
   object: Object3D;
   actions: readonly SceneEntityAction[];
+  /** The node's issue path, for the refusal that reports a later displacement. */
+  path: string | undefined;
+}
+
+/**
+ * The `duplicate_entity_id` refusal of the node at issue path `path` (when it
+ * has one) whose id `id` another entity holds: the walk finds it taken, or a
+ * registration takes it after the walk.
+ */
+function duplicateRefusal(id: string, path: string | undefined): SceneRegistrationRefusal {
+  const issue: SceneRegistrationRefusal = { code: 'duplicate_entity_id', id };
+  if (path !== undefined) issue.path = path;
+  return issue;
+}
+
+/**
+ * Register each planned node on `runtime` as an `auto` entity, in walk order,
+ * all under one new `owner`. Returns that owner and the object behind each id
+ * it registered that no registration has taken. It also returns the
+ * refusals of the ids that a synchronous registry listener took while this
+ * ran, before or after the loop registered them (core emits
+ * `element:registered` inside each registration). An id another registration
+ * takes after this returns leaves `objects`, and its refusal goes to
+ * `onDisplaced`.
+ */
+function registerPlanned(
+  runtime: SceneRuntime,
+  planned: readonly PlannedEntity[],
+  onDisplaced: ((issue: SceneRegistrationRefusal) => void) | undefined
+): { objects: Map<string, Object3D>; taken: SceneRegistrationRefusal[]; owner: object } {
+  // An id another registration takes leaves `objects`. The walk reads its
+  // `entityIds` from `objects` when this returns, so they leave out an id taken
+  // while this runs; one taken later stays in them (the hook drops it from its
+  // own result).
+  const objects = new Map<string, Object3D>();
+  const owner = {};
+  const taken: SceneRegistrationRefusal[] = [];
+  let registering = true;
+  try {
+    for (const { path, ...entity } of planned) {
+      // Checked again: `registerEntity` would replace a holder registered since the plan.
+      if (runtime.hasEntity(entity.id)) {
+        taken.push(duplicateRefusal(entity.id, path));
+        continue;
+      }
+      // Set first: a listener can take the id inside its own registration.
+      objects.set(entity.id, entity.object);
+      runtime.registerEntity({
+        ...entity,
+        registration: 'auto',
+        owner,
+        onDisplaced: (id) => {
+          objects.delete(id);
+          const issue = duplicateRefusal(id, path);
+          if (registering) taken.push(issue);
+          else onDisplaced?.(issue);
+        },
+      });
+    }
+  } catch (error) {
+    // A registration threw (a throwing core onEvent hook): take back what this
+    // walk registered, so a throw leaves nothing of it, as a throw before the
+    // loop does. A removal that throws too is logged, and the first error wins.
+    for (const id of objects.keys()) {
+      if (!runtime.entityHeldBy(id, owner)) continue;
+      try {
+        runtime.unregisterEntity(id);
+      } catch (cleanup) {
+        console.error(
+          `[ui-bridge-scene] Error removing entity "${id}" after a failed walk:`,
+          cleanup
+        );
+      }
+    }
+    throw error;
+  } finally {
+    registering = false;
+  }
+  return { objects, taken, owner };
 }
 
 /**
@@ -192,11 +313,23 @@ interface PlannedEntity {
  * The walk resolves and validates every node first and registers only after,
  * so anything that throws (a bad option, a `select` or `actions` function, a
  * non-read action) leaves nothing registered.
+ *
+ * When a later registration of the same id replaces an entity this walk
+ * registered, the id leaves `objects`, and `onDisplaced` is called with the
+ * node's `duplicate_entity_id` refusal, the issue the walk gives a node whose
+ * id it finds taken. It is called only after this returns. Core emits
+ * `element:registered` inside each registration, so a synchronous registry
+ * listener can take an id while the walk is still registering: an id taken
+ * then, before or after the walk registers it, is reported in the returned
+ * `issues` after the walk's own, has used its `cap` slot, and is in neither
+ * `entityIds` nor `objects`. One taken before the walk registers it keeps its
+ * holder.
  */
 export function registerGltfEntities(
   runtime: SceneRuntime,
   root: Object3D,
-  options: GltfEntitiesOptions
+  options: GltfEntitiesOptions,
+  onDisplaced?: (issue: SceneRegistrationRefusal) => void
 ): GltfEntitiesRegistration {
   assertOptions(options);
   const cap = options.cap ?? DEFAULT_GLTF_ENTITY_CAP;
@@ -250,9 +383,7 @@ export function registerGltfEntities(
 
     // Checked before registering: `registerEntity` replaces an existing id.
     if (plannedIds.has(id) || runtime.hasEntity(id)) {
-      const issue: SceneRegistrationRefusal = { code: 'duplicate_entity_id', id };
-      if (issuePath !== undefined) issue.path = issuePath;
-      issues.push(issue);
+      issues.push(duplicateRefusal(id, issuePath));
       continue;
     }
     if (planned.length >= cap) {
@@ -275,44 +406,58 @@ export function registerGltfEntities(
       label: label === '' ? id : label,
       object,
       actions,
+      path: issuePath,
     });
     plannedIds.add(id);
   }
 
-  const objects = new Map<string, Object3D>();
-  for (const entity of planned) {
-    runtime.registerEntity({ ...entity, registration: 'auto' });
-    objects.set(entity.id, entity.object);
-  }
+  const { objects, taken, owner } = registerPlanned(runtime, planned, onDisplaced);
   if (overCap > 0) issues.push({ code: 'entity_cap_exceeded', count: overCap });
-  return { entityIds: planned.map((e) => e.id), issues, objects };
+  issues.push(...taken);
+  return { entityIds: [...objects.keys()], issues, objects, owner };
 }
 
 /**
- * Remove the entities a walk registered from `runtime`. An id is removed only
- * while the runtime still holds it as the SAME object, registered `auto`: an
- * id a declared entity has since taken over is left alone, wherever its object
- * lives, and a node moved out of the root after the walk is still removed.
+ * Remove the entities a walk registered from `runtime`: each id in `objects`
+ * that the runtime still holds under the walk's `owner` (`entityHeldBy`). Any
+ * other entity under the id is left alone, whoever registered it and on
+ * whichever object: a declared entity, or a later walk's entity on the same
+ * node, whether a registration replaced this walk's entity or other code
+ * unregistered it. A node moved out of the root after the walk is still
+ * removed.
  */
 export function unregisterGltfEntities(
   runtime: SceneRuntime,
   registration: GltfEntitiesRegistration
 ): void {
-  for (const [id, object] of registration.objects) {
-    const held = runtime.entityInfo(id);
-    if (held && held.object === object && held.registration === 'auto') {
+  // Every id is tried, so one removal that throws (a throwing core onEvent
+  // hook) leaves no other entity behind; the first error is rethrown.
+  let failed: { error: unknown } | null = null;
+  for (const id of registration.objects.keys()) {
+    if (!runtime.entityHeldBy(id, registration.owner)) continue;
+    try {
       runtime.unregisterEntity(id);
+    } catch (error) {
+      failed ??= { error };
     }
   }
+  if (failed) throw failed.error;
 }
 
 /**
  * Register the opted-in nodes of `root` (a loaded glTF's `scene`) with the
  * nearest `<SceneBridge>`. The walk runs once per `(root, assetId)`; `cap`,
- * `actions` and `select` are read at that walk. Unmounting, or a new root or
- * asset id, unregisters everything it registered. Returns what the last walk
- * registered and refused (empty before the first walk, or outside a
- * `<SceneBridge>`, or while `root` is nullish).
+ * `actions` and `select` are read at that walk. The hook's cleanup runs on
+ * unmount and whenever `root`, the asset id or the scene runtime changes, and
+ * unregisters the walk's entities that no other registration has taken.
+ * Returns what the last walk registered and refused (empty before the first
+ * walk, or outside a `<SceneBridge>`, or while `root` is nullish, which walks
+ * nothing). The result follows a later displacement until the hook's cleanup:
+ * an id another registration takes after the walk leaves `entityIds`, and its
+ * node's `duplicate_entity_id` issue is appended to `issues`, and to this
+ * hook's own issues within the scene entry's `registrationIssues`. An id that
+ * other code unregisters is not a replacement: it stays in `entityIds` until
+ * then, also once the freed id is registered again, and neither is reported.
  */
 export function useGltfEntities(
   root: Object3D | null | undefined,
@@ -332,13 +477,39 @@ export function useGltfEntities(
   useLayoutEffect(() => {
     if (!runtime || !root) return;
     const source = {};
-    const walked = registerGltfEntities(runtime, root, { ...box.current, assetId });
-    runtime.setRegistrationIssues(source, walked.issues);
-    store.set({ entityIds: walked.entityIds, issues: walked.issues });
+    // Cleared by the cleanup, so a displacement heard during or after it is
+    // not published. One heard while the cleanup removes the walk's entities
+    // (a listener registering a walked id the cleanup has not reached yet)
+    // would be overwritten by the cleanup's last two lines anyway, and one
+    // heard after a cleanup that threw partway is not this walk's.
+    let live = true;
+    let published: GltfEntitiesResult = EMPTY_RESULT;
+    const publish = (next: GltfEntitiesResult): void => {
+      published = next;
+      runtime.setRegistrationIssues(source, next.issues);
+      store.set(next);
+    };
+    // An id another registration takes after the walk leaves `entityIds`, and
+    // is reported as one the walk finds taken. This runs only after the walk
+    // returns, so only after its result is published below: an id taken while
+    // the walk is still registering is reported in `walked` instead.
+    const walked = registerGltfEntities(runtime, root, { ...box.current, assetId }, (issue) => {
+      if (!live) return;
+      publish({
+        entityIds: published.entityIds.filter((id) => id !== issue.id),
+        issues: [...published.issues, issue],
+      });
+    });
+    publish({ entityIds: walked.entityIds, issues: walked.issues });
     return () => {
-      unregisterGltfEntities(runtime, walked);
-      runtime.setRegistrationIssues(source, []);
-      store.set(EMPTY_RESULT);
+      live = false;
+      try {
+        unregisterGltfEntities(runtime, walked);
+      } finally {
+        // Cleared even when a removal throws, so no issue outlives its walk.
+        runtime.setRegistrationIssues(source, []);
+        store.set(EMPTY_RESULT);
+      }
     };
   }, [runtime, root, assetId, box, store]);
 
