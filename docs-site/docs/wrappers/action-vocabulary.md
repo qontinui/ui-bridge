@@ -211,8 +211,6 @@ Some actions exist on the wrapper-SDK side but the runner doesn't proxy them. Th
 | `query`            | Runner uses IPC — see `handle_query_selector`                                                                |
 | `getStateSnapshot` | Runner synthesizes from `getControlSnapshot` — see `handle_state_snapshot`                                   |
 | `getSpecs`         | Runner calls it via `sdk_request` directly from `handle_discover_and_cache`, not through the dispatch helper |
-| `inferStyleGuide`  | `POST /design/style-guide/infer` (0.56.0 or later); no runner caller yet                                     |
-| `diffDesignTokens` | `POST /design/tokens/drift` (0.56.0 or later); no runner caller yet                                          |
 | `compareDesigns`   | `POST /design/compare`; no runner caller yet                                                                 |
 | `styleFingerprint` | `POST /design/style-fingerprint`; no runner caller yet                                                       |
 
