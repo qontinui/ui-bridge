@@ -22,7 +22,7 @@ afterEach(() => {
 describe('find text predicate does not read through a redaction boundary', () => {
   function findIds(request: Record<string, unknown>): Promise<string[]> {
     const registry = getGlobalRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
     return handlers
       .find({ skipSettle: true, ...request })
       .then((res) => (res.data?.elements ?? []).map((e: { id: string }) => e.id));

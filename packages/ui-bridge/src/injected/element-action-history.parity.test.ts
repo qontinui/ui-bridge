@@ -57,7 +57,7 @@ beforeEach(async (ctx) => {
   expect(ctx.api.ready).toBe(true);
   const registry = getGlobalRegistry();
   ctx.handlers = booted.fenceHandlers(
-    createHandlers(registry, new DefaultActionExecutor(registry) as never)
+    createHandlers(registry, new DefaultActionExecutor(registry))
   );
 
   const pane = withBox(document.createElement('div'));

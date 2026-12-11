@@ -177,7 +177,7 @@ describe('direct executeWithDiff · timeline and declared states', () => {
 
 it('createHandlers inline: executeWithDiff answers an Observation-shaped timeline summary by default, and an expectStates miss is notEnteredWithinMs', async () => {
   const registry = new UIBridgeRegistry();
-  const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+  const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
   const host = document.createElement('div');
   document.body.appendChild(host);
   registry.registerState({ id: 'saved-toast', name: 'Saved toast', elements: [] });

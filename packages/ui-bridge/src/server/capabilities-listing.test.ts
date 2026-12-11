@@ -43,7 +43,7 @@ function advertised(listing: CapabilitiesResponse): string[] {
 async function serverListing(): Promise<CapabilitiesResponse> {
   const registry = new UIBridgeRegistry();
   // No idle detector: its debounced DOM scans would outlive this file's jsdom.
-  const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never, {
+  const handlers = createHandlers(registry, new DefaultActionExecutor(registry), {
     idleDetection: false,
   });
   const response = await handlers.getCapabilities();

@@ -66,7 +66,7 @@ const ARMS: Record<string, (req: FindRequest) => Promise<ArmAnswer>> = {
   },
   async server(req) {
     const registry = getGlobalRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
     const res = await handlers.find({ ...req, skipSettle: true });
     return res.success
       ? {

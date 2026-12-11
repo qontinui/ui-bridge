@@ -154,7 +154,7 @@ describe('injected execute("getRoutes")', () => {
 
   it('the in-process getRoutes answers the same builder (and the Next.js adapter is incomplete)', async () => {
     const registry = new UIBridgeRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never, {
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry), {
       navigationAdapter: createNextjsAdapter({ push: () => {} }),
     });
     expect(await handlers.getRoutes()).toMatchObject({
@@ -165,7 +165,7 @@ describe('injected execute("getRoutes")', () => {
         complete: false,
       },
     });
-    const bare = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    const bare = createHandlers(registry, new DefaultActionExecutor(registry));
     expect(await bare.getRoutes()).toMatchObject({
       success: true,
       data: {
@@ -277,7 +277,7 @@ describe('injected execute("navigateByAdapter")', () => {
     const navigateHandler = vi.fn();
     slots.navigateHandler = navigateHandler;
     const registry = new UIBridgeRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
     const pageNavigate = vi
       .spyOn(handlers, 'pageNavigate')
       .mockResolvedValue({ success: true, data: { url: '/settings' } as never, timestamp: 1 });

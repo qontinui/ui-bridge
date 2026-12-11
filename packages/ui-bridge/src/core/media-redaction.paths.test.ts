@@ -45,12 +45,12 @@ const PATHS: Record<string, () => Promise<string>> = {
   },
   async 'server find (materializeElements)'() {
     const registry = getGlobalRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
     return JSON.stringify(await handlers.find({ mediaOnly: true, skipSettle: true }));
   },
   async 'server getElement (materializeElements)'() {
     const registry = getGlobalRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
     const all = await Promise.all(
       registry.getAllMediaElements().map((e) => handlers.getElement(e.id))
     );

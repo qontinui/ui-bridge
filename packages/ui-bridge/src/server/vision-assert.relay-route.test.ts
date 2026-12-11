@@ -351,7 +351,7 @@ describe('POST /vision/assert through the in-process handlers', () => {
     register('card', 'Order #1', [0, 0, 100, 100]);
     register('badge', 'New', [80, 80, 40, 40]);
     const registry = getGlobalRegistry();
-    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never, {
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry), {
       networkMonitoring: false,
     });
 
