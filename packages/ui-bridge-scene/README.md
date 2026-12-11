@@ -641,16 +641,26 @@ them; a refusal never carries a hash:
 
 `readback_unavailable`'s `reason` is `context-lost` (a lost WebGL context, or a
 lost or destroyed WebGPU device, before or during the readback; a lost context
-reads back zeros, which would hash as `differs: false`), `render-failed` (the
-renderer threw drawing a target), `read-failed` (a read rejected, came back the
-wrong size, or read nothing), `no-drawing-buffer`, `scale-mismatch` (the
-drawing buffer is not the canvas at any one pixel ratio, so where the entity
-falls in it is not known), or the hash's own refusal (`sha256_unavailable`
-where there is no `crypto.subtle`). Its fields also name the `entityId` and
-the `renderer`. A read on a WebGPU device being lost can fail before the device
-reads lost, so after a render or read failed the readback waits for the loss,
-up to one second: a loss inside that bound reads `context-lost`, and
-`render-failed` or `read-failed` means no loss was seen by then.
+reads back zeros, which would hash as `differs: false`), `loss-unsettled` (a
+WebGPU render or read failed and no device loss was reported by the end of the
+wait below, so whether the device is lost is unknown), `render-failed` (a WebGL
+renderer threw drawing a target, its context not lost), `read-failed` (a WebGL
+read rejected, came back the wrong size, or read nothing, its context not
+lost), `no-drawing-buffer`, `scale-mismatch` (the drawing buffer is not the
+canvas at any one pixel ratio, so where the entity falls in it is not known),
+or the hash's own refusal (`sha256_unavailable` where there is no
+`crypto.subtle`). Its fields also name the `entityId` and the `renderer`.
+
+A read on a WebGPU device being lost can fail before the device reads lost, and
+how long the browser takes to report the loss depends on the host's load (a
+starved host took 5125 ms). So after a WebGPU render or read failed, the
+readback waits for the loss report until it comes (`context-lost`), the
+action's caller abandons it (`timeoutMs`, or the caller's own signal), or
+10 000 ms pass when there is no `timeoutMs`. A wait that ends with no report is
+refused `loss-unsettled`, never as the failure's own name, with `failure`
+(`'render'` or `'read'`), `waitedMs` (how long the report was waited for, in
+milliseconds) and `ended` (`'ceiling'` or `'aborted'`). A WebGL context reads
+lost at once, so a WebGL failure is never waited on and keeps its own name.
 
 ### Recording a scene
 

@@ -32,7 +32,7 @@ import type {
   SceneReadback,
   ScreenRect,
 } from '../types';
-import { LOSS_SETTLE_MS, readbackDriver } from './gpu';
+import { readbackDriver } from './gpu';
 import { drawnHealth } from './health';
 import { readback, readbackAvailable, type ReadbackRequest } from './readback';
 
@@ -406,11 +406,32 @@ function runs(log: readonly string[]): string[] {
   return log.filter((entry, i) => entry !== log[i - 1]);
 }
 
+/** How many `abort` listeners are on `signal` now, counted from here on. */
+function abortListeners(signal: AbortSignal): () => number {
+  let count = 0;
+  const add = signal.addEventListener.bind(signal);
+  const remove = signal.removeEventListener.bind(signal);
+  const counted = new Set<unknown>();
+  signal.addEventListener = ((type: string, listener: unknown, options?: unknown) => {
+    if (type === 'abort' && !counted.has(listener)) {
+      counted.add(listener);
+      count++;
+    }
+    add(type, listener as EventListener, options as AddEventListenerOptions);
+  }) as AbortSignal['addEventListener'];
+  signal.removeEventListener = ((type: string, listener: unknown, options?: unknown) => {
+    if (type === 'abort' && counted.delete(listener)) count--;
+    remove(type, listener as EventListener, options as EventListenerOptions);
+  }) as AbortSignal['removeEventListener'];
+  return () => count;
+}
+
 /**
- * `run()` to its end under fake timers, the clock advanced past
- * LOSS_SETTLE_MS: a WebGPU readback whose render or read failed waits that
- * long for its device's `lost` before naming the failure (`gpu.ts`), and a
- * test of the name it gives need not wait in real time.
+ * `run()` to its end under fake timers, the clock advanced 10 000 ms, the
+ * ceiling on the wait (`gpu.ts`, LOSS_REPORT_CEILING_MS): a WebGPU readback
+ * whose render or read failed waits that long for its device's `lost` before
+ * answering `loss-unsettled`, and a test of its answer need not wait in real
+ * time. The literal, not the constant, so a changed ceiling fails here.
  */
 async function pastLossWait<T>(run: () => Promise<T>): Promise<T> {
   vi.useFakeTimers();
@@ -419,7 +440,7 @@ async function pastLossWait<T>(run: () => Promise<T>): Promise<T> {
     // Handled here, so a rejection during the advance is not reported
     // unhandled; the caller still receives it below.
     outcome.catch(() => {});
-    await vi.advanceTimersByTimeAsync(LOSS_SETTLE_MS);
+    await vi.advanceTimersByTimeAsync(10_000);
     return await outcome;
   } finally {
     vi.useRealTimers();
@@ -558,15 +579,26 @@ describe.each(LEGS)('readback on a %s', (_name, make) => {
     expect(reading.sha256).toBe(await sha(image(hues[0])));
   });
 
-  it('refuses render-failed when a render throws, restoring the entity and the renderer', async () => {
+  it('refuses render-failed (on WebGPU, loss-unsettled at the ceiling) when a render throws, restoring the entity and the renderer', async () => {
     const entity = new Object3D();
     const gl = make(entity);
     gl.throwOnRender = 1;
-    await expect(pastLossWait(() => readback(request(gl)))).rejects.toMatchObject({
-      code: 'readback_unavailable',
-      reason: 'render-failed',
-      message: "the readback's render failed: render 1 failed",
-    });
+    await expect(pastLossWait(() => readback(request(gl)))).rejects.toMatchObject(
+      gl instanceof FakeWebGPU
+        ? {
+            code: 'readback_unavailable',
+            reason: 'loss-unsettled',
+            failure: 'render',
+            waitedMs: 10000,
+            ended: 'ceiling',
+            message: expect.stringContaining("the readback's render failed: render 1 failed"),
+          }
+        : {
+            code: 'readback_unavailable',
+            reason: 'render-failed',
+            message: "the readback's render failed: render 1 failed",
+          }
+    );
     expect([entity.visible, gl.getRenderTarget(), gl.autoClear, gl.autoClearColor]).toEqual([
       true,
       null,
@@ -638,7 +670,7 @@ type Ending = [
   name: string,
   make: (e: Object3D) => FakeRenderer,
   arrange: (gl: FakeRenderer) => void,
-  reason: 'none' | 'render-failed' | 'context-lost' | 'read-failed',
+  reason: 'none' | 'render-failed' | 'context-lost' | 'read-failed' | 'loss-unsettled',
 ];
 
 /** Every way a readback ends, each on the renderers it applies to. */
@@ -646,12 +678,14 @@ const ENDINGS: Ending[] = [
   ...LEGS.flatMap(([leg, make]): Ending[] => [
     [`${leg}, a reading`, make, () => {}, 'none'],
     [
-      `${leg}, render-failed`,
+      leg === 'WebGPURenderer (WebGPU)'
+        ? `${leg}, loss-unsettled: a render that throws`
+        : `${leg}, render-failed`,
       make,
       (gl) => {
         gl.throwOnRender = 1;
       },
-      'render-failed',
+      leg === 'WebGPURenderer (WebGPU)' ? 'loss-unsettled' : 'render-failed',
     ],
     [
       `${leg}, context-lost after the reads were issued`,
@@ -674,12 +708,12 @@ const ENDINGS: Ending[] = [
     'read-failed',
   ],
   [
-    'WebGPURenderer (WebGPU), read-failed: a read that rejects',
+    'WebGPURenderer (WebGPU), loss-unsettled: a read that rejects',
     (e) => new FakeWebGPU(e),
     (gl) => {
       (gl as FakeWebGPU).reads = 'reject';
     },
-    'read-failed',
+    'loss-unsettled',
   ],
 ];
 
@@ -770,21 +804,27 @@ describe('reads that come back empty or wrong', () => {
     });
   });
 
-  it('refuses a WebGPU read that rejects (read-failed)', async () => {
+  it('refuses a WebGPU read that rejects (loss-unsettled at the ceiling, failure read)', async () => {
     const gl = new FakeWebGPU(new Object3D());
     gl.reads = 'reject';
     await expect(pastLossWait(() => readback(request(gl)))).rejects.toMatchObject({
       code: 'readback_unavailable',
-      reason: 'read-failed',
+      reason: 'loss-unsettled',
+      failure: 'read',
+      waitedMs: 10000,
+      ended: 'ceiling',
     });
   });
 
-  it('refuses a WebGPU read of the wrong length (read-failed)', async () => {
+  it('refuses a WebGPU read of the wrong length (loss-unsettled at the ceiling, failure read)', async () => {
     const gl = new FakeWebGPU(new Object3D());
     gl.reads = 'short';
     await expect(pastLossWait(() => readback(request(gl)))).rejects.toMatchObject({
       code: 'readback_unavailable',
-      reason: 'read-failed',
+      reason: 'loss-unsettled',
+      failure: 'read',
+      waitedMs: 10000,
+      ended: 'ceiling',
     });
   });
 
@@ -804,8 +844,10 @@ describe('reads that come back empty or wrong', () => {
 
 describe('a WebGPU render or read that fails before its device reads lost', () => {
   // On a device being destroyed, a read rejects before the device's `lost`
-  // promise settles (gpu.ts, LOSS_SETTLE_MS). The fake's reads settle a task
-  // after they are issued, at fake time 0; the readback then waits.
+  // promise settles (gpu.ts, LOSS_REPORT_CEILING_MS). The fake's reads settle
+  // a task after they are issued, at fake time 0; the readback then waits,
+  // until the loss is reported, the caller aborts, or 10 000 ms pass. Times
+  // are literal, so a changed ceiling fails here.
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -814,9 +856,9 @@ describe('a WebGPU render or read that fails before its device reads lost', () =
   });
 
   /** Start a readback on `gl`; `state()` is `pending` until it ends, then what it answered or threw. */
-  function start(gl: FakeRenderer) {
+  function start(gl: FakeRenderer, signal?: AbortSignal) {
     let state: unknown = 'pending';
-    const done = readback(request(gl)).then(
+    const done = readback(request(gl, { signal })).then(
       (value) => {
         state = value;
       },
@@ -833,24 +875,25 @@ describe('a WebGPU render or read that fails before its device reads lost', () =
       (gl: FakeWebGPU) => {
         gl.reads = 'reject';
       },
-      'read-failed',
+      'the pixel read failed: mapAsync: the device is lost',
     ],
     [
       'a render that throws',
       (gl: FakeWebGPU) => {
         gl.throwOnRender = 1;
       },
-      'render-failed',
+      "the readback's render failed: render 1 failed",
     ],
   ] as const;
 
   it.each(FAILURES)(
-    'reads context-lost when, after %s, the device reads lost inside LOSS_SETTLE_MS',
+    '(a) reads context-lost when, after %s, the device reports lost at 5125 ms',
     async (_name, arrange) => {
       const gl = new FakeWebGPU(new Object3D());
       arrange(gl);
       const run = start(gl);
-      await vi.advanceTimersByTimeAsync(LOSS_SETTLE_MS - 1);
+      // 5125 ms: the loss report measured on a starved host (finding 69c8d879).
+      await vi.advanceTimersByTimeAsync(5125);
       expect(run.state()).toBe('pending');
       gl.loseDevice({ reason: 'destroyed', message: 'gone' });
       await run.done;
@@ -859,20 +902,174 @@ describe('a WebGPU render or read that fails before its device reads lost', () =
         reason: 'context-lost',
         message: 'the WebGPU device is lost (destroyed: gone): its pixels cannot be read',
       });
-      // The bound's timer was cleared when `lost` won.
+      // The ceiling's timer was cleared when `lost` won.
       expect(vi.getTimerCount()).toBe(0);
     }
   );
 
   it.each(FAILURES)(
-    'names %s as itself once LOSS_SETTLE_MS has passed with the device never reading lost',
-    async (_name, arrange, reason) => {
+    '(b) is still waiting at 9999 ms when, after %s, the device never reports lost',
+    async (_name, arrange) => {
       const gl = new FakeWebGPU(new Object3D());
       arrange(gl);
       const run = start(gl);
-      await vi.advanceTimersByTimeAsync(LOSS_SETTLE_MS - 1);
+      await vi.advanceTimersByTimeAsync(9999);
+      expect(run.state()).toBe('pending');
+      // The ceiling's timer is the one still armed.
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await run.done;
+    }
+  );
+
+  it.each(FAILURES)(
+    '(c) refuses loss-unsettled at 10000 ms when, after %s, the device never reports lost',
+    async (_name, arrange, failureText) => {
+      const gl = new FakeWebGPU(new Object3D());
+      arrange(gl);
+      const run = start(gl);
+      await vi.advanceTimersByTimeAsync(9999);
       expect(run.state()).toBe('pending');
       await vi.advanceTimersByTimeAsync(1);
+      await run.done;
+      expect(run.state()).toMatchObject({
+        code: 'readback_unavailable',
+        reason: 'loss-unsettled',
+        failure: gl.throwOnRender === 1 ? 'render' : 'read',
+        waitedMs: 10000,
+        ended: 'ceiling',
+        message: expect.stringContaining(failureText),
+      });
+      expect((run.state() as Error).message).toContain('10000 ms');
+      expect((run.state() as Error).message).toContain('is unknown');
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  );
+
+  it.each(FAILURES)(
+    '(d) ends the wait at once with ended aborted when the caller aborts at 3000 ms after %s',
+    async (_name, arrange, failureText) => {
+      const gl = new FakeWebGPU(new Object3D());
+      arrange(gl);
+      const caller = new AbortController();
+      const listeners = abortListeners(caller.signal);
+      const run = start(gl, caller.signal);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(run.state()).toBe('pending');
+      expect(listeners()).toBe(1);
+      caller.abort();
+      await run.done;
+      expect(run.state()).toMatchObject({
+        code: 'readback_unavailable',
+        reason: 'loss-unsettled',
+        failure: gl.throwOnRender === 1 ? 'render' : 'read',
+        waitedMs: 3000,
+        ended: 'aborted',
+        message: expect.stringContaining(failureText),
+      });
+      // No ceiling timer and no abort listener is left behind.
+      expect(vi.getTimerCount()).toBe(0);
+      expect(listeners()).toBe(0);
+    }
+  );
+
+  it.each(FAILURES)(
+    "(d') ends at once with ended aborted and waitedMs 0 when the caller aborted before %s was seen",
+    async (_name, arrange) => {
+      const gl = new FakeWebGPU(new Object3D());
+      arrange(gl);
+      const caller = new AbortController();
+      const listeners = abortListeners(caller.signal);
+      // The abort fires during the readback's first render, before any
+      // failure is seen: its event will not fire again.
+      gl.onRender = (index) => {
+        if (index === 0) caller.abort();
+      };
+      const run = start(gl, caller.signal);
+      // The fake's reads settle at fake time 0; nothing is waited for after.
+      await vi.advanceTimersByTimeAsync(0);
+      await run.done;
+      expect(run.state()).toMatchObject({
+        code: 'readback_unavailable',
+        reason: 'loss-unsettled',
+        failure: gl.throwOnRender === 1 ? 'render' : 'read',
+        waitedMs: 0,
+        ended: 'aborted',
+      });
+      expect(vi.getTimerCount()).toBe(0);
+      expect(listeners()).toBe(0);
+    }
+  );
+
+  it.each(FAILURES)(
+    '(e) reads context-lost with no wait when the device reported lost before %s was seen',
+    async (_name, arrange) => {
+      const gl = new FakeWebGPU(new Object3D());
+      arrange(gl);
+      gl.onRender = (index) => {
+        if (index === 0) gl.loseDevice({ reason: 'destroyed', message: 'gone' });
+      };
+      const run = start(gl);
+      await vi.advanceTimersByTimeAsync(0);
+      await run.done;
+      expect(run.state()).toMatchObject({
+        code: 'readback_unavailable',
+        reason: 'context-lost',
+        message: 'the WebGPU device is lost (destroyed: gone): its pixels cannot be read',
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  );
+
+  const WEBGL_FAILURES = [
+    [
+      'WebGLRenderer',
+      'a read three.js returned from without writing',
+      () => {
+        const gl = new FakeWebGL(new Object3D());
+        gl.writes = false;
+        return gl;
+      },
+      'read-failed',
+    ],
+    [
+      'WebGLRenderer',
+      'a render that throws',
+      () => {
+        const gl = new FakeWebGL(new Object3D());
+        gl.throwOnRender = 1;
+        return gl;
+      },
+      'render-failed',
+    ],
+    [
+      'WebGPURenderer (WebGL2)',
+      'a read that rejects',
+      () => {
+        const gl = new FakeWebGPUOnWebGL(new Object3D());
+        gl.readRenderTargetPixelsAsync = () => Promise.reject(new Error('readPixels failed'));
+        return gl;
+      },
+      'read-failed',
+    ],
+    [
+      'WebGPURenderer (WebGL2)',
+      'a render that throws',
+      () => {
+        const gl = new FakeWebGPUOnWebGL(new Object3D());
+        gl.throwOnRender = 1;
+        return gl;
+      },
+      'render-failed',
+    ],
+  ] as const;
+
+  it.each(WEBGL_FAILURES)(
+    '(f) on a %s, names %s as itself with no wait: a WebGL context reads lost at once',
+    async (_leg, _name, make, reason) => {
+      const gl = make();
+      const run = start(gl);
+      await vi.advanceTimersByTimeAsync(0);
       await run.done;
       expect(run.state()).toMatchObject({ code: 'readback_unavailable', reason });
       expect(vi.getTimerCount()).toBe(0);
@@ -951,6 +1148,83 @@ describe("the scene's readback action", () => {
       expect(response.data?.success).toBe(true);
       const reading = response.data?.result as SceneReadback;
       expect([reading.verdict, reading.differs, reading.region]).toEqual(['differs', true, real]);
+    } finally {
+      runtime.unmount();
+    }
+  });
+});
+
+describe("the scene's readback action, abandoned by its caller's timeoutMs", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('ends its wait for a WebGPU loss report and disposes its target when timeoutMs elapses, through executeComponentAction', async () => {
+    vi.useFakeTimers();
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(50, CANVAS.width / CANVAS.height, 0.1, 100);
+    camera.position.set(0, 0, 5);
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+    const box = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    scene.add(box);
+    const canvas = document.createElement('canvas');
+    document.body.appendChild(canvas);
+    const registry = new UIBridgeRegistry();
+    const gl = new FakeWebGPU(box);
+    // The adapter info provenance names a WebGPU renderer by.
+    Object.assign(gl.device, { adapterInfo: { vendor: 'fake', description: 'Fake GPU' } });
+    // Every read rejects, and the device never reports lost: the readback
+    // waits for the report until something ends the wait.
+    gl.reads = 'reject';
+    const disposed: RenderTarget[] = [];
+    gl.onRender = (index) => {
+      if (index !== 0) return;
+      const target = gl.current as RenderTarget;
+      target.addEventListener('dispose', () => disposed.push(target));
+    };
+    const runtime = new SceneRuntime({
+      sceneId: 'abandoned',
+      registry,
+      host: canvas,
+      view: () => ({
+        scene,
+        camera,
+        size: { width: CANVAS.width, height: CANVAS.height },
+        dpr: DPR,
+        gl,
+        controls: null,
+        canvas,
+      }),
+      loop: {
+        frameloop: () => 'always',
+        setFrameloop: () => {},
+        advance: () => {},
+        elapsed: () => 0,
+        invalidate: () => {},
+      },
+      world: () => undefined,
+    });
+    runtime.mount();
+    runtime.registerEntity({ id: 'box', kind: 'box', label: 'Box', object: box });
+    try {
+      const executor = createActionExecutor(registry);
+      const response = executor.executeComponentAction('scene:abandoned', {
+        action: 'readback',
+        params: { entityId: 'box' },
+        timeoutMs: 3000,
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(await response).toMatchObject({
+        success: false,
+        failureDetails: { errorCode: 'UB-ACTION-TIMEOUT' },
+      });
+      // Right after timeoutMs: the readback holds no ceiling timer, and its
+      // offscreen target is disposed. With the handler's signal not reaching
+      // the readback, the 10 000 ms ceiling would still be pending here.
+      expect(vi.getTimerCount()).toBe(0);
+      expect(gl.renders.length).toBeGreaterThan(0);
+      expect(disposed).toHaveLength(1);
     } finally {
       runtime.unmount();
     }

@@ -1137,7 +1137,7 @@ export class SceneRuntime implements MountedScene {
           properties: { entityId: { type: 'string' } },
           required: ['entityId'],
         },
-        handler: (params) => {
+        handler: (params, options) => {
           const entityId = (params as { entityId?: unknown } | undefined)?.entityId;
           if (typeof entityId !== 'string') {
             throw new SceneActionRefusal('invalid_params', '"entityId" must be a string', {
@@ -1160,6 +1160,10 @@ export class SceneRuntime implements MountedScene {
             camera: view.camera,
             gl: view.gl,
             canvas: this.canvasFrame(view),
+            // The caller's `timeoutMs` (or its own signal) ends the readback's
+            // wait for a WebGPU loss report, and so the render target it holds,
+            // when the caller stops waiting.
+            signal: options?.signal,
             record: (outcome) => {
               // Only while the entity read is still the one registered: an
               // unregister (or a re-register under the same id, as a glTF

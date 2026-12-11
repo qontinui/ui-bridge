@@ -164,8 +164,11 @@ function unavailableCases(
       // `loseContext()` returns. A WebGPU device's `lost` promise resolves on
       // the content timeline, after `destroy()` returns, so a read can fail
       // before the loss is visible; after a failure the readback waits for the
-      // loss, up to LOSS_SETTLE_MS (`readback/gpu.ts`). The report records the
-      // reason each leg answered.
+      // loss report until it comes, the caller aborts, or the 10 000 ms
+      // ceiling (`readback/gpu.ts`, LOSS_REPORT_CEILING_MS), past which it
+      // answers `loss-unsettled`. That is kept a failure here, never accepted:
+      // a report slower than 10 s on CI is itself worth seeing. The report
+      // records the reason each leg answered.
       expect(context.reason).toBe('context-lost');
       task.meta.unavailableReason = String(context.reason);
     });
