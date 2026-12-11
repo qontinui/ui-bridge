@@ -8,8 +8,9 @@
  * so the unit suite can check the names (src/mutation-verdict.test.ts).
  *
  * Each mutant's `kills` are exactly the tests it was measured to fail, on
- * every leg the smokes run: on 2026-12-06, and occluder-filter's again on
- * 2026-12-07, when its last kill was renamed, under each mutant every test
+ * every leg the smokes run: on 2026-12-06, occluder-filter's again on
+ * 2026-12-07, when its last kill was renamed, and pointer-interceptor's on
+ * 2026-12-11, when it was added, under each mutant every test
  * named here failed and no other test of its required file did
  * (`node scripts/mutation-check.mjs <mutant>` lists each counted kill, each
  * named test that did not fail, and every other failure). Between
@@ -106,6 +107,27 @@ export const MUTANTS = {
       'visibility names an unregistered occluder by its three.js name',
       "visibility names an unregistered occluder whose name is '' by its type",
       'visibility lets an unmarked transparent pane occlude, whatever its opacity, and names it',
+    ],
+  },
+  'pointer-interceptor': {
+    sites: [
+      {
+        file: 'src/geometry/r3f-delivery.ts',
+        site: 'pointer-interceptor',
+        original: 'isWithin(receiver, root) && !ctx.drawnElsewhere(receiver)',
+        mutant: 'false /* MUTANT: pointer-interceptor */',
+      },
+    ],
+    suite: 'unit',
+    requiredFile: 'src/geometry/pointer-target.test.tsx',
+    // The cases whose first R3F receiver in front of the entity is the
+    // entity's own: its handler-bearing group around a nested gpuDriven
+    // child, and its own invisible hit-area (alone, and in front of a pane
+    // carrying onClick). Read as anyone's, each would be refused.
+    kills: [
+      "pointerTargetFor — R3F would deliver the click elsewhere first 10 control: takes the centre in front of which the entity's own invisible hit-area carries onClick",
+      "pointerTargetFor — R3F would deliver the click elsewhere first 18 control: takes the centre of a group carrying onClick around a nested declared entity in front of the group's own surface",
+      "pointerTargetFor — R3F would deliver the click elsewhere first 19 control: takes the centre when the entity's own invisible hit-area carrying onClick is in front of a pane carrying onClick",
     ],
   },
   'readback-ablation': {

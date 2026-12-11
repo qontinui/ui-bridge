@@ -59,9 +59,16 @@
  * when the page could not be probed at a candidate that showed the entity.
  */
 import { Raycaster, type Object3D } from 'three';
+import type { GeometryPointerVerb } from '@qontinui/ui-bridge';
 import { SceneActionRefusal } from '../registry/refusal';
 import type { SceneComponentAction } from '../registry/runtimes';
 import type { ScreenRect } from '../types';
+import {
+  R3F_HANDLERS_BY_VERB,
+  interceptorAt,
+  isPointerVerb,
+  type Interception,
+} from './r3f-delivery';
 import {
   centroidPoints,
   classifyPoint,
@@ -148,13 +155,16 @@ function refuse(
 /**
  * The point a pointer verb on entity `entityId` (rooted at `root`) lands on,
  * or why it cannot land: {@link ScenePointerTarget} without its `frame`, or a
- * refusal. `measurement` is the entity's current reading in `ctx`.
+ * refusal. `measurement` is the entity's current reading in `ctx`. `verb`
+ * names which R3F handlers can take the event first (`./r3f-delivery`); with
+ * none, a handler any verb invokes counts.
  */
 export function pointerTargetFor(
   ctx: MeasureContext,
   root: Object3D,
   measurement: EntityMeasurement,
-  entityId: string
+  entityId: string,
+  verb?: GeometryPointerVerb
 ): PointerTargetResult {
   const { visibility, projectedBounds } = measurement;
   const base = { entityId, visibility };
@@ -196,6 +206,10 @@ export function pointerTargetFor(
   const unread: { x: number; y: number }[][] = [];
   /** Whether a failing candidate showed the entity at its point while the page could not be probed there. */
   let pageUnmeasured = false;
+  /** Who R3F would hand the centre's events to first, at a pixel a click there is read at. */
+  let centreIntercept: Interception | undefined;
+  /** Who R3F would hand the events to first at the first candidate found intercepted, centre or not. */
+  let firstIntercept: Interception | undefined;
   /** The visibility rule at canvas point `c`: `null` when the entity's own surface is hit there first, else what covers it, if anything. */
   const blocked = (c: { x: number; y: number }) => {
     const result = classifyPoint(ctx, root, c.x, c.y, raycaster);
@@ -229,6 +243,18 @@ export function pointerTargetFor(
       if (failed.by === undefined) unread.push(reads.slice(next));
       continue;
     }
+    // The point shows the entity at every read; R3F raycasts a click at
+    // these reads too, and must hand its events to the entity first there.
+    let intercepted: Interception | null = null;
+    for (const c of reads) {
+      intercepted = interceptorAt(ctx, root, c.x, c.y, verb);
+      if (intercepted) break;
+    }
+    if (intercepted) {
+      if (candidate.sample === 'centre') centreIntercept = intercepted;
+      firstIntercept ??= intercepted;
+      continue;
+    }
     return {
       ok: true,
       target: {
@@ -253,6 +279,16 @@ export function pointerTargetFor(
     }
   }
   if (by === undefined) {
+    // Nothing covers the entity, but R3F would hand the events at each point
+    // that shows it to another object's handlers first.
+    const intercept = centreIntercept ?? firstIntercept;
+    if (intercept) {
+      return refuse(
+        'entity_intercepted',
+        `at every point on entity "${entityId}" that shows its own surface, React Three Fiber would hand ${verb ? `a ${verb}'s` : "a pointer verb's"} events to another object's handlers first (${intercept.by}, through ${intercept.through})`,
+        { ...base, by: intercept.by, through: intercept.through }
+      );
+    }
     return refuse(
       'entity_unclickable',
       `no point on entity "${entityId}" shows its own surface at every pixel a click there is read at, and nothing was found covering it`,
@@ -268,9 +304,13 @@ export function pointerTargetFor(
 
 /** What the read action needs from its runtime. */
 export interface PointerTargetActionDeps {
-  /** Entity `id`'s pointer target now, or why there is none; `null` when no such entity is registered. */
+  /**
+   * Entity `id`'s pointer target for `verb` (any verb, when absent) now, or
+   * why there is none; `null` when no such entity is registered.
+   */
   locate: (
-    id: string
+    id: string,
+    verb?: GeometryPointerVerb
   ) => { ok: true; target: ScenePointerTarget } | { ok: false; refusal: PointerRefusal } | null;
 }
 
@@ -291,18 +331,28 @@ export function pointerTargetActions(deps: PointerTargetActionDeps): SceneCompon
       effect: 'read',
       paramSchema: {
         type: 'object',
-        properties: { entityId: { type: 'string' } },
+        properties: {
+          entityId: { type: 'string' },
+          verb: { type: 'string', enum: Object.keys(R3F_HANDLERS_BY_VERB) },
+        },
         required: ['entityId'],
         additionalProperties: false,
       },
       handler: (params) => {
-        const entityId = (params as { entityId?: unknown } | undefined)?.entityId;
+        const { entityId, verb } = (params ?? {}) as { entityId?: unknown; verb?: unknown };
         if (typeof entityId !== 'string') {
           throw new SceneActionRefusal('invalid_params', '"entityId" must be a string', {
             param: 'entityId',
           });
         }
-        const found = deps.locate(entityId);
+        if (verb !== undefined && !isPointerVerb(verb)) {
+          throw new SceneActionRefusal(
+            'invalid_params',
+            `"verb" must be one of ${Object.keys(R3F_HANDLERS_BY_VERB).join(', ')}`,
+            { param: 'verb' }
+          );
+        }
+        const found = deps.locate(entityId, verb);
         if (found === null) {
           throw new SceneActionRefusal(
             'entity_not_found',
