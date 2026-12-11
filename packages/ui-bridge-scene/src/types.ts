@@ -414,12 +414,23 @@ export interface SceneReadbackReading {
  *   device, before or during the readback. A lost context reads back zeros,
  *   which would hash as `differs: false`. A read on a WebGPU device being
  *   lost can fail before the device reads lost, so after a render or read
- *   failed the readback waits for the device's loss, up to one second; a
- *   loss inside that bound reads `context-lost`.
- * - `render-failed`: the renderer threw drawing the readback's target, and no
- *   loss was seen inside that bound.
- * - `read-failed`: a read rejected, came back the wrong size, or read nothing,
- *   and no loss was seen inside that bound.
+ *   failed the readback waits for the device's loss report; a report before
+ *   the wait ends reads `context-lost`.
+ * - `loss-unsettled`: a WebGPU render threw or a read failed, and the wait for
+ *   the device's loss report ended with none, so whether the device is lost
+ *   is UNKNOWN: the failure may be the loss, reported late (a starved host
+ *   took 5125 ms), or a failure of its own. The wait ends at the caller's
+ *   abort (a component action's `timeoutMs`), or at 10 000 ms when there is
+ *   none. The refusal carries `failure` (`'render'` or `'read'`: what
+ *   failed), `waitedMs` (how long the report was waited for, in ms) and
+ *   `ended` (`'ceiling'` or `'aborted'`: which end came first).
+ * - `render-failed`: the WebGL renderer (a `WebGLRenderer`, or a
+ *   `WebGPURenderer` on its WebGL2 backend) threw drawing the readback's
+ *   target, and its context is not lost. A WebGL context reads lost at once,
+ *   so this names the failure; a WebGPU render failure is `loss-unsettled`.
+ * - `read-failed`: a WebGL read rejected, came back the wrong size, or read
+ *   nothing, and its context is not lost; a WebGPU read failure is
+ *   `loss-unsettled`.
  * - `no-drawing-buffer`: the drawing buffer has no pixels.
  * - `scale-mismatch`: no one pixel ratio sizes the drawing buffer from the
  *   canvas's CSS size, so where the entity's bounds fall in it is not known.
@@ -428,6 +439,7 @@ export interface SceneReadbackReading {
  */
 export type SceneReadbackUnavailableReason =
   | 'context-lost'
+  | 'loss-unsettled'
   | 'render-failed'
   | 'read-failed'
   | 'no-drawing-buffer'

@@ -40,11 +40,16 @@
  *   cannot be read. Its `reason` (`SceneReadbackUnavailableReason`) says
  *   why: `context-lost` (a lost WebGL context, a lost or destroyed WebGPU
  *   device, before or during the readback; after a render or read failed, a
- *   WebGPU device's loss is waited for up to `LOSS_SETTLE_MS`, one second,
- *   because a read can fail before the device reads lost), `render-failed`
- *   (the renderer threw drawing the target, with no loss inside that bound),
- *   `read-failed` (a read rejected, came back the wrong size, or read
- *   nothing, with no loss inside that bound), `no-drawing-buffer`,
+ *   WebGPU device's loss is waited for, because a read can fail before the
+ *   device reads lost), `loss-unsettled` (a WebGPU render or read failed and
+ *   the wait for the device's loss report ended with none: at the caller's
+ *   abort, a component action's `timeoutMs`, or at `LOSS_REPORT_CEILING_MS`,
+ *   10 000 ms, when there is no `timeoutMs`; whether the device is lost is not
+ *   known, and `failure`, `waitedMs` and `ended` say what failed, how long the
+ *   loss was waited for in ms, and which end came first), `render-failed`
+ *   (the WebGL renderer threw drawing the target, its context not lost),
+ *   `read-failed` (a WebGL read rejected, came back the wrong size, or read
+ *   nothing, its context not lost), `no-drawing-buffer`,
  *   `scale-mismatch` (no one pixel ratio sizes the drawing buffer from the
  *   canvas's CSS size, so where the bounds fall in it is not known), or the
  *   hash's own refusal (`sha256_unavailable` where there is no
@@ -69,7 +74,7 @@ import type {
   SceneReadbackRegion,
   SceneReadbackUnavailableReason,
 } from '../types';
-import { readbackDriver, renderAblation, type ReadbackDriver } from './gpu';
+import { readbackDriver, renderAblation, type ReadbackDriver, type SettledLoss } from './gpu';
 import type { ReadbackOutcome } from './health';
 import { bufferScale, targetRegion } from './region';
 
@@ -103,6 +108,24 @@ export interface ReadbackRequest {
    * refusal), for the scene's health (`health.ts`).
    */
   record?: (outcome: ReadbackOutcome) => void;
+  /**
+   * The caller's abandonment: a component action's handler signal, which
+   * aborts at the caller's `timeoutMs`. It ends the wait for a WebGPU loss
+   * report after a failure (`loss-unsettled`, `ended: 'aborted'`), so the
+   * readback, and the render target it holds, end when the caller stops
+   * waiting. Omitted: that wait ends at `LOSS_REPORT_CEILING_MS`.
+   */
+  signal?: AbortSignal;
+}
+
+/** What `loss-unsettled` adds to a `readback_unavailable` refusal. */
+interface LossUnsettledFields {
+  /** What failed: a render threw, or a read failed. */
+  failure: 'render' | 'read';
+  /** How long the device's loss report was waited for, in milliseconds. */
+  waitedMs: number;
+  /** Which end of the wait came first: the ceiling, or the caller's abort. */
+  ended: 'ceiling' | 'aborted';
 }
 
 /**
@@ -114,9 +137,15 @@ function unavailable(
   entityId: string,
   renderer: string,
   reason: SceneReadbackUnavailableReason,
-  message: string
+  message: string,
+  fields?: LossUnsettledFields
 ): never {
-  throw new SceneActionRefusal('readback_unavailable', message, { entityId, renderer, reason });
+  throw new SceneActionRefusal('readback_unavailable', message, {
+    entityId,
+    renderer,
+    reason,
+    ...fields,
+  });
 }
 
 /**
@@ -191,8 +220,11 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 export async function readback(request: ReadbackRequest): Promise<SceneReadback> {
   const { entityId, provenance, canvas } = request;
   const { entity, object, driver, renderer } = admit(request);
-  const refuse = (reason: SceneReadbackUnavailableReason, message: string): never =>
-    unavailable(entityId, renderer, reason, message);
+  const refuse = (
+    reason: SceneReadbackUnavailableReason,
+    message: string,
+    fields?: LossUnsettledFields
+  ): never => unavailable(entityId, renderer, reason, message, fields);
 
   const lostBefore = driver.unreadable(); // MUTATION-SITE: readback-loss-before
   if (lostBefore !== null) refuse('context-lost', `${lostBefore}: its pixels cannot be read`);
@@ -238,15 +270,28 @@ export async function readback(request: ReadbackRequest): Promise<SceneReadback>
     // A context lost before or during the renders is named as such, whatever
     // else failed with it: a render that threw drew nothing more to read, and
     // a read on a lost device fails. After a failure the driver waits for a
-    // WebGPU loss, up to LOSS_SETTLE_MS (`gpu.ts`), since a read can reject
-    // before its device reads lost.
+    // WebGPU loss report, since a read can reject before its device reads
+    // lost: until it comes, the caller aborts, or LOSS_REPORT_CEILING_MS
+    // passes (`gpu.ts`). A wait that ended with no report is UNKNOWN
+    // (`loss-unsettled`), never the failure's own name: no report yet is not
+    // no loss.
     const afterFailure = failure !== null || failed !== undefined;
-    const lost = await driver.settledLoss(afterFailure); // MUTATION-SITE: readback-loss-after
-    if (lost !== null) refuse('context-lost', `${lost}: its pixels cannot be read`);
-    if (failure) {
-      refuse('render-failed', `the readback's render failed: ${messageOf(failure.error)}`);
+    const loss: SettledLoss = await driver.settledLoss(afterFailure, request.signal); // MUTATION-SITE: readback-loss-after
+    if (loss.state === 'lost') refuse('context-lost', `${loss.why}: its pixels cannot be read`);
+    const failureText = failure
+      ? `the readback's render failed: ${messageOf(failure.error)}`
+      : failed
+        ? `the pixel read failed: ${messageOf(failed.reason)}`
+        : null;
+    if (loss.state === 'unsettled' && failureText !== null) {
+      const { waitedMs, ended } = loss;
+      const end = ended === 'ceiling' ? 'the wait reached its ceiling' : 'the caller abandoned it';
+      const why = `${failureText}; no device loss was reported in the ${waitedMs} ms the readback waited (${end}), so whether the WebGPU device is lost is unknown`;
+      const fields = { failure: failure ? 'render' : 'read', waitedMs, ended } as const;
+      refuse('loss-unsettled', why, fields); // MUTATION-SITE: readback-loss-unsettled
     }
-    if (failed) refuse('read-failed', `the pixel read failed: ${messageOf(failed.reason)}`);
+    if (failure) refuse('render-failed', failureText as string);
+    if (failed) refuse('read-failed', failureText as string);
     const pixels = (settled as PromiseFulfilledResult<Uint8Array>[]).map((r) => r.value);
     let hashes: string[];
     try {

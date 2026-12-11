@@ -22,7 +22,10 @@
  * renders and again after the reads, and a read that fails is a failure,
  * never an empty region — a WebGL read three.js returned from without reading
  * included (`webglDriver`). After a failure, a WebGPU device's loss is waited
- * for, up to {@link LOSS_SETTLE_MS}, before the failure is named anything else.
+ * for until it is reported, the caller abandons the readback, or
+ * {@link LOSS_REPORT_CEILING_MS} passes; a wait that ends without a report is
+ * answered `unsettled` (whether the device is lost is not known), never as
+ * the failure's own name ({@link SettledLoss}).
  *
  * {@link watchGpu} is the scene health's passive watch on the same GPU,
  * installed at mount and retried on each health read until it binds: the canvas's WebGL context events, and the WebGPU
@@ -43,20 +46,42 @@ import type { SceneGpuHealth, SceneGpuReason, SceneReadbackRegion } from '../typ
 export const READBACK_SAMPLES = 4;
 
 /**
- * How long a failed WebGPU readback waits for its device's `lost` promise
- * before naming the failure `render-failed` or `read-failed`: one second.
+ * The longest a failed WebGPU readback waits for its device's `lost` promise,
+ * in milliseconds, when the caller set no deadline of its own: 10 000 ms.
  *
  * A read on a device being destroyed rejects BEFORE the device reads lost:
- * `lost` resolves on the content timeline, after `destroy()` returns. Under
- * lane c (WebGPU on SwiftShader-Vulkan, Chromium 158), a `mapAsync` issued
- * just before `destroy()` rejected first in 20 runs of 20, and `lost` resolved
- * 0.3 ms or less after `destroy()`; the round-2 review's probe saw it pending
- * after one task and resolved by 200 ms. The bound is five times that 200 ms.
- * The wait is paid only after a render threw or a read failed, and ends as
- * soon as `lost` settles: a loss inside the bound reads `context-lost`, and a
- * failure with no loss by then reads as itself once the bound has passed.
+ * `lost` resolves on the content timeline, after `destroy()` returns. How long
+ * that takes is a property of the host's load, not of the bridge: an idle
+ * host (lane c, WebGPU on SwiftShader-Vulkan, Chromium 158) reported within
+ * 200 ms, and a starved one took 5125 ms (coord finding 69c8d879). So this is
+ * a deadline, not an expectation of how fast a host reports.
+ *
+ * The wait is paid only after a render threw or a read failed, and ends at
+ * the first of: `lost` settles (the failure reads `context-lost`), the
+ * caller's `AbortSignal` aborts (a component action's `timeoutMs`), or this
+ * ceiling passes. The last two read `loss-unsettled`: whether the device is
+ * lost is not known, and the failure is not named as if it were. The ceiling
+ * exists only for a caller with no `timeoutMs` (the documented default is no
+ * timeout), which would otherwise wait forever on a live device. It is about
+ * twice the worst report measured, a guess anchored on that one measurement;
+ * one too short costs a less specific answer, never a false one.
  */
-export const LOSS_SETTLE_MS = 1000;
+export const LOSS_REPORT_CEILING_MS = 10_000;
+
+/**
+ * Whether the context or device can be read, after every already-settled loss
+ * report has been seen (`ReadbackDriver.settledLoss`):
+ * - `readable`: no loss is known, and none was waited for, or WebGL says so at once;
+ * - `lost`: the context or device is lost, and `why`;
+ * - `unsettled`: a WebGPU failure's wait for the loss report ended with no
+ *   report, after `waitedMs` milliseconds, at the ceiling
+ *   ({@link LOSS_REPORT_CEILING_MS}) or because the caller aborted. Whether
+ *   the device is lost is not known. The WebGL drivers never answer this.
+ */
+export type SettledLoss =
+  | { state: 'readable' }
+  | { state: 'lost'; why: string }
+  | { state: 'unsettled'; waitedMs: number; ended: 'ceiling' | 'aborted' };
 
 interface WebGLContextLike {
   isContextLost(): boolean;
@@ -132,13 +157,17 @@ export interface ReadbackDriver {
    */
   unreadable(): string | null;
   /**
-   * {@link unreadable}, after every already-settled `lost` promise has been
-   * seen. When `failed` (a render threw or a read failed), a WebGPU driver
-   * whose device does not read lost yet first waits for the device's `lost`
-   * promise, up to {@link LOSS_SETTLE_MS}: a read on a device being lost can
-   * reject before `lost` settles. A WebGL context reads lost at once.
+   * {@link unreadable} as a {@link SettledLoss}, after every already-settled
+   * `lost` promise has been seen. When `failed` (a render threw or a read
+   * failed), a WebGPU driver whose device does not read lost yet first waits
+   * for the device's `lost` promise, because a read on a device being lost can
+   * reject before `lost` settles: until `lost` settles (`lost`), `signal`
+   * aborts or has already aborted (`unsettled`, `ended: 'aborted'`), or
+   * {@link LOSS_REPORT_CEILING_MS} passes (`unsettled`, `ended: 'ceiling'`).
+   * A WebGL context reads lost at once, so a WebGL driver never waits and
+   * never answers `unsettled`.
    */
-  settledLoss(failed: boolean): Promise<string | null>;
+  settledLoss(failed: boolean, signal?: AbortSignal): Promise<SettledLoss>;
   /** The drawing buffer, in device pixels. */
   drawingBuffer(): { width: number; height: number };
   /**
@@ -258,17 +287,39 @@ export function watchGpu(gl: unknown, canvas: unknown): GpuWatch {
   };
 }
 
-/** Settles when `device`'s `lost` promise settles, or after `ms`, whichever is first. */
-function lostWithin(device: GPUDeviceLike, ms: number): Promise<void> {
+/** Which end of {@link lostWithin}'s race came first, and how long it waited, in ms. */
+type LossWait = { ended: 'reported' | 'ceiling' | 'aborted'; waitedMs: number };
+
+/**
+ * Wait for `device`'s `lost` promise to settle, for at most `ms`, and no longer
+ * than `signal` stays unaborted; answer which came first. The timer is cleared
+ * and the abort listener removed on every arm. A signal already aborted on
+ * entry (its `abort` event has fired and will not fire again) ends the wait at
+ * once, with no timer armed.
+ */
+function lostWithin(device: GPUDeviceLike, ms: number, signal?: AbortSignal): Promise<LossWait> {
+  if (signal?.aborted) return Promise.resolve({ ended: 'aborted', waitedMs: 0 });
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    const settle = () => {
+    const started = Date.now();
+    let done = false;
+    const end = (ended: LossWait['ended']) => {
+      if (done) return;
+      done = true;
       clearTimeout(timer);
-      resolve();
+      signal?.removeEventListener('abort', onAbort);
+      resolve({ ended, waitedMs: Date.now() - started });
     };
-    device.lost.then(settle, settle);
+    const onAbort = () => end('aborted');
+    const timer = setTimeout(() => end('ceiling'), ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const reported = () => end('reported');
+    device.lost.then(reported, reported);
   });
 }
+
+/** {@link ReadbackDriver.unreadable}'s answer as a {@link SettledLoss}. */
+const settledOf = (why: string | null): SettledLoss =>
+  why === null ? { state: 'readable' } : { state: 'lost', why };
 
 function asRgbaBytes(view: ArrayBufferView, region: SceneReadbackRegion): Uint8Array {
   const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
@@ -333,7 +384,7 @@ function webglDriver(renderer: WebGLRendererLike): ReadbackDriver {
     origin: 'bottom-left',
     renderer,
     unreadable,
-    settledLoss: async () => unreadable(),
+    settledLoss: async () => settledOf(unreadable()),
     drawingBuffer: () => drawingBufferOf(renderer),
     target: (width, height) =>
       new WebGLRenderTarget(width, height, targetOptions(contextBuffers(renderer.getContext()))),
@@ -382,7 +433,7 @@ function webgpuDriver(renderer: WebGPURendererLike): ReadbackDriver | null {
       origin: 'bottom-left',
       renderer,
       unreadable,
-      settledLoss: async () => unreadable(),
+      settledLoss: async () => settledOf(unreadable()),
       drawingBuffer: () => drawingBufferOf(renderer),
       target: (width, height) =>
         new RenderTarget(width, height, targetOptions(rendererBuffers(renderer))),
@@ -414,19 +465,22 @@ function webgpuDriver(renderer: WebGPURendererLike): ReadbackDriver | null {
     origin: 'top-left',
     renderer,
     unreadable,
-    settledLoss: async (failed) => {
+    settledLoss: async (failed, signal) => {
       // A `lost` promise that had already settled when it was first watched
       // runs its handler on the next microtask turn: let it.
       await Promise.resolve();
       await Promise.resolve();
       const lost = unreadable();
       if (lost !== null || !failed || !device || typeof device.lost?.then !== 'function') {
-        return lost;
+        return settledOf(lost);
       }
       // The failure may be the loss, ahead of it: `watchDevice`'s handler,
-      // attached first, has recorded it by the time this wait ends.
-      await lostWithin(device, LOSS_SETTLE_MS);
-      return unreadable();
+      // attached first, has recorded it by the time `lost` wins this race.
+      const wait = await lostWithin(device, LOSS_REPORT_CEILING_MS, signal);
+      const after = unreadable();
+      if (after !== null) return { state: 'lost', why: after };
+      if (wait.ended === 'reported') return { state: 'readable' };
+      return { state: 'unsettled', waitedMs: wait.waitedMs, ended: wait.ended };
     },
     drawingBuffer: () => drawingBufferOf(renderer),
     target: (width, height) =>

@@ -10,7 +10,9 @@
  * Each mutant's `kills` are exactly the tests it was measured to fail, on
  * every leg the smokes run: on 2026-12-06, occluder-filter's again on
  * 2026-12-07, when its last kill was renamed, and the three pointer-interceptor
- * mutants' on 2026-12-11, when they were added, under each mutant every test
+ * mutants' and readback-loss-unsettled's on 2026-12-11, when they were added,
+ * and readback-loss's again that day, when its site's call changed, under
+ * each mutant every test
  * named here failed and no other test of its required file did
  * (`node scripts/mutation-check.mjs <mutant>` lists each counted kill, each
  * named test that did not fail, and every other failure). Between
@@ -187,13 +189,44 @@ export const MUTANTS = {
       {
         file: 'src/readback/readback.ts',
         site: 'readback-loss-after',
-        original: 'await driver.settledLoss(afterFailure)',
-        mutant: 'null /* MUTANT: readback-loss */',
+        original: 'await driver.settledLoss(afterFailure, request.signal)',
+        mutant: "({ state: 'readable' }) /* MUTANT: readback-loss */",
       },
     ],
     suite: 'smoke',
     requiredFile: 'src/readback.smoke.test.ts',
     kills: GPU_LOST,
+  },
+  'readback-loss-unsettled': {
+    sites: [
+      {
+        file: 'src/readback/readback.ts',
+        site: 'readback-loss-unsettled',
+        original: "refuse('loss-unsettled', why, fields)",
+        mutant:
+          "refuse(failure ? 'render-failed' : 'read-failed', why) /* MUTANT: readback-loss-unsettled */",
+      },
+    ],
+    suite: 'unit',
+    requiredFile: 'src/readback/readback-gpu.test.ts',
+    // Every WebGPU failure whose wait for the loss report ended with none
+    // (the 10 000 ms ceiling, or the caller's abort): named back as the
+    // failure's own reason, the misnaming the deadline removed, each reads
+    // render-failed / read-failed instead of loss-unsettled. Measured
+    // 2026-12-11: these failed under the mutant, and no other test did.
+    kills: [
+      'a WebGPU render or read that fails before its device reads lost (c) refuses loss-unsettled at 10000 ms when, after a read that rejects, the device never reports lost',
+      'a WebGPU render or read that fails before its device reads lost (c) refuses loss-unsettled at 10000 ms when, after a render that throws, the device never reports lost',
+      'readback on a WebGPURenderer (WebGPU) refuses render-failed (on WebGPU, loss-unsettled at the ceiling) when a render throws, restoring the entity and the renderer',
+      'the offscreen target is disposed exactly once, after every read issued settled: WebGPURenderer (WebGPU), loss-unsettled: a render that throws',
+      'the offscreen target is disposed exactly once, after every read issued settled: WebGPURenderer (WebGPU), loss-unsettled: a read that rejects',
+      'reads that come back empty or wrong refuses a WebGPU read that rejects (loss-unsettled at the ceiling, failure read)',
+      'reads that come back empty or wrong refuses a WebGPU read of the wrong length (loss-unsettled at the ceiling, failure read)',
+      'a WebGPU render or read that fails before its device reads lost (d) ends the wait at once with ended aborted when the caller aborts at 3000 ms after a read that rejects',
+      'a WebGPU render or read that fails before its device reads lost (d) ends the wait at once with ended aborted when the caller aborts at 3000 ms after a render that throws',
+      "a WebGPU render or read that fails before its device reads lost (d') ends at once with ended aborted and waitedMs 0 when the caller aborted before a read that rejects was seen",
+      "a WebGPU render or read that fails before its device reads lost (d') ends at once with ended aborted and waitedMs 0 when the caller aborted before a render that throws was seen",
+    ],
   },
   'readback-stability': {
     sites: [
