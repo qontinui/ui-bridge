@@ -179,33 +179,39 @@ export type SceneVisibilityMethod = 'raycast-grid' | 'raycast-centroids' | 'none
 /** How an entity was registered (see {@link SceneEntityEntry.registration}). */
 export type SceneEntityRegistration = 'declared' | 'auto';
 
-/**
- * Why an auto-registration source left a node unregistered
- * (`duplicate_entity_id`, `entity_cap_exceeded`, `invalid_bridge_extras`), or
- * that two or more entities, declared or auto, are registered with one object
- * (`shared_object`).
- */
-export type SceneRegistrationIssueCode =
+/** Why an auto-registration source (`useGltfEntities`) left a node unregistered. */
+export type SceneRegistrationRefusalCode =
   | 'duplicate_entity_id'
   | 'entity_cap_exceeded'
-  | 'invalid_bridge_extras'
-  | 'shared_object';
+  | 'invalid_bridge_extras';
 
 /**
- * One node an auto-registration source (`useGltfEntities`) refused, or one
- * object several entities hold. For a refusal, `id` is the entity id
- * it would have had (sanitised, when it came from the asset), `path` the
- * node's slugified name path, and `count` how many nodes one
- * `entity_cap_exceeded` issue stands for. A `shared_object` issue names, in
- * `ids` (sorted), every entity registered with the object, declared or auto.
+ * One node an auto-registration source refused: `id` is the entity id it would
+ * have had (sanitised, when it came from the asset), `path` the node's
+ * slugified name path, and `count` how many nodes one `entity_cap_exceeded`
+ * refusal stands for.
  */
-export interface SceneRegistrationIssue {
-  code: SceneRegistrationIssueCode;
+export interface SceneRegistrationRefusal {
+  code: SceneRegistrationRefusalCode;
   id?: string;
   path?: string;
   count?: number;
-  ids?: string[];
 }
+
+/**
+ * One object two or more entities, declared or auto, are registered with:
+ * `ids` names every one of them, sorted.
+ */
+export interface SceneSharedObjectIssue {
+  code: 'shared_object';
+  ids: string[];
+}
+
+/** One of a scene entry's `registrationIssues`, told apart by its `code`. */
+export type SceneRegistrationIssue = SceneRegistrationRefusal | SceneSharedObjectIssue;
+
+/** Every code a registration issue can carry. */
+export type SceneRegistrationIssueCode = SceneRegistrationIssue['code'];
 
 /** The camera as provenance. Numbers are rounded to 1e-6. */
 export interface SceneCameraProvenance {

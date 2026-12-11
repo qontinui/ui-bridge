@@ -48,7 +48,8 @@ import type {
   SceneEntityState,
   SceneEntry,
   SceneHealth,
-  SceneRegistrationIssue,
+  SceneRegistrationRefusal,
+  SceneSharedObjectIssue,
   SceneVisibilityMethod,
   SceneWorldClock,
 } from '../types';
@@ -209,7 +210,7 @@ export class SceneRuntime implements MountedScene {
   private readonly byObject = new WeakMap<Object3D, string>();
   private readonly extensions = new Map<string, SceneExtension>();
   /** Each auto-registration source's refusals, keyed by the source. */
-  private readonly registrationIssues = new Map<object, readonly SceneRegistrationIssue[]>();
+  private readonly registrationIssues = new Map<object, readonly SceneRegistrationRefusal[]>();
   private mounted = false;
   private measurements: MeasurementSet | null = null;
   /** The last `entry()` of the current synchronous tick (see `batchEntry`). */
@@ -595,7 +596,7 @@ export class SceneRuntime implements MountedScene {
    * reported before; an empty list clears it. The scenes block serves every
    * source's issues as `registrationIssues`, before its `shared_object` ones.
    */
-  setRegistrationIssues(source: object, issues: readonly SceneRegistrationIssue[]): void {
+  setRegistrationIssues(source: object, issues: readonly SceneRegistrationRefusal[]): void {
     if (issues.length === 0) this.registrationIssues.delete(source);
     else this.registrationIssues.set(source, [...issues]);
   }
@@ -613,7 +614,7 @@ export class SceneRuntime implements MountedScene {
    * registration would also fire on a hand-over: an entity that gives up an
    * object another takes in the same commit is heard a microtask later.)
    */
-  private sharedObjectIssues(): SceneRegistrationIssue[] {
+  private sharedObjectIssues(): SceneSharedObjectIssue[] {
     const holders = new Map<Object3D, string[]>();
     for (const [id, record] of this.entities) {
       const ids = holders.get(record.object);

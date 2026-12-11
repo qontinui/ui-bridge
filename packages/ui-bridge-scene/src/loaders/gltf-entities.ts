@@ -17,7 +17,7 @@ import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import type { Object3D } from 'three';
 import { useSceneRuntime } from '../react/SceneBridge';
 import type { SceneRuntime } from '../registry/scene-runtime';
-import type { SceneEntityAction, SceneRegistrationIssue } from '../types';
+import type { SceneEntityAction, SceneRegistrationRefusal } from '../types';
 
 /** The grammar of an auto-registered entity id, and of `assetId`. No `:` or `/`. */
 export const GLTF_ENTITY_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/;
@@ -66,7 +66,7 @@ export interface GltfEntitiesResult {
   /** The entity ids this call registered, in walk order. */
   entityIds: readonly string[];
   /** What it refused, as the scene entry's `registrationIssues` also carries. */
-  issues: readonly SceneRegistrationIssue[];
+  issues: readonly SceneRegistrationRefusal[];
 }
 
 const EMPTY_RESULT: GltfEntitiesResult = { entityIds: [], issues: [] };
@@ -203,7 +203,7 @@ export function registerGltfEntities(
   const select = options.select ?? defaultSelect;
   const planned: PlannedEntity[] = [];
   const plannedIds = new Set<string>();
-  const issues: SceneRegistrationIssue[] = [];
+  const issues: SceneRegistrationRefusal[] = [];
   let overCap = 0;
 
   const candidates: Object3D[] = [];
@@ -215,7 +215,7 @@ export function registerGltfEntities(
     const path = namePath(root, object);
     const issuePath = path === null ? undefined : sanitizeText(path, MAX_ISSUE_TEXT_LENGTH);
     const invalid = (id?: string) => {
-      const issue: SceneRegistrationIssue = { code: 'invalid_bridge_extras' };
+      const issue: SceneRegistrationRefusal = { code: 'invalid_bridge_extras' };
       if (id !== undefined) issue.id = sanitizeText(id, MAX_ISSUE_TEXT_LENGTH);
       if (issuePath !== undefined) issue.path = issuePath;
       issues.push(issue);
@@ -250,7 +250,7 @@ export function registerGltfEntities(
 
     // Checked before registering: `registerEntity` replaces an existing id.
     if (plannedIds.has(id) || runtime.hasEntity(id)) {
-      const issue: SceneRegistrationIssue = { code: 'duplicate_entity_id', id };
+      const issue: SceneRegistrationRefusal = { code: 'duplicate_entity_id', id };
       if (issuePath !== undefined) issue.path = issuePath;
       issues.push(issue);
       continue;
