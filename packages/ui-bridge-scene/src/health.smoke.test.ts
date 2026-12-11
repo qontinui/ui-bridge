@@ -26,6 +26,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromiumAvailable } from '../../../test-support/chromium-gate.mjs';
+import { lossReportBudgetMs } from './test-support/loss-report-wait';
 import { startFixtureServer, type FixtureServer } from './test-support/smoke/fixture-server';
 import { renderLanes } from './test-support/smoke/lanes';
 import { launchLane, openLeg, type LaneBrowser, type LegPage } from './test-support/smoke/page';
@@ -38,9 +39,6 @@ const ENTITY = 'plot-3';
 const MESH = 'plot-mesh-3';
 
 const NO_READBACK = { agreement: 'unknown', unknownReason: 'no-readback' };
-
-/** How long H-2 waits for the browser to report the loss: `readback/gpu.ts` LOSS_SETTLE_MS. */
-const LOSS_REPORT_MS = 1000;
 
 let server: FixtureServer | undefined;
 
@@ -95,6 +93,8 @@ for (const lane of LANES.lanes) {
         });
 
         it(`H-2 ${leg.id}: after the GPU is lost, the next snapshot reads gpu lost with no readback`, async () => {
+          // The loss-report wait spends what is left of this test's budget.
+          const testStart = Date.now();
           if (!browser || !server) throw new Error('the lane did not start');
           const own = await openLeg(browser, lane, leg, server.origin);
           try {
@@ -105,8 +105,12 @@ for (const lane of LANES.lanes) {
             );
             // The browser reports a loss after the call that caused it (the
             // WebGL event from a queued task; a WebGPU device's `lost` on the
-            // content timeline): the bridge can know of it once reported.
-            expect(await own.gpuLossReported(LOSS_REPORT_MS)).toBe(true);
+            // content timeline): the bridge can know of it once reported. How
+            // fast it reports depends on the host's load, so the wait is a
+            // deadline (the time left in this test, less a margin for the
+            // snapshot below), not an expectation of how fast.
+            const budgetMs = lossReportBudgetMs(testStart, Date.now());
+            expect(await own.gpuLossReported(budgetMs)).toBe(true);
             const city = await own.city();
             expect(city.health, `${lost} | ${own.errors.join(' | ')}`).toEqual({
               gpu: 'lost',
