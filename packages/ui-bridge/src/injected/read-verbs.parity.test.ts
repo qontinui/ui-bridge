@@ -21,6 +21,8 @@ import { DefaultActionExecutor } from '../control/action-executor';
 import { getGlobalEffectStore, resetGlobalEffectStore } from '../control/effect-store';
 import type { EffectRecordEntry } from '../control/effect-store';
 import { createHandlers, type RegistryLike } from '../server/handlers';
+import { makeRegistryLike } from '../server/__fixtures__/registry-like';
+import { bridgeRealm } from './__fixtures__/bridge-realm';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
 function SaveButton() {
@@ -48,11 +50,12 @@ const CAPABILITY_UNAVAILABLE = {
   data: { code: 'capability_unavailable_in_build', reason: 'registry_has_no_history' },
 };
 
-function handlersOver(registry: UIBridgeRegistry | RegistryLike) {
-  return createHandlers(
-    registry as unknown as RegistryLike,
-    new DefaultActionExecutor(registry as UIBridgeRegistry) as never
-  );
+/** Handlers over `registry`, with an action executor over `executorRegistry` (the global one). */
+function handlersOver(
+  registry: RegistryLike,
+  executorRegistry: UIBridgeRegistry = getGlobalRegistry()
+) {
+  return createHandlers(registry, new DefaultActionExecutor(executorRegistry) as never);
 }
 
 beforeEach(async (ctx) => {
@@ -155,15 +158,12 @@ describe('getDiagnostics · one builder on the page and in-process', () => {
     // 2026-11-08-ui-bridge-relay-client-drops-refused-results-and-heartbeats-silently,
     // Phase 8), so the page reports `debug`; the in-process server is given
     // the same capture, as a server wired with one would be.
-    const capture = (window as unknown as { __UI_BRIDGE__: { browserCapture: unknown } })
-      .__UI_BRIDGE__.browserCapture;
+    const capture = bridgeRealm()?.browserCapture;
     expect(capture).toBeTruthy();
     const withCapture = fenceHandlers(
-      createHandlers(
-        getGlobalRegistry() as unknown as RegistryLike,
-        new DefaultActionExecutor(getGlobalRegistry()) as never,
-        { consoleCapture: capture as never }
-      )
+      createHandlers(getGlobalRegistry(), new DefaultActionExecutor(getGlobalRegistry()) as never, {
+        consoleCapture: capture as never,
+      })
     );
     const envelope = await withCapture.getDiagnostics();
     expect(envelope.success).toBe(true);
@@ -220,13 +220,9 @@ describe('getElementHistory · one command on the page and in-process', () => {
     fenceHandlers,
   }) => {
     const registry = getGlobalRegistry();
-    const bare = {
-      getElement: (id: string) => registry.getElement(id),
-      getAllElements: () => registry.getAllElements(),
-      getAllComponents: () => registry.getAllComponents(),
-      getAllWorkflows: () => registry.getAllWorkflows(),
-      createSnapshot: () => registry.createSnapshot(),
-    } as unknown as RegistryLike;
+    // The six required members only: no `getElementHistory`.
+    const bare = makeRegistryLike({}, registry);
+    expect(bare.getElementHistory).toBeUndefined();
     const envelope = await fenceHandlers(handlersOver(bare)).getElementHistory('dom-go');
     expect(envelope).toEqual({
       ...CAPABILITY_UNAVAILABLE,

@@ -34,7 +34,7 @@ import { UIBridgeRegistry, getGlobalRegistry } from './registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { UndoTracker } from '../undo/undo-tracker';
-import type { ControlActionResponse } from '../control/types';
+import { readField } from '../server/__fixtures__/read-field';
 
 /** Legacy triple, read off a real event so we test what a handler would see. */
 function legacyTriple(e: KeyboardEvent): { keyCode: number; which: number; charCode: number } {
@@ -266,12 +266,9 @@ describe('call site 3 — the relay sendKeys arm', () => {
     getGlobalRegistry().clear();
   });
 
-  async function act(request: Record<string, unknown>): Promise<ControlActionResponse> {
-    return (await executeCommand(
-      'executeElementAction',
-      { id: 'fld', request },
-      emptyBridge
-    )) as unknown as ControlActionResponse;
+  /** The relay's reply, read through `readField` (the relay answers `unknown`). */
+  async function act(request: Record<string, unknown>): Promise<unknown> {
+    return executeCommand('executeElementAction', { id: 'fld', request }, emptyBridge);
   }
 
   it('descriptor arm carries code AND the legacy triple', async () => {
@@ -279,7 +276,10 @@ describe('call site 3 — the relay sendKeys arm', () => {
     host.addEventListener('keydown', (e) => downs.push(e));
 
     const res = await act({ action: 'sendKeys', params: { keys: [{ key: 'Enter' }] } });
-    expect(res.success, `relay sendKeys failed: ${res.error}`).toBe(true);
+    expect(
+      readField(res, 'success'),
+      `relay sendKeys failed: ${String(readField(res, 'error'))}`
+    ).toBe(true);
 
     expect(downs).toHaveLength(1);
     // `code` was missing entirely from this arm before the consolidation.
@@ -294,7 +294,10 @@ describe('call site 3 — the relay sendKeys arm', () => {
     host.addEventListener('keypress', (e) => presses.push(e));
 
     const res = await act({ action: 'sendKeys', params: { keys: 'hi' } });
-    expect(res.success, `relay sendKeys failed: ${res.error}`).toBe(true);
+    expect(
+      readField(res, 'success'),
+      `relay sendKeys failed: ${String(readField(res, 'error'))}`
+    ).toBe(true);
 
     expect(downs.map((e) => e.code)).toEqual(['KeyH', 'KeyI']);
     expect(downs.map((e) => e.keyCode)).toEqual([72, 73]);

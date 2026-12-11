@@ -31,6 +31,10 @@ import { build } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright';
 import { chromiumAvailable } from '../../../../test-support/chromium-gate.mjs';
 import { TAILWIND_V4_BUILD_CSS, TAILWIND_V4_DEV_CSS } from './__fixtures__/tailwind-v4-hover';
+import type * as ForcedHover from './forced-hover';
+import type { UIBridgeRegistry, getGlobalRegistry } from '../core/registry';
+import type { DefaultActionExecutor } from './action-executor';
+import type { getElementState } from '../core/element-state';
 
 const PLAYWRIGHT_AVAILABLE = chromiumAvailable();
 
@@ -107,8 +111,9 @@ const rewritesLeft = (page: Page): Promise<number> =>
     const walk = (list: CSSRuleList): void => {
       for (const r of Array.from(list)) {
         if (r.cssText.includes('data-ui-bridge-pseudo-')) n += 1;
-        const nested = (r as unknown as { cssRules?: CSSRuleList }).cssRules;
-        if (nested) walk(nested);
+        // Only grouping and (nested) style rules carry `cssRules`; read it off any rule.
+        const nested: unknown = Reflect.get(r, 'cssRules');
+        if (nested instanceof CSSRuleList) walk(nested);
         const imported = (r as CSSImportRule).styleSheet;
         if (imported) walk(imported.cssRules);
       }
@@ -140,10 +145,22 @@ const marksLeft = (page: Page): Promise<number> =>
         .length
   );
 
+/** The bundle's exports, as the esbuild entry below defines them. */
+type ForcedHoverBundle = typeof ForcedHover & {
+  UIBridgeRegistry: typeof UIBridgeRegistry;
+  getGlobalRegistry: typeof getGlobalRegistry;
+  DefaultActionExecutor: typeof DefaultActionExecutor;
+  getElementState: typeof getElementState;
+  // Every row it lists carries `data-id`: the entry selects `[data-id]`.
+  registryOf(): ForcedHover.ForcedPseudoElementSource;
+  scheduleClickCount(): number;
+  mountQueueRow(container: Element, transition: boolean, wrapped?: boolean): void;
+  mountDiscovery(container: Element): void;
+};
+
 declare global {
   interface Window {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    FH: any;
+    FH: ForcedHoverBundle;
   }
 }
 
@@ -259,7 +276,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
       expect(await read(page, '#tool')).toEqual({ opacity: '0', pe: 'none' });
 
       const report = await page.evaluate(async () =>
-        window.FH.forcePseudoState(document.getElementById('header'), 'hover', {
+        window.FH.forcePseudoState(document.getElementById('header')!, 'hover', {
           registry: window.FH.registryOf(),
         })
       );
@@ -274,13 +291,13 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
       expect(report.scanMs).toBeLessThan(250);
       expect(report.markedElements).toBeGreaterThanOrEqual(3); // header, .group, body, html
       const tool = report.revealed.find((r: { id: string }) => r.id === 'tool');
-      expect(tool.changes).toEqual(
+      expect(tool?.changes).toEqual(
         expect.arrayContaining([
           { property: 'opacity', before: '0', after: '1' },
           { property: 'pointer-events', before: 'none', after: 'auto' },
         ])
       );
-      expect(tool.rect.width).toBeGreaterThan(0);
+      expect(tool?.rect.width).toBeGreaterThan(0);
 
       const release = await page.evaluate(() => window.FH.releaseForcedPseudoState('explicit'));
       expect(release).toMatchObject({ released: true, restore: 'verified', rulesRestored: 4 });
@@ -299,7 +316,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
       content: String.raw`.hover\:only-a-name { color: rgb(1, 2, 3); } .\[\&\:hover\]\:also-a-name { color: rgb(4, 5, 6); }`,
     });
     const report = await page.evaluate(async () =>
-      window.FH.forcePseudoState(document.getElementById('tool'), 'hover')
+      window.FH.forcePseudoState(document.getElementById('tool')!, 'hover')
     );
     expect(report.rulesRewritten).toBe(4); // the two name-only rules are not rewritten
     const s = await page.evaluate(() => {
@@ -313,8 +330,8 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
         for (const r of Array.from(list)) {
           const st = (r as CSSStyleRule).selectorText;
           if (st && st.includes('data-ui-bridge-pseudo-hover')) out.push(st);
-          const nested = (r as unknown as { cssRules?: CSSRuleList }).cssRules;
-          if (nested) walk(nested);
+          const nested: unknown = Reflect.get(r, 'cssRules');
+          if (nested instanceof CSSRuleList) walk(nested);
         }
       };
       for (const sheet of Array.from(document.styleSheets)) walk(sheet.cssRules);
@@ -340,7 +357,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     );
     await page.addStyleTag({ content: `.b{opacity:0}.a:hover .b{opacity:1}` });
     const r = await page.evaluate(() =>
-      window.FH.forcePseudoState(document.getElementById('t'), 'hover')
+      window.FH.forcePseudoState(document.getElementById('t')!, 'hover')
     );
     expect(r.rulesRewritten).toBe(1);
     expect((await read(page, '#b')).opacity).toBe('1');
@@ -355,14 +372,16 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
       content: `.c{opacity:0;pointer-events:none} .p { &:hover { .c { opacity: 1; } &:hover .c { pointer-events: auto; } } }`,
     });
     const r = await page.evaluate(() =>
-      window.FH.forcePseudoState(document.getElementById('p'), 'hover')
+      window.FH.forcePseudoState(document.getElementById('p')!, 'hover')
     );
     expect(r.rulesRewritten).toBe(2);
     expect(await read(page, '#c')).toEqual({ opacity: '1', pe: 'auto' });
     // No rule was inserted: `.p` still holds exactly one child rule.
     const shape = await page.evaluate(() => {
-      const outer = document.styleSheets[0].cssRules[1] as unknown as { cssRules: CSSRuleList };
-      const inner = outer.cssRules[0] as unknown as CSSStyleRule & { cssRules: CSSRuleList };
+      const outer = document.styleSheets[0].cssRules[1];
+      if (!(outer instanceof CSSStyleRule)) throw new Error('expected `.p` as a style rule');
+      const inner = outer.cssRules[0];
+      if (!(inner instanceof CSSStyleRule)) throw new Error('expected `&:hover` as a style rule');
       return {
         outerChildren: outer.cssRules.length,
         hover: inner.selectorText.replace(/\s+/g, ''),
@@ -389,7 +408,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
       content: `#btn{opacity:.5} #btn:active{opacity:1} #btn:hover{opacity:.25}`,
     });
     const r = await page.evaluate(() =>
-      window.FH.forcePseudoState(document.getElementById('btn'), 'active')
+      window.FH.forcePseudoState(document.getElementById('btn')!, 'active')
     );
     expect(r.rulesRewritten).toBe(1);
     expect(r.attribute).toBe('data-ui-bridge-pseudo-active');
@@ -405,7 +424,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     await page.addStyleTag({
       content: `.b{opacity:0} @supports (display: grid) { .a:hover .b { opacity: 1 } }`,
     });
-    await page.evaluate(() => window.FH.forcePseudoState(document.getElementById('a'), 'hover'));
+    await page.evaluate(() => window.FH.forcePseudoState(document.getElementById('a')!, 'hover'));
     expect((await read(page, '#b')).opacity).toBe('1');
     await page.evaluate(() => window.FH.releaseForcedPseudoState());
     expect((await read(page, '#b')).opacity).toBe('0');
@@ -424,7 +443,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
       () => getComputedStyle(document.getElementById('b')!).opacity === '0'
     );
     const r = await page.evaluate(() =>
-      window.FH.forcePseudoState(document.getElementById('a'), 'hover')
+      window.FH.forcePseudoState(document.getElementById('a')!, 'hover')
     );
     expect(r.rulesRewritten).toBe(1);
     expect(r.sheetsScanned).toBe(2);
@@ -443,7 +462,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
       document.adoptedStyleSheets = [s];
     });
     const r = await page.evaluate(() =>
-      window.FH.forcePseudoState(document.getElementById('a'), 'hover')
+      window.FH.forcePseudoState(document.getElementById('a')!, 'hover')
     );
     expect(r.rulesRewritten).toBe(1);
     expect((await read(page, '#b')).opacity).toBe('1');
@@ -461,7 +480,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     });
     const r = await page.evaluate(() =>
       window.FH.forcePseudoState(
-        document.getElementById('host')!.shadowRoot!.getElementById('in'),
+        document.getElementById('host')!.shadowRoot!.getElementById('in')!,
         'hover'
       )
     );
@@ -482,7 +501,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     const page = await openPage(`<div class="c" id="c">c</div>`);
     await page.addStyleTag({ content: `.c{opacity:1}.c:not(:hover){opacity:.5}` });
     expect((await read(page, '#c')).opacity).toBe('0.5');
-    await page.evaluate(() => window.FH.forcePseudoState(document.getElementById('c'), 'hover'));
+    await page.evaluate(() => window.FH.forcePseudoState(document.getElementById('c')!, 'hover'));
     const sel = await page.evaluate(() =>
       (document.styleSheets[0].cssRules[1] as CSSStyleRule).selectorText.replace(/\s+/g, '')
     );
@@ -551,7 +570,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
       content: `::-webkit-scrollbar-thumb:hover{background:red}.b{opacity:0}.a:hover .b{opacity:1}`,
     });
     const r = await page.evaluate(() =>
-      window.FH.forcePseudoState(document.getElementById('a'), 'hover')
+      window.FH.forcePseudoState(document.getElementById('a')!, 'hover')
     );
     expect(r).toMatchObject({
       rulesRewritten: 1,
@@ -567,7 +586,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
   it('an index-addressed CSS-in-JS insert during the hold lands where the app meant it', async () => {
     const page = await openPage(`<div class="a" id="a"><i class="b" id="b">b</i></div>`);
     await page.addStyleTag({ content: `.b{opacity:0}.a:hover .b{opacity:1}` });
-    await page.evaluate(() => window.FH.forcePseudoState(document.getElementById('a'), 'hover'));
+    await page.evaluate(() => window.FH.forcePseudoState(document.getElementById('a')!, 'hover'));
     const order = await page.evaluate(() => {
       const sheet = document.styleSheets[0];
       // The app believes its sheet has 2 rules and appends at the end.
@@ -590,7 +609,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
       const adopted = new CSSStyleSheet();
       adopted.replaceSync('.a:hover .b{color:red}');
       document.adoptedStyleSheets = [adopted];
-      await window.FH.forcePseudoState(document.getElementById('a'), 'hover');
+      await window.FH.forcePseudoState(document.getElementById('a')!, 'hover');
       // A removed <style> keeps its rule objects and their parent pointers;
       // an un-adopted sheet keeps all of them. Neither draws any more.
       const styleRule = style.sheet!.cssRules[0] as CSSStyleRule;
@@ -627,7 +646,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     );
     await page.waitForFunction(() => document.styleSheets.length === 1);
     const r = await page.evaluate(() =>
-      window.FH.forcePseudoState(document.getElementById('a'), 'hover')
+      window.FH.forcePseudoState(document.getElementById('a')!, 'hover')
     );
     expect(r.unreadableSheets).toBe(1);
     expect(r.unreadableSheetHrefs).toEqual([`${foreignOrigin}/x.css`]);
@@ -641,10 +660,10 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
       `<div class="a" id="a1"><i class="b" id="b1">b</i></div><div class="a" id="a2"><i class="b" id="b2">b</i></div>`
     );
     await page.addStyleTag({ content: `.b{opacity:0}.a:hover .b{opacity:1}` });
-    await page.evaluate(() => window.FH.forcePseudoState(document.getElementById('a1'), 'hover'));
+    await page.evaluate(() => window.FH.forcePseudoState(document.getElementById('a1')!, 'hover'));
     expect((await read(page, '#b1')).opacity).toBe('1');
     const second = await page.evaluate(() =>
-      window.FH.forcePseudoState(document.getElementById('a2'), 'hover')
+      window.FH.forcePseudoState(document.getElementById('a2')!, 'hover')
     );
     expect(second.replaced).toMatchObject({ released: true, reason: 'replaced' });
     expect((await read(page, '#b1')).opacity).toBe('0');
@@ -659,7 +678,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     const page = await openPage(`<div class="a" id="a"><i class="b" id="b">b</i></div>`);
     await page.addStyleTag({ content: `.b{opacity:0}.a:hover .b{opacity:1}` });
     const r = await page.evaluate(() =>
-      window.FH.forcePseudoState(document.getElementById('a'), 'hover', { holdMs: 300 })
+      window.FH.forcePseudoState(document.getElementById('a')!, 'hover', { holdMs: 300 })
     );
     expect(r.holdMs).toBe(300);
     expect((await read(page, '#b')).opacity).toBe('1');
@@ -678,7 +697,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     );
     await page.addStyleTag({ content: `.b{opacity:0}.a:hover .b{opacity:1}` });
     await page.evaluate(() =>
-      window.FH.forcePseudoState(document.getElementById('a'), 'hover', {
+      window.FH.forcePseudoState(document.getElementById('a')!, 'hover', {
         registry: window.FH.registryOf(),
       })
     );
@@ -701,7 +720,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     // state; let it finish so the apply starts from rest.
     await page.waitForFunction(() => document.getAnimations().length === 0);
     const r = await page.evaluate(() =>
-      window.FH.forcePseudoState(document.getElementById('h'), 'hover', {
+      window.FH.forcePseudoState(document.getElementById('h')!, 'hover', {
         registry: window.FH.registryOf(),
       })
     );
@@ -726,10 +745,10 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     await page.addStyleTag({ content: TAILWIND_V4_DEV_CSS });
     const out = await page.evaluate(async () => {
       const registry = new window.FH.UIBridgeRegistry();
-      registry.registerElement('header', document.getElementById('header'), { type: 'generic' });
-      registry.registerElement('tool', document.getElementById('tool'), { type: 'button' });
+      registry.registerElement('header', document.getElementById('header')!, { type: 'generic' });
+      registry.registerElement('tool', document.getElementById('tool')!, { type: 'button' });
       const executor = new window.FH.DefaultActionExecutor(registry);
-      const visible = (): boolean => registry.getElement('tool').getState().visible;
+      const visible = (): boolean => registry.getElement('tool')!.getState().visible;
       const beforeVisible = visible();
       const refused = await executor.executeAction('tool', { action: 'click' });
       const hover = await executor.executeAction('header', { action: 'hover' });
@@ -781,7 +800,7 @@ async function openQueueRow(transition: boolean, wrapped = false): Promise<Page>
   const page = await openPage(`<div id="app"></div>`);
   await page.addStyleTag({ content: TAILWIND_V4_BUILD_CSS });
   await page.addStyleTag({ content: DURATION_150_CSS });
-  await page.evaluate(([t, w]) => window.FH.mountQueueRow(document.getElementById('app'), t, w), [
+  await page.evaluate(([t, w]) => window.FH.mountQueueRow(document.getElementById('app')!, t, w), [
     transition,
     wrapped,
   ] as const);
@@ -797,7 +816,7 @@ async function openQueueRow(transition: boolean, wrapped = false): Promise<Page>
 /** The fixture's premise: at rest discovery has NOT registered the own-hidden button. */
 const scheduleRegistered = (page: Page): Promise<boolean> =>
   page.evaluate(() => {
-    const schedule = document.getElementById('schedule');
+    const schedule = document.getElementById('schedule')!;
     return window.FH.getGlobalRegistry()
       .getAllElements()
       .some((entry: { element?: Element }) => entry.element === schedule);
@@ -818,7 +837,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         const out = await page.evaluate(async () => {
           const executor = new window.FH.DefaultActionExecutor(window.FH.getGlobalRegistry());
           const handleId = document.getElementById('handle')!.getAttribute('data-ui-bridge-id');
-          const hover = await executor.executeAction(handleId, { action: 'hover' });
+          const hover = await executor.executeAction(handleId ?? '', { action: 'hover' });
           return {
             success: hover.success,
             applied: hover.forcedHover?.applied,
@@ -833,25 +852,25 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
           settled: true,
           revealedComplete: true,
         });
-        expect(out.applied.rescanners).toBeGreaterThanOrEqual(1);
-        expect(out.applied.revealedIncompleteReason).toBeUndefined();
+        expect(out.applied?.rescanners).toBeGreaterThanOrEqual(1);
+        expect(out.applied?.revealedIncompleteReason).toBeUndefined();
         // The rescan cost, recorded as Phase 1 recorded the sheet walk's
         // `scanMs`: both discovery rescans on a real React page, synchronous
         // scan included. `revealedComplete: true` above already says each call
         // came in under RESCAN_TIMEOUT_MS.
         console.info(
-          `[forced-hover smoke] ${variant}: rescanMs=${out.applied.rescanMs} scanMs=${out.applied.scanMs}`
+          `[forced-hover smoke] ${variant}: rescanMs=${out.applied?.rescanMs} scanMs=${out.applied?.scanMs}`
         );
-        expect(Number.isFinite(out.applied.rescanMs)).toBe(true);
-        expect(out.applied.rescanMs).toBeGreaterThanOrEqual(0);
-        const entry = out.applied.revealed.find((r: { id: string }) => r.id === out.scheduleId);
+        expect(Number.isFinite(out.applied?.rescanMs)).toBe(true);
+        expect(out.applied?.rescanMs).toBeGreaterThanOrEqual(0);
+        const entry = out.applied?.revealed.find((r: { id: string }) => r.id === out.scheduleId);
         expect(entry).toMatchObject({ appeared: true });
-        expect(entry.changes).toEqual(
+        expect(entry?.changes).toEqual(
           expect.arrayContaining([{ property: 'opacity', before: null, after: '1' }])
         );
-        expect(entry.rect.width).toBeGreaterThan(0);
+        expect(entry?.rect.width).toBeGreaterThan(0);
         // Only the control the hover revealed: the handle was registered at rest.
-        expect(out.applied.revealed.map((r: { id: string }) => r.id)).toEqual([out.scheduleId]);
+        expect(out.applied?.revealed.map((r: { id: string }) => r.id)).toEqual([out.scheduleId]);
         expect(await read(page, '#schedule')).toEqual({ opacity: '1', pe: 'auto' });
         await page.evaluate(() => window.FH.releaseForcedPseudoState());
         await page.close();
@@ -863,9 +882,9 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         const out = await page.evaluate(async () => {
           const executor = new window.FH.DefaultActionExecutor(window.FH.getGlobalRegistry());
           const handleId = document.getElementById('handle')!.getAttribute('data-ui-bridge-id');
-          const hover = await executor.executeAction(handleId, { action: 'hover' });
+          const hover = await executor.executeAction(handleId ?? '', { action: 'hover' });
           const scheduleId = hover.forcedHover?.applied?.revealed?.[0]?.id;
-          const click = await executor.executeAction(scheduleId, { action: 'click' });
+          const click = await executor.executeAction(scheduleId ?? '', { action: 'click' });
           return {
             scheduleId,
             clickSuccess: click.success,
@@ -886,7 +905,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
           restore: 'verified',
           drift: [],
         });
-        expect(out.released.checked).toEqual(
+        expect(out.released?.checked).toEqual(
           expect.arrayContaining([{ id: out.scheduleId, appeared: true, verdict: 'pass' }])
         );
         expect(out.held).toBeNull();
@@ -901,17 +920,17 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
           const registry = window.FH.getGlobalRegistry();
           const executor = new window.FH.DefaultActionExecutor(registry);
           const handleId = document.getElementById('handle')!.getAttribute('data-ui-bridge-id');
-          const hover = await executor.executeAction(handleId, { action: 'hover' });
+          const hover = await executor.executeAction(handleId ?? '', { action: 'hover' });
           const scheduleId = hover.forcedHover?.applied?.revealed?.[0]?.id;
-          const hoveredVisible = registry.getElement(scheduleId)?.getState().visible;
-          const unhover = await executor.executeAction(handleId, { action: 'unhover' });
+          const hoveredVisible = registry.getElement(scheduleId ?? '')?.getState().visible;
+          const unhover = await executor.executeAction(handleId ?? '', { action: 'unhover' });
           return {
             scheduleId,
             hoveredVisible,
             released: unhover.forcedHover?.released,
             // It stays registered after release, reporting itself not visible.
-            stillRegistered: registry.getElement(scheduleId) !== undefined,
-            restVisible: registry.getElement(scheduleId)?.getState().visible,
+            stillRegistered: registry.getElement(scheduleId ?? '') !== undefined,
+            restVisible: registry.getElement(scheduleId ?? '')?.getState().visible,
             held: window.FH.getForcedPseudoState(),
           };
         });
@@ -923,7 +942,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
           restore: 'verified',
           drift: [],
         });
-        expect(out.released.checked).toEqual(
+        expect(out.released?.checked).toEqual(
           expect.arrayContaining([{ id: out.scheduleId, appeared: true, verdict: 'pass' }])
         );
         expect(out.stillRegistered).toBe(true);
@@ -960,7 +979,7 @@ async function openWithDiscovery(
   if (css) await page.addStyleTag({ content: css });
   await page.waitForFunction(() => document.getAnimations().length === 0);
   await page.evaluate(beforeMount);
-  await page.evaluate(() => window.FH.mountDiscovery(document.getElementById('app')));
+  await page.evaluate(() => window.FH.mountDiscovery(document.getElementById('app')!));
   await page.waitForFunction(
     () => document.getElementById('sentinel')?.hasAttribute('data-ui-bridge-id') === true,
     null,
@@ -988,12 +1007,12 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       const out = await page.evaluate(async () => {
         const executor = new window.FH.DefaultActionExecutor(window.FH.getGlobalRegistry());
         const handleId = document.getElementById('handle')!.getAttribute('data-ui-bridge-id');
-        const hover = await executor.executeAction(handleId, { action: 'hover' });
+        const hover = await executor.executeAction(handleId ?? '', { action: 'hover' });
         const scheduleId = document.getElementById('schedule')!.getAttribute('data-ui-bridge-id');
         const entry = hover.forcedHover?.applied?.revealed?.find(
           (r: { id: string }) => r.id === scheduleId
         );
-        const click = await executor.executeAction(scheduleId, { action: 'click' });
+        const click = await executor.executeAction(scheduleId ?? '', { action: 'click' });
         return {
           hoverSuccess: hover.success,
           scheduleId,
@@ -1017,7 +1036,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         restore: 'verified',
         drift: [],
       });
-      expect(out.released.checked).toEqual(
+      expect(out.released?.checked).toEqual(
         expect.arrayContaining([{ id: out.scheduleId, appeared: true, verdict: 'pass' }])
       );
       expect(out.held).toBeNull();
@@ -1059,14 +1078,14 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
           `<dialog id="dlg"><button type="button" id="inside">inside</button></dialog>` +
           `</div>`,
         '',
-        () => (document.getElementById('dlg') as HTMLDialogElement).showModal()
+        () => (document.getElementById('dlg')! as HTMLDialogElement).showModal()
       );
       // The premise: the dialog is in the top layer, so the container's opacity
       // does not fade it; the core verdict already reads its button visible.
       const premise = await page.evaluate(() => ({
         modal: document.getElementById('dlg')!.matches(':modal'),
-        insideVisible: window.FH.getElementState(document.getElementById('inside')).visible,
-        outsideVisible: window.FH.getElementState(document.getElementById('outside')).visible,
+        insideVisible: window.FH.getElementState(document.getElementById('inside')!).visible,
+        outsideVisible: window.FH.getElementState(document.getElementById('outside')!).visible,
       }));
       expect(premise).toEqual({ modal: true, insideVisible: true, outsideVisible: false });
 
@@ -1092,7 +1111,9 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       // Scanned in the pass that registered the sentinel.
       expect(await registered(page, '#kid')).toBe(true);
       expect(
-        await page.evaluate(() => window.FH.getElementState(document.getElementById('kid')).visible)
+        await page.evaluate(
+          () => window.FH.getElementState(document.getElementById('kid')!).visible
+        )
       ).toBe(true);
       await page.close();
     }, 30_000);
@@ -1116,7 +1137,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       const atReveal = await page.evaluate(() => {
         const wrap = document.getElementById('host')!.shadowRoot!.getElementById('wrap')!;
         wrap.addEventListener('transitionend', (event) => {
-          (window as unknown as { wrapFadeComposed?: boolean }).wrapFadeComposed = event.composed;
+          Reflect.set(window, 'wrapFadeComposed', event.composed);
         });
         wrap.classList.remove('faded');
         return getComputedStyle(wrap).opacity;
@@ -1129,11 +1150,9 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         { timeout: 8_000 }
       );
       // Why the root cannot hear it: the fade end is not composed.
-      expect(
-        await page.evaluate(
-          () => (window as unknown as { wrapFadeComposed?: boolean }).wrapFadeComposed
-        )
-      ).toBe(false);
+      expect(await page.evaluate((): unknown => Reflect.get(window, 'wrapFadeComposed'))).toBe(
+        false
+      );
       await page.close();
     }, 30_000);
 
@@ -1199,11 +1218,11 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         await page.addStyleTag({ content: FADE_CSS });
         await page.waitForFunction(() => document.getAnimations().length === 0);
         const visible = (): Promise<boolean> =>
-          page.evaluate(() => window.FH.getElementState(document.getElementById('kid')).visible);
+          page.evaluate(() => window.FH.getElementState(document.getElementById('kid')!).visible);
         expect(await visible()).toBe(false);
 
         const r = await page.evaluate(() =>
-          window.FH.forcePseudoState(document.getElementById('header'), 'hover', {
+          window.FH.forcePseudoState(document.getElementById('header')!, 'hover', {
             registry: window.FH.registryOf(),
           })
         );
@@ -1240,7 +1259,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
           ['header', document.getElementById('header')!],
         ]);
         let calls = 0;
-        return window.FH.forcePseudoState(document.getElementById('header'), 'hover', {
+        return window.FH.forcePseudoState(document.getElementById('header')!, 'hover', {
           registry: {
             getAllElements: () => Array.from(registered, ([id, element]) => ({ id, element })),
             rescan: () => {

@@ -8,6 +8,8 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHandlers, type RegistryLike } from './handlers';
+import { fakeRegistryLike } from './__fixtures__/registry-like';
+import { makeDOMRectList } from './__fixtures__/dom-rect-list';
 import { STYLE_GUIDE_VERSION, type StyleGuideConfig } from '../specs/style-types';
 import type { DesignAuditResponse, StyleGuideDesignAuditReport } from '../specs/design-audit-core';
 
@@ -20,9 +22,9 @@ function styleGuideReport(data: DesignAuditResponse | undefined): StyleGuideDesi
 }
 
 function registryOf(elements: Array<{ id: string; element: HTMLElement }>): RegistryLike {
-  return {
+  return fakeRegistryLike({
     getAllElements: () => elements.map((e) => ({ ...e, type: 'div', label: e.id })),
-  } as unknown as RegistryLike;
+  });
 }
 
 const guide: StyleGuideConfig = {
@@ -102,15 +104,25 @@ describe('createHandlers heuristic audit coverage', () => {
 
   /** Give `el` a laid-out box of `width` x `height` (jsdom lays nothing out). */
   function laidOut(el: HTMLElement, width: number, height: number): void {
-    const box = { x: 0, y: 0, top: 0, left: 0, width, height, right: width, bottom: height };
-    el.getBoundingClientRect = () => box as DOMRect;
-    el.getClientRects = () => [box] as unknown as DOMRectList;
+    const box: DOMRect = {
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      width,
+      height,
+      right: width,
+      bottom: height,
+      toJSON: () => ({}),
+    };
+    el.getBoundingClientRect = () => box;
+    el.getClientRects = () => makeDOMRectList([box]);
   }
 
   function registryOfTyped(rows: Array<[string, HTMLElement, string]>): RegistryLike {
-    return {
+    return fakeRegistryLike({
       getAllElements: () => rows.map(([id, element, type]) => ({ id, element, type, label: id })),
-    } as unknown as RegistryLike;
+    });
   }
 
   it('reports one measured row per heuristic, and counts what it could not judge', async () => {
@@ -164,7 +176,7 @@ describe('createHandlers heuristic audit coverage', () => {
       backgroundColor: 'rgb(255, 255, 255)',
     });
     boxless.getBoundingClientRect = () => ({ width: 30, height: 30 }) as DOMRect;
-    boxless.getClientRects = () => [] as unknown as DOMRectList;
+    boxless.getClientRects = () => makeDOMRectList([]);
     const res = await createHandlers(
       registryOfTyped([
         ['hidden', hidden, 'button'],

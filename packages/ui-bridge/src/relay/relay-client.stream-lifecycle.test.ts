@@ -151,11 +151,10 @@ function serveStream(
   });
   relay.streams.push(stream);
   if (status === 0) return Promise.reject(new TypeError('network error'));
-  if (status !== 200)
-    return Promise.resolve({ ok: false, status, body: null } as unknown as Response);
+  if (status !== 200) return Promise.resolve(new Response(null, { status }));
   if (relay.autoConnect) stream.push(connected(`s${relay.streams.length}`));
   relay.onOpen?.(stream);
-  return Promise.resolve({ ok: true, status, body } as unknown as Response);
+  return Promise.resolve(new Response(body, { status }));
 }
 
 function stubRelay(): StubRelay {
@@ -177,11 +176,7 @@ function stubRelay(): StubRelay {
       relay.results.push(JSON.parse(String(init.body)) as PostedResult);
     }
     const payload = url.endsWith('/heartbeat') ? { tabRegistered: true } : {};
-    return Promise.resolve({
-      ok: true,
-      status: 200,
-      json: () => Promise.resolve(payload),
-    } as unknown as Response);
+    return Promise.resolve(new Response(JSON.stringify(payload), { status: 200 }));
   });
   return relay;
 }

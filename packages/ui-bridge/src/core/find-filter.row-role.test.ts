@@ -14,7 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { getGlobalRegistry, resetGlobalRegistry } from './registry';
-import { applyCanonicalFindFilter, type FindFilterableElement } from './find-filter';
+import { applyCanonicalFindFilter } from './find-filter';
 
 const emptyBridge: BridgeAccess = {
   elements: [],
@@ -47,7 +47,7 @@ afterEach(() => {
 });
 
 function filterIds(role: string): string[] {
-  const rows = getGlobalRegistry().getAllElements() as unknown as FindFilterableElement[];
+  const rows = getGlobalRegistry().getAllElements();
   return applyCanonicalFindFilter(rows, { role })
     .map((e) => e.id as string)
     .sort();

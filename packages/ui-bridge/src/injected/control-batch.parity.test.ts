@@ -25,7 +25,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
-import { createHandlers, type RegistryLike } from '../server/handlers';
+import { createHandlers } from '../server/handlers';
 import type { ControlBatchResponse } from '../control/control-batch';
 import type { EffectSignature, PredictedDelta } from '../control/effect-types';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
@@ -216,10 +216,7 @@ beforeEach(async (ctx) => {
   // The in-process server over the SAME registry the page just populated.
   const registry = getGlobalRegistry();
   ctx.handlers = booted.fenceHandlers(
-    createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never
-    )
+    createHandlers(registry, new DefaultActionExecutor(registry) as never)
   );
 }, 30_000);
 

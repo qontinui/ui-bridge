@@ -21,7 +21,7 @@ import { startRelayClient } from './relay-client';
 const T0 = Date.parse('2026-01-01T00:00:00Z');
 
 function controllableStream(): {
-  body: { getReader: () => ReadableStreamDefaultReader<Uint8Array> };
+  body: ReadableStream<Uint8Array>;
   push: (frame: string) => void;
 } {
   let controller: ReadableStreamDefaultController<Uint8Array>;
@@ -31,7 +31,7 @@ function controllableStream(): {
     },
   });
   return {
-    body: { getReader: () => stream.getReader() },
+    body: stream,
     push: (frame: string) => controller.enqueue(new TextEncoder().encode(frame)),
   };
 }
@@ -66,7 +66,7 @@ describe('relay client · heartbeat pacing (D5)', () => {
     vi.stubGlobal('fetch', (input: unknown) => {
       const url = String(input);
       if (url.includes('/commands/stream')) {
-        return Promise.resolve({ ok: true, body: stream.body } as unknown as Response);
+        return Promise.resolve(new Response(stream.body));
       }
       if (url.includes('/heartbeat')) {
         const n = beatTimes.length;

@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 import type { ActionDiffResult } from '../ai';
@@ -38,7 +38,7 @@ describe('direct executeWithDiff · a failed action is an OUTER failure', () => 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
     const executor = new DefaultActionExecutor(registry);
-    handlers = createHandlers(registry as unknown as RegistryLike, executor as never);
+    handlers = createHandlers(registry, executor as never);
     container = document.createElement('div');
     document.body.appendChild(container);
     registry.registerElement('pane', container, {
@@ -92,7 +92,7 @@ describe('direct executeWithDiff · a failed action is an OUTER failure', () => 
     const verdictless = {
       executeAction: async () => ({ elementState: {} }),
     };
-    const h = createHandlers(registry as unknown as RegistryLike, verdictless as never);
+    const h = createHandlers(registry, verdictless as never);
 
     const result = await h.executeWithDiff!({
       elementAction: { elementId: 'pane', action: 'write' },

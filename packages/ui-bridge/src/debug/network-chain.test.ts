@@ -92,12 +92,12 @@ function makeConsoleError(message: string, ts: number): AnyCapturedEvent {
 }
 
 /**
- * Push chains into the tracker's internal buffer by accessing the private
- * `chains` array. This avoids needing to go through install().
+ * Push chains into the tracker's internal buffer through the private `chains`
+ * array (element access reaches a private member type-checked). This avoids
+ * needing to go through install().
  */
 function injectChains(tracker: NetworkChainTracker, chains: NetworkChain[]): void {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (tracker as any).chains = chains;
+  tracker['chains'] = chains;
 }
 
 // ---------------------------------------------------------------------------
@@ -467,10 +467,8 @@ describe('NetworkChainTracker', () => {
       );
       injectChains(smallTracker, chains);
 
-      // Manually invoke trim via a public method that triggers it internally.
-      // Since trim is private, we simulate by accessing it through the prototype.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (smallTracker as any).trim();
+      // `trim` is private; element access invokes it type-checked.
+      smallTracker['trim']();
 
       const result = smallTracker.getAll();
       expect(result).toHaveLength(3);
@@ -485,8 +483,7 @@ describe('NetworkChainTracker', () => {
       const chains = [makeChain(), makeChain()];
       injectChains(smallTracker, chains);
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (smallTracker as any).trim();
+      smallTracker['trim']();
 
       expect(smallTracker.getAll()).toHaveLength(2);
     });

@@ -56,7 +56,7 @@ describe('ACTION_VERB_SYNONYMS', () => {
 describe('suggestAction', () => {
   it('suggests nothing, and does not throw, for a verb that is not a string', () => {
     for (const bad of [undefined, null, 42, { action: 'click' }]) {
-      expect(suggestAction(bad as unknown as string, ['click'])).toBeUndefined();
+      expect(suggestAction(bad, ['click'])).toBeUndefined();
     }
   });
 

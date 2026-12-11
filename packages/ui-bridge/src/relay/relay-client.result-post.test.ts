@@ -14,7 +14,7 @@ import { startRelayClient } from './relay-client';
 
 /** A stream we can push SSE frames into by hand. */
 function controllableStream(): {
-  body: { getReader: () => ReadableStreamDefaultReader<Uint8Array> };
+  body: ReadableStream<Uint8Array>;
   push: (frame: string) => void;
 } {
   let controller: ReadableStreamDefaultController<Uint8Array>;
@@ -24,7 +24,7 @@ function controllableStream(): {
     },
   });
   return {
-    body: { getReader: () => stream.getReader() },
+    body: stream,
     push: (frame: string) => controller.enqueue(new TextEncoder().encode(frame)),
   };
 }
@@ -34,14 +34,7 @@ type Scripted = { status: number; body?: string; retryAfter?: string } | { netwo
 function fakeResponse(s: { status: number; body?: string; retryAfter?: string }): Response {
   const headers = new Headers();
   if (s.retryAfter !== undefined) headers.set('Retry-After', s.retryAfter);
-  const body = s.body ?? '';
-  return {
-    ok: s.status >= 200 && s.status < 300,
-    status: s.status,
-    headers,
-    text: () => Promise.resolve(body),
-    json: () => Promise.resolve(body ? JSON.parse(body) : {}),
-  } as unknown as Response;
+  return new Response(s.body ?? '', { status: s.status, headers });
 }
 
 const START = Date.parse('2026-11-08T12:00:00Z');
@@ -69,7 +62,7 @@ describe('relay client · result POST reads its answer', () => {
     vi.stubGlobal('fetch', (input: unknown, init?: RequestInit) => {
       const url = String(input);
       if (url.includes('/commands/stream')) {
-        return Promise.resolve({ ok: true, body: stream.body } as unknown as Response);
+        return Promise.resolve(new Response(stream.body));
       }
       if (url.includes('/heartbeat')) {
         return Promise.resolve(fakeResponse({ status: 200, body: '{"tabRegistered":true}' }));

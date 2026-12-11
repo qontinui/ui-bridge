@@ -9,12 +9,13 @@
  * and a non-empty canonical `suggestedActions[]`.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from './action-executor';
 import { DefaultWorkflowEngine } from './workflow-engine';
 import { UI_BRIDGE_ERROR_CODES, buildActionFailureDetails } from '../diagnostics';
 import type { Workflow } from '../core/types';
+import type { ControlActionResponse } from './types';
 
 const VALID_CODES = new Set<string>(UI_BRIDGE_ERROR_CODES);
 
@@ -183,11 +184,11 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
     const input = document.createElement('input');
     document.body.appendChild(input);
     registry.registerElement('field', input, { type: 'input', label: 'field' });
-    const silent = {
-      ...executor,
-      executeAction: async () => undefined,
-    } as unknown as DefaultActionExecutor;
-    const silentEngine = new DefaultWorkflowEngine(registry, silent);
+    vi.spyOn(executor, 'executeAction').mockResolvedValue(
+      // type-boundary: the subject is an executor resolving NO response, which `executeAction`'s return type forbids
+      undefined as unknown as ControlActionResponse
+    );
+    const silentEngine = new DefaultWorkflowEngine(registry, executor);
     const wf: Workflow = {
       id: 'wf-silent-executor',
       name: 'Silent executor',
@@ -211,11 +212,13 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
     const input = document.createElement('input');
     document.body.appendChild(input);
     registry.registerElement('bare-fail', input, { type: 'input', label: 'bare' });
-    const bare = {
-      ...executor,
-      executeAction: async () => ({ success: false, error: 'nope' }),
-    } as unknown as DefaultActionExecutor;
-    const bareEngine = new DefaultWorkflowEngine(registry, bare);
+    vi.spyOn(executor, 'executeAction').mockResolvedValue({
+      success: false,
+      error: 'nope',
+      durationMs: 0,
+      timestamp: 0,
+    });
+    const bareEngine = new DefaultWorkflowEngine(registry, executor);
     registry.registerWorkflow({
       id: 'wf-bare-fail',
       name: 'Bare failure',
@@ -238,7 +241,7 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
   it.each([
     {
       name: 'a not-found message is classified like the throw arm',
-      response: { success: false, error: 'Element x not found' },
+      response: { success: false, error: 'Element x not found', durationMs: 0, timestamp: 0 },
       error: 'Element x not found',
       code: 'UB-ELEM-NOT-FOUND',
     },
@@ -247,6 +250,8 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
       response: {
         success: false,
         error: '',
+        durationMs: 0,
+        timestamp: 0,
         failureDetails: buildActionFailureDetails('UB-ELEM-DISABLED', 'locked', {
           // stepId/stepType here must LOSE to the step's own: the engine's win.
           context: { disabledReason: 'native', stepId: 'executor-id', stepType: 'executor-type' },
@@ -259,11 +264,8 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
     const input = document.createElement('input');
     document.body.appendChild(input);
     registry.registerElement('returned-fail', input, { type: 'input', label: 'r' });
-    const returning = {
-      ...executor,
-      executeAction: async () => response,
-    } as unknown as DefaultActionExecutor;
-    const returningEngine = new DefaultWorkflowEngine(registry, returning);
+    vi.spyOn(executor, 'executeAction').mockResolvedValue(response);
+    const returningEngine = new DefaultWorkflowEngine(registry, executor);
     registry.registerWorkflow({
       id: 'wf-returned-fail',
       name: 'Returned failure',
@@ -289,11 +291,13 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
   });
 
   it('a returned component-action failure with no details is classified and carries the step', async () => {
-    const returning = {
-      ...executor,
-      executeComponentAction: async () => ({ success: false, error: 'Component c not found' }),
-    } as unknown as DefaultActionExecutor;
-    const returningEngine = new DefaultWorkflowEngine(registry, returning);
+    vi.spyOn(executor, 'executeComponentAction').mockResolvedValue({
+      success: false,
+      error: 'Component c not found',
+      durationMs: 0,
+      timestamp: 0,
+    });
+    const returningEngine = new DefaultWorkflowEngine(registry, executor);
     registry.registerWorkflow({
       id: 'wf-returned-component',
       name: 'Returned component failure',

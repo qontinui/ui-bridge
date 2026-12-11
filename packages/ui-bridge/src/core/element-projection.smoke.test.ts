@@ -17,7 +17,7 @@
  * `server/element-projection.transports.test.ts`.
  *
  * The SDK modules under test are bundled from source with esbuild and injected
- * into each page as `window.UB`.
+ * into each page as `window.UBP`.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -28,6 +28,8 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright';
 import { chromiumAvailable } from '../../../../test-support/chromium-gate.mjs';
+import type { createHandlers } from '../server/handlers';
+import type { BridgeAccess } from '../react/commandHandlers';
 
 const PLAYWRIGHT_AVAILABLE = chromiumAvailable();
 
@@ -158,7 +160,7 @@ beforeAll(async () => {
     },
     bundle: true,
     format: 'iife',
-    globalName: 'UB',
+    globalName: 'UBP',
     platform: 'browser',
     target: 'chrome120',
     // server/handlers dynamically imports the optional headless peer, which
@@ -200,15 +202,8 @@ async function openPage(): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
   await page.goto(`${origin}/page`);
   await page.addScriptTag({ content: bundle });
-  await page.evaluate(() => window.UB.registerAll());
+  await page.evaluate(() => window.UBP.registerAll());
   return page;
-}
-
-declare global {
-  interface Window {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    UB: any;
-  }
 }
 
 type Projection = {
@@ -218,18 +213,57 @@ type Projection = {
   redacted?: Array<{ kind: string; name: string }>;
 };
 
+/**
+ * The members of a relay reply this smoke reads. `executeCommand` answers
+ * `unknown` (it is the relay's JSON), so the bundle's declaration below names
+ * the shape the assertions then check against the page's real answer.
+ */
+interface RelayReply {
+  elements: Array<{ id: string; projection?: unknown }>;
+  projection: Projection;
+  results: Array<{ outcome: string; failureCode?: string }>;
+}
+
+type Handlers = ReturnType<typeof createHandlers>;
+
+/**
+ * The in-process handlers, with `getElementState`'s `unknown` payload named the
+ * way {@link RelayReply} names the relay's: the smoke reads its `projection`.
+ */
+type InProcessHandlers = Omit<Handlers, 'getElementState'> & {
+  getElementState(
+    ...args: Parameters<Handlers['getElementState']>
+  ): Promise<{ data: { projection: Projection } }>;
+};
+
+/** The bundle's exports, as the esbuild entry above defines them. */
+interface ProjectionBundle {
+  registerAll(): void;
+  bridge(): BridgeAccess;
+  inProcess(): InProcessHandlers;
+  executeCommand(action: string, payload: unknown, bridge: BridgeAccess): Promise<RelayReply>;
+}
+
+// Named `UBP`, not `UB`: a `Window` augmentation is program-wide, and another
+// smoke already declares its own `UB` bundle.
+declare global {
+  interface Window {
+    UBP: ProjectionBundle;
+  }
+}
+
 describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium computes', () => {
   it('find: both arms answer every longhand, the logical side, and var()-resolved tokens', async () => {
     const page = await openPage();
     const properties = Object.keys(CARD);
     const { inProcess, relay } = await page.evaluate(async (props) => {
       const request = { skipSettle: true, properties: props, attributes: ['lang', 'dir', 'title'] };
-      const viaHandlers = await window.UB.inProcess().find(request);
-      const viaRelay = await window.UB.executeCommand('find', request, window.UB.bridge());
+      const viaHandlers = await window.UBP.inProcess().find(request);
+      const viaRelay = await window.UBP.executeCommand('find', request, window.UBP.bridge());
       const pick = (rows: Array<{ id: string; projection?: unknown }>) =>
         rows.find((r) => r.id === 'card')?.projection;
       return {
-        inProcess: pick(viaHandlers.data.elements),
+        inProcess: pick(viaHandlers.data?.elements ?? []),
         relay: pick(viaRelay.elements),
       };
     }, properties);
@@ -246,13 +280,13 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
   it('element state: both arms answer the projection off the live element', async () => {
     const page = await openPage();
     const { inProcess, relay } = await page.evaluate(async () => {
-      const viaHandlers = await window.UB.inProcess().getElementState('card', undefined, {
+      const viaHandlers = await window.UBP.inProcess().getElementState('card', undefined, {
         properties: 'outline-offset,--tone,border-inline-start-color',
       });
-      const viaRelay = await window.UB.executeCommand(
+      const viaRelay = await window.UBP.executeCommand(
         'getElementState',
         { id: 'card', properties: ['outline-offset', '--tone', 'border-inline-start-color'] },
-        window.UB.bridge()
+        window.UBP.bridge()
       );
       return { inProcess: viaHandlers.data.projection, relay: viaRelay.projection };
     });
@@ -272,10 +306,10 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
   it('a name the engine does not compute, and a token the element does not set, are unmeasured', async () => {
     const page = await openPage();
     const projection = await page.evaluate(async () => {
-      const reply = await window.UB.executeCommand(
+      const reply = await window.UBP.executeCommand(
         'getElementState',
         { id: 'card', properties: ['colr', '--unset'] },
-        window.UB.bridge()
+        window.UBP.bridge()
       );
       return reply.projection;
     });
@@ -292,10 +326,10 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
   it('inside a redaction boundary, colours pass and tokens and url() values are scrubbed', async () => {
     const page = await openPage();
     const projection = await page.evaluate(async () => {
-      const reply = await window.UB.executeCommand(
+      const reply = await window.UBP.executeCommand(
         'getElementState',
         { id: 'secret', properties: ['border-top-color', '--tone', 'background-image'] },
-        window.UB.bridge()
+        window.UBP.bridge()
       );
       return reply.projection;
     });
@@ -321,13 +355,13 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
     const read = await page.evaluate(async (props) => {
       const project = async (id: string) => ({
         inProcess: (
-          await window.UB.inProcess().getElementState(id, undefined, { properties: props })
+          await window.UBP.inProcess().getElementState(id, undefined, { properties: props })
         ).data.projection,
         relay: (
-          await window.UB.executeCommand(
+          await window.UBP.executeCommand(
             'getElementState',
             { id, properties: props },
-            window.UB.bridge()
+            window.UBP.bridge()
           )
         ).projection,
       });
@@ -350,7 +384,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
   it('ai/assert: a token the boundary withholds is unmeasured by policy, its colour still judged', async () => {
     const page = await openPage();
     const result = await page.evaluate(async () =>
-      window.UB.executeCommand(
+      window.UBP.executeCommand(
         'aiAssertBatch',
         {
           mode: 'all',
@@ -364,7 +398,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
             },
           ],
         },
-        window.UB.bridge()
+        window.UBP.bridge()
       )
     );
     expect(
@@ -383,7 +417,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
   it('ai/assert reads its cssProperty* checks through the projection in a real page', async () => {
     const page = await openPage();
     const result = await page.evaluate(async () =>
-      window.UB.executeCommand(
+      window.UBP.executeCommand(
         'aiAssertBatch',
         {
           mode: 'all',
@@ -404,7 +438,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
             { target: 'card', type: 'attribute', attributeName: 'dir', expected: 'rtl' },
           ],
         },
-        window.UB.bridge()
+        window.UBP.bridge()
       )
     );
     expect(result.results.map((r: { outcome: string }) => r.outcome)).toEqual([
@@ -420,16 +454,16 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
   it('the document sentinel reads <html> — its :root tokens and lang — on both arms', async () => {
     const page = await openPage();
     const { inProcess, relay, asserted, registered } = await page.evaluate(async () => {
-      const viaHandlers = await window.UB.inProcess().getElementState('document', undefined, {
+      const viaHandlers = await window.UBP.inProcess().getElementState('document', undefined, {
         properties: '--brand,--space',
         attributes: 'lang',
       });
-      const viaRelay = await window.UB.executeCommand(
+      const viaRelay = await window.UBP.executeCommand(
         'getElementState',
         { id: 'document', properties: ['--brand', '--space'], attributes: ['lang'] },
-        window.UB.bridge()
+        window.UBP.bridge()
       );
-      const batch = await window.UB.executeCommand(
+      const batch = await window.UBP.executeCommand(
         'aiAssertBatch',
         {
           mode: 'all',
@@ -443,13 +477,13 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
             },
           ],
         },
-        window.UB.bridge()
+        window.UBP.bridge()
       );
       return {
         inProcess: viaHandlers.data,
         relay: viaRelay,
         asserted: batch,
-        registered: window.UB.bridge().elements.some(
+        registered: window.UBP.bridge().elements.some(
           (e: { element: Element }) => e.element === document.documentElement
         ),
       };

@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandRelay, OwnerMismatchError } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
+import { routed } from './__fixtures__/routed-request';
 
 function freshRelay(): CommandRelay {
   const prefix = `__uiBridgeOwnerCheckTest_${Math.random().toString(36).slice(2, 10)}`;
@@ -42,11 +43,14 @@ describe('relay-handlers · per-user scoping (§4.2)', () => {
 
     // executeElementAction is the canonical mutating route. The Next.js
     // adapter splices __callerUserId into the body before this is called.
-    await handlers.executeElementAction!('elem-1', {
-      action: 'click',
-      tabId: 'tab-a',
-      __callerUserId: 'alice',
-    } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+    await handlers.executeElementAction!(
+      'elem-1',
+      routed({
+        action: 'click',
+        tabId: 'tab-a',
+        __callerUserId: 'alice',
+      })
+    );
 
     expect(spy).toHaveBeenCalledTimes(1);
     const [, payload, opts] = spy.mock.calls[0]!;
@@ -68,11 +72,14 @@ describe('relay-handlers · per-user scoping (§4.2)', () => {
     const handlers = createRelayHandlers(relay);
 
     // Eve, with no tabs of her own, addresses Bob's tab.
-    const result = await handlers.executeElementAction!('elem-1', {
-      action: 'click',
-      tabId: 'tab-b',
-      __callerUserId: 'eve',
-    } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+    const result = await handlers.executeElementAction!(
+      'elem-1',
+      routed({
+        action: 'click',
+        tabId: 'tab-b',
+        __callerUserId: 'eve',
+      })
+    );
 
     expect(result.success).toBe(false);
     // 404, NOT 403 — caller must not be able to distinguish "tab exists
@@ -91,11 +98,14 @@ describe('relay-handlers · per-user scoping (§4.2)', () => {
     const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ ok: true } as never);
     const handlers = createRelayHandlers(relay);
 
-    const result = await handlers.executeElementAction!('elem-1', {
-      action: 'click',
-      tabId: 'tab-a',
-      __callerUserId: 'alice',
-    } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+    const result = await handlers.executeElementAction!(
+      'elem-1',
+      routed({
+        action: 'click',
+        tabId: 'tab-a',
+        __callerUserId: 'alice',
+      })
+    );
 
     expect(result.success).toBe(true);
     expect(spy).toHaveBeenCalledTimes(1);
@@ -106,10 +116,13 @@ describe('relay-handlers · per-user scoping (§4.2)', () => {
     const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
     const handlers = createRelayHandlers(relay);
 
-    await handlers.executeElementAction!('elem-1', {
-      action: 'click',
-      tabId: 'tab-a',
-    } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+    await handlers.executeElementAction!(
+      'elem-1',
+      routed({
+        action: 'click',
+        tabId: 'tab-a',
+      })
+    );
 
     expect(spy).toHaveBeenCalledTimes(1);
     const [, , opts] = spy.mock.calls[0]!;

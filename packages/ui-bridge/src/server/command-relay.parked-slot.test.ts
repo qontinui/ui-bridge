@@ -24,7 +24,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
 import { createNextRouteHandlers } from './nextjs';
-import { RedisRelayBus, type RelayBus } from './relay-bus';
+import type { RelayBus } from './relay-bus';
+import { redisRelayBusOver } from './__fixtures__/redis-relay-bus';
 
 const T0 = Date.UTC(2026, 0, 1, 0, 0, 0);
 const BASE = '/api/ui-bridge';
@@ -271,6 +272,8 @@ function inRange(score: number, min: number | string, max: number | string): boo
 }
 
 class FakeRedisClient {
+  /** Connected from the start: the fake has no handshake to wait for. */
+  readonly status = 'ready';
   private readonly listeners: Array<(channel: string, message: string) => void> = [];
 
   constructor(
@@ -311,6 +314,12 @@ class FakeRedisClient {
     this.server.sortedSets.delete(key);
     this.server.strings.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
     return 'OK';
+  }
+
+  async del(key: string): Promise<number> {
+    const removed = this.server.strings.delete(key) || this.server.sortedSets.delete(key);
+    this.server.keyExpiry.delete(key);
+    return removed ? 1 : 0;
   }
 
   async exists(key: string): Promise<number> {
@@ -396,8 +405,7 @@ class FakeRedisClient {
 /** A real `RedisRelayBus` for one instance, over `server`. */
 function redisBus(server: FakeRedisServer, label: string): RelayBus {
   const pub = server.client(label);
-  const Bus = RedisRelayBus as unknown as new (pub: unknown, sub: unknown) => RelayBus;
-  return new Bus(pub, pub.duplicate());
+  return redisRelayBusOver(pub, pub.duplicate());
 }
 
 /**
@@ -997,7 +1005,7 @@ describe('relay lease close · the tab keeps its place for its return (review A1
 
   /** The tab's warm-up generation (Phase 3), read off the relay. */
   function generationOf(relay: CommandRelay, tabId: string): number | undefined {
-    return (relay as unknown as { tabGenerations: Map<string, number> }).tabGenerations.get(tabId);
+    return relay['tabGenerations'].get(tabId);
   }
 
   /** Run the clock `ms` forward in 10 s steps, each tab in `tabIds` beating at every step. */
@@ -1566,14 +1574,13 @@ describe('relay · a parked command is re-registered before its flush sends it',
     );
     await vi.advanceTimersByTimeAsync(0);
     const knownAtSend: boolean[] = [];
-    const internals = relay as unknown as {
-      deliver: (listener: unknown, command: { commandId: string }) => boolean;
-    };
-    const deliver = internals.deliver.bind(relay);
-    vi.spyOn(internals, 'deliver').mockImplementation((listener, command) => {
+    // `deliver` is private: reached by element access (type-checked against
+    // the real member) and wrapped in place.
+    const deliver = relay['deliver'].bind(relay);
+    relay['deliver'] = (listener, command) => {
       knownAtSend.push(knownNow(server, command.commandId));
       return deliver(listener, command);
-    });
+    };
     await vi.advanceTimersByTimeAsync(2_500); // the dispatch-time registration lapses
     expect(navigate.settled).toBe(false);
 

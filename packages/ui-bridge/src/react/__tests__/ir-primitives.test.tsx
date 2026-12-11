@@ -23,6 +23,7 @@ import { TransitionTo } from '../TransitionTo';
 import { UIBridgeRegistry } from '../../core/registry';
 import { getGlobalAnnotationStore, resetGlobalAnnotationStore } from '../../annotations';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 
 // Mock the provider so we can inject a real UIBridgeRegistry without the
 // full provider tree. Mirrors the pattern used by useAutoRegister.test.tsx.
@@ -32,7 +33,7 @@ vi.mock('../UIBridgeProvider', () => ({
 }));
 
 function createMockBridge(registry: UIBridgeRegistry): UIBridgeContextValue {
-  return { registry } as unknown as UIBridgeContextValue;
+  return makeUIBridgeContextValue({ registry });
 }
 
 describe('<State> — IR-emitting JSX wrapper', () => {

@@ -20,12 +20,12 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
+import { makeRegistryLike } from './__fixtures__/registry-like';
 import { createControlHandlers } from './nextjs';
 import { UIBridgeWSHandler } from './websocket-handler';
 import type { createRelayHandlers } from './relay-handlers';
 import { resetGlobalRegistry, getGlobalRegistry } from '../core/registry';
-import type { UIBridgeServerHandlers } from './types';
 import { DefaultActionExecutor } from '../control/action-executor';
 import {
   asIfARequestField,
@@ -44,18 +44,6 @@ function recordingExecutor() {
       seen.push({ id, ...request });
       return { success: true, result: 'ok', durationMs: 1, timestamp: 0 };
     },
-  };
-}
-
-function makeRegistryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    getComponentState: (id) => reg.getComponentState?.(id) ?? null,
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
   };
 }
 
@@ -140,10 +128,7 @@ describe('direct HTTP handlers forward verifyEffect and requestId', () => {
 
 describe('Next.js route adapter (server/nextjs.ts)', () => {
   it('carries timeoutMs from the POST body through to the executor', async () => {
-    const handlers = createHandlers(
-      makeRegistryLike(),
-      recordingExecutor() as never
-    ) as unknown as UIBridgeServerHandlers;
+    const handlers = createHandlers(makeRegistryLike(), recordingExecutor() as never);
     const control = createControlHandlers(handlers);
 
     const request = new Request('https://test.local/control/component/login-form/action/submit', {
@@ -169,7 +154,7 @@ describe('Next.js route adapter (server/nextjs.ts)', () => {
 describe('WebSocket handler (server/websocket-handler.ts)', () => {
   it('forwards the payload timeoutMs', async () => {
     const handlers = createHandlers(makeRegistryLike(), recordingExecutor() as never);
-    const ws = new UIBridgeWSHandler(handlers as unknown as Partial<UIBridgeServerHandlers>);
+    const ws = new UIBridgeWSHandler(handlers);
 
     const sent: string[] = [];
     const socket = {
@@ -285,10 +270,7 @@ describe('WebSocket handler forwards verifyEffect and requestId', () => {
 
   it('forwards a boolean verifyEffect and a string requestId', async () => {
     const ws = new UIBridgeWSHandler(
-      createHandlers(
-        makeRegistryLike(),
-        recordingExecutor() as never
-      ) as unknown as Partial<UIBridgeServerHandlers>
+      createHandlers(makeRegistryLike(), recordingExecutor() as never)
     );
 
     send(ws, {
@@ -317,10 +299,7 @@ describe('WebSocket handler forwards verifyEffect and requestId', () => {
   // drives the real executor).
   it('hands a non-boolean verifyEffect on as it is, for the executor to judge', async () => {
     const ws = new UIBridgeWSHandler(
-      createHandlers(
-        makeRegistryLike(),
-        recordingExecutor() as never
-      ) as unknown as Partial<UIBridgeServerHandlers>
+      createHandlers(makeRegistryLike(), recordingExecutor() as never)
     );
 
     send(ws, { componentId: 'login-form', action: 'submit', verifyEffect: 'true' });
@@ -331,10 +310,7 @@ describe('WebSocket handler forwards verifyEffect and requestId', () => {
 
   it('carries a request field added to the list, and leaves componentId behind', async () => {
     const ws = new UIBridgeWSHandler(
-      createHandlers(
-        makeRegistryLike(),
-        recordingExecutor() as never
-      ) as unknown as Partial<UIBridgeServerHandlers>
+      createHandlers(makeRegistryLike(), recordingExecutor() as never)
     );
 
     await asIfARequestField('futureOptIn', async () => {

@@ -32,6 +32,7 @@ import {
 } from '../schema';
 import {
   DENSITY_TEST_PRODUCER,
+  densityTestItem,
   densityTestSnapshot,
   type DensityTestElementSpec,
   type DensityTestSnapshotSpec,
@@ -443,7 +444,7 @@ describe('density follow-ups: pagers', () => {
   });
 
   it('pager groups do not depend on the order of the controls', () => {
-    const item = (id: string): DensityItem => ({ id }) as unknown as DensityItem;
+    const item = (id: string): DensityItem => densityTestItem({ id });
     const first = { key: 'key:/html/body/main/nav[1]', item: item('first') };
     const second = { key: 'key:/html/body/main/nav[2]', item: item('second') };
     // Spells both sibling navs: it cannot say which it is in.

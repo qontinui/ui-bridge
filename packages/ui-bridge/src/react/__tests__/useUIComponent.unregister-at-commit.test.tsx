@@ -18,6 +18,7 @@ import React, { StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { UIBridgeRegistry } from '../../core/registry';
+import { actEnvironment, setActEnvironment } from '../__fixtures__/act-environment';
 
 let registry = new UIBridgeRegistry();
 let bridge = { registry };
@@ -29,14 +30,13 @@ vi.mock('../UIBridgeProvider', () => ({
 // Imported AFTER the mock declaration so the hook picks it up.
 const { useUIComponent } = await import('../useUIComponent');
 
-const g = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let savedAct: boolean | undefined;
+let savedAct: unknown;
 beforeAll(() => {
-  savedAct = g.IS_REACT_ACT_ENVIRONMENT;
-  g.IS_REACT_ACT_ENVIRONMENT = false;
+  savedAct = actEnvironment();
+  setActEnvironment(false);
 });
 afterAll(() => {
-  g.IS_REACT_ACT_ENVIRONMENT = savedAct;
+  setActEnvironment(savedAct);
 });
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 50));

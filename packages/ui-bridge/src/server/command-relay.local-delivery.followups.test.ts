@@ -301,7 +301,7 @@ describe('item 3 · the HTTP-poll queue is gone', () => {
     expect(a.relay.getTransportDiagnostics({ ownerCheck: { userId: 'u1' } })).not.toHaveProperty(
       'commandQueueLength'
     );
-    expect((a.relay as unknown as Record<string, unknown>).getPendingCommands).toBeUndefined();
+    expect(Reflect.get(a.relay, 'getPendingCommands')).toBeUndefined();
   });
 
   it('a zero-listener dispatch still fails fast as SDK_DISCONNECTED / not_delivered', async () => {

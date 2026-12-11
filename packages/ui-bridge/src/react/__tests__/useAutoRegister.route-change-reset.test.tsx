@@ -20,6 +20,7 @@ import { useAutoRegister } from '../useAutoRegister';
 import { useUIElement } from '../useUIElement';
 import type { MediaDiscoveryOptions } from '../media-discovery';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 import { makeImage, stubBox } from './media-fixture';
 import { waitForScan } from './scan-wait';
 
@@ -154,7 +155,7 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
   /** Swap in a registry built with `options`, before anything renders. */
   const swapRegistry = (options: ConstructorParameters<typeof UIBridgeRegistry>[0]) => {
     registry = new UIBridgeRegistry(options);
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
   };
 
   const contentRowsOf = (element: HTMLElement) =>
@@ -162,7 +163,7 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     trackedBboxes.length = 0;
     window.history.replaceState(null, '', '/');
     onRegister.mockReset();

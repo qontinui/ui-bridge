@@ -20,15 +20,28 @@ afterEach(() => {
 });
 
 describe('idle readers · visibility', () => {
+  // `isElementVisible` is private on both; element access reaches it type-checked.
   for (const [name, make] of [
-    ['LoadingIndicatorDetector', () => new LoadingIndicatorDetector()],
-    ['CompositeIdleDetector', () => new CompositeIdleDetector()],
+    [
+      'LoadingIndicatorDetector',
+      () => {
+        const d = new LoadingIndicatorDetector();
+        return (e: HTMLElement) => d['isElementVisible'](e);
+      },
+    ],
+    [
+      'CompositeIdleDetector',
+      () => {
+        const d = new CompositeIdleDetector();
+        return (e: HTMLElement) => d['isElementVisible'](e);
+      },
+    ],
   ] as const) {
     it(`${name}.isElementVisible refuses hidden and collapse, admits visible`, () => {
-      const d = make() as unknown as { isElementVisible(e: HTMLElement): boolean };
-      expect(d.isElementVisible(box('visible'))).toBe(true);
-      expect(d.isElementVisible(box('hidden'))).toBe(false);
-      expect(d.isElementVisible(box('collapse'))).toBe(false);
+      const isElementVisible = make();
+      expect(isElementVisible(box('visible'))).toBe(true);
+      expect(isElementVisible(box('hidden'))).toBe(false);
+      expect(isElementVisible(box('collapse'))).toBe(false);
     });
   }
 });

@@ -15,25 +15,32 @@ import util from 'node:util';
 import Redis from 'ioredis';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  RedisRelayBus,
   createRedisRelayBus,
   redactRedisUserinfo,
   summarizeRedisError,
   type RelayBusErrorSummary,
 } from './relay-bus';
+import { redisRelayBusOver } from './__fixtures__/redis-relay-bus';
 
 const SECRET = 'SECRETPW123';
 
-type Listener = (...args: unknown[]) => void;
+/**
+ * `never[]`, not `unknown[]`: TypeScript compares a callback's parameters
+ * covariantly, so only `never` accepts both of RedisLike's listener shapes,
+ * `(channel, message)` and `(err)` (as `relay-bus.redis.test.ts` does).
+ */
+type Listener = (...args: never[]) => void;
 
 function fakeClient() {
   const listeners = new Map<string, Listener[]>();
   const client = {
+    status: 'ready',
     on(event: string, cb: Listener) {
       listeners.set(event, [...(listeners.get(event) ?? []), cb]);
     },
     emit(event: string, ...args: unknown[]) {
-      for (const cb of listeners.get(event) ?? []) cb(...args);
+      for (const cb of listeners.get(event) ?? [])
+        (cb as (...received: unknown[]) => void)(...args);
     },
     publish: vi.fn(),
     subscribe: vi.fn(),
@@ -66,11 +73,7 @@ function replyErrorWithCommand(): Error {
 function makeBus(onError?: (s: RelayBusErrorSummary) => void) {
   const pub = fakeClient();
   const sub = fakeClient();
-  const bus = new (RedisRelayBus as unknown as new (
-    p: unknown,
-    s: unknown,
-    o: { onError?: (s: RelayBusErrorSummary) => void }
-  ) => RedisRelayBus)(pub, sub, { onError });
+  const bus = redisRelayBusOver(pub, sub, { onError });
   return { bus, pub, sub };
 }
 

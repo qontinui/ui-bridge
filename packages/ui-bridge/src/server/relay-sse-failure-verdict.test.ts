@@ -54,7 +54,6 @@ const DISPATCHER_INVALID_REQUEST = {
 };
 
 type Routes = ReturnType<typeof createNextRouteHandlers>;
-type Route = (request: Request, context: { params: { path: string[] } }) => Promise<Response>;
 
 const relays: CommandRelay[] = [];
 
@@ -78,7 +77,7 @@ async function call(
     }),
     { nextUrl: url }
   );
-  const route = (routes as unknown as Record<string, Route>)[method]!;
+  const route = routes[method];
   const response = await route(request, {
     params: { path: url.pathname.slice(1).split('/') },
   });

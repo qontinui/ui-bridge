@@ -136,7 +136,7 @@ describe('geometry rows — entityKind', () => {
 
   it('serves the row field on a geometry row only', () => {
     populate();
-    const rows = getGlobalRegistry().createSnapshot().elements as unknown as Row[];
+    const rows = getGlobalRegistry().createSnapshot().elements;
     const byId = new Map(rows.map((r) => [r.id, r]));
 
     expect(byId.get('scene:city:plot-1')?.entityKind).toBe('plot');
@@ -167,7 +167,7 @@ describe('geometry rows — entityKind', () => {
 
       populate(redacted);
 
-      const rows = getGlobalRegistry().createSnapshot().elements as unknown as Row[];
+      const rows = getGlobalRegistry().createSnapshot().elements;
       expect(rows.find((r) => r.id === 'scene:city:plot-1')?.entityKind).toBe(REDACTED_VALUE);
       const registered = events.find((e) => (e.data as { id?: string }).id === 'scene:city:plot-1');
       expect((registered?.data as { entityKind?: string }).entityKind).toBe(REDACTED_VALUE);
@@ -241,13 +241,10 @@ describe('geometry rows — disabled', () => {
 
     for (const action of ['select', 'click', 'hover']) {
       const res = await makeHandlers().executeElementAction('plot-d', { action });
-      const failure = res.data as unknown as {
-        success: boolean;
-        failureDetails?: { errorCode?: string; context?: Record<string, unknown> };
-      };
+      const failure = res.data;
       expect(res.success, action).toBe(false);
-      expect(failure.failureDetails?.errorCode, action).toBe('UB-ELEM-DISABLED');
-      expect(failure.failureDetails?.context?.entityDisabled, action).toBe(true);
+      expect(failure?.failureDetails?.errorCode, action).toBe('UB-ELEM-DISABLED');
+      expect(failure?.failureDetails?.context?.entityDisabled, action).toBe(true);
     }
     expect(calls).toEqual([]);
 

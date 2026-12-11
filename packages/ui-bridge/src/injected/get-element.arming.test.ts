@@ -103,7 +103,7 @@ describe('injected execute("getElement") · reads one element', () => {
       expect(el.bbox).toEqual(BOX);
       expect(el.actions).toContain('click');
       // An element, not an envelope: nothing here reports a failure.
-      expect((el as unknown as { success?: unknown }).success).toBeUndefined();
+      expect(el).not.toHaveProperty('success');
     },
     30_000
   );

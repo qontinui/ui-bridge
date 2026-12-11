@@ -26,7 +26,8 @@ import {
 import { resetGlobalEffectStore } from './effect-store';
 import { BackgroundObserver } from '../ai/background-observer';
 import { computeDiff } from '../ai/semantic-diff';
-import { createSnapshotManager, type SemanticSnapshotManager } from '../ai/semantic-snapshot';
+import { createSnapshotManager } from '../ai/semantic-snapshot';
+import { makeSemanticSnapshotManager } from '../ai/__fixtures__/semantic-snapshot-manager';
 import type { ControlSnapshot } from './types';
 import type { AIDiscoveredElement, SemanticSnapshot } from '../ai/types';
 import type { EffectSignature, PredictedDelta } from './effect-types';
@@ -304,7 +305,7 @@ describe('the background observer records every change past the display cap', ()
     captured = 0;
     observer = new BackgroundObserver(
       {
-        snapshotManager: { createSnapshot: () => next } as unknown as SemanticSnapshotManager,
+        snapshotManager: makeSemanticSnapshotManager(() => next),
         createControlSnapshot: () => ({}) as ControlSnapshot,
         onCapture: async () => {
           captured += 1;
@@ -326,7 +327,8 @@ describe('the background observer records every change past the display cap', ()
     const windows = getGlobalActionWindowRegistry();
     const h = windows.beginAction('req-cap', 'click', Date.now());
     next = page(false);
-    await (observer as unknown as { tick(): Promise<void> }).tick();
+    // Element access reaches the private tick without widening the observer's type.
+    await observer['tick']();
 
     const ids = windows.concurrentObservations(h).changes.map((c) => c.elementId);
     expect(ids).toHaveLength(25);

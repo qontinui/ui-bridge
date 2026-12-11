@@ -509,10 +509,7 @@ describe('executeCommand · getControlSnapshot · graceful degradation', () => {
  * Failure message lists the missing keys explicitly so CI logs surface the
  * regression at a glance instead of forcing a debug session.
  */
-function expectAllCanonicalKeysPresent(
-  canonical: Record<string, unknown>,
-  relay: Record<string, unknown>
-): void {
+function expectAllCanonicalKeysPresent(canonical: object, relay: object): void {
   const canonicalKeys = new Set(Object.keys(canonical));
   const relayKeys = new Set(Object.keys(relay));
   const missing = [...canonicalKeys].filter((k) => !relayKeys.has(k));
@@ -563,8 +560,8 @@ describe('two-channel drift guard', () => {
     // pulls directly from `this.*` on the registry; `executeCommand` reads
     // via `getGlobalRegistry()` (see commandHandlers.ts:648), so a single
     // global registry instance is enough.
-    const canonical = registry.createSnapshot() as unknown as Record<string, unknown>;
-    const relay = (await getSnapshot()) as unknown as Record<string, unknown>;
+    const canonical = registry.createSnapshot();
+    const relay = await getSnapshot();
 
     expectAllCanonicalKeysPresent(canonical, relay);
   });
@@ -580,8 +577,8 @@ describe('two-channel drift guard', () => {
     container.appendChild(btn);
     registry.registerElement('btn-1', btn);
 
-    const canonical = registry.createSnapshot() as unknown as Record<string, unknown>;
-    const relay = (await getSnapshot()) as unknown as Record<string, unknown>;
+    const canonical = registry.createSnapshot();
+    const relay = await getSnapshot();
 
     // Relay carries activeRuns; canonical does not. If this ever flips,
     // either createSnapshot grew an activeRuns field (in which case this

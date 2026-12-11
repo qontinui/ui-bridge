@@ -12,8 +12,7 @@ import { informationDensity } from '../../quality-metrics';
 import { collectGroups } from '../../quality/functional-groups';
 import { isRendered } from '../../quality/geometry';
 import { PRIMARY_LIST_MIN_ITEMS, selectPrimaryContent } from '../../quality/primary-content';
-import type { DisproportionHit } from '../../quality/disproportionate-space';
-import { category, el, type Group } from './fixtures';
+import { categoryField, disproportionHits, el, type Group } from './fixtures';
 
 const PHONE: ViewportDimensions = { width: 360, height: 740 };
 
@@ -91,8 +90,7 @@ const primaryKey = (elements: ElementDesignData[]) =>
   selectPrimaryContent(collectGroups(elements.filter(isRendered)))?.key;
 
 const spaceHits = (elements: ElementDesignData[], viewport = PHONE) =>
-  category(informationDensity(elements, viewport).rawData, 'disproportionateSpace')
-    .hits as unknown as Array<DisproportionHit & { regionIds: string[] }>;
+  disproportionHits(informationDensity(elements, viewport).rawData);
 
 describe('a list as the primary content', () => {
   it('a ul of 8 cards starting at 900 on a 740 px first screen is a primary-below-fold hit naming the list', () => {
@@ -191,11 +189,13 @@ describe('a list as the primary content', () => {
 });
 
 describe('a list primary content: the position rules are the same as a table', () => {
-  const rawSpace = (elements: ElementDesignData[]) =>
-    category(informationDensity(elements, PHONE).rawData, 'disproportionateSpace') as unknown as {
-      primaryContent: { key: string; positionKnown: boolean } | null;
-      hits: DisproportionHit[];
+  const rawSpace = (elements: ElementDesignData[]) => {
+    const { rawData } = informationDensity(elements, PHONE);
+    return {
+      primaryContent: categoryField(rawData, 'disproportionateSpace', 'primaryContent'),
+      hits: disproportionHits(rawData),
     };
+  };
 
   it('a list placed entirely above document 0 has no known position: no primary-below-fold', () => {
     const raw = rawSpace([HEADING, ...list('results', -2000, 8)]);

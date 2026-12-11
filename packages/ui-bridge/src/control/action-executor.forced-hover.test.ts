@@ -20,6 +20,7 @@ import { DefaultActionExecutor } from './action-executor';
 import { movingScrollIntoView } from './scroll-test-fixture';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { __resetForcedPseudoStateForTest, getForcedPseudoState } from './forced-hover';
+import { readField } from '../server/__fixtures__/read-field';
 
 const ATTR = 'data-ui-bridge-pseudo-hover';
 
@@ -409,12 +410,11 @@ describe('DefaultActionExecutor — forced hover', () => {
       root.appendChild(menu);
       registry.registerElement('menu', menu, { type: 'menu' });
     });
-    const verifier = (
-      executor as unknown as { getEffectVerifier(): { verifyAction: (...a: unknown[]) => unknown } }
-    ).getEffectVerifier();
+    // Element access reaches the private accessor without widening the executor's type.
+    const verifier = executor['getEffectVerifier']();
     const original = verifier.verifyAction.bind(verifier);
     let heldWhenVerifierReturned: boolean | null = null;
-    vi.spyOn(verifier, 'verifyAction').mockImplementation(async (...args: unknown[]) => {
+    vi.spyOn(verifier, 'verifyAction').mockImplementation(async (...args) => {
       const out = await original(...args);
       heldWhenVerifierReturned = getForcedPseudoState() !== null;
       return out;
@@ -477,9 +477,7 @@ describe('DefaultActionExecutor — forced hover', () => {
 
   it('an effect verifier that fails before calling dispatch keeps the hold', async () => {
     registry.registerElement('tool', f.tool, { type: 'button', reveals: ['menu'] });
-    const verifier = (
-      executor as unknown as { getEffectVerifier(): { verifyAction: (...a: unknown[]) => unknown } }
-    ).getEffectVerifier();
+    const verifier = executor['getEffectVerifier']();
     vi.spyOn(verifier, 'verifyAction').mockImplementation(async () => {
       throw new Error('pre-observation failed');
     });
@@ -491,10 +489,8 @@ describe('DefaultActionExecutor — forced hover', () => {
   });
 
   it('a hoverClick whose click throws reports the applied hover (and its release) on the failure', async () => {
-    vi.spyOn(
-      executor as unknown as { performClick: (...a: unknown[]) => void },
-      'performClick'
-    ).mockImplementation(() => {
+    // `performClick` is private, so it is shadowed on the instance rather than spied.
+    Reflect.set(executor, 'performClick', () => {
       throw new Error('click blew up');
     });
     const res = await executor.executeAction('tool', { action: 'hoverClick' });
@@ -536,12 +532,9 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
     Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
   }
 
-  const relay = async (id: string, request: Record<string, unknown>) =>
-    (await executeCommand('executeElementAction', { id, request }, emptyBridge)) as Record<
-      string,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      any
-    >;
+  /** The relay's reply, read through `readField` (the relay answers `unknown`). */
+  const relay = (id: string, request: Record<string, unknown>): Promise<unknown> =>
+    executeCommand('executeElementAction', { id, request }, emptyBridge);
 
   beforeEach(() => {
     f = mount();
@@ -563,8 +556,8 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
       action: 'hoverClick',
       waitOptions: { timeout: 1000, interval: 500 },
     });
-    expect(res.success, res.error).toBe(true);
-    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(readField(res, 'success'), String(readField(res, 'error'))).toBe(true);
+    expect(readField(res, 'waitDurationMs')).toBeLessThan(500);
     expect(f.clicks()).toBe(1);
   });
 
@@ -577,8 +570,8 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
       action: 'hoverClick',
       waitOptions: { timeout: 1000, interval: 500 },
     });
-    expect(res.success, res.error).toBe(true);
-    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(readField(res, 'success'), String(readField(res, 'error'))).toBe(true);
+    expect(readField(res, 'waitDurationMs')).toBeLessThan(500);
     expect(f.clicks()).toBe(1);
   });
 
@@ -593,8 +586,8 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
       text: 'hi',
       waitOptions: { timeout: 1000, interval: 500 },
     });
-    expect(res.success, res.error).toBe(true);
-    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(readField(res, 'success'), String(readField(res, 'error'))).toBe(true);
+    expect(readField(res, 'waitDurationMs')).toBeLessThan(500);
     expect(f.input.value).toBe('hi');
   });
   it.each([
@@ -610,8 +603,8 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
         text: 'hi',
         waitOptions: { timeout: 300, interval: 100 },
       });
-      expect(typed.success).toBe(false);
-      expect(typed.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+      expect(readField(typed, 'success')).toBe(false);
+      expect(readField(typed, 'failureDetails', 'errorCode')).toBe('UB-ACTION-TIMEOUT');
       expect(f.input.value).toBe('');
 
       coverWith(f.tool, scrim!);
@@ -620,8 +613,8 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
         action: 'hoverClick',
         waitOptions: { timeout: 300, interval: 100 },
       });
-      expect(clicked.success).toBe(false);
-      expect(clicked.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+      expect(readField(clicked, 'success')).toBe(false);
+      expect(readField(clicked, 'failureDetails', 'errorCode')).toBe('UB-ACTION-TIMEOUT');
       expect(f.clicks()).toBe(0);
     }
   );
@@ -633,36 +626,41 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
       action: 'click',
       waitOptions: { timeout: 300, interval: 100 },
     });
-    expect(res.success).toBe(false);
-    expect(res.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
-    expect(res.waitDurationMs).toBeGreaterThanOrEqual(300);
+    expect(readField(res, 'success')).toBe(false);
+    expect(readField(res, 'failureDetails', 'errorCode')).toBe('UB-ACTION-TIMEOUT');
+    expect(readField(res, 'waitDurationMs')).toBeGreaterThanOrEqual(300);
   });
 
   it('unhover on an unmounted registration still releases the hold, as it always has', async () => {
     const hover = await relay('header', { action: 'hover' });
-    expect(hover.success).toBe(true);
+    expect(readField(hover, 'success')).toBe(true);
     expect(getForcedPseudoState()).not.toBeNull();
     f.tool.remove();
 
     const res = await relay('tool', { action: 'unhover' });
-    expect(res.success, res.error).toBe(true);
-    expect(res.forcedHover.released).toMatchObject({ released: true });
+    expect(readField(res, 'success'), String(readField(res, 'error'))).toBe(true);
+    expect(readField(res, 'forcedHover', 'released')).toMatchObject({ released: true });
     expect(getForcedPseudoState()).toBeNull();
   });
 
   it('hover → click on the revealed control succeeds and releases the hold', async () => {
     const refused = await relay('tool', { action: 'click' });
-    expect(refused.success).toBe(false);
+    expect(readField(refused, 'success')).toBe(false);
 
     const hover = await relay('header', { action: 'hover' });
-    expect(hover.success).toBe(true);
-    expect(hover.forcedHover.applied.revealed.map((r: { id: string }) => r.id)).toEqual(['tool']);
+    expect(readField(hover, 'success')).toBe(true);
+    expect(readField(hover, 'forcedHover', 'applied', 'revealed')).toEqual([
+      expect.objectContaining({ id: 'tool' }),
+    ]);
     expect(pointerEvents(f.tool)).toBe('auto');
 
     const click = await relay('tool', { action: 'click' });
-    expect(click.success).toBe(true);
+    expect(readField(click, 'success')).toBe(true);
     expect(f.clicks()).toBe(1);
-    expect(click.forcedHover.released).toMatchObject({ released: true, reason: 'next-action' });
+    expect(readField(click, 'forcedHover', 'released')).toMatchObject({
+      released: true,
+      reason: 'next-action',
+    });
     expect(getForcedPseudoState()).toBeNull();
     expect(pointerEvents(f.tool)).toBe('none');
   });
@@ -672,7 +670,7 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
     await relay('tool', { action: 'scrollIntoView', params: { smooth: false } });
     f.tool.disabled = true;
     const refused = await relay('tool', { action: 'click' });
-    expect(refused.success).toBe(false);
+    expect(readField(refused, 'success')).toBe(false);
     expect(getForcedPseudoState()).not.toBeNull();
   });
 
@@ -680,28 +678,31 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
     await relay('header', { action: 'hover' });
     Object.defineProperty(f.tool, 'offsetParent', { configurable: true, get: () => null });
     const first = await relay('tool', { action: 'unhover' });
-    expect(first.success).toBe(true);
-    expect(first.forcedHover.released).toMatchObject({ released: true, restore: 'verified' });
+    expect(readField(first, 'success')).toBe(true);
+    expect(readField(first, 'forcedHover', 'released')).toMatchObject({
+      released: true,
+      restore: 'verified',
+    });
     const second = await relay('tool', { action: 'unhover' });
-    expect(second.forcedHover.released).toMatchObject({ released: false });
+    expect(readField(second, 'forcedHover', 'released')).toMatchObject({ released: false });
   });
 
   it('hoverClick forces, clicks and releases', async () => {
     const res = await relay('tool', { action: 'hoverClick' });
-    expect(res.success).toBe(true);
+    expect(readField(res, 'success')).toBe(true);
     expect(f.clicks()).toBe(1);
-    expect(res.forcedHover.applied.rulesRewritten).toBe(1);
-    expect(res.forcedHover.released.released).toBe(true);
+    expect(readField(res, 'forcedHover', 'applied', 'rulesRewritten')).toBe(1);
+    expect(readField(res, 'forcedHover', 'released', 'released')).toBe(true);
     expect(getForcedPseudoState()).toBeNull();
   });
 
   it('a validation refusal inside dispatch (type into a non-input) keeps the hold', async () => {
     await relay('header', { action: 'hover' });
     const res = await relay('header', { action: 'type', text: 'x' });
-    expect(res.success).toBe(false);
-    expect(res.failureDetails.errorCode).toBe('UNSUPPORTED_ACTION');
+    expect(readField(res, 'success')).toBe(false);
+    expect(readField(res, 'failureDetails', 'errorCode')).toBe('UNSUPPORTED_ACTION');
     expect(getForcedPseudoState()).not.toBeNull();
-    expect(res.forcedHover).toBeUndefined();
+    expect(readField(res, 'forcedHover')).toBeUndefined();
   });
 
   it('a write action that dispatched and then failed reports the release on its failure response', async () => {
@@ -718,8 +719,11 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
     });
     await relay('header', { action: 'hover' });
     const res = await relay('tool', { action: 'click' });
-    expect(res.success).toBe(false);
-    expect(res.forcedHover.released).toMatchObject({ released: true, reason: 'next-action' });
+    expect(readField(res, 'success')).toBe(false);
+    expect(readField(res, 'forcedHover', 'released')).toMatchObject({
+      released: true,
+      reason: 'next-action',
+    });
     expect(getForcedPseudoState()).toBeNull();
   });
 
@@ -746,22 +750,22 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
     try {
       expect(reg.getElement('late')).toBeUndefined();
       const hover = await relay('header', { action: 'hover' });
-      expect(hover.success).toBe(true);
-      expect(hover.forcedHover.applied.rescanners).toBe(1);
-      expect(hover.forcedHover.applied.revealedComplete).toBe(true);
-      expect(hover.forcedHover.applied.revealed).toEqual(
+      expect(readField(hover, 'success')).toBe(true);
+      expect(readField(hover, 'forcedHover', 'applied', 'rescanners')).toBe(1);
+      expect(readField(hover, 'forcedHover', 'applied', 'revealedComplete')).toBe(true);
+      expect(readField(hover, 'forcedHover', 'applied', 'revealed')).toEqual(
         expect.arrayContaining([expect.objectContaining({ id: 'late', appeared: true })])
       );
       // The new id is one a click accepts, and the write-class click releases.
       const click = await relay('late', { action: 'click' });
-      expect(click.success).toBe(true);
+      expect(readField(click, 'success')).toBe(true);
       expect(lateClicks).toBe(1);
-      expect(click.forcedHover.released).toMatchObject({
+      expect(readField(click, 'forcedHover', 'released')).toMatchObject({
         released: true,
         reason: 'next-action',
         restore: 'verified',
       });
-      expect(click.forcedHover.released.checked).toEqual(
+      expect(readField(click, 'forcedHover', 'released', 'checked')).toEqual(
         expect.arrayContaining([{ id: 'late', appeared: true, verdict: 'pass' }])
       );
     } finally {
@@ -772,7 +776,7 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
 
   it('hover honours holdMs and settleTimeoutMs on this path too', async () => {
     const res = await relay('tool', { action: 'hoverClick', params: { holdMs: 4321 } });
-    expect(res.forcedHover.applied.holdMs).toBe(4321);
+    expect(readField(res, 'forcedHover', 'applied', 'holdMs')).toBe(4321);
   });
 });
 

@@ -129,13 +129,19 @@ describe('relay aiSemanticSearch runs the shared producer', () => {
 // the HTTP handler reported as `AI_SEMANTIC_SEARCH_ERROR` and the relay as an
 // untyped tab failure. It is now refused, typed, on every transport.
 describe('a semantic search with no string query is refused, typed', () => {
-  const MISSING = [{}, { role: 'button' }, { query: 42 }, { query: null }];
+  // type-boundary: the subject is criteria with no string query, which SemanticSearchCriteria forbids
+  const MISSING = [
+    {},
+    { role: 'button' },
+    { query: 42 },
+    { query: null },
+  ] as unknown as SemanticSearchCriteria[];
 
   it('the producer throws SemanticSearchRequestError (UB-VALIDATION-ERROR)', () => {
     for (const criteria of MISSING) {
       let thrown: unknown;
       try {
-        runSemanticSearch(getGlobalRegistry(), criteria as unknown as SemanticSearchCriteria);
+        runSemanticSearch(getGlobalRegistry(), criteria);
       } catch (err) {
         thrown = err;
       }
@@ -147,9 +153,11 @@ describe('a semantic search with no string query is refused, typed', () => {
 
   it('the direct HTTP handler answers UB-VALIDATION-ERROR, not AI_SEMANTIC_SEARCH_ERROR', async () => {
     for (const criteria of MISSING) {
-      const res = (await directHandlers().aiSemanticSearch!(
-        criteria as unknown as SemanticSearchCriteria
-      )) as { success: boolean; error?: string; code?: string };
+      const res = (await directHandlers().aiSemanticSearch!(criteria)) as {
+        success: boolean;
+        error?: string;
+        code?: string;
+      };
       expect(res.success).toBe(false);
       expect(res.code).toBe('UB-VALIDATION-ERROR');
       expect(res.error).toMatch(/string "query"/);
@@ -163,10 +171,11 @@ describe('a semantic search with no string query is refused, typed', () => {
       return { success: true };
     });
     for (const criteria of MISSING) {
-      const res = (await relay.aiSemanticSearch(
-        criteria as unknown as SemanticSearchCriteria,
-        {} as never
-      )) as { success: boolean; error?: string; code?: string };
+      const res = (await relay.aiSemanticSearch(criteria, {} as never)) as {
+        success: boolean;
+        error?: string;
+        code?: string;
+      };
       expect(res.success).toBe(false);
       expect(res.code).toBe('UB-VALIDATION-ERROR');
       expect(res.error).toMatch(/string "query"/);

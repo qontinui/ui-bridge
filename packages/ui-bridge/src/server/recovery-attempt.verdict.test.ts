@@ -14,8 +14,9 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, beforeAll, vi } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
-import { resetGlobalRegistry, getGlobalRegistry } from '../core/registry';
+import { createHandlers } from './handlers';
+import { makeRegistryLike } from './__fixtures__/registry-like';
+import { resetGlobalRegistry } from '../core/registry';
 import { NLActionExecutor } from '../ai/nl-action-executor';
 import { parseNLInstruction } from '../ai/nl-action-parser';
 import type { NLActionResponse, StructuredFailureInfo } from '../ai/types';
@@ -28,18 +29,6 @@ beforeAll(() => {
     });
   }
 });
-
-function makeRegistryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    getComponentState: (id) => reg.getComponentState?.(id) ?? null,
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
 
 const executor = {
   executeAction: async () => ({ success: false, error: 'no element' }),
@@ -814,6 +803,8 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
 
   it.each<[string, Partial<StructuredFailureInfo>]>([
     ['absent', {}],
+    // type-boundary: the subject is a null suggestedActions, which the failure
+    // type forbids and the handler must tolerate at run time.
     ['null', { suggestedActions: null as unknown as StructuredFailureInfo['suggestedActions'] }],
   ])('a %s suggestedActions is valid (nothing to sort)', async (_label, extra) => {
     vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(true));

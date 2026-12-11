@@ -23,17 +23,18 @@ import { connect, type AddressInfo } from 'node:net';
 import { createExpressApp, createExpressRouter } from './express';
 import { DISCARD_MAX_BYTES, MAX_BODY_BYTES } from './request-body';
 import type { UIBridgeServerHandlers } from './types';
+import { makeServerHandlers } from './__fixtures__/server-handlers';
 
 const BASE = '/ui-bridge';
 const PATH = `${BASE}/control/element/el1/action`;
 
 let received: unknown[] | undefined;
-const handlers = {
+const handlers = makeServerHandlers({
   executeElementAction: async (...args: unknown[]) => {
     received = args;
-    return { success: true, data: null, timestamp: 0 };
+    return { success: true, timestamp: 0 };
   },
-} as unknown as UIBridgeServerHandlers;
+});
 
 /** A JSON body of about `bytes` bytes. */
 const bodyOf = (bytes: number) => JSON.stringify({ action: 'type', text: 'x'.repeat(bytes) });
@@ -325,13 +326,13 @@ describe.each([
 ])('a request pipelined behind a refused upload (%s)', (_name, start) => {
   it('is not dispatched, and the 413 is still received', async () => {
     let gets = 0;
-    const counting = {
+    const counting: UIBridgeServerHandlers = {
       ...handlers,
       getElements: async () => {
         gets += 1;
         return { success: true, data: [], timestamp: 0 };
       },
-    } as unknown as UIBridgeServerHandlers;
+    };
     const port = await start(counting);
     let requests = 0;
     server!.on('request', () => (requests += 1));

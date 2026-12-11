@@ -9,7 +9,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BrowserEventCapture } from '../browser-capture';
 
-type Entry = Record<string, unknown>;
+/** A timing entry: the `PerformanceEntry` members plus the resource-timing fields the capture reads. */
+type Entry = PerformanceEntry & Record<string, unknown>;
 type Callback = (list: { getEntries(): PerformanceEntry[] }) => void;
 
 const buffer: Entry[] = [];
@@ -20,9 +21,7 @@ class BufferedPerformanceObserver {
   observe(init: { type: string; buffered?: boolean }): void {
     if (init.type !== 'resource' || !init.buffered) return;
     const replay = [...buffer];
-    queueMicrotask(() =>
-      this.callback({ getEntries: () => replay as unknown as PerformanceEntry[] })
-    );
+    queueMicrotask(() => this.callback({ getEntries: () => replay }));
   }
   disconnect(): void {}
   takeRecords(): PerformanceEntry[] {
@@ -50,6 +49,7 @@ it('a pre-install 429 reaches getBrowserEvents through BrowserEventCapture.insta
     startTime: 10,
     duration: 5,
     responseEnd: 15,
+    toJSON: () => ({}),
   });
   const capture = new BrowserEventCapture();
   try {

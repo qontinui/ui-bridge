@@ -30,6 +30,7 @@ import {
 } from './forced-hover';
 import { composedAncestry } from '../core/composed-tree';
 import { track } from '../core/__tests__/tracked-run';
+import { readField } from '../server/__fixtures__/read-field';
 
 const ATTR = 'data-ui-bridge-pseudo-hover';
 /** What every forceable `:hover` becomes. */
@@ -477,8 +478,9 @@ describe('the hold is one per page, not one per bundle', () => {
     document.body.appendChild(el);
     try {
       await forcePseudoState(el, 'hover');
-      const shared = (globalThis as unknown as Record<symbol, { hold: unknown }>)[KEY];
-      expect(shared.hold).not.toBeNull();
+      const shared: unknown = Reflect.get(globalThis, KEY);
+      expect(shared).toHaveProperty('hold');
+      expect(readField(shared, 'hold')).not.toBeNull();
       // A separately bundled entry point is a second evaluation of this module.
       vi.resetModules();
       const second = await import('./forced-hover');
@@ -492,26 +494,27 @@ describe('the hold is one per page, not one per bundle', () => {
   });
 
   it('an older copy of the SDK on the page never sees this state, nor this copy its', async () => {
-    const host = globalThis as unknown as Record<symbol, unknown>;
     const olderKeys = [
       Symbol.for('ui-bridge.forcedPseudo'),
       Symbol.for('ui-bridge.forcedPseudo@v3'),
       Symbol.for('ui-bridge.forcedPseudo@v4'),
     ];
-    const saved = olderKeys.map((k) => host[k]);
+    const saved = olderKeys.map((k): unknown => Reflect.get(globalThis, k));
     const older = olderKeys.map(() => ({ version: 3, hold: 'older-shape' }));
-    olderKeys.forEach((k, i) => (host[k] = older[i]));
+    olderKeys.forEach((k, i) => Reflect.set(globalThis, k, older[i]));
     const el = document.createElement('span');
     document.body.appendChild(el);
     try {
       await forcePseudoState(el, 'hover');
       expect(older.map((o) => o.hold)).toEqual(['older-shape', 'older-shape', 'older-shape']);
-      expect((host[KEY] as { hold: unknown }).hold).not.toBeNull();
+      const shared: unknown = Reflect.get(globalThis, KEY);
+      expect(shared).toHaveProperty('hold');
+      expect(readField(shared, 'hold')).not.toBeNull();
       expect((await releaseForcedPseudoState()).released).toBe(true);
     } finally {
       olderKeys.forEach((k, i) => {
-        if (saved[i] === undefined) delete host[k];
-        else host[k] = saved[i];
+        if (saved[i] === undefined) Reflect.deleteProperty(globalThis, k);
+        else Reflect.set(globalThis, k, saved[i]);
       });
       el.remove();
     }

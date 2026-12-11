@@ -21,6 +21,7 @@ import { useAutoRegister } from '../useAutoRegister';
 import { AutoRegisterProvider } from '../AutoRegisterProvider';
 import type { MediaDiscoveryOptions } from '../media-discovery';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 import { makeImage, stubBox } from './media-fixture';
 
 let mockBridge: UIBridgeContextValue | null = null;
@@ -66,7 +67,7 @@ describe('every image registers', () => {
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
   });
 
   afterEach(() => {
@@ -208,7 +209,7 @@ describe('background images on the mutation paths', () => {
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
   });
 
   afterEach(() => {
@@ -261,7 +262,7 @@ describe('AutoRegisterProvider passes every option through', () => {
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
   });
 
   afterEach(() => {

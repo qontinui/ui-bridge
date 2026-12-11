@@ -147,14 +147,19 @@ describe('contentOverflow', () => {
   const NONE = { title: false, abbr: false };
   const TITLE = { title: true, abbr: false };
   const ABBR = { title: false, abbr: true };
-  type ClipKind = { count: number; recoverable: number; unrecoverable: number; unmeasured: number };
+  /** `rawData.kinds.clippedContent`, read as `unknown` (rawData is untyped). */
+  const clippedKind = (r: { rawData?: Record<string, unknown> }): unknown => {
+    const kinds = r.rawData?.kinds;
+    return typeof kinds === 'object' && kinds !== null
+      ? Reflect.get(kinds, 'clippedContent')
+      : undefined;
+  };
 
   it('charges a recoverable clip less than an unrecoverable one, and an unmeasured one in full', () => {
     // 3 clips (clipped half 12 - 4/e) + 2 lost (lost half 8) = 18.53.
     const page = [clip('none', 0, NONE), clip('title', 40, TITLE), clip('unmeasured', 80)];
     const result = contentOverflow(page, { ...DESKTOP, documentWidth: 1280 });
-    const kinds = result.rawData?.kinds as unknown as { clippedContent: ClipKind };
-    expect(kinds.clippedContent).toMatchObject({
+    expect(clippedKind(result)).toMatchObject({
       count: 3,
       recoverable: 1,
       unrecoverable: 1,
@@ -225,10 +230,7 @@ describe('contentOverflow', () => {
     expect(pen(five)).toBeGreaterThan(pen(three));
     expect(pen(five)).toBeLessThan(24);
     expect(five.score).toBe(78);
-    const kinds = five.rawData?.kinds as unknown as {
-      clippedContent: { charge: { each: number; capPerHalf: number } };
-    };
-    expect(kinds.clippedContent.charge).toMatchObject({ each: 4, capPerHalf: 12 });
+    expect(clippedKind(five)).toMatchObject({ charge: { each: 4, capPerHalf: 12 } });
   });
 
   it('adding a clip always costs more, and converting one to recoverable always costs less', () => {
@@ -267,8 +269,7 @@ describe('contentOverflow', () => {
       ...DESKTOP,
       documentWidth: 1280,
     });
-    const kinds = result.rawData?.kinds as unknown as { clippedContent: ClipKind };
-    expect(kinds.clippedContent).toMatchObject({ recoverable: 0, unrecoverable: 0, unmeasured: 2 });
+    expect(clippedKind(result)).toMatchObject({ recoverable: 0, unrecoverable: 0, unmeasured: 2 });
     expect(result.score).toBe(84);
   });
 

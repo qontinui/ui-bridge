@@ -126,10 +126,10 @@ describe('the envelope', () => {
   it('every unmeasured dimension is a field the facts omit (dimension X unmeasured => field X absent)', () => {
     const img = makeImage({ alt: 'x', src: '/x.png', complete: false });
     const obs = captureMediaMetadata(img);
-    const facts = measured(obs) as unknown as Record<string, unknown>;
+    const facts = measured(obs);
     expect(obs.provenance.coverage.unmeasured.length).toBeGreaterThan(0);
     for (const u of obs.provenance.coverage.unmeasured) {
-      expect(facts[u.dimension]).toBeUndefined();
+      expect(Reflect.get(facts, u.dimension)).toBeUndefined();
     }
   });
 
@@ -373,7 +373,12 @@ describe('LCP and layout shift', () => {
    * A PerformanceObserver stand-in serving buffered entries per type through
    * `takeRecords()` — the synchronous path the capture drains.
    */
-  function installObserver(buffered: Record<string, PerformanceEntry[]>) {
+  /**
+   * Stubs `PerformanceObserver` with one that hands back `buffered` per entry
+   * type. The entries are plain records of the fields the capture reads: the
+   * LCP and layout-shift entry interfaces are not all in the DOM lib.
+   */
+  function installObserver(buffered: Record<string, object[]>) {
     class FakeObserver {
       static supportedEntryTypes = Object.keys(buffered);
       private type = '';
@@ -402,9 +407,7 @@ describe('LCP and layout shift', () => {
     const hero = makeImage({ alt: 'hero', src: '/hero.png', natural: [10, 10] });
     const other = makeImage({ alt: 'other', src: '/other.png', natural: [10, 10] });
     installObserver({
-      'largest-contentful-paint': [
-        { element: hero, startTime: 900 } as unknown as PerformanceEntry,
-      ],
+      'largest-contentful-paint': [{ element: hero, startTime: 900 }],
       'layout-shift': [
         {
           value: 0.12,
@@ -417,7 +420,7 @@ describe('LCP and layout shift', () => {
               currentRect: { x: 0, y: 80, width: 100, height: 100 },
             },
           ],
-        } as unknown as PerformanceEntry,
+        },
       ],
     });
 

@@ -46,24 +46,15 @@ function setMetaBuildId(value: string | null) {
 }
 
 describe('useBuildIdWatcher', () => {
-  let originalEventSource: typeof EventSource | undefined;
-
   beforeEach(() => {
     FakeEventSource.instances = [];
-    originalEventSource = (globalThis as unknown as { EventSource?: typeof EventSource })
-      .EventSource;
-    (globalThis as unknown as { EventSource: unknown }).EventSource =
-      FakeEventSource as unknown as typeof EventSource;
+    vi.stubGlobal('EventSource', FakeEventSource);
   });
 
   afterEach(() => {
     setMetaBuildId(null);
-    if (originalEventSource === undefined) {
-      delete (globalThis as unknown as { EventSource?: unknown }).EventSource;
-    } else {
-      (globalThis as unknown as { EventSource: typeof EventSource }).EventSource =
-        originalEventSource;
-    }
+    // Restores EventSource, and fetch where a case stubbed it.
+    vi.unstubAllGlobals();
   });
 
   it('subscribes to default /health/stream when meta tag is present', () => {
@@ -174,7 +165,7 @@ describe('useBuildIdWatcher', () => {
 
   it('no-ops cleanly when EventSource is undefined', () => {
     setMetaBuildId('build-A');
-    delete (globalThis as unknown as { EventSource?: unknown }).EventSource;
+    vi.stubGlobal('EventSource', undefined);
     expect(() => renderHook(() => useBuildIdWatcher({ onBuildIdChange: vi.fn() }))).not.toThrow();
   });
 
@@ -235,28 +226,18 @@ describe('useBuildIdWatcher', () => {
   });
 
   describe('pollUrl path', () => {
-    let originalFetch: typeof fetch | undefined;
     const flush = () => new Promise<void>((r) => setTimeout(r, 0));
-
-    beforeEach(() => {
-      originalFetch = globalThis.fetch;
-    });
-
-    afterEach(() => {
-      if (originalFetch === undefined) {
-        delete (globalThis as unknown as { fetch?: unknown }).fetch;
-      } else {
-        globalThis.fetch = originalFetch;
-      }
-    });
+    /** A real `/api/health` response carrying `buildId`. */
+    const healthResponse = (buildId: string, status = 200) =>
+      new Response(JSON.stringify({ buildId }), { status });
+    /** A fetch answering every call with a fresh `healthResponse` (a body reads once). */
+    const fetchAnswering = (buildId: string, status = 200) =>
+      vi.fn<typeof fetch>(async () => healthResponse(buildId, status));
 
     it('fires once when /api/health returns a different build-id', async () => {
       setMetaBuildId('build-A');
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        json: () => Promise.resolve({ buildId: 'build-B' }),
-      } as unknown as Response);
-      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const fetchMock = fetchAnswering('build-B');
+      vi.stubGlobal('fetch', fetchMock);
       const onBuildIdChange = vi.fn();
       renderHook(() =>
         useBuildIdWatcher({ pollUrl: '/api/health', pollIntervalMs: 0, onBuildIdChange })
@@ -272,10 +253,7 @@ describe('useBuildIdWatcher', () => {
 
     it('does not fire when /api/health matches the meta tag', async () => {
       setMetaBuildId('build-A');
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        json: () => Promise.resolve({ buildId: 'build-A' }),
-      } as unknown as Response) as unknown as typeof fetch;
+      vi.stubGlobal('fetch', fetchAnswering('build-A'));
       const onBuildIdChange = vi.fn();
       renderHook(() =>
         useBuildIdWatcher({ pollUrl: '/api/health', pollIntervalMs: 0, onBuildIdChange })
@@ -286,10 +264,7 @@ describe('useBuildIdWatcher', () => {
 
     it('ignores non-OK responses', async () => {
       setMetaBuildId('build-A');
-      globalThis.fetch = vi.fn().mockResolvedValue({
-        ok: false,
-        json: () => Promise.resolve({ buildId: 'build-B' }),
-      } as unknown as Response) as unknown as typeof fetch;
+      vi.stubGlobal('fetch', fetchAnswering('build-B', 500));
       const onBuildIdChange = vi.fn();
       renderHook(() =>
         useBuildIdWatcher({ pollUrl: '/api/health', pollIntervalMs: 0, onBuildIdChange })
@@ -302,11 +277,8 @@ describe('useBuildIdWatcher', () => {
       vi.useFakeTimers();
       try {
         setMetaBuildId('build-A');
-        const fetchMock = vi.fn().mockResolvedValue({
-          ok: true,
-          json: () => Promise.resolve({ buildId: 'build-A' }),
-        } as unknown as Response);
-        globalThis.fetch = fetchMock as unknown as typeof fetch;
+        const fetchMock = fetchAnswering('build-A');
+        vi.stubGlobal('fetch', fetchMock);
         const onBuildIdChange = vi.fn();
         const { unmount } = renderHook(() =>
           useBuildIdWatcher({ pollUrl: '/api/health', pollIntervalMs: 1000, onBuildIdChange })
@@ -335,8 +307,8 @@ describe('useBuildIdWatcher', () => {
       // A holder, not a `let`: a `let` assigned only inside the fetch closure narrows to
       // `null` at the call below, since TS does not see the closure run.
       const pending: { resolveFetch?: (value: Response) => void } = {};
-      const fetchMock = vi.fn(
-        (_url: string, init?: RequestInit) =>
+      const fetchMock = vi.fn<typeof fetch>(
+        (_url, init) =>
           new Promise<Response>((resolve, reject) => {
             capturedSignal = init?.signal ?? undefined;
             pending.resolveFetch = resolve;
@@ -344,13 +316,13 @@ describe('useBuildIdWatcher', () => {
             if (capturedSignal) {
               capturedSignal.addEventListener('abort', () => {
                 const err = new Error('aborted');
-                (err as { name: string }).name = 'AbortError';
+                err.name = 'AbortError';
                 reject(err);
               });
             }
           })
       );
-      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      vi.stubGlobal('fetch', fetchMock);
       const onBuildIdChange = vi.fn();
       const { unmount } = renderHook(() =>
         useBuildIdWatcher({ pollUrl: '/api/health', pollIntervalMs: 0, onBuildIdChange })
@@ -367,21 +339,15 @@ describe('useBuildIdWatcher', () => {
       expect(capturedSignal?.aborted).toBe(true);
 
       // Even if the upstream resolves anyway, the callback must NOT fire.
-      pending.resolveFetch?.({
-        ok: true,
-        json: () => Promise.resolve({ buildId: 'build-B' }),
-      } as unknown as Response);
+      pending.resolveFetch?.(healthResponse('build-B'));
       await new Promise<void>((r) => setTimeout(r, 0));
       expect(onBuildIdChange).not.toHaveBeenCalled();
     });
 
     it('does not re-subscribe when only an inline onBuildIdChange lambda changes', async () => {
       setMetaBuildId('build-A');
-      const fetchMock = vi.fn().mockResolvedValue({
-        ok: true,
-        json: () => Promise.resolve({ buildId: 'build-A' }),
-      } as unknown as Response);
-      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const fetchMock = fetchAnswering('build-A');
+      vi.stubGlobal('fetch', fetchMock);
 
       const { rerender } = renderHook(
         ({ cb }: { cb: () => void }) =>
@@ -404,13 +370,13 @@ describe('useBuildIdWatcher', () => {
       // Defer the fetch resolution until after the rerender so the latest cb
       // is what compare() sees.
       const pending: { resolveFetch?: (value: Response) => void } = {};
-      const fetchMock = vi.fn(
+      const fetchMock = vi.fn<typeof fetch>(
         () =>
           new Promise<Response>((resolve) => {
             pending.resolveFetch = resolve;
           })
       );
-      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      vi.stubGlobal('fetch', fetchMock);
 
       const first = vi.fn();
       const second = vi.fn();
@@ -421,10 +387,7 @@ describe('useBuildIdWatcher', () => {
       );
       // Swap callback before fetch resolves.
       rerender({ cb: second });
-      pending.resolveFetch?.({
-        ok: true,
-        json: () => Promise.resolve({ buildId: 'build-B' }),
-      } as unknown as Response);
+      pending.resolveFetch?.(healthResponse('build-B'));
       await flush();
       expect(first).not.toHaveBeenCalled();
       expect(second).toHaveBeenCalledWith('build-A', 'build-B');

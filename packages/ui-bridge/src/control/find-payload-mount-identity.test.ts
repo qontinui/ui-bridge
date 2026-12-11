@@ -40,6 +40,7 @@ import {
   type SignatureElementLike,
 } from '../core/snapshot-signature';
 import type { FindResponse } from './types';
+import { relayFindResponse } from './__fixtures__/relay-find';
 
 /** Fold a producer's payload the way an off-process driver would. */
 function fold(elements: unknown[]) {
@@ -143,11 +144,13 @@ describe('find/discover payloads carry mount identity', () => {
 
     async function relayFind(): Promise<FindResponse> {
       const registry = getGlobalRegistry();
-      return (await executeCommand(
-        'find',
-        { include_hidden: true },
-        { ...bridge, elements: registry.getAllElements() }
-      )) as unknown as FindResponse;
+      return relayFindResponse(
+        await executeCommand(
+          'find',
+          { include_hidden: true },
+          { ...bridge, elements: registry.getAllElements() }
+        )
+      );
     }
 
     it('emits registeredAt AND category', async () => {

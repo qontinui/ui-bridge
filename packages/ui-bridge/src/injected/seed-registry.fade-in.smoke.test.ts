@@ -34,6 +34,13 @@ interface Probe {
   seeded: () => boolean;
 }
 
+/** The page script below publishes its probe as `window.__probe`. */
+declare global {
+  interface Window {
+    __probe: Probe;
+  }
+}
+
 const page = (script: string) => `<!doctype html><html><head><meta charset="utf-8"><style>
   @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
   #delayed { animation: fadein 200ms 600ms backwards; }
@@ -89,16 +96,10 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       const tab = await browser.newPage({ viewport: { width: 800, height: 600 } });
       try {
         await tab.setContent(page(bundle));
-        const atSeed = await tab.evaluate(
-          () => (window as unknown as { __probe: Probe }).__probe.atSeed
-        );
+        const atSeed = await tab.evaluate(() => window.__probe.atSeed);
         expect(atSeed).toEqual({ seeded: false, opacity: '0' });
 
-        await tab.waitForFunction(
-          () => (window as unknown as { __probe: Probe }).__probe.seeded(),
-          null,
-          { timeout: 5_000 }
-        );
+        await tab.waitForFunction(() => window.__probe.seeded(), null, { timeout: 5_000 });
         const heading = tab.locator('#delayed');
         expect(await heading.evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
       } finally {

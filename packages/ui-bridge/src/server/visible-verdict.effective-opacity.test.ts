@@ -18,7 +18,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findByTextPrimitive } from './page-primitives';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
+import { makeRegistryLike } from './__fixtures__/registry-like';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { createActionExecutor } from '../control/action-executor';
@@ -181,20 +182,9 @@ const emptyBridge: BridgeAccess = {
   workflows: [],
 };
 
-function registryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
-
 function handlers() {
   return createHandlers(
-    registryLike(),
+    makeRegistryLike(),
     {
       executeAction: async () => ({ success: true }),
       executeComponentAction: async () => ({ success: true }),
