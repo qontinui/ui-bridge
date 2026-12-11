@@ -203,7 +203,7 @@ These names appeared in older docs / scaffolder templates. They forward to canon
 
 ## Wrapper-only actions (no runner caller)
 
-Some actions exist on the wrapper-SDK side but the runner doesn't proxy them. They're intentional non-proxies, not gaps:
+Some actions exist on the wrapper-SDK side but the runner doesn't proxy them. The first four rows are intentional non-proxies, not gaps. The last two (`compareDesigns`, `styleFingerprint`) are pending runner work, tracked as `SDK_ONLY` lines in `.github/peer-contract-baseline.conf`; a row leaves this table when the pinned runner serves its route:
 
 | Action             | Why no runner route                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------------------------------------ |
