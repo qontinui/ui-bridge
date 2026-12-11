@@ -212,6 +212,39 @@ describe('visibility', () => {
     expect(entity(mounted, 'rig', 'target').occludedBy).toBe('[REDACTED]');
   });
 
+  it('re-reads a host that turns redacting within one tick: no row is served from a reading taken before', async () => {
+    const host = document.createElement('div');
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    mounted = await mount(
+      rig(
+        <>
+          <Box id="target" />
+          <Panel name="Secret Panel" position={[0, 0, 3]} size={[4, 4, 0.1]} />
+          <CaptureRuntime into={runtime} />
+        </>,
+        host
+      ),
+      RIG
+    );
+    const rt = runtime.current as SceneRuntime;
+    const row = (e: ReturnType<SceneRuntime['entry']>) => {
+      const r = e.entities.find((x) => x.id === 'target');
+      return [r?.kind, r?.label, r?.occludedBy];
+    };
+    const HIDDEN = ['[REDACTED]', '[REDACTED]', '[REDACTED]'];
+    // All in one synchronous tick. A reading taken in the clear opens the
+    // measurement set; the host then turns redacting, and the entry is read.
+    expect(rt.measure('target')?.occludedBy).toBe('Secret Panel');
+    host.setAttribute('data-bridge-redact', 'true');
+    expect(row(rt.entry())).toEqual(HIDDEN);
+    // An entry built in the clear, then the digest's read after the host
+    // turns redacting again.
+    host.removeAttribute('data-bridge-redact');
+    expect(row(rt.entry())).toEqual(['box', 'Box target', 'Secret Panel']);
+    host.setAttribute('data-bridge-redact', 'true');
+    expect(row(rt.batchEntry())).toEqual(HIDDEN);
+  });
+
   it("names an unregistered occluder whose name is '' by its type", async () => {
     mounted = await mount(
       rig(
