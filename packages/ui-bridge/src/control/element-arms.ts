@@ -195,16 +195,21 @@ export function selectArm(
 
 /**
  * `el.click()` for an HTML element, inside the SDK dispatch scope. An SVG node
- * has no `click()`, so it gets the bubbling, cancelable `click` event that
- * `click()` would have fired.
+ * has no `click()`, so it gets a bubbling, cancelable, composed `MouseEvent`
+ * click built with its own realm's constructor (its document's window, else
+ * this realm's), so a listener in that realm sees its own `MouseEvent`. No
+ * `view`, for the reason the note on `createMouseEvent` in `pointer-input.ts`
+ * measures: under vitest's jsdom environment every candidate `view` throws
+ * "member view is not of type Window", so every such click would fail there.
  */
 function dispatchClick(el: HTMLElement | SVGElement): void {
   sdkDispatch(() => {
-    if ('click' in el) el.click();
-    else
-      el.dispatchEvent(
-        new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })
-      );
+    if ('click' in el) {
+      el.click();
+      return;
+    }
+    const Click = el.ownerDocument.defaultView?.MouseEvent ?? MouseEvent;
+    el.dispatchEvent(new Click('click', { bubbles: true, cancelable: true, composed: true }));
   });
 }
 

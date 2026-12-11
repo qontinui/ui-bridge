@@ -36,9 +36,18 @@
  *   nearest declaration in the same file — a parameter or variable — is
  *   annotated `Partial<…>`, `Pick<…>`, or an intersection holding one
  *   (`bridgeOf(parts: Pick<X, 'a'> & Partial<X>) { return parts as X; }`).
- *   Such a cast fakes a value that is missing required members. The rule is
+ *   Such a cast fakes a value that is missing required members (parentheses,
+ *   `!` and `satisfies` around the operand are seen through). The rule is
  *   syntactic on purpose: a checker-backed "not assignable" rule would also
  *   count every legitimate DOM narrowing and need a `ts.Program` in a test.
+ *
+ * Each site counts ONCE. An assertion chain — an assertion plus every assertion
+ * its operand reaches through parentheses, `!` and `satisfies`
+ * (`(1 as never) as unknown as T`, `({ … } as Foo) as never`, `1 as any as never`)
+ * — is one site, counted at its outermost assertion in its most severe
+ * category: `doubleCast`, then `any` (an `any` that is a chain member's whole
+ * target type), then `asNever`, then `partialCast`. An `any` nested inside a
+ * target type (`x as Array<any>`) is its own `any` site.
  *
  * Each site is either UNMARKED (debt) or MARKED (a kept boundary). A site is
  * marked when a comment carrying `type-boundary: <reason>` (the reason must be
@@ -507,8 +516,6 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
 
   const unwrapType = (t: ts.TypeNode): ts.TypeNode =>
     ts.isParenthesizedTypeNode(t) ? unwrapType(t.type) : t;
-  const unwrapParens = (e: ts.Expression): ts.Expression =>
-    ts.isParenthesizedExpression(e) ? unwrapParens(e.expression) : e;
 
   // `Partial<…>`, `Pick<…>`, or an intersection holding one.
   const isPartialType = (t: ts.TypeNode): boolean => {
@@ -530,8 +537,25 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
         const param = n.parameters.find((p) => ts.isIdentifier(p.name) && p.name.text === name);
         if (param) return param.type;
       }
-      if (ts.isBlock(n) || ts.isSourceFile(n) || ts.isModuleBlock(n)) {
-        for (const statement of n.statements) {
+      // A `catch (name)` binding shadows every outer one.
+      if (
+        ts.isCatchClause(n) &&
+        n.variableDeclaration &&
+        ts.isIdentifier(n.variableDeclaration.name) &&
+        n.variableDeclaration.name.text === name
+      ) {
+        return n.variableDeclaration.type;
+      }
+      // A switch's lexical scope is its whole CaseBlock: a binding declared in
+      // one clause is visible (and shadows) in every sibling clause.
+      const scopeStatements: readonly ts.Statement[] | undefined =
+        ts.isBlock(n) || ts.isSourceFile(n) || ts.isModuleBlock(n)
+          ? n.statements
+          : ts.isCaseBlock(n)
+            ? n.clauses.flatMap((c) => [...c.statements])
+            : undefined;
+      if (scopeStatements) {
+        for (const statement of scopeStatements) {
           if (!ts.isVariableStatement(statement)) continue;
           const decl = statement.declarationList.declarations.find(
             (d) => ts.isIdentifier(d.name) && d.name.text === name
@@ -546,26 +570,43 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
     const target = unwrapType(node.type);
     if (!ts.isTypeReferenceNode(target)) return false;
     if (ts.isIdentifier(target.typeName) && target.typeName.text === 'const') return false;
-    const operand = unwrapParens(node.expression);
+    // The same wrappers a double cast sees through: parentheses, `!`, `satisfies`.
+    const operand = unwrap(node.expression);
     if (ts.isObjectLiteralExpression(operand)) return true;
     if (!ts.isIdentifier(operand)) return false;
     const declared = declaredTypeOf(operand);
     return declared !== undefined && isPartialType(declared);
   };
 
+  // An assertion CHAIN — an assertion and every assertion its operand reaches
+  // through the wrappers (`(x as A)! as B`) — counts ONCE, in its most severe
+  // category, at its outermost assertion. Pre-order visiting meets the head
+  // first; its members (and an `any` that IS a member's target type) are then
+  // skipped where the walk meets them again.
+  const SEVERITY: readonly Category[] = ['doubleCast', 'any', 'asNever', 'partialCast'];
+  const chained = new Set<ts.Node>();
+  const categoryOf = (m: ts.AsExpression | ts.TypeAssertion): Category | undefined => {
+    const inner = unwrap(m.expression);
+    if (isAssertion(inner) && inner.type.kind === ts.SyntaxKind.UnknownKeyword) return 'doubleCast';
+    const target = unwrapType(m.type).kind;
+    if (target === ts.SyntaxKind.AnyKeyword) return 'any';
+    if (target === ts.SyntaxKind.NeverKeyword) return 'asNever';
+    return isPartialFake(m) ? 'partialCast' : undefined;
+  };
+
   const visit = (node: ts.Node) => {
-    if (isAssertion(node)) {
-      const inner = unwrap(node.expression);
-      const first = lineOf(node.getStart(source));
-      const last = lineOf(node.getEnd());
-      if (isAssertion(inner) && inner.type.kind === ts.SyntaxKind.UnknownKeyword) {
-        record('doubleCast', first, last);
-      } else if (unwrapType(node.type).kind === ts.SyntaxKind.NeverKeyword) {
-        record('asNever', first, last);
-      } else if (isPartialFake(node)) {
-        record('partialCast', first, last);
+    if (isAssertion(node) && !chained.has(node)) {
+      const found = new Set<Category>();
+      for (let m: ts.Expression = node; isAssertion(m); m = unwrap(m.expression)) {
+        chained.add(m);
+        const target = unwrapType(m.type);
+        if (target.kind === ts.SyntaxKind.AnyKeyword) chained.add(target);
+        const category = categoryOf(m);
+        if (category) found.add(category);
       }
-    } else if (node.kind === ts.SyntaxKind.AnyKeyword) {
+      const category = SEVERITY.find((c) => found.has(c));
+      if (category) record(category, lineOf(node.getStart(source)), lineOf(node.getEnd()));
+    } else if (node.kind === ts.SyntaxKind.AnyKeyword && !chained.has(node)) {
       const line = lineOf(node.getStart(source));
       record('any', line, line);
     }
@@ -683,7 +724,7 @@ describe('the census walker counts what it names', () => {
     const text = [
       '// @ts-nocheck',
       '// @ts-expect-error assertion',
-      'const a = 1 as unknown as any;',
+      'const a: any = 1 as unknown as string;',
       '// @ts-ignore',
       'const b: number = "no";',
     ].join('\n');
@@ -786,6 +827,63 @@ describe('the census walker counts what it names', () => {
     ].join('\n');
     expect(censusOf('probe.test.ts', text, false)).toEqual({
       unmarked: {},
+      marked: {},
+      emptyMarkers: [],
+    });
+  });
+
+  it('sees through `!` and `satisfies` around a partial fake', () => {
+    const text = [
+      'const r = ({ x: 1 } satisfies Partial<X>) as X;',
+      'const p: Partial<X> = {};',
+      'const q = p! as X;',
+      'const t = (p satisfies Partial<X>)! as X;',
+    ].join('\n');
+    expect(censusOf('probe.test.ts', text, false)).toEqual({
+      unmarked: { partialCast: 3 },
+      marked: {},
+      emptyMarkers: [],
+    });
+  });
+
+  it('a catch binding shadows an outer Partial one, and a switch CaseBlock is one scope', () => {
+    const text = [
+      'const p: Partial<X> = {};',
+      'try { f(); } catch (p) { const y = p as Y; }',
+      'switch (k) {',
+      '  case 1:',
+      '    const c: Partial<X> = {};',
+      '    use(c as X);',
+      '    break;',
+      '  default:',
+      '    const d: Pick<X, "a"> = { a: 1 };',
+      '    use(d as X);',
+      '}',
+      'switch (j) {',
+      '  case 1:',
+      '    const s: Partial<X> = {};',
+      '    break;',
+      '  case 2:',
+      '    use(s as X);',
+      '}',
+    ].join('\n');
+    expect(censusOf('probe.test.ts', text, false)).toEqual({
+      unmarked: { partialCast: 3 },
+      marked: {},
+      emptyMarkers: [],
+    });
+  });
+
+  it('counts an assertion chain once, in its most severe category', () => {
+    const text = [
+      'const a = 1 as any as never;',
+      'const b = ({ x: 1 } as Foo) as never;',
+      'const c = (1 as never) as unknown as T;',
+      'const d = ({ x: 1 } as Foo)! as Bar;',
+      'const e = 1 as Array<any>;',
+    ].join('\n');
+    expect(censusOf('probe.test.ts', text, false)).toEqual({
+      unmarked: { any: 2, asNever: 1, doubleCast: 1, partialCast: 1 },
       marked: {},
       emptyMarkers: [],
     });
