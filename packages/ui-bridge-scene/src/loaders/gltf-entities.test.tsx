@@ -732,7 +732,9 @@ describe('useGltfEntities: lifecycle and rows', () => {
     await drop(hidden);
 
     // The control, which fails if `nameOf` redacts outside a boundary: a host
-    // that does not redact names the node, and the rename moves the digest.
+    // that does not redact names the node in both rows. (The rename also moves
+    // that host's digest, but the refusal's `path` alone would move it, so the
+    // row assertions are what guard `occludedBy` here.)
     const open = await walk('Secret Vault', false);
     expect(await read(open)).toEqual({
       row: ['occluded', 'Secret_Vault'],
