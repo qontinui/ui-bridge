@@ -9,8 +9,8 @@
  * component unmounts, or when its object detaches and nothing takes its place:
  * a detach is heard in a microtask, after the commit that made it, because in
  * a commit that gives an element a new callback ref (an inline one, on every
- * commit of its owner) React detaches the old callback with `null` and
- * attaches the new one with the same object, and that pair registers nothing.
+ * commit of its owner) React calls the old one with `null` (or its cleanup)
+ * and attaches the new one with the same object: that pair registers nothing.
  * `ref.current` is always the live object, so `useFrame` can animate through
  * it. Each action's `effect` and `paramSchema` are required by the type: an
  * action with no declared safety class would resolve to unknown, and one with
@@ -185,10 +185,10 @@ interface ObjectRefCell<T> {
  * An attach is heard at once, in the commit that makes it. A detach is heard
  * in a microtask, after the commit that made it, and only if no object has
  * taken its place by then: in a commit that gives an element a new callback
- * ref, React detaches the old callback with `null` and attaches the new one
- * with the same object, so an entity whose ref is merged through an inline
- * callback (`ref={(m) => { ref.current = m; … }}`), new on every commit of its
- * owner, would otherwise be unregistered and registered again on each of them.
+ * ref, React calls the old one with `null` (or its cleanup, which must clear
+ * the ref) and attaches the new one with the same object, so an entity merged
+ * through an inline callback (`ref={(m) => { ref.current = m; … }}`) would
+ * otherwise be unregistered and registered again on every commit of its owner.
  */
 function objectRefCell<T>(): ObjectRefCell<T> {
   // The object under the ref, and the object the listener stands on.
@@ -221,8 +221,8 @@ function objectRefCell<T>(): ObjectRefCell<T> {
         }
       },
     },
-    follow(next: ObjectListener<T>): () => void {
-      listener = next;
+    follow(listen: ObjectListener<T>): () => void {
+      listener = listen;
       // A new listener has heard nothing, so settle() hands it the object
       // under the ref, if there is one. React runs the previous stop first,
       // which has left `heard` null already; this covers a follow out of that
@@ -231,13 +231,13 @@ function objectRefCell<T>(): ObjectRefCell<T> {
       settle();
       return () => {
         // React runs each stop before it follows again, so `listener` is
-        // `next` here; the guard keeps a stop run out of that order from
+        // `listen` here; the guard keeps a stop run out of that order from
         // clearing a newer listener.
-        if (listener !== next) return;
+        if (listener !== listen) return;
         listener = null;
         const previous = heard;
         heard = null;
-        if (previous) next(null, previous);
+        if (previous) listen(null, previous);
       };
     },
   };

@@ -75,11 +75,14 @@ merged with a second one through an inline callback
 (`ref={(mesh) => { ref.current = mesh; otherRef.current = mesh; }}`), which
 React detaches with `null` and attaches again with the same object on every
 commit of its owner (each render makes it a new callback), registers nothing
-again. `ref.current` is always the live object, so a `useFrame` callback can
-animate the entity through it. Following the object renders nothing, but a
-`<primitive>` given a new `object` on every render, or `args` holding a new
-object, is rebuilt by R3F on every render and registered again each time:
-create that object once, with `useMemo`.
+again. If the merging callback returns a cleanup, React calls that cleanup to
+detach it instead of calling it with `null`, so the cleanup must set
+`ref.current = null` itself, or a detach leaves the entity registered to the
+detached object. `ref.current` is always the live object, so a `useFrame`
+callback can animate the entity through it. Following the object renders
+nothing, but a `<primitive>` given a new `object` on every render, or `args`
+holding a new object, is rebuilt by R3F on every render and registered again
+each time: create that object once, with `useMemo`.
 
 R3F assigns an object it rebuilds an element with to the element's ref, and
 also to the ref the element had before that render (`setFiberRef` in
