@@ -17,11 +17,12 @@
  * The bundle defines `process.env.NODE_ENV` as `"test"`, so its dev body is
  * kept. A mount with `timeProbes` adds the freeze smoke's two probes
  * (`TimeProbes`); one with `gpuDrivenProbe` adds the gpu-driven smoke's probe
- * (`GpuDrivenProbe`).
+ * (`GpuDrivenProbe`); one with `interceptor` adds the pointer smoke's
+ * interceptor (`Interceptor`).
  */
 import { useMemo, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Canvas, useFrame, type RootState } from '@react-three/fiber';
+import { Canvas, useFrame, type RootState, type ThreeEvent } from '@react-three/fiber';
 import { ShaderMaterial, type Material, type Mesh, type MeshBasicMaterial } from 'three';
 import { MeshBasicNodeMaterial, WebGPURenderer } from 'three/webgpu';
 import { float, fract, positionLocal, time, uniform, vec3 } from 'three/tsl';
@@ -39,6 +40,7 @@ import { useSceneEntity } from '../../react/useSceneEntity';
 import type { SceneEntry } from '../../types';
 import {
   GPU_DRIVEN_PROBE,
+  INTERCEPTOR,
   TIME_PROBES,
   type ActionAnswer,
   type ElementActionAnswer,
@@ -227,6 +229,42 @@ function GpuDrivenProbe() {
 }
 
 /**
+ * The pointer smoke's interceptor ({@link INTERCEPTOR}): a box declared
+ * `gpuDriven`, so the visibility rule passes through it, with a plain
+ * material, so every leg draws it. Its R3F `onClick` records
+ * `onClick(interceptor)` and stops the event, as a game's selection handler
+ * may: R3F raycasts it with no surface filter and calls it before `plot-3`
+ * behind it.
+ */
+function Interceptor({ cover }: { cover: 'centre-half' | 'whole' }) {
+  const ref = useSceneEntity<Mesh>({
+    id: INTERCEPTOR.id,
+    kind: 'probe',
+    label: 'Interceptor',
+    gpuDriven: true,
+  });
+  const left = INTERCEPTOR.left[cover];
+  const onClick = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    recordEvent({
+      type: 'onClick',
+      object: INTERCEPTOR.id,
+      point: [e.point.x, e.point.y, e.point.z],
+    });
+  };
+  return (
+    <mesh
+      ref={ref}
+      position={[(left + INTERCEPTOR.right) / 2, 0.9, INTERCEPTOR.z]}
+      onClick={onClick}
+    >
+      <boxGeometry args={[INTERCEPTOR.right - left, 1.8, 0.1]} />
+      <meshBasicMaterial color="#00ffcc" />
+    </mesh>
+  );
+}
+
+/**
  * A recording session as an app reaches core's `RecordingSessionManager`: the
  * WebSocket handler's `recording:start` / `recording:stop`, over an in-page
  * socket that keeps what the handler sends.
@@ -312,6 +350,7 @@ async function mount(
     timeProbes = false,
     wallPosition,
     gpuDrivenProbe = false,
+    interceptor,
   }: MountOptions = {}
 ): ReturnType<SceneSmokeApi['mount']> {
   if (mountedLeg !== null) return { ok: false, error: `already mounted on ${mountedLeg}` };
@@ -326,8 +365,13 @@ async function mount(
   const stage = document.getElementById('stage');
   if (!stage) return { ok: false, error: 'the page has no #stage' };
   // The ten-boxes fixture's 11 entities, plus a probe on every leg and the
-  // TSL probe on the WebGPURenderer legs, plus the gpu-driven probe.
-  const entityCount = 11 + (timeProbes ? (leg === 'webgl' ? 1 : 2) : 0) + (gpuDrivenProbe ? 1 : 0);
+  // TSL probe on the WebGPURenderer legs, plus the gpu-driven probe, plus the
+  // interceptor.
+  const entityCount =
+    11 +
+    (timeProbes ? (leg === 'webgl' ? 1 : 2) : 0) +
+    (gpuDrivenProbe ? 1 : 0) +
+    (interceptor ? 1 : 0);
   try {
     const created = new Promise<RootState>((done) => {
       createRoot(stage).render(
@@ -341,6 +385,7 @@ async function mount(
           >
             {timeProbes ? <TimeProbes leg={leg} /> : null}
             {gpuDrivenProbe ? <GpuDrivenProbe /> : null}
+            {interceptor ? <Interceptor cover={interceptor} /> : null}
           </TenBoxes>
         </Canvas>
       );
