@@ -122,7 +122,7 @@ function armHead(head: HTMLHeadElement, onChange: () => void): () => void {
 }
 
 /** Watch the root's ancestors' attributes, and the document's fade ends on them. */
-function armAboveRoot(root: HTMLElement, onChange: () => void): () => void {
+function armAboveRoot(root: HTMLElement | SVGElement, onChange: () => void): () => void {
   const ancestors = composedAncestry(root).slice(1);
   const observer = new MutationObserver(onChange);
   for (const ancestor of ancestors) observer.observe(ancestor, { attributes: true });
@@ -162,7 +162,10 @@ function armShadowRoot(shadow: ShadowRoot, onChange: () => void): () => void {
 }
 
 /** The watch for discovery rooted at `root`; `onChange` runs on any notification. */
-export function createBlockerWatch(root: HTMLElement, onChange: () => void): BlockerWatch {
+export function createBlockerWatch(
+  root: HTMLElement | SVGElement,
+  onChange: () => void
+): BlockerWatch {
   let disarmHead: (() => void) | null = null;
   let disarmAbove: (() => void) | null = null;
   const shadows = new Map<ShadowRoot, () => void>();

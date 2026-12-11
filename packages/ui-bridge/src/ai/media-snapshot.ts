@@ -39,7 +39,7 @@ export interface MediaSnapshotData {
  * @returns Base64 PNG data or null if capture fails
  */
 export function captureMediaSnapshot(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   elementId: string,
   maxSize: number = 512
 ): MediaSnapshotData | null {
@@ -97,8 +97,9 @@ export function captureMediaSnapshot(
       ctx.drawImage(video, 0, 0, scaledW, scaledH);
       width = scaledW;
       height = scaledH;
-    } else if (tag === 'svg') {
-      return captureSvgSnapshot(element as unknown as SVGElement, elementId, maxSize);
+    } else if (tag === 'svg' && 'ownerSVGElement' in element) {
+      // Realm-safe narrowing: only an SVG node carries `ownerSVGElement`.
+      return captureSvgSnapshot(element, elementId, maxSize);
     } else {
       return null;
     }

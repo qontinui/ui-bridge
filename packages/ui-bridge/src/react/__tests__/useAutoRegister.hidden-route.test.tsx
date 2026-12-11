@@ -683,7 +683,7 @@ describe('registerContentInRegistry: an offscreen-hidden holder loses its id to 
     const live = document.createElement('h2');
     live.textContent = 'Overview';
     document.body.appendChild(page(live));
-    const displaced: HTMLElement[] = [];
+    const displaced: (HTMLElement | SVGElement)[] = [];
     const id = registerContentInRegistry(registry, live, (el) => displaced.push(el));
 
     expect(id).toBe(baseId);

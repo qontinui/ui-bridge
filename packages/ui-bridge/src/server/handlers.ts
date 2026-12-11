@@ -484,7 +484,7 @@ export interface ActionExecutorLike {
    * it gets the registry node (while connected) where this is consulted (the
    * wait-for-element `clickable` condition, which polls).
    */
-  probeActionTarget?(elementId: string): HTMLElement | null;
+  probeActionTarget?(elementId: string): HTMLElement | SVGElement | null;
   /**
    * Phase 6 — the predict route's executor arm.
    *

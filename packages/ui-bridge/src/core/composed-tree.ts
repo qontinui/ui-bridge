@@ -269,7 +269,7 @@ function activeAlongRoots(el: Element): (Element | null)[] {
  *
  * A disconnected `el` reads as not taken.
  */
-export function focusAndReadBack(el: HTMLElement): boolean {
+export function focusAndReadBack(el: HTMLElement | SVGElement): boolean {
   const before = activeAlongRoots(el);
   let reached = false;
   const onFocusIn = (): void => {

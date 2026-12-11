@@ -138,7 +138,7 @@ function compactReactObject(obj: object): string | undefined {
  * Walks the `__reactFiber$` key to extract `memoizedState` (useState values)
  * and the `__reactProps$` key for current props.
  */
-export function extractReactState(element: HTMLElement): ReactStateInfo | null {
+export function extractReactState(element: HTMLElement | SVGElement): ReactStateInfo | null {
   const el = element as unknown as Record<string, unknown>;
 
   // Find React internal keys
@@ -230,7 +230,7 @@ function componentFiberOf(hostFiber: Fiber | undefined): Fiber | null {
 }
 
 /** Does `root`, or anything in its DOM subtree, carry a VALUE redaction? */
-function domSubtreeIsValueRedacted(root: HTMLElement): boolean {
+function domSubtreeIsValueRedacted(root: HTMLElement | SVGElement): boolean {
   if (isValueRedacted(root) || hasRedactionBoundaryBelow(root)) return true;
   for (const input of Array.from(root.querySelectorAll('input'))) {
     if (isValueRedacted(input)) return true;
@@ -243,7 +243,10 @@ function domSubtreeIsValueRedacted(root: HTMLElement): boolean {
  * renders, carry a VALUE redaction? Fails closed past
  * {@link RENDERED_SUBTREE_FIBER_CAP} fibers.
  */
-function rendersRedactedElement(element: HTMLElement, component: Fiber | null): boolean {
+function rendersRedactedElement(
+  element: HTMLElement | SVGElement,
+  component: Fiber | null
+): boolean {
   if (domSubtreeIsValueRedacted(element)) return true;
   if (!component) return false;
   const stack: Fiber[] = [];

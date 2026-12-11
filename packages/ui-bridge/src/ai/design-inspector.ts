@@ -151,7 +151,7 @@ export const DEFAULT_VIEWPORTS: Record<string, number> = {
  * Extract extended computed styles from an element.
  * Uses window.getComputedStyle() to read ~40 design-relevant CSS properties.
  */
-export function getExtendedComputedStyles(el: HTMLElement): ExtendedComputedStyles {
+export function getExtendedComputedStyles(el: HTMLElement | SVGElement): ExtendedComputedStyles {
   const computed = window.getComputedStyle(el);
   const styles = {} as ExtendedComputedStyles;
   const redacted = verdictOf(el).content;
@@ -207,7 +207,7 @@ export function scrubStyleUrls(value: string): string {
  * read for this element alone.
  */
 export function getElementDesignData(
-  el: HTMLElement,
+  el: HTMLElement | SVGElement,
   opts?: {
     includePseudoElements?: boolean;
     elementId?: string;
@@ -386,7 +386,7 @@ async function captureEachState(
 export interface DesignRegistryLike {
   getAllElements(): Array<{
     id: string;
-    element: HTMLElement;
+    element: HTMLElement | SVGElement;
     type: string;
     label?: string;
   }>;
@@ -749,7 +749,7 @@ export function indexCustomProperties(
  * against every top-level style rule, as without an index.
  */
 export function getCSSCustomProperties(
-  el: HTMLElement,
+  el: HTMLElement | SVGElement,
   index?: CustomPropertyIndex
 ): Record<string, string> {
   const result: Record<string, string> = {};
@@ -815,7 +815,7 @@ function indexCovers(index: CustomPropertyIndex, el: Element): boolean {
 }
 
 /** The custom properties declared by the top-level style rules `el` matches, one rule at a time. */
-function matchedCustomProperties(el: HTMLElement): string[] {
+function matchedCustomProperties(el: HTMLElement | SVGElement): string[] {
   const names: string[] = [];
   for (const { rule, selector } of topLevelStyleRules(document)) {
     try {
@@ -844,7 +844,7 @@ function camelToKebab(str: string): string {
  * Get computed styles for a pseudo-element (::before or ::after)
  */
 function getPseudoElementStyles(
-  el: HTMLElement,
+  el: HTMLElement | SVGElement,
   selector: '::before' | '::after'
 ): PseudoElementStyles | null {
   let computed: CSSStyleDeclaration;

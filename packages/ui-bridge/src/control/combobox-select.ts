@@ -71,7 +71,7 @@ const DROPDOWN_ATTEMPT_INTERVAL_MS = 50;
  * `aria-expanded` no longer qualifies: accordion and disclosure triggers carry
  * it, and `select` on one clicked it open and reported success.
  */
-export function isComboboxLike(element: HTMLElement): boolean {
+export function isComboboxLike(element: HTMLElement | SVGElement): boolean {
   return opensListbox(element);
 }
 
@@ -86,7 +86,7 @@ export function isComboboxLike(element: HTMLElement): boolean {
  * their open logic, so the trigger stayed shut and the retry loop then timed
  * out looking for a dropdown that was never asked to appear.
  */
-function actuateTrigger(element: HTMLElement): Promise<void> {
+function actuateTrigger(element: HTMLElement | SVGElement): Promise<void> {
   return primaryClick(element);
 }
 
@@ -120,7 +120,7 @@ function isListboxInside(ancestorSelector: string): (e: Element) => boolean {
  * A listbox / menu role is read by ARIA's token rule (`role="Listbox"`,
  * `role="x-custom listbox"`), never by an exact `[role="listbox"]` match.
  */
-export function findOpenDropdown(trigger: HTMLElement): Element | null {
+export function findOpenDropdown(trigger: HTMLElement | SVGElement): Element | null {
   // 1. ARIA listbox via aria-controls/aria-owns
   const listboxId = trigger.getAttribute('aria-controls') || trigger.getAttribute('aria-owns');
   if (listboxId) {
@@ -222,7 +222,7 @@ export function findDropdownOption(
  * success.
  */
 export async function comboboxSelect(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   options?: SelectAction
 ): Promise<ComboboxSelectOutcome> {
   const targetValue = Array.isArray(options?.value) ? options.value[0] : options?.value;

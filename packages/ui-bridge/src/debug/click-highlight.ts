@@ -159,7 +159,10 @@ export function showClickHighlight(x: number, y: number, options?: ClickHighligh
  * @param element - The DOM element to highlight.
  * @param options - Optional customization.
  */
-export function showElementHighlight(element: HTMLElement, options?: ClickHighlightOptions): void {
+export function showElementHighlight(
+  element: HTMLElement | SVGElement,
+  options?: ClickHighlightOptions
+): void {
   const rect = element.getBoundingClientRect();
   const centerX = rect.left + rect.width / 2;
   const centerY = rect.top + rect.height / 2;

@@ -48,8 +48,10 @@ export const BRIDGE_REDACT_ATTR = 'data-bridge-redact';
  * guard. The truthy check accepts the exact string `"true"` — NOT `""` /
  * `"false"` / `"yes"` — so a typo can't silently disable redaction.
  */
-export function closestRedactionBoundary(el: HTMLElement | null | undefined): HTMLElement | null {
-  let cursor: HTMLElement | null = el ?? null;
+export function closestRedactionBoundary(
+  el: HTMLElement | SVGElement | null | undefined
+): HTMLElement | SVGElement | null {
+  let cursor: HTMLElement | SVGElement | null = el ?? null;
   while (cursor) {
     if (cursor.getAttribute(BRIDGE_REDACT_ATTR) === 'true') return cursor;
     cursor = cursor.parentElement;
@@ -59,7 +61,7 @@ export function closestRedactionBoundary(el: HTMLElement | null | undefined): HT
 
 /** `true` when `el` is an `<input type="password">`. Realm-safe (checks
  * `tagName` rather than `instanceof`, which fails across document realms). */
-function isPasswordInput(el: HTMLElement): boolean {
+function isPasswordInput(el: HTMLElement | SVGElement): boolean {
   return el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'password';
 }
 
@@ -69,7 +71,7 @@ function isPasswordInput(el: HTMLElement): boolean {
  * OR it sits inside a `data-bridge-redact` boundary. Use this for anything
  * that echoes or reads an element's value.
  */
-export function isValueRedacted(el: HTMLElement | null | undefined): boolean {
+export function isValueRedacted(el: HTMLElement | SVGElement | null | undefined): boolean {
   if (!el) return false;
   if (isPasswordInput(el)) return true;
   return closestRedactionBoundary(el) !== null;
@@ -81,7 +83,7 @@ export function isValueRedacted(el: HTMLElement | null | undefined): boolean {
  * password field is deliberately NOT content-redacted: its value is hidden by
  * `isValueRedacted`, but the element itself stays findable/addressable.
  */
-export function isContentRedacted(el: HTMLElement | null | undefined): boolean {
+export function isContentRedacted(el: HTMLElement | SVGElement | null | undefined): boolean {
   if (!el) return false;
   return closestRedactionBoundary(el) !== null;
 }
@@ -146,7 +148,7 @@ export function verdictFailClosed(): RedactionVerdict {
  * (the stricter gate); `content` = boundary only. This is the DOM entry point
  * to every minter.
  */
-export function verdictOf(el: HTMLElement | null | undefined): RedactionVerdict {
+export function verdictOf(el: HTMLElement | SVGElement | null | undefined): RedactionVerdict {
   return mintVerdict(isValueRedacted(el), isContentRedacted(el));
 }
 
@@ -172,7 +174,9 @@ export function verdictFromState(state: Pick<ElementState, 'redaction'>): Redact
  * `getElementState`-shaped builder uses, so the provenance is derived one way,
  * in one place.
  */
-export function elementRedaction(el: HTMLElement | null | undefined): ElementState['redaction'] {
+export function elementRedaction(
+  el: HTMLElement | SVGElement | null | undefined
+): ElementState['redaction'] {
   const v = verdictOf(el);
   if (!v.value && !v.content) return undefined;
   const out: { content?: true; value?: true } = {};
@@ -226,7 +230,7 @@ export function scrubContentByVerdict(
 /** Scrub a VALUE-bearing field (input value, echoes) against a live element. */
 export function scrubValue(
   raw: string | undefined,
-  el: HTMLElement | null | undefined
+  el: HTMLElement | SVGElement | null | undefined
 ): Scrubbed<string> | undefined {
   return scrubValueByVerdict(raw, verdictOf(el));
 }
@@ -234,7 +238,7 @@ export function scrubValue(
 /** Scrub a CONTENT-bearing field (text, labels, alt) against a live element. */
 export function scrubContent(
   raw: string | undefined,
-  el: HTMLElement | null | undefined
+  el: HTMLElement | SVGElement | null | undefined
 ): Scrubbed<string> | undefined {
   return scrubContentByVerdict(raw, verdictOf(el));
 }

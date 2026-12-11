@@ -570,7 +570,7 @@ interface HiddenState {
   timer: ReturnType<typeof setTimeout> | null;
   observer: MutationObserver | null;
   /** The `document.body` the hide last covered; a different one gets covered too. */
-  body: HTMLElement;
+  body: HTMLElement | SVGElement;
   /** Open shadow roots walked (each counted, watched and given the sheet once). */
   shadowRoots: Set<ShadowRoot>;
   /** The pseudo-element stylesheet, and the roots it was adopted into. */
@@ -1073,7 +1073,7 @@ function reassert(record: ElementRecord): void {
 }
 
 /** Cover `body` (a body the app swapped in) and watch it. Idempotent. */
-function coverBody(s: HiddenState, body: HTMLElement): void {
+function coverBody(s: HiddenState, body: HTMLElement | SVGElement): void {
   const elements: Element[] = [];
   const shadowRoots: ShadowRoot[] = [];
   collectElements(body, elements, shadowRoots, new Set());

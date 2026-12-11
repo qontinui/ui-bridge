@@ -168,8 +168,7 @@ function buildPage(registry: UIBridgeRegistry): void {
   svg.setAttribute('viewBox', '0 0 10 10');
   stubBox(svg, 200, 100);
   document.body.appendChild(svg);
-  // type-boundary: the subject is an inline <svg> registered as media; the registry's element parameter admits only HTMLElement
-  registerMedia(registry, 'chart', svg as unknown as HTMLElement, 'Chart');
+  registerMedia(registry, 'chart', svg, 'Chart');
 
   const video = document.createElement('video');
   video.setAttribute('aria-label', 'Clip');

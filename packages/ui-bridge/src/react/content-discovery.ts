@@ -93,7 +93,7 @@ export const CONTENT_ROLES: readonly string[] = ['heading', 'status', 'alert'];
 export function queryContentCandidates(
   root: ParentNode,
   includeContentSelectors: readonly string[] = []
-): HTMLElement[] {
+): (HTMLElement | SVGElement)[] {
   return queryByNonRoleOrRole(
     root,
     [...CONTENT_NON_ROLE_SELECTORS, ...includeContentSelectors].join(', '),
@@ -122,7 +122,7 @@ export const CONTENT_EXCLUDE_SELECTORS = [
 /**
  * Get only the direct text content of an element (not nested elements)
  */
-export function getDirectTextContent(element: HTMLElement): string {
+export function getDirectTextContent(element: HTMLElement | SVGElement): string {
   let text = '';
   for (const node of element.childNodes) {
     if (node.nodeType === Node.TEXT_NODE) {
@@ -162,7 +162,7 @@ const SEMANTIC_CONTENT_TAGS = new Set([
 /**
  * Check if an element is noise (should not be registered as content)
  */
-export function isNoise(element: HTMLElement): boolean {
+export function isNoise(element: HTMLElement | SVGElement): boolean {
   const text = getDirectTextContent(element);
   const tag = element.tagName.toLowerCase();
 
@@ -208,7 +208,7 @@ export function isNoise(element: HTMLElement): boolean {
  * The ancestor read shares the memo of the visibility pass in progress
  * (`withVisibilityPass`), and is unmemoised outside one.
  */
-function isContentVisible(element: HTMLElement, readOwnOpacity = true): boolean {
+function isContentVisible(element: HTMLElement | SVGElement, readOwnOpacity = true): boolean {
   const style = window.getComputedStyle(element);
   if (style.display === 'none' || isHiddenVisibility(style.visibility)) {
     return false;
@@ -225,7 +225,7 @@ function isContentVisible(element: HTMLElement, readOwnOpacity = true): boolean 
  * Check if an element should be registered as content
  */
 export function shouldRegisterContent(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   options: ContentDiscoveryOptions = {}
 ): boolean {
   return passesContentGate(element, options, true);
@@ -239,7 +239,7 @@ export function shouldRegisterContent(
  * text, a faded ancestor) is not: its own fade cannot lift that refusal.
  */
 export function contentRefusedForOwnOpacityAlone(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   options: ContentDiscoveryOptions = {}
 ): boolean {
   return (
@@ -250,7 +250,7 @@ export function contentRefusedForOwnOpacityAlone(
 
 /** The content gate, with the element's own opacity read or not. */
 function passesContentGate(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   options: ContentDiscoveryOptions,
   readOwnOpacity: boolean
 ): boolean {
@@ -302,7 +302,7 @@ function passesContentGate(
 /**
  * Check if an element is interactive (and thus should not be registered as content)
  */
-function isInteractiveElement(element: HTMLElement): boolean {
+function isInteractiveElement(element: HTMLElement | SVGElement): boolean {
   const tag = element.tagName.toLowerCase();
   const interactiveTags = ['button', 'input', 'select', 'textarea', 'a'];
   if (interactiveTags.includes(tag)) return true;
@@ -323,7 +323,7 @@ function isInteractiveElement(element: HTMLElement): boolean {
 /**
  * Infer ContentType from a DOM element
  */
-export function inferContentType(element: HTMLElement): ContentType {
+export function inferContentType(element: HTMLElement | SVGElement): ContentType {
   // Explicit data-content-role takes highest priority
   const explicitRole = element.getAttribute('data-content-role');
   if (explicitRole) return roleToContentType(explicitRole as ContentRole);
@@ -414,7 +414,7 @@ function contentTypeToRole(contentType: ContentType): ContentRole {
 /**
  * Infer ContentMetadata from a DOM element
  */
-export function inferContentMetadata(element: HTMLElement): ContentMetadata {
+export function inferContentMetadata(element: HTMLElement | SVGElement): ContentMetadata {
   const contentType = inferContentType(element);
 
   // Use explicit data-content-role if present, otherwise derive from contentType
@@ -482,7 +482,7 @@ export function inferContentMetadata(element: HTMLElement): ContentMetadata {
  * one holding a non-cell element (a `<script>` or `<template>` the parser
  * allows there): `cellIndex` counts cells only, `children` counted it too.
  */
-function cellColumnIndex(element: HTMLElement): number {
+function cellColumnIndex(element: HTMLElement | SVGElement): number {
   return element instanceof HTMLTableCellElement ? element.cellIndex : -1;
 }
 
@@ -505,7 +505,7 @@ function slugify(text: string, maxLength: number = 30): string {
 /**
  * Generate a deterministic, stable ID for a content element
  */
-export function generateContentId(element: HTMLElement): string {
+export function generateContentId(element: HTMLElement | SVGElement): string {
   // Respect explicit data-content-id if present
   const explicitId = element.getAttribute('data-content-id');
   if (explicitId) return explicitId;
@@ -583,8 +583,8 @@ export function generateContentId(element: HTMLElement): string {
  */
 export function registerContentInRegistry(
   registry: UIBridgeRegistry,
-  element: HTMLElement,
-  onDisplaced?: (displaced: HTMLElement) => void
+  element: HTMLElement | SVGElement,
+  onDisplaced?: (displaced: HTMLElement | SVGElement) => void
 ): string | null {
   const baseId = generateContentId(element);
   let id = baseId;
@@ -638,7 +638,7 @@ export function registerContentInRegistry(
   // (a dev who wraps a subtree intends it hidden).
   // Single definition of the content label derivation so the initial
   // scrape and the `refreshScrapedText()` re-derivation cannot drift.
-  const deriveContentLabel = (el: HTMLElement): string | undefined => {
+  const deriveContentLabel = (el: HTMLElement | SVGElement): string | undefined => {
     if (isContentRedacted(el)) return undefined;
     // A boundary BELOW `el` reads as the sentinel (§4.6, ancestor reads).
     const raw = textExcludingBoundaries(el)?.trim();
@@ -652,7 +652,7 @@ export function registerContentInRegistry(
   // Single definition of the content scrape so the initial read and the
   // `refreshScrapedText()` re-derivation cannot drift — the same shape
   // `deriveContentLabel` above uses, for the same reason.
-  const deriveContent = (el: HTMLElement): string | undefined => {
+  const deriveContent = (el: HTMLElement | SVGElement): string | undefined => {
     if (isContentRedacted(el)) return undefined;
     const raw = textExcludingBoundaries(el)?.trim();
     return raw ? raw.replace(/\s+/g, ' ') : undefined;

@@ -82,7 +82,7 @@ function recorder(m: Mounted) {
 }
 
 /** The scene's host, attached to the document and registered as the DOM row `city-canvas`. */
-function host(m: Mounted): HTMLElement {
+function host(m: Mounted): HTMLElement | SVGElement {
   const el = m.registry.getElement('scene:city:plot-3')?.element;
   if (!el) throw new Error('plot-3 is not registered');
   if (!el.isConnected) document.body.append(el);
@@ -96,7 +96,7 @@ function centreOf(m: Mounted, id: string): { x: number; y: number } {
   return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
 }
 
-function clickAt(el: HTMLElement, { x, y }: { x: number; y: number }): void {
+function clickAt(el: HTMLElement | SVGElement, { x, y }: { x: number; y: number }): void {
   el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
 }
 

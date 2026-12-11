@@ -1132,7 +1132,7 @@ function scopeIdOf(index: DesignTokenIndex, el: Element): string | null {
 }
 
 /** The scopes `el` sits in, outermost first (ancestors below the root that change tokens). */
-export function tokenScopesOf(el: HTMLElement, index: DesignTokenIndex): string[] {
+export function tokenScopesOf(el: HTMLElement | SVGElement, index: DesignTokenIndex): string[] {
   const root = index.document.documentElement;
   const ids: string[] = [];
   for (let node = el.parentElement; node && node !== root; node = node.parentElement) {
@@ -1553,7 +1553,7 @@ function inheritedDerivation(
 
 /** `el`'s token attribution for its computed `styles` (see the module doc). */
 export function tokenMatchesOf(
-  el: HTMLElement,
+  el: HTMLElement | SVGElement,
   styles: ExtendedComputedStyles,
   index: DesignTokenIndex
 ): TokenMatches {

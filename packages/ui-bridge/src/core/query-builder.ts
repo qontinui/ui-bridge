@@ -25,8 +25,10 @@ import { isGeometryElement } from './geometry-element';
  * the host canvas its whole scene shares — so it is never a key: the canvas
  * resolves to the canvas's own registration, if it has one.
  */
-function registeredByNode(registry: UIBridgeRegistry): Map<HTMLElement, RegisteredElement> {
-  const registered = new Map<HTMLElement, RegisteredElement>();
+function registeredByNode(
+  registry: UIBridgeRegistry
+): Map<HTMLElement | SVGElement, RegisteredElement> {
+  const registered = new Map<HTMLElement | SVGElement, RegisteredElement>();
   for (const reg of registry.getAllElements()) {
     if (reg.mounted && !isGeometryElement(reg)) registered.set(reg.element, reg);
   }
@@ -42,7 +44,7 @@ export interface QueryResult {
   /** Current element state (snapshot at query time) */
   state: ElementState;
   /** The underlying DOM element */
-  domElement: HTMLElement;
+  domElement: HTMLElement | SVGElement;
 }
 
 /**
@@ -54,9 +56,12 @@ export interface QueryResult {
  */
 export class UIQuery {
   private readonly registry: UIBridgeRegistry;
-  private readonly resolveElements: () => HTMLElement[];
+  private readonly resolveElements: () => (HTMLElement | SVGElement)[];
 
-  private constructor(registry: UIBridgeRegistry, resolveElements: () => HTMLElement[]) {
+  private constructor(
+    registry: UIBridgeRegistry,
+    resolveElements: () => (HTMLElement | SVGElement)[]
+  ) {
     this.registry = registry;
     this.resolveElements = resolveElements;
   }
@@ -94,7 +99,7 @@ export class UIQuery {
     const parent = this.resolveElements;
     return new UIQuery(this.registry, () => {
       const scope = parent();
-      const matched = new Set<HTMLElement>();
+      const matched = new Set<HTMLElement | SVGElement>();
       for (const el of scope) {
         try {
           if (el.matches(selector)) matched.add(el);
@@ -116,7 +121,7 @@ export class UIQuery {
   children(): UIQuery {
     const parent = this.resolveElements;
     return new UIQuery(this.registry, () => {
-      const result: HTMLElement[] = [];
+      const result: (HTMLElement | SVGElement)[] = [];
       for (const el of parent()) {
         for (const child of el.children) {
           if (child instanceof HTMLElement) {
@@ -134,7 +139,7 @@ export class UIQuery {
   parent(): UIQuery {
     const parent = this.resolveElements;
     return new UIQuery(this.registry, () => {
-      const seen = new Set<HTMLElement>();
+      const seen = new Set<HTMLElement | SVGElement>();
       for (const el of parent()) {
         const p = el.parentElement;
         if (p && !seen.has(p)) {
@@ -152,7 +157,7 @@ export class UIQuery {
   descendants(selector?: string): UIQuery {
     const parent = this.resolveElements;
     return new UIQuery(this.registry, () => {
-      const result = new Set<HTMLElement>();
+      const result = new Set<HTMLElement | SVGElement>();
       for (const el of parent()) {
         const matches = selector
           ? el.querySelectorAll<HTMLElement>(selector)
@@ -169,7 +174,7 @@ export class UIQuery {
   siblings(): UIQuery {
     const parent = this.resolveElements;
     return new UIQuery(this.registry, () => {
-      const result = new Set<HTMLElement>();
+      const result = new Set<HTMLElement | SVGElement>();
       for (const el of parent()) {
         const p = el.parentElement;
         if (!p) continue;
@@ -196,7 +201,7 @@ export class UIQuery {
   closest(selector: string): UIQuery {
     const parent = this.resolveElements;
     return new UIQuery(this.registry, () => {
-      const result = new Set<HTMLElement>();
+      const result = new Set<HTMLElement | SVGElement>();
       for (const el of parent()) {
         const match = el.closest<HTMLElement>(selector);
         if (match) result.add(match);
@@ -344,7 +349,7 @@ export class UIQuery {
   /**
    * Filter with a custom predicate on the DOM element.
    */
-  filter(predicate: (el: HTMLElement) => boolean): UIQuery {
+  filter(predicate: (el: HTMLElement | SVGElement) => boolean): UIQuery {
     const parent = this.resolveElements;
     return new UIQuery(this.registry, () => parent().filter(predicate));
   }
@@ -407,7 +412,7 @@ export class UIQuery {
    * Execute the query and return all matching DOM elements, including unregistered ones.
    * Use this when you need to traverse DOM structure beyond registered elements.
    */
-  allDom(): HTMLElement[] {
+  allDom(): (HTMLElement | SVGElement)[] {
     return this.resolveElements();
   }
 

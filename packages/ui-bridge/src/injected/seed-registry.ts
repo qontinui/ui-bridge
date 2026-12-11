@@ -85,7 +85,7 @@ export interface SeedOptions {
    * seeded as content that later gains a `tabindex` keeps its content row and
    * never gets an interactive one, since the seeder promotes only its own.
    */
-  tracked?: Map<HTMLElement, string>;
+  tracked?: Map<HTMLElement | SVGElement, string>;
   /**
    * The watch for an `opacity: 0` ancestor this seeder's observer cannot hear
    * lift (`react/blocker-watch.ts`). Each seed is a complete pass: its
@@ -136,7 +136,7 @@ interface RowIndex {
    * core's `holdsOwnDomRow`, so an id a geometry row has since taken over
    * answers for no node.
    */
-  holding(element: HTMLElement): string | undefined;
+  holding(element: HTMLElement | SVGElement): string | undefined;
   /** Every id a row holds now: the ids the interactive pass derives avoid them. */
   readonly usedIds: ReadonlySet<string>;
   /** Stop hearing the registry: the seed is over. */
@@ -154,7 +154,7 @@ function createRowIndex(registry: UIBridgeRegistry): RowIndex {
     if (!ids) rowsOf.set(row.element, (ids = new Set()));
     ids.add(row.id);
   };
-  const holding = (element: HTMLElement): string | undefined => {
+  const holding = (element: HTMLElement | SVGElement): string | undefined => {
     for (const id of rowsOf.get(element) ?? []) {
       if (holdsOwnDomRow(registry, id, element)) return id;
     }
@@ -191,7 +191,7 @@ function createRowIndex(registry: UIBridgeRegistry): RowIndex {
  */
 export function seedRegistryFromDom(
   registry: UIBridgeRegistry,
-  root?: HTMLElement,
+  root?: HTMLElement | SVGElement,
   options: SeedOptions = {}
 ): SeedResult {
   const index = createRowIndex(registry);
@@ -205,7 +205,7 @@ export function seedRegistryFromDom(
 /** {@link seedRegistryFromDom}'s passes, reading which row holds an element from `index`. */
 function seedWithIndex(
   registry: UIBridgeRegistry,
-  root: HTMLElement | undefined,
+  root: HTMLElement | SVGElement | undefined,
   options: SeedOptions,
   index: RowIndex
 ): SeedResult {
@@ -300,7 +300,7 @@ function seedWithIndex(
   // dropped. An element another registrar's row holds counts as registered
   // too, so the seeder adds no second row for it and leaves that row to its
   // registrar. With no `tracked` map, any row holding it counts.
-  const isRegistered = (el: HTMLElement): boolean => {
+  const isRegistered = (el: HTMLElement | SVGElement): boolean => {
     const heldId = tracked?.get(el);
     if (heldId !== undefined) {
       if (holdsOwnDomRow(registry, heldId, el)) return true;
@@ -317,16 +317,16 @@ function seedWithIndex(
   let mediaCount = registry.getAllMediaElements().length;
   // Whether a row other than this seeder's own holds `el` (with no `tracked`
   // map, any row), and the images the pass refused for that.
-  const heldByAnother = (el: HTMLElement): boolean => {
+  const heldByAnother = (el: HTMLElement | SVGElement): boolean => {
     const heldId = tracked?.get(el);
     const own = heldId !== undefined && holdsOwnDomRow(registry, heldId, el);
     return !own && rowHolding(el) !== undefined;
   };
-  const heldElsewhere: HTMLElement[] = [];
+  const heldElsewhere: (HTMLElement | SVGElement)[] = [];
   let nextMedia = 0;
   while (nextMedia < media.length && mediaCount < MAX_SEEDED_MEDIA) {
     const room = MAX_SEEDED_MEDIA - mediaCount;
-    const admitted: HTMLElement[] = [];
+    const admitted: (HTMLElement | SVGElement)[] = [];
     seedPass(() => {
       while (nextMedia < media.length && admitted.length < room) {
         const el = media[nextMedia++];
@@ -358,15 +358,15 @@ function seedWithIndex(
   // registrable element it had to refuse and reports that count, which the
   // snapshot serves as `registration.contentDropped`.
   const matched = mediaRoot ? queryContentCandidates(mediaRoot) : [];
-  const isBulk = (el: HTMLElement) => el.matches(BULK_CONTENT_SELECTORS);
+  const isBulk = (el: HTMLElement | SVGElement) => el.matches(BULK_CONTENT_SELECTORS);
   const content = [...matched.filter((el) => !isBulk(el)), ...matched.filter(isBulk)];
   let contentCount = registry.getAllElements().filter((e) => e.category === 'content').length;
-  const refused: HTMLElement[] = [];
+  const refused: (HTMLElement | SVGElement)[] = [];
   // The gate's verdict for every candidate not yet registered, in ONE
   // visibility pass; the registrations run after it. One a displacement below
   // unregisters is read unmemoised when the loop reaches it.
   const contentVerdicts = seedPass(() => {
-    const read = new Map<HTMLElement, boolean>();
+    const read = new Map<HTMLElement | SVGElement, boolean>();
     for (const el of content) {
       // The scan above can hold an element a content selector matches too.
       if (isRegistered(el)) continue;
@@ -453,10 +453,10 @@ export interface ObserveOptions {
  */
 export function observeAndSeed(
   registry: UIBridgeRegistry,
-  root: HTMLElement = document.body,
+  root: HTMLElement | SVGElement = document.body,
   options: ObserveOptions = {}
 ): () => void {
-  const tracked = new Map<HTMLElement, string>();
+  const tracked = new Map<HTMLElement | SVGElement, string>();
   const debounceMs = options.debounceMs ?? 100;
   const onSeed = options.onSeed;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -513,7 +513,7 @@ export function observeAndSeed(
   // Initial pass.
   reseed();
 
-  const pruneRemoved = (el: HTMLElement) => {
+  const pruneRemoved = (el: HTMLElement | SVGElement) => {
     const id = tracked.get(el);
     if (id && !el.isConnected) {
       // Ownership-guarded: a row this element lost to another (a hidden cached

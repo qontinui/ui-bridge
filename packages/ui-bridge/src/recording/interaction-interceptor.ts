@@ -53,7 +53,7 @@ export class InteractionInterceptor {
   /** Value-blind coalescing: input happened on the buffered target. */
   private keystrokePending = false;
   private keystrokeTargetId: string | null = null;
-  private keystrokeTargetElement: HTMLElement | null = null;
+  private keystrokeTargetElement: HTMLElement | SVGElement | null = null;
 
   // Bound handlers for cleanup
   private handleClick: (e: MouseEvent) => void;
@@ -110,9 +110,11 @@ export class InteractionInterceptor {
     document.removeEventListener('keydown', this.handleKeydown, { capture: true });
   }
 
-  private resolveTarget(
-    event: Event
-  ): { elementId: string; element: HTMLElement; point?: { x: number; y: number } } | null {
+  private resolveTarget(event: Event): {
+    elementId: string;
+    element: HTMLElement | SVGElement;
+    point?: { x: number; y: number };
+  } | null {
     // A click inside a host that draws its own entities (a 3D scene's canvas)
     // goes to the entity under the pointer, asked of the host's point
     // resolver. A click on no entity falls through to the DOM walk below.
@@ -145,7 +147,7 @@ export class InteractionInterceptor {
   private emit(
     actionType: InteractionActionType,
     elementId: string,
-    element: HTMLElement,
+    element: HTMLElement | SVGElement,
     value?: string,
     point?: { x: number; y: number }
   ): void {

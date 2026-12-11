@@ -275,7 +275,7 @@ function defaultRoot(): HTMLElement | null {
  * computed ONCE per element and handed to both the id derivation and `visit`.
  */
 function walkInteractive(
-  container: HTMLElement,
+  container: HTMLElement | SVGElement,
   visit: (el: HTMLElement, id: string, verdict: RedactionVerdict) => void
 ): void {
   const nodeList = queryFallbackInteractive(container);
@@ -310,7 +310,9 @@ export interface DOMFallbackElementRef {
  * state live through the ONE reader. It builds no `visible` at all, so it is
  * not a second visibility algorithm.
  */
-export function scanDOMForInteractiveElementRefs(root?: HTMLElement): DOMFallbackElementRef[] {
+export function scanDOMForInteractiveElementRefs(
+  root?: HTMLElement | SVGElement
+): DOMFallbackElementRef[] {
   const container = root ?? defaultRoot();
   if (!container) return [];
   const refs: DOMFallbackElementRef[] = [];

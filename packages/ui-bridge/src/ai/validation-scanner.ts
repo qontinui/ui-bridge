@@ -78,7 +78,7 @@ const INPUT_ERROR_CLASSES = [
  * @returns Detected validation errors, one per field maximum
  */
 export function scanValidationErrors(
-  elements: Array<{ id: string; element: HTMLElement }>
+  elements: Array<{ id: string; element: HTMLElement | SVGElement }>
 ): DetectedValidationError[] {
   const errors: DetectedValidationError[] = [];
   const seen = new Set<string>();

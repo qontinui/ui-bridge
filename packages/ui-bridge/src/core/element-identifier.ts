@@ -34,13 +34,13 @@ export const ID_ATTRIBUTES = [
 /**
  * Generate a unique XPath for an element
  */
-export function generateXPath(element: HTMLElement): string {
+export function generateXPath(element: HTMLElement | SVGElement): string {
   if (element.id) {
     return `//*[@id="${element.id}"]`;
   }
 
   const parts: string[] = [];
-  let current: HTMLElement | null = element;
+  let current: HTMLElement | SVGElement | null = element;
 
   while (current && current.nodeType === Node.ELEMENT_NODE) {
     let selector = current.nodeName.toLowerCase();
@@ -61,7 +61,7 @@ export function generateXPath(element: HTMLElement): string {
     }
 
     // Calculate position among siblings with same tag
-    const parentEl: HTMLElement | null = current.parentElement;
+    const parentEl: HTMLElement | SVGElement | null = current.parentElement;
     if (parentEl) {
       const slot = sameTagSlot(parentEl, current);
       if (slot && slot.group.length > 1) {
@@ -79,7 +79,7 @@ export function generateXPath(element: HTMLElement): string {
 /**
  * Generate a unique CSS selector for an element
  */
-export function generateCSSSelector(element: HTMLElement): string {
+export function generateCSSSelector(element: HTMLElement | SVGElement): string {
   // Check for identifying attributes first
   const testId = element.getAttribute('data-testid');
   if (testId) {
@@ -97,7 +97,7 @@ export function generateCSSSelector(element: HTMLElement): string {
 
   // Build a path selector
   const path: string[] = [];
-  let current: HTMLElement | null = element;
+  let current: HTMLElement | SVGElement | null = element;
 
   while (current && current.nodeType === Node.ELEMENT_NODE) {
     let selector = current.nodeName.toLowerCase();
@@ -115,7 +115,7 @@ export function generateCSSSelector(element: HTMLElement): string {
     }
 
     // Add nth-child if needed for uniqueness
-    const parentEl: HTMLElement | null = current.parentElement;
+    const parentEl: HTMLElement | SVGElement | null = current.parentElement;
     if (parentEl) {
       const slot = sameTagSlot(parentEl, current);
       if (slot && slot.group.length > 1) {
@@ -138,7 +138,7 @@ export function generateCSSSelector(element: HTMLElement): string {
  * legacy `data-testid` > `data-awas-element` > `id` > generated selector
  * chain when absent.
  */
-export function getBestIdentifier(element: HTMLElement): string {
+export function getBestIdentifier(element: HTMLElement | SVGElement): string {
   // Priority order — Item-10 alias first.
   const uiBridgeTestId = element.getAttribute('data-ui-bridge-test-id')?.trim();
   if (uiBridgeTestId) return uiBridgeTestId;
@@ -158,7 +158,7 @@ export function getBestIdentifier(element: HTMLElement): string {
 /**
  * Create a full ElementIdentifier object for an element
  */
-export function createElementIdentifier(element: HTMLElement): ElementIdentifier {
+export function createElementIdentifier(element: HTMLElement | SVGElement): ElementIdentifier {
   return {
     testId: element.getAttribute('data-testid') || undefined,
     awasId: element.getAttribute('data-awas-element') || undefined,
@@ -176,7 +176,7 @@ export function createElementIdentifier(element: HTMLElement): ElementIdentifier
 export function findElementByIdentifier(
   identifier: string | ElementIdentifier,
   root: ParentNode = document
-): HTMLElement | null {
+): HTMLElement | SVGElement | null {
   // If string, try each identification method
   if (typeof identifier === 'string') {
     // Try the Item-10 pinning alias first — `getBestIdentifier` and the
@@ -279,8 +279,8 @@ export function findElementByIdentifier(
 export function findAllElementsByIdentifier(
   pattern: string,
   root: ParentNode = document
-): HTMLElement[] {
-  const results: HTMLElement[] = [];
+): (HTMLElement | SVGElement)[] {
+  const results: (HTMLElement | SVGElement)[] = [];
 
   // Try as CSS selector first (supports wildcards better)
   try {
@@ -318,7 +318,7 @@ export function findAllElementsByIdentifier(
  * Check if an element matches an identifier
  */
 export function elementMatchesIdentifier(
-  element: HTMLElement,
+  element: HTMLElement | SVGElement,
   identifier: string | ElementIdentifier
 ): boolean {
   if (typeof identifier === 'string') {

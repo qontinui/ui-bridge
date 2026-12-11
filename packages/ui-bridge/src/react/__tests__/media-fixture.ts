@@ -85,12 +85,12 @@ export function setDevicePixelRatio(dpr: number): () => void {
 export function registerMedia(
   registry: UIBridgeRegistry,
   id: string,
-  el: HTMLElement,
+  el: HTMLElement | SVGElement,
   label?: string
 ): void {
   const isBackground = !el.matches('img, picture, video, canvas, svg, [role="img"]');
   const capture = isBackground
-    ? (node: HTMLElement) => captureBackgroundImageMetadata(node)!
+    ? (node: HTMLElement | SVGElement) => captureBackgroundImageMetadata(node)!
     : captureMediaMetadata;
   const meta = capture(el);
   registry.registerMediaElement(id, el, {
