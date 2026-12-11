@@ -1229,6 +1229,33 @@ describe('pointerTargetFor — R3F would deliver the click elsewhere first', () 
     });
   });
 
+  it('25: refuses an entity whose own handler-less invisible hit-box is nearest, in front of a pane carrying onClick, naming the pane', async () => {
+    // From the camera: the own hit-box (7 units), the pane (8), the own
+    // surface (9). R3F calls nothing for the hit-box, whose chain carries no
+    // handler, and calls the pane's onClick first.
+    const r = await rigged(
+      <>
+        <GroupEntity id="behind" position={[0, 0, -4]}>
+          <mesh>
+            <boxGeometry args={[2, 2, 2]} />
+            <meshBasicMaterial />
+          </mesh>
+          <mesh name="own-hit-box" position={[0, 0, 3]} visible={false}>
+            <boxGeometry args={[4, 4, 0.1]} />
+            <meshBasicMaterial />
+          </mesh>
+        </GroupEntity>
+        <Pane name="glass" position={[0, 0, -2]} onClick={noop} />
+      </>
+    );
+    expect(outcome(aim(r))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'glass',
+      through: 'glass',
+    });
+  });
+
   it("the read action's verb names whose handlers count; with none, any verb's do; an unknown verb is refused", async () => {
     const r = await rigged(
       <>
