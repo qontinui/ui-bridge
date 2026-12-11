@@ -285,24 +285,27 @@ A node's `extras.bridge` may carry `id`, `kind` and `label`:
 - **Rows** read `registration: 'auto'` in the `scenes` block, and
   `useSceneEntity` rows read `'declared'`.
 
-What the hook refuses is in its result's `issues` and in the scene entry's
-`registrationIssues`, as `{ code, id?, path?, count? }`. `id` and `path` come
+What the hook refuses, or registers and then loses to a later registration that
+replaces it, is in its result's `issues` and in the scene entry's `registrationIssues`, as
+`{ code, id?, path?, count? }`. `id` and `path` come
 from the asset's names, so inside a `data-bridge-redact` boundary the scene
 entry serves only `code` and `count`, as it redacts `label` and `kind`:
 
-| Code                    | When                                                                                                                                                                   |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `duplicate_entity_id`   | the id is already registered (by this asset or the app); the first entity stays, the second is not registered                                                          |
-| `entity_cap_exceeded`   | past `cap` (default 256) entities; one issue, `count` nodes                                                                                                            |
-| `invalid_bridge_extras` | `bridge` is not an object, an authored id is outside the grammar (named in `id`), or a generated id is too long (`path`) or has no named node on its path (no locator) |
+| Code                    | When                                                                                                                                                                                                                                                                                                                     |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `duplicate_entity_id`   | the id is registered by another entity of this asset or the app: when the walk runs, the holder stays and the node is not registered; after it, a registration of the same id replaces the auto entity, and the id leaves `entityIds`, also when that registration throws after removing it, which can leave the id free |
+| `entity_cap_exceeded`   | past `cap` (default 256) entities; one issue, `count` nodes                                                                                                                                                                                                                                                              |
+| `invalid_bridge_extras` | `bridge` is not an object, an authored id is outside the grammar (named in `id`), or a generated id is too long (`path`) or has no named node on its path (no locator)                                                                                                                                                   |
 
 The scene entry lists these before its `shared_object` issues (see [Use](#use),
 the paragraph after the note on keys), which count auto entities too: a
 declared entity on a node the walk registered under another id raises one
 naming both, and a pick on the node answers whichever of the two registered
 last, so a re-walk (a new root or `assetId`) can change it. To give the node
-one entity, declare it under the walk's id (below), or leave it out of the walk
-with `select`. A walk refuses an id that is registered when it runs
+one entity, declare it under the walk's id (below), which reports the node
+`duplicate_entity_id` whichever registers first, or leave it out of the walk
+with `select`, which reports nothing.
+A walk refuses an id that is registered when it runs
 (`duplicate_entity_id`; the holder stays, as the table says). A later walk (a
 new root or `assetId`) computes the same id again for a node with an authored
 id, and for one with a generated id under the same `assetId`, so it refuses
@@ -311,10 +314,32 @@ declaration still under a generated id's old `<assetId>.<path>` shares the
 node again. A node `select` leaves out raises neither issue.
 
 A declared entity registered after the walk under the same id replaces the auto
-one, and the hook's cleanup leaves it alone; when that declared entity unmounts
-or its object detaches, the id is gone (the auto entity does not come back until
-the next walk). The cleanup removes exactly the objects the walk registered, so
-a node moved out of the root afterwards is still removed. `select(object)`
+one, and the hook's cleanup leaves the id alone from then on, whoever registers
+it next; when that declared entity unmounts or its object detaches, the id is
+gone (the auto entity does not come back until the next walk).
+
+The hook reports that replacement as it reports an id the walk finds taken: the
+id leaves the result's `entityIds`, and a `duplicate_entity_id` issue for the
+node is appended to `issues`, and to this hook's own issues within the scene
+entry's `registrationIssues`, where it stays until the hook's cleanup, which
+runs on unmount and whenever `root`, the asset id or the scene runtime changes
+(a nullish root walks nothing). `registrationIssues` groups its issues by source, so the new one need not be
+last there. Either order is reported, but not identically: an id taken before
+the walk is refused in walk order and frees its `cap` slot, and one taken after
+it follows the walk's own issues and has used its slot. An id taken while the
+walk is still registering (by a synchronous registry listener), before or after
+the walk registers it, is reported after the walk's own issues and has used its
+`cap` slot.
+
+The hook's cleanup removes only the entities its walk registered: each walk
+registers them under a new `owner` (`EntityRegistration.owner`, which no
+runtime read returns), and the cleanup removes an id only while the runtime's
+`entityHeldBy(id, owner)` answers true. A node moved out of the root afterwards
+is still removed, and an entity another registration made under the id is
+left, a later walk's entity on the same node included. An id that other code
+unregisters (with the runtime's `unregisterEntity`) is not a replacement: it
+stays in `entityIds` until the hook's cleanup, also once the freed id is
+registered again, and neither is reported. `select(object)`
 overrides which nodes are candidates (default: those with a `bridge` key), so
 the asset convention can grow without a release; `cap`, `actions` and `select`
 are read at the walk. GLTFLoader also copies a glTF mesh's `extras` onto each of
