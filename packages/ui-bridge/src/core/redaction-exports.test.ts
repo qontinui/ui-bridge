@@ -69,7 +69,11 @@ describe('the gated text primitives on the public entries', () => {
     expect(mod.clickByTextPrimitive).toBe(clickByTextPrimitive);
     expect(mod.clickBySelectorPrimitive).toBe(clickBySelectorPrimitive);
   });
+});
 
+// Not a redaction export: the click adapter a host passes the primitives above
+// as `doClick`, kept beside them so the two entries' exports are pinned together.
+describe('the positioned click adapter on the public entries', () => {
   it.each([
     ['@qontinui/ui-bridge', root],
     ['@qontinui/ui-bridge/control', control],
