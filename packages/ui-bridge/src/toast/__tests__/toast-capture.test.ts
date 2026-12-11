@@ -413,9 +413,7 @@ describe('ToastCapture', () => {
   // 19. Handles SSR (no document)
   // --------------------------------------------------------------------------
   it('should handle SSR environment gracefully', () => {
-    const originalDocument = globalThis.document;
-    // @ts-expect-error -- simulating SSR by removing document
-    delete globalThis.document;
+    vi.stubGlobal('document', undefined);
 
     try {
       capture = new ToastCapture();
@@ -427,7 +425,7 @@ describe('ToastCapture', () => {
       expect(snapshot.recent).toEqual([]);
       expect(snapshot.totalCaptured).toBe(0);
     } finally {
-      globalThis.document = originalDocument;
+      vi.unstubAllGlobals();
     }
   });
 

@@ -17,7 +17,8 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { UI_BRIDGE_ROUTES } from './types';
-import { createHandlers, normalizePredictBody, type RegistryLike } from './handlers';
+import { createHandlers, normalizePredictBody } from './handlers';
+import { makeRegistryLike } from './__fixtures__/registry-like';
 import { resetGlobalRegistry, getGlobalRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 import type { PredictedDelta } from '../control/effect-types';
@@ -107,18 +108,6 @@ describe('normalizePredictBody', () => {
     expect(out.params).toEqual({ layoutId: 'explicit' });
   });
 });
-
-function makeRegistryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    getComponentState: (id) => reg.getComponentState?.(id) ?? null,
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
 
 describe('createHandlers · predictComponentAction', () => {
   beforeEach(() => {

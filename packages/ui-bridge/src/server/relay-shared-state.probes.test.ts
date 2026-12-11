@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
+import { addRenderLogEntries, pushChangeEvent } from './__fixtures__/relay-handler-seams';
 import { createNextRouteHandlers } from './nextjs';
 
 const BASE = '/api/ui-bridge';
@@ -205,17 +206,19 @@ describe('shared relay state is never served across users', () => {
   });
 
   it('S16 the server-side render log is not served to a scoped caller', async () => {
-    (handlers as unknown as Record<string, (e: unknown[]) => void>).__addRenderLogEntries([
-      { id: 'log-from-tab-a', type: 'render', timestamp: 5 },
+    addRenderLogEntries(handlers, [
+      { id: 'log-from-tab-a', type: 'custom', timestamp: 5, data: undefined },
     ]);
     await expectIsolated('user-c', 'GET', '/render-log');
   });
 
   it('S17 the change-event buffer is refused to a scoped caller, with a typed error', async () => {
-    (handlers as unknown as Record<string, (e: unknown) => void>).__pushChangeEvent({
-      type: 'dom',
+    pushChangeEvent(handlers, {
+      type: 'subtreeChanged',
       timestamp: Date.now() + 1000,
-      detail: 'change-in-tab-a',
+      added: ['change-in-tab-a'],
+      removed: [],
+      modified: [],
     });
     const text = await expectIsolated('user-b', 'GET', '/control/changes/since?since=0');
     expect(JSON.parse(text).success).toBe(false);

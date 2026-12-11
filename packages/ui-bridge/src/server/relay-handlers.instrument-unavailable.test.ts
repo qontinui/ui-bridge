@@ -150,7 +150,7 @@ describe('relayed getConsoleErrors · a transport fault keeps its fallback (cont
       data: typeof CACHED;
     };
     expect(r.success).toBe(true);
-    expect(r.data.errors[0].message).toBe('an old error');
+    expect(r.data?.errors[0].message).toBe('an old error');
   });
 
   it('a timeout with no cache answers the no-live-answer failure (flat and grouped), not CAPTURE_UNAVAILABLE', async () => {
@@ -348,12 +348,6 @@ function registerActionTab(
 }
 
 describe('relayed getStateSummary · hasErrors is three-state', () => {
-  type Summary = {
-    success: boolean;
-    _meta?: unknown;
-    data: { hasErrors: unknown; hasErrorsUnmeasuredReason: unknown; visibleElementCount: number };
-  };
-
   const pinned = { targetTabId: 'tab-a' };
 
   it('unpinned, nothing cached for the caller → null with the no-cache reason', async () => {
@@ -365,19 +359,19 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
     const handlers = createRelayHandlers(relay);
     // Fill the snapshot cache only — no console-errors read has been made.
     await handlers.getControlSnapshot({});
-    const r = (await handlers.getStateSummary()) as unknown as Summary;
+    const r = await handlers.getStateSummary();
     expect(r.success).toBe(true);
-    expect(r.data.hasErrors).toBeNull();
-    expect(r.data.hasErrorsUnmeasuredReason).toBe(
+    expect(r.data?.hasErrors).toBeNull();
+    expect(r.data?.hasErrorsUnmeasuredReason).toBe(
       'no console-errors read is cached for this caller, so its console errors are UNKNOWN (not zero)'
     );
     // `_meta` is the snapshot's provenance only: the cache was just filled by
     // a live read, so it is fresh, with no fallback marker and no second
     // carrier of the console fact.
-    const meta = r._meta as Record<string, unknown>;
-    expect(meta.stale).toBe(false);
-    expect(meta.fallback).toBeUndefined();
-    expect(meta.reason).toBeUndefined();
+    const meta = r._meta;
+    expect(meta?.stale).toBe(false);
+    expect(meta?.fallback).toBeUndefined();
+    expect(meta?.reason).toBeUndefined();
   });
 
   it('unpinned, cached read with neither count nor errors[] → null', async () => {
@@ -390,10 +384,10 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
     const handlers = createRelayHandlers(relay);
     await handlers.getControlSnapshot({});
     await handlers.getConsoleErrors!({});
-    const r = (await handlers.getStateSummary()) as unknown as Summary;
+    const r = await handlers.getStateSummary();
     expect(r.success).toBe(true);
-    expect(r.data.hasErrors).toBeNull();
-    expect(r.data.hasErrorsUnmeasuredReason).toBe(
+    expect(r.data?.hasErrors).toBeNull();
+    expect(r.data?.hasErrorsUnmeasuredReason).toBe(
       'the console-errors read carries neither a numeric count nor an errors array, so its console errors are UNKNOWN (not zero)'
     );
   });
@@ -405,13 +399,13 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
       getConsoleErrors: { ok: false, error: CAPTURE_MSG },
       default: { ok: false, error: IDLE_MSG },
     });
-    const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
+    const r = await createRelayHandlers(relay).getStateSummary(pinned);
     expect(r.success).toBe(true);
-    expect(r.data.hasErrors).toBeNull();
-    expect(r.data.hasErrorsUnmeasuredReason).toBe(CAPTURE_MSG);
+    expect(r.data?.hasErrors).toBeNull();
+    expect(r.data?.hasErrorsUnmeasuredReason).toBe(CAPTURE_MSG);
     expect(r._meta).toEqual({ stale: false, cacheAgeMs: 0, answeredBy: 'tab-a' });
     // The measured fields still answer from the pinned tab.
-    expect(r.data.visibleElementCount).toBe(1);
+    expect(r.data?.visibleElementCount).toBe(1);
   });
 
   it('pinned, the tab RESOLVES the in-page CAPTURE_UNAVAILABLE failure → null with that reason, live snapshot _meta', async () => {
@@ -421,10 +415,10 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
       getConsoleErrors: { ok: true, result: inPageFailure('CAPTURE_UNAVAILABLE', CAPTURE_MSG) },
       default: { ok: false, error: IDLE_MSG },
     });
-    const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
+    const r = await createRelayHandlers(relay).getStateSummary(pinned);
     expect(r.success).toBe(true);
-    expect(r.data.hasErrors).toBeNull();
-    expect(r.data.hasErrorsUnmeasuredReason).toBe(CAPTURE_MSG);
+    expect(r.data?.hasErrors).toBeNull();
+    expect(r.data?.hasErrorsUnmeasuredReason).toBe(CAPTURE_MSG);
     expect(r._meta).toEqual({ stale: false, cacheAgeMs: 0, answeredBy: 'tab-a' });
   });
 
@@ -435,10 +429,10 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
       getConsoleErrors: { silent: true },
       default: { ok: false, error: IDLE_MSG },
     });
-    const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
+    const r = await createRelayHandlers(relay).getStateSummary(pinned);
     expect(r.success).toBe(true);
-    expect(r.data.hasErrors).toBeNull();
-    expect(r.data.hasErrorsUnmeasuredReason).toMatch(
+    expect(r.data?.hasErrors).toBeNull();
+    expect(r.data?.hasErrorsUnmeasuredReason).toMatch(
       /^the pinned tab did not answer getConsoleErrors \(.+\), so its console errors are UNKNOWN \(not zero\)$/
     );
     expect(r._meta).toEqual({ stale: false, cacheAgeMs: 0, answeredBy: 'tab-a' });
@@ -451,10 +445,10 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
       getConsoleErrors: { ok: true, result: null },
       default: { ok: false, error: IDLE_MSG },
     });
-    const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
+    const r = await createRelayHandlers(relay).getStateSummary(pinned);
     expect(r.success).toBe(true);
-    expect(r.data.hasErrors).toBeNull();
-    expect(r.data.hasErrorsUnmeasuredReason).toBe(
+    expect(r.data?.hasErrors).toBeNull();
+    expect(r.data?.hasErrorsUnmeasuredReason).toBe(
       'the pinned tab answered getConsoleErrors with no errors object, so its console errors are UNKNOWN (not zero)'
     );
   });
@@ -466,9 +460,9 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
       getConsoleErrors: { ok: true, result: { success: false, error: '' } },
       default: { ok: false, error: IDLE_MSG },
     });
-    const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
-    expect(r.data.hasErrors).toBeNull();
-    expect(r.data.hasErrorsUnmeasuredReason).toBe(
+    const r = await createRelayHandlers(relay).getStateSummary(pinned);
+    expect(r.data?.hasErrors).toBeNull();
+    expect(r.data?.hasErrorsUnmeasuredReason).toBe(
       "the pinned tab's getConsoleErrors failed (The browser reported the command failed but supplied no error message.), so its console errors are UNKNOWN (not zero)"
     );
   });
@@ -480,9 +474,9 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
       getConsoleErrors: { ok: true, result: { errors: [], count: 0 } },
       default: { ok: false, error: IDLE_MSG },
     });
-    const r = (await createRelayHandlers(relay).getStateSummary(pinned)) as unknown as Summary;
-    expect(r.data.hasErrors).toBe(false);
-    expect(r.data.hasErrorsUnmeasuredReason).toBeNull();
+    const r = await createRelayHandlers(relay).getStateSummary(pinned);
+    expect(r.data?.hasErrors).toBe(false);
+    expect(r.data?.hasErrorsUnmeasuredReason).toBeNull();
   });
 });
 
@@ -494,13 +488,12 @@ describe('relayed getStateSummary · hasErrors is three-state', () => {
  * the empty seed as `visibleElementCount: 0`.
  */
 describe('relayed getStateSummary · a never-filled caller cache', () => {
-  type Refusal = { success: boolean; code?: string; error?: string; data?: unknown };
   const NO_BROWSER =
     'SDK_DISCONNECTED: No browser connected — no WebSocket clients and no SSE listeners.';
 
   it('no tab connected (unscoped) → the relay refusal, not a zero summary', async () => {
     const relay = freshRelay();
-    const r = (await createRelayHandlers(relay).getStateSummary()) as unknown as Refusal;
+    const r = await createRelayHandlers(relay).getStateSummary();
     expect(r.success).toBe(false);
     // The relay's `COMMAND_FAILED`, as the wire's canonical code.
     expect(r.code).toBe('UB-ACTION-FAILED');
@@ -510,9 +503,9 @@ describe('relayed getStateSummary · a never-filled caller cache', () => {
 
   it('no tab connected (scoped caller) → the relay refusal, not a zero summary', async () => {
     const relay = freshRelay();
-    const r = (await createRelayHandlers(relay).getStateSummary({
+    const r = await createRelayHandlers(relay).getStateSummary({
       callerUserId: 'user-x',
-    })) as unknown as Refusal;
+    });
     expect(r.success).toBe(false);
     // The relay's `COMMAND_FAILED`, as the wire's canonical code.
     expect(r.code).toBe('UB-ACTION-FAILED');
@@ -532,14 +525,10 @@ describe('relayed getStateSummary · a never-filled caller cache', () => {
       },
       seen
     );
-    const r = (await createRelayHandlers(relay).getStateSummary()) as unknown as {
-      success: boolean;
-      _meta?: { stale?: unknown; fallback?: unknown };
-      data: { visibleElementCount: number; registeredComponents: number };
-    };
+    const r = await createRelayHandlers(relay).getStateSummary();
     expect(r.success).toBe(true);
-    expect(r.data.visibleElementCount).toBe(1);
-    expect(r.data.registeredComponents).toBe(0);
+    expect(r.data?.visibleElementCount).toBe(1);
+    expect(r.data?.registeredComponents).toBe(0);
     expect(r._meta?.stale).toBe(false);
     expect(r._meta?.fallback).toBeUndefined();
     expect(seen).toEqual(['getControlSnapshot', 'getIdleStatus']);
@@ -551,7 +540,7 @@ describe('relayed getStateSummary · a never-filled caller cache', () => {
       getControlSnapshot: { ok: true, result: { nothing: 'here' } },
       default: { ok: false, error: IDLE_MSG },
     });
-    const r = (await createRelayHandlers(relay).getStateSummary()) as unknown as Refusal;
+    const r = await createRelayHandlers(relay).getStateSummary();
     expect(r.success).toBe(false);
     expect(r.error).toBe(
       'The tab answered a malformed control snapshot (elements, components or workflows is not an array, or timestamp is not a number)'
@@ -579,14 +568,10 @@ describe('relayed getStateSummary · a never-filled caller cache', () => {
     // now marked stale.
     await handlers.getControlSnapshot!({ recency: 'current' } as never);
     seen.length = 0;
-    const r = (await handlers.getStateSummary()) as unknown as {
-      success: boolean;
-      _meta?: { stale?: unknown };
-      data: { visibleElementCount: number };
-    };
+    const r = await handlers.getStateSummary();
     expect(r.success).toBe(true);
     expect(r._meta?.stale).toBe(true);
-    expect(r.data.visibleElementCount).toBe(1);
+    expect(r.data?.visibleElementCount).toBe(1);
     expect(seen).toEqual(['getIdleStatus']);
   });
 
@@ -602,7 +587,7 @@ describe('relayed getStateSummary · a never-filled caller cache', () => {
       },
       seen
     );
-    const r = (await createRelayHandlers(relay).getStateSummary()) as unknown as Refusal;
+    const r = await createRelayHandlers(relay).getStateSummary();
     expect(r.success).toBe(false);
     expect(r.error).toContain('SNAPSHOT_BROKEN: the page could not snapshot');
     expect(r.data).toBeUndefined();

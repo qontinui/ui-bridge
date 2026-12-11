@@ -35,15 +35,15 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } 
 import type { NativeCustomAction, NativeStandardAction } from '../core/types';
 import { UIBridgeNativeProvider, useUIBridgeNative } from './UIBridgeNativeProvider';
 import { useUIElement, useUIElementWithProps } from './useUIElement';
+import { readActEnvironment, writeActEnvironment } from './__fixtures__/act-environment';
 
-const g = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let savedAct: boolean | undefined;
+let savedAct: unknown;
 beforeAll(() => {
-  savedAct = g.IS_REACT_ACT_ENVIRONMENT;
-  g.IS_REACT_ACT_ENVIRONMENT = false;
+  savedAct = readActEnvironment();
+  writeActEnvironment(false);
 });
 afterAll(() => {
-  g.IS_REACT_ACT_ENVIRONMENT = savedAct;
+  writeActEnvironment(savedAct);
 });
 
 // A PRECONDITION wait. `act` is off, so passive effects flush on React's own

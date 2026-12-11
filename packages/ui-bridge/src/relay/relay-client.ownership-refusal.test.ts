@@ -10,17 +10,14 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { startRelayClient } from './relay-client';
 
 /** A stream that sends its `connected` event (unless `silent`) and then stays open. */
-function openStreamBody(
-  n: number,
-  silent = false
-): { getReader: () => ReadableStreamDefaultReader<Uint8Array> } {
+function openStreamBody(n: number, silent = false): ReadableStream<Uint8Array> {
   const frame = `data: ${JSON.stringify({ type: 'connected', streamId: `stream-${n}` })}\n\n`;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       if (!silent) controller.enqueue(new TextEncoder().encode(frame));
     },
   });
-  return { getReader: () => stream.getReader() };
+  return stream;
 }
 
 async function flush(): Promise<void> {
@@ -48,22 +45,16 @@ describe('relay client · refused ownership claim', () => {
       const url = String(input);
       if (url.includes('/commands/stream')) {
         streamOpens++;
-        return Promise.resolve({
-          ok: true,
-          body: openStreamBody(streamOpens, silentStreams),
-        } as unknown as Response);
+        return Promise.resolve(new Response(openStreamBody(streamOpens, silentStreams)));
       }
       if (url.includes('/heartbeat')) {
         beatBodies.push(JSON.parse(init?.body ?? '{}') as Record<string, unknown>);
         const data = refuse
           ? { received: true, ownershipAssigned: false, ownerChangeRejected: refuse }
           : { received: true, tabRegistered: true };
-        return Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve({ success: true, data }),
-        } as unknown as Response);
+        return Promise.resolve(new Response(JSON.stringify({ success: true, data })));
       }
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) } as unknown as Response);
+      return Promise.resolve(new Response('{}'));
     });
   });
 

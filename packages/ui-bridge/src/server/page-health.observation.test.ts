@@ -14,32 +14,44 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { diagnosePageHealth, SDK_PAGE_HEALTH_PRODUCER_ID } from './page-health';
 import { createHandlers, type RegistryLike } from './handlers';
+import { fakeRegistryLike } from './__fixtures__/registry-like';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
 import { NoLiveAnswer } from './live-answer';
 import type { DiscoveredElement } from '../control';
+import type { ElementState } from '../core/types';
+import { scrubContent } from '../core/redaction';
+import { makeElementState } from '../core/__fixtures__/element-builders';
 
 const T = Date.UTC(2026, 8, 30, 12, 0, 0);
+
+/**
+ * A snapshot row: `fields` over the row defaults, its state a full
+ * `ElementState` (`makeElementState`) with `state` on top. page-health reads
+ * only `visible`, `normalizedRect`, `visibilityReason`, `textContent` and
+ * `enabled` off a state, so the builder's other defaults decide nothing here.
+ */
+function row(
+  fields: Pick<DiscoveredElement, 'id' | 'type' | 'tagName'> & Partial<DiscoveredElement>,
+  state: Partial<ElementState>
+): DiscoveredElement {
+  return { actions: [], registered: true, ...fields, state: makeElementState(state) };
+}
+
+/** `text` as the scrubbed content a live row carries (no redaction applies). */
+function text(value: string): ElementState['textContent'] {
+  return scrubContent(value, null);
+}
 
 function visibleEl(
   id: string,
   rect: { x: number; y: number; width: number; height: number } | null
-) {
-  return {
-    id,
-    type: 'paragraph',
-    tagName: 'p',
-    actions: [],
-    registered: true,
-    category: 'content',
-    state: {
-      visible: true,
-      enabled: true,
-      focused: false,
-      textContent: '',
-      ...(rect ? { normalizedRect: rect } : {}),
-    },
-  } as unknown as DiscoveredElement;
+): DiscoveredElement {
+  // No `textContent`: page-health reads an absent one as '' (what the row carried).
+  return row(
+    { id, type: 'paragraph', tagName: 'p', category: 'content' },
+    { visible: true, enabled: true, focused: false, ...(rect ? { normalizedRect: rect } : {}) }
+  );
 }
 
 function wire(value: unknown): Record<string, unknown> {
@@ -147,14 +159,15 @@ describe('diagnosePageHealth — the envelope', () => {
  * with a CRITICAL report over ZERO considered elements for exactly this.
  */
 function liveCaptureInvisibleElements(): DiscoveredElement[] {
-  const base = { actions: [], registered: true, category: 'interactive' };
   return [
-    {
-      ...base,
-      id: 'terminal-input-b0fdb56e-3708-4446-9e17-b73fa7aa3ff9',
-      type: 'input',
-      tagName: 'textarea',
-      state: {
+    row(
+      {
+        id: 'terminal-input-b0fdb56e-3708-4446-9e17-b73fa7aa3ff9',
+        type: 'input',
+        tagName: 'textarea',
+        category: 'interactive',
+      },
+      {
         enabled: false,
         focused: false,
         inViewport: false,
@@ -167,14 +180,11 @@ function liveCaptureInvisibleElements(): DiscoveredElement[] {
         opacityHidden: true,
         visibilityReason: 'hidden',
         visible: false,
-      },
-    },
-    {
-      ...base,
-      id: 'button-workspace',
-      type: 'button',
-      tagName: 'button',
-      state: {
+      }
+    ),
+    row(
+      { id: 'button-workspace', type: 'button', tagName: 'button', category: 'interactive' },
+      {
         enabled: true,
         focused: false,
         inViewport: true,
@@ -186,17 +196,14 @@ function liveCaptureInvisibleElements(): DiscoveredElement[] {
         },
         occludedBy: 'div.min-h-screen',
         occludedPct: 100,
-        textContent: 'WORKSPACE',
+        textContent: text('WORKSPACE'),
         visibilityReason: 'occluded',
         visible: false,
-      },
-    },
-    {
-      ...base,
-      id: 'nav:projects',
-      type: 'button',
-      tagName: 'button',
-      state: {
+      }
+    ),
+    row(
+      { id: 'nav:projects', type: 'button', tagName: 'button', category: 'interactive' },
+      {
         enabled: true,
         focused: false,
         inViewport: true,
@@ -208,15 +215,17 @@ function liveCaptureInvisibleElements(): DiscoveredElement[] {
         },
         occludedBy: 'div.min-h-screen',
         occludedPct: 100,
-        textContent: 'Projects',
+        textContent: text('Projects'),
         visibilityReason: 'occluded',
         visible: false,
-      },
-    },
-  ] as unknown as DiscoveredElement[];
+      }
+    ),
+  ];
 }
 
 function stateless(id: string): DiscoveredElement {
+  // type-boundary: the subject is a wire row with no `state` at all, which
+  // DiscoveredElement forbids; page-health must count it as unplaceable.
   return {
     id,
     type: 'paragraph',
@@ -337,17 +346,12 @@ describe('diagnosePageHealth — elements exist, none can be placed on screen', 
 // ----------------------------------------------------------------------------
 
 function registryReturning(snapshot: unknown, throwOnSnapshot = false): RegistryLike {
-  return {
-    getAllElements: () => [],
-    getElement: () => undefined,
-    getAllComponents: () => [],
-    getComponent: () => undefined,
-    getComponentState: () => null,
+  return fakeRegistryLike({
     createSnapshot: () => {
       if (throwOnSnapshot) throw new Error('registry exploded');
       return snapshot as ReturnType<RegistryLike['createSnapshot']>;
     },
-  } as unknown as RegistryLike;
+  });
 }
 
 const executor = {

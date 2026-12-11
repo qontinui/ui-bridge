@@ -24,7 +24,8 @@ import { renderHook } from '@testing-library/react';
 import { CommandRelay } from './command-relay';
 import { createNextRouteHandlers } from './nextjs';
 import { createRelayHandlers } from './relay-handlers';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
+import { makeDOMRectList } from './__fixtures__/dom-rect-list';
 import { useCommandRelay } from '../react/useCommandRelay';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
@@ -75,7 +76,7 @@ function register(id: string, text: string, rect?: [number, number, number, numb
   if (rect) {
     const r = new DOMRect(...rect);
     el.getBoundingClientRect = () => r;
-    el.getClientRects = () => [r] as unknown as DOMRectList;
+    el.getClientRects = () => makeDOMRectList([r]);
   }
   getGlobalRegistry().registerElement(id, el, { type: 'generic' });
   return el;
@@ -350,11 +351,9 @@ describe('POST /vision/assert through the in-process handlers', () => {
     register('card', 'Order #1', [0, 0, 100, 100]);
     register('badge', 'New', [80, 80, 40, 40]);
     const registry = getGlobalRegistry();
-    const handlers = createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never,
-      { networkMonitoring: false }
-    );
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never, {
+      networkMonitoring: false,
+    });
 
     const res = await handlers.visionAssert({
       assertions: [

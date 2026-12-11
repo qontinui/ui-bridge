@@ -8,7 +8,9 @@ import { renderHook } from '@testing-library/react';
 import { useUndoRedo } from '../useUndoRedo';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
 import type { DeclaredUndoState } from '../../undo/types';
-import type { UndoTracker } from '../../undo/undo-tracker';
+import { UndoTracker } from '../../undo/undo-tracker';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
+import { bridgeGlobal } from '../../core/__fixtures__/bridge-global';
 import { executeCommand, type BridgeAccess } from '../commandHandlers';
 import { outsideAct } from './outside-act';
 
@@ -29,29 +31,20 @@ const actualProvider =
   await vi.importActual<typeof import('../UIBridgeProvider')>('../UIBridgeProvider');
 
 function createMockUndoTracker() {
-  // Holds the declaration like the real tracker does, because the hook's
-  // unmount cleanup reads it back before clearing it.
+  // A real (uninstalled) tracker; the two declaration methods are spies that
+  // hold the declaration like the real ones do, because the hook's unmount
+  // cleanup reads it back before clearing it.
   let declared: DeclaredUndoState | null = null;
-  return {
-    setDeclaredState: vi.fn((state: DeclaredUndoState | null) => {
+  return Object.assign(new UndoTracker(), {
+    setDeclaredState: vi.fn<UndoTracker['setDeclaredState']>((state) => {
       declared = state;
     }),
-    getDeclaredState: vi.fn(() => declared),
-    // Stubs for the rest of UndoTracker — not exercised by these tests
-    install: vi.fn(),
-    uninstall: vi.fn(),
-    getState: vi.fn(),
-    getSnapshotContext: vi.fn(),
-    recordAction: vi.fn(),
-  };
+    getDeclaredState: vi.fn<UndoTracker['getDeclaredState']>(() => declared),
+  });
 }
 
-function createMockBridgeContext(
-  undoTracker: ReturnType<typeof createMockUndoTracker>
-): UIBridgeContextValue {
-  return {
-    undoTracker,
-  } as unknown as UIBridgeContextValue;
+function createMockBridgeContext(undoTracker: UndoTracker): UIBridgeContextValue {
+  return makeUIBridgeContextValue({ undoTracker });
 }
 
 describe('useUndoRedo', () => {
@@ -220,9 +213,14 @@ describe('useUndoRedo hands an agent undo the committed closure, outside act', (
   }
 
   /** The tracker the real provider built and published, which the relay reaches. */
-  const publishedTracker = () =>
-    (globalThis as unknown as { __UI_BRIDGE__: { undoTracker: UndoTracker } }).__UI_BRIDGE__
-      .undoTracker;
+  const publishedTracker = (): UndoTracker => {
+    const root = bridgeGlobal();
+    const tracker: unknown =
+      typeof root === 'object' && root !== null ? Reflect.get(root, 'undoTracker') : undefined;
+    if (!(tracker instanceof UndoTracker))
+      throw new Error('no undoTracker published on __UI_BRIDGE__');
+    return tracker;
+  };
 
   function mountEditor() {
     const { container, root } = mount();

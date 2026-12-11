@@ -43,7 +43,7 @@ const OBSERVE = `${RUNNER}/apps/localhost%3A3001/journey/observe`;
 /** observe.rs `PassiveInteraction` — `deny_unknown_fields`. */
 const RUNNER_FIELDS = ['actionType', 'appVersion', 'sessionId', 'tabId', 'targetElementId'];
 
-type FetchMock = ReturnType<typeof vi.fn>;
+type FetchMock = Mock<typeof fetch>;
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -90,7 +90,7 @@ describe('passive capture', () => {
       // jsdom marks every scripted event untrusted; these tests stand in for
       // a human unless they test the default.
       isHumanEvent: () => true,
-      fetchImpl: fetchMock as unknown as typeof fetch,
+      fetchImpl: fetchMock,
       keystrokeCoalesceMs: 50,
       warn,
       ...over,
@@ -117,7 +117,7 @@ describe('passive capture', () => {
     document.body.append(button, input);
     registry.registerElement('open-account', button);
     registry.registerElement('search-box', input);
-    fetchMock = vi.fn(async () => jsonResponse(202, { recorded: true }));
+    fetchMock = vi.fn<typeof fetch>(async () => jsonResponse(202, { recorded: true }));
     warn = vi.fn<(message: string) => void>();
     handles = [];
   });
@@ -641,12 +641,8 @@ describe('passive capture: a click on a canvas entity', () => {
         inViewport: true,
       }),
     } as Parameters<UIBridgeRegistry['registerElement']>[2]);
-    (
-      registry as unknown as {
-        registerPointResolver?: (h: HTMLElement, r: (x: number, y: number) => string) => void;
-      }
-    ).registerPointResolver?.(canvas, () => 'scene:city:plot-3');
-    fetchMock = vi.fn(async () => jsonResponse(202, { recorded: true }));
+    registry.registerPointResolver(canvas, () => 'scene:city:plot-3');
+    fetchMock = vi.fn<typeof fetch>(async () => jsonResponse(202, { recorded: true }));
     handle = startPassiveCapture({
       registry,
       runnerUrl: RUNNER,
@@ -655,7 +651,7 @@ describe('passive capture: a click on a canvas entity', () => {
       admission: () => 'admitted',
       // jsdom marks every scripted event untrusted: this stands in for a human.
       isHumanEvent: () => true,
-      fetchImpl: fetchMock as unknown as typeof fetch,
+      fetchImpl: fetchMock,
       warn: vi.fn(),
     });
   });

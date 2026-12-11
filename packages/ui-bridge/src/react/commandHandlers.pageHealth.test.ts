@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { executeCommand, type BridgeAccess } from './commandHandlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { SDK_PAGE_HEALTH_PRODUCER_ID, type PageHealthObservation } from '../server/page-health';
-import { createHandlers, type RegistryLike } from '../server/handlers';
+import { createHandlers } from '../server/handlers';
 
 const emptyBridge: BridgeAccess = {
   elements: [],
@@ -165,7 +165,7 @@ describe('executeCommand · pageHealth', () => {
   it('answers the same report as the server pageHealth handler over the same registry', async () => {
     populate(container);
     const handlers = createHandlers(
-      getGlobalRegistry() as unknown as RegistryLike,
+      getGlobalRegistry(),
       { executeAction: async () => ({ success: true }) } as never,
       { idleDetection: false }
     );

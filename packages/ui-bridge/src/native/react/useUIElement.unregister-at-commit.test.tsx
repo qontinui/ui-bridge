@@ -13,6 +13,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { NativeUIBridgeRegistry } from '../core/registry';
+import { readActEnvironment, writeActEnvironment } from './__fixtures__/act-environment';
 
 vi.mock('react-native', () => ({
   StyleSheet: { flatten: (style: unknown) => style ?? undefined },
@@ -28,14 +29,13 @@ vi.mock('./UIBridgeNativeProvider', () => ({
 // Imported AFTER the mock declaration so the hook picks it up.
 const { useUIElement } = await import('./useUIElement');
 
-const g = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let savedAct: boolean | undefined;
+let savedAct: unknown;
 beforeAll(() => {
-  savedAct = g.IS_REACT_ACT_ENVIRONMENT;
-  g.IS_REACT_ACT_ENVIRONMENT = false;
+  savedAct = readActEnvironment();
+  writeActEnvironment(false);
 });
 afterAll(() => {
-  g.IS_REACT_ACT_ENVIRONMENT = savedAct;
+  writeActEnvironment(savedAct);
 });
 
 // A PRECONDITION wait: `act` is off, so passive effects (registration) and the

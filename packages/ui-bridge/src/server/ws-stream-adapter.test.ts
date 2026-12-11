@@ -6,7 +6,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { createWSStreamBroadcast, WSStreamAdapter } from './ws-stream-adapter';
 import { BrowserEventStream } from '../debug/ws-streaming';
 import type { BridgeEvent } from '../core';
-import type { UIBridgeWSHandler } from './websocket-handler';
+import { UIBridgeWSHandler } from './websocket-handler';
 import type { ConsoleCapturedEvent } from '../debug/browser-capture-types';
 
 // ---------------------------------------------------------------------------
@@ -43,13 +43,12 @@ function _makeConsoleLog(message: string): ConsoleCapturedEvent {
   };
 }
 
+/** A real handler with no sockets: `broadcastEvent` mocked, `clientCount` pinned. */
 function mockWSHandler(clientCount = 1): UIBridgeWSHandler {
-  return {
-    broadcastEvent: vi.fn(),
-    get clientCount() {
-      return clientCount;
-    },
-  } as unknown as UIBridgeWSHandler;
+  const handler = new UIBridgeWSHandler({}, { log: () => {} });
+  vi.spyOn(handler, 'broadcastEvent').mockImplementation(() => {});
+  vi.spyOn(handler, 'clientCount', 'get').mockReturnValue(clientCount);
+  return handler;
 }
 
 // ---------------------------------------------------------------------------

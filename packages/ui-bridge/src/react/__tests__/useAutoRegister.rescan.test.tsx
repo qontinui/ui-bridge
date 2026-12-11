@@ -17,6 +17,7 @@ import { useAutoRegister } from '../useAutoRegister';
 import { MEDIA_NON_ROLE_SELECTOR, MEDIA_ROLES } from '../media-discovery';
 import { explicitRoleSelector } from '../../core/aria-role';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 
 let mockBridge: UIBridgeContextValue | null = null;
 vi.mock('../UIBridgeProvider', () => ({
@@ -63,7 +64,7 @@ describe('useAutoRegister: the discovery rescan', () => {
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     // jsdom has no layout; discovery's visibility test needs a box.
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, 100, 20)

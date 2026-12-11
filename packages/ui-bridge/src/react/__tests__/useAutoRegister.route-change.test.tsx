@@ -19,6 +19,7 @@ import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import { registerContentInRegistry } from '../content-discovery';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 import { waitForScan } from './scan-wait';
 
 let mockBridge: UIBridgeContextValue | null = null;
@@ -86,7 +87,7 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     onRegister.mockReset();
     onUnregister.mockReset();
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
@@ -296,7 +297,7 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
 
   it('T3c preserveIdAcrossRemount: the numbered nav link still moves to the plain id', async () => {
     registry = new UIBridgeRegistry({ preserveIdAcrossRemount: true });
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     const oldPage = page(navLink());
     document.body.appendChild(oldPage);
     render(<Harness />);
@@ -327,7 +328,7 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
       return this.isConnected ? new DOMRect(300, 300, 100, 20) : new DOMRect(0, 0, 0, 0);
     });
     registry = new UIBridgeRegistry({ preserveIdAcrossRemount: true });
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     const firstPage = page(navLink());
     document.body.appendChild(firstPage);
     render(<Harness />);
@@ -504,7 +505,7 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
 
   it('preserveIdAcrossRemount: the semantic row is mapped under the id the registry registered', async () => {
     registry = new UIBridgeRegistry({ preserveIdAcrossRemount: true });
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     const outgoing = header('Products');
     const oldPage = page(outgoing);
     document.body.appendChild(oldPage);

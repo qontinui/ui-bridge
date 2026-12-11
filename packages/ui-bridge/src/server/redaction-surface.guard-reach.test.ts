@@ -409,11 +409,11 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
   it('fails closed when its own positive control is blind, or refuses the clean canary', async () => {
     // A stub ESLint whose lint results `rewrite` — the `opts.ESLint` seam.
     const { ESLint: RealESLint } = await import('eslint');
-    const stubbed = (rewrite: (r: Record<string, unknown>) => Record<string, unknown>) =>
+    const stubbed = (rewrite: (r: ESLint.LintResult) => ESLint.LintResult) =>
       class extends RealESLint {
         async lintText(...args: Parameters<ESLint['lintText']>) {
           const results = await super.lintText(...args);
-          return results.map((r) => rewrite(r as unknown as Record<string, unknown>)) as never;
+          return results.map(rewrite);
         }
       };
     const run = (Eslint: unknown) =>
@@ -428,18 +428,20 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
     // Blind: suppressions are dropped and the probe always reports cleanly.
     const blind = await run(
       stubbed((r) => {
-        const messages = (r.messages as { ruleId: string }[]).concat(
-          r.suppressedMessages as { ruleId: string }[]
-        );
-        const nonce = messages.find((m) => m.ruleId === 'no-restricted-syntax') as
-          | { message: string }
-          | undefined;
+        const messages = [...r.messages, ...r.suppressedMessages];
+        const nonce = messages.find((m) => m.ruleId === 'no-restricted-syntax');
         const probe = nonce ?? { message: 'x' };
         return {
           ...r,
           suppressedMessages: [],
           messages: [
-            { ruleId: 'no-restricted-syntax', severity: 2, message: probe.message, line: 1 },
+            {
+              ruleId: 'no-restricted-syntax',
+              severity: 2,
+              message: probe.message,
+              line: 1,
+              column: 1,
+            },
           ],
         };
       })
@@ -449,9 +451,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
     const eager = await run(
       stubbed((r) => ({
         ...r,
-        messages: (r.messages as { ruleId: string }[]).filter(
-          (m) => m.ruleId !== 'no-restricted-syntax'
-        ),
+        messages: r.messages.filter((m) => m.ruleId !== 'no-restricted-syntax'),
       }))
     );
     expect(eager).toContain('refused the clean canary');

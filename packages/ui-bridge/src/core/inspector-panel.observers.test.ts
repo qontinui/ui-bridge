@@ -21,6 +21,7 @@ import { observeAndSeed } from '../injected/seed-registry';
 import { DOMChangeObserver } from '../render-log/dom-capture';
 import { ChangeTracker, type ChangeTrackerDeps } from '../ai/change-tracker';
 import type { SemanticSnapshotManager } from '../ai/semantic-snapshot';
+import { makeSemanticSnapshotManager } from '../ai/__fixtures__/semantic-snapshot-manager';
 import type { ControlSnapshot } from '../control/types';
 import { executeCommand } from '../react/commandHandlers';
 import { bridgeAccessOver } from '../injected/bridge-access';
@@ -271,7 +272,9 @@ describe('DOMChangeObserver (render log)', () => {
 describe('ChangeTracker DOM mutation buffer', () => {
   function deps(): ChangeTrackerDeps {
     return {
-      snapshotManager: { createSnapshot: vi.fn() } as unknown as SemanticSnapshotManager,
+      snapshotManager: makeSemanticSnapshotManager(
+        vi.fn<SemanticSnapshotManager['createSnapshot']>()
+      ),
       idleDetector: null,
       createControlSnapshot: vi.fn().mockReturnValue({} as ControlSnapshot),
       executeNLAction: vi.fn().mockResolvedValue({ success: true }),

@@ -27,6 +27,7 @@
 
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { executeCommand, type BridgeAccess } from './commandHandlers';
+import { setBridgeGlobal } from '../core/__fixtures__/bridge-global';
 
 const emptyBridge: BridgeAccess = {
   elements: [],
@@ -43,9 +44,7 @@ type UndoResult = {
 };
 
 function setTracker(tracker: unknown): void {
-  (globalThis as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = tracker
-    ? { undoTracker: tracker }
-    : {};
+  setBridgeGlobal(tracker ? { undoTracker: tracker } : {});
 }
 
 describe('relay executeUndo/executeRedo', () => {

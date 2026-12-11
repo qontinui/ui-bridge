@@ -22,14 +22,11 @@ import {
   type RegistryLike,
 } from './handlers';
 import { BrowserEventCapture } from '../debug/browser-capture';
+import { fakeRegistryLike } from './__fixtures__/registry-like';
 import type { AnyCapturedEvent } from '../debug/browser-capture-types';
 
 function emptyRegistry(): RegistryLike {
-  return {
-    getAllElements: () => [],
-    getAllComponents: () => [],
-    createSnapshot: () => ({ elements: [], components: [] }),
-  } as unknown as RegistryLike;
+  return fakeRegistryLike();
 }
 
 function handlersWith(consoleCapture: BrowserEventCaptureLike | ConsoleCapturelike) {
@@ -179,12 +176,11 @@ describe('the handlers feed survives a setOnEvent write (D4)', () => {
     // that subscribed during construction would leak to `failedSeen`. If that
     // call ever moves above the feed wiring, pick a later throw site.
     const failedSeen: string[] = [];
-    const throwingRegistry = {
-      ...emptyRegistry(),
+    const throwingRegistry = fakeRegistryLike({
       on: () => {
         throw new Error('registry.on failed');
       },
-    } as unknown as RegistryLike;
+    });
     expect(() =>
       createHandlers(throwingRegistry, {} as never, {
         networkMonitoring: false,

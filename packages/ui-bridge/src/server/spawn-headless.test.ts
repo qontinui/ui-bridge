@@ -8,8 +8,9 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createHandlers, closeAllSpawnedHeadlessTabs, type RegistryLike } from './handlers';
-import { resetGlobalRegistry, getGlobalRegistry } from '../core/registry';
+import { createHandlers, closeAllSpawnedHeadlessTabs } from './handlers';
+import { makeRegistryLike } from './__fixtures__/registry-like';
+import { resetGlobalRegistry } from '../core/registry';
 
 // Hoisted mock state: tests can mutate `mockState` before invoking the
 // handler to choose between "import fails", "launch succeeds", etc.
@@ -53,18 +54,6 @@ vi.mock('@qontinui/ui-bridge-headless', () => {
     }),
   };
 });
-
-function makeRegistryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    getComponentState: (id) => reg.getComponentState?.(id) ?? null,
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
 
 function makeActionExecutor() {
   return {

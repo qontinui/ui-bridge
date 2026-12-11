@@ -20,6 +20,13 @@ import { __test_resolveRegistrationMetadata as resolveRegistrationMetadata } fro
 
 type Hook = Parameters<typeof resolveRegistrationMetadata>[0];
 
+/**
+ * A hook returning `value`, whatever its type. The defensive cases feed the
+ * resolver a hook whose return the declared type forbids, which is their subject.
+ */
+// type-boundary: the subject is a consumer hook returning a value its declared return type forbids (a missing field, a number, a string)
+const untyped = (value: unknown) => (() => value) as Hook;
+
 describe('resolveRegistrationMetadata', () => {
   it('returns null when no hook is supplied', () => {
     expect(resolveRegistrationMetadata(undefined)).toBe(null);
@@ -43,7 +50,7 @@ describe('resolveRegistrationMetadata', () => {
   });
 
   it('returns null when userId is missing / empty / non-string', () => {
-    expect(resolveRegistrationMetadata((() => ({ sessionId: 's1' }) as never) as Hook)).toBe(null);
+    expect(resolveRegistrationMetadata(untyped({ sessionId: 's1' }))).toBe(null);
     expect(resolveRegistrationMetadata((() => ({ userId: '', sessionId: 's1' })) as Hook)).toBe(
       null
     );
@@ -52,15 +59,17 @@ describe('resolveRegistrationMetadata', () => {
     );
 
     expect(
-      resolveRegistrationMetadata((() => ({
-        userId: 42 as unknown as string,
-        sessionId: 's1',
-      })) as Hook)
+      resolveRegistrationMetadata(
+        untyped({
+          userId: 42,
+          sessionId: 's1',
+        })
+      )
     ).toBe(null);
   });
 
   it('returns null when sessionId is missing / empty / non-string', () => {
-    expect(resolveRegistrationMetadata((() => ({ userId: 'u1' }) as never) as Hook)).toBe(null);
+    expect(resolveRegistrationMetadata(untyped({ userId: 'u1' }))).toBe(null);
     expect(resolveRegistrationMetadata((() => ({ userId: 'u1', sessionId: '' })) as Hook)).toBe(
       null
     );
@@ -70,10 +79,8 @@ describe('resolveRegistrationMetadata', () => {
   });
 
   it('returns null for non-object return values (defensive)', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect(resolveRegistrationMetadata((() => 'sometoken' as any) as Hook)).toBe(null);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect(resolveRegistrationMetadata((() => 42 as any) as Hook)).toBe(null);
+    expect(resolveRegistrationMetadata(untyped('sometoken'))).toBe(null);
+    expect(resolveRegistrationMetadata(untyped(42))).toBe(null);
   });
 
   it('returns null when the hook throws (defensive)', () => {

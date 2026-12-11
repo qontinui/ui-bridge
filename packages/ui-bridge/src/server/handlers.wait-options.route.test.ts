@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createExpressApp } from './express';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 
@@ -36,7 +36,7 @@ function restoreWindowProperty(
   descriptor: PropertyDescriptor | undefined
 ) {
   if (descriptor) Object.defineProperty(window, key, descriptor);
-  else delete (window as unknown as Record<string, unknown>)[key];
+  else Reflect.deleteProperty(window, key);
 }
 
 beforeEach(async () => {
@@ -67,10 +67,7 @@ beforeEach(async () => {
 
   const registry = new UIBridgeRegistry();
   registry.registerElement('save', button, { type: 'button' });
-  const handlers = createHandlers(
-    registry as unknown as RegistryLike,
-    new DefaultActionExecutor(registry) as never
-  );
+  const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
 
   servedHandlers = handlers;
 });

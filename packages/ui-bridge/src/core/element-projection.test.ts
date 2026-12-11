@@ -25,6 +25,19 @@ import {
 import { REDACTED_VALUE } from './redaction';
 
 /** The refusal `parseProjectionRequest` throws for `raw`, or a failure when it answers. */
+/**
+ * A real `CSSStyleDeclaration` whose `getPropertyValue` answers `values` (jsdom
+ * computes none of the names these tests read).
+ */
+function computedStyleReading(values: Record<string, string>): CSSStyleDeclaration {
+  const style = document.createElement('div').style;
+  Object.defineProperty(style, 'getPropertyValue', {
+    configurable: true,
+    value: (name: string) => values[name] ?? '',
+  });
+  return style;
+}
+
 function refusal(
   raw: Parameters<typeof parseProjectionRequest>[0],
   form: 'body' | 'query' = 'body'
@@ -556,9 +569,9 @@ describe('projectElement · properties', () => {
       contain: 'layout paint',
     };
     const properties = Object.keys(VALUES);
-    const computed = vi.spyOn(window, 'getComputedStyle').mockReturnValue({
-      getPropertyValue: (name: string) => VALUES[name] ?? '',
-    } as unknown as CSSStyleDeclaration);
+    const computed = vi
+      .spyOn(window, 'getComputedStyle')
+      .mockReturnValue(computedStyleReading(VALUES));
     try {
       document.body.innerHTML =
         '<div data-bridge-redact="true"><button id="in">x</button></div><button id="out">y</button>';
@@ -655,9 +668,7 @@ describe('projectElement · properties', () => {
 
     /** jsdom computes none of these: answer them as a real engine would. */
     function stubComputedStyle(): void {
-      vi.spyOn(window, 'getComputedStyle').mockReturnValue({
-        getPropertyValue: (name: string) => NAMED[name] ?? '',
-      } as unknown as CSSStyleDeclaration);
+      vi.spyOn(window, 'getComputedStyle').mockReturnValue(computedStyleReading(NAMED));
     }
 
     afterEach(() => {

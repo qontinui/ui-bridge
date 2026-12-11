@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildSdkDiagnostics, type SdkDiagnosticsInputs } from './sdk-diagnostics';
+import { setBridgeGlobal } from './__fixtures__/bridge-global';
 
 const NONE: SdkDiagnosticsInputs = {
   registeredElements: 0,
@@ -14,15 +15,13 @@ const NONE: SdkDiagnosticsInputs = {
   hasNavigationAdapter: false,
 };
 
-type GlobalWithBridge = { __UI_BRIDGE__?: Record<string, unknown> };
-
 beforeEach(() => {
   document.title = 'Diagnostics fixture';
   document.body.innerHTML = '<button>One</button><a href="/x">Two</a><p>prose</p>';
 });
 
 afterEach(() => {
-  delete (window as unknown as GlobalWithBridge).__UI_BRIDGE__;
+  setBridgeGlobal(undefined);
   document.body.innerHTML = '';
   document.title = '';
 });
@@ -46,11 +45,11 @@ describe('buildSdkDiagnostics', () => {
   });
 
   it('a mounted provider: window.__UI_BRIDGE__ is read', () => {
-    (window as unknown as GlobalWithBridge).__UI_BRIDGE__ = {
+    setBridgeGlobal({
       autoRegisterActive: true,
       mutationObserverActive: true,
       providers: ['UIBridgeProvider'],
-    };
+    });
     expect(buildSdkDiagnostics(NONE)).toMatchObject({
       sdk_initialized: true,
       auto_register_active: true,

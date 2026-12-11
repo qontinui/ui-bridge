@@ -22,6 +22,7 @@ import {
 import { canonicalColor, colorDistance, deltaE2000, parseColor } from '../style-color';
 import { evaluateConstraint } from '../style-validator';
 import type { ExtendedComputedStyles } from '../../core/types';
+import { makeExtendedComputedStyles } from '../__fixtures__/extended-computed-styles';
 
 function sample(
   elementId: string,
@@ -577,11 +578,11 @@ describe('styleValuesEquivalent and the style validator', () => {
       shadows: {},
       breakpoints: {},
     };
-    const styles = {
+    const styles = makeExtendedComputedStyles({
       color: 'rgb(59, 130, 246)',
       fontSize: '16px',
       lineHeight: '24px',
-    } as unknown as ExtendedComputedStyles;
+    });
     expect(
       evaluateConstraint(
         { type: 'tokenRef', property: 'color', tokenPath: 'colors.primary' },
@@ -596,7 +597,7 @@ describe('styleValuesEquivalent and the style validator', () => {
         tokens
       ).passed
     ).toBe(true);
-    const other = { ...styles, color: 'rgb(59, 140, 246)' } as ExtendedComputedStyles;
+    const other: ExtendedComputedStyles = { ...styles, color: 'rgb(59, 140, 246)' };
     expect(
       evaluateConstraint(
         { type: 'tokenRef', property: 'color', tokenPath: 'colors.primary' },

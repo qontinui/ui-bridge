@@ -31,10 +31,10 @@ const emptyBridge: BridgeAccess = {
  * re-swapping `globalThis.fetch`. That keeps the interceptor wrapping a
  * stable function whose behaviour we control per test.
  */
-const realSpy = vi.fn<(input: RequestInfo | URL) => Promise<Response>>();
+const realSpy = vi.fn<typeof fetch>();
 
 beforeAll(() => {
-  globalThis.fetch = realSpy as unknown as typeof fetch;
+  globalThis.fetch = realSpy;
 });
 
 beforeEach(() => {

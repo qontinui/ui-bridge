@@ -33,7 +33,7 @@ function rigWith(error: Error) {
 const click = (handlers: ReturnType<typeof createRelayHandlers>) =>
   handlers.executeElementAction!('foo', {
     action: 'click',
-  } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+  });
 
 describe('relay-handlers · TIMEOUT is classified on the NoLiveAnswer kind', () => {
   it('an unanswered relay timeout (D6 text, "timed out") answers TIMEOUT', async () => {

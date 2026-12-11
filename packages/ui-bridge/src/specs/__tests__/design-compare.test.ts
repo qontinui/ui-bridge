@@ -91,7 +91,7 @@ describe('Identical page → zero differences', () => {
         if (/Ratio$/.test(leaf.key)) expect(leaf.n, `${d}.${leaf.path}`).toBe(1);
         else expect(leaf.n, `${d}.${leaf.path}`).toBe(0);
       }
-      for (const [k, v] of Object.entries(dim.differences as unknown as Record<string, unknown>)) {
+      for (const [k, v] of Object.entries(dim.differences)) {
         if (/(Added|Removed)$/.test(k) || k === 'editScript') expect(v, `${d}.${k}`).toEqual([]);
       }
     }
@@ -627,8 +627,9 @@ describe('No aggregate', () => {
     const planted = { ...comparison, overall: 0.8 } as unknown;
     expect(undeclared(planted)).toEqual(['overall']);
     // And a number planted inside a declared object but off every declared path.
-    const nested = clone(comparison) as unknown as { pairs: Array<Record<string, unknown>> };
-    nested.pairs[0].similarity = 0.9;
+    const nested = clone(comparison);
+    // An undeclared field, written untyped as a drifted producer would emit it.
+    Reflect.set(nested.pairs[0], 'similarity', 0.9);
     expect(undeclared(nested)).toEqual(['pairs[].similarity']);
   });
 

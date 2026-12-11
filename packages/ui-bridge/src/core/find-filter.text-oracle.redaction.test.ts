@@ -4,7 +4,7 @@
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { getGlobalRegistry } from './registry';
 import { DefaultActionExecutor } from '../control/action-executor';
-import { createHandlers, type RegistryLike } from '../server/handlers';
+import { createHandlers } from '../server/handlers';
 
 const SECRET = 'SECRET-oracle-8843';
 
@@ -22,10 +22,7 @@ afterEach(() => {
 describe('find text predicate does not read through a redaction boundary', () => {
   function findIds(request: Record<string, unknown>): Promise<string[]> {
     const registry = getGlobalRegistry();
-    const handlers = createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never
-    );
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
     return handlers
       .find({ skipSettle: true, ...request })
       .then((res) => (res.data?.elements ?? []).map((e: { id: string }) => e.id));

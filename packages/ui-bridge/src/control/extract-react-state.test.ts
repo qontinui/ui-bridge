@@ -23,6 +23,9 @@ interface FakeFiber {
   type: unknown;
   memoizedState: { memoizedState: unknown; next: FakeFiber['memoizedState'] | null } | null;
   return?: FakeFiber;
+  stateNode?: unknown;
+  child?: FakeFiber;
+  sibling?: FakeFiber;
 }
 
 function attachFiber(el: HTMLElement, fiber: FakeFiber, props: Record<string, unknown> = {}): void {
@@ -145,7 +148,7 @@ describe('extractReactState — a wrapper around a redacted element', () => {
   }
 
   /** A `LoginForm` component fiber holding `SECRET` in a useState hook. */
-  function loginFormFiber(): FakeFiber & { child?: unknown } {
+  function loginFormFiber(): FakeFiber {
     return {
       type: function LoginForm() {
         return null;
@@ -211,12 +214,22 @@ describe('extractReactState — a wrapper around a redacted element', () => {
     form.append(label, input);
     document.body.appendChild(form);
 
-    const component = loginFormFiber() as FakeFiber & { child?: unknown };
-    const labelFiber = { type: 'label', stateNode: label, return: component, memoizedState: null };
-    const inputFiber = { type: 'input', stateNode: input, return: component, memoizedState: null };
-    (labelFiber as { sibling?: unknown }).sibling = inputFiber;
+    const component = loginFormFiber();
+    const inputFiber: FakeFiber = {
+      type: 'input',
+      stateNode: input,
+      return: component,
+      memoizedState: null,
+    };
+    const labelFiber: FakeFiber = {
+      type: 'label',
+      stateNode: label,
+      return: component,
+      memoizedState: null,
+      sibling: inputFiber,
+    };
     component.child = labelFiber;
-    attachFiber(label, labelFiber as unknown as FakeFiber, { children: 'Password' });
+    attachFiber(label, labelFiber, { children: 'Password' });
 
     const result = extractReactState(label);
     expect(JSON.stringify(result)).not.toContain(SECRET);
@@ -251,7 +264,7 @@ describe('extractReactState — one walk to the component fiber', () => {
       memoizedState: { memoizedState: 'open', next: null },
     };
     let returnReads = 0;
-    const host = {
+    const host: FakeFiber = {
       type: 'div',
       memoizedState: null,
       get return() {
@@ -259,7 +272,7 @@ describe('extractReactState — one walk to the component fiber', () => {
         return component;
       },
     };
-    attachFiber(div, host as unknown as FakeFiber);
+    attachFiber(div, host);
     expect(extractReactState(div)).toEqual({
       props: {},
       fiberState: ['open'],

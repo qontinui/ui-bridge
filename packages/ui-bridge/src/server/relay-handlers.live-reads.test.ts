@@ -24,6 +24,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
+import { addRenderLogEntry } from './__fixtures__/relay-handler-seams';
 import type { RenderLogEntry } from '../render-log';
 
 const relays: CommandRelay[] = [];
@@ -289,12 +290,15 @@ describe('relay getSemanticSnapshot · a live answer is the answer', () => {
 // ============================================================================
 
 const LIVE_ENTRY = { id: 'live-1', type: 'render', timestamp: 2 };
-const SERVER_ENTRY = { id: 'server-1', type: 'render', timestamp: 1 } as unknown as RenderLogEntry;
+const SERVER_ENTRY: RenderLogEntry = {
+  id: 'server-1',
+  type: 'custom',
+  timestamp: 1,
+  data: undefined,
+};
 
 function seedServerLog(handlers: ReturnType<typeof createRelayHandlers>): void {
-  (handlers as unknown as { __addRenderLogEntry: (e: RenderLogEntry) => void }).__addRenderLogEntry(
-    SERVER_ENTRY
-  );
+  addRenderLogEntry(handlers, SERVER_ENTRY);
 }
 
 describe('relay getRenderLog · a live answer is the answer', () => {

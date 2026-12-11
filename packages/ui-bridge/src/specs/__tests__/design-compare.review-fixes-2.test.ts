@@ -15,7 +15,6 @@ import {
   MAX_COMPARE_VIEWPORTS,
   normalizeCompareSnapshot,
   toCompareSnapshot,
-  type DesignCompareSnapshot,
 } from '../design-snapshot';
 import { clone, layoutOne, TOKENS_A } from './design-compare-fixtures';
 
@@ -72,6 +71,8 @@ describe('1. a caller-supplied fingerprint is validated component by component',
 });
 
 describe('2. structure fields of the wrong shape never reach the envelope', () => {
+  // type-boundary: the subject is a structure field of the wrong runtime shape (an object where the type says string)
+  const wrongShape = (v: object): string => v as unknown as string;
   const data: ElementDesignData = {
     elementId: 'a',
     type: 'div',
@@ -80,8 +81,8 @@ describe('2. structure fields of the wrong shape never reach the envelope', () =
     structure: {
       tagName: 'div',
       visible: true,
-      role: { a: 1 } as unknown as string,
-      parentId: { b: 2 } as unknown as string,
+      role: wrongShape({ a: 1 }),
+      parentId: wrongShape({ b: 2 }),
       backdrop: {
         kind: 'color',
         color: 'rgb(255, 255, 255)',
@@ -142,19 +143,18 @@ describe('2. structure fields of the wrong shape never reach the envelope', () =
 
   it('a live side is echoed exactly as it was compared (one normalisation)', () => {
     const page = layoutOne(TOKENS_A);
-    const raw = clone(page) as unknown as {
-      elements: Array<Record<string, unknown>>;
-    } & DesignCompareSnapshot;
-    // A capturer that hands back an envelope a normaliser would change.
-    const first = raw.elements[0] as unknown as Record<string, unknown>;
-    first.role = { a: 1 };
-    first.backdrop = {
+    const raw = clone(page);
+    // A capturer that hands back an envelope a normaliser would change: the
+    // fields are written untyped, as a foreign capturer would produce them.
+    const first = raw.elements[0];
+    Reflect.set(first, 'role', { a: 1 });
+    Reflect.set(first, 'backdrop', {
       kind: 'color',
       color: 'rgb(1, 2, 3)',
       from: 'canvas',
       groupOpacity: 1,
       x: 1,
-    };
+    });
     const res = answerDesignCompare(
       { reference: { live: {} }, target: { snapshot: page }, options: { returnSnapshots: true } },
       () => ({
@@ -184,12 +184,12 @@ describe('2. structure fields of the wrong shape never reach the envelope', () =
 });
 
 describe('3. side caps are checked before any element is parsed', () => {
-  const garbage = (n: number): DesignCompareSnapshot =>
-    ({
-      schema: DESIGN_SNAPSHOT_SCHEMA,
-      viewport: null,
-      elements: Array.from({ length: n }, () => null),
-    }) as unknown as DesignCompareSnapshot;
+  // `normalizeCompareSide` takes `unknown`: an envelope of null elements needs no cast.
+  const garbage = (n: number) => ({
+    schema: DESIGN_SNAPSHOT_SCHEMA,
+    viewport: null,
+    elements: Array.from({ length: n }, () => null),
+  });
 
   it('too many viewports is refused by count, not by the first bad element', () => {
     const err = thrown(() =>

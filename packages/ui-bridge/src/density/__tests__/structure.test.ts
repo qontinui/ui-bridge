@@ -25,6 +25,7 @@ import {
 import { ARIA_ROLES } from '../../core/a11y';
 import {
   DENSITY_TEST_PRODUCER,
+  densityTestItem,
   densityTestSnapshot,
   type DensityTestElementSpec,
 } from './fixtures/snapshot-builder';
@@ -1033,8 +1034,7 @@ describe('density structure: review round 1', () => {
   });
 
   it('isDensityHeading reads role by the token rule', () => {
-    const item = (tag: string, role: string | null) =>
-      ({ tag, role }) as unknown as Parameters<typeof isDensityHeading>[0];
+    const item = (tag: string, role: string | null) => densityTestItem({ tag, role });
     expect(isDensityHeading(item('div', 'Heading'))).toBe(true);
     expect(isDensityHeading(item('div', 'x-custom heading'))).toBe(true);
     expect(isDensityHeading(item('div', 'button heading'))).toBe(false);

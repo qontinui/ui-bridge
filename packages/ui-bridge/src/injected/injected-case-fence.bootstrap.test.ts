@@ -11,6 +11,8 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
+import { setBridgeGlobal } from '../core/__fixtures__/bridge-global';
+import { bridgeRealm } from './__fixtures__/bridge-realm';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
 import type { InjectedRuntimeApi } from './types';
 
@@ -38,9 +40,7 @@ function stubRelay(): void {
   }));
 }
 
-function realmOf(): Record<string, unknown> | undefined {
-  return (window as unknown as { __UI_BRIDGE__?: Record<string, unknown> }).__UI_BRIDGE__;
-}
+const realmOf = bridgeRealm;
 
 /** Warm the transform cache once, so each cold import below is quick. */
 beforeAll(async () => {
@@ -51,7 +51,7 @@ beforeEach(() => {
   vi.resetModules();
   delete window.__uiBridgeInjected;
   delete window.__uiBridgeInjectedConfig;
-  delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
+  setBridgeGlobal(undefined);
   document.body.innerHTML = '<button data-testid="go">Go</button>';
   stubRelay();
   window.__uiBridgeInjectedConfig = { uiBridgeBase: RELAY_BASE };
@@ -60,7 +60,7 @@ beforeEach(() => {
 afterEach(async () => {
   await settleInjectedCase();
   (realmOf()?.browserCapture as { uninstall?: () => void } | undefined)?.uninstall?.();
-  delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
+  setBridgeGlobal(undefined);
   delete window.__uiBridgeInjected;
   delete window.__uiBridgeInjectedConfig;
   setGlobalRegistry(new UIBridgeRegistry());
@@ -72,6 +72,8 @@ afterEach(async () => {
 describe('injected case fence · the real bootstrap', () => {
   it('a runtime disposed before DOMContentLoaded never starts when the event fires', async () => {
     // No body yet: the bootstrap defers start() to DOMContentLoaded.
+    // type-boundary: `document.body` is typed `HTMLElement`, but before parsing reaches
+    // <body> it is null at runtime — the not-yet-loaded page this case is about.
     const body = vi.spyOn(document, 'body', 'get').mockReturnValue(null as unknown as HTMLElement);
     let api: InjectedRuntimeApi;
     try {

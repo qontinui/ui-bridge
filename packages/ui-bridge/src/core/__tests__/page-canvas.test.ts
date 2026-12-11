@@ -5,7 +5,7 @@
  * on), so every case states the root and body styles it reads.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { pageCanvas, type CanvasStyle } from '../page-canvas';
 
 type Styles = Partial<CanvasStyle>;
@@ -86,8 +86,18 @@ describe('pageCanvas', () => {
   });
 
   it('color-scheme: light dark follows prefers-color-scheme', () => {
-    const media = (matches: boolean) =>
-      vi.fn().mockReturnValue({ matches }) as unknown as typeof window.matchMedia;
+    const media =
+      (matches: boolean): typeof window.matchMedia =>
+      (query) => ({
+        matches,
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      });
     window.matchMedia = media(true);
     expect(pageCanvas(document, reader({ colorScheme: 'light dark' }, {}))).toMatchObject({
       rgba: { r: 18, g: 18, b: 18, a: 1 },

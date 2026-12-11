@@ -8,6 +8,7 @@
 import { createRoot } from 'react-dom/client';
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { UIBridgeRegistry } from '../../core/registry';
+import { actEnvironment, setActEnvironment } from '../__fixtures__/act-environment';
 
 let registry = new UIBridgeRegistry();
 
@@ -18,18 +19,17 @@ vi.mock('../UIBridgeProvider', () => ({
 // Imported AFTER the mock declaration so the hook picks it up.
 const { useUIElement } = await import('../useUIElement');
 
-const g = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let savedAct: boolean | undefined;
+let savedAct: unknown;
 // jsdom's `closest` throws in some installs; the registry only needs `null` here.
-const realClosest = HTMLElement.prototype.closest;
+let closestSpy: { mockRestore(): void } | undefined;
 beforeAll(() => {
-  HTMLElement.prototype.closest = (() => null) as unknown as typeof realClosest;
-  savedAct = g.IS_REACT_ACT_ENVIRONMENT;
-  g.IS_REACT_ACT_ENVIRONMENT = false;
+  closestSpy = vi.spyOn(HTMLElement.prototype, 'closest').mockReturnValue(null);
+  savedAct = actEnvironment();
+  setActEnvironment(false);
 });
 afterAll(() => {
-  HTMLElement.prototype.closest = realClosest;
-  g.IS_REACT_ACT_ENVIRONMENT = savedAct;
+  closestSpy?.mockRestore();
+  setActEnvironment(savedAct);
 });
 
 // A PRECONDITION wait: `act` is off, so passive effects (registration) and the
