@@ -81,6 +81,10 @@ animate the entity through it. Following the object renders nothing, but a
 object, is rebuilt by R3F on every render and registered again each time:
 create that object once, with `useMemo`.
 
+While a Suspense fallback or a hidden `<Activity>` hides the entity's
+component, the entity has no row, even when R3F rebuilds its object
+meanwhile. Shown again, it is registered with the object then under its ref.
+
 A registration carries what the entity's component last committed: its
 `state`, and each action's schema and handler. A render that never commits (a
 transition that suspended) reaches neither the row nor a later registration,
@@ -196,8 +200,9 @@ const ref = useSceneEntity({
   re-registers it. An entity given no `state` serves no `state` in its entry.
 - Once another entity registers the same id, the row is that entity's, and
   the first one's `state` no longer reaches it until the first registers
-  again (its object is replaced; its `kind`, `label` or `gpuDriven` changes;
-  or an action is added, removed or reordered, or changes its id, label,
+  again (its object is replaced; it is shown again after a Suspense fallback
+  or a hidden `<Activity>`; its `kind`, `label` or `gpuDriven` changes; or an
+  action is added, removed or reordered, or changes its id, label,
   description, effect or schema, while a new handler alone does not): the last
   registration of an id wins. Once any other registration
   puts a row under the entity's element id, `scene:<sceneId>:<id>`, the

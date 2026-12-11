@@ -1,8 +1,9 @@
 /**
- * Registry integration (26): entity rows, the scene component and the `scenes`
+ * Registry integration (27): entity rows, the scene component and the `scenes`
  * snapshot key, in the core registry and through the in-process handlers.
  */
 import {
+  Activity,
   StrictMode,
   Suspense,
   act,
@@ -504,23 +505,28 @@ describe('registry integration', () => {
     expect(enabled(m)).toBe(true);
   });
 
-  it('carries an entity’s state to the mesh a key change registers, and changes it on that mesh’s row', async () => {
+  it('carries the state an entity last committed to the mesh a key change registers, and changes it on that mesh’s row', async () => {
     const runtime: { current: SceneRuntime | null } = { current: null };
     const into: RefBox = { current: null };
     const world = (registry: UIBridgeRegistry, generation: number, state: SceneEntityState) =>
       sceneOf(registry, runtime, <SwappedBox generation={generation} state={state} into={into} />);
     const entry = (m: Mounted) => m.scene().entities.find((e) => e.id === 'x')?.state;
     const enabled = (m: Mounted) => (row(m, 'scene:city:x').state as { enabled?: boolean }).enabled;
-    const m = await mount((registry) => world(registry, 0, { enabled: false, values: { v: 1 } }));
+    const m = await mount((registry) => world(registry, 0, { enabled: true, values: { v: 1 } }));
     mounted.push(m);
+    // A committed state change reaches the row through the state effect; the
+    // registration effect does not run again, so its closure keeps the mount
+    // state.
+    await m.renderer.update(world(m.registry, 0, { enabled: false, values: { v: 2 } }));
+    expect([entry(m), enabled(m)]).toEqual([{ enabled: false, values: { v: 2 } }, false]);
     // A keyed swap puts a new mesh under the hook's ref, and the id registers
-    // again, to that mesh, with the state unchanged: no state change runs the
-    // state effect, so the registration itself carries the state.
-    await m.renderer.update(world(m.registry, 1, { enabled: false, values: { v: 1 } }));
+    // again, to that mesh, with the state last committed: no state change runs
+    // the state effect, so the registration itself carries the state.
+    await m.renderer.update(world(m.registry, 1, { enabled: false, values: { v: 2 } }));
     expect(runtime.current?.entityOf(liveMesh(into))).toBe('x');
-    expect([entry(m), enabled(m)]).toEqual([{ enabled: false, values: { v: 1 } }, false]);
-    await m.renderer.update(world(m.registry, 1, { enabled: true, values: { v: 2 } }));
-    expect([entry(m), enabled(m)]).toEqual([{ enabled: true, values: { v: 2 } }, true]);
+    expect([entry(m), enabled(m)]).toEqual([{ enabled: false, values: { v: 2 } }, false]);
+    await m.renderer.update(world(m.registry, 1, { enabled: true, values: { v: 3 } }));
+    expect([entry(m), enabled(m)]).toEqual([{ enabled: true, values: { v: 3 } }, true]);
   });
 
   it('registers the mesh a key change puts under an entity’s ref, and no longer the one it replaced', async () => {
@@ -784,6 +790,41 @@ describe('registry integration', () => {
     // handler alone registers nothing.
     await act(async () => set.current?.(3));
     expect([await which(), calls, registered.mock.calls.length]).toEqual([true, [1, 3], 0]);
+  });
+
+  it('registers nothing while an Activity hides an entity whose object R3F rebuilds, and registers that object when it is shown', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const meshes = [0, 1].map(() => new Mesh(new BoxGeometry(2, 2, 2), new MeshBasicMaterial()));
+    const world = (registry: UIBridgeRegistry, generation: number, hidden: boolean) =>
+      sceneOf(
+        registry,
+        runtime,
+        <Activity mode={hidden ? 'hidden' : 'visible'}>
+          <RebuiltBox meshes={meshes} generation={generation} />
+        </Activity>
+      );
+    const m = await mount((registry) => world(registry, 0, false));
+    mounted.push(m);
+    const read = () => [
+      m.registry.getElement('scene:city:x') !== undefined,
+      meshes.map((mesh) => runtime.current?.entityOf(mesh)),
+    ];
+    const steps: Record<string, unknown> = { mounted: read() };
+    // Hiding runs the registration effect's stop, which unregisters the mesh
+    // and stops following the ref, so R3F's rebuild while the entity is hidden
+    // registers nothing; showing it follows the ref again.
+    await m.renderer.update(world(m.registry, 0, true));
+    steps.hidden = read();
+    await m.renderer.update(world(m.registry, 1, true));
+    steps.rebuiltWhileHidden = read();
+    await m.renderer.update(world(m.registry, 1, false));
+    steps.shown = read();
+    expect(steps).toEqual({
+      mounted: [true, ['x', null]],
+      hidden: [false, [null, null]],
+      rebuiltWhileHidden: [false, [null, null]],
+      shown: [true, [null, 'x']],
+    });
   });
 
   it("keeps the second scene's entry when the first of two scenes on one registry unmounts", async () => {
