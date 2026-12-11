@@ -63,9 +63,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import semver from 'semver';
 import { parse as parseToml } from 'smol-toml';
+import { isEntry } from './lib/is-entry.mjs';
 
 export const CHANGELOG_HEADER =
   '<!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->';
@@ -1299,6 +1299,6 @@ async function main(argv) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isEntry(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2));
 }
