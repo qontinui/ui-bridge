@@ -85,17 +85,22 @@ const parse = (text: string): Reply['json'] => {
 function nextCall(relay: CommandRelay): Call {
   const routes = createNextRouteHandlers(createRelayHandlers(relay), {
     relay,
-  }) as unknown as Record<
-    string,
-    (request: Request, context: { params: { path: string } }) => Promise<Response>
-  >;
+  });
+  const byMethod: Record<string, (typeof routes)['GET'] | undefined> = {
+    GET: routes.GET,
+    POST: routes.POST,
+    PUT: routes.PUT,
+    DELETE: routes.DELETE,
+  };
   return async (method, path, o = {}) => {
     const url = `http://app.test${BASE}${path}`;
     const init: RequestInit = { method, headers: headers(o) };
     if (o.body !== undefined) init.body = o.body;
     const nextUrl = new URL(url);
     const request = Object.assign(new Request(url, init), { nextUrl });
-    const response = await routes[method](request, {
+    const route = byMethod[method];
+    if (!route) throw new Error(`the Next.js adapter has no ${method} export`);
+    const response = await route(request, {
       params: { path: nextUrl.pathname.slice(BASE.length + 1) },
     });
     return { status: response.status, json: parse(await response.text()) };

@@ -14,6 +14,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createHandlers, type RegistryLike } from './handlers';
 import { createNextRouteHandlers } from './nextjs';
+import { fakeRegistryLike } from './__fixtures__/registry-like';
 
 const BASE = '/api/ui-bridge';
 
@@ -22,17 +23,7 @@ let executed: Array<Record<string, unknown>>;
 
 /** A registry with no elements and a three-entry action history. */
 function registry(): RegistryLike {
-  return {
-    getAllElements: () => [],
-    getElement: () => undefined,
-    getAllComponents: () => [],
-    getComponent: () => undefined,
-    createSnapshot: () =>
-      ({ timestamp: 0, elements: [], components: [], workflows: [] }) as unknown as ReturnType<
-        RegistryLike['createSnapshot']
-      >,
-    getActionHistory: () => ['first', 'second', 'third'],
-  };
+  return fakeRegistryLike({ getActionHistory: () => ['first', 'second', 'third'] });
 }
 
 function recordingExecutor() {

@@ -42,13 +42,13 @@ function harness(script: Scripted[]) {
   const sleeps: number[] = [];
   const errors: Array<{ message: string; error?: unknown }> = [];
   let i = 0;
-  const fetchImpl = (() => {
+  const fetchImpl: typeof fetch = () => {
     postTimes.push(clock);
     const s = script[Math.min(i, script.length - 1)];
     i++;
     if ('networkError' in s) return Promise.reject(new TypeError('Failed to fetch'));
     return Promise.resolve(fakeResponse(s));
-  }) as unknown as typeof fetch;
+  };
   const run = () =>
     postResult(
       fetchImpl,
@@ -218,7 +218,7 @@ describe('postResult · control', () => {
   });
 
   it('never throws, even when onError throws', async () => {
-    const fetchImpl = (() => Promise.reject(new Error('boom'))) as unknown as typeof fetch;
+    const fetchImpl: typeof fetch = () => Promise.reject(new Error('boom'));
     await expect(
       postResult(
         fetchImpl,
@@ -283,7 +283,7 @@ describe('postResult · streamed refusal body', () => {
     });
     const errors: string[] = [];
     await postResult(
-      (() => Promise.resolve(new Response(body, { status: 404 }))) as unknown as typeof fetch,
+      () => Promise.resolve(new Response(body, { status: 404 })),
       '/x',
       {},
       { onError: (m) => errors.push(m), now: () => 0, sleep: () => Promise.resolve() }
@@ -315,7 +315,7 @@ describe('postResult · streamed refusal body', () => {
     });
     const errors: string[] = [];
     await postResult(
-      (() => Promise.resolve(new Response(body, { status: 403 }))) as unknown as typeof fetch,
+      () => Promise.resolve(new Response(body, { status: 403 })),
       '/x',
       {},
       { onError: (m) => errors.push(m), now: () => 0, sleep: () => Promise.resolve() }
@@ -326,15 +326,18 @@ describe('postResult · streamed refusal body', () => {
   });
 
   it('falls back to text() for an answer with no body stream', async () => {
-    const answer = {
-      ok: false,
+    // A real Response whose `body` reads null, as one with no stream does.
+    class BodylessResponse extends Response {
+      override get body(): null {
+        return null;
+      }
+    }
+    const answer = new BodylessResponse(JSON.stringify({ code: 'COMMAND_UNKNOWN' }), {
       status: 404,
-      headers: new Headers(),
-      text: () => Promise.resolve(JSON.stringify({ code: 'COMMAND_UNKNOWN' })),
-    } as unknown as Response;
+    });
     const errors: string[] = [];
     await postResult(
-      (() => Promise.resolve(answer)) as unknown as typeof fetch,
+      () => Promise.resolve(answer),
       '/x',
       {},
       { onError: (m) => errors.push(m), now: () => 0, sleep: () => Promise.resolve() }
@@ -355,10 +358,7 @@ describe('postResult · every attempt is bounded by the budget remaining (fake t
     const errors: string[] = [];
     let settled = false;
     void postResult(
-      (() =>
-        Promise.resolve(
-          new Response(new ReadableStream({ start() {} }), { status: 403 })
-        )) as unknown as typeof fetch,
+      () => Promise.resolve(new Response(new ReadableStream({ start() {} }), { status: 403 })),
       '/x',
       {},
       { onError: (m) => errors.push(m) }
@@ -387,10 +387,10 @@ describe('postResult · every attempt is bounded by the budget remaining (fake t
     const signals: Array<AbortSignal | null | undefined> = [];
     let settled = false;
     void postResult(
-      ((_url: string, init: RequestInit) => {
-        signals.push(init.signal);
+      (_url, init) => {
+        signals.push(init?.signal);
         return new Promise(() => {}); // never answers, ignores the signal
-      }) as unknown as typeof fetch,
+      },
       '/x',
       {},
       { onError: (m) => errors.push(m) }
@@ -418,11 +418,11 @@ describe('postResult · every attempt is bounded by the budget remaining (fake t
     let posts = 0;
     let seen: AbortSignal | null | undefined;
     const done = postResult(
-      ((_url: string, init: RequestInit) => {
+      (_url, init) => {
         posts++;
-        seen = init.signal;
+        seen = init?.signal;
         return new Promise(() => {});
-      }) as unknown as typeof fetch,
+      },
       '/x',
       { signal: caller.signal },
       { onError: (m) => errors.push(m) }
@@ -443,7 +443,7 @@ describe('postResult · every attempt is bounded by the budget remaining (fake t
     const caller = new AbortController();
     const errors: string[] = [];
     const done = postResult(
-      (() => new Promise(() => {})) as unknown as typeof fetch,
+      () => new Promise(() => {}),
       '/x',
       { signal: caller.signal },
       { onError: (m) => errors.push(m) }
@@ -461,10 +461,10 @@ describe('postResult · every attempt is bounded by the budget remaining (fake t
     const errors: string[] = [];
     let posts = 0;
     await postResult(
-      (() => {
+      () => {
         posts++;
         return Promise.resolve(new Response('', { status: 200 }));
-      }) as unknown as typeof fetch,
+      },
       '/x',
       { signal: caller.signal },
       { onError: (m) => errors.push(m), now: () => 0, sleep: () => Promise.resolve() }
@@ -480,10 +480,10 @@ describe('postResult · every attempt is bounded by the budget remaining (fake t
     let posts = 0;
     let settled = false;
     void postResult(
-      (() => {
+      () => {
         posts++;
         return Promise.resolve(new Response('', { status: 503, headers: { 'Retry-After': '2' } }));
-      }) as unknown as typeof fetch,
+      },
       '/x',
       { signal: caller.signal },
       { onError: (m) => errors.push(m) }
@@ -506,10 +506,7 @@ describe('postResult · every attempt is bounded by the budget remaining (fake t
     const caller = new AbortController();
     const errors: string[] = [];
     const done = postResult(
-      (() =>
-        Promise.resolve(
-          new Response(new ReadableStream({ start() {} }), { status: 403 })
-        )) as unknown as typeof fetch,
+      () => Promise.resolve(new Response(new ReadableStream({ start() {} }), { status: 403 })),
       '/x',
       { signal: caller.signal },
       { onError: (m) => errors.push(m) }
@@ -525,7 +522,7 @@ describe('postResult · every attempt is bounded by the budget remaining (fake t
     vi.useFakeTimers();
     const errors: string[] = [];
     await postResult(
-      (() => Promise.resolve(new Response('', { status: 200 }))) as unknown as typeof fetch,
+      () => Promise.resolve(new Response('', { status: 200 })),
       '/x',
       {},
       { onError: (m) => errors.push(m) }
@@ -539,10 +536,7 @@ describe('postResult · every attempt is bounded by the budget remaining (fake t
     let n = 0;
     const errors: string[] = [];
     const done = postResult(
-      (() =>
-        Promise.resolve(
-          new Response('', { status: n++ === 0 ? 503 : 200 })
-        )) as unknown as typeof fetch,
+      () => Promise.resolve(new Response('', { status: n++ === 0 ? 503 : 200 })),
       '/x',
       {},
       { onError: (m) => errors.push(m) }
@@ -559,7 +553,7 @@ describe('postResult · report wording', () => {
   it('an unexpected internal failure names the attempt count it reached, never "0 attempt(s)"', async () => {
     const errors: string[] = [];
     await postResult(
-      (() => Promise.resolve(new Response('', { status: 503 }))) as unknown as typeof fetch,
+      () => Promise.resolve(new Response('', { status: 503 })),
       '/x',
       {},
       {
@@ -595,10 +589,10 @@ describe('postResult · a retry needs a usable attempt window', () => {
     try {
       const errors: string[] = [];
       const done = postResult(
-        (() =>
+        () =>
           new Promise<Response>((resolve) =>
             setTimeout(() => resolve(new Response('', { status: 200 })), 7000)
-          )) as unknown as typeof fetch,
+          ),
         '/x',
         {},
         { onError: (m) => errors.push(m), context: 'command cmd-9' }
@@ -663,10 +657,10 @@ describe('postResult · an unexpected error after an ambiguous attempt (review r
   ])('after %s, a throwing sleep is reported with the matching verdict', async (_l, ambiguous) => {
     const messages: string[] = [];
     await postResult(
-      (() =>
+      () =>
         ambiguous
           ? Promise.reject(new TypeError('Failed to fetch'))
-          : Promise.resolve(new Response('', { status: 429 }))) as unknown as typeof fetch,
+          : Promise.resolve(new Response('', { status: 429 })),
       '/api/ui-bridge/commands',
       { method: 'POST', body: '{}' },
       {

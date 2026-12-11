@@ -7,7 +7,8 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { ElementDesignData, ExtendedComputedStyles } from '../../core/types';
+import type { ElementDesignData } from '../../core/types';
+import { makeExtendedComputedStyles } from '../__fixtures__/extended-computed-styles';
 import { compareDesignSnapshots } from '../design-compare';
 import {
   COMPARE_BODY_BUDGET_BYTES,
@@ -226,20 +227,29 @@ describe('toCompareSnapshot', () => {
     elementId: id,
     type: 'p',
     rect: { x: 0, y: 10, width: 100, height: 20 },
-    styles: {
-      display: 'block',
-      color: 'rgb(0, 0, 0)',
-      transform: 'none',
-      cursor: 'pointer',
-      zIndex: 'auto',
-    } as unknown as ExtendedComputedStyles,
+    styles: makeExtendedComputedStyles({ color: 'rgb(0, 0, 0)', cursor: 'pointer' }),
     ...extra,
   });
 
   it('keeps only the read set', () => {
     const s = toCompareSnapshot([full('a')]);
-    expect(Object.keys(s.elements[0].styles).sort()).toEqual(['color', 'display']);
+    // Complete: every read-set property the input carries is kept, empty
+    // strings included.
+    const input = full('a').styles;
+    expect(Object.keys(s.elements[0].styles).sort()).toEqual(
+      COMPARE_READ_SET.filter((k) => k in input).sort()
+    );
+    // Kept, by a hand-written list independent of COMPARE_READ_SET's contents.
+    expect(s.elements[0].styles).toMatchObject({
+      display: 'block',
+      color: 'rgb(0, 0, 0)',
+      fontSize: '16px',
+      paddingTop: '0px',
+    });
     for (const k of Object.keys(s.elements[0].styles)) expect(COMPARE_READ_SET).toContain(k);
+    // Properties outside the read set are dropped, whatever the input carried.
+    for (const k of ['transform', 'cursor', 'zIndex', 'transition'])
+      expect(s.elements[0].styles).not.toHaveProperty(k);
   });
 
   it('takes role, parentId, visibility and backdrop from the collected structure', () => {

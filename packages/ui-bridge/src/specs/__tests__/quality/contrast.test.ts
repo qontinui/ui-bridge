@@ -254,17 +254,18 @@ describe('wcagContrastCompliance reads the painted backdrop', () => {
   // Review finding F3: a corrupt served map is not trusted.
   it('a backdrop map with a non-finite entry or the wrong shape is unparseable, not zeros', () => {
     const identityish = [0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0];
-    const corrupt = (map: { m: number[]; c: number[] }): ElementBackdrop => ({
+    const corrupt = (map: object | null): ElementBackdrop => ({
       kind: 'color',
       color: 'rgb(0, 0, 0)',
       from: 'ancestor',
       groupOpacity: 0.5,
-      map,
+      // type-boundary: the subject is a deserialised map the type forbids (a null entry, or no map at all); the reader must reject it at runtime
+      map: map as unknown as { m: number[]; c: number[] },
     });
-    const withNull = { m: [null, ...identityish.slice(1)] as unknown as number[], c: [0, 0, 0, 1] };
+    const withNull = { m: [null, ...identityish.slice(1)], c: [0, 0, 0, 1] };
     const withNaN = { m: identityish, c: [Number.NaN, 0, 0, 1] };
     const short = { m: identityish.slice(0, 15), c: [0, 0, 0, 1] };
-    for (const map of [withNull, withNaN, short, null as unknown as { m: number[]; c: number[] }]) {
+    for (const map of [withNull, withNaN, short, null]) {
       expect(
         throughBackdrop(corrupt(map) as ColorBackdrop, { r: 255, g: 255, b: 255, a: 1 })
       ).toBeNull();

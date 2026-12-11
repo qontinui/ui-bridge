@@ -21,8 +21,9 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
-import { getGlobalRegistry, resetGlobalRegistry, REDACTED_VALUE } from '../core/registry';
+import { createHandlers } from './handlers';
+import { makeRegistryLike } from './__fixtures__/registry-like';
+import { resetGlobalRegistry, REDACTED_VALUE } from '../core/registry';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 
 beforeAll(() => {
@@ -38,18 +39,6 @@ beforeAll(() => {
 // Minimal harness — the routes under test read the live document via the
 // dom-fallback finders, not the registry, so a bare registry adapter suffices.
 // ---------------------------------------------------------------------------
-
-function makeRegistryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    getComponentState: (id) => reg.getComponentState?.(id) ?? null,
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
 
 function makeHandlers() {
   return createHandlers(

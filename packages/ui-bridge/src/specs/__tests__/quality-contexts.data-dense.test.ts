@@ -18,8 +18,9 @@ import type { ElementDesignData, ExtendedComputedStyles } from '../../core/types
 import type { MetricResult, QualityEvaluationReport, ViewportDimensions } from '../quality-types';
 import { executeCommand, type BridgeAccess } from '../../react/commandHandlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../../core/registry';
-import { createHandlers, type RegistryLike } from '../../server/handlers';
+import { createHandlers } from '../../server/handlers';
 import { DefaultActionExecutor } from '../../control/action-executor';
+import { makeExtendedComputedStyles } from '../__fixtures__/extended-computed-styles';
 
 const VIEWPORT: ViewportDimensions = { width: 1280, height: 800 };
 
@@ -37,51 +38,10 @@ const AREA_METRICS = ['elementDensity', 'whitespaceRatio'] as const;
 
 /**
  * Plain block styles. The two area metrics read only rects; these styles exist
- * so the other metrics have something to read. The set mirrors the one
- * `quality-metrics.test.ts` uses, which includes a few legacy keys the type no
- * longer declares, hence the cast.
+ * so the other metrics have something to read.
  */
 function makeStyles(): ExtendedComputedStyles {
-  const styles: Record<string, string> = {
-    display: 'block',
-    visibility: 'visible',
-    opacity: '1',
-    pointerEvents: 'auto',
-    color: '#000000',
-    backgroundColor: '',
-    fontSize: '16px',
-    fontFamily: 'Inter',
-    fontWeight: '400',
-    lineHeight: '24px',
-    letterSpacing: '0px',
-    textAlign: 'left',
-    textDecoration: 'none',
-    textTransform: 'none',
-    borderStyle: 'none',
-    borderWidth: '0px',
-    borderColor: '',
-    borderRadius: '0px',
-    paddingTop: '0px',
-    paddingRight: '0px',
-    paddingBottom: '0px',
-    paddingLeft: '0px',
-    marginTop: '0px',
-    marginRight: '0px',
-    marginBottom: '0px',
-    marginLeft: '0px',
-    width: 'auto',
-    height: 'auto',
-    minWidth: '',
-    maxWidth: '',
-    minHeight: '',
-    maxHeight: '',
-    position: 'static',
-    overflow: 'visible',
-    zIndex: 'auto',
-    boxShadow: 'none',
-    cursor: 'default',
-  };
-  return styles as unknown as ExtendedComputedStyles;
+  return makeExtendedComputedStyles({ cursor: 'default' });
 }
 
 function denseFixture(): ElementDesignData[] {
@@ -206,11 +166,7 @@ describe('POST /design/evaluate with context data-dense, on both transports', ()
 
   function serverHandlers(): ReturnType<typeof createHandlers> {
     const registry = getGlobalRegistry();
-    return createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as unknown as Parameters<typeof createHandlers>[1],
-      { idleDetection: false }
-    );
+    return createHandlers(registry, new DefaultActionExecutor(registry), { idleDetection: false });
   }
 
   async function viaServer(context: string): Promise<QualityEvaluationReport> {

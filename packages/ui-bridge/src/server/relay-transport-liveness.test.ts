@@ -28,6 +28,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
 import { createNextRouteHandlers } from './nextjs';
+import { makeNextRequest } from './__fixtures__/next-request';
 import { parseSSEDataBlock } from '../relay/relay-client';
 
 /** Every relay a test built; each is destroyed when its test ends. */
@@ -229,17 +230,11 @@ describe('relay · the command stream emits a client-actionable keep-alive', () 
     const route = createNextRouteHandlers(handlers, { relay });
 
     const url = new URL('http://localhost/api/ui-bridge/commands/stream?tabId=tab-a');
-    const req = new Request(url.toString(), { method: 'GET' }) as unknown as Request & {
-      nextUrl: URL;
-    };
-    req.nextUrl = url;
+    const req = makeNextRequest(url, { method: 'GET' });
 
-    const response = await route.GET(
-      req as never,
-      {
-        params: { path: ['commands', 'stream'] },
-      } as never
-    );
+    const response = await route.GET(req, {
+      params: { path: ['commands', 'stream'] },
+    });
 
     const reader = (response.body as ReadableStream<Uint8Array>).getReader();
     const decoder = new TextDecoder();

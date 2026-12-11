@@ -441,13 +441,14 @@ describe('include_hidden:false reads the canonical visibility verdict', () => {
 
       const hiddenOff = await handlers.find({ skipSettle: true, include_hidden: false } as never);
       expect(hiddenOff.success).toBe(true);
-      const offRows = (hiddenOff.data as unknown as { elements: FoundRow[] }).elements;
+      const offRows = hiddenOff.data?.elements ?? [];
       expect(offRows.map((r) => r.id)).toEqual(['dom-clear']);
 
       const all = await handlers.find({ skipSettle: true } as never);
-      const rows = (all.data as unknown as { elements: FoundRow[] }).elements;
+      const rows = all.data?.elements ?? [];
       const coveredRow = rows.find((r) => r.id === 'dom-covered')!;
-      expect(coveredRow.visible).toBe(false);
+      // `visible` rides on the wire row, outside `DiscoveredElement`'s declared members.
+      expect(coveredRow).toMatchObject({ visible: false });
       expect(coveredRow.state?.visibilityReason).toBe('occluded');
       expect(rows.map((r) => r.id)).toEqual(['dom-covered', 'dom-clear']);
     });
@@ -503,16 +504,14 @@ describe('include_hidden:false reads the canonical visibility verdict', () => {
       const handlers = createHandlers(registryLike(), createActionExecutor(registry));
 
       const off = await handlers.find({ skipSettle: true, include_hidden: false } as never);
-      const offRows = (off.data as unknown as { elements: FoundRow[] }).elements;
+      const offRows = off.data?.elements ?? [];
       expect(offRows.map((r) => r.id)).toEqual(['clear']);
       expect(offRows[0].state?.visible).toBe(true);
 
       // An overlay the registry reports wins here too.
       registry.refreshElement('below', { visible: true });
       const again = await handlers.find({ skipSettle: true, include_hidden: false } as never);
-      expect(
-        (again.data as unknown as { elements: FoundRow[] }).elements.map((r) => r.id).sort()
-      ).toEqual(['below', 'clear']);
+      expect((again.data?.elements ?? []).map((r) => r.id).sort()).toEqual(['below', 'clear']);
     });
 
     it('executor find: rows carrying getElementState are filtered on their own state.visible', async () => {

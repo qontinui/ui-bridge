@@ -147,6 +147,7 @@ describe('effectiveOpacity', () => {
     // The reader says the wrapper is display: contents, so its 0 fades nothing.
     expect(effectiveOpacity(b, window, undefined, { readStyle: reader })).toBe(1);
     // A reader serving no `display` would silently turn that rule off.
+    // type-boundary: the directive IS the type assertion — a reader with no `display` must not compile
     // @ts-expect-error `display` is required
     const noDisplay: EffectiveOpacityOptions['readStyle'] = () => ({ opacity: '1' });
     expect(noDisplay).toBeTypeOf('function');

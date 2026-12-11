@@ -57,15 +57,15 @@ import { useUIElement, type UseUIElementReturn } from '../useUIElement';
 import { serializeElementCustomActions } from '../../core/element-actions';
 import type { CustomAction } from '../../core/types';
 import type { ControlActionResponse } from '../../control/types';
+import { actEnvironment, setActEnvironment } from '../__fixtures__/act-environment';
 
-const g = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let savedAct: boolean | undefined;
+let savedAct: unknown;
 beforeAll(() => {
-  savedAct = g.IS_REACT_ACT_ENVIRONMENT;
-  g.IS_REACT_ACT_ENVIRONMENT = false;
+  savedAct = actEnvironment();
+  setActEnvironment(false);
 });
 afterAll(() => {
-  g.IS_REACT_ACT_ENVIRONMENT = savedAct;
+  setActEnvironment(savedAct);
 });
 
 // A PRECONDITION wait: `act` is off, so commits and passive flushes run on

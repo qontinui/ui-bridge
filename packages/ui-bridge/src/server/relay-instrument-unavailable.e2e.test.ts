@@ -20,6 +20,7 @@ import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
 import { createNextRouteHandlers } from './nextjs';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
+import { setBridgeGlobal } from '../core/__fixtures__/bridge-global';
 
 const BASE = '/api/ui-bridge';
 type Routes = ReturnType<typeof createNextRouteHandlers>;
@@ -124,7 +125,7 @@ let tab: Tab;
 
 beforeEach(async () => {
   // No console capture in the page's realm: the arm under test.
-  (globalThis as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = {};
+  setBridgeGlobal({});
   relay = new CommandRelay({
     globalPrefix: `__uiBridgeE2E_${Math.random().toString(36).slice(2, 10)}`,
     sseTimeoutMs: 3000,
@@ -138,7 +139,7 @@ beforeEach(async () => {
 afterEach(() => {
   tab.close();
   relay.destroy();
-  (globalThis as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = {};
+  setBridgeGlobal({});
 });
 
 describe("the page's real no-capture answer, relayed, comes out as CAPTURE_UNAVAILABLE", () => {

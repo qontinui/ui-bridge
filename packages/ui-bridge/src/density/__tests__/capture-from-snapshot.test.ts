@@ -617,7 +617,7 @@ describe('captureDensityFromSnapshot', () => {
   });
 
   it('no elements array: unknown{input_missing}, never an empty page', () => {
-    const snapshot = densityTestSnapshot({ elements: [] }) as unknown as Record<string, unknown>;
+    const snapshot: Record<string, unknown> = { ...densityTestSnapshot({ elements: [] }) };
     delete snapshot.elements;
     const obs = capture(snapshot);
     expect(obs.status).toBe('unknown');

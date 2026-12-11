@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright';
 import { chromiumAvailable } from '../../../../test-support/chromium-gate.mjs';
+import type { ToastCapture } from './toast-capture';
 
 const PLAYWRIGHT_AVAILABLE = chromiumAvailable();
 
@@ -37,8 +38,10 @@ const pages = new Map<string, string>();
 
 declare global {
   interface Window {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    TC: any;
+    /** The bundle below, as its esbuild IIFE publishes it (`globalName: 'TC'`). */
+    TC: { ToastCapture: typeof ToastCapture };
+    /** The capture `openPage` installs in the page. */
+    capture: ToastCapture;
   }
 }
 
@@ -167,10 +170,3 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('ToastCapture visibility walk (real Chrom
     await page.close();
   });
 });
-
-declare global {
-  interface Window {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    capture: any;
-  }
-}

@@ -121,7 +121,7 @@ function carriesTabOpData(body: string): boolean {
 /** Every route the relay handlers serve, with its URL params filled in. */
 function cases(handlers: UIBridgeServerHandlers): Case[] {
   return UI_BRIDGE_ROUTES.filter(
-    (route) => typeof (handlers as unknown as Record<string, unknown>)[route.handler] === 'function'
+    (route) => typeof Reflect.get(handlers, route.handler) === 'function'
   ).map((route) => ({
     method: route.method as Case['method'],
     // A URL id names one of tab-op's cached rows, so a handler that answers

@@ -40,7 +40,7 @@ describe('relay-handlers · a delivered command no result came back for', () => 
 
     const result = await handlers.executeElementAction!('foo', {
       action: 'click',
-    } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+    });
 
     expect(result.success).toBe(false);
     expect(result.error).toContain('timed out after 50ms');
@@ -61,7 +61,7 @@ describe('relay-handlers · a delivered command no result came back for', () => 
 
     const result = await handlers.executeElementAction!('foo', {
       action: 'click',
-    } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+    });
 
     expect(result.code).toBe('UB-ACTION-TIMEOUT');
   });
@@ -75,7 +75,7 @@ describe('relay-handlers · a delivered command no result came back for', () => 
 
     const result = await handlers.executeElementAction!('foo', {
       action: 'click',
-    } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+    });
 
     expect(result.error).toContain('SDK_DISCONNECTED');
     expect(result.error).toContain('timeoutMs');
@@ -95,9 +95,7 @@ describe('relay-handlers · a delivered command no result came back for', () => 
     relays.push(relay);
     relay.subscribeToCommands(() => undefined, 'tab-a');
     const handlers = createRelayHandlers(relay);
-    const request = { action: 'click' } as unknown as Parameters<
-      typeof handlers.executeElementAction
-    >[1];
+    const request = { action: 'click' };
 
     const first = handlers.executeElementAction!('foo', request);
     await new Promise((r) => setTimeout(r, 20));
@@ -122,7 +120,7 @@ describe('relay-handlers · a delivered command no result came back for', () => 
 
     const result = await handlers.executeElementAction!('foo', {
       action: 'click',
-    } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+    });
 
     expect(result.code).toBe('UB-ACTION-TIMEOUT');
     expect(result.error).toContain('The browser did not respond in time');

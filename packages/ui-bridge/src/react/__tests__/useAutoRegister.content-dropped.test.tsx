@@ -14,6 +14,7 @@ import { render, cleanup } from '@testing-library/react';
 import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 import { waitForScan } from './scan-wait';
 
 let mockBridge: UIBridgeContextValue | null = null;
@@ -63,7 +64,7 @@ describe('useAutoRegister: content rows a cap refused', () => {
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
       x: 0,
       y: 0,

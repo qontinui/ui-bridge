@@ -18,8 +18,9 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
-import { resetGlobalRegistry, getGlobalRegistry } from '../core/registry';
+import { createHandlers } from './handlers';
+import { makeRegistryLike } from './__fixtures__/registry-like';
+import { resetGlobalRegistry } from '../core/registry';
 import type { StructuredFailureInfo } from '../ai/types';
 
 beforeAll(() => {
@@ -30,18 +31,6 @@ beforeAll(() => {
     });
   }
 });
-
-function makeRegistryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    getComponentState: (id) => reg.getComponentState?.(id) ?? null,
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
 
 function makeActionExecutor() {
   // The executor should NOT be called when the failure carries an

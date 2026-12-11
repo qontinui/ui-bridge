@@ -27,7 +27,8 @@ import * as resourceStatusModule from './resource-status';
 
 const STORAGE_KEY = 'qontinui-ui-bridge:resource-status:v1';
 
-type Entry = Record<string, unknown>;
+/** A timing entry: the `PerformanceEntry` members plus the resource-timing fields the capture reads. */
+type Entry = PerformanceEntry & Record<string, unknown>;
 type Callback = (list: { getEntries(): PerformanceEntry[] }) => void;
 
 class FakePerformanceObserver {
@@ -50,7 +51,7 @@ class FakePerformanceObserver {
       queueMicrotask(() => {
         const due = this.pending.splice(0);
         if (due.length > 0 && FakePerformanceObserver.live.has(this)) {
-          this.callback({ getEntries: () => due as unknown as PerformanceEntry[] });
+          this.callback({ getEntries: () => due });
         }
       });
     }
@@ -59,7 +60,7 @@ class FakePerformanceObserver {
     FakePerformanceObserver.live.delete(this);
   }
   takeRecords(): PerformanceEntry[] {
-    return this.pending.splice(0) as unknown as PerformanceEntry[];
+    return this.pending.splice(0);
   }
   /**
    * Record entries the browser has not dispatched yet: they reach observers
@@ -73,7 +74,7 @@ class FakePerformanceObserver {
       queueMicrotask(() => {
         const due = obs.pending.splice(0);
         if (due.length > 0 && FakePerformanceObserver.live.has(obs)) {
-          obs.callback({ getEntries: () => due as unknown as PerformanceEntry[] });
+          obs.callback({ getEntries: () => due });
         }
       });
     }
@@ -82,8 +83,7 @@ class FakePerformanceObserver {
   static record(type: string, entries: Entry[]): void {
     (FakePerformanceObserver.buffers[type] ??= []).push(...entries);
     for (const obs of FakePerformanceObserver.live) {
-      if (obs.type === type)
-        obs.callback({ getEntries: () => entries as unknown as PerformanceEntry[] });
+      if (obs.type === type) obs.callback({ getEntries: () => entries });
     }
   }
 }
@@ -96,6 +96,7 @@ function resourceEntry(name: string, responseStatus: unknown, initiatorType = 'f
     startTime: 10,
     duration: 5,
     responseEnd: 15,
+    toJSON: () => ({}),
   };
   if (responseStatus !== undefined) entry.responseStatus = responseStatus;
   return entry;
@@ -215,9 +216,9 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const c of installed.splice(0)) c.uninstall();
-  delete (document as unknown as { referrer?: unknown }).referrer;
+  Reflect.deleteProperty(document, 'referrer');
   vi.unstubAllGlobals();
-  delete (performance as unknown as { getEntriesByType?: unknown }).getEntriesByType;
+  Reflect.deleteProperty(performance, 'getEntriesByType');
   sessionStorage.clear();
 });
 
@@ -1411,6 +1412,7 @@ describe('resource-status capture', () => {
         startTime: 0,
         duration: 40,
         responseEnd: 30,
+        toJSON: () => ({}),
       },
     ];
     const capture = install();
@@ -1588,7 +1590,7 @@ describe('resource-status classification', () => {
       getSince: () => [{ ...covered, timestamp: now }],
       getRecent: () => [],
       getByType: () => [],
-    } as unknown as Parameters<typeof computeHealthReport>[0]);
+    });
     expect(report.breakdown).toEqual({ crashes: 0, errors: 0, warnings: 0 });
     const assessor = new ErrorImpactAssessor({
       captureUIState: () => ({ elementCount: 0, visibleElements: [], url: '' }) as never,
@@ -1607,7 +1609,7 @@ describe('resource-status classification', () => {
       getSince: () => [{ ...carried, timestamp: Date.now() }],
       getRecent: () => [],
       getByType: () => [],
-    } as unknown as Parameters<typeof computeHealthReport>[0]);
+    });
     // A carried 503 is demoted one step: a warning.
     expect(report.breakdown).toEqual({ crashes: 0, errors: 0, warnings: 1 });
     const critical = { ...carried, resourceUrl: 'https://app.example.com/api/v1/auth/login' };

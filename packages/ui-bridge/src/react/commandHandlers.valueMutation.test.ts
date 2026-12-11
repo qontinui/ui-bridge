@@ -67,11 +67,13 @@ describe('relay value mutation → focus lifecycle', () => {
     const { el, events } = registerInput('vm-type');
 
     let onChangeFired = false;
-    (el as unknown as Record<string, unknown>)['__reactProps$test'] = {
-      onChange: () => {
-        onChangeFired = true;
+    Object.assign(el, {
+      __reactProps$test: {
+        onChange: () => {
+          onChangeFired = true;
+        },
       },
-    };
+    });
 
     const result = (await executeCommand(
       'executeElementAction',
@@ -90,11 +92,13 @@ describe('relay value mutation → focus lifecycle', () => {
     const { el, events } = registerInput('vm-setvalue', 'old');
 
     let onChangeFired = false;
-    (el as unknown as Record<string, unknown>)['__reactProps$test'] = {
-      onChange: () => {
-        onChangeFired = true;
+    Object.assign(el, {
+      __reactProps$test: {
+        onChange: () => {
+          onChangeFired = true;
+        },
       },
-    };
+    });
 
     const result = (await executeCommand(
       'executeElementAction',
@@ -113,11 +117,13 @@ describe('relay value mutation → focus lifecycle', () => {
     const { el, events } = registerInput('vm-clear', 'remove me');
 
     let onChangeFired = false;
-    (el as unknown as Record<string, unknown>)['__reactProps$test'] = {
-      onChange: () => {
-        onChangeFired = true;
+    Object.assign(el, {
+      __reactProps$test: {
+        onChange: () => {
+          onChangeFired = true;
+        },
       },
-    };
+    });
 
     const result = (await executeCommand(
       'executeElementAction',

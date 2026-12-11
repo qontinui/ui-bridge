@@ -13,6 +13,7 @@ import { createRoot } from 'react-dom/client';
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { NativeUIBridgeRegistry } from '../core/registry';
 import { createNativeActionExecutor } from '../control/action-executor';
+import { readActEnvironment, writeActEnvironment } from './__fixtures__/act-environment';
 
 let registry = new NativeUIBridgeRegistry();
 
@@ -23,14 +24,13 @@ vi.mock('./UIBridgeNativeProvider', () => ({
 // Imported AFTER the mock declaration so the hook picks it up.
 const { useUIComponent } = await import('./useUIComponent');
 
-const g = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let savedAct: boolean | undefined;
+let savedAct: unknown;
 beforeAll(() => {
-  savedAct = g.IS_REACT_ACT_ENVIRONMENT;
-  g.IS_REACT_ACT_ENVIRONMENT = false;
+  savedAct = readActEnvironment();
+  writeActEnvironment(false);
 });
 afterAll(() => {
-  g.IS_REACT_ACT_ENVIRONMENT = savedAct;
+  writeActEnvironment(savedAct);
 });
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 50));

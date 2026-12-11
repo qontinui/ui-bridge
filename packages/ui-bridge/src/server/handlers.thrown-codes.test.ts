@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 
@@ -16,7 +16,7 @@ async function codeWhenExecutorThrows(thrown: unknown): Promise<string | undefin
       throw thrown;
     },
   };
-  const handlers = createHandlers(registry as unknown as RegistryLike, executor as never);
+  const handlers = createHandlers(registry, executor as never);
   const result = await handlers.executeElementAction('el', { action: 'click' });
   expect(result.success).toBe(false);
   return result.code;
@@ -53,7 +53,7 @@ describe('executeElementAction thrown-error arm', () => {
         throw thrown;
       },
     };
-    const handlers = createHandlers(registry as unknown as RegistryLike, executor as never);
+    const handlers = createHandlers(registry, executor as never);
     const result = await handlers.executeElementAction('el', { action: 'click' });
     expect(result.success).toBe(false);
     expect(result.error).toBe(message);
@@ -68,10 +68,7 @@ describe('executeElementAction thrown-error arm', () => {
 describe('executeElementAction with the real executor', () => {
   it('an unregistered element answers UB-ELEM-NOT-FOUND (a returned failure, not a thrown message)', async () => {
     const registry = new UIBridgeRegistry();
-    const handlers = createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never
-    );
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
     const result = await handlers.executeElementAction('does-not-exist', { action: 'click' });
     expect(result.success).toBe(false);
     expect(result.code).toBe('UB-ELEM-NOT-FOUND');

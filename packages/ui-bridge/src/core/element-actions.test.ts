@@ -15,6 +15,7 @@ import { describe, it, expect } from 'vitest';
 import { serializeElementCustomActions } from './element-actions';
 import { serializeRegisteredElement } from './registry';
 import type { CustomAction, RegisteredElement } from './types';
+import { makeRegisteredElement } from './__fixtures__/element-builders';
 
 const noop = () => undefined;
 
@@ -99,8 +100,7 @@ describe('serializeElementCustomActions', () => {
   it('skips a nullish entry rather than advertising an undispatchable action', () => {
     const out = serializeElementCustomActions({
       real: customAction({ id: 'real' }),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      broken: undefined as any,
+      broken: undefined,
     });
     expect(out).toEqual([{ id: 'real' }]);
   });
@@ -130,18 +130,7 @@ describe('serializeElementCustomActions', () => {
 
 describe('serializeRegisteredElement custom-action projection', () => {
   function element(customActions?: Record<string, CustomAction>): RegisteredElement {
-    const node = document.createElement('button');
-    return {
-      id: 'el-1',
-      element: node,
-      type: 'button',
-      actions: ['click'],
-      customActions,
-      getState: () => ({ visible: true, enabled: true }),
-      getIdentifier: () => ({ id: 'el-1' }),
-      registeredAt: 0,
-      mounted: true,
-    } as unknown as RegisteredElement;
+    return makeRegisteredElement('el-1', document.createElement('button'), { customActions });
   }
 
   it('emits objects, not bare names', () => {

@@ -6,10 +6,11 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 import type { ActionDiffResult } from '../ai';
+import { readField } from './__fixtures__/read-field';
 
 beforeAll(() => {
   if (typeof document !== 'undefined' && !document.elementFromPoint) {
@@ -28,7 +29,7 @@ describe('direct executeWithDiff · timeline and declared states', () => {
   beforeEach(() => {
     registry = new UIBridgeRegistry();
     const executor = new DefaultActionExecutor(registry);
-    handlers = createHandlers(registry as unknown as RegistryLike, executor as never);
+    handlers = createHandlers(registry, executor as never);
     container = document.createElement('div');
     document.body.appendChild(container);
     registry.registerState({ id: 'saved-toast', name: 'Saved toast', elements: [] });
@@ -124,10 +125,10 @@ describe('direct executeWithDiff · timeline and declared states', () => {
         withinMs: 10_000,
       } as never);
       expect(withTimeline.success).toBe(true);
-      expect((withTimeline.data as unknown as { success?: unknown }).success).toBe(true);
-      const timeline = (withTimeline.data as unknown as { timeline: ActionDiffResult['timeline'] })
-        .timeline!;
-      expect(timeline.summary.expectedStates[0]).toMatchObject({
+      expect(withTimeline.data?.success).toBe(true);
+      expect(
+        readField(withTimeline.data, 'timeline', 'summary', 'expectedStates', 0)
+      ).toMatchObject({
         stateId: 'saved-toast',
         outcome: { status: 'measured', value: { enteredAtMs: expect.any(Number) } },
       });
@@ -139,7 +140,7 @@ describe('direct executeWithDiff · timeline and declared states', () => {
         timeline: false,
       } as never);
       expect(without.success).toBe(true);
-      expect((without.data as unknown as { timeline?: unknown }).timeline).toBeUndefined();
+      expect(readField(without.data, 'timeline')).toBeUndefined();
     }, 30_000);
 
     it('a FAILED action is an outer failure, the merged diff result kept under data', async () => {
@@ -152,16 +153,10 @@ describe('direct executeWithDiff · timeline and declared states', () => {
       expect(result.success).toBe(false);
       expect(String(result.error).length).toBeGreaterThan(0);
       expect(typeof result.code).toBe('string');
-      const data = result.data as unknown as {
-        success: boolean;
-        actionSuccess: boolean;
-        timeline?: unknown;
-        diff?: unknown;
-      };
-      expect(data.success).toBe(false);
-      expect(data.actionSuccess).toBe(false);
-      expect(data.diff).toBeDefined();
-      expect(data.timeline).toBeDefined();
+      expect(result.data?.success).toBe(false);
+      expect(readField(result.data, 'actionSuccess')).toBe(false);
+      expect(readField(result.data, 'diff')).toBeDefined();
+      expect(readField(result.data, 'timeline')).toBeDefined();
     }, 30_000);
 
     it('plain aiExecute (no withDiff): a FAILED action is an outer failure, the response under data', async () => {
@@ -171,21 +166,18 @@ describe('direct executeWithDiff · timeline and declared states', () => {
       expect(failed.success).toBe(false);
       expect(String(failed.error).length).toBeGreaterThan(0);
       expect(typeof failed.code).toBe('string');
-      expect((failed.data as unknown as { success: boolean }).success).toBe(false);
+      expect(failed.data?.success).toBe(false);
 
       const ok = await handlers.aiExecute!({ instruction: 'click Publish' } as never);
       expect(ok.success).toBe(true);
-      expect((ok.data as unknown as { success: boolean }).success).toBe(true);
+      expect(ok.data?.success).toBe(true);
     }, 30_000);
   });
 });
 
 it('createHandlers inline: executeWithDiff answers an Observation-shaped timeline summary by default, and an expectStates miss is notEnteredWithinMs', async () => {
   const registry = new UIBridgeRegistry();
-  const handlers = createHandlers(
-    registry as unknown as RegistryLike,
-    new DefaultActionExecutor(registry) as never
-  );
+  const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
   const host = document.createElement('div');
   document.body.appendChild(host);
   registry.registerState({ id: 'saved-toast', name: 'Saved toast', elements: [] });

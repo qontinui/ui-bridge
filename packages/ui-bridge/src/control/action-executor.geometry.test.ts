@@ -425,15 +425,8 @@ describe('DefaultActionExecutor — geometry-backed elements', () => {
       registry.registerElement('scene-canvas', host, {});
       registry.registerElement('plot-s', host, { geometry: () => reading() });
 
-      const snap = (
-        executor as unknown as {
-          captureUIStateSnapshot(): {
-            elementIds: Set<string>;
-            disabledIds: Set<string>;
-            errorBoundaryElements: Set<string>;
-          };
-        }
-      ).captureUIStateSnapshot();
+      // Element access reaches the private reader without widening the executor's type.
+      const snap = executor['captureUIStateSnapshot']();
 
       expect([...snap.elementIds].sort()).toEqual(['plot-s', 'scene-canvas']);
       expect([...snap.disabledIds]).toEqual(['scene-canvas']);

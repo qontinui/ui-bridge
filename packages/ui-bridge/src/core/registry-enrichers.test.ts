@@ -10,6 +10,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { UIBridgeRegistry } from './registry';
+import { readField } from '../server/__fixtures__/read-field';
 import type { BridgeSnapshot, SnapshotEnricher, SnapshotEnrichers } from './types';
 import type { SnapshotPageContext } from '../navigation/types';
 import type { SnapshotModalContext } from '../modal/types';
@@ -285,7 +286,7 @@ describe.each([['createSnapshot', 'sync'] as const, ['createSnapshotAsync', 'asy
       const dispose = registry.registerSnapshotEnricher('runner-tabs', fn);
 
       let snap = await takeSnapshot(registry, method);
-      expect((snap as unknown as { runnerTabs?: { active: string } }).runnerTabs).toEqual({
+      expect(readField(snap, 'runnerTabs')).toEqual({
         active: 'tab-terminal',
       });
       expect(fn).toHaveBeenCalledTimes(1);
@@ -293,7 +294,7 @@ describe.each([['createSnapshot', 'sync'] as const, ['createSnapshotAsync', 'asy
       dispose();
 
       snap = await takeSnapshot(registry, method);
-      expect((snap as unknown as { runnerTabs?: unknown }).runnerTabs).toBeUndefined();
+      expect(readField(snap, 'runnerTabs')).toBeUndefined();
     });
 
     it('unregisterSnapshotEnricher removes the named enricher', async () => {
@@ -301,12 +302,12 @@ describe.each([['createSnapshot', 'sync'] as const, ['createSnapshotAsync', 'asy
       registry.registerSnapshotEnricher('runner-tabs', () => ({ runnerTabs: { x: 1 } }));
 
       let snap = await takeSnapshot(registry, method);
-      expect((snap as unknown as { runnerTabs?: unknown }).runnerTabs).toBeDefined();
+      expect(readField(snap, 'runnerTabs')).toBeDefined();
 
       registry.unregisterSnapshotEnricher('runner-tabs');
 
       snap = await takeSnapshot(registry, method);
-      expect((snap as unknown as { runnerTabs?: unknown }).runnerTabs).toBeUndefined();
+      expect(readField(snap, 'runnerTabs')).toBeUndefined();
     });
 
     it('passes elements + getActiveTab + snapshotSoFar to custom enrichers', async () => {
@@ -352,7 +353,7 @@ describe.each([['createSnapshot', 'sync'] as const, ['createSnapshotAsync', 'asy
 
       const snap = await takeSnapshot(registry, method);
 
-      expect((snap as unknown as { goodField?: number }).goodField).toBe(42);
+      expect(readField(snap, 'goodField')).toBe(42);
       expect(warnSpy).toHaveBeenCalled();
 
       warnSpy.mockRestore();
@@ -360,8 +361,9 @@ describe.each([['createSnapshot', 'sync'] as const, ['createSnapshotAsync', 'asy
 
     it('ignores non-object returns from custom enrichers', async () => {
       const registry = new UIBridgeRegistry();
-      // Returning a non-object (here typed-cast through unknown) shouldn't crash
-      // and shouldn't merge anything onto the snapshot.
+      // Returning a non-object shouldn't crash and shouldn't merge anything onto
+      // the snapshot.
+      // type-boundary: the subject is an enricher returning null, which `SnapshotEnricher` forbids
       registry.registerSnapshotEnricher('noop', () => null as unknown as Record<string, unknown>);
 
       const snap = await takeSnapshot(registry, method);

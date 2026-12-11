@@ -21,7 +21,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { getGlobalRegistry, type UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from './action-executor';
-import { createHandlers, type RegistryLike } from '../server/handlers';
+import { createHandlers } from '../server/handlers';
 import { createRelayHandlers } from '../server/relay-handlers';
 import { CommandRelay } from '../server/command-relay';
 import { NoLiveAnswer } from '../server/live-answer';
@@ -66,10 +66,7 @@ const ARMS: Record<string, (req: FindRequest) => Promise<ArmAnswer>> = {
   },
   async server(req) {
     const registry = getGlobalRegistry();
-    const handlers = createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never
-    );
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
     const res = await handlers.find({ ...req, skipSettle: true });
     return res.success
       ? {
@@ -171,6 +168,7 @@ function buildPage(registry: UIBridgeRegistry): void {
   svg.setAttribute('viewBox', '0 0 10 10');
   stubBox(svg, 200, 100);
   document.body.appendChild(svg);
+  // type-boundary: the subject is an inline <svg> registered as media; the registry's element parameter admits only HTMLElement
   registerMedia(registry, 'chart', svg as unknown as HTMLElement, 'Chart');
 
   const video = document.createElement('video');

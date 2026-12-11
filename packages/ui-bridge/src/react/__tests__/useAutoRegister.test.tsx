@@ -18,20 +18,13 @@ import { render, cleanup } from '@testing-library/react';
 import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 import { waitForScan } from './scan-wait';
 
-// Build a minimal-but-realistic bridge context: the hook only needs
-// `registry`, plus optional `relationshipTracker`/`dragDropDetector`
-// that it guards with `?.`. We pass those as `undefined` so the no-op
-// branches run.
+// A full bridge context over the test's registry: the hook reads only
+// `registry`, and the rest are real, uninstalled pieces.
 function createMockBridge(registry: UIBridgeRegistry): UIBridgeContextValue {
-  return {
-    registry,
-    // The guarded paths in useAutoRegister short-circuit when these are
-    // absent — perfect for a focused scanner test.
-    relationshipTracker: undefined,
-    dragDropDetector: undefined,
-  } as unknown as UIBridgeContextValue;
+  return makeUIBridgeContextValue({ registry });
 }
 
 // Mock UIBridgeProvider so the hook picks up our registry without needing

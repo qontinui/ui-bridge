@@ -15,7 +15,7 @@ describe('find text predicate over a null text field', () => {
       id: 'r1',
       state: { textContent: null },
       textContent: 'Order total',
-    } as unknown as FindFilterableElement;
+    } as unknown as FindFilterableElement; // type-boundary: the subject is a null text field, which the row type forbids
     expect(applyCanonicalFindFilter([row], { text: 'order' })).toEqual([row]);
   });
 
@@ -26,7 +26,7 @@ describe('find text predicate over a null text field', () => {
       id: 'r2',
       textContent: null,
       element: document.getElementById('n'),
-    } as unknown as FindFilterableElement;
+    } as unknown as FindFilterableElement; // type-boundary: the subject is a null text field, which the row type forbids
     expect(applyCanonicalFindFilter([row], { text: 'order' })).toEqual([row]);
     expect(applyCanonicalFindFilter([row], { text: 'SECRET-null-1' })).toEqual([]);
   });

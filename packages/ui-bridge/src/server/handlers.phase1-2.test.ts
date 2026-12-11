@@ -10,7 +10,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
-import { buildComponentNotFoundError, createHandlers, type RegistryLike } from './handlers';
+import { buildComponentNotFoundError, createHandlers } from './handlers';
+import { makeRegistryLike } from './__fixtures__/registry-like';
 import { resetGlobalRegistry, getGlobalRegistry } from '../core/registry';
 
 // jsdom doesn't ship `document.elementFromPoint` — the registry's visibility
@@ -81,22 +82,6 @@ describe('buildComponentNotFoundError (Phase 1.1)', () => {
     expect(msg).not.toContain('registered on route');
   });
 });
-
-// ---------------------------------------------------------------------------
-// Helpers — minimal registry adapter for end-to-end handler tests.
-// ---------------------------------------------------------------------------
-
-function makeRegistryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    getComponentState: (id) => reg.getComponentState?.(id) ?? null,
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
 
 function makeActionExecutor() {
   return {
@@ -198,7 +183,7 @@ describe('getStateSummary (Phase 1.3)', () => {
     // detector wires itself in.
     reg.registerSnapshotEnricher('test-modal', () => ({
       modalStack: {
-        modals: [{ id: 'm1' } as unknown as never],
+        modals: [{ id: 'm1' }],
         hasBlockingModal: true,
         count: 1,
       },
@@ -266,6 +251,8 @@ describe('expectElement (Phase 2.1)', () => {
   it('rejects unknown predicate states with VALIDATION_ERROR', async () => {
     const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
     const resp = await handlers.expectElement('save-btn', {
+      // type-boundary: the subject is a predicate state the type forbids; the
+      // directive is itself the assertion that it does not compile.
       // @ts-expect-error — intentionally invalid value.
       state: 'selected',
     });
@@ -280,6 +267,8 @@ describe('expectElement (Phase 2.1)', () => {
     const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
     const resp = await handlers.expectElement(
       'save-btn',
+      // type-boundary: the subject is a request missing a required field; the
+      // directive is itself the assertion that it does not compile.
       // @ts-expect-error — intentionally missing required field.
       {}
     );

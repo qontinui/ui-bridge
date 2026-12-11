@@ -24,6 +24,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import type { UIState } from '../core/types';
 import type { UIBridgeContextValue } from './UIBridgeProvider';
+import { makeUIBridgeContextValue } from './__fixtures__/bridge-context';
 import { outsideAct } from './__tests__/outside-act';
 
 // The relay client the hook starts, captured rather than run: these cases read
@@ -84,6 +85,13 @@ import {
 
 type Hook = UseCommandRelayOptions['authHeader'];
 
+/**
+ * A hook returning `value`, whatever its type. The runtime-tolerance cases feed
+ * the resolver a hook that returns a non-string, which is their subject.
+ */
+// type-boundary: the subject is a consumer hook returning a value its declared return type forbids (a number, an object)
+const untyped = (value: unknown) => (() => value) as Hook;
+
 describe('resolveAuthToken', () => {
   it('returns null when no hook is supplied', () => {
     expect(resolveAuthToken(undefined)).toBe(null);
@@ -107,10 +115,8 @@ describe('resolveAuthToken', () => {
   it('returns null when the hook returns a non-string (defensive)', () => {
     // The hook signature says `string | null | undefined`, but a consumer
     // could pass a buggy implementation. Don't crash; treat as no token.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect(resolveAuthToken((() => 42 as any) as Hook)).toBe(null);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect(resolveAuthToken((() => ({}) as any) as Hook)).toBe(null);
+    expect(resolveAuthToken(untyped(42))).toBe(null);
+    expect(resolveAuthToken(untyped({}))).toBe(null);
   });
 
   it('returns null when the hook throws (defensive)', () => {
@@ -246,8 +252,8 @@ describe('useCommandRelay hands the relay the COMMITTED hooks, outside act', () 
     committedRegistry.registerState({ id: 'committed-state', name: 'Committed', elements: [] });
     const abandonedRegistry = new UIBridgeRegistry();
     abandonedRegistry.registerState({ id: 'abandoned-state', name: 'Abandoned', elements: [] });
-    const committedBridge = { registry: committedRegistry } as unknown as UIBridgeContextValue;
-    const abandonedBridge = { registry: abandonedRegistry } as unknown as UIBridgeContextValue;
+    const committedBridge = makeUIBridgeContextValue({ registry: committedRegistry });
+    const abandonedBridge = makeUIBridgeContextValue({ registry: abandonedRegistry });
     const stateIds = async () => {
       const states = (await relay.configs[0].execute('getStates', {})) as UIState[];
       return states.map((state) => state.id);

@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { executeCommand, type BridgeAccess } from './commandHandlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import type { ElementType } from '../core/types';
-import { createHandlers, type RegistryLike } from '../server/handlers';
+import { createHandlers } from '../server/handlers';
 import { createRelayHandlers } from '../server/relay-handlers';
 import { CommandRelay } from '../server/command-relay';
 import { DefaultActionExecutor } from '../control/action-executor';
@@ -42,14 +42,34 @@ const emptyBridge: BridgeAccess = {
 
 const VIEWPORT = { width: 1280, height: 800 };
 
+/** A tenant style guide with no tokens and no rules, declaring `qualityContexts`. */
+function tenantGuide(qualityContexts: Record<string, QualityContext>): StyleGuideConfig {
+  return {
+    version: '1',
+    name: 'tenant guide',
+    tokens: {
+      colors: {},
+      typography: {
+        fontFamilies: {},
+        fontSizes: {},
+        fontWeights: {},
+        lineHeights: {},
+        letterSpacings: {},
+      },
+      spacing: {},
+      borderRadius: {},
+      shadows: {},
+      breakpoints: {},
+    },
+    rules: [],
+    qualityContexts,
+  };
+}
+
 function serverHandlers(): ReturnType<typeof createHandlers> {
   const registry = getGlobalRegistry();
   // No idle detector: its debounced DOM scans would outlive this file's jsdom.
-  return createHandlers(
-    registry as unknown as RegistryLike,
-    new DefaultActionExecutor(registry) as never,
-    { idleDetection: false }
-  );
+  return createHandlers(registry, new DefaultActionExecutor(registry), { idleDetection: false });
 }
 
 /**
@@ -192,12 +212,7 @@ describe('/design/evaluate family · relay and server answer with one model', ()
         contentOverflow: { enabled: false, weight: 0, thresholds: { good: 80, warning: 50 } },
       },
     };
-    const guide = {
-      version: '1',
-      name: 'tenant guide',
-      rules: [],
-      qualityContexts: { brand },
-    } as unknown as StyleGuideConfig;
+    const guide = tenantGuide({ brand });
     const server = serverHandlers();
     const relay = relayHandlers();
     await server.loadStyleGuide({ guide });
@@ -221,12 +236,7 @@ describe('/design/evaluate family · relay and server answer with one model', ()
         contentOverflow: { enabled: true, weight: 1, thresholds: { good: 150, warning: 50 } },
       },
     };
-    const guide = {
-      version: '1',
-      name: 'tenant guide',
-      rules: [],
-      qualityContexts: { broken },
-    } as unknown as StyleGuideConfig;
+    const guide = tenantGuide({ broken });
     const server = serverHandlers();
     const relay = relayHandlers();
     await server.loadStyleGuide({ guide });
@@ -245,10 +255,9 @@ describe('/design/evaluate family · relay and server answer with one model', ()
   });
 
   it('evaluateQuality: a declared context that is null or has no metrics is a request error on both', async () => {
+    // type-boundary: the subject is a loaded guide whose declared contexts the type forbids (a null context, one with no metrics)
     const guide = {
-      version: '1',
-      name: 'tenant guide',
-      rules: [],
+      ...tenantGuide({}),
       qualityContexts: { nothing: null, bare: { name: 'bare', description: '' } },
     } as unknown as StyleGuideConfig;
     const server = serverHandlers();

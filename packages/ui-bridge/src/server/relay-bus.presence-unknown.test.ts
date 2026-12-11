@@ -6,19 +6,16 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { RedisRelayBus } from './relay-bus';
+import type { RedisRelayBus } from './relay-bus';
+import { fakeRedisLike, redisRelayBusOver } from './__fixtures__/redis-relay-bus';
 
 /** A bus over a client whose holder set has `live` unexpired entries, `own` being this one's score. */
 function busOver(read: () => Promise<{ live: number; own: string | null }>): RedisRelayBus {
-  const client = {
+  const client = fakeRedisLike({
     zcount: async () => (await read()).live,
     zscore: async () => (await read()).own,
-    on: () => {},
-    publish: () => {},
-    subscribe: () => {},
-  };
-  const Ctor = RedisRelayBus as unknown as new (pub: unknown, sub: unknown) => RedisRelayBus;
-  return new Ctor(client, client);
+  });
+  return redisRelayBusOver(client, client);
 }
 
 describe('RedisRelayBus · holdsElsewhere', () => {

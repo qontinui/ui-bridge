@@ -5,7 +5,8 @@
  * pins that), but a test that type-checks THROUGH an escape pins nothing about
  * the type it escapes: when the production type drifts, the cast keeps
  * compiling and the drift is invisible. This file counts those escapes in every
- * `src/**\/*.test.ts(x)` and `src/**\/*.test-d.ts` file, with the TypeScript
+ * `src/**\/*.test.ts(x)` and `src/**\/*.test-d.ts` file — and every helper
+ * module under a `__tests__/` or `__fixtures__/` directory — with the TypeScript
  * compiler API rather than a regex (so prose and string literals never count,
  * and an `any` written as `Array<any>` always does). Three categories:
  *
@@ -38,20 +39,19 @@
  * (`core/__fixtures__/`, `control/__fixtures__/`, `server/__fixtures__/`).
  *
  * The assertions:
- * - every file's unmarked counts EXACTLY equal its `ESCAPE_BUDGET` entry, so a
- *   new escape is a red test and a removed one must be recorded here;
- * - the budget's total is at most `UNMARKED_CEILING`;
- * - the marked count per category is at most `BOUNDARY_CEILING`;
- * - every file named in `ESCAPE_BUDGET` exists;
+ * - no file holds an unmarked escape — every escape is removed or is a marked
+ *   boundary, so a new unmarked escape is a red test;
+ * - the marked count per category EXACTLY equals `BOUNDARY_CEILING`, so a new
+ *   boundary is a reviewed edit there and a removed one must be recorded;
  * - no comment in a test file carries a `type-boundary:` with an empty reason.
  *
- * Plan `2026-12-07-ui-bridge-test-escape-census-to-zero` (Phase 1 arms it;
- * later phases shrink it to zero).
+ * Plan `2026-12-07-ui-bridge-test-escape-census-to-zero` (Phase 1 armed it
+ * with a per-file budget; Phases 2-5 drove that budget to zero and deleted it).
  */
 
 import { describe, it, expect } from 'vitest';
 import ts from 'typescript';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -63,247 +63,13 @@ type Category = (typeof CATEGORIES)[number];
 type Counts = Partial<Record<Category, number>>;
 
 /**
- * Unmarked escapes per test file. FROZEN: an entry only ever shrinks, and an
- * entry (or a category inside one) that reaches zero is DELETED. A new escape
- * is never budgeted here — remove it, or, if it is a genuine boundary, mark it
- * with `type-boundary: <reason>` (and raise `BOUNDARY_CEILING` in the same
- * reviewed edit).
+ * Marked (kept) boundaries per category, package-wide, EXACTLY. A new boundary
+ * is a reviewed edit here; removing one lowers its count here.
  */
-const ESCAPE_BUDGET: Record<string, Counts> = {
-  'src/control/__tests__/component-action-signature.phase5.test.ts': { doubleCast: 1 },
-  'src/control/__tests__/effect-covered-by.test.ts': { doubleCast: 3 },
-  'src/control/__tests__/explicit-role-reads.test.ts': { doubleCast: 1 },
-  'src/control/action-executor.forced-hover.test.ts': { doubleCast: 3, any: 1 },
-  'src/control/action-executor.geometry.test.ts': { doubleCast: 1 },
-  'src/control/action-executor.redaction.test.ts': { doubleCast: 1 },
-  'src/control/action-executor.test.ts': { doubleCast: 5 },
-  'src/control/action-invocation.remediation.test.ts': { doubleCast: 7 },
-  'src/control/actionVocabulary.test.ts': { doubleCast: 1 },
-  'src/control/component-capture.test.tsx': { doubleCast: 1 },
-  'src/control/component-effect-verification.phase5.test.ts': { doubleCast: 1 },
-  'src/control/control-batch.test.ts': { directive: 1 },
-  'src/control/effect-uncapped-containment.integration.test.ts': { doubleCast: 2 },
-  'src/control/extract-react-state.test.ts': { doubleCast: 2 },
-  'src/control/failure-details.phase1.test.ts': { doubleCast: 4 },
-  'src/control/find-media-arms.test.ts': { doubleCast: 2 },
-  'src/control/find-payload-custom-actions.test.ts': { doubleCast: 15 },
-  'src/control/find-payload-mount-identity.test.ts': { doubleCast: 1 },
-  'src/control/forced-hover.smoke.test.ts': { doubleCast: 6, any: 1 },
-  'src/control/forced-hover.test.ts': { doubleCast: 2 },
-  'src/control/media-override.test.ts': { doubleCast: 1 },
-  'src/control/scroll-visibility.test.ts': { doubleCast: 1 },
-  'src/control/text-visibility.arming.test.ts': { doubleCast: 1 },
-  'src/control/text-visibility.test.ts': { doubleCast: 4 },
-  'src/control/value-mutation.test.ts': { doubleCast: 2 },
-  'src/core/__tests__/a11y.interaction-blockers.test.ts': { doubleCast: 2 },
-  'src/core/__tests__/page-canvas.test.ts': { doubleCast: 1 },
-  'src/core/composed-tree.effective-opacity.test.ts': { directive: 1 },
-  'src/core/element-actions.test.ts': { doubleCast: 1, any: 1 },
-  'src/core/element-kind.naming.test.ts': { doubleCast: 2 },
-  'src/core/element-kind.oracle.test.ts': { doubleCast: 3 },
-  'src/core/element-projection.smoke.test.ts': { any: 1 },
-  'src/core/element-projection.test.ts': { doubleCast: 2 },
-  'src/core/find-filter.hit-test-cost.test.ts': { doubleCast: 1 },
-  'src/core/find-filter.media.test.ts': { doubleCast: 1 },
-  'src/core/find-filter.null-text.test.ts': { doubleCast: 2 },
-  'src/core/find-filter.row-role.test.ts': { doubleCast: 1 },
-  'src/core/find-filter.test.ts': { doubleCast: 4 },
-  'src/core/find-filter.text-oracle.redaction.test.ts': { doubleCast: 1 },
-  'src/core/geometry-element.readers.test.ts': { doubleCast: 3 },
-  'src/core/geometry-entity-state.test.ts': { doubleCast: 3 },
-  'src/core/inspector-panel.observers.test.ts': { doubleCast: 1 },
-  'src/core/key-events.legacy-keycode.test.ts': { doubleCast: 1 },
-  'src/core/media-capture.boundary-below.redaction.test.ts': { doubleCast: 2 },
-  'src/core/media-redaction.paths.test.ts': { doubleCast: 3 },
-  'src/core/media-scrub.arming.test.ts': { doubleCast: 1 },
-  'src/core/navigation-url.test.ts': { doubleCast: 50 },
-  'src/core/param-gate.doors.test.ts': { doubleCast: 1 },
-  'src/core/registry-enrichers.test.ts': { doubleCast: 6 },
-  'src/core/registry.canonical-shape.test.ts': { doubleCast: 2 },
-  'src/core/registry.snapshot-identity.test.ts': { doubleCast: 1 },
-  'src/core/sdk-diagnostics.test.ts': { doubleCast: 2 },
-  'src/core/snapshot-signature.test.ts': { doubleCast: 1 },
-  'src/core/websocket-client.componentAction.test.ts': { doubleCast: 1 },
-  'src/debug/browser-capture.test.ts': { doubleCast: 4 },
-  'src/debug/captures/hmr.test.ts': { doubleCast: 1 },
-  'src/debug/captures/resource-status.arming.test.ts': { doubleCast: 1 },
-  'src/debug/captures/resource-status.test.ts': { doubleCast: 8 },
-  'src/debug/captures/retired-patch.test.ts': { doubleCast: 9 },
-  'src/debug/network-chain.test.ts': { any: 3 },
-  'src/density-snapshot.smoke.test.ts': { any: 1 },
-  'src/density/__tests__/capture-from-snapshot.test.ts': { doubleCast: 1 },
-  'src/density/__tests__/core-followups.test.ts': { doubleCast: 1 },
-  'src/density/__tests__/phase4-followups.test.ts': { doubleCast: 1 },
-  'src/density/__tests__/structure.test.ts': { doubleCast: 1 },
-  'src/idle/__tests__/idle-visibility-collapse.test.ts': { doubleCast: 1 },
-  'src/injected/bootstrap.capture.test.ts': { doubleCast: 10 },
-  'src/injected/control-batch.parity.test.ts': { doubleCast: 1 },
-  'src/injected/element-action-history.parity.test.ts': { doubleCast: 3 },
-  'src/injected/get-element.arming.test.ts': { doubleCast: 1 },
-  'src/injected/injected-case-fence.bootstrap.test.ts': { doubleCast: 4 },
-  'src/injected/injected-case-fence.test.ts': { doubleCast: 3 },
-  'src/injected/media-seed.arming.test.ts': { doubleCast: 2 },
-  'src/injected/navigation-verbs.arming.test.tsx': { doubleCast: 6 },
-  'src/injected/read-verbs.parity.test.ts': { doubleCast: 4 },
-  'src/injected/seed-registry.fade-in.smoke.test.ts': { doubleCast: 2 },
-  'src/injected/seed-registry.test.ts': { doubleCast: 2 },
-  'src/modal/__tests__/modal-detector.test.ts': { directive: 1 },
-  'src/native/control/action-invocation.remediation.test.ts': { doubleCast: 1 },
-  'src/native/react/__tests__/routePattern.test.ts': { doubleCast: 1 },
-  'src/native/react/useUIComponent.unregister-at-commit.test.tsx': { doubleCast: 1 },
-  'src/native/react/useUIElement.latest-at-commit.test.tsx': { doubleCast: 1 },
-  'src/native/react/useUIElement.unregister-at-commit.test.tsx': { doubleCast: 1 },
-  'src/react/UIBridgeProviderInit.version.test.ts': { doubleCast: 6 },
-  'src/react/__tests__/ir-primitives.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/routePatternFromParams.test.ts': { doubleCast: 1 },
-  'src/react/__tests__/useAutoRegister.ancestor-opacity.test.tsx': { doubleCast: 5 },
-  'src/react/__tests__/useAutoRegister.content-dropped.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useAutoRegister.content-duplicates.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useAutoRegister.explicit-role.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useAutoRegister.hidden-route.test.tsx': { doubleCast: 2 },
-  'src/react/__tests__/useAutoRegister.media.test.tsx': { doubleCast: 3 },
-  'src/react/__tests__/useAutoRegister.redaction.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useAutoRegister.registered-id.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useAutoRegister.rescan.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useAutoRegister.route-change-reset.test.tsx': { doubleCast: 2 },
-  'src/react/__tests__/useAutoRegister.route-change.test.tsx': { doubleCast: 4 },
-  'src/react/__tests__/useAutoRegister.skip-link.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useAutoRegister.stray-tracker.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useAutoRegister.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useAutoRegister.visibility-collapse.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useBuildIdWatcher.test.tsx': { doubleCast: 21 },
-  'src/react/__tests__/useKeyboardShortcuts.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/usePageContext.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useRouteAwareness.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useRouteAwareness.unmatched.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useUIComponent.unregister-at-commit.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useUIElement.custom-action-latest.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useUIElement.slot-id-ownership.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useUIElement.unregister-at-commit.test.tsx': { doubleCast: 2 },
-  'src/react/__tests__/useUIRelationship.test.tsx': { doubleCast: 1 },
-  'src/react/__tests__/useUndoRedo.test.tsx': { doubleCast: 2 },
-  'src/react/bbox-tracker.ownership.test.ts': { doubleCast: 2 },
-  'src/react/commandHandlers.assert.relay.test.ts': { doubleCast: 2 },
-  'src/react/commandHandlers.componentActionWhole.relay.test.ts': { doubleCast: 1 },
-  'src/react/commandHandlers.componentCapture.test.tsx': { doubleCast: 1 },
-  'src/react/commandHandlers.designCompare.test.ts': { doubleCast: 1 },
-  'src/react/commandHandlers.designEvaluate.test.ts': { doubleCast: 4 },
-  'src/react/commandHandlers.designInspect.test.ts': { doubleCast: 2 },
-  'src/react/commandHandlers.executeWithDiff.test.ts': { doubleCast: 6 },
-  'src/react/commandHandlers.geometry.test.ts': { doubleCast: 1 },
-  'src/react/commandHandlers.networkStubs.test.ts': { doubleCast: 1 },
-  'src/react/commandHandlers.pageHealth.test.ts': { doubleCast: 1 },
-  'src/react/commandHandlers.pageNavigate.test.ts': { doubleCast: 5, any: 1 },
-  'src/react/commandHandlers.semanticSearch.relay.test.ts': { doubleCast: 3 },
-  'src/react/commandHandlers.snapshot.test.ts': { doubleCast: 4 },
-  'src/react/commandHandlers.staleSnapshot.test.ts': { doubleCast: 1 },
-  'src/react/commandHandlers.styleInference.test.ts': { doubleCast: 1 },
-  'src/react/commandHandlers.undoRelay.test.ts': { doubleCast: 1 },
-  'src/react/commandHandlers.valueMutation.test.ts': { doubleCast: 3 },
-  'src/react/media-capture.test.ts': { doubleCast: 3 },
-  'src/react/media-provider.arming.test.tsx': { doubleCast: 2 },
-  'src/react/useCommandRelay.authHeader.test.ts': { doubleCast: 2, any: 2 },
-  'src/react/useCommandRelay.registrationMetadata.test.ts': { doubleCast: 1, any: 2 },
-  'src/react/useUIComponent.declarationFreshness.test.tsx': { doubleCast: 1 },
-  'src/recording/interaction-interceptor.test.ts': { doubleCast: 1 },
-  'src/recording/passive-capture.test.ts': { doubleCast: 3 },
-  'src/recording/session-manager.test.ts': { doubleCast: 1 },
-  'src/relay/relay-client.heartbeat-bounds.test.ts': { doubleCast: 3 },
-  'src/relay/relay-client.heartbeat-pacing.test.ts': { doubleCast: 1 },
-  'src/relay/relay-client.ownership-refusal.test.ts': { doubleCast: 3 },
-  'src/relay/relay-client.ping-heartbeat.test.ts': { doubleCast: 3 },
-  'src/relay/relay-client.reconnect-hysteresis.test.ts': { doubleCast: 3 },
-  'src/relay/relay-client.result-post.test.ts': { doubleCast: 2 },
-  'src/relay/relay-client.stream-lifecycle.test.ts': { doubleCast: 3 },
-  'src/relay/relay-client.tab-key.test.ts': { doubleCast: 1 },
-  'src/relay/result-post.test.ts': { doubleCast: 18 },
-  'src/scout-integration.test.ts': { doubleCast: 2 },
-  'src/server/caller-identity.probes.test.ts': { doubleCast: 1 },
-  'src/server/capabilities-listing.test.ts': { doubleCast: 1 },
-  'src/server/command-relay.destroy.test.ts': { doubleCast: 7 },
-  'src/server/command-relay.local-delivery.followups.test.ts': { doubleCast: 1 },
-  'src/server/command-relay.parked-slot.test.ts': { doubleCast: 3 },
-  'src/server/command-relay.tab-reported-failure.test.ts': { doubleCast: 1 },
-  'src/server/component-action-timeout.wire.test.ts': { doubleCast: 5 },
-  'src/server/dom-fallback.disabled-parity.test.ts': { doubleCast: 2 },
-  'src/server/effects-recent-route.test.ts': { doubleCast: 1 },
-  'src/server/element-projection.transports.test.ts': { doubleCast: 1 },
-  'src/server/express.body-limit.test.ts': { doubleCast: 2 },
-  'src/server/handlers.action-request-passthrough.test.ts': { doubleCast: 2 },
-  'src/server/handlers.capture-feed.test.ts': { doubleCast: 2 },
-  'src/server/handlers.capture-unavailable.test.ts': { doubleCast: 1 },
-  'src/server/handlers.control-batch.component-action-executor.test.ts': { doubleCast: 2 },
-  'src/server/handlers.control-elements-row-role.test.ts': { doubleCast: 2 },
-  'src/server/handlers.element-state-parity.arming.test.ts': { doubleCast: 1 },
-  'src/server/handlers.execute-with-diff-timeline.test.ts': { doubleCast: 8 },
-  'src/server/handlers.execute-with-diff-verdict.test.ts': { doubleCast: 2 },
-  'src/server/handlers.geometry.test.ts': { doubleCast: 4 },
-  'src/server/handlers.inner-failure-envelope.test.ts': { doubleCast: 3 },
-  'src/server/handlers.phase1-2.test.ts': { doubleCast: 1, directive: 2 },
-  'src/server/handlers.registry-label.redaction.test.ts': { doubleCast: 1 },
-  'src/server/handlers.style-inference-audit.test.ts': { doubleCast: 4 },
-  'src/server/handlers.style-inference-nodom.test.ts': { doubleCast: 1 },
-  'src/server/handlers.thrown-codes.test.ts': { doubleCast: 3 },
-  'src/server/handlers.wait-options.route.test.ts': { doubleCast: 2 },
-  'src/server/nextjs.heartbeat-fleet-registered.test.ts': { doubleCast: 1 },
-  'src/server/nextjs.malformed-body.test.ts': { doubleCast: 4 },
-  'src/server/nextjs.window-label.test.ts': { doubleCast: 1 },
-  'src/server/page-health.observation.test.ts': { doubleCast: 4 },
-  'src/server/page-keyboard-and-batch-read.test.ts': { doubleCast: 1 },
-  'src/server/per-user-tab-scoping.test.ts': { doubleCast: 2 },
-  'src/server/recovery-attempt.verdict.test.ts': { doubleCast: 1 },
-  'src/server/redaction-surface.guard-reach.test.ts': { doubleCast: 1 },
-  'src/server/relay-bus.presence-unknown.test.ts': { doubleCast: 1 },
-  'src/server/relay-bus.redaction.test.ts': { doubleCast: 1 },
-  'src/server/relay-bus.redis.test.ts': { doubleCast: 4, directive: 1 },
-  'src/server/relay-handlers.instrument-unavailable.test.ts': { doubleCast: 14 },
-  'src/server/relay-handlers.live-reads.test.ts': { doubleCast: 2 },
-  'src/server/relay-handlers.no-result-timeout.test.ts': { doubleCast: 5 },
-  'src/server/relay-handlers.per-user-scoping.test.ts': { doubleCast: 4 },
-  'src/server/relay-handlers.relay-destroyed.test.ts': { doubleCast: 1 },
-  'src/server/relay-handlers.timeout-kind.test.ts': { doubleCast: 1 },
-  'src/server/relay-instrument-unavailable.e2e.test.ts': { doubleCast: 2 },
-  'src/server/relay-per-tab-routing.test.ts': { doubleCast: 8 },
-  'src/server/relay-scoping.ratchet.test.ts': { doubleCast: 2 },
-  'src/server/relay-shared-state.probes.test.ts': { doubleCast: 2 },
-  'src/server/relay-sse-failure-verdict.test.ts': { doubleCast: 1 },
-  'src/server/relay-tab-pin.ratchet.test.ts': { doubleCast: 1 },
-  'src/server/relay-transport-liveness.test.ts': { doubleCast: 1 },
-  'src/server/reserved-caller.query-sweep.test.ts': { doubleCast: 1 },
-  'src/server/route-arguments.in-process.test.ts': { doubleCast: 1 },
-  'src/server/route-body-default.test.ts': { doubleCast: 1 },
-  'src/server/standalone.robustness.test.ts': { doubleCast: 3 },
-  'src/server/visible-verdict.find-by-text-and-wait.test.ts': { doubleCast: 2 },
-  'src/server/vision-assert.relay-route.test.ts': { doubleCast: 2 },
-  'src/server/window-scope.test.ts': { doubleCast: 1 },
-  'src/server/ws-stream-adapter.test.ts': { doubleCast: 1 },
-  'src/specs/__tests__/design-compare.review-fixes-2.test.ts': { doubleCast: 5 },
-  'src/specs/__tests__/design-compare.test.ts': { doubleCast: 2 },
-  'src/specs/__tests__/design-snapshot.test.ts': { doubleCast: 1 },
-  'src/specs/__tests__/quality-contexts.data-dense.test.ts': { doubleCast: 3 },
-  'src/specs/__tests__/quality/consistency-metrics.test.ts': { doubleCast: 1 },
-  'src/specs/__tests__/quality/contrast.test.ts': { doubleCast: 2 },
-  'src/specs/__tests__/quality/disproportionate-space.test.ts': { doubleCast: 2 },
-  'src/specs/__tests__/quality/information-density.test.ts': { doubleCast: 1 },
-  'src/specs/__tests__/quality/overflow.test.ts': { doubleCast: 3 },
-  'src/specs/__tests__/quality/primary-list.test.ts': { doubleCast: 2 },
-  'src/specs/__tests__/quality/redundant-text.test.ts': { doubleCast: 1 },
-  'src/specs/__tests__/style-inference.review-fixes.test.ts': { doubleCast: 2 },
-  'src/specs/__tests__/style-inference.test.ts': { doubleCast: 1 },
-  'src/specs/design-audit-core.test.ts': { doubleCast: 1 },
-  'src/toast/__tests__/toast-capture.test.ts': { directive: 1 },
-  'src/toast/toast-capture.smoke.test.ts': { any: 2 },
-  'src/vision/dom-assertions.smoke.test.ts': { doubleCast: 4, any: 1 },
-};
-
-/** Total of `ESCAPE_BUDGET`. Only ever lowered. */
-const UNMARKED_CEILING = 594;
-
-/** Marked (kept) boundaries per category, package-wide. A new boundary is an edit here. */
 const BOUNDARY_CEILING: Record<Category, number> = {
-  doubleCast: 2,
+  doubleCast: 41,
   any: 0,
-  directive: 0,
+  directive: 5,
 };
 
 interface FileCensus {
@@ -465,15 +231,27 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
   return census;
 }
 
-/** Every `*.test.ts(x)` / `*.test-d.ts` under `dir`, package-relative with `/`. */
-function testFiles(dir: string): string[] {
+/**
+ * Every test-only TypeScript file under `dir`, package-relative with `/`: each
+ * `*.test.ts(x)` / `*.test-d.ts`, every `.ts(x)` helper module inside a
+ * `__tests__/` or `__fixtures__/` directory, the vitest setup file
+ * (`test-setup.ts`) and any `*-test-fixture.ts(x)` beside the code (shared
+ * builders and seams are test code too, and an escape moved into one is still
+ * an escape).
+ */
+function testFiles(dir: string, inTestDir = false): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (entry.name === 'node_modules') continue;
-      out.push(...testFiles(full));
-    } else if (/\.test\.tsx?$|\.test-d\.ts$/.test(entry.name)) {
+      out.push(
+        ...testFiles(full, inTestDir || entry.name === '__tests__' || entry.name === '__fixtures__')
+      );
+    } else if (
+      /\.test\.tsx?$|\.test-d\.ts$|^test-setup\.tsx?$|-test-fixture\.tsx?$/.test(entry.name) ||
+      (inTestDir && /\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts'))
+    ) {
       out.push(relative(PACKAGE_DIR, full).replace(/\\/g, '/'));
     }
   }
@@ -611,58 +389,44 @@ describe('the test type-escape census', () => {
     ])
   );
 
-  // A floor just under the population at the time of writing (633), so a walk
-  // regression that drops a directory of budget-free files is caught too.
+  // A floor just under the population at the time of writing (671), so a walk
+  // regression that drops a directory of escape-free files is caught too; and
+  // one file from each arm of the walk beyond `*.test.*`, so dropping an arm
+  // is caught even when the floor still holds.
   it('walks the whole population', () => {
-    expect(files.length).toBeGreaterThan(600);
-  });
-
-  it('every file holds exactly its budgeted unmarked escapes', () => {
-    const drift: string[] = [];
-    const names = new Set([...census.keys(), ...Object.keys(ESCAPE_BUDGET)]);
-    for (const file of [...names].sort()) {
-      const actual = census.get(file)?.unmarked ?? {};
-      const budget = ESCAPE_BUDGET[file] ?? {};
-      for (const category of CATEGORIES) {
-        const have = actual[category] ?? 0;
-        const allowed = budget[category] ?? 0;
-        if (have !== allowed) {
-          drift.push(
-            have > allowed
-              ? `${file}: ${have} unmarked ${category} escape(s), budget ${allowed} — remove the new escape (or mark a genuine boundary with "type-boundary: <reason>")`
-              : `${file}: ${have} unmarked ${category} escape(s), budget ${allowed} — lower ESCAPE_BUDGET to record the reduction (delete the entry at zero)`
-          );
-        }
-      }
+    expect(files.length).toBeGreaterThan(660);
+    for (const helper of [
+      'src/server/__fixtures__/server-handlers.ts',
+      'src/react/__tests__/scan-wait.ts',
+      'src/test-setup.ts',
+      'src/control/scroll-test-fixture.ts',
+    ]) {
+      expect(files).toContain(helper);
     }
-    expect(drift).toEqual([]);
   });
 
-  it('the budget holds no zero entries and its total is within UNMARKED_CEILING', () => {
-    const zeros = Object.entries(ESCAPE_BUDGET)
-      .filter(([, counts]) => sum(counts) === 0 || Object.values(counts).includes(0))
-      .map(([file]) => file);
-    expect(zeros).toEqual([]);
-    const total = Object.values(ESCAPE_BUDGET).reduce((n, counts) => n + sum(counts), 0);
-    expect(total).toBeLessThanOrEqual(UNMARKED_CEILING);
+  it('no file holds an unmarked escape', () => {
+    const unmarked: Record<string, Counts> = {};
+    for (const [file, c] of census) {
+      if (sum(c.unmarked) > 0) unmarked[file] = c.unmarked;
+    }
+    // A failure names each file and category. Remove the escape — or, when the
+    // test's subject is a value the type forbids, mark it with
+    // "type-boundary: <reason>" and raise BOUNDARY_CEILING in the same edit.
+    expect(unmarked).toEqual({});
   });
 
-  it('marked boundaries stay within BOUNDARY_CEILING per category', () => {
+  it('marked boundaries per category equal BOUNDARY_CEILING', () => {
     const marked: Record<Category, number> = { doubleCast: 0, any: 0, directive: 0 };
     for (const c of census.values()) {
       for (const category of CATEGORIES) marked[category] += c.marked[category] ?? 0;
     }
-    const over = CATEGORIES.filter((c) => marked[c] > BOUNDARY_CEILING[c]).map(
-      (c) => `${c}: ${marked[c]} marked, ceiling ${BOUNDARY_CEILING[c]}`
+    const drift = CATEGORIES.filter((c) => marked[c] !== BOUNDARY_CEILING[c]).map((c) =>
+      marked[c] > BOUNDARY_CEILING[c]
+        ? `${c}: ${marked[c]} marked, ceiling ${BOUNDARY_CEILING[c]} — a new boundary needs a reviewed raise here`
+        : `${c}: ${marked[c]} marked, ceiling ${BOUNDARY_CEILING[c]} — lower BOUNDARY_CEILING to record the removal`
     );
-    expect(over).toEqual([]);
-  });
-
-  it('every budgeted file exists', () => {
-    const missing = Object.keys(ESCAPE_BUDGET).filter(
-      (file) => !existsSync(join(PACKAGE_DIR, file))
-    );
-    expect(missing).toEqual([]);
+    expect(drift).toEqual([]);
   });
 
   it('no type-boundary marker has an empty reason', () => {

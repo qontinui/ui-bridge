@@ -19,6 +19,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { executeCommand, type BridgeAccess } from './commandHandlers';
+import { bridgeGlobal } from '../core/__fixtures__/bridge-global';
 
 const emptyBridge: BridgeAccess = {
   elements: [],
@@ -34,15 +35,14 @@ describe('executeCommand · pageNavigate · F1 soft-mode', () => {
     // Reset history to a known path so each test sees `/` first.
     window.history.pushState(null, '', '/');
     // Clear any global nav handler between runs.
-    const g = (window as unknown as { __UI_BRIDGE__?: { navigateHandler?: unknown } })
-      .__UI_BRIDGE__;
-    if (g) delete g.navigateHandler;
+    const g = bridgeGlobal();
+    if (typeof g === 'object' && g !== null) Reflect.deleteProperty(g, 'navigateHandler');
   });
 
   afterEach(() => {
     window.history.pushState(null, '', originalPathname);
     // Drop any sentinel globals we set.
-    delete (window as unknown as Record<string, unknown>).__test_token;
+    Reflect.deleteProperty(window, '__test_token');
   });
 
   it('omitted mode falls back to hard navigation (back-compat)', async () => {
@@ -56,8 +56,7 @@ describe('executeCommand · pageNavigate · F1 soft-mode', () => {
           hrefSetter(value);
           return true;
         }
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (target as any)[prop] = value;
+        Reflect.set(target, prop, value);
         return true;
       },
     });
@@ -122,8 +121,8 @@ describe('executeCommand · pageNavigate · F1 soft-mode', () => {
   });
 
   it('mode: "soft" preserves window.<custom-globals> (no wipe)', async () => {
-    (window as unknown as Record<string, unknown>).__test_token = 'abc';
-    expect((window as unknown as Record<string, string>).__test_token).toBe('abc');
+    Reflect.set(window, '__test_token', 'abc');
+    expect(Reflect.get(window, '__test_token')).toBe('abc');
 
     const result = (await executeCommand(
       'pageNavigate',
@@ -133,7 +132,7 @@ describe('executeCommand · pageNavigate · F1 soft-mode', () => {
 
     expect(result.success).toBe(true);
     // The whole point of F1: injected window state must survive soft navigate.
-    expect((window as unknown as Record<string, string>).__test_token).toBe('abc');
+    expect(Reflect.get(window, '__test_token')).toBe('abc');
   });
 
   it('mode: "soft" with absolute same-origin URL still pushes the pathname', async () => {

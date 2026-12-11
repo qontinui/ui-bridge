@@ -11,6 +11,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createControlHandlers } from './nextjs';
 import type { UIBridgeServerHandlers } from './types';
+import { makeServerHandlers } from './__fixtures__/server-handlers';
 
 interface NextRequestLike extends Request {
   nextUrl: URL;
@@ -25,8 +26,10 @@ function makeGet(query?: string): NextRequestLike {
 
 /** A handlers stub that records the options passed to `getElements`. */
 function stubHandlers() {
-  const getElements = vi.fn().mockResolvedValue({ success: true, data: [] });
-  const handlers = { getElements } as unknown as UIBridgeServerHandlers;
+  const getElements = vi
+    .fn<UIBridgeServerHandlers['getElements']>()
+    .mockResolvedValue({ success: true, data: [], timestamp: 0 });
+  const handlers = makeServerHandlers({ getElements });
   return { handlers, getElements };
 }
 

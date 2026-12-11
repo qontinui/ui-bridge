@@ -8,24 +8,13 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
+import { makeRegistryLike } from './__fixtures__/registry-like';
 import { resetGlobalRegistry, getGlobalRegistry } from '../core/registry';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { invalidStatesMessage, unknownInteractionStates } from '../ai/interaction-states';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
-
-function makeRegistryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    getComponentState: (id) => reg.getComponentState?.(id) ?? null,
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
 
 const actionExecutor = {
   executeAction: async () => ({ success: true }),

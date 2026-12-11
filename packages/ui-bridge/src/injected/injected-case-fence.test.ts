@@ -8,14 +8,36 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
 import type { InjectedRuntimeApi } from './types';
 
+/** A full stand-in `InjectedRuntimeApi`: an idle runtime, with `overrides` on top. */
+function runtimeApi(overrides: Partial<InjectedRuntimeApi> = {}): InjectedRuntimeApi {
+  return {
+    ready: false,
+    settled: false,
+    settledByTimeout: false,
+    expectSatisfied: false,
+    expectSelector: null,
+    elementCount: 0,
+    version: 'test',
+    whenSettled: async () => ({
+      settled: false,
+      elementCount: 0,
+      settledByTimeout: false,
+      expectSatisfied: false,
+    }),
+    execute: async () => undefined,
+    dispose: () => undefined,
+    ...overrides,
+  };
+}
+
 /** Runtimes the stand-in installed, in order, and whether each was disposed. */
 const installed: Array<{ api: InjectedRuntimeApi; disposed: number }> = [];
 
 /** Install a stand-in runtime whose `execute` records each call it ACTS on. */
 function fakeRuntime(acted: string[], release: Promise<void>): () => Promise<void> {
   return async () => {
-    const entry = { api: undefined as unknown as InjectedRuntimeApi, disposed: 0 };
-    entry.api = {
+    const entry = { api: runtimeApi(), disposed: 0 };
+    entry.api = runtimeApi({
       execute: async (action: string) => {
         await release;
         acted.push(action);
@@ -24,7 +46,7 @@ function fakeRuntime(acted: string[], release: Promise<void>): () => Promise<voi
       dispose: () => {
         entry.disposed++;
       },
-    } as unknown as InjectedRuntimeApi;
+    });
     installed.push(entry);
     window.__uiBridgeInjected = entry.api;
   };
@@ -186,9 +208,9 @@ describe('injected case fence', () => {
     process.on('unhandledRejection', onUnhandled);
     try {
       await bootInjected(async () => {
-        window.__uiBridgeInjected = {
+        window.__uiBridgeInjected = runtimeApi({
           execute: () => Promise.reject(new Error('boom')),
-        } as unknown as InjectedRuntimeApi;
+        });
       });
       void window.__uiBridgeInjected!.execute('controlBatch', {});
       await new Promise((r) => setTimeout(r, 0));

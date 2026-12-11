@@ -19,7 +19,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
 import { createRelayHandlers } from './relay-handlers';
 import { CommandRelay } from './command-relay';
 import { UI_BRIDGE_ROUTES, type CapabilitiesResponse } from './types';
@@ -43,11 +43,9 @@ function advertised(listing: CapabilitiesResponse): string[] {
 async function serverListing(): Promise<CapabilitiesResponse> {
   const registry = new UIBridgeRegistry();
   // No idle detector: its debounced DOM scans would outlive this file's jsdom.
-  const handlers = createHandlers(
-    registry as unknown as RegistryLike,
-    new DefaultActionExecutor(registry) as never,
-    { idleDetection: false }
-  );
+  const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never, {
+    idleDetection: false,
+  });
   const response = await handlers.getCapabilities();
   expect(response.success).toBe(true);
   return response.data!;

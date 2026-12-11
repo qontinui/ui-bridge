@@ -25,7 +25,9 @@ import { find } from '../ai/find';
 import { SearchEngine } from '../ai/search-engine';
 import { findElements } from './find';
 import { UIQuery } from './query-builder';
-import type { UIBridgeRegistry } from './registry';
+import { UIBridgeRegistry } from './registry';
+import { trustDeveloperContent } from './redaction';
+import { makeElementState, makeRegisteredElement } from './__fixtures__/element-builders';
 import type { ElementType, RegisteredElement } from './types';
 
 describe('namedTypeFamily / answersToNamedType', () => {
@@ -187,12 +189,9 @@ describe('the chainable query (withType)', () => {
     const button = document.createElement('button');
     const link = document.createElement('a');
     document.body.append(button, link);
-    const registry = {
-      getAllElements: () => [
-        { id: 'save', type: 'button', mounted: true, element: button },
-        { id: 'help', type: 'link', mounted: true, element: link },
-      ],
-    } as unknown as UIBridgeRegistry;
+    const registry = new UIBridgeRegistry();
+    registry.registerElement('save', button, { type: 'button' });
+    registry.registerElement('help', link, { type: 'link' });
     const dom = UIQuery.from(registry)
       .withType('pressable' as ElementType)
       .allDom();
@@ -202,25 +201,17 @@ describe('the chainable query (withType)', () => {
 
 describe('natural-language find', () => {
   /** A registered row of `type` whose only matching text is its label `label`. */
-  function registered(id: string, type: string, label: string): RegisteredElement {
+  function registered(id: string, type: ElementType, label: string): RegisteredElement {
     const el = document.createElement(type === 'button' ? 'button' : 'div');
     document.body.appendChild(el);
-    return {
-      id,
+    return makeRegisteredElement(id, el, {
       type,
-      label,
-      element: el,
-      actions: ['click'],
+      // A developer-set label, trusted the way the registry trusts one.
+      label: trustDeveloperContent(label),
       aliases: [],
       description: '',
-      getState: () => ({
-        visible: true,
-        enabled: true,
-        focused: false,
-        textContent: '',
-        rect: { x: 0, y: 0, width: 200, height: 30 },
-      }),
-    } as unknown as RegisteredElement;
+      getState: () => makeElementState({ textContent: trustDeveloperContent('') }),
+    });
   }
 
   /**

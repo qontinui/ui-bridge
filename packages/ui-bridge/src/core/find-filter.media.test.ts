@@ -103,7 +103,7 @@ describe('null means absent', () => {
       selector: null,
       includeMedia: null,
       interactive_only: null,
-    } as unknown as CanonicalFindCriteria;
+    } satisfies CanonicalFindCriteria;
     expect(filterIds(rows, criteria)).toEqual(['save', 'title', 'hero']);
   });
 });

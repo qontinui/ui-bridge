@@ -24,7 +24,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 import type { ControlActionResponse } from '../control/types';
@@ -76,7 +76,7 @@ beforeEach(() => {
 
   registry = new UIBridgeRegistry();
   const executor = new DefaultActionExecutor(registry);
-  handlers = createHandlers(registry as unknown as RegistryLike, executor as never);
+  handlers = createHandlers(registry, executor as never);
 
   const button = document.createElement('button');
   button.textContent = 'Save';
