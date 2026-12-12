@@ -52,11 +52,9 @@ export class MemoryArtifactStore implements ArtifactStore {
         return ts >= from && ts <= to;
       });
     }
-    if (query.passedOnly) {
-      results = results.filter((a) => 'passed' in a.result && a.result.passed);
-    }
-    if (query.failedOnly) {
-      results = results.filter((a) => 'passed' in a.result && !a.result.passed);
+    if (query.outcome) {
+      const outcome = query.outcome;
+      results = results.filter((a) => a.result.outcome === outcome);
     }
 
     // Sort by creation time (newest first)

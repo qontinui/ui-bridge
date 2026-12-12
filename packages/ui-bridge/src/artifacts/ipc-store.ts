@@ -60,8 +60,16 @@ export class IpcArtifactStore implements ArtifactStore {
 
   async query(query: ArtifactQuery): Promise<ResultArtifact[]> {
     if (this.invoke) {
-      const result = await this.invoke('plugin:ui-bridge|query_artifacts', { query });
-      return result as ResultArtifact[];
+      const result = (await this.invoke('plugin:ui-bridge|query_artifacts', {
+        query,
+      })) as ResultArtifact[];
+      // The runner's query_artifacts predates `outcome` (it knows only the
+      // retired passedOnly/failedOnly) and ignores an unknown field, so it
+      // would return every artifact for `outcome: 'passed'`. Re-apply the
+      // filter here so an unknown or failed artifact never answers a query for
+      // passed ones. (A runner-side `limit` still applies before this filter.)
+      const outcome = query.outcome;
+      return outcome === undefined ? result : result.filter((a) => a.result?.outcome === outcome);
     }
     return this.fallback.query(query);
   }

@@ -5,8 +5,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { computeHash } from './hash';
 import { MemoryArtifactStore } from './memory-store';
+import { IpcArtifactStore } from './ipc-store';
 import { createArtifact, captureEnvironment } from './factory';
 import type { ResultArtifact, ArtifactSource } from './types';
+import type { SpecExecutionResult } from '../specs/types';
+import type { AssertionOutcome } from '../observation/outcome';
 
 // =============================================================================
 // computeHash
@@ -51,21 +54,28 @@ describe('computeHash', () => {
 describe('MemoryArtifactStore', () => {
   let store: MemoryArtifactStore;
 
+  /** A one-assertion spec run whose folded outcome is `outcome`. */
+  const runResult = (outcome: AssertionOutcome): SpecExecutionResult => ({
+    specVersion: '1.0.0',
+    groupResults: [],
+    ungroupedResults: [],
+    totalAssertions: 1,
+    outcome,
+    outcomeCounts: {
+      passed: outcome === 'passed' ? 1 : 0,
+      failed: outcome === 'failed' ? 1 : 0,
+      unknown: outcome === 'unknown' ? 1 : 0,
+    },
+    unknownCodes: outcome === 'unknown' ? ['producer_not_run'] : [],
+    skippedCount: 0,
+    durationMs: 100,
+    timestamp: Date.now(),
+  });
+
   const makeArtifact = (overrides: Partial<ResultArtifact> = {}): ResultArtifact => ({
     artifactId: `art-${Math.random().toString(36).slice(2, 8)}`,
     source: { triggeredBy: 'manual' as const, specId: 'spec-1' },
-    result: {
-      specVersion: '1.0.0',
-      groupResults: [],
-      ungroupedResults: [],
-      totalAssertions: 1,
-      passedCount: 1,
-      failedCount: 0,
-      skippedCount: 0,
-      passed: true,
-      durationMs: 100,
-      timestamp: Date.now(),
-    },
+    result: runResult('passed'),
     environment: { timestamp: Date.now(), sdkVersion: '1.0.0' },
     createdAt: new Date().toISOString(),
     immutable: true as const,
@@ -108,84 +118,43 @@ describe('MemoryArtifactStore', () => {
       expect(results[0].artifactId).toBe('a1');
     });
 
-    it('should filter passedOnly', async () => {
-      await store.save(
-        makeArtifact({
-          artifactId: 'pass',
-          result: {
-            specVersion: '1.0.0',
-            groupResults: [],
-            ungroupedResults: [],
-            totalAssertions: 1,
-            passedCount: 1,
-            failedCount: 0,
-            skippedCount: 0,
-            passed: true,
-            durationMs: 10,
-            timestamp: Date.now(),
-          },
-        })
-      );
-      await store.save(
-        makeArtifact({
-          artifactId: 'fail',
-          result: {
-            specVersion: '1.0.0',
-            groupResults: [],
-            ungroupedResults: [],
-            totalAssertions: 1,
-            passedCount: 0,
-            failedCount: 1,
-            skippedCount: 0,
-            passed: false,
-            durationMs: 10,
-            timestamp: Date.now(),
-          },
-        })
-      );
-      const results = await store.query({ passedOnly: true });
-      expect(results).toHaveLength(1);
-      expect(results[0].artifactId).toBe('pass');
+    it('outcome: passed returns the passed artifact and never an unknown one', async () => {
+      await store.save(makeArtifact({ artifactId: 'pass', result: runResult('passed') }));
+      await store.save(makeArtifact({ artifactId: 'unknown', result: runResult('unknown') }));
+      const results = await store.query({ outcome: 'passed' });
+      expect(results.map((a) => a.artifactId)).toEqual(['pass']);
     });
 
-    it('should filter failedOnly', async () => {
-      await store.save(
-        makeArtifact({
-          artifactId: 'pass',
-          result: {
-            specVersion: '1.0.0',
-            groupResults: [],
-            ungroupedResults: [],
-            totalAssertions: 1,
-            passedCount: 1,
-            failedCount: 0,
-            skippedCount: 0,
-            passed: true,
-            durationMs: 10,
-            timestamp: Date.now(),
-          },
-        })
-      );
-      await store.save(
-        makeArtifact({
-          artifactId: 'fail',
-          result: {
-            specVersion: '1.0.0',
-            groupResults: [],
-            ungroupedResults: [],
-            totalAssertions: 1,
-            passedCount: 0,
-            failedCount: 1,
-            skippedCount: 0,
-            passed: false,
-            durationMs: 10,
-            timestamp: Date.now(),
-          },
-        })
-      );
-      const results = await store.query({ failedOnly: true });
-      expect(results).toHaveLength(1);
-      expect(results[0].artifactId).toBe('fail');
+    it('outcome: failed and outcome: unknown each return only their own', async () => {
+      await store.save(makeArtifact({ artifactId: 'pass', result: runResult('passed') }));
+      await store.save(makeArtifact({ artifactId: 'fail', result: runResult('failed') }));
+      await store.save(makeArtifact({ artifactId: 'unknown', result: runResult('unknown') }));
+      expect((await store.query({ outcome: 'failed' })).map((a) => a.artifactId)).toEqual(['fail']);
+      expect((await store.query({ outcome: 'unknown' })).map((a) => a.artifactId)).toEqual([
+        'unknown',
+      ]);
+    });
+
+    it('the IPC store re-applies outcome to what a runner that ignores it returns', async () => {
+      // The runner's query_artifacts knows only the retired passedOnly/failedOnly
+      // and returns every artifact for a query it does not understand.
+      const all = [
+        makeArtifact({ artifactId: 'pass', result: runResult('passed') }),
+        makeArtifact({ artifactId: 'fail', result: runResult('failed') }),
+        makeArtifact({ artifactId: 'unknown', result: runResult('unknown') }),
+      ];
+      const invoke = vi.fn(async () => all);
+      vi.stubGlobal('__TAURI__', { core: { invoke } });
+      try {
+        const ipc = new IpcArtifactStore();
+        expect((await ipc.query({ outcome: 'passed' })).map((a) => a.artifactId)).toEqual(['pass']);
+        expect(invoke).toHaveBeenCalledWith('plugin:ui-bridge|query_artifacts', {
+          query: { outcome: 'passed' },
+        });
+        expect((await ipc.query({})).map((a) => a.artifactId)).toEqual(['pass', 'fail', 'unknown']);
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
 
     it('should filter by dateRange', async () => {
@@ -228,10 +197,11 @@ describe('MemoryArtifactStore', () => {
         groupResults: [],
         ungroupedResults: [],
         totalAssertions: 0,
-        passedCount: 0,
-        failedCount: 0,
+        // A run that decided nothing is unknown(no_results), never passed.
+        outcome: 'unknown' as const,
+        outcomeCounts: { passed: 0, failed: 0, unknown: 0 },
+        unknownCodes: ['no_results' as const],
         skippedCount: 0,
-        passed: true,
         durationMs: 0,
         timestamp: Date.now(),
       };
@@ -308,11 +278,12 @@ describe('createArtifact', () => {
       specVersion: '1.0.0' as const,
       groupResults: [],
       ungroupedResults: [],
-      totalAssertions: 1,
-      passedCount: 1,
-      failedCount: 0,
+      totalAssertions: 0,
+      // A run that decided nothing is unknown(no_results), never passed.
+      outcome: 'unknown' as const,
+      outcomeCounts: { passed: 0, failed: 0, unknown: 0 },
+      unknownCodes: ['no_results' as const],
       skippedCount: 0,
-      passed: true,
       durationMs: 50,
       timestamp: Date.now(),
     };
@@ -333,10 +304,11 @@ describe('createArtifact', () => {
       groupResults: [],
       ungroupedResults: [],
       totalAssertions: 0,
-      passedCount: 0,
-      failedCount: 0,
+      // A run that decided nothing is unknown(no_results), never passed.
+      outcome: 'unknown' as const,
+      outcomeCounts: { passed: 0, failed: 0, unknown: 0 },
+      unknownCodes: ['no_results' as const],
       skippedCount: 0,
-      passed: true,
       durationMs: 0,
       timestamp: Date.now(),
     };

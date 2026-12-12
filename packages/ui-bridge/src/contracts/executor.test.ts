@@ -2,7 +2,7 @@
  * Contract Executor & Validator Tests
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import { validateContractConfig } from './validator';
 import { CONTRACT_CONFIG_VERSION } from './types';
@@ -10,13 +10,16 @@ import type { VerificationContract, ContractCondition } from './types';
 import { getGlobalSpecStore, resetGlobalSpecStore } from '../specs/store';
 import type { SpecConfig, SpecAssertion, SpecAssertionResult } from '../specs/types';
 import type { SpecExecutor } from '../specs/executor';
+import type { AssertionOutcome } from '../observation/outcome';
+import type { UnknownCode } from '../observation/observation';
 
 // We need a mock that behaves like a class with configurable assertion results.
 // Store the mock executeAssertion/executeGroup functions so tests can override them.
 let mockExecuteAssertion: Mock<SpecExecutor['executeAssertion']>;
 let mockExecuteGroup: Mock<SpecExecutor['executeGroup']>;
 
-vi.mock('../specs/executor', () => {
+vi.mock('../specs/executor', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../specs/executor')>();
   // Use a real class so `new SpecExecutor()` works
   const MockSpecExecutor = class {
     updateElements = vi.fn();
@@ -27,7 +30,8 @@ vi.mock('../specs/executor', () => {
       return mockExecuteGroup(...args);
     }
   };
-  return { SpecExecutor: MockSpecExecutor };
+  // The fold is the real one: only the assertion machinery is mocked.
+  return { ...actual, SpecExecutor: MockSpecExecutor };
 });
 
 // Import ContractExecutor AFTER the mock is set up
@@ -40,26 +44,35 @@ import { ContractExecutor } from './executor';
 describe('ContractExecutor', () => {
   let executor: ContractExecutor;
 
-  /** A spec result whose underlying assertion passed or failed; the executor reads only `outcome`. */
-  const specResult = (passed: boolean): SpecAssertionResult => ({
+  /** A spec result whose underlying assertion answered `outcome`. */
+  const specResult = (outcome: AssertionOutcome, code?: UnknownCode): SpecAssertionResult => ({
     assertionId: 'mock',
     severity: 'info',
     category: 'element-presence',
     skipped: false,
     result: {
-      outcome: passed ? 'passed' : 'failed',
+      outcome,
+      ...(code ? { code } : {}),
       target: 'mock',
       targetDescription: 'mock element',
       expected: true,
-      actual: passed,
-      ...(passed ? {} : { failureReason: 'Failed' }),
+      actual: outcome === 'unknown' ? undefined : outcome === 'passed',
+      ...(outcome === 'failed' ? { failureReason: 'Failed' } : {}),
       durationMs: 0,
       timestamp: 0,
     },
   });
 
-  const passingResult = specResult(true);
-  const failingResult = specResult(false);
+  const passingResult = specResult('passed');
+  const failingResult = specResult('failed');
+  const skippedResult: SpecAssertionResult = {
+    assertionId: 'mock',
+    severity: 'info',
+    category: 'element-presence',
+    skipped: true,
+    skipReason: 'condition_not_met',
+    result: null,
+  };
 
   beforeEach(() => {
     resetGlobalSpecStore();
@@ -70,14 +83,18 @@ describe('ContractExecutor', () => {
       groupId: 'g1',
       groupName: 'Test Group',
       assertionResults: [passingResult],
-      passedCount: 1,
-      failedCount: 0,
+      outcome: 'passed',
+      outcomeCounts: { passed: 1, failed: 0, unknown: 0 },
+      unknownCodes: [],
       skippedCount: 0,
-      passed: true,
       durationMs: 10,
       timestamp: Date.now(),
     });
     executor = new ContractExecutor();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   function makeAssertion(id = 'a1'): SpecAssertion {
@@ -123,25 +140,83 @@ describe('ContractExecutor', () => {
     };
   }
 
+  const apiCondition = (onFailure: ContractCondition['onFailure'] = 'fail'): ContractCondition =>
+    makeCondition({
+      check: {
+        type: 'api',
+        endpoint: 'http://localhost:3000/health',
+        method: 'GET',
+        expectedStatus: 200,
+      },
+      onFailure,
+    });
+
   describe('execute with inline verification', () => {
-    it('should pass when pre passes, verification runs, and post passes', async () => {
+    it('passes when pre passes, verification runs, and post passes', async () => {
       const contract = makeContract({
         preconditions: [makeCondition()],
         postconditions: [makeCondition({ id: 'post-1' })],
       });
 
       const result = await executor.execute(contract);
-      expect(result.passed).toBe(true);
-      expect(result.preconditionsPassed).toBe(true);
-      expect(result.verificationPassed).toBe(true);
-      expect(result.postconditionsPassed).toBe(true);
+      expect(result.outcome).toBe('passed');
+      expect(result.outcomeCounts).toEqual({ passed: 1, failed: 0, unknown: 0 });
+      expect(result.unknownCodes).toEqual([]);
+      expect(result.preconditionResults[0].outcome).toBe('passed');
+      expect(result.postconditionResults?.[0].outcome).toBe('passed');
       expect(result.skipped).toBe(false);
       expect(result.verificationResults).not.toBeNull();
     });
+
+    it('a contract with no preconditions and one passing assertion is passed', async () => {
+      const result = await executor.execute(makeContract());
+      expect(result.preconditionResults).toEqual([]);
+      expect(result.outcome).toBe('passed');
+      expect(result.unknownCodes).toEqual([]);
+    });
+
+    it('every verification assertion skipped is unknown(no_results)', async () => {
+      mockExecuteAssertion.mockResolvedValue(skippedResult);
+      const result = await executor.execute(
+        makeContract({
+          verification: { type: 'inline', assertions: [makeAssertion('a'), makeAssertion('b')] },
+          postconditions: [makeCondition({ id: 'post-1' })],
+        })
+      );
+      expect(result.outcome).toBe('unknown');
+      expect(result.unknownCodes).toEqual(['no_results']);
+      expect(result.skippedCount).toBe(2);
+      // Postconditions run only when the verification folded `passed`.
+      expect(result.postconditionResults).toBeNull();
+    });
+
+    it('an empty inline verification is unknown(no_results)', async () => {
+      const result = await executor.execute(
+        makeContract({ verification: { type: 'inline', assertions: [] } })
+      );
+      expect(result.outcome).toBe('unknown');
+      expect(result.unknownCodes).toEqual(['no_results']);
+      expect(result.verificationResults).toEqual([]);
+    });
+
+    it('an unknown verification assertion makes the contract unknown, not failed', async () => {
+      mockExecuteAssertion.mockResolvedValue(specResult('unknown', 'producer_not_run'));
+      const result = await executor.execute(makeContract());
+      expect(result.outcome).toBe('unknown');
+      expect(result.unknownCodes).toEqual(['producer_not_run']);
+      expect(result.outcomeCounts).toEqual({ passed: 0, failed: 0, unknown: 1 });
+    });
+
+    it('a failed verification assertion makes the contract failed', async () => {
+      mockExecuteAssertion.mockResolvedValue(failingResult);
+      const result = await executor.execute(makeContract());
+      expect(result.outcome).toBe('failed');
+      expect(result.postconditionResults).toBeNull();
+    });
   });
 
-  describe('execute with precondition onFailure=skip', () => {
-    it('should skip verification when precondition fails', async () => {
+  describe('preconditions', () => {
+    it('onFailure=skip that fails skips the contract as unknown(not_attempted_by_policy)', async () => {
       mockExecuteAssertion.mockResolvedValue(failingResult);
 
       const contract = makeContract({
@@ -151,12 +226,13 @@ describe('ContractExecutor', () => {
       const result = await executor.execute(contract);
       expect(result.skipped).toBe(true);
       expect(result.verificationResults).toBeNull();
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('unknown');
+      expect(result.unknownCodes).toEqual(['not_attempted_by_policy']);
+      expect(result.outcomeCounts).toEqual({ passed: 0, failed: 0, unknown: 1 });
+      expect(result.preconditionResults[0].skippedContract).toBe(true);
     });
-  });
 
-  describe('execute with precondition onFailure=fail', () => {
-    it('should fail the contract when precondition fails', async () => {
+    it('onFailure=fail that fails makes the contract failed', async () => {
       mockExecuteAssertion.mockResolvedValue(failingResult);
 
       const contract = makeContract({
@@ -164,30 +240,82 @@ describe('ContractExecutor', () => {
       });
 
       const result = await executor.execute(contract);
-      expect(result.preconditionsPassed).toBe(false);
+      expect(result.preconditionResults[0].outcome).toBe('failed');
       expect(result.verificationResults).toBeNull();
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
+      expect(result.unknownCodes).toEqual([]);
+      // The deciding condition is in the counts, so they fold to the outcome.
+      expect(result.outcomeCounts).toEqual({ passed: 0, failed: 1, unknown: 0 });
     });
-  });
 
-  describe('execute with precondition onFailure=warn', () => {
-    it('should add warning and continue verification', async () => {
-      mockExecuteAssertion.mockResolvedValue(failingResult);
+    it('a precondition whose assertion was skipped is unknown(not_attempted_by_policy), and so is the contract', async () => {
+      mockExecuteAssertion.mockResolvedValueOnce(skippedResult);
+
+      const result = await executor.execute(
+        makeContract({ preconditions: [makeCondition({ onFailure: 'fail' })] })
+      );
+      const condition = result.preconditionResults[0];
+      expect(condition.outcome).toBe('unknown');
+      expect(condition.code).toBe('not_attempted_by_policy');
+      expect(result.outcome).toBe('unknown');
+      expect(result.unknownCodes).toEqual(['not_attempted_by_policy']);
+      expect(result.verificationResults).toBeNull();
+    });
+
+    it('a gating precondition that is unknown carries its own code', async () => {
+      mockExecuteAssertion.mockResolvedValueOnce(specResult('unknown', 'input_missing'));
+      const result = await executor.execute(
+        makeContract({ preconditions: [makeCondition({ onFailure: 'fail' })] })
+      );
+      expect(result.preconditionResults[0].code).toBe('input_missing');
+      expect(result.outcome).toBe('unknown');
+      expect(result.unknownCodes).toEqual(['input_missing']);
+    });
+
+    it('onFailure=warn that fails adds a warning and verification decides', async () => {
+      mockExecuteAssertion.mockResolvedValueOnce(failingResult);
 
       const contract = makeContract({
         preconditions: [makeCondition({ onFailure: 'warn', description: 'Warn condition' })],
       });
 
       const result = await executor.execute(contract);
-      expect(result.preconditionsPassed).toBe(true);
       expect(result.warnings).toContain('Precondition warning: Warn condition');
-      // Verification still runs (and fails since mock returns failed)
       expect(result.verificationResults).not.toBeNull();
+      expect(result.outcome).toBe('passed');
     });
   });
 
-  describe('execute with postcondition failure', () => {
-    it('should fail when postcondition with onFailure=fail fails', async () => {
+  describe('api checks', () => {
+    it('a fetch that throws is unknown(producer_failed)', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('connection refused')));
+      const result = await executor.execute(makeContract({ preconditions: [apiCondition()] }));
+      const condition = result.preconditionResults[0];
+      expect(condition.outcome).toBe('unknown');
+      expect(condition.code).toBe('producer_failed');
+      expect(condition.unknownDetail).toContain('connection refused');
+      expect(result.outcome).toBe('unknown');
+      expect(result.unknownCodes).toEqual(['producer_failed']);
+    });
+
+    it('a wrong status stays failed', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 503, ok: false }));
+      const result = await executor.execute(makeContract({ preconditions: [apiCondition()] }));
+      expect(result.preconditionResults[0].outcome).toBe('failed');
+      expect(result.preconditionResults[0].apiResult?.status).toBe(503);
+      expect(result.outcome).toBe('failed');
+    });
+
+    it('the expected status passes', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ status: 200, ok: true }));
+      const result = await executor.execute(makeContract({ preconditions: [apiCondition()] }));
+      expect(result.preconditionResults[0].outcome).toBe('passed');
+      expect(result.outcome).toBe('passed');
+    });
+  });
+
+  describe('postconditions', () => {
+    it('a failing gating postcondition lowers the contract to failed', async () => {
       let callCount = 0;
       mockExecuteAssertion.mockImplementation(async () => {
         callCount++;
@@ -202,13 +330,61 @@ describe('ContractExecutor', () => {
       });
 
       const result = await executor.execute(contract);
-      expect(result.postconditionsPassed).toBe(false);
-      expect(result.passed).toBe(false);
+      expect(result.postconditionResults?.[0].outcome).toBe('failed');
+      expect(result.outcome).toBe('failed');
+      expect(result.outcomeCounts).toEqual({ passed: 1, failed: 1, unknown: 0 });
+    });
+
+    it('an unknown condition whose assertion carried no code is unknown(not_reported)', async () => {
+      mockExecuteAssertion.mockResolvedValueOnce(specResult('unknown'));
+      const result = await executor.execute(
+        makeContract({ preconditions: [makeCondition({ onFailure: 'fail' })] })
+      );
+      expect(result.preconditionResults[0].outcome).toBe('unknown');
+      expect(result.preconditionResults[0].code).toBe('not_reported');
+      expect(result.unknownCodes).toEqual(['not_reported']);
+      expect(result.outcomeCounts).toEqual({ passed: 0, failed: 0, unknown: 1 });
+    });
+
+    it('a skip postcondition that did not pass does not claim to have skipped the contract', async () => {
+      mockExecuteAssertion
+        .mockResolvedValueOnce(passingResult)
+        .mockResolvedValueOnce(failingResult);
+      const result = await executor.execute(
+        makeContract({ postconditions: [makeCondition({ id: 'post-1', onFailure: 'skip' })] })
+      );
+      expect(result.skipped).toBe(false);
+      expect(result.outcome).toBe('passed');
+      expect(result.postconditionResults?.[0].skippedContract).toBe(false);
+    });
+
+    it('an unknown gating postcondition lowers the contract to unknown with its code', async () => {
+      mockExecuteAssertion
+        .mockResolvedValueOnce(passingResult)
+        .mockResolvedValueOnce(skippedResult);
+      const result = await executor.execute(
+        makeContract({ postconditions: [makeCondition({ id: 'post-1', onFailure: 'fail' })] })
+      );
+      expect(result.outcome).toBe('unknown');
+      expect(result.unknownCodes).toEqual(['not_attempted_by_policy']);
+    });
+
+    it('a warn postcondition changes only warnings', async () => {
+      mockExecuteAssertion
+        .mockResolvedValueOnce(passingResult)
+        .mockResolvedValueOnce(failingResult);
+      const result = await executor.execute(
+        makeContract({
+          postconditions: [makeCondition({ id: 'post-1', onFailure: 'warn', description: 'W' })],
+        })
+      );
+      expect(result.outcome).toBe('passed');
+      expect(result.warnings).toEqual(['Postcondition warning: W']);
     });
   });
 
   describe('specGroupRef verification', () => {
-    it('should load spec from SpecStore and execute the group', async () => {
+    const loadSpec = () => {
       const specConfig: SpecConfig = {
         version: '1.0.0',
         groups: [
@@ -223,58 +399,42 @@ describe('ContractExecutor', () => {
         ],
       };
       getGlobalSpecStore().load('my-spec', specConfig);
+    };
 
+    it('loads the spec from SpecStore and executes the group', async () => {
+      loadSpec();
       const contract = makeContract({
-        verification: {
-          type: 'specGroupRef',
-          specId: 'my-spec',
-          groupId: 'g1',
-        },
+        verification: { type: 'specGroupRef', specId: 'my-spec', groupId: 'g1' },
       });
 
       const result = await executor.execute(contract);
       expect(result.verificationResults).not.toBeNull();
-      expect(result.verificationPassed).toBe(true);
+      expect(result.outcome).toBe('passed');
       expect(mockExecuteGroup).toHaveBeenCalled();
     });
 
-    it('should throw when spec is not loaded in SpecStore', async () => {
+    it('a spec not loaded in SpecStore is unknown(producer_not_run), not a throw', async () => {
       const contract = makeContract({
-        verification: {
-          type: 'specGroupRef',
-          specId: 'missing-spec',
-          groupId: 'g1',
-        },
+        verification: { type: 'specGroupRef', specId: 'missing-spec', groupId: 'g1' },
       });
 
-      await expect(executor.execute(contract)).rejects.toThrow('missing-spec');
+      const result = await executor.execute(contract);
+      expect(result.outcome).toBe('unknown');
+      expect(result.unknownCodes).toEqual(['producer_not_run']);
+      expect(result.unknownDetail).toContain('missing-spec');
     });
 
-    it('should throw when group is not found in spec', async () => {
-      const specConfig: SpecConfig = {
-        version: '1.0.0',
-        groups: [
-          {
-            id: 'g1',
-            name: 'Test Group',
-            description: 'A test group',
-            category: 'element-presence',
-            assertions: [makeAssertion()],
-            source: 'manual',
-          },
-        ],
-      };
-      getGlobalSpecStore().load('my-spec', specConfig);
-
+    it('a group absent from a loaded spec is unknown(no_expectation), not a throw', async () => {
+      loadSpec();
       const contract = makeContract({
-        verification: {
-          type: 'specGroupRef',
-          specId: 'my-spec',
-          groupId: 'nonexistent-group',
-        },
+        verification: { type: 'specGroupRef', specId: 'my-spec', groupId: 'nonexistent-group' },
       });
 
-      await expect(executor.execute(contract)).rejects.toThrow('nonexistent-group');
+      const result = await executor.execute(contract);
+      expect(result.outcome).toBe('unknown');
+      expect(result.unknownCodes).toEqual(['no_expectation']);
+      expect(result.unknownDetail).toContain('nonexistent-group');
+      expect(mockExecuteGroup).not.toHaveBeenCalled();
     });
   });
 });
