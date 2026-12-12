@@ -36,18 +36,7 @@ function placeRows(): void {
     // 100x50: wide AND tall enough for the full nine-point probe.
     const x = (i % 10) * 110;
     const y = Math.floor(i / 10) * 60;
-    el.getBoundingClientRect = () =>
-      ({
-        x,
-        y,
-        width: 100,
-        height: 50,
-        top: y,
-        left: x,
-        right: x + 100,
-        bottom: y + 50,
-        toJSON: () => ({}),
-      }) as DOMRect;
+    el.getBoundingClientRect = () => new DOMRect(x, y, 100, 50);
     document.body.appendChild(el);
     nodes.push(el);
   }
@@ -159,9 +148,9 @@ describe('registry arms read each kept row once', () => {
 
   it('createHandlers find: include_hidden:false costs no more hit-tests than {}', async () => {
     const handlers = createHandlers(registryLike(), createActionExecutor(getGlobalRegistry()));
-    const all = await countHitTests(() => handlers.find({ skipSettle: true } as never));
+    const all = await countHitTests(() => handlers.find({ skipSettle: true }));
     const visibleOnly = await countHitTests(async () => {
-      const reply = await handlers.find({ skipSettle: true, include_hidden: false } as never);
+      const reply = await handlers.find({ skipSettle: true, include_hidden: false });
       const rows = reply.data?.elements;
       expect(rows).toHaveLength(REGISTERED);
     });

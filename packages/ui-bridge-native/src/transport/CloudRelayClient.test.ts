@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { CloudRelayClient } from './CloudRelayClient';
-import type { NativeUIBridgeServer } from '../server/http-server';
+import { NativeUIBridgeServer } from '../server/http-server';
+import { NativeUIBridgeRegistry } from '../core/registry';
+import { fakeExecutor } from '../control/__fixtures__/action-executor';
 
 /**
  * Cloud-relay WebSocket diagnostics.
@@ -60,7 +62,8 @@ function newClient(): CloudRelayClient {
     relayUrl: RELAY_URL,
     deviceId: 'device-1',
     authToken: AUTH_TOKEN,
-    uiBridgeServer: {} as NativeUIBridgeServer,
+    // No test here tunnels a request, so the server is never asked to answer.
+    uiBridgeServer: new NativeUIBridgeServer(new NativeUIBridgeRegistry(), fakeExecutor()),
   });
 }
 

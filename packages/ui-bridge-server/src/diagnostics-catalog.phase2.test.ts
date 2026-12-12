@@ -19,6 +19,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { StandaloneServer } from './standalone';
 import { createHandlers } from './handlers';
 import type { RegistryLike, ActionExecutorLike } from './handlers';
+import { fakeRegistryLike, makeControlSnapshot } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/action-executor';
 import {
   DIAGNOSTICS,
   UI_BRIDGE_ERROR_CODES,
@@ -47,24 +49,11 @@ function dataOf<T>(body: APIResponse<T>): T {
 }
 
 // Minimal stubs — the catalog handlers do not touch the registry/executor.
-const registry: RegistryLike = {
-  getAllElements: () => [],
-  getElement: () => undefined,
-  getAllComponents: () => [],
-  getComponent: () => undefined,
-  createSnapshot: () =>
-    ({
-      elements: [],
-      components: [],
-      workflows: [],
-      timestamp: Date.now(),
-    }) as unknown as ReturnType<RegistryLike['createSnapshot']>,
-};
+const registry: RegistryLike = fakeRegistryLike({
+  createSnapshot: () => makeControlSnapshot({ timestamp: Date.now() }),
+});
 
-const actionExecutor: ActionExecutorLike = {
-  executeAction: async () => ({ success: true }) as never,
-  executeComponentAction: async () => ({ success: true }),
-};
+const actionExecutor: ActionExecutorLike = makeActionExecutorLike();
 
 let server: StandaloneServer;
 let base: string;

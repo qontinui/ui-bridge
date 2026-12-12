@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { NativeUIBridgeRegistry } from '../../core/registry';
 import { DefaultNativeActionExecutor } from '../../control/action-executor';
 import { NativeUIBridgeServer } from '../http-server';
+import type { NativeServerConfig } from '../types';
 
 /**
  * The HTTP status line must agree with the response envelope's `code`.
@@ -25,17 +26,17 @@ interface ParsedResponse {
   timestamp: number;
 }
 
-function buildServer(config?: Record<string, unknown>) {
+function buildServer(config?: NativeServerConfig) {
   const registry = new NativeUIBridgeRegistry();
   const executor = new DefaultNativeActionExecutor(registry);
-  return new NativeUIBridgeServer(registry, executor, config as never);
+  return new NativeUIBridgeServer(registry, executor, config);
 }
 
 async function probe(
   method: 'GET' | 'POST' | 'DELETE',
   path: string,
   body?: unknown,
-  config?: Record<string, unknown>
+  config?: NativeServerConfig
 ): Promise<{ status: number; parsed: ParsedResponse; headers: Record<string, string> }> {
   const server = buildServer(config);
   const res = await server.handleRequest({ method, path, headers: {}, query: {}, body });
@@ -92,8 +93,8 @@ describe('HTTP status mapping — the status line matches the envelope code', ()
   it('still returns 500 when a handler throws — the mapping does not swallow it', async () => {
     const server = buildServer();
     // Force the routed handler to throw; `handleRequest`'s catch owns this.
-    const handlers = (server as unknown as { handlers: Record<string, unknown> }).handlers;
-    handlers.health = () => {
+    // `handlers` is private; element access reaches it with its declared type.
+    server['handlers'].health = () => {
       throw new Error('handler exploded');
     };
 

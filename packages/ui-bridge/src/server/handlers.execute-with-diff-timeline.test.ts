@@ -11,6 +11,7 @@ import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 import type { ActionDiffResult } from '../ai';
 import { readField } from './__fixtures__/read-field';
+import { aiExecuteRequest } from './__fixtures__/handlers-ai-execute';
 
 beforeAll(() => {
   if (typeof document !== 'undefined' && !document.elementFromPoint) {
@@ -29,7 +30,7 @@ describe('direct executeWithDiff · timeline and declared states', () => {
   beforeEach(() => {
     registry = new UIBridgeRegistry();
     const executor = new DefaultActionExecutor(registry);
-    handlers = createHandlers(registry, executor as never);
+    handlers = createHandlers(registry, executor);
     container = document.createElement('div');
     document.body.appendChild(container);
     registry.registerState({ id: 'saved-toast', name: 'Saved toast', elements: [] });
@@ -100,8 +101,7 @@ describe('direct executeWithDiff · timeline and declared states', () => {
         get: () => document.body,
       });
       // jsdom has no layout: give the button a box so the click is not refused.
-      button.getBoundingClientRect = () =>
-        ({ x: 0, y: 0, width: 80, height: 24, top: 0, left: 0, right: 80, bottom: 24 }) as DOMRect;
+      button.getBoundingClientRect = () => new DOMRect(0, 0, 80, 24);
       button.addEventListener('click', () => {
         setTimeout(() => registry.activateState('saved-toast'), 30);
       });
@@ -116,14 +116,16 @@ describe('direct executeWithDiff · timeline and declared states', () => {
     afterEach(() => button.remove());
 
     it('expectStates + withinMs are answered; timeline: false opts out', async () => {
-      const withTimeline = await handlers.aiExecute!({
-        instruction: 'click Publish',
-        withDiff: true,
-        settleMinStable: 20,
-        timelineInterval: 10,
-        expectStates: ['saved-toast'],
-        withinMs: 10_000,
-      } as never);
+      const withTimeline = await handlers.aiExecute!(
+        aiExecuteRequest({
+          instruction: 'click Publish',
+          withDiff: true,
+          settleMinStable: 20,
+          timelineInterval: 10,
+          expectStates: ['saved-toast'],
+          withinMs: 10_000,
+        })
+      );
       expect(withTimeline.success).toBe(true);
       expect(withTimeline.data?.success).toBe(true);
       expect(
@@ -133,23 +135,27 @@ describe('direct executeWithDiff · timeline and declared states', () => {
         outcome: { status: 'measured', value: { enteredAtMs: expect.any(Number) } },
       });
 
-      const without = await handlers.aiExecute!({
-        instruction: 'click Publish',
-        withDiff: true,
-        settleMinStable: 10,
-        timeline: false,
-      } as never);
+      const without = await handlers.aiExecute!(
+        aiExecuteRequest({
+          instruction: 'click Publish',
+          withDiff: true,
+          settleMinStable: 10,
+          timeline: false,
+        })
+      );
       expect(without.success).toBe(true);
       expect(readField(without.data, 'timeline')).toBeUndefined();
     }, 30_000);
 
     it('a FAILED action is an outer failure, the merged diff result kept under data', async () => {
-      const result = await handlers.aiExecute!({
-        instruction: 'click Nonexistent widget',
-        withDiff: true,
-        settleMinStable: 10,
-        timelineInterval: 10,
-      } as never);
+      const result = await handlers.aiExecute!(
+        aiExecuteRequest({
+          instruction: 'click Nonexistent widget',
+          withDiff: true,
+          settleMinStable: 10,
+          timelineInterval: 10,
+        })
+      );
       expect(result.success).toBe(false);
       expect(String(result.error).length).toBeGreaterThan(0);
       expect(typeof result.code).toBe('string');
@@ -162,13 +168,13 @@ describe('direct executeWithDiff · timeline and declared states', () => {
     it('plain aiExecute (no withDiff): a FAILED action is an outer failure, the response under data', async () => {
       const failed = await handlers.aiExecute!({
         instruction: 'click Nonexistent widget',
-      } as never);
+      });
       expect(failed.success).toBe(false);
       expect(String(failed.error).length).toBeGreaterThan(0);
       expect(typeof failed.code).toBe('string');
       expect(failed.data?.success).toBe(false);
 
-      const ok = await handlers.aiExecute!({ instruction: 'click Publish' } as never);
+      const ok = await handlers.aiExecute!({ instruction: 'click Publish' });
       expect(ok.success).toBe(true);
       expect(ok.data?.success).toBe(true);
     }, 30_000);

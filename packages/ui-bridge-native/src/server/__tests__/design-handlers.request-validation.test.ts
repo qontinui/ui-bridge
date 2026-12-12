@@ -14,11 +14,11 @@ import type { NativeElementRef } from '../../core/types';
  */
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 function ctx(body: unknown): HandlerContext {
-  return { params: {}, query: {}, body } as unknown as HandlerContext;
+  return { params: {}, query: {}, body };
 }
 
 function registry(): NativeUIBridgeRegistry {
@@ -398,7 +398,7 @@ describe('native design request validation', () => {
     const accepted = 'default, pressed, focused, disabled';
 
     function stateCtx(body: unknown, id = 'btn'): HandlerContext {
-      return { params: { id }, query: {}, body } as unknown as HandlerContext;
+      return { params: { id }, query: {}, body };
     }
 
     function stateRegistry(): NativeUIBridgeRegistry {

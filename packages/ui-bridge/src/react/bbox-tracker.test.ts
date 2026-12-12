@@ -4,6 +4,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
+import { makeIntersectionObserverEntry } from './__fixtures__/intersection-entry';
 import { trackElementBbox, pollForTaggedElement, UI_BRIDGE_ID_ATTR } from './bbox-tracker';
 
 describe('trackElementBbox', () => {
@@ -81,15 +82,18 @@ describe('trackElementBbox lazy mode', () => {
   let intersectionCallback:
     | ((entries: IntersectionObserverEntry[], observer: IntersectionObserver) => void)
     | null;
+  /** Every mock observer constructed, newest last; the callback is handed the newest. */
+  const intersectionObservers: IntersectionObserver[] = [];
 
   // Mock IntersectionObserver so we can drive viewport entry/exit
   // deterministically. JSDOM doesn't ship one out of the box, and even if
   // it did we wouldn't want its scheduling here.
-  class MockIntersectionObserver {
+  class MockIntersectionObserver implements IntersectionObserver {
     constructor(
       cb: (entries: IntersectionObserverEntry[], observer: IntersectionObserver) => void
     ) {
       intersectionCallback = cb;
+      intersectionObservers.push(this);
     }
     observe = vi.fn((el: Element) => {
       observedElements.push(el);
@@ -105,21 +109,14 @@ describe('trackElementBbox lazy mode', () => {
     takeRecords = vi.fn(() => []);
     root = null;
     rootMargin = '';
+    scrollMargin = '';
     thresholds: ReadonlyArray<number> = [0];
   }
 
   function fireIntersection(el: Element, isIntersecting: boolean): void {
     if (!intersectionCallback) return;
-    const entry = {
-      target: el,
-      isIntersecting,
-      intersectionRatio: isIntersecting ? 1 : 0,
-      boundingClientRect: el.getBoundingClientRect(),
-      intersectionRect: el.getBoundingClientRect(),
-      rootBounds: null,
-      time: Date.now(),
-    } as IntersectionObserverEntry;
-    intersectionCallback([entry], {} as IntersectionObserver);
+    const entry = makeIntersectionObserverEntry(el, isIntersecting);
+    intersectionCallback([entry], intersectionObservers[intersectionObservers.length - 1]);
   }
 
   beforeEach(() => {

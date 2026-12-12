@@ -13,17 +13,7 @@ export interface InnerScrollFixture {
 }
 
 function rectOf(top: number, left: number, height: number, width: number): DOMRect {
-  return {
-    top,
-    left,
-    bottom: top + height,
-    right: left + width,
-    width,
-    height,
-    x: left,
-    y: top,
-    toJSON: () => ({}),
-  } as DOMRect;
+  return new DOMRect(left, top, width, height);
 }
 
 /**

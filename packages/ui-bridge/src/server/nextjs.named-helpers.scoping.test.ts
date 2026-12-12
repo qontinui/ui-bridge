@@ -54,7 +54,7 @@ describe('named Next.js helpers over a two-user relay', () => {
         body: body === undefined ? undefined : JSON.stringify(body),
       }),
       { nextUrl: new URL(url) }
-    ) as never;
+    );
 
   /** [label, the call] — the review's seven, plus the rest of the helpers' routes. */
   function calls(): Array<[string, () => Promise<Response>]> {

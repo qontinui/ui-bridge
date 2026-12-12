@@ -19,18 +19,7 @@ import { DefaultActionExecutor } from '../control/action-executor';
 
 /** jsdom has no layout: give a node a box so it reads as visible. */
 function withBox<T extends HTMLElement>(el: T): T {
-  el.getBoundingClientRect = () =>
-    ({
-      x: 10,
-      y: 10,
-      width: 80,
-      height: 24,
-      top: 10,
-      left: 10,
-      right: 90,
-      bottom: 34,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(10, 10, 80, 24);
   return el;
 }
 

@@ -63,7 +63,7 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
   describe('captureSnapshot()', () => {
     it('lifts context.callerUserId into ownerCheck', async () => {
       registerOwnedTab(relay, 'tab-a', 'alice');
-      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
+      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({});
       const handlers = createRelayHandlers(relay);
 
       await handlers.captureSnapshot!({ callerUserId: 'alice' });
@@ -79,7 +79,7 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
       // alice's captureSnapshot to bob's tab.
       registerOwnedTab(relay, 'tab-b-bob', 'bob');
       registerOwnedTab(relay, 'tab-a-alice', 'alice');
-      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ snapshot: 'safe' } as never);
+      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ snapshot: 'safe' });
       const handlers = createRelayHandlers(relay);
 
       await handlers.captureSnapshot!({ callerUserId: 'alice' });
@@ -119,7 +119,7 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
 
     it('without context, no ownerCheck is applied (admin / trusted path)', async () => {
       registerOwnedTab(relay, 'tab-a', 'alice');
-      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
+      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({});
       const handlers = createRelayHandlers(relay);
 
       // No context arg supplied — admin/server-side path.
@@ -138,7 +138,7 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
   describe('clearRenderLog()', () => {
     it('lifts context.callerUserId into ownerCheck for the live-relay leg', async () => {
       registerOwnedTab(relay, 'tab-a', 'alice');
-      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
+      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({});
       const handlers = createRelayHandlers(relay);
 
       await handlers.clearRenderLog!({ callerUserId: 'alice' });
@@ -172,7 +172,7 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
 
     it('without context, no ownerCheck is applied', async () => {
       registerOwnedTab(relay, 'tab-a', 'alice');
-      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
+      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({});
       const handlers = createRelayHandlers(relay);
 
       await handlers.clearRenderLog!();
@@ -191,7 +191,7 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
   describe('getElementState(id)', () => {
     it('lifts context.callerUserId into ownerCheck', async () => {
       registerOwnedTab(relay, 'tab-a', 'alice');
-      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ visible: true } as never);
+      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ visible: true });
       const handlers = createRelayHandlers(relay);
 
       await handlers.getElementState!('elem-x', { callerUserId: 'alice' });
@@ -225,7 +225,7 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
 
     it('a query after the context reads the projection, still scoped to the caller', async () => {
       registerOwnedTab(relay, 'tab-a', 'alice');
-      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ visible: true } as never);
+      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ visible: true });
       const handlers = createRelayHandlers(relay);
 
       await handlers.getElementState!('elem-x', { callerUserId: 'alice' }, { attributes: 'lang' });
@@ -241,7 +241,7 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
 
     it('without context, no ownerCheck is applied', async () => {
       registerOwnedTab(relay, 'tab-a', 'alice');
-      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
+      const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({});
       const handlers = createRelayHandlers(relay);
 
       await handlers.getElementState!('elem-x');
@@ -330,7 +330,7 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
       '%s passes context.callerUserId through to relay opts',
       async (handlerName, call) => {
         registerOwnedTab(relay, 'tab-a', 'alice');
-        const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
+        const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({});
         const handlers = createRelayHandlers(relay);
 
         expect(handlers).toHaveProperty(handlerName);

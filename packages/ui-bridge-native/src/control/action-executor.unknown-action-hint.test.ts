@@ -8,13 +8,13 @@
 import { describe, it, expect } from 'vitest';
 import { DefaultNativeActionExecutor } from './action-executor';
 import { NativeUIBridgeRegistry } from '../core/registry';
-import type { NativeElementRef, NativeStandardAction } from '../core/types';
+import type { NativeStandardAction } from '../core/types';
 
 function executorWith(id: string, actions: NativeStandardAction[]): DefaultNativeActionExecutor {
   const registry = new NativeUIBridgeRegistry();
   registry.registerElement(
     id,
-    { current: {} as unknown as NativeElementRef },
+    { current: {} },
     { type: 'button', props: { onPress: () => undefined }, actions }
   );
   return new DefaultNativeActionExecutor(registry);

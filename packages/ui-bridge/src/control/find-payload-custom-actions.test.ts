@@ -544,12 +544,16 @@ describe('find/discover payloads advertise custom actions', () => {
       );
 
       const fromRelay = relayFindResponse(
-        await executeCommand('find', { include_hidden: true }, {
-          elements: registry.getAllElements(),
-          getElement: () => undefined,
-          components: [],
-          workflows: [],
-        } as BridgeAccess)
+        await executeCommand(
+          'find',
+          { include_hidden: true },
+          {
+            elements: registry.getAllElements(),
+            getElement: () => undefined,
+            components: [],
+            workflows: [],
+          }
+        )
       ).elements.find((e) => e.id === 'pane-mounted');
 
       const fromMaterialize = materializeElements([registered]).find(

@@ -70,17 +70,7 @@ function relay(id: string, request: Record<string, unknown>): Promise<ActionResu
 
 /** jsdom computes no layout: give `el` a box so its state reads as laid out. */
 function stubRect(el: HTMLElement, rect: { x: number; y: number; width: number; height: number }) {
-  el.getBoundingClientRect = () =>
-    ({
-      ...rect,
-      top: rect.y,
-      left: rect.x,
-      right: rect.x + rect.width,
-      bottom: rect.y + rect.height,
-      toJSON() {
-        return this;
-      },
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(rect.x, rect.y, rect.width, rect.height);
 }
 
 describe('relay executeElementAction — waitOptions', () => {

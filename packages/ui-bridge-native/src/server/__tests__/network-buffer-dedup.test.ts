@@ -62,7 +62,7 @@ class FakeXhr {
  * A whatwg-fetch-shaped polyfill: it constructs, opens and sends an XHR
  * synchronously inside the Promise executor, exactly as React Native's does.
  */
-function makeXhrBackedFetch(XhrCtor: typeof FakeXhr) {
+function makeXhrBackedFetch(XhrCtor: typeof FakeXhr): typeof fetch {
   return (input: unknown, init?: { method?: string }) =>
     new Promise<Response>((resolve, reject) => {
       const xhr = new XhrCtor();
@@ -86,7 +86,7 @@ describe('NetworkRequestBuffer — de-duplication on an RN-like global', () => {
     originalFetch = globalThis.fetch;
     originalXhr = (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest;
     (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest = FakeXhr;
-    globalThis.fetch = makeXhrBackedFetch(FakeXhr) as unknown as typeof fetch;
+    globalThis.fetch = makeXhrBackedFetch(FakeXhr);
     FakeXhr.nextOutcome = { status: 200 };
     buf = new NetworkRequestBuffer(10);
   });
@@ -165,7 +165,7 @@ describe('NetworkRequestBuffer — de-duplication on an RN-like global', () => {
     // with, so a mismatch would silently restore the duplicate-every-request
     // bug this de-dup exists to close. A narrow, documented drop beats that.
     const beaconUrl = 'https://example.test/beacon';
-    globalThis.fetch = ((input: unknown) =>
+    globalThis.fetch = (input: unknown) =>
       new Promise<Response>((resolve) => {
         const beacon = new FakeXhr();
         beacon.open('POST', beaconUrl);
@@ -174,7 +174,7 @@ describe('NetworkRequestBuffer — de-duplication on an RN-like global', () => {
         xhr.open('GET', String(input));
         xhr.addEventListener('load', () => resolve(new Response('body', { status: xhr.status })));
         xhr.send();
-      })) as unknown as typeof fetch;
+      });
     buf.install();
 
     await fetch('https://example.test/real');
@@ -212,9 +212,9 @@ describe('NetworkRequestBuffer — de-duplication on an RN-like global', () => {
     // A `fetch` that throws synchronously, before ever building an XHR. The
     // depth counter must still unwind, or every later XHR would be treated as
     // fetch-internal and silently dropped from the buffer.
-    globalThis.fetch = (() => {
+    globalThis.fetch = () => {
       throw new Error('synchronous fetch failure');
-    }) as unknown as typeof fetch;
+    };
     buf.install();
 
     await expect(fetch('https://example.test/sync-throw')).rejects.toThrow(

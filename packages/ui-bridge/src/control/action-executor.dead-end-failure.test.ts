@@ -7,6 +7,7 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
+import type { ElementType } from '../core/types';
 import { DefaultActionExecutor } from './action-executor';
 
 beforeAll(() => {
@@ -15,12 +16,12 @@ beforeAll(() => {
   }
 });
 
-function setup(html: string, id: string, type: string) {
+function setup(html: string, id: string, type: ElementType) {
   document.body.innerHTML = html;
   const el = document.getElementById(id)!;
   Object.defineProperty(el, 'offsetParent', { get: () => document.body, configurable: true });
   const registry = new UIBridgeRegistry();
-  registry.registerElement(id, el, { type: type as never });
+  registry.registerElement(id, el, { type });
   return new DefaultActionExecutor(registry);
 }
 
@@ -34,7 +35,7 @@ describe('executeAction · dead ends are returned failures, not throws', () => {
     const result = await executor.executeAction('t', {
       action: 'select',
       params: { value: 'shipped' },
-    } as never);
+    });
     expect(result.success).toBe(false);
     expect(result.error).toContain('did not open');
   });
@@ -44,7 +45,7 @@ describe('executeAction · dead ends are returned failures, not throws', () => {
     const result = await executor.executeAction('a', {
       action: 'autocomplete',
       params: { searchText: 'zzz', suggestionTimeout: 50 },
-    } as never);
+    });
     expect(result.success).toBe(false);
     expect(result.error).toBe('Autocomplete: no matching suggestion for "zzz" within 50ms');
   });

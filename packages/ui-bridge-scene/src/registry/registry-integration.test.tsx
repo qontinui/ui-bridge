@@ -23,7 +23,8 @@ import { Box, Cam, CaptureCanvas, CaptureRuntime } from '../test-support/scene-p
 import { SceneBridge } from '../react/SceneBridge';
 import { useSceneEntity } from '../react/useSceneEntity';
 import type { SceneRuntime } from './scene-runtime';
-import type { SceneEntityState, SceneEntry } from '../types';
+import type { SceneEntityState } from '../types';
+import { scenesKeyOf, scenesOf } from '../__fixtures__/bridge-reads';
 
 const NO_PARAMS = { type: 'object', properties: {}, additionalProperties: false };
 
@@ -44,9 +45,7 @@ async function city(options: Parameters<typeof mount>[1] = {}, plots = 10) {
 }
 
 function row(m: Mounted, id: string): Record<string, unknown> {
-  const snapshot = m.registry.createSnapshot() as unknown as {
-    elements: Array<Record<string, unknown>>;
-  };
+  const snapshot = m.registry.createSnapshot();
   const found = snapshot.elements.find((e) => e.id === id);
   if (!found) throw new Error(`no row ${id}`);
   return found;
@@ -451,10 +450,7 @@ describe('registry integration', () => {
       .getAllElements()
       .filter((el) => el.id.startsWith('scene:city:'))
       .map((el) => el.id);
-    expect([ids, (m.registry.createSnapshot() as unknown as { scenes?: unknown }).scenes]).toEqual([
-      [],
-      undefined,
-    ]);
+    expect([ids, scenesKeyOf(m.registry.createSnapshot())]).toEqual([[], undefined]);
   });
 
   it('leaves the row of another registration that took an entity’s element id when the entity unmounts', async () => {
@@ -1071,10 +1067,7 @@ describe('registry integration', () => {
       registry: first.registry,
     });
     mounted.push(second);
-    const ids = () =>
-      ((first.registry.createSnapshot() as unknown as { scenes?: SceneEntry[] }).scenes ?? []).map(
-        (s) => s.sceneId
-      );
+    const ids = () => (scenesKeyOf(first.registry.createSnapshot()) ?? []).map((s) => s.sceneId);
     expect(ids()).toEqual(['a', 'b']);
     await first.renderer.unmount();
     expect(ids()).toEqual(['b']);
@@ -1126,14 +1119,12 @@ describe('registry integration', () => {
 
   it('serves scenes in GET /control/snapshot through createHandlers', async () => {
     const m = await city();
-    const response = (await m.handlers.getControlSnapshot({ skipSettle: true })) as unknown as {
-      success: boolean;
-      data: { scenes: SceneEntry[] };
-    };
-    expect([
-      response.success,
-      response.data.scenes.map((s) => s.sceneId),
-      response.data.scenes[0].entities.length,
-    ]).toEqual([true, ['city'], 11]);
+    const response = await m.handlers.getControlSnapshot({ skipSettle: true });
+    const scenes = scenesOf(response.data);
+    expect([response.success, scenes.map((s) => s.sceneId), scenes[0].entities.length]).toEqual([
+      true,
+      ['city'],
+      11,
+    ]);
   });
 });

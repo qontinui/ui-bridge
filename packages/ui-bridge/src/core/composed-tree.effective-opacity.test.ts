@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { effectiveOpacity, paintParent, composedParent } from './composed-tree';
 import type { EffectiveOpacityOptions } from './composed-tree';
+import { makeStyle } from './__fixtures__/css-style';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -50,7 +51,7 @@ describe('effectiveOpacity', () => {
     const [a, b] = chain('', '');
     const view = {
       getComputedStyle: (el: Element) =>
-        ({ opacity: el === a ? 'nonsense' : el === b ? '0.5' : '1' }) as CSSStyleDeclaration,
+        makeStyle({ opacity: el === a ? 'nonsense' : el === b ? '0.5' : '1' }),
     };
     expect(effectiveOpacity(b, view)).toBe(0.5);
   });

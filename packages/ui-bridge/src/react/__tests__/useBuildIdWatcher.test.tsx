@@ -30,7 +30,7 @@ class FakeEventSource {
   emit(name: string, data: string) {
     const cbs = this.listeners.get(name);
     if (!cbs) return;
-    const event = { data } as MessageEvent;
+    const event = new MessageEvent(name, { data });
     for (const cb of Array.from(cbs)) cb(event);
   }
 }

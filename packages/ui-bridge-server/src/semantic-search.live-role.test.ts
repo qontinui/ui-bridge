@@ -19,21 +19,17 @@
 
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { UIBridgeRegistry } from '@qontinui/ui-bridge/core';
-import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
+import { createHandlers, type ActionExecutorLike } from './handlers';
+import { liveRegistryLike } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/action-executor';
+import { polyfillCssEscape } from './__fixtures__/css-escape';
 
-const executor: ActionExecutorLike = {
-  executeAction: async () => ({ success: true }) as never,
-  executeComponentAction: async () => ({ success: true }),
-};
+const executor: ActionExecutorLike = makeActionExecutorLike();
 
 // jsdom has no `CSS.escape`, which the registry uses to build a selector for
 // the registered id; the engine package polyfills it in its test setup. The
 // ids here are plain word characters, so escaping them is the identity.
-beforeAll(() => {
-  const g = globalThis as unknown as { CSS?: { escape?: (s: string) => string } };
-  g.CSS ??= {};
-  g.CSS.escape ??= (s: string) => s;
-});
+beforeAll(polyfillCssEscape);
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -47,9 +43,9 @@ describe('server aiSemanticSearch reads the live role', () => {
     div.textContent = 'Div item';
     document.body.appendChild(div);
     // `custom` implies no role, so only the live attribute can make it a button.
-    reg.registerElement('divbutton', div, { type: 'custom' as never, label: 'Div item' });
+    reg.registerElement('divbutton', div, { type: 'custom', label: 'Div item' });
 
-    const handlers = createHandlers(reg as unknown as RegistryLike, executor);
+    const handlers = createHandlers(liveRegistryLike(reg), executor);
     const res = (await handlers.aiSemanticSearch!({
       query: 'item',
       threshold: 0,
@@ -77,7 +73,7 @@ describe('server aiSemanticSearch reads the live role', () => {
     // does not hide it.
     reg.registerElement('cta', el, { type: 'button', label: 'Cta item' });
 
-    const handlers = createHandlers(reg as unknown as RegistryLike, executor);
+    const handlers = createHandlers(liveRegistryLike(reg), executor);
     const res = (await handlers.aiSemanticSearch!({
       query: 'item',
       threshold: 0,

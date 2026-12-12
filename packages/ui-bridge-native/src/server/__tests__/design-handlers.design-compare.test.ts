@@ -5,7 +5,8 @@ import { DefaultNativeActionExecutor } from '../../control/action-executor';
 import { NativeUIBridgeServer } from '../http-server';
 import { createDesignHandlers, type DesignCompareModule } from '../design-handlers';
 import type { HandlerContext } from '../types';
-import type { NativeElementRef } from '../../core/types';
+import type { NativeElementRef, NativeElementType } from '../../core/types';
+import { specsDesignCompare } from '../__fixtures__/specs-modules';
 
 /**
  * The native mirror of `/design/compare` and `/design/style-fingerprint`.
@@ -20,17 +21,17 @@ import type { NativeElementRef } from '../../core/types';
  */
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 function ctx(body: unknown): HandlerContext {
-  return { params: {}, query: {}, body } as unknown as HandlerContext;
+  return { params: {}, query: {}, body };
 }
 
 /** The real specs functions, recording each snapshot native projects. */
 function recordingModule(): { module: DesignCompareModule; snapshots: unknown[] } {
   const snapshots: unknown[] = [];
-  const real = specs as unknown as DesignCompareModule;
+  const real = specsDesignCompare();
   const module: DesignCompareModule = {
     ...real,
     toCompareSnapshot: (elements, context) => {
@@ -46,13 +47,13 @@ function registry(): NativeUIBridgeRegistry {
   const r = new NativeUIBridgeRegistry();
   const add = (
     id: string,
-    type: string,
+    type: NativeElementType,
     label: string | undefined,
     style: Record<string, unknown>,
     layout: [number, number, number, number]
   ): void => {
-    r.registerElement(id, makeRef(), { type: type as never, label });
-    r.updateElementStyle(id, style as never);
+    r.registerElement(id, makeRef(), { type, label });
+    r.updateElementStyle(id, style);
     const [x, y, width, height] = layout;
     r.updateElementState(id, {
       visible: true,
@@ -192,7 +193,7 @@ describe('native design compare', () => {
 
   it('refuses document scope and malformed bodies with INVALID_REQUEST', async () => {
     const handlers = createDesignHandlers(registry(), viewport, {
-      designCompare: specs as unknown as DesignCompareModule,
+      designCompare: specsDesignCompare(),
     });
     const stored = { schema: 'ui-bridge/design-snapshot@1', viewport: null, elements: [] };
     for (const body of [

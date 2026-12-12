@@ -22,6 +22,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
 import { NoLiveAnswer } from './live-answer';
+import type { WaitForElementPredicate, WaitForElementRequest } from './types';
 
 function freshRelay(): CommandRelay {
   // Each test gets its own globalThis-key prefix so the persisted state
@@ -137,7 +138,7 @@ describe('relay-handlers · iter-3 Item B — staleMeta age-based decay', () => 
       elements: [{ id: 'a', type: 'button', label: 'A', state: {} }],
       components: [],
       workflows: [],
-    } as never);
+    });
     const handlers = createRelayHandlers(relay, { cacheTtlMs });
     expect((await handlers.getControlSnapshot!({ recency: 'current' })).success).toBe(true);
     listeners.mockReturnValue(false);
@@ -223,7 +224,7 @@ describe('relay-handlers · iter-3 Item B — staleMeta age-based decay', () => 
 });
 
 describe('relay-handlers · waitForElementRegistered empty predicate', () => {
-  it.each([
+  it.each<[string, WaitForElementPredicate | undefined]>([
     ['no predicate', undefined],
     ['an empty predicate', {}],
     ['a whitespace-only predicate', { label: ' ' }],
@@ -232,10 +233,12 @@ describe('relay-handlers · waitForElementRegistered empty predicate', () => {
     const spy = vi.spyOn(relay, 'queueCommand');
     const handlers = createRelayHandlers(relay);
 
-    const resp = await handlers.waitForElementRegistered!({
-      predicate: predicate as never,
-      timeoutMs: 150,
-    });
+    // 'no predicate' is a body with the key absent, as an HTTP caller can send it.
+    // type-boundary: the subject is a body with no predicate, which WaitForElementRequest requires
+    const noPredicate: WaitForElementRequest = { timeoutMs: 150 } as never;
+    const request: WaitForElementRequest =
+      predicate === undefined ? noPredicate : { predicate, timeoutMs: 150 };
+    const resp = await handlers.waitForElementRegistered!(request);
 
     expect(resp.success).toBe(false);
     expect(resp.code).toBe('UB-VALIDATION-ERROR');

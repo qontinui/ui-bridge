@@ -812,7 +812,8 @@ describe('controlBatch componentAction step', () => {
       });
       // Nothing the "__proto__" object holds reads as a param, or reached Object.prototype.
       expect(params.polluted).toBeUndefined();
-      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+      const fresh: Record<string, unknown> = {};
+      expect(fresh.polluted).toBeUndefined();
     }
   );
 

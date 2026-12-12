@@ -19,6 +19,7 @@
 import { it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/react';
 import { getGlobalRegistry } from '../core/registry';
+import type { MediaFacts, MediaObservation } from '../core/types';
 import { useCommandRelay } from './useCommandRelay';
 
 vi.mock('./useUIBridge', () => ({
@@ -35,7 +36,7 @@ type Row = {
 };
 
 /** A measured media observation over `value`, the envelope every row now carries. */
-function observed(value: Record<string, unknown>) {
+function observed(value: Partial<MediaFacts>): MediaObservation {
   const at = new Date().toISOString();
   return {
     status: 'measured',
@@ -105,9 +106,9 @@ beforeEach(() => {
   const logoObs = observed({ src: 'https://cdn.example/logo.png', altText: 'Logo' });
   registry.registerMediaElement('media-public', logo, {
     mediaType: 'image',
-    mediaMetadata: logoObs as never,
+    mediaMetadata: logoObs,
     label: 'Logo',
-    refreshMetadata: () => logoObs as never,
+    refreshMetadata: () => logoObs,
   });
 
   const boundary = document.createElement('section');
@@ -121,9 +122,9 @@ beforeEach(() => {
   });
   registry.registerMediaElement('media-secret', qr, {
     mediaType: 'image',
-    mediaMetadata: qrObs as never,
+    mediaMetadata: qrObs,
     label: 'QR code',
-    refreshMetadata: () => qrObs as never,
+    refreshMetadata: () => qrObs,
   });
 });
 

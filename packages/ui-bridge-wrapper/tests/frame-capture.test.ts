@@ -22,6 +22,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { evaluateInRealm } from './__fixtures__/page-realm.js';
 import { join } from 'node:path';
 import {
   captureFrameInLockstep,
@@ -61,9 +62,7 @@ const snap = (boxes: Record<string, [number, number, number, number]>) => ({
 function fakePage(metrics: PageMetrics, png: Uint8Array | Error): FramePage & { shots: number } {
   const page = {
     shots: 0,
-    async evaluate<R>(): Promise<R> {
-      return metrics as unknown as R;
-    },
+    evaluate: evaluateInRealm(metrics),
     async screenshot(): Promise<Uint8Array> {
       page.shots += 1;
       if (png instanceof Error) throw png;

@@ -273,18 +273,7 @@ describe('include_hidden:false reads the canonical visibility verdict', () => {
     h: number,
     parent: HTMLElement = document.body
   ): HTMLElement {
-    el.getBoundingClientRect = () =>
-      ({
-        x,
-        y,
-        width: w,
-        height: h,
-        top: y,
-        left: x,
-        right: x + w,
-        bottom: y + h,
-        toJSON: () => ({}),
-      }) as DOMRect;
+    el.getBoundingClientRect = () => new DOMRect(x, y, w, h);
     Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
     if (!el.isConnected) parent.appendChild(el);
     boxes.push({ el, rect: { x, y, w, h } });
@@ -439,12 +428,12 @@ describe('include_hidden:false reads the canonical visibility verdict', () => {
       const handlers = createHandlers(registryLike(), createActionExecutor(getGlobalRegistry()));
       expect(getGlobalRegistry().getAllElements()).toHaveLength(0);
 
-      const hiddenOff = await handlers.find({ skipSettle: true, include_hidden: false } as never);
+      const hiddenOff = await handlers.find({ skipSettle: true, include_hidden: false });
       expect(hiddenOff.success).toBe(true);
       const offRows = hiddenOff.data?.elements ?? [];
       expect(offRows.map((r) => r.id)).toEqual(['dom-clear']);
 
-      const all = await handlers.find({ skipSettle: true } as never);
+      const all = await handlers.find({ skipSettle: true });
       const rows = all.data?.elements ?? [];
       const coveredRow = rows.find((r) => r.id === 'dom-covered')!;
       // `visible` rides on the wire row, outside `DiscoveredElement`'s declared members.
@@ -503,14 +492,14 @@ describe('include_hidden:false reads the canonical visibility verdict', () => {
       registry.registerElement('clear', clear, { type: 'button', label: 'Clear' });
       const handlers = createHandlers(registryLike(), createActionExecutor(registry));
 
-      const off = await handlers.find({ skipSettle: true, include_hidden: false } as never);
+      const off = await handlers.find({ skipSettle: true, include_hidden: false });
       const offRows = off.data?.elements ?? [];
       expect(offRows.map((r) => r.id)).toEqual(['clear']);
       expect(offRows[0].state?.visible).toBe(true);
 
       // An overlay the registry reports wins here too.
       registry.refreshElement('below', { visible: true });
-      const again = await handlers.find({ skipSettle: true, include_hidden: false } as never);
+      const again = await handlers.find({ skipSettle: true, include_hidden: false });
       expect((again.data?.elements ?? []).map((r) => r.id).sort()).toEqual(['below', 'clear']);
     });
 

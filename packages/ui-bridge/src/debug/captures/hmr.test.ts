@@ -57,7 +57,8 @@ class StubTransport {
     for (const fn of [...(this.listeners.get(type) ?? [])]) fn();
   }
   message(data: string) {
-    for (const fn of [...(this.listeners.get('message') ?? [])]) fn({ data } as MessageEvent);
+    for (const fn of [...(this.listeners.get('message') ?? [])])
+      fn(new MessageEvent('message', { data }));
   }
 }
 

@@ -13,30 +13,20 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
+import { fakeRegistryLike } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/action-executor';
+import { makeElementRow } from './__fixtures__/element-rows';
 
 function registryWith(id: string): RegistryLike {
-  return {
-    getAllElements: () => [],
-    getElement: (elementId: string) => (elementId === id ? { id } : undefined),
-    getAllComponents: () => [],
-    getComponent: () => undefined,
-    createSnapshot: () =>
-      ({
-        timestamp: 0,
-        elements: [],
-        components: [],
-        workflows: [],
-        activeRuns: [],
-      }) as unknown as ReturnType<RegistryLike['createSnapshot']>,
-  } as unknown as RegistryLike;
+  const element = makeElementRow(id);
+  return fakeRegistryLike({
+    getElement: (elementId: string) => (elementId === id ? element : undefined),
+  });
 }
 
-function executorReturning(result: Record<string, unknown>) {
-  return {
-    executeAction: async () => result,
-    executeComponentAction: async () => ({ success: true }),
-  };
+function executorReturning(result: Record<string, unknown>): ActionExecutorLike {
+  return makeActionExecutorLike({ executeAction: async () => result });
 }
 
 describe('executeElementAction failure arm (ui-bridge-server)', () => {
@@ -54,16 +44,15 @@ describe('executeElementAction failure arm (ui-bridge-server)', () => {
         success: false,
         error: executorDetails.message,
         failureDetails: executorDetails,
-      }) as never
+      })
     );
 
-    const res = await handlers.executeElementAction!('submit', { action: 'press' } as never);
+    const res = await handlers.executeElementAction!('submit', { action: 'press' });
 
     expect(res.success).toBe(false);
     expect(res.code).toBe('UB-UNSUPPORTED-ACTION');
-    const data = res.data as unknown as { failureDetails: typeof executorDetails };
-    expect(data.failureDetails.errorCode).toBe('UB-UNSUPPORTED-ACTION');
-    expect(data.failureDetails.context).toEqual({
+    expect(res.data?.failureDetails?.errorCode).toBe('UB-UNSUPPORTED-ACTION');
+    expect(res.data?.failureDetails?.context).toEqual({
       action: 'press',
       supportedActions: ['click'],
       didYouMean: 'click',
@@ -78,26 +67,24 @@ describe('executeElementAction failure arm (ui-bridge-server)', () => {
         error: 'terminal has exited',
         code: 'TERMINAL_EXITED',
         failureDetails: { errorCode: 'UB-ACTION-FAILED', message: 'terminal has exited' },
-      }) as never
+      })
     );
 
-    const res = await handlers.executeElementAction!('pane', { action: 'sendKeys' } as never);
+    const res = await handlers.executeElementAction!('pane', { action: 'sendKeys' });
 
     expect(res.code).toBe('TERMINAL_EXITED');
-    const data = res.data as unknown as { failureDetails: { errorCode: string } };
-    expect(data.failureDetails.errorCode).toBe('UB-ACTION-FAILED');
+    expect(res.data?.failureDetails?.errorCode).toBe('UB-ACTION-FAILED');
   });
 
   it('still derives details from the message when the executor sent none', async () => {
     const handlers = createHandlers(
       registryWith('btn'),
-      executorReturning({ success: false, error: 'Element is disabled' }) as never
+      executorReturning({ success: false, error: 'Element is disabled' })
     );
 
-    const res = await handlers.executeElementAction!('btn', { action: 'click' } as never);
+    const res = await handlers.executeElementAction!('btn', { action: 'click' });
 
     expect(res.code).toBe('UB-ELEM-NOT-ENABLED');
-    const data = res.data as unknown as { failureDetails: { errorCode: string } };
-    expect(data.failureDetails.errorCode).toBe('UB-ELEM-NOT-ENABLED');
+    expect(res.data?.failureDetails?.errorCode).toBe('UB-ELEM-NOT-ENABLED');
   });
 });

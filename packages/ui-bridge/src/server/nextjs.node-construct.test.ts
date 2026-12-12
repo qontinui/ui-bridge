@@ -15,17 +15,17 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createUIBridgeHandler } from './nextjs';
 import { UI_BRIDGE_ROUTES } from './types';
+import { makeNextRequest } from './__fixtures__/next-request';
 import { NetworkIdleDetector } from '../idle/network-idle';
 import { NetworkRequestTracker } from '../network/tracker';
 
 function req(method: string, path: string, body?: unknown) {
   const url = `https://test.local/api/ui-bridge${path}`;
-  const request = new Request(url, {
+  const request = makeNextRequest(url, {
     method,
     headers: body === undefined ? undefined : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  Object.defineProperty(request, 'nextUrl', { value: new URL(url) });
   const segments = path.split('?')[0]!.split('/').filter(Boolean);
   return [request, { params: { path: segments } }] as const;
 }
@@ -40,7 +40,7 @@ async function call(
   json: { success: boolean; code?: string; error?: string; data?: unknown };
 }> {
   const [request, context] = req(method, path, body);
-  const res = await handler(request as never, context as never);
+  const res = await handler(request, context);
   return { status: res.status, json: await res.json() };
 }
 
@@ -107,7 +107,7 @@ describe('createUIBridgeHandler in a server runtime (no DOM, no XMLHttpRequest)'
       const [request, context] = req(route.method, path, body);
       // Wait routes poll until their own timeout; only a prompt answer is read.
       const res = await Promise.race([
-        handler(request as never, context as never),
+        handler(request, context),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 250)),
       ]);
       if (!res) continue;

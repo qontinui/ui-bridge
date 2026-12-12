@@ -30,7 +30,7 @@ export async function listener(
   action: string,
   payload: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
-  return overTheWire(await executeCommand(action, payload as never, emptyBridge));
+  return overTheWire(await executeCommand(action, payload, emptyBridge));
 }
 
 /**

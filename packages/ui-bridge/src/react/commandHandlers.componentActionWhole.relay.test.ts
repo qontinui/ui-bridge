@@ -21,7 +21,8 @@ import { resetGlobalRegistry, getGlobalRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 import { resetGlobalEffectStore } from '../control/effect-store';
 import { resetGlobalActionWindowRegistry } from '../control/action-window-registry';
-import { createHandlers, type RegistryLike } from '../server/handlers';
+import { createHandlers, type ActionExecutorLike, type RegistryLike } from '../server/handlers';
+import type { ComponentActionRequest } from '../control/types';
 import {
   asIfARequestField,
   listener,
@@ -45,12 +46,12 @@ function registryLike(): RegistryLike {
 }
 
 /** Every request a recording executor was handed, with the component it named. */
-let seen: Array<{ id: string; request: Record<string, unknown> }>;
+let seen: Array<{ id: string; request: ComponentActionRequest }>;
 
-function recordingExecutor() {
+function recordingExecutor(): ActionExecutorLike {
   return {
     executeAction: async () => ({ success: true }),
-    executeComponentAction: async (id: string, request: Record<string, unknown>) => {
+    executeComponentAction: async (id, request) => {
       seen.push({ id, request });
       return { success: true, result: 'ok', durationMs: 1, timestamp: 0 };
     },
@@ -138,12 +139,9 @@ describe('POST /control/component/:id/action/:actionId carries a new request fie
     );
 
     const reply = await asIfARequestField('futureOptIn', () =>
-      routes.POST(
-        request as never,
-        {
-          params: { path: ['control', 'component', 'plain', 'action', 'go'] },
-        } as never
-      )
+      routes.POST(request, {
+        params: { path: ['control', 'component', 'plain', 'action', 'go'] },
+      })
     );
     const res = (await reply.json()) as Record<string, unknown>;
 
@@ -157,7 +155,7 @@ describe('POST /control/component/:id/action/:actionId carries a new request fie
   });
 
   it('on the direct route (server/handlers.ts invokeComponentAction)', async () => {
-    const handlers = createHandlers(registryLike(), recordingExecutor() as never);
+    const handlers = createHandlers(registryLike(), recordingExecutor());
 
     await asIfARequestField('futureOptIn', () =>
       handlers.invokeComponentAction('plain', 'go', { layoutId: 'single', futureOptIn: 'x' })
@@ -172,7 +170,7 @@ describe('POST /control/component/:id/action/:actionId carries a new request fie
   });
 
   it('the direct whole-request handler (server/handlers.ts executeComponentAction) passes on a field it has never heard of', async () => {
-    const handlers = createHandlers(registryLike(), recordingExecutor() as never);
+    const handlers = createHandlers(registryLike(), recordingExecutor());
     const request = { action: 'go', params: {}, futureOptIn: 'x' };
 
     await handlers.executeComponentAction('plain', request);

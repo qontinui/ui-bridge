@@ -22,13 +22,14 @@ import {
 } from './handlers';
 import { BrowserEventCapture } from '../debug/browser-capture';
 import { fakeRegistryLike } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 
 function emptyRegistry(): RegistryLike {
   return fakeRegistryLike();
 }
 
 function handlersWith(consoleCapture?: BrowserEventCaptureLike | ConsoleCapturelike) {
-  return createHandlers(emptyRegistry(), {} as never, {
+  return createHandlers(emptyRegistry(), makeActionExecutorLike(), {
     networkMonitoring: false,
     idleDetection: false,
     ...(consoleCapture ? { consoleCapture } : {}),

@@ -82,18 +82,7 @@ const realElementFromPoint = document.elementFromPoint;
  * it, and for a `pointer-events: none` target whatever lies beneath it.
  */
 function coverWith(target: HTMLElement, cover: HTMLElement): void {
-  target.getBoundingClientRect = () =>
-    ({
-      x: 10,
-      y: 10,
-      width: 100,
-      height: 30,
-      top: 10,
-      left: 10,
-      right: 110,
-      bottom: 40,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  target.getBoundingClientRect = () => new DOMRect(10, 10, 100, 30);
   document.elementFromPoint = (() => cover) as typeof document.elementFromPoint;
 }
 

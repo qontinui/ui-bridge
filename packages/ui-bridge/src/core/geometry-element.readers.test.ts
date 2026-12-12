@@ -16,7 +16,8 @@ import { applyCanonicalFindFilter, type CanonicalFindCriteria } from './find-fil
 import { UIQuery } from './query-builder';
 import { isGeometryRow } from './geometry-element';
 import { createSearchEngine } from '../ai/search-engine';
-import type { SearchCriteria } from '../ai/types';
+import type { AIDiscoveredElement, SearchCriteria } from '../ai/types';
+import type { DiscoveredElement } from '../control/types';
 import { AssertionExecutor } from '../ai/assertions';
 import { captureResponsiveSnapshots } from '../ai/design-inspector';
 import { DesignRequestError, designSnapshotOf, elementStylesOf } from '../specs/design-request';
@@ -172,7 +173,11 @@ describe('geometry-backed elements — the readers outside the registry and tran
     it("reads a geometry target's attributes and classes as unmeasured, never the canvas's", async () => {
       registry.registerElement('plot-as', host, { geometry: () => reading(), label: 'Red cube' });
       const executor = new AssertionExecutor();
-      executor.updateElements(registry.getAllElements() as never);
+      // type-boundary: the subject is raw registry rows as the server hands them — read through `RegistryLike.getAllElements(): unknown[]`, then asserted to the executor's row types (`createHandlers`' `refreshElements`), which do not describe a registered element
+      const rows = registry.getAllElements() as unknown as Array<
+        DiscoveredElement | AIDiscoveredElement
+      >;
+      executor.updateElements(rows);
 
       const attribute = await executor.assert({
         target: 'Red cube',

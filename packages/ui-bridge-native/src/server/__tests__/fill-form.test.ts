@@ -15,7 +15,7 @@ import type { FillFormResponse } from '../types';
  */
 
 function makeInputRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 /**
@@ -147,7 +147,7 @@ describe('fillForm handler', () => {
     const executor = new DefaultNativeActionExecutor(registry);
     registry.registerElement(
       'btn',
-      { current: {} as NativeElementRef },
+      { current: {} },
       {
         type: 'button',
         props: {
@@ -196,7 +196,7 @@ describe('fillForm handler', () => {
       ctx({
         fields: [
           { elementId: 'good', value: 'ok' },
-          { elementId: 42 as unknown as string, value: 'bad' },
+          { elementId: 42, value: 'bad' },
           { elementId: 'no-value' },
         ],
       })

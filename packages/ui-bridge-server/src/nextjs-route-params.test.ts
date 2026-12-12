@@ -21,19 +21,16 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import type { NextRequest } from 'next/server';
 import { createUIBridgeHandler } from './nextjs';
+import { makeNextRequest, type AdapterNextRequest } from './__fixtures__/next-request';
 
 /**
  * A catch-all route request, as Next constructs it for `/api/ui-bridge/*`.
  * `nextUrl` is the one thing Next adds over a plain `Request` that the handler
  * reads (for GET query params), so it is supplied rather than stubbed away.
  */
-function request(path: string, method = 'GET'): NextRequest {
-  const url = `http://localhost:3000/api/ui-bridge${path}`;
-  const req = new Request(url, { method });
-  Object.defineProperty(req, 'nextUrl', { value: new URL(url) });
-  return req as unknown as NextRequest;
+function request(path: string, method = 'GET'): AdapterNextRequest {
+  return makeNextRequest(`http://localhost:3000/api/ui-bridge${path}`, { method });
 }
 
 describe('Next.js route params', () => {

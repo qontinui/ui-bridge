@@ -26,7 +26,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 import { createHandlers } from '../server/handlers';
-import type { ControlBatchResponse } from '../control/control-batch';
+import type {
+  ControlBatchActionStep,
+  ControlBatchComponentActionStep,
+  ControlBatchRequest,
+  ControlBatchResponse,
+} from '../control/control-batch';
 import type { EffectSignature, PredictedDelta } from '../control/effect-types';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
@@ -35,14 +40,7 @@ const BOX = { x: 10, y: 20, width: 96, height: 32 };
 
 function withBox<T extends HTMLElement>(el: T): T {
   Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
-  el.getBoundingClientRect = () =>
-    ({
-      ...BOX,
-      top: BOX.y,
-      left: BOX.x,
-      right: BOX.x + BOX.width,
-      bottom: BOX.y + BOX.height,
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(BOX.x, BOX.y, BOX.width, BOX.height);
   return el;
 }
 
@@ -81,9 +79,26 @@ const failed = (index: number, type: string, code: string) => ({
   code,
 });
 
-const CLICK = { type: 'action', id: GO, request: { action: 'click' }, label: 'press' };
+/**
+ * The request as the in-process handler's HTTP route hands it over: the raw
+ * JSON body, unvalidated. Only for a body whose steps are malformed on
+ * purpose (a missing `componentId` / `actionId`, a string `params`), which the
+ * declared request type cannot describe; every other case passes its request
+ * as written.
+ */
+function wireBody(body: unknown): ControlBatchRequest {
+  // type-boundary: the subject is a raw wire body with malformed steps the declared request type forbids.
+  return body as never;
+}
 
-const CASES: Array<[string, unknown, ReturnType<typeof contract>]> = [
+const CLICK: ControlBatchActionStep = {
+  type: 'action',
+  id: GO,
+  request: { action: 'click' },
+  label: 'press',
+};
+
+const CASES: Array<[string, ControlBatchRequest, ReturnType<typeof contract>]> = [
   [
     'click, wait, snapshot',
     { actions: [CLICK, { type: 'wait', ms: 1 }, { type: 'snapshot' }] },
@@ -232,7 +247,7 @@ describe('controlBatch · one contract on the page and in-process', () => {
     const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
     expect(contract(page)).toEqual(expected);
 
-    const envelope = await handlers.controlBatch(request as never);
+    const envelope = await handlers.controlBatch(request);
     expect(envelope.success).toBe(expected.success);
     expect(envelope.code).toBe(expected.code);
     const inProcess = envelope.data as ControlBatchResponse;
@@ -302,7 +317,10 @@ function registerWorld() {
   };
 }
 
-const worldStep = (actionId: string, fields: Record<string, unknown> = {}) => ({
+const worldStep = (
+  actionId: string,
+  fields: Record<string, unknown> = {}
+): ControlBatchComponentActionStep => ({
   type: 'componentAction',
   componentId: WORLD,
   actionId,
@@ -350,14 +368,19 @@ function registerDrawer() {
   };
 }
 
-const drawerStep = (actionId: string, fields: Record<string, unknown> = {}) => ({
+const drawerStep = (
+  actionId: string,
+  fields: Record<string, unknown> = {}
+): ControlBatchComponentActionStep => ({
   type: 'componentAction',
   componentId: 'drawer',
   actionId,
   ...fields,
 });
 
-const COMPONENT_CASES: Array<[string, unknown, ReturnType<typeof contract>, HandlerCall[]]> = [
+const COMPONENT_CASES: Array<
+  [string, ControlBatchRequest, ReturnType<typeof contract>, HandlerCall[]]
+> = [
   [
     'freeze, step with params, step with flat params, snapshot',
     {
@@ -432,7 +455,7 @@ const COMPONENT_CASES: Array<[string, unknown, ReturnType<typeof contract>, Hand
   ],
   [
     'a malformed step fails as itself, and a well-formed one beside it still runs',
-    {
+    wireBody({
       actions: [
         { type: 'componentAction', actionId: 'time.freeze' },
         { type: 'componentAction', componentId: WORLD },
@@ -440,7 +463,7 @@ const COMPONENT_CASES: Array<[string, unknown, ReturnType<typeof contract>, Hand
         worldStep('time.freeze'),
       ],
       stop_on_error: false,
-    },
+    }),
     {
       success: false,
       total: 4,
@@ -545,7 +568,7 @@ describe('controlBatch componentAction step · one contract on the page and in-p
       expect(world.calls).toEqual(expectedCalls);
 
       world.reset();
-      const envelope = await handlers.controlBatch(request as never);
+      const envelope = await handlers.controlBatch(request);
       expect(envelope.success).toBe(expected.success);
       expect(envelope.code).toBe(expected.code);
       const inProcess = envelope.data as ControlBatchResponse;
@@ -563,9 +586,11 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     // `executeComponentAction` answers a bare failure, the executor a
     // `failureDetails`), so the contract pinned here is the verdict, not a code;
     // the next test pins each transport's code as it is today.
-    const request = { actions: [worldStep('time.warp'), { type: 'snapshot' }] };
+    const request: ControlBatchRequest = {
+      actions: [worldStep('time.warp'), { type: 'snapshot' }],
+    };
     const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
-    const envelope = await handlers.controlBatch(request as never);
+    const envelope = await handlers.controlBatch(request);
     const inProcess = envelope.data as ControlBatchResponse;
     for (const batch of [page, inProcess]) {
       expect(batch).toMatchObject({
@@ -596,9 +621,11 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     api,
     handlers,
   }) => {
-    const request = { actions: [worldStep('time.warp'), { type: 'snapshot' }] };
+    const request: ControlBatchRequest = {
+      actions: [worldStep('time.warp'), { type: 'snapshot' }],
+    };
     const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
-    const envelope = await handlers.controlBatch(request as never);
+    const envelope = await handlers.controlBatch(request);
     const inProcess = envelope.data as ControlBatchResponse;
 
     expect(page.results[0].code).toBe('UB-ELEM-NOT-FOUND');
@@ -623,7 +650,7 @@ describe('controlBatch componentAction step · one contract on the page and in-p
       stop_on_error: false,
     };
     const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
-    const envelope = await handlers.controlBatch(request as never);
+    const envelope = await handlers.controlBatch(wireBody(request));
     for (const batch of [page, envelope.data as ControlBatchResponse]) {
       expect(batch.results.map((r) => r.error)).toEqual([
         expect.stringContaining('"componentId" is missing'),
@@ -639,7 +666,7 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     handlers,
   }) => {
     const drawer = registerDrawer();
-    const request = {
+    const request: ControlBatchRequest = {
       actions: [
         drawerStep('open.a', { verifyEffect: true }),
         drawerStep('open.b', { verifyEffect: false }),
@@ -648,7 +675,7 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     };
     const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
     drawer.reset();
-    const envelope = await handlers.controlBatch(request as never);
+    const envelope = await handlers.controlBatch(request);
     for (const batch of [page, envelope.data as ControlBatchResponse]) {
       expect(batch.success).toBe(true);
       // Asked for, declined, and left to the declared signature: one verdict per step.
@@ -665,10 +692,12 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     api,
     handlers,
   }) => {
-    const request = { actions: [worldStep('time.freeze', { requestId: 'req-7' })] };
+    const request: ControlBatchRequest = {
+      actions: [worldStep('time.freeze', { requestId: 'req-7' })],
+    };
     const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
     world.reset();
-    const envelope = await handlers.controlBatch(request as never);
+    const envelope = await handlers.controlBatch(request);
     for (const batch of [page, envelope.data as ControlBatchResponse]) {
       expect(batch.success).toBe(true);
       expect(batch.results[0].data).toMatchObject({ success: true, requestId: 'req-7' });
@@ -679,7 +708,7 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     api,
     handlers,
   }) => {
-    const request = {
+    const request: ControlBatchRequest = {
       actions: [
         worldStep('time.freeze', { tabId: 'tab-1' }),
         worldStep('time.freeze', { targetTabId: null }),
@@ -690,7 +719,7 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     const tabRefusal = (key: string) =>
       `"${key}" is not accepted on a componentAction step: a step runs in the tab its batch was sent to`;
     const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
-    const envelope = await handlers.controlBatch(request as never);
+    const envelope = await handlers.controlBatch(request);
     const inProcess = envelope.data as ControlBatchResponse;
     for (const batch of [page, inProcess]) {
       expect(batch.results.map((r) => [r.type, r.success, r.code])).toEqual([
@@ -719,7 +748,7 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     api,
     handlers,
   }) => {
-    const request = {
+    const request: ControlBatchRequest = {
       actions: [
         worldStep('time.step', {
           __callerUserId: 'user-1',
@@ -739,7 +768,7 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     expect(world.calls).toEqual(expectedCalls);
 
     world.calls.length = 0;
-    await handlers.controlBatch(request as never);
+    await handlers.controlBatch(request);
     expect(world.calls).toEqual(expectedCalls);
   });
 });

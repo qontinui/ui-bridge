@@ -46,18 +46,7 @@ beforeEach(async () => {
 
   button = document.createElement('button');
   button.textContent = 'Save';
-  button.getBoundingClientRect = () =>
-    ({
-      x: 100,
-      y: 100,
-      width: 80,
-      height: 24,
-      top: 100,
-      left: 100,
-      right: 180,
-      bottom: 124,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  button.getBoundingClientRect = () => new DOMRect(100, 100, 80, 24);
   clicks = 0;
   button.addEventListener('click', () => clicks++);
   document.body.appendChild(button);

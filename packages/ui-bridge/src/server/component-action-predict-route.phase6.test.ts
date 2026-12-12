@@ -166,7 +166,7 @@ describe('createHandlers · predictComponentAction', () => {
       executeAction: async () => ({ success: true }),
       executeComponentAction: async () => ({ success: true }),
     };
-    const handlers = createHandlers(makeRegistryLike(), legacyExecutor as never);
+    const handlers = createHandlers(makeRegistryLike(), legacyExecutor);
 
     const resp = await handlers.predictComponentAction('drawer', 'open', {});
 

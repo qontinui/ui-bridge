@@ -12,6 +12,7 @@ import { fakeRegistryLike } from './__fixtures__/registry-like';
 import { makeDOMRectList } from './__fixtures__/dom-rect-list';
 import { STYLE_GUIDE_VERSION, type StyleGuideConfig } from '../specs/style-types';
 import type { DesignAuditResponse, StyleGuideDesignAuditReport } from '../specs/design-audit-core';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 
 /** The style-guide report a guided audit answers; any other answer fails the test. */
 function styleGuideReport(data: DesignAuditResponse | undefined): StyleGuideDesignAuditReport {
@@ -59,7 +60,7 @@ afterEach(() => {
 
 describe('createHandlers style routes', () => {
   it('an empty registry answers status empty and verdict unknown', async () => {
-    const handlers = createHandlers(registryOf([]), {} as never);
+    const handlers = createHandlers(registryOf([]), makeActionExecutorLike());
     const inferred = await handlers.inferStyleGuide!({});
     expect(inferred.success).toBe(true);
     expect((inferred.data as { status: string }).status).toBe('empty');
@@ -73,7 +74,10 @@ describe('createHandlers style routes', () => {
     const div = document.createElement('div');
     div.style.paddingTop = '20px';
     document.body.appendChild(div);
-    const handlers = createHandlers(registryOf([{ id: 'a', element: div }]), {} as never);
+    const handlers = createHandlers(
+      registryOf([{ id: 'a', element: div }]),
+      makeActionExecutorLike()
+    );
     const report = await handlers.runDesignAudit!({ guide });
     expect(report.success).toBe(true);
     expect(styleGuideReport(report.data).failedCount).toBe(0);
@@ -85,7 +89,10 @@ describe('createHandlers style routes', () => {
     const div = document.createElement('div');
     div.style.paddingTop = '20px';
     document.body.appendChild(div);
-    const handlers = createHandlers(registryOf([{ id: 'a', element: div }]), {} as never);
+    const handlers = createHandlers(
+      registryOf([{ id: 'a', element: div }]),
+      makeActionExecutorLike()
+    );
     const report = await handlers.runDesignAudit!({ guide, rootFontSizePx: 16 });
     expect(styleGuideReport(report.data).failedCount).toBe(1);
   });
@@ -137,7 +144,7 @@ describe('createHandlers heuristic audit coverage', () => {
       ['pick', pick, 'select'],
       ['tick', tick, 'checkbox'],
     ]);
-    const res = await createHandlers(registry, {} as never).runDesignAudit!({});
+    const res = await createHandlers(registry, makeActionExecutorLike()).runDesignAudit!({});
     expect(res.success).toBe(true);
     const report = res.data!;
     if (report.mode !== 'heuristic') throw new Error('expected heuristic mode');
@@ -175,7 +182,7 @@ describe('createHandlers heuristic audit coverage', () => {
       color: 'rgb(0, 0, 0)',
       backgroundColor: 'rgb(255, 255, 255)',
     });
-    boxless.getBoundingClientRect = () => ({ width: 30, height: 30 }) as DOMRect;
+    boxless.getBoundingClientRect = () => new DOMRect(0, 0, 30, 30);
     boxless.getClientRects = () => makeDOMRectList([]);
     const res = await createHandlers(
       registryOfTyped([
@@ -184,7 +191,7 @@ describe('createHandlers heuristic audit coverage', () => {
         ['zero', zero, 'button'],
         ['boxless', boxless, 'button'],
       ]),
-      {} as never
+      makeActionExecutorLike()
     ).runDesignAudit!({});
     const report = res.data!;
     if (report.mode !== 'heuristic') throw new Error('expected heuristic mode');
@@ -199,8 +206,10 @@ describe('createHandlers heuristic audit coverage', () => {
 
   it('a <select> whose colours cannot be judged is select-dark-mode not measured', async () => {
     const pick = styled('select', { color: 'rgb(255, 255, 255)', backgroundColor: 'transparent' });
-    const res = await createHandlers(registryOfTyped([['pick', pick, 'select']]), {} as never)
-      .runDesignAudit!({});
+    const res = await createHandlers(
+      registryOfTyped([['pick', pick, 'select']]),
+      makeActionExecutorLike()
+    ).runDesignAudit!({});
     const report = res.data!;
     if (report.mode !== 'heuristic') throw new Error('expected heuristic mode');
     expect(report.heuristicCoverage[1]).toEqual({

@@ -26,7 +26,6 @@ import { UIBridgeRegistry } from '../core/registry';
 import { createActionExecutor } from './action-executor';
 import { initializeUIBridge } from '../react/UIBridgeProviderInit';
 import { UI_BRIDGE_ROUTES } from '../server/types';
-import type { UIBridgeConfig } from '../core/types';
 import { resetTextVisibilityForTest, textHidden } from './text-visibility';
 
 const emptyBridge: BridgeAccess = {
@@ -103,7 +102,7 @@ describe('an embedded app', () => {
     ['a non-dev build (devControls: false)', { devControls: false }],
     ['an app that does not opt in', {}],
   ])('%s is refused', async (_label, features) => {
-    initializeUIBridge({ config: {} as UIBridgeConfig, features });
+    initializeUIBridge({ config: {}, features });
     expect(await executeCommand('textVisibility', { hidden: true }, emptyBridge)).toMatchObject(
       REFUSAL
     );
@@ -111,7 +110,7 @@ describe('an embedded app', () => {
   });
 
   it('a dev build that opts in (devControls: true) is served', async () => {
-    initializeUIBridge({ config: {} as UIBridgeConfig, features: { devControls: true } });
+    initializeUIBridge({ config: {}, features: { devControls: true } });
     expect(await executeCommand('textVisibility', { hidden: true }, emptyBridge)).toMatchObject({
       success: true,
       hidden: true,

@@ -222,12 +222,14 @@ describe('the standalone server reads the request the client sent', () => {
         }
       },
     });
-    const res = await fetch(`${base}/control/element/e1/action`, {
+    // A streamed request body needs `duplex`, which the DOM `RequestInit` does not declare.
+    const init: RequestInit & { duplex: 'half' } = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
       duplex: 'half',
-    } as RequestInit);
+    };
+    const res = await fetch(`${base}/control/element/e1/action`, init);
     expect(res.status).toBe(413);
     expect(res.headers.get('connection')).toBe('keep-alive');
     expect(JSON.parse(await res.text())).toMatchObject({ error: 'Request body too large' });

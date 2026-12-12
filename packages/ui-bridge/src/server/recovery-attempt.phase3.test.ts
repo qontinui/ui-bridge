@@ -61,7 +61,7 @@ describe('Phase 3 — attemptRecovery consumes sync RecoverySuggestion[] (no NL 
       retryRecommended: true,
     };
 
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
 
     const res = await handlers.attemptRecovery({
       failure,
@@ -112,7 +112,7 @@ describe('Phase 3 — attemptRecovery consumes sync RecoverySuggestion[] (no NL 
       retryRecommended: true,
     };
 
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
 
     const res = await handlers.attemptRecovery({
       failure,

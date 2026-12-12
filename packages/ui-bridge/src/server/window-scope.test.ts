@@ -90,7 +90,7 @@ describe('windowScope — pre-binds windowLabel (Phase 3)', () => {
 
   it('forwards the optional context argument unchanged', async () => {
     const { handlers, pageEvaluate } = stubHandlers();
-    const ctx = { callerUserId: 'u1' } as never;
+    const ctx = { callerUserId: 'u1' };
     await windowScope(handlers, 'term-2').evaluate({ expression: '1+1' }, ctx);
     expect(pageEvaluate.mock.calls[0]![1]).toBe(ctx);
   });

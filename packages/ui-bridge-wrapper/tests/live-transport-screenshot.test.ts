@@ -21,45 +21,8 @@ import {
   type FramePage,
 } from '../src/frame-capture.js';
 import * as pkg from '../src/index.js';
-
-type Listener = (ev?: unknown) => void;
-
-class FakeWebSocket {
-  static last: FakeWebSocket | null = null;
-  readonly sent: string[] = [];
-  readyState = 0;
-  private readonly listeners = new Map<string, Listener[]>();
-
-  constructor(readonly url: string) {
-    FakeWebSocket.last = this;
-    queueMicrotask(() => {
-      this.readyState = 1;
-      this.emit('open');
-    });
-  }
-
-  send(data: string): void {
-    this.sent.push(data);
-  }
-
-  close(): void {
-    this.readyState = 3;
-  }
-
-  addEventListener(type: string, listener: Listener): void {
-    const list = this.listeners.get(type) ?? [];
-    list.push(listener);
-    this.listeners.set(type, list);
-  }
-
-  emit(type: string, ev?: unknown): void {
-    for (const l of this.listeners.get(type) ?? []) l(ev);
-  }
-
-  receive(frame: unknown): void {
-    this.emit('message', { data: JSON.stringify(frame) });
-  }
-}
+import { FakeWebSocket } from './__fixtures__/fake-websocket.js';
+import { evaluateInRealm } from './__fixtures__/page-realm.js';
 
 /** A minimal PNG: signature + IHDR declaring `w`×`h`. Enough for `pngDimensions`. */
 function fakePng(w: number, h: number): Uint8Array {
@@ -76,14 +39,12 @@ function fakePng(w: number, h: number): Uint8Array {
 function fakePage(screenshot: () => Promise<Uint8Array>): FramePage & { shots: number } {
   const page = {
     shots: 0,
-    async evaluate<R>(): Promise<R> {
-      return {
-        devicePixelRatio: 2,
-        innerWidth: 640,
-        innerHeight: 480,
-        colorScheme: 'light',
-      } as unknown as R;
-    },
+    evaluate: evaluateInRealm({
+      devicePixelRatio: 2,
+      innerWidth: 640,
+      innerHeight: 480,
+      colorScheme: 'light',
+    }),
     async screenshot(): Promise<Uint8Array> {
       page.shots += 1;
       return screenshot();
@@ -98,14 +59,19 @@ async function connect(options: LiveTransportOptions): Promise<{
 }> {
   FakeWebSocket.last = null;
   const transport = new LiveSessionTransport(
-    { kind: 'live', runnerUrl: 'ws://127.0.0.1:9876/ui-bridge/ws', appId: 'shot-app', options },
+    {
+      kind: 'live',
+      runnerUrl: 'ws://127.0.0.1:9876/ui-bridge/ws',
+      appId: 'shot-app',
+      options: { ...options },
+    },
     undefined,
-    { webSocketCtor: FakeWebSocket as never }
+    { webSocketCtor: FakeWebSocket }
   );
   const ready = transport.ready();
   let ws: FakeWebSocket | null = null;
   for (let i = 0; i < 20 && !(ws && ws.sent.length > 0); i++) {
-    ws = FakeWebSocket.last;
+    ws = FakeWebSocket.latest();
     await Promise.resolve();
   }
   if (!ws || ws.sent.length === 0) throw new Error('register frame never sent');
@@ -190,10 +156,11 @@ describe('LiveSessionTransport getScreenshot', () => {
             kind: 'live',
             runnerUrl: 'ws://127.0.0.1:9876/ui-bridge/ws',
             appId: 'shot-app',
+            // type-boundary: the subject is a screenshotPage that is not a page, which the constructor must refuse at run time
             options: { screenshotPage: {} as FramePage },
           },
           undefined,
-          { webSocketCtor: FakeWebSocket as never }
+          { webSocketCtor: FakeWebSocket }
         )
     ).toThrow(/screenshotPage/);
   });
@@ -214,7 +181,7 @@ describe('LiveSessionTransport getScreenshot', () => {
     const ready = transport.ready();
     let ws: FakeWebSocket | null = null;
     for (let i = 0; i < 20 && !(ws && ws.sent.length > 0); i++) {
-      ws = FakeWebSocket.last;
+      ws = FakeWebSocket.latest();
       await Promise.resolve();
     }
     expect(ws?.sent.length).toBeGreaterThan(0);

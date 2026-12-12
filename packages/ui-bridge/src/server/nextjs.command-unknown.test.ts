@@ -14,6 +14,7 @@ import { CommandRelay } from './command-relay';
 import { createNextRouteHandlers } from './nextjs';
 import type { RelayBus, RelayCommandEnvelope } from './relay-bus';
 import { InMemoryBusHub } from './__fixtures__/in-memory-relay-bus';
+import { makeNextRequest } from './__fixtures__/next-request';
 
 const relays: CommandRelay[] = [];
 afterEach(() => {
@@ -52,13 +53,12 @@ async function postResult(
 ): Promise<{ status: number; json: Record<string, unknown> }> {
   const routes = createNextRouteHandlers({}, { relay });
   const url = 'https://test.local/api/ui-bridge/commands';
-  const request = new Request(url, {
+  const request = makeNextRequest(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  Object.defineProperty(request, 'nextUrl', { value: new URL(url), writable: false });
-  const res = await routes.POST(request as never, { params: { path: ['commands'] } } as never);
+  const res = await routes.POST(request, { params: { path: ['commands'] } });
   const json = (await res.json()) as Record<string, unknown>;
   delete json.timestamp;
   return { status: res.status, json };

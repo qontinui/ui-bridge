@@ -19,10 +19,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 import { getGlobalEffectStore, resetGlobalEffectStore } from '../control/effect-store';
-import type { EffectRecordEntry } from '../control/effect-store';
+import { makeEffectRecordEntry } from '../react/__fixtures__/effect-record';
 import { createHandlers, type RegistryLike } from '../server/handlers';
 import { makeRegistryLike } from '../server/__fixtures__/registry-like';
-import { bridgeRealm } from './__fixtures__/bridge-realm';
+import { bridgeRealm, isBrowserEventCaptureLike } from './__fixtures__/bridge-realm';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
 function SaveButton() {
@@ -33,14 +33,7 @@ function SaveButton() {
 function withBox<T extends HTMLElement>(el: T): T {
   const box = { x: 10, y: 20, width: 96, height: 32 };
   Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
-  el.getBoundingClientRect = () =>
-    ({
-      ...box,
-      top: box.y,
-      left: box.x,
-      right: box.x + box.width,
-      bottom: box.y + box.height,
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(box.x, box.y, box.width, box.height);
   return el;
 }
 
@@ -160,9 +153,10 @@ describe('getDiagnostics · one builder on the page and in-process', () => {
     // the same capture, as a server wired with one would be.
     const capture = bridgeRealm()?.browserCapture;
     expect(capture).toBeTruthy();
+    if (!isBrowserEventCaptureLike(capture)) throw new Error('the realm holds no browser capture');
     const withCapture = fenceHandlers(
       createHandlers(getGlobalRegistry(), new DefaultActionExecutor(getGlobalRegistry()), {
-        consoleCapture: capture as never,
+        consoleCapture: capture,
       })
     );
     const envelope = await withCapture.getDiagnostics();
@@ -236,9 +230,10 @@ describe('getRecentEffects · one command on the page and in-process', () => {
   it.for([[{ limit: '1' }], [{ limit: 1 }], [{}], [{ limit: '' }], [{ limit: 'many' }]])(
     '%j: the answers deep-equal',
     async ([payload], { api, handlers }) => {
-      getGlobalEffectStore().record({ action: 'click', timestamp: 1 } as EffectRecordEntry);
-      getGlobalEffectStore().record({ action: 'type', timestamp: 2 } as EffectRecordEntry);
+      getGlobalEffectStore().record(makeEffectRecordEntry({ action: 'click', timestamp: 1 }));
+      getGlobalEffectStore().record(makeEffectRecordEntry({ action: 'type', timestamp: 2 }));
       const page = await api.execute('getRecentEffects', payload);
+      // type-boundary: the subject is a wire limit (a string, or none) the declared option type forbids.
       const envelope = await handlers.getRecentEffects(payload as never);
       expect(envelope.success).toBe(true);
       expect(envelope.data).toEqual(page);

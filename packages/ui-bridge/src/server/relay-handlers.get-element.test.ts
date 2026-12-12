@@ -135,7 +135,7 @@ function tab(
 
 /** Fill the unscoped snapshot cache, and prove it now holds the id. */
 async function warmCache(handlers: ReturnType<typeof createRelayHandlers>): Promise<void> {
-  const snap = await handlers.getControlSnapshot!({ recency: 'current' } as never);
+  const snap = await handlers.getControlSnapshot!({ recency: 'current' });
   expect(snap.success).toBe(true);
   expect((snap.data as { elements: Array<{ id: string }> }).elements.map((e) => e.id)).toContain(
     ID
@@ -209,7 +209,7 @@ describe('relay getElement · unpinned · a live answer is the answer', () => {
     const { timestamp: _u, ...unpinned } = await handlers.getElement!(ID);
     const { timestamp: _p, ...pinned } = await handlers.getElement!(ID, {
       tabId: 'tab-a',
-    } as never);
+    });
 
     expect(unpinned).toEqual(pinned);
     expect(unpinned).toMatchObject({ success: false, error: message });
@@ -325,7 +325,7 @@ describe('relay getElement · pinned to a tab', () => {
     tab(relay, 'tab-a', { kind: 'resolve', value: DISPATCHER_NOT_FOUND });
     const handlers = createRelayHandlers(relay);
 
-    const result = await handlers.getElement!(ID, { tabId: 'tab-a' } as never);
+    const result = await handlers.getElement!(ID, { tabId: 'tab-a' });
 
     expect(result.success).toBe(false);
     expect(result.code).toBe('UB-ELEM-NOT-FOUND');
@@ -338,7 +338,7 @@ describe('relay getElement · pinned to a tab', () => {
     tab(relay, 'tab-a', { kind: 'resolve', value: element('Save (live)') });
     const handlers = createRelayHandlers(relay);
 
-    const result = await handlers.getElement!(ID, { tabId: 'tab-a' } as never);
+    const result = await handlers.getElement!(ID, { tabId: 'tab-a' });
 
     expect(result.success).toBe(true);
     expect(result.data).toMatchObject({ id: ID, label: 'Save (live)' });

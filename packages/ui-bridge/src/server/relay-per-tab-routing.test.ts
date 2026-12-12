@@ -25,6 +25,7 @@ import { routed } from './__fixtures__/routed-request';
 import { makeNextRequest } from './__fixtures__/next-request';
 import { createNextRouteHandlers } from './nextjs';
 import { NoLiveAnswer } from './live-answer';
+import { routedRead } from './__fixtures__/relay-routed-read';
 
 /** Every relay `freshRelay()` built, destroyed by `destroyRelays()` after each test. */
 const relays: CommandRelay[] = [];
@@ -237,7 +238,7 @@ describe('relay-handlers · Item #4 — relayCommand threads tabId through', () 
     const handlers = createRelayHandlers(relay);
 
     // aiFind passes the request straight through as the relay payload.
-    await handlers.aiFind!({ query: 'submit button', targetTabId: 'tab-a' } as never);
+    await handlers.aiFind!(routedRead('aiFind', { query: 'submit button', targetTabId: 'tab-a' }));
 
     expect(spy).toHaveBeenCalledTimes(1);
     const [action, payload, opts] = spy.mock.calls[0]!;
@@ -571,7 +572,7 @@ describe('relay-handlers · pinned reads never serve the shared snapshot cache (
     handlers: ReturnType<typeof createRelayHandlers>,
     snapshot: Record<string, unknown>
   ): Promise<void> {
-    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue(snapshot as never);
+    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue(snapshot);
     const seeded = await handlers.getControlSnapshot!({ recency: 'current' });
     expect(seeded.success).toBe(true);
     spy.mockRestore();
@@ -583,7 +584,7 @@ describe('relay-handlers · pinned reads never serve the shared snapshot cache (
     const handlers = createRelayHandlers(relay);
     await seedCache(relay, handlers, snapshotWith([{ id: 'cached-el', type: 'button' }]));
 
-    const result = await handlers.find!({ tabId: 'tab-zombie' } as never);
+    const result = await handlers.find!(routedRead('find', { tabId: 'tab-zombie' }));
 
     expect(result.success).toBe(false);
     expect(result.code).toBe('TAB_NOT_FOUND');
@@ -603,7 +604,7 @@ describe('relay-handlers · pinned reads never serve the shared snapshot cache (
         'unanswered'
       )
     );
-    const result = await handlers.find!({ tabId: 'tab-a' } as never);
+    const result = await handlers.find!(routedRead('find', { tabId: 'tab-a' }));
 
     expect(result.success).toBe(false);
     // `mapInternalErrorCode` canonicalizes TIMEOUT to the UB diagnostic code.
@@ -617,7 +618,7 @@ describe('relay-handlers · pinned reads never serve the shared snapshot cache (
     const handlers = createRelayHandlers(relay);
     await seedCache(relay, handlers, snapshotWith([{ id: 'cached-el', type: 'button' }]));
 
-    const result = await handlers.find!({ targetTabId: 'tab-zombie' } as never);
+    const result = await handlers.find!(routedRead('find', { targetTabId: 'tab-zombie' }));
 
     expect(result.success).toBe(false);
     expect(result.code).toBe('TAB_NOT_FOUND');
@@ -640,7 +641,7 @@ describe('relay-handlers · pinned reads never serve the shared snapshot cache (
     vi.spyOn(relay, 'queueCommand').mockRejectedValue(
       new NoLiveAnswer('Timeout waiting for browser response', 'unanswered')
     );
-    const result = await handlers.find!({} as never);
+    const result = await handlers.find!({});
 
     // Unpinned reads keep the cached fallback...
     expect(result.success).toBe(true);
@@ -671,13 +672,13 @@ describe('relay-handlers · pinned reads never serve the shared snapshot cache (
     const handlers = createRelayHandlers(relay);
 
     for (let i = 0; i < 10; i++) {
-      const result = await handlers.find!({ tabId: 'tab-a' } as never);
+      const result = await handlers.find!(routedRead('find', { tabId: 'tab-a' }));
       expect(result.success).toBe(true);
       const data = result.data as { elements: Array<{ id: string }> };
       expect(data.elements.map((e) => e.id)).toEqual(['el-from-tab-a']);
     }
     for (let i = 0; i < 10; i++) {
-      const result = await handlers.find!({ tabId: 'tab-b' } as never);
+      const result = await handlers.find!(routedRead('find', { tabId: 'tab-b' }));
       expect(result.success).toBe(true);
       const data = result.data as { elements: Array<{ id: string }> };
       expect(data.elements.map((e) => e.id)).toEqual(['el-from-tab-b']);
@@ -690,15 +691,15 @@ describe('relay-handlers · pinned reads never serve the shared snapshot cache (
     const handlers = createRelayHandlers(relay);
     await seedCache(relay, handlers, snapshotWith([{ id: 'cached-el', type: 'button' }]));
 
-    const elements = await handlers.getElements!({ tabId: 'tab-zombie' } as never);
+    const elements = await handlers.getElements!({ tabId: 'tab-zombie' });
     expect(elements.success).toBe(false);
     expect(elements.code).toBe('TAB_NOT_FOUND');
 
-    const components = await handlers.getComponents!({ tabId: 'tab-zombie' } as never);
+    const components = await handlers.getComponents!({ tabId: 'tab-zombie' });
     expect(components.success).toBe(false);
     expect(components.code).toBe('TAB_NOT_FOUND');
 
-    const element = await handlers.getElement!('cached-el', { tabId: 'tab-zombie' } as never);
+    const element = await handlers.getElement!('cached-el', { tabId: 'tab-zombie' });
     expect(element.success).toBe(false);
     expect(element.code).toBe('TAB_NOT_FOUND');
   });
@@ -714,18 +715,18 @@ describe('relay-handlers · getControlSnapshot per-tab pinning (item 3)', () => 
     // Warm the shared cache with tab-a's data (recency 'any' would serve it).
     const seedSpy = vi
       .spyOn(relay, 'queueCommand')
-      .mockResolvedValue(snapshotWith([{ id: 'el-from-tab-a', type: 'button' }]) as never);
+      .mockResolvedValue(snapshotWith([{ id: 'el-from-tab-a', type: 'button' }]));
     await handlers.getControlSnapshot!({ recency: 'current' });
     seedSpy.mockRestore();
 
     // Pinned read (public `tabId` spelling) must dispatch live to tab-b...
     const liveSpy = vi
       .spyOn(relay, 'queueCommand')
-      .mockResolvedValue(snapshotWith([{ id: 'el-from-tab-b', type: 'button' }]) as never);
+      .mockResolvedValue(snapshotWith([{ id: 'el-from-tab-b', type: 'button' }]));
     const result = await handlers.getControlSnapshot!({
       tabId: 'tab-b',
       recency: 'any',
-    } as never);
+    });
 
     expect(liveSpy).toHaveBeenCalledTimes(1);
     const [action, , opts] = liveSpy.mock.calls[0]!;
@@ -745,14 +746,14 @@ describe('relay-handlers · getControlSnapshot per-tab pinning (item 3)', () => 
 
     const seedSpy = vi
       .spyOn(relay, 'queueCommand')
-      .mockResolvedValue(snapshotWith([{ id: 'cached-el', type: 'button' }]) as never);
+      .mockResolvedValue(snapshotWith([{ id: 'cached-el', type: 'button' }]));
     await handlers.getControlSnapshot!({ recency: 'current' });
     seedSpy.mockRestore();
 
     const result = await handlers.getControlSnapshot!({
       tabId: 'tab-zombie',
       recency: 'any',
-    } as never);
+    });
 
     expect(result.success).toBe(false);
     expect(result.code).toBe('TAB_NOT_FOUND');

@@ -595,20 +595,7 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     el: HTMLElement,
     rect: { x: number; y: number; width: number; height: number }
   ) {
-    el.getBoundingClientRect = () =>
-      ({
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-        top: rect.y,
-        left: rect.x,
-        right: rect.x + rect.width,
-        bottom: rect.y + rect.height,
-        toJSON() {
-          return this;
-        },
-      }) as DOMRect;
+    el.getBoundingClientRect = () => new DOMRect(rect.x, rect.y, rect.width, rect.height);
   }
 
   it('passes the precondition immediately when an in-viewport element is already visible+enabled', async () => {

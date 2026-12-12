@@ -13,6 +13,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
+import { makeIntersectionObserverEntry } from './__fixtures__/intersection-entry';
 import { trackElementBbox } from './bbox-tracker';
 
 const SENTINEL = { x: 900, y: 900, width: 9, height: 9 };
@@ -257,12 +258,8 @@ class FakeIntersectionObserver implements IntersectionObserver {
 
   /** Deliver the queued initial entries; returns how many were delivered. */
   flush(): number {
-    const entries = [...this.pending].map(
-      (target) =>
-        ({
-          target,
-          isIntersecting: FakeIntersectionObserver.inViewport.has(target),
-        }) as IntersectionObserverEntry
+    const entries = [...this.pending].map((target) =>
+      makeIntersectionObserverEntry(target, FakeIntersectionObserver.inViewport.has(target))
     );
     this.pending.clear();
     if (entries.length > 0) this.callback(entries, this);
@@ -271,7 +268,7 @@ class FakeIntersectionObserver implements IntersectionObserver {
 
   fire(target: Element, isIntersecting: boolean): void {
     if (!this.targets.has(target)) return;
-    const entry = { target, isIntersecting } as IntersectionObserverEntry;
+    const entry = makeIntersectionObserverEntry(target, isIntersecting);
     this.callback([entry], this);
   }
 }

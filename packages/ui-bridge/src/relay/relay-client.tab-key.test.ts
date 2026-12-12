@@ -90,7 +90,7 @@ describe('relay client · tab key', () => {
       ...window.location,
       origin: 'null',
       href: 'about:blank',
-    } as Location);
+    });
     const client = startRelayClient({
       basePath: 'http://127.0.0.1:9876/ui-bridge',
       execute: async () => ({}),

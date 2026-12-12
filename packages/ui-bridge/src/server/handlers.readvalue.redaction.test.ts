@@ -25,6 +25,7 @@ import { createHandlers } from './handlers';
 import { makeRegistryLike } from './__fixtures__/registry-like';
 import { resetGlobalRegistry, REDACTED_VALUE } from '../core/registry';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 
 beforeAll(() => {
   if (typeof document !== 'undefined' && !document.elementFromPoint) {
@@ -43,10 +44,8 @@ beforeAll(() => {
 function makeHandlers() {
   return createHandlers(
     makeRegistryLike(),
-    { executeAction: async () => ({ success: true }) } as never,
-    {
-      consoleCapture: null as never,
-    }
+    makeActionExecutorLike({ executeAction: async () => ({ success: true }) }),
+    {}
   );
 }
 

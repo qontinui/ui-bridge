@@ -58,18 +58,7 @@ function placeIn(
   if (opts.text) el.textContent = opts.text;
   for (const [k, v] of Object.entries(opts.style ?? {})) el.style.setProperty(k, v);
   parent.appendChild(el);
-  el.getBoundingClientRect = () =>
-    ({
-      x,
-      y,
-      width: w,
-      height: h,
-      top: y,
-      left: x,
-      right: x + w,
-      bottom: y + h,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(x, y, w, h);
   if (opts.hittable !== false) boxes.push({ el, rect: { x, y, w, h } });
   return el;
 }

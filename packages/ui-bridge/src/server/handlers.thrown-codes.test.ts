@@ -8,15 +8,16 @@ import { describe, expect, it } from 'vitest';
 import { createHandlers } from './handlers';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 
 async function codeWhenExecutorThrows(thrown: unknown): Promise<string | undefined> {
   const registry = new UIBridgeRegistry();
-  const executor = {
+  const executor = makeActionExecutorLike({
     executeAction: async () => {
       throw thrown;
     },
-  };
-  const handlers = createHandlers(registry, executor as never);
+  });
+  const handlers = createHandlers(registry, executor);
   const result = await handlers.executeElementAction('el', { action: 'click' });
   expect(result.success).toBe(false);
   return result.code;
@@ -48,12 +49,12 @@ describe('executeElementAction thrown-error arm', () => {
     ['a string', 'boom', 'boom'],
   ])('a thrown %s is answered, not a TypeError from the catch', async (_label, thrown, message) => {
     const registry = new UIBridgeRegistry();
-    const executor = {
+    const executor = makeActionExecutorLike({
       executeAction: async () => {
         throw thrown;
       },
-    };
-    const handlers = createHandlers(registry, executor as never);
+    });
+    const handlers = createHandlers(registry, executor);
     const result = await handlers.executeElementAction('el', { action: 'click' });
     expect(result.success).toBe(false);
     expect(result.error).toBe(message);

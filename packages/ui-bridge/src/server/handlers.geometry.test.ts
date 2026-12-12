@@ -25,9 +25,7 @@ import { readField } from './__fixtures__/read-field';
 import { READING_STATE_RECT, makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
 
 function makeHandlers() {
-  return createHandlers(makeRegistryLike(), createActionExecutor(getGlobalRegistry()), {
-    consoleCapture: null as never,
-  });
+  return createHandlers(makeRegistryLike(), createActionExecutor(getGlobalRegistry()));
 }
 
 const click: CustomAction = { id: 'click', handler: () => 'clicked' };

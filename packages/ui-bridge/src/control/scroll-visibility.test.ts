@@ -12,18 +12,7 @@ import {
 } from './scroll-visibility';
 
 function rect(el: HTMLElement, x: number, y: number, w: number, h: number): void {
-  el.getBoundingClientRect = () =>
-    ({
-      x,
-      y,
-      width: w,
-      height: h,
-      top: y,
-      left: x,
-      right: x + w,
-      bottom: y + h,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(x, y, w, h);
   for (const [k, v] of [
     ['offsetWidth', w],
     ['offsetHeight', h],

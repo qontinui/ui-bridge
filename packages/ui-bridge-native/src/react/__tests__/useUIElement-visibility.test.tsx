@@ -99,7 +99,7 @@ describe('useUIElement — visibility accuracy for unattached refs', () => {
     });
 
     const registry = result.current.registry;
-    const ref = result.current.element.ref as unknown as { current: object | null };
+    const ref = result.current.element.ref;
 
     // Simulate React attaching the node during commit (conditional branch
     // renders the element).
@@ -125,7 +125,7 @@ describe('useUIElement — visibility accuracy for unattached refs', () => {
     // Attach a node that has no measureInWindow (test fixture / web): the
     // measure-on-mount effect must NOT mark it hidden — only never-attached
     // refs are corrected.
-    (result.current.element.ref as unknown as { current: object | null }).current = {};
+    result.current.element.ref.current = {};
     rerender();
 
     expect(result.current.registry.getElement('attached-el')?.getState().visible).toBe(true);

@@ -13,10 +13,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NativeUIBridgeRegistry } from '../core/registry';
 import { WebSocketEventBridge } from './ws-event-bridge';
+import { WebSocketConnection } from './ws-connection';
 
-// Helper: cast bridge to access private fields for white-box assertions.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const internals = (b: WebSocketEventBridge) => b as unknown as any;
+// White-box assertions read private fields by element access, which keeps their declared types.
 
 describe('WebSocketEventBridge — event history ring buffer', () => {
   let registry: NativeUIBridgeRegistry;
@@ -77,7 +76,7 @@ describe('WebSocketEventBridge — event history ring buffer', () => {
 
     const history = bridge.getHistory();
     expect(history.map((e) => (e.data as { id: string }).id)).toEqual(['e3', 'e4', 'e5']);
-    expect(internals(bridge).historyCount).toBe(3);
+    expect(bridge['historyCount']).toBe(3);
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -108,7 +107,7 @@ describe('WebSocketEventBridge — event history ring buffer', () => {
       registry.emit('element:registered', { id: `e${n}` });
     }
     expect(bridge.getHistory()).toEqual([]);
-    expect(internals(bridge).historyBuf.length).toBe(0);
+    expect(bridge['historyBuf'].length).toBe(0);
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -206,7 +205,7 @@ describe('WebSocketEventBridge — event history ring buffer', () => {
     bridge.setMaxHistory(3);
     const ids = bridge.getHistory().map((e) => (e.data as { id: string }).id);
     expect(ids).toEqual(['e3', 'e4', 'e5']);
-    expect(internals(bridge).historyCount).toBe(3);
+    expect(bridge['historyCount']).toBe(3);
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -260,8 +259,8 @@ describe('WebSocketEventBridge — event history ring buffer', () => {
 
     bridge.setMaxHistory(0);
     expect(bridge.getHistory()).toEqual([]);
-    expect(internals(bridge).historyBuf.length).toBe(0);
-    expect(internals(bridge).historyCount).toBe(0);
+    expect(bridge['historyBuf'].length).toBe(0);
+    expect(bridge['historyCount']).toBe(0);
 
     // Subsequent emits should not be retained
     registry.emit('element:registered', { id: 'e3' });
@@ -283,7 +282,7 @@ describe('WebSocketEventBridge — event history ring buffer', () => {
     const after = bridge.getHistory();
 
     expect(after).toEqual(before);
-    expect(internals(bridge).historyCount).toBe(3);
+    expect(bridge['historyCount']).toBe(3);
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -298,8 +297,8 @@ describe('WebSocketEventBridge — event history ring buffer', () => {
 
     bridge.stop();
     expect(bridge.getHistory()).toEqual([]);
-    expect(internals(bridge).historyCount).toBe(0);
-    expect(internals(bridge).historyHead).toBe(0);
+    expect(bridge['historyCount']).toBe(0);
+    expect(bridge['historyHead']).toBe(0);
   });
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -308,8 +307,8 @@ describe('WebSocketEventBridge — event history ring buffer', () => {
   it('legacy positional constructor (heartbeat ms) defaults maxHistory to 100', () => {
     const bridge = new WebSocketEventBridge(registry, 5000);
     bridge.start();
-    expect(internals(bridge).heartbeatIntervalMs).toBe(5000);
-    expect(internals(bridge).historyBuf.length).toBe(100);
+    expect(bridge['heartbeatIntervalMs']).toBe(5000);
+    expect(bridge['historyBuf'].length).toBe(100);
 
     // Emit 150 events; should keep latest 100
     for (let n = 0; n < 150; n++) {
@@ -340,19 +339,14 @@ describe('WebSocketEventBridge — event history ring buffer', () => {
   // 16. handleUnsubscribe clears throttle state when all subs are removed
   // ──────────────────────────────────────────────────────────────────────────
   describe('handleUnsubscribe throttle cleanup', () => {
+    /** A real connection over an inert socket: it writes nowhere and never emits. */
     const makeConn = (id: string) =>
-      ({
+      new WebSocketConnection(
         id,
-        subscriptions: new Set<string>(),
-        alive: true,
-        isOpen: true,
-        send: () => {},
-        sendEvent: () => {},
-        ping: () => {},
-        close: () => {},
-        destroy: () => {},
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      }) as any;
+        { write: () => {}, destroy: () => {}, on: () => {}, removeAllListeners: () => {} },
+        async () => null,
+        () => {}
+      );
 
     it('drops throttle entry when last subscription is removed', () => {
       const bridge = new WebSocketEventBridge(registry);
@@ -385,11 +379,11 @@ describe('WebSocketEventBridge — event history ring buffer', () => {
         bridge.handleSubscribe('c2', ['*'], 200);
         // Emit an event to schedule a flush timer
         registry.emit('element:registered', { id: 'x' });
-        expect(internals(bridge).throttles.get('c2').timer).not.toBeNull();
+        expect(bridge['throttles'].get('c2')!.timer).not.toBeNull();
 
         bridge.handleUnsubscribe('c2', ['*']);
         expect(bridge.getThrottleMs('c2')).toBeUndefined();
-        expect(internals(bridge).throttles.has('c2')).toBe(false);
+        expect(bridge['throttles'].has('c2')).toBe(false);
 
         // Advance time past the throttle window — no crash, no leaked flush.
         vi.advanceTimersByTime(500);

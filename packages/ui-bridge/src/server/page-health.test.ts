@@ -14,6 +14,11 @@
 import { describe, it, expect } from 'vitest';
 import { diagnosePageHealth, type PageHealthValue } from './page-health';
 import type { DiscoveredElement } from '../control';
+import { makeElementState } from '../core/__fixtures__/element-builders';
+import { scrubContentRequired, verdictOf } from '../core/redaction';
+
+/** The verdict of an element nothing redacts: fixture text is carried as written. */
+const NOT_REDACTED = verdictOf(document.createElement('div'));
 
 const OBSERVED_AT = Date.UTC(2026, 8, 30, 12, 0, 0);
 
@@ -65,13 +70,13 @@ function el(overrides: Overrides = {}): DiscoveredElement {
     registered: true,
     category,
     classes,
-    state: {
+    state: makeElementState({
       visible,
       enabled,
-      focused: false,
+      disabled: !enabled,
       normalizedRect: rect,
-      textContent: text,
-    } as DiscoveredElement['state'],
+      textContent: scrubContentRequired(text, NOT_REDACTED),
+    }),
   };
 }
 

@@ -10,6 +10,14 @@ import type {
 } from './types';
 
 /**
+ * A field an enricher attached to a snapshot. Enricher output is open-ended,
+ * so the snapshot type declares none of it; read it as `unknown`.
+ */
+function enrichedField(snap: object, key: string): unknown {
+  return Reflect.get(snap, key);
+}
+
+/**
  * A full `NativeModalDetectorLike` whose snapshot context comes from `context`.
  * The snapshot path reads only `getSnapshotModalContext`; the other three
  * methods are inert here.
@@ -24,7 +32,7 @@ function modalDetector(context: () => NativeSnapshotModalContext): NativeModalDe
 }
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 function makeModalContext(): NativeSnapshotModalContext {
@@ -193,7 +201,7 @@ describe('NativeUIBridgeRegistry snapshot enrichers', () => {
     const dispose = registry.registerSnapshotEnricher('runner-tabs', fn);
 
     let snap = registry.createSnapshot();
-    expect((snap as unknown as { runnerTabs?: { active: string } }).runnerTabs).toEqual({
+    expect(enrichedField(snap, 'runnerTabs')).toEqual({
       active: 'tab-terminal',
     });
     expect(fn).toHaveBeenCalledTimes(1);
@@ -201,7 +209,7 @@ describe('NativeUIBridgeRegistry snapshot enrichers', () => {
     dispose();
 
     snap = registry.createSnapshot();
-    expect((snap as unknown as { runnerTabs?: unknown }).runnerTabs).toBeUndefined();
+    expect(enrichedField(snap, 'runnerTabs')).toBeUndefined();
   });
 
   it('unregisterSnapshotEnricher removes the named enricher', () => {
@@ -209,12 +217,12 @@ describe('NativeUIBridgeRegistry snapshot enrichers', () => {
     registry.registerSnapshotEnricher('runner-tabs', () => ({ runnerTabs: { x: 1 } }));
 
     let snap = registry.createSnapshot();
-    expect((snap as unknown as { runnerTabs?: unknown }).runnerTabs).toBeDefined();
+    expect(enrichedField(snap, 'runnerTabs')).toBeDefined();
 
     registry.unregisterSnapshotEnricher('runner-tabs');
 
     snap = registry.createSnapshot();
-    expect((snap as unknown as { runnerTabs?: unknown }).runnerTabs).toBeUndefined();
+    expect(enrichedField(snap, 'runnerTabs')).toBeUndefined();
   });
 
   it('passes elements + currentRoute to custom enrichers', () => {
@@ -243,7 +251,7 @@ describe('NativeUIBridgeRegistry snapshot enrichers', () => {
 
     const snap = registry.createSnapshot();
 
-    expect((snap as unknown as { goodField?: number }).goodField).toBe(42);
+    expect(enrichedField(snap, 'goodField')).toBe(42);
     expect(warnSpy).toHaveBeenCalled();
 
     warnSpy.mockRestore();

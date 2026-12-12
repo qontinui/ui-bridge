@@ -69,7 +69,7 @@ async function run(
     action,
     params:
       action === 'drag' ? { targetPosition: { x: 40, y: 40 }, html5: false, ...params } : params,
-  } as never);
+  });
   expect(result.success, String(result.error)).toBe(true);
   return { types, flags };
 }

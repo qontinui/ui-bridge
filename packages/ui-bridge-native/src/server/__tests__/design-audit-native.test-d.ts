@@ -92,5 +92,5 @@ expectTypeOf<ReturnType<NativeAdapter['defaultRootFontSizePx']>>().toEqualTypeOf
 expectTypeOf<NativeAdapter['heuristicCoverage']>().toEqualTypeOf<SdkAdapter['heuristicCoverage']>();
 
 // The SDK's auditDesign is what the presence gate casts to DesignAuditCoreModule.
-export const sdkAuditDesign: DesignAuditCoreModule['auditDesign'] =
-  null as unknown as typeof specs.auditDesign;
+declare const sdkAuditDesign: typeof specs.auditDesign;
+export const nativeAuditDesign: DesignAuditCoreModule['auditDesign'] = sdkAuditDesign;

@@ -17,9 +17,9 @@ import {
   MeshBasicMaterial,
   Object3D,
   PerspectiveCamera,
+  RenderTarget,
   Scene,
   type Camera,
-  type RenderTarget,
   type Vector2,
 } from 'three';
 import { UIBridgeRegistry, createActionExecutor, hashPixelRegion } from '@qontinui/ui-bridge';
@@ -153,7 +153,7 @@ class FakeRenderer {
   }
 
   setRenderTarget(target: RenderTarget | null): void {
-    this.log.push(`set ${target === null ? 'null' : target.isRenderTarget ? 'offscreen' : 'page'}`);
+    this.log.push(`set ${target === null ? 'null' : 'offscreen'}`);
     this.current = target;
   }
 
@@ -475,8 +475,9 @@ describe.each(LEGS)('readback on a %s', (_name, make) => {
   it('renders three times into ONE target, hiding the entity in the second only, and restores the renderer and the entity', async () => {
     const entity = new Object3D();
     const gl = make(entity);
-    const pageTarget = { isRenderTarget: false } as unknown as RenderTarget;
-    gl.setRenderTarget(pageTarget);
+    // The app's own target, set before the readback: it must be restored after.
+    const appTarget = new RenderTarget(W, H);
+    gl.setRenderTarget(appTarget);
     await readback(request(gl));
     expect(gl.renders.map((r) => r.entityVisible)).toEqual([true, false, true]);
     // Every clear forced on for each render, the app's own flags all off.
@@ -487,8 +488,8 @@ describe.each(LEGS)('readback on a %s', (_name, make) => {
     ]);
     const targets = gl.renders.map((r) => r.target);
     expect(new Set(targets).size).toBe(1);
-    expect(targets[0]).not.toBe(pageTarget);
-    expect([entity.visible, gl.getRenderTarget()]).toEqual([true, pageTarget]);
+    expect(targets[0]).not.toBe(appTarget);
+    expect([entity.visible, gl.getRenderTarget()]).toEqual([true, appTarget]);
     expect([gl.autoClear, gl.autoClearColor, gl.autoClearDepth, gl.autoClearStencil]).toEqual([
       false,
       false,
@@ -785,7 +786,8 @@ describe('readback refusals before any GPU work', () => {
       rendererReason: 'webgl-debug-renderer-info-unavailable',
     });
 
-    const undrivable = request(gl, { gl: { render() {} } as unknown as FakeRenderer });
+    // `ReadbackRequest.gl` is `unknown`: an object with no renderer surface is a legal input.
+    const undrivable = request(gl, { gl: { render() {} } });
     await expect(readback(undrivable)).rejects.toMatchObject({
       code: 'readback_requires_renderer',
       rendererReason: 'unsupported-renderer',

@@ -16,6 +16,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { StandaloneServer } from './standalone';
 import { createHandlers } from './handlers';
 import type { RegistryLike, ActionExecutorLike } from './handlers';
+import { fakeRegistryLike, makeControlSnapshot } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/action-executor';
 import type { PageHealthObservation } from './page-health';
 import type { APIResponse } from './types';
 
@@ -29,26 +31,14 @@ async function readBody(res: Response): Promise<APIResponse<PageHealthObservatio
   return (await res.json()) as APIResponse<PageHealthObservation>;
 }
 
-const registry: RegistryLike = {
-  getAllElements: () => [],
-  getElement: () => undefined,
-  getAllComponents: () => [],
-  getComponent: () => undefined,
+const registry: RegistryLike = fakeRegistryLike({
   findElements: () => [],
-  createSnapshot: () =>
-    ({
-      elements: [],
-      components: [],
-      workflows: [],
-      timestamp: Date.now(),
-    }) as unknown as ReturnType<RegistryLike['createSnapshot']>,
-};
+  createSnapshot: () => makeControlSnapshot({ timestamp: Date.now() }),
+});
 
-const actionExecutor: ActionExecutorLike = {
-  executeAction: async () => ({ success: true }) as never,
-  executeComponentAction: async () => ({ success: true }),
-  find: async () => ({ elements: [] }) as never,
-};
+const actionExecutor: ActionExecutorLike = makeActionExecutorLike({
+  find: async () => ({ elements: [] }),
+});
 
 let server: StandaloneServer;
 let base: string;

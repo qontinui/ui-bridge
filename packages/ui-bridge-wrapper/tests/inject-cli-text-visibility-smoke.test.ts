@@ -35,6 +35,17 @@ import {
 } from '../src/inject-cli.js';
 import { chromiumAvailable } from '../../../test-support/chromium-gate.mjs';
 
+/** What the in-page probes below park on the page's `window` between dispatches. */
+declare global {
+  interface Window {
+    __late?: HTMLElement;
+    __clone?: HTMLElement;
+    __ds?: ShadowRoot;
+    __keep?: HTMLElement;
+    __keepBordered?: HTMLElement;
+  }
+}
+
 const PLAYWRIGHT_AVAILABLE = chromiumAvailable();
 
 /** A solid-colour 8-bit RGB PNG. */
@@ -241,7 +252,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('text visibility (real Chromium)', () => 
     transport.register('__late', (p: unknown, ctx: unknown) =>
       (ctx as { page: LatePage }).page.evaluate(
         (what: string) => {
-          const w = window as unknown as { __late?: HTMLElement };
+          const w = window;
           if (what === 'add') {
             const el = document.createElement('div');
             el.id = 'late';
@@ -259,7 +270,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('text visibility (real Chromium)', () => 
             w.__late!.remove();
             return null;
           }
-          const c = window as unknown as { __clone?: HTMLElement };
+          const c = window;
           if (what === 'clone') {
             c.__clone = document.getElementById('box')!.cloneNode(true) as HTMLElement;
             c.__clone.id = 'box-copy';
@@ -400,11 +411,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('text visibility (real Chromium)', () => 
     transport.register('__eval', (p: unknown, ctx: unknown) =>
       (ctx as { page: EvalPage }).page.evaluate(
         (what: string) => {
-          const w = window as unknown as {
-            __ds?: ShadowRoot;
-            __keep?: HTMLElement;
-            __keepBordered?: HTMLElement;
-          };
+          const w = window;
           if (what === 'host') {
             const host = document.createElement('div');
             host.id = 'ds-host';

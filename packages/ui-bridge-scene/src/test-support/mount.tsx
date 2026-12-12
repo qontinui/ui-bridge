@@ -8,8 +8,11 @@ import { UIBridgeRegistry, createActionExecutor } from '@qontinui/ui-bridge';
 import { createHandlers } from '@qontinui/ui-bridge/server/handlers';
 import type { SceneEntry } from '../types';
 import { CANVAS } from '../fixtures/ten-boxes';
+import { scenesKeyOf } from '../__fixtures__/bridge-reads';
 
 export type Renderer = Awaited<ReturnType<typeof create>>;
+/** The root options `create` takes (`orthographic`, `camera` …). */
+export type CreateOptions = NonNullable<Parameters<typeof create>[1]>;
 
 export interface Mounted {
   registry: UIBridgeRegistry;
@@ -29,7 +32,7 @@ export interface MountOptions {
   /** Called with the canvas before the first render (e.g. to stub its rect). */
   beforeReturn?: (canvas: HTMLCanvasElement) => void;
   /** Further R3F root options (`orthographic`, `camera` …). */
-  r3f?: Record<string, unknown>;
+  r3f?: CreateOptions;
 }
 
 export async function mount(
@@ -41,14 +44,11 @@ export async function mount(
     width: options.width ?? CANVAS.width,
     height: options.height ?? CANVAS.height,
     ...(options.dpr !== undefined ? { dpr: options.dpr } : {}),
-    ...(options.beforeReturn
-      ? { beforeReturn: options.beforeReturn as (canvas: unknown) => void }
-      : {}),
+    ...(options.beforeReturn ? { beforeReturn: options.beforeReturn } : {}),
     ...options.r3f,
-  } as Parameters<typeof create>[1]);
+  });
   const handlers = createHandlers(registry, createActionExecutor(registry));
-  const scenes = () =>
-    (registry.createSnapshot() as unknown as { scenes?: SceneEntry[] }).scenes ?? [];
+  const scenes = () => scenesKeyOf(registry.createSnapshot()) ?? [];
   return {
     registry,
     handlers,
@@ -70,19 +70,9 @@ export function byVisibility(entry: SceneEntry): Record<string, string[]> {
   return out;
 }
 
-/** A DOMRect-shaped rect for stubbing `getBoundingClientRect`. */
+/** A rect for stubbing `getBoundingClientRect`. */
 export function rectAt(left: number, top: number, width: number, height: number): DOMRect {
-  return {
-    x: left,
-    y: top,
-    left,
-    top,
-    width,
-    height,
-    right: left + width,
-    bottom: top + height,
-    toJSON: () => ({}),
-  } as DOMRect;
+  return new DOMRect(left, top, width, height);
 }
 
 /** The executor's answer to a component action, as `invokeComponentAction` returns it. */

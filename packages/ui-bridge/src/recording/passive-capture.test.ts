@@ -640,7 +640,7 @@ describe('passive capture: a click on a canvas entity', () => {
         visible: true,
         inViewport: true,
       }),
-    } as Parameters<UIBridgeRegistry['registerElement']>[2]);
+    });
     registry.registerPointResolver(canvas, () => 'scene:city:plot-3');
     fetchMock = vi.fn<typeof fetch>(async () => jsonResponse(202, { recorded: true }));
     handle = startPassiveCapture({

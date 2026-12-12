@@ -19,12 +19,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createHandlers } from './handlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { makeRegistryLike } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 
 function makeHandlers() {
   return createHandlers(
     makeRegistryLike(),
-    { executeAction: async () => ({ success: true }) } as never,
-    { consoleCapture: null as never, idleDetection: false } as never
+    makeActionExecutorLike({ executeAction: async () => ({ success: true }) }),
+    { idleDetection: false }
   );
 }
 
@@ -45,7 +46,7 @@ beforeEach(() => {
   div.textContent = 'Div action';
   document.body.appendChild(div);
   reg.registerElement('xdiv', div, {
-    type: 'custom' as never,
+    type: 'custom',
     label: 'Div action',
     role: 'button',
   });
@@ -62,7 +63,7 @@ beforeEach(() => {
   svg.setAttribute('role', 'img');
   document.body.appendChild(svg);
   reg.registerElement('chart', svg, {
-    type: 'custom' as never,
+    type: 'custom',
     label: 'Chart',
   });
 });

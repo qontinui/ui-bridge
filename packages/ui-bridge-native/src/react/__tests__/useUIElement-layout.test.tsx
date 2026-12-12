@@ -67,7 +67,7 @@ function useElementWithRegistry(id: string, measurableNode?: object) {
   const element = useUIElement({ id, type: 'view' });
   const bridge = useUIBridgeNative();
   if (measurableNode && element.ref.current == null) {
-    (element.ref as unknown as { current: object }).current = measurableNode;
+    element.ref.current = measurableNode;
   }
   return { element, registry: bridge.registry };
 }
@@ -101,7 +101,7 @@ describe('useUIElement — layout populated on mount', () => {
 
     // Stub the ref's measureInWindow so the onLayout path takes the absolute-
     // coord branch and writes pageX/pageY.
-    (result.current.element.ref as unknown as { current: object }).current = {
+    result.current.element.ref.current = {
       measureInWindow(cb: (pageX: number, pageY: number, w: number, h: number) => void) {
         cb(500, 600, 100, 30);
       },

@@ -5,8 +5,8 @@
  * `SceneEntityAction.paramSchema` is required by the type, reaches the
  * entity's row (`GET /control/element/scene:<sceneId>:<entityId>`) verbatim,
  * and is enforced by core's one param gate before the handler runs. The
- * type-level half is the `@ts-expect-error` below: `npm run typecheck`
- * compiles this file, so making the field optional leaves the directive
+ * type-level half lives in `../types.test-d.ts`: `npm run typecheck`
+ * compiles it, so making the field optional leaves its `@ts-expect-error`
  * unused and fails the typecheck.
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -24,11 +24,6 @@ const SELECT_SCHEMA = {
   properties: { additive: { type: 'boolean' } },
   additionalProperties: false,
 };
-
-// The type test: an entity action without a schema does not compile.
-// @ts-expect-error -- `paramSchema` is required on SceneEntityAction.
-const missingSchema: SceneEntityAction = { id: 'x', effect: 'read', handler: () => undefined };
-void missingSchema;
 
 let mounted: Mounted[] = [];
 

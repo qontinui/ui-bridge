@@ -28,6 +28,7 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { SearchEngine } from './search-engine';
+import type { SearchCriteria } from './types';
 import { UIBridgeRegistry, REDACTED_VALUE } from '../core/registry';
 
 const SECRET = 'SECRET123';
@@ -124,7 +125,7 @@ describe('SearchEngine — AI search projection honors §4.6', () => {
   // Each probe guesses the EXACT value of the redacted field it targets —
   // the strongest form of the oracle. An exact hit scores 1.0 on that
   // branch, so pre-fix each of these returned a confident confirmation.
-  it.each([
+  it.each<[string, SearchCriteria]>([
     ['text', { text: `token ${SECRET}`, fuzzy: true }],
     ['accessibleName', { accessibleName: `token ${SECRET}`, fuzzy: true }],
     ['placeholder', { placeholder: `enter ${SECRET}`, fuzzy: true }],
@@ -138,7 +139,7 @@ describe('SearchEngine — AI search projection honors §4.6', () => {
       registerSecretInput();
       refresh();
 
-      const res = engine.search(criteria as never);
+      const res = engine.search(criteria);
       const hit = res.results.find((r) => r.element.id === 'secret-input');
 
       expect(hit?.confidence ?? 0).toBeLessThan(0.7);
@@ -337,7 +338,7 @@ describe('SearchEngine — AI search projection honors §4.6', () => {
     expect(hit!.confidence).toBeGreaterThanOrEqual(0.7);
   });
 
-  it.each([
+  it.each<['text' | 'accessibleName' | 'placeholder' | 'title', string]>([
     ['text', 'public save'],
     ['accessibleName', 'public save'],
     ['placeholder', 'enter your name'],
@@ -351,7 +352,9 @@ describe('SearchEngine — AI search projection honors §4.6', () => {
     registry.registerElement('public-input', input, { type: 'input', label: 'public save' });
     refresh();
 
-    const res = engine.search({ [field]: needle, fuzzy: true } as never);
+    const criteria: SearchCriteria = { fuzzy: true };
+    criteria[field] = needle;
+    const res = engine.search(criteria);
     const hit = res.results.find((r) => r.element.id === 'public-input');
 
     expect(hit, `expected a hit for ${field}="${needle}"`).toBeDefined();

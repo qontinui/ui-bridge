@@ -22,7 +22,7 @@ import { createServerHandlers } from '../handlers';
  */
 
 function inputRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 function snapshotValue(snap: { data?: unknown }, id: string): unknown {

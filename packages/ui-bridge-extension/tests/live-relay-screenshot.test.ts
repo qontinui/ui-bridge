@@ -34,7 +34,8 @@ function grantCovers(pattern: string, url: string): boolean {
   const m = /^(\*|https?|wss?|file|ftp):\/\/([^/]*)(\/.*)$/.exec(pattern);
   if (!m) return false;
   const u = new URL(url);
-  const [, scheme, host, path] = m as unknown as [string, string, string, string];
+  // Every group of the pattern is mandatory, so a match carries all three.
+  const [, scheme = '', host = '', path = ''] = m;
   const schemeOk =
     scheme === '*'
       ? u.protocol === 'http:' || u.protocol === 'https:'
@@ -355,10 +356,13 @@ describe('live relay getScreenshot', () => {
     expect(SCREENSHOT_ACTION).toBe(wrapper.SCREENSHOT_ACTION);
 
     const sent: string[] = [];
-    const sockets: Array<{ emit(type: string, ev?: unknown): void }> = [];
+    type SocketEvent = { data: unknown };
+    type SocketEventType = 'open' | 'close' | 'error' | 'message';
+    const sockets: Array<{ emit(type: SocketEventType, ev?: SocketEvent): void }> = [];
+    /** Typed to the transport's `webSocketCtor` contract, overloads included, so it needs no cast. */
     class FakeWebSocket {
       readyState = 0;
-      private readonly listeners = new Map<string, Array<(ev?: unknown) => void>>();
+      private readonly listeners = new Map<string, Array<(ev: SocketEvent) => void>>();
       constructor() {
         sockets.push(this);
         queueMicrotask(() => {
@@ -372,10 +376,13 @@ describe('live relay getScreenshot', () => {
       close(): void {
         this.readyState = 3;
       }
-      addEventListener(type: string, l: (ev?: unknown) => void): void {
+      addEventListener(type: 'open' | 'close', l: () => void): void;
+      addEventListener(type: 'error', l: (ev: unknown) => void): void;
+      addEventListener(type: 'message', l: (ev: SocketEvent) => void): void;
+      addEventListener(type: SocketEventType, l: (ev: SocketEvent) => void): void {
         this.listeners.set(type, [...(this.listeners.get(type) ?? []), l]);
       }
-      emit(type: string, ev?: unknown): void {
+      emit(type: SocketEventType, ev: SocketEvent = { data: undefined }): void {
         for (const l of this.listeners.get(type) ?? []) l(ev);
       }
     }
@@ -393,7 +400,7 @@ describe('live relay getScreenshot', () => {
         },
       },
       undefined,
-      { webSocketCtor: FakeWebSocket as never }
+      { webSocketCtor: FakeWebSocket }
     );
     chromeMock.tabs.query.mockResolvedValue([{ id: SENDER_TAB.id }]);
     t.register(SCREENSHOT_ACTION, handlerFor('visible').handler);

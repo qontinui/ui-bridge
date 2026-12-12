@@ -16,26 +16,14 @@ import {
   type ActionExecutorLike,
   type RegistryLike,
 } from './handlers';
+import { fakeRegistryLike } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/action-executor';
 
 function registry(read: () => Record<string, SemanticContribution> | undefined): RegistryLike {
-  return {
-    getAllElements: () => [],
-    getElement: () => undefined,
-    getAllComponents: () => [],
-    getComponent: () => undefined,
-    findElements: () => [],
-    createSnapshot: () =>
-      ({ elements: [], components: [], workflows: [], timestamp: 0 }) as unknown as ReturnType<
-        RegistryLike['createSnapshot']
-      >,
-    getSemanticContributions: read,
-  } as unknown as RegistryLike;
+  return fakeRegistryLike({ findElements: () => [], getSemanticContributions: read });
 }
 
-const executor: ActionExecutorLike = {
-  executeAction: async () => ({ success: true }) as never,
-  executeComponentAction: async () => ({ success: true }),
-};
+const executor: ActionExecutorLike = makeActionExecutorLike();
 
 function contribution(digest: string, camera: string): SemanticContribution {
   return { summary: `scene at ${camera}`, digest, facts: { camera, entities: 3 } };
@@ -77,9 +65,9 @@ describe('the server handlers carry semantic contributions', () => {
   });
 
   it('a registry without getSemanticContributions contributes nothing', async () => {
-    const r = registry(() => undefined) as unknown as Record<string, unknown>;
+    const r = registry(() => undefined);
     delete r.getSemanticContributions;
-    const handlers = createHandlers(r as unknown as RegistryLike, executor);
+    const handlers = createHandlers(r, executor);
     const res = await handlers.getSemanticSnapshot!();
     expect(res.success).toBe(true);
     expect(res.data!.contributions).toBeUndefined();

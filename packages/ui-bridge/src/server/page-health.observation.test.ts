@@ -329,7 +329,7 @@ describe('diagnosePageHealth — elements exist, none can be placed on screen', 
         components: [{}, {}],
         workflows: [],
       }),
-      executor as never,
+      executor,
       NO_IDLE
     );
     const res = await handlers.pageHealth();
@@ -365,7 +365,7 @@ const NO_IDLE = { idleDetection: false } as const;
 
 describe('in-page pageHealth handler', () => {
   it('a snapshot of `{}` answers success + unknown{input_missing}; "unhealthy" appears nowhere', async () => {
-    const handlers = createHandlers(registryReturning({}), executor as never, NO_IDLE);
+    const handlers = createHandlers(registryReturning({}), executor, NO_IDLE);
     const res = await handlers.pageHealth();
     expect(res.success).toBe(true);
     const text = JSON.stringify(res);
@@ -384,7 +384,7 @@ describe('in-page pageHealth handler', () => {
         components: [],
         workflows: [],
       }),
-      executor as never,
+      executor,
       NO_IDLE
     );
     const res = await handlers.pageHealth();
@@ -395,7 +395,7 @@ describe('in-page pageHealth handler', () => {
   it('an empty registry answers unknown{producer_not_run}, not a critical finding', async () => {
     const handlers = createHandlers(
       registryReturning({ timestamp: T, elements: [], components: [], workflows: [] }),
-      executor as never,
+      executor,
       NO_IDLE
     );
     const res = await handlers.pageHealth();
@@ -405,7 +405,7 @@ describe('in-page pageHealth handler', () => {
   });
 
   it('a throwing snapshot answers success + unknown{producer_failed}', async () => {
-    const handlers = createHandlers(registryReturning(null, true), executor as never, NO_IDLE);
+    const handlers = createHandlers(registryReturning(null, true), executor, NO_IDLE);
     const res = await handlers.pageHealth();
     expect(res.success).toBe(true);
     expect(res.data?.status).toBe('unknown');
@@ -431,7 +431,7 @@ describe('relay pageHealth handler', () => {
       elements: [visibleEl('a', { x: 0.3, y: 0.3, width: 0.3, height: 0.3 })],
       components: [],
       workflows: [],
-    } as never);
+    });
     const res = await createRelayHandlers(relay).pageHealth();
     expect(queue).toHaveBeenCalledWith(
       'getControlSnapshot',
@@ -456,7 +456,7 @@ describe('relay pageHealth handler', () => {
   it('the reason follows the LATEST refresh: malformed then unreachable answers app_unreachable', async () => {
     const queue = vi
       .spyOn(relay, 'queueCommand')
-      .mockResolvedValueOnce({ timestamp: T } as never)
+      .mockResolvedValueOnce({ timestamp: T })
       .mockRejectedValueOnce(new NoLiveAnswer('no tab', 'not_delivered'));
     const handlers = createRelayHandlers(relay);
     const first = await handlers.pageHealth();
@@ -477,7 +477,7 @@ describe('relay pageHealth handler', () => {
     vi.spyOn(relay, 'hasCommandListeners').mockReturnValue(true);
     const queue = vi
       .spyOn(relay, 'queueCommand')
-      .mockResolvedValueOnce({ timestamp: T } as never)
+      .mockResolvedValueOnce({ timestamp: T })
       .mockRejectedValueOnce(new NoLiveAnswer('no tab', 'not_delivered'));
     const handlers = createRelayHandlers(relay);
     const snap = await handlers.getControlSnapshot();
@@ -495,7 +495,7 @@ describe('relay pageHealth handler', () => {
   it('a malformed getControlSnapshot followed by a malformed refresh still answers input_missing', async () => {
     // A tab is attached, so getControlSnapshot dispatches instead of answering from cache.
     vi.spyOn(relay, 'hasCommandListeners').mockReturnValue(true);
-    vi.spyOn(relay, 'queueCommand').mockResolvedValue({ timestamp: T } as never);
+    vi.spyOn(relay, 'queueCommand').mockResolvedValue({ timestamp: T });
     const handlers = createRelayHandlers(relay);
     await handlers.getControlSnapshot();
     const health = await handlers.pageHealth();
@@ -506,8 +506,8 @@ describe('relay pageHealth handler', () => {
   it('malformed, then a GOOD empty refresh, leaves no stale reason: producer_not_run, then app_unreachable on failure', async () => {
     const queue = vi
       .spyOn(relay, 'queueCommand')
-      .mockResolvedValueOnce({ timestamp: T } as never)
-      .mockResolvedValueOnce({ timestamp: T, elements: [], components: [], workflows: [] } as never)
+      .mockResolvedValueOnce({ timestamp: T })
+      .mockResolvedValueOnce({ timestamp: T, elements: [], components: [], workflows: [] })
       .mockRejectedValueOnce(new NoLiveAnswer('no tab', 'not_delivered'));
     const handlers = createRelayHandlers(relay);
     const malformed = await handlers.pageHealth();
@@ -523,7 +523,7 @@ describe('relay pageHealth handler', () => {
   });
 
   it('a malformed snapshot (no elements key) answers unknown{input_missing}, not app_unreachable — on the SECOND call too', async () => {
-    vi.spyOn(relay, 'queueCommand').mockResolvedValue({ timestamp: T } as never);
+    vi.spyOn(relay, 'queueCommand').mockResolvedValue({ timestamp: T });
     const handlers = createRelayHandlers(relay);
     const first = await handlers.pageHealth();
     expect(first.data?.status).toBe('unknown');
@@ -544,7 +544,7 @@ describe('relay pageHealth handler', () => {
       elements: [visibleEl('a', { x: 0.3, y: 0.3, width: 0.3, height: 0.3 })],
       components: [],
       workflows: [],
-    } as never);
+    });
     const handlers = createRelayHandlers(relay);
     const primed = await handlers.pageHealth();
     expect(primed.data?.status).toBe('measured');
@@ -573,7 +573,7 @@ describe('relay pageHealth handler', () => {
     });
 
   it('within the cache TTL and with no change event, a second call does not refetch (control)', async () => {
-    const queue = vi.spyOn(relay, 'queueCommand').mockResolvedValue(freshSnap() as never);
+    const queue = vi.spyOn(relay, 'queueCommand').mockResolvedValue(freshSnap());
     const handlers = createRelayHandlers(relay);
     await handlers.pageHealth();
     const res = await handlers.pageHealth();
@@ -582,7 +582,7 @@ describe('relay pageHealth handler', () => {
   });
 
   it('a DOM change event within the cache TTL forces a refresh: a good one answers measured, not stale_input', async () => {
-    const queue = vi.spyOn(relay, 'queueCommand').mockResolvedValue(freshSnap() as never);
+    const queue = vi.spyOn(relay, 'queueCommand').mockResolvedValue(freshSnap());
     const handlers = createRelayHandlers(relay);
     await handlers.pageHealth();
     pushChange(handlers);
@@ -592,10 +592,10 @@ describe('relay pageHealth handler', () => {
   });
 
   it('a malformed refresh over a populated cache is stale_input that says the tab answered', async () => {
-    const queue = vi.spyOn(relay, 'queueCommand').mockResolvedValueOnce(freshSnap() as never);
+    const queue = vi.spyOn(relay, 'queueCommand').mockResolvedValueOnce(freshSnap());
     const handlers = createRelayHandlers(relay);
     await handlers.pageHealth();
-    queue.mockResolvedValue({ timestamp: Date.now() } as never);
+    queue.mockResolvedValue({ timestamp: Date.now() });
     pushChange(handlers);
     const res = await handlers.pageHealth();
     expect(queue).toHaveBeenCalledTimes(2);
@@ -612,7 +612,7 @@ describe('relay pageHealth handler', () => {
       elements: [visibleEl('a', { x: 0.3, y: 0.3, width: 0.3, height: 0.3 })],
       components: [],
       workflows: [],
-    } as never);
+    });
     const res = await createRelayHandlers(relay).pageHealth();
     expect(res.data?.provenance.source).toEqual({ snapshotId: 'snap_abc' });
   });

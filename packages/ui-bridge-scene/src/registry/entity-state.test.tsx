@@ -21,7 +21,7 @@ import {
   type SceneEntityState,
   type SceneEntityStateEntry,
 } from '../types';
-import type { UIBridgeRegistry } from '@qontinui/ui-bridge';
+import type { ElementState, UIBridgeRegistry } from '@qontinui/ui-bridge';
 
 const NO_PARAMS = { type: 'object', properties: {}, additionalProperties: false };
 
@@ -68,10 +68,8 @@ async function world(
 const entityState = (m: Mounted): SceneEntityStateEntry | undefined =>
   m.scene().entities.find((e) => e.id === 'plot-3')?.state;
 
-function rowState(m: Mounted): Record<string, unknown> {
-  const snapshot = m.registry.createSnapshot() as unknown as {
-    elements: Array<{ id: string; state: Record<string, unknown> }>;
-  };
+function rowState(m: Mounted): ElementState {
+  const snapshot = m.registry.createSnapshot();
   const found = snapshot.elements.find((e) => e.id === 'scene:city:plot-3');
   if (!found) throw new Error('no row scene:city:plot-3');
   return found.state;
@@ -238,11 +236,7 @@ describe('entity domain state', () => {
   it("registers the entity's kind as the row's entityKind, scrubbed under a redacting host", async () => {
     const m = await world();
     const row = (id: string, mm: Mounted) =>
-      (
-        mm.registry.createSnapshot() as unknown as {
-          elements: Array<{ id: string; entityKind?: string }>;
-        }
-      ).elements.find((e) => e.id === id);
+      mm.registry.createSnapshot().elements.find((e) => e.id === id);
     expect(row('scene:city:plot-3', m)?.entityKind).toBe('box');
 
     const host = document.createElement('div');

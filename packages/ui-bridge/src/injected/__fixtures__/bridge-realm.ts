@@ -9,6 +9,7 @@
  */
 
 import { bridgeGlobal } from '../../core/__fixtures__/bridge-global';
+import type { BrowserEventCaptureLike } from '../../server/handlers';
 
 /** True for any non-null object: every such value reads as `Record<string, unknown>`. */
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -19,4 +20,18 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export function bridgeRealm(): Record<string, unknown> | undefined {
   const root = bridgeGlobal();
   return isRecord(root) ? root : undefined;
+}
+
+/**
+ * Whether `value` carries every method the in-process server reads from a
+ * browser capture — a runtime check, so a realm slot read as `unknown` can be
+ * handed to `createHandlers({ consoleCapture })` without an assertion.
+ */
+export function isBrowserEventCaptureLike(value: unknown): value is BrowserEventCaptureLike {
+  return (
+    isRecord(value) &&
+    ['getConsoleSince', 'getConsoleRecent', 'clear', 'getSince', 'getRecent', 'getByType'].every(
+      (method) => typeof value[method] === 'function'
+    )
+  );
 }

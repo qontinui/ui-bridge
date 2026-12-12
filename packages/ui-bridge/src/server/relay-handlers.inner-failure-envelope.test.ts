@@ -197,7 +197,7 @@ describe('relayCommand · a browser-reported failure is an OUTER failure', () =>
     }));
     const handlers = createRelayHandlers(relay);
 
-    const result = await handlers.runWorkflow!('wf-1', {} as never);
+    const result = await handlers.runWorkflow!('wf-1', {});
 
     expect(result.success).toBe(false);
     expect(result.error).toBe('Workflows not available');

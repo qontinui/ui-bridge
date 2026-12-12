@@ -20,21 +20,23 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createServerHandlers } from './handlers';
 import { NativeUIBridgeRegistry } from '../core/registry';
+import { fakeExecutor, okAction } from '../control/__fixtures__/action-executor';
+import type { NativeActionExecutor } from '../control/types';
 
 let seen: Array<Record<string, unknown>>;
 
-function recordingExecutor() {
-  return {
-    executeAction: async () => ({ success: true, durationMs: 0, timestamp: 0 }),
-    executeComponentAction: async (id: string, request: Record<string, unknown>) => {
+function recordingExecutor(): NativeActionExecutor {
+  return fakeExecutor({
+    executeAction: async () => okAction(),
+    executeComponentAction: async (id, request) => {
       seen.push({ id, ...request });
       return { success: true, result: 'ok', durationMs: 0, timestamp: 0 };
     },
-  };
+  });
 }
 
 function handlers() {
-  return createServerHandlers(new NativeUIBridgeRegistry(), recordingExecutor() as never);
+  return createServerHandlers(new NativeUIBridgeRegistry(), recordingExecutor());
 }
 
 beforeEach(() => {
@@ -47,7 +49,7 @@ describe('native executeComponentAction handler', () => {
       params: { id: 'login-form', actionId: 'submit' },
       query: {},
       body: { params: { user: 'ada' }, timeoutMs: 3000 },
-    } as never);
+    });
 
     expect(seen).toHaveLength(1);
     expect(seen[0]).toEqual({
@@ -63,7 +65,7 @@ describe('native executeComponentAction handler', () => {
       params: { id: 'login-form', actionId: 'submit' },
       query: {},
       body: { params: {} },
-    } as never);
+    });
 
     expect(seen).toHaveLength(1);
     expect(seen[0]).toEqual({
@@ -79,12 +81,12 @@ describe('native executeComponentAction handler', () => {
       params: { id: 'login-form', actionId: 'submit' },
       query: {},
       body: { params: {}, requestId: 'req-7' },
-    } as never);
+    });
     await handlers().executeComponentAction({
       params: { id: 'login-form', actionId: 'submit' },
       query: {},
       body: { params: {}, requestId: 42 },
-    } as never);
+    });
 
     expect(seen).toHaveLength(2);
     expect(seen[0].requestId).toBe('req-7');

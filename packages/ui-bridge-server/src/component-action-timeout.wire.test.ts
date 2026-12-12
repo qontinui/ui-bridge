@@ -14,42 +14,23 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
+import { fakeRegistryLike } from './__fixtures__/registry-like';
+import { recordingExecutor } from './__fixtures__/action-executor';
+import { makeNextRequest } from './__fixtures__/next-request';
 import { createControlHandlers } from './nextjs';
 import { UIBridgeWSHandler } from './websocket-handler';
 import type { UIBridgeServerHandlers } from './types';
 
 let seen: Array<Record<string, unknown>>;
 
-function recordingExecutor() {
-  return {
-    executeAction: async () => ({ success: true }),
-    executeComponentAction: async (id: string, request: Record<string, unknown>) => {
-      seen.push({ id, ...request });
-      return { success: true, result: 'ok', durationMs: 0, timestamp: 0 };
-    },
-  };
-}
-
-function emptyRegistry(): RegistryLike {
-  return {
-    getAllElements: () => [],
-    getElement: () => undefined,
-    getAllComponents: () => [],
-    getComponent: () => ({ id: 'login-form', name: 'Login Form', actions: [] }),
-    createSnapshot: () =>
-      ({
-        timestamp: 0,
-        elements: [],
-        components: [],
-        workflows: [],
-        activeRuns: [],
-      }) as unknown as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
-
 function makeHandlers(): UIBridgeServerHandlers {
-  return createHandlers(emptyRegistry(), recordingExecutor() as never);
+  return createHandlers(
+    fakeRegistryLike({
+      getComponent: () => ({ id: 'login-form', name: 'Login Form', actions: [] }),
+    }),
+    recordingExecutor((call) => seen.push(call))
+  );
 }
 
 beforeEach(() => {
@@ -88,18 +69,18 @@ describe('Next.js route adapter (nextjs.ts)', () => {
   it('carries timeoutMs from the POST body through to the executor', async () => {
     const control = createControlHandlers(makeHandlers());
 
-    const request = new Request('https://test.local/control/component/login-form/action/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ params: { user: 'ada' }, timeoutMs: 1500 }),
-    });
-
-    await control.component.POST(
-      request as never,
+    const request = makeNextRequest(
+      'https://test.local/control/component/login-form/action/submit',
       {
-        params: Promise.resolve({ id: 'login-form', actionId: 'submit' }),
-      } as never
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ params: { user: 'ada' }, timeoutMs: 1500 }),
+      }
     );
+
+    await control.component.POST(request, {
+      params: Promise.resolve({ id: 'login-form', actionId: 'submit' }),
+    });
 
     expect(seen).toHaveLength(1);
     expect(seen[0]).toEqual({

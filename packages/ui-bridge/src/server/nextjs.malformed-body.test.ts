@@ -12,7 +12,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createControlHandlers, createNextRouteHandlers } from './nextjs';
-import type { UIBridgeServerHandlers } from './types';
+import type { APIResponse, UIBridgeServerHandlers } from './types';
+import type { FindResponse } from '../control/types';
 import { makeServerHandlers } from './__fixtures__/server-handlers';
 
 interface NextRequestLike extends Request {
@@ -38,11 +39,15 @@ function makeRequest(
   return req as NextRequestLike;
 }
 
-const ok = { success: true as const, data: {} as never, timestamp: 0 };
+const ok: APIResponse<FindResponse> = {
+  success: true,
+  data: { elements: [], total: 0, durationMs: 0, timestamp: 0 },
+  timestamp: 0,
+};
 
 function catchAll() {
-  const find = vi.fn(async (..._args: unknown[]) => ok);
-  const routes = createNextRouteHandlers({ find } as Partial<UIBridgeServerHandlers>);
+  const find = vi.fn<UIBridgeServerHandlers['find']>(async () => ok);
+  const routes = createNextRouteHandlers({ find });
   const params = { path: 'control/find'.split('/') };
   const post = (body: string, contentType?: string, headers?: Record<string, string>) =>
     routes.POST(makeRequest('/control/find', body, contentType, headers), { params });
@@ -134,7 +139,7 @@ describe('Next.js catch-all · unreadable and oversized bodies', () => {
 
 describe('Next.js named helpers · request body', () => {
   it('refuses a malformed JSON body, without calling the handler', async () => {
-    const find = vi.fn(async (..._args: unknown[]) => ok);
+    const find = vi.fn<UIBridgeServerHandlers['find']>(async () => ok);
     const control = createControlHandlers(makeServerHandlers({ find }));
     const res = await control.find.POST(makeRequest('/control/find', '{', 'application/json'));
     expect(res.status).toBe(400);
@@ -143,7 +148,7 @@ describe('Next.js named helpers · request body', () => {
   });
 
   it('still reads a missing body as an empty request', async () => {
-    const find = vi.fn(async (..._args: unknown[]) => ok);
+    const find = vi.fn<UIBridgeServerHandlers['find']>(async () => ok);
     const control = createControlHandlers(makeServerHandlers({ find }));
     const res = await control.find.POST(makeRequest('/control/find', ''));
     expect(res.status).toBe(200);

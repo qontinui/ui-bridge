@@ -56,7 +56,7 @@ class FakeSocket {
     this.readyState = 3;
   }
   message(data: string) {
-    for (const fn of this.listeners.get('message') ?? []) fn({ data } as MessageEvent);
+    for (const fn of this.listeners.get('message') ?? []) fn(new MessageEvent('message', { data }));
   }
 }
 

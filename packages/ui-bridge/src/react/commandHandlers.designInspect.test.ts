@@ -115,7 +115,11 @@ function stubPseudoElementStyles(): void {
           'background-image': 'url("https://cdn.test/p.png?token=x")',
         }
       : { content: 'none' };
-    return { getPropertyValue: (prop: string) => values[prop] ?? '' } as CSSStyleDeclaration;
+    // An empty inline declaration (every property reads '') answering
+    // `getPropertyValue` from `values`.
+    return Object.assign(document.createElement('div').style, {
+      getPropertyValue: (prop: string) => values[prop] ?? '',
+    });
   });
 }
 
@@ -322,8 +326,10 @@ describe('design-inspection routes · the browser path answers the full model', 
 
   it('getDesignSnapshot refuses a malformed limit with UB-VALIDATION-ERROR on both transports', async () => {
     for (const limit of [0, -1, 1.5, '10']) {
-      const server = await serverHandlers().getDesignSnapshot({ limit } as never);
-      const relay = await relayHandlers().getDesignSnapshot({ limit } as never);
+      // type-boundary: the subject is a malformed wire limit (`'10'`), which the request type forbids
+      const request = { limit } as never;
+      const server = await serverHandlers().getDesignSnapshot(request);
+      const relay = await relayHandlers().getDesignSnapshot(request);
       expect(server.success).toBe(false);
       expect(server.code).toBe('UB-VALIDATION-ERROR');
       expect({ success: relay.success, error: relay.error, code: relay.code }).toEqual({
@@ -458,9 +464,11 @@ describe('design-inspection routes · the browser path answers the full model', 
   });
 
   it('setViewportConstraints refuses a bad or empty request with UB-VALIDATION-ERROR on both transports', async () => {
-    for (const request of [{}, { width: 0 }, { width: -5 }, { width: '480' }, { restore: 'yes' }]) {
-      const server = await serverHandlers().setViewportConstraints(request as never);
-      const relay = await relayHandlers().setViewportConstraints(request as never);
+    for (const body of [{}, { width: 0 }, { width: -5 }, { width: '480' }, { restore: 'yes' }]) {
+      // type-boundary: the subject is a malformed wire request (`'480'`, `'yes'`), which the request type forbids
+      const request = body as never;
+      const server = await serverHandlers().setViewportConstraints(request);
+      const relay = await relayHandlers().setViewportConstraints(request);
       expect(server.success).toBe(false);
       expect(server.code).toBe('UB-VALIDATION-ERROR');
       expect({ success: relay.success, error: relay.error, code: relay.code }).toEqual({
@@ -592,7 +600,7 @@ describe('design-inspection routes · the browser path answers the full model', 
     const whole = await browser<DesignAuditResponse>('runDesignAudit', { guide: GUIDE });
     expect(whole).toMatchObject({ totalElements: 3, checkedElements: 3, truncated: false });
 
-    const refused = await relayHandlers().runDesignAudit({ limit: 0 } as never);
+    const refused = await relayHandlers().runDesignAudit({ limit: 0 });
     expect(refused.success).toBe(false);
     expect(refused.code).toBe('UB-VALIDATION-ERROR');
   });
@@ -763,13 +771,15 @@ describe('design-inspection routes · relay and server answer the same model', (
       ).toThrow(DesignRequestError);
       // ...and over each transport, with a guide, without one, and with a
       // malformed guide (the root is checked first, as on native).
-      for (const request of [
+      for (const body of [
         { guide: GUIDE, rootFontSizePx },
         { rootFontSizePx },
         { guide: { rules: 'not-an-array' }, rootFontSizePx },
       ]) {
-        const server = await serverHandlers().runDesignAudit(request as never);
-        const relay = await relayHandlers().runDesignAudit(request as never);
+        // type-boundary: the subject is a malformed wire request (`'16'`, a non-array `rules`), which the request type forbids
+        const request = body as never;
+        const server = await serverHandlers().runDesignAudit(request);
+        const relay = await relayHandlers().runDesignAudit(request);
         expect(server.success, String(rootFontSizePx)).toBe(false);
         expect(server.code).toBe('UB-VALIDATION-ERROR');
         expect(server.error).toMatch(/rootFontSizePx must be a finite number greater than 0/);
@@ -786,12 +796,13 @@ describe('design-inspection routes · relay and server answer the same model', (
   });
 
   it('runDesignAudit refuses a bad root before a malformed guide, as the native transport does', async () => {
-    const request = { guide: { rules: 'not-an-array' }, rootFontSizePx: 0 };
+    // type-boundary: the subject is a malformed wire guide (a non-array `rules`), which the request type forbids
+    const request = { guide: { rules: 'not-an-array' }, rootFontSizePx: 0 } as never;
     expect(() => designAuditOf([], request, undefined)).toThrow(
       /rootFontSizePx must be a finite number greater than 0/
     );
     for (const handlers of [serverHandlers(), relayHandlers()]) {
-      const res = await handlers.runDesignAudit(request as never);
+      const res = await handlers.runDesignAudit(request);
       expect(res.success).toBe(false);
       expect(res.error).toMatch(/rootFontSizePx must be a finite number greater than 0/);
     }

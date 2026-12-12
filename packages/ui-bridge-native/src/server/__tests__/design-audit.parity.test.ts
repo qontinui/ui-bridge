@@ -21,7 +21,7 @@ import {
   nativeAudit,
   type NativeDesignAuditResponse,
 } from '../design-audit-native';
-import type { NativeElementRef, NativeElementType } from '../../core/types';
+import type { NativeElementType } from '../../core/types';
 
 /** One element of the page, as both transports register it. */
 interface Fixture {
@@ -71,7 +71,7 @@ const PAGE: Fixture[] = [
 function nativeRegistry(): NativeUIBridgeRegistry {
   const registry = new NativeUIBridgeRegistry();
   for (const f of PAGE) {
-    registry.registerElement(f.id, { current: {} as NativeElementRef }, { type: f.nativeType });
+    registry.registerElement(f.id, { current: {} }, { type: f.nativeType });
     registry.updateElementStyle(f.id, {
       color: f.color,
       backgroundColor: f.backgroundColor,
@@ -99,7 +99,7 @@ function webElements(): Array<{ id: string; type: string; label: string; element
       fontSize: `${f.fontSize}px`,
       paddingTop: `${f.paddingTop}px`,
     });
-    const box = {
+    const edges = {
       x: 0,
       y: 0,
       top: 0,
@@ -108,11 +108,17 @@ function webElements(): Array<{ id: string; type: string; label: string; element
       right: f.size.width,
       bottom: f.size.height,
     };
-    el.getBoundingClientRect = () => box as DOMRect;
-    el.getClientRects = () => [box] as unknown as DOMRectList;
+    const box: DOMRect = { ...edges, toJSON: () => edges };
+    el.getBoundingClientRect = () => box;
+    el.getClientRects = () => rectList([box]);
     document.body.appendChild(el);
     return { id: f.id, type: f.webType, label: f.id, element: el };
   });
+}
+
+/** A `DOMRectList` over `rects`: an array (length, index, iterator) plus `item`. */
+function rectList(rects: DOMRect[]): DOMRectList {
+  return Object.assign([...rects], { item: (index: number) => rects[index] ?? null });
 }
 
 const core = asDesignAuditCore(specs);

@@ -3,14 +3,42 @@
  * bins (`ui-bridge-login-web`, `ui-bridge-capture-specs`). Both CLIs used to
  * carry their own (drifted) copies of this logic; this is the single home.
  *
- * The drive takes a Playwright {@link Page} directly (type-only import — the
- * `playwright` package is a tsup EXTERNAL + a devDep, so nothing here couples to
- * the transport / CLI layer or `InjectedContext`). It performs the OAuth chain
+ * The drive takes a Playwright `Page` directly, typed as {@link LoginDrivePage}
+ * — the slice of it the drive reads, which a Playwright `Page` satisfies (so
+ * nothing here couples to `playwright`, the transport / CLI layer or
+ * `InjectedContext`, and a test drives it with a typed fake). It performs the OAuth chain
  * from the app login page up to a *generic authed landing* and returns a
  * structured {@link LoginDriveResult} — it never throws on a non-authed landing.
  */
 
-import type { Page } from 'playwright';
+/** The slice of a Playwright `Locator` the drive reads. */
+export interface LoginDriveLocator {
+  count(): Promise<number>;
+  nth(index: number): LoginDriveLocator;
+  first(): LoginDriveLocator;
+  isVisible(): Promise<boolean>;
+  fill(value: string, options?: { timeout?: number }): Promise<void>;
+  click(): Promise<void>;
+  innerText(): Promise<string>;
+  waitFor(options?: { state?: 'visible'; timeout?: number }): Promise<void>;
+  or(locator: LoginDriveLocator): LoginDriveLocator;
+}
+
+/** The slice of a Playwright `Page` the drive reads. */
+export interface LoginDrivePage {
+  url(): string;
+  locator(selector: string): LoginDriveLocator;
+  getByRole(role: 'button', options?: { name?: RegExp }): LoginDriveLocator;
+  getByText(text: RegExp): LoginDriveLocator;
+  waitForURL(url: (url: URL) => boolean, options?: { timeout?: number }): Promise<void>;
+  waitForLoadState(state?: 'domcontentloaded' | 'networkidle'): Promise<void>;
+  waitForFunction(
+    fn: () => boolean,
+    arg?: unknown,
+    options?: { timeout?: number }
+  ): Promise<unknown>;
+  evaluate<R>(fn: () => R): Promise<R>;
+}
 
 /**
  * Cognito is identified by HOST (custom domain / raw Cognito domain) or the
@@ -72,7 +100,9 @@ export interface LoginDriveOptions {
  * that apply their own stricter post-drive assertions (login-web's `--success`)
  * can reuse the same walk when THEIR check fails on a clean drive landing.
  */
-export async function scrapeErrorCard(page: Page): Promise<string | null> {
+export async function scrapeErrorCard(
+  page: Pick<LoginDrivePage, 'locator'>
+): Promise<string | null> {
   try {
     const alerts = page.locator(
       '[role="alert"], #loginErrorMessage, .error-message, [class*="error" i], [data-testid*="error" i]'
@@ -102,7 +132,7 @@ export async function scrapeErrorCard(page: Page): Promise<string | null> {
  * conditions, not landing outcomes, and match both prior copies' behavior.
  */
 export async function loginDrive(
-  page: Page,
+  page: LoginDrivePage,
   { email, password, timeoutMs, log = () => {} }: LoginDriveOptions
 ): Promise<LoginDriveResult> {
   // 1) App login landing (qontinui.io/login). Buttons aren't SDK-registered, so
@@ -220,6 +250,7 @@ export async function loginDrive(
     .waitForFunction(
       () =>
         (window as { __uiBridgeInjected?: { ready?: boolean } }).__uiBridgeInjected?.ready === true,
+      undefined,
       { timeout: 15000 }
     )
     .catch(() => {});

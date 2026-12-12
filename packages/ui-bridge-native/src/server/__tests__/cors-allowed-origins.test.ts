@@ -19,7 +19,7 @@ async function corsFor(origin: string | undefined, method = 'OPTIONS') {
   const server = new NativeUIBridgeServer(registry, new DefaultNativeActionExecutor(registry), {
     cors: true,
     allowedOrigins: [A, B],
-  } as never);
+  });
   const res = await server.handleRequest({
     method,
     path: '/ui-bridge/control/elements',
@@ -54,7 +54,7 @@ describe('native CORS with several allowedOrigins', () => {
     const registry = new NativeUIBridgeRegistry();
     const server = new NativeUIBridgeServer(registry, new DefaultNativeActionExecutor(registry), {
       cors: true,
-    } as never);
+    });
     const res = await server.handleRequest({
       method: 'OPTIONS',
       path: '/ui-bridge/control/elements',
@@ -69,7 +69,7 @@ describe('native CORS with several allowedOrigins', () => {
     const server = new NativeUIBridgeServer(registry, new DefaultNativeActionExecutor(registry), {
       cors: true,
       allowedOrigins: ['*'],
-    } as never);
+    });
     const res = await server.handleRequest({
       method: 'OPTIONS',
       path: '/ui-bridge/control/elements',

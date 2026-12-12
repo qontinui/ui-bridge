@@ -73,7 +73,7 @@ describe('Phase 4 — effect on the /control/component* wire', () => {
   });
 
   it('GET /control/components emits destructive alongside the path', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.getComponents();
 
     expect(resp.success).toBe(true);
@@ -104,7 +104,7 @@ describe('Phase 4 — effect on the /control/component* wire', () => {
   });
 
   it('GET /control/component/:id emits the same effect', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.getComponent('invoice-row');
 
     expect(resp.success).toBe(true);

@@ -53,7 +53,7 @@ function domRect({ x, y, w, h }: Box['rect']): DOMRect {
     right: x + w,
     bottom: y + h,
     toJSON: () => ({}),
-  } as DOMRect;
+  };
 }
 
 /** How many times each stubbed element's box was read — one per state read. */

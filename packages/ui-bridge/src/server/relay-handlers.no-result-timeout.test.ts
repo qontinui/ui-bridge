@@ -11,7 +11,7 @@
  * the page before retrying an action that may already have run.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
 import { NoLiveAnswer } from './live-answer';
@@ -55,8 +55,9 @@ describe('relay-handlers · a delivered command no result came back for', () => 
   it('classifies an unanswered NoLiveAnswer by type whatever its message says', async () => {
     const relay = freshRelay();
     relay.subscribeToCommands(() => undefined, 'tab-a');
-    relay.queueCommand = (() =>
-      Promise.reject(new NoLiveAnswer('no answer came back', 'unanswered'))) as never;
+    vi.spyOn(relay, 'queueCommand').mockRejectedValue(
+      new NoLiveAnswer('no answer came back', 'unanswered')
+    );
     const handlers = createRelayHandlers(relay);
 
     const result = await handlers.executeElementAction!('foo', {
@@ -115,7 +116,7 @@ describe('relay-handlers · a delivered command no result came back for', () => 
   it('keeps the word match for an untyped error that says timeout', async () => {
     const relay = freshRelay();
     relay.subscribeToCommands(() => undefined, 'tab-a');
-    relay.queueCommand = (() => Promise.reject(new Error('upstream Timeout'))) as never;
+    vi.spyOn(relay, 'queueCommand').mockRejectedValue(new Error('upstream Timeout'));
     const handlers = createRelayHandlers(relay);
 
     const result = await handlers.executeElementAction!('foo', {

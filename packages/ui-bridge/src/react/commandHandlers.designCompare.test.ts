@@ -105,18 +105,7 @@ function numericLeaves(value: unknown, path = ''): string[] {
 
 /** Every element's own `getBoundingClientRect`, in viewport coordinates (scroll 0). */
 function place(el: HTMLElement, x: number, y: number, width: number, height: number): void {
-  el.getBoundingClientRect = () =>
-    ({
-      x,
-      y,
-      width,
-      height,
-      top: y,
-      left: x,
-      right: x + width,
-      bottom: y + height,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(x, y, width, height);
 }
 
 /** The registered elements as the request functions read them. */

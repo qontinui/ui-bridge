@@ -99,12 +99,9 @@ async function openStream(
   if (options.caller) headers['X-Caller-User-Id'] = options.caller;
   const nextUrl = new URL(url);
   const request = Object.assign(new Request(url, { method: 'GET', headers }), { nextUrl });
-  const response = await routes.GET(
-    request as never,
-    {
-      params: { path: ['commands', 'stream'] },
-    } as never
-  );
+  const response = await routes.GET(request, {
+    params: { path: ['commands', 'stream'] },
+  });
   const reader = (response.body as ReadableStream<Uint8Array>).getReader();
   const decoder = new TextDecoder();
   const actions: string[] = [];
@@ -184,12 +181,9 @@ async function heartbeat(
     }),
     { nextUrl }
   );
-  const response = await routes.POST(
-    request as never,
-    {
-      params: { path: ['heartbeat'] },
-    } as never
-  );
+  const response = await routes.POST(request, {
+    params: { path: ['heartbeat'] },
+  });
   return ((await response.json()) as { data: Record<string, unknown> }).data;
 }
 
@@ -199,12 +193,9 @@ function get(routes: Routes, path: string, caller?: string): Promise<Response> {
   const nextUrl = new URL(url);
   const headers: Record<string, string> = caller ? { 'X-Caller-User-Id': caller } : {};
   const request = Object.assign(new Request(url, { method: 'GET', headers }), { nextUrl });
-  return routes.GET(
-    request as never,
-    {
-      params: { path: nextUrl.pathname.slice(BASE.length + 1).split('/') },
-    } as never
-  );
+  return routes.GET(request, {
+    params: { path: nextUrl.pathname.slice(BASE.length + 1).split('/') },
+  });
 }
 
 /** The tab ids a `/tabs` or `/tabs/wait` answer lists. */
@@ -523,7 +514,7 @@ describe('relay parked slot · what the relay knows it cannot send, it holds for
         }),
       },
     });
-    const warm = track(handlers.getControlSnapshot!({ recency: 'current' } as never));
+    const warm = track(handlers.getControlSnapshot!({ recency: 'current' }));
     await vi.advanceTimersByTimeAsync(0);
     expect(warm.settled).toBe(true);
     await first.cancel();

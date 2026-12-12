@@ -339,7 +339,7 @@ describe('density follow-ups: repeats', () => {
               xpath: `${MAIN}/div/div[${k}]/span`,
               rect: [28, 104 + 32 * (k - 1), 200, 20],
               text: `Task ${k}`,
-            } as DensityTestElementSpec,
+            } satisfies DensityTestElementSpec,
           ]
         : []),
     ];
@@ -863,14 +863,13 @@ describe('release-1 follow-ups: a section-header row in tbody', () => {
     let reads = 0;
     const items = c.items.map((item) => {
       const { rect, ...rest } = item;
-      const counted = { ...rest } as DensityItem;
-      Object.defineProperty(counted, 'rect', {
-        enumerable: true,
-        get: () => {
+      const counted: DensityItem = {
+        ...rest,
+        get rect() {
           reads++;
           return rect;
         },
-      });
+      };
       return counted;
     });
     const hints = c.items.map((item) => ({

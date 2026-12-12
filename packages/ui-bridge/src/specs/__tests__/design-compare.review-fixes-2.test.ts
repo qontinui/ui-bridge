@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { ElementDesignData } from '../../core/types';
+import { makeExtendedComputedStyles } from '../__fixtures__/extended-computed-styles';
 import { answerDesignCompare, answerStyleFingerprint } from '../design-compare-body';
 import { normalizeCompareSide } from '../design-compare';
 import {
@@ -73,23 +74,26 @@ describe('1. a caller-supplied fingerprint is validated component by component',
 describe('2. structure fields of the wrong shape never reach the envelope', () => {
   // type-boundary: the subject is a structure field of the wrong runtime shape (an object where the type says string)
   const wrongShape = (v: object): string => v as unknown as string;
+  // A backdrop carrying a field the type does not declare: a non-fresh object
+  // is structurally assignable, so no assertion is needed to carry it.
+  const injectedBackdrop = {
+    kind: 'color' as const,
+    color: 'rgb(255, 255, 255)',
+    from: 'canvas' as const,
+    groupOpacity: 1,
+    injected: 'page text',
+  };
   const data: ElementDesignData = {
     elementId: 'a',
     type: 'div',
     rect: { x: 0, y: 0, width: 100, height: 50 },
-    styles: {} as ElementDesignData['styles'],
+    styles: makeExtendedComputedStyles(),
     structure: {
       tagName: 'div',
       visible: true,
       role: wrongShape({ a: 1 }),
       parentId: wrongShape({ b: 2 }),
-      backdrop: {
-        kind: 'color',
-        color: 'rgb(255, 255, 255)',
-        from: 'canvas',
-        groupOpacity: 1,
-        injected: 'page text',
-      } as never,
+      backdrop: injectedBackdrop,
       scrollWidth: 100,
       clientWidth: 100,
       scrollHeight: 50,
@@ -98,7 +102,7 @@ describe('2. structure fields of the wrong shape never reach the envelope', () =
   };
 
   it('a backdrop whose map is present but malformed is unmeasured (unparseable), not a clean colour', () => {
-    const corrupt = {
+    const corrupt: ElementDesignData = {
       ...data,
       structure: {
         ...data.structure!,
@@ -108,7 +112,7 @@ describe('2. structure fields of the wrong shape never reach the envelope', () =
           from: 'canvas',
           groupOpacity: 0.5,
           map: { m: [1, 2], c: [0, 0, 0, 0] },
-        } as never,
+        },
       },
     };
     expect(toCompareSnapshot([corrupt]).elements[0].backdrop).toEqual({
@@ -131,6 +135,7 @@ describe('2. structure fields of the wrong shape never reach the envelope', () =
 
   it('a backdrop of no known kind is dropped, on projection and on normalisation', () => {
     const bad = clone(data);
+    // type-boundary: the subject is a backdrop kind the declared union forbids.
     bad.structure!.backdrop = { kind: 'gradient' } as never;
     expect('backdrop' in toCompareSnapshot([bad]).elements[0]).toBe(false);
     const env = normalizeCompareSnapshot({

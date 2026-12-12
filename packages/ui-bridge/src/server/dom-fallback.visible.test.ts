@@ -26,18 +26,7 @@ let boxes: Box[] = [];
 const realElementFromPoint = document.elementFromPoint;
 
 function place(el: HTMLElement, x: number, y: number, w: number, h: number): HTMLElement {
-  el.getBoundingClientRect = () =>
-    ({
-      x,
-      y,
-      width: w,
-      height: h,
-      top: y,
-      left: x,
-      right: x + w,
-      bottom: y + h,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(x, y, w, h);
   Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
   document.body.appendChild(el);
   boxes.push({ el, rect: { x, y, w, h } });

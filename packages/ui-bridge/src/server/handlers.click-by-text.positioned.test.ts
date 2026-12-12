@@ -20,6 +20,7 @@ import { createHandlers, type RegistryLike } from './handlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { isSdkDispatching } from '../core/sdk-dispatch';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 
 if (typeof globalThis.PointerEvent !== 'function') {
   class PointerEventPolyfill extends MouseEvent {
@@ -46,9 +47,10 @@ function makeHandlers() {
     getComponentState: (id) => reg.getComponentState?.(id) ?? null,
     createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
   };
-  return createHandlers(registry, { executeAction: async () => ({ success: true }) } as never, {
-    consoleCapture: null as never,
-  });
+  return createHandlers(
+    registry,
+    makeActionExecutorLike({ executeAction: async () => ({ success: true }) })
+  );
 }
 
 const emptyBridge: BridgeAccess = {
@@ -106,10 +108,10 @@ beforeEach(() => {
     configurable: true,
     get: () => document.body,
   });
-  const rect = { x: RECT.left, y: RECT.top, ...RECT, right: 300, bottom: 170 };
+  const rect = new DOMRect(RECT.left, RECT.top, RECT.width, RECT.height);
   Object.defineProperty(target, 'getBoundingClientRect', {
     configurable: true,
-    value: () => ({ ...rect, toJSON: () => rect }) as DOMRect,
+    value: () => rect,
   });
   seen = [];
   focusedAtPress = [];

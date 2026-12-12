@@ -22,7 +22,7 @@ import { createServerHandlers } from '../handlers';
  */
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 function makeHandlers() {

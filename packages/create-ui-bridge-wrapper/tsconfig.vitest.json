@@ -6,6 +6,6 @@
     "declaration": false,
     "declarationMap": false
   },
-  "include": ["vitest.config.ts", "vitest.global-setup.ts"],
-  "exclude": []
+  "include": ["src/**/*.ts", "tests/**/*.ts", "vitest.config.ts", "vitest.global-setup.ts"],
+  "exclude": ["node_modules", "dist", "src/templates"]
 }

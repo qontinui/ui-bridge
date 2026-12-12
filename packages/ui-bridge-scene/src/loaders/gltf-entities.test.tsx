@@ -22,6 +22,7 @@ import { Box, Cam, CaptureRuntime } from '../test-support/scene-parts';
 import { sceneContribution } from '../registry/scene-digest';
 import type { SceneRuntime } from '../registry/scene-runtime';
 import type { SceneEntityAction, SceneEntry } from '../types';
+import { fieldsOf } from '../__fixtures__/bridge-reads';
 import {
   registerGltfEntities,
   unregisterGltfEntities,
@@ -702,7 +703,7 @@ describe('useGltfEntities: a registration that takes a walked id', () => {
         walked.push(String((event.data as { id: string }).id));
         if (walked.length === 2) throw new Error('onEvent boom');
       },
-    } as ConstructorParameters<typeof UIBridgeRegistry>[0]);
+    });
     const runtime: { current: SceneRuntime | null } = { current: null };
     const m = await mount(
       (reg) => <City registry={reg} root={null} extraFirst={<CaptureRuntime into={runtime} />} />,
@@ -735,7 +736,7 @@ describe('useGltfEntities: a registration that takes a walked id', () => {
         if (event.type === 'element:registered' && ++registered === 2)
           throw new Error('register boom');
       },
-    } as ConstructorParameters<typeof UIBridgeRegistry>[0]);
+    });
     const runtime: { current: SceneRuntime | null } = { current: null };
     const m = await mount(
       (reg) => <City registry={reg} root={null} extraFirst={<CaptureRuntime into={runtime} />} />,
@@ -780,7 +781,7 @@ describe('useGltfEntities: a registration that takes a walked id', () => {
         r.registerEntity({ id: 'plot-1', kind: 'k', label: 'Declared', object: declared });
         throw new Error('register boom');
       },
-    } as ConstructorParameters<typeof UIBridgeRegistry>[0]);
+    });
     const m = await mount(
       (reg) => <City registry={reg} root={null} extraFirst={<CaptureRuntime into={runtime} />} />,
       { registry }
@@ -802,7 +803,7 @@ describe('useGltfEntities: a registration that takes a walked id', () => {
         if ((event.data as { id: string }).id === 'scene:city:plot-1')
           throw new Error('unregister boom');
       },
-    } as ConstructorParameters<typeof UIBridgeRegistry>[0]);
+    });
     const runtime: { current: SceneRuntime | null } = { current: null };
     const m = await mount(
       (reg) => <City registry={reg} root={null} extraFirst={<CaptureRuntime into={runtime} />} />,
@@ -827,7 +828,7 @@ describe('useGltfEntities: a registration that takes a walked id', () => {
       onEvent: (event) => {
         if (armed && event.type === 'element:unregistered') throw new Error('unregister boom');
       },
-    } as ConstructorParameters<typeof UIBridgeRegistry>[0]);
+    });
     const first = town();
     first.add(node('Dup', { bridge: { id: 'plot-1' } }));
     const m = await load(first, { assetId: 'town' }, null, null, { registry });
@@ -852,7 +853,7 @@ describe('useGltfEntities: a registration that takes a walked id', () => {
       onEvent: (event) => {
         if (armed && event.type === 'element:registered') throw new Error('onEvent boom');
       },
-    } as ConstructorParameters<typeof UIBridgeRegistry>[0]);
+    });
     const runtime: { current: SceneRuntime | null } = { current: null };
     const m = await load(town(), { assetId: 'town' }, null, <CaptureRuntime into={runtime} />, {
       registry,
@@ -879,7 +880,7 @@ describe('useGltfEntities: a registration that takes a walked id', () => {
       onEvent: (event) => {
         if (armed && event.type === 'element:unregistered') throw new Error('onEvent boom');
       },
-    } as ConstructorParameters<typeof UIBridgeRegistry>[0]);
+    });
     const runtime: { current: SceneRuntime | null } = { current: null };
     const m = await load(town(), { assetId: 'town' }, null, <CaptureRuntime into={runtime} />, {
       registry,
@@ -1457,8 +1458,10 @@ describe('useGltfEntities: lifecycle and rows', () => {
       object: mesh(),
       owner: null,
     };
+    // type-boundary: a JavaScript caller's out-of-type owner is the runtime-tolerance input under test
     r.registerEntity(looseRegistration as unknown as Parameters<SceneRuntime['registerEntity']>[0]);
     const primitive = { id: 'text-owned', kind: 'k', label: 'Text', object: mesh(), owner: 'a' };
+    // type-boundary: a JavaScript caller's out-of-type owner is the runtime-tolerance input under test
     r.registerEntity(primitive as unknown as Parameters<SceneRuntime['registerEntity']>[0]);
     // A JavaScript caller can leave the owner out, or pass null or a primitive.
     // Method parameters are compared bivariantly, so this view of the runtime
@@ -1619,10 +1622,9 @@ describe('useGltfEntities: lifecycle and rows', () => {
     };
     const read = async (m: Mounted) => {
       const row = m.scene().entities.find((e) => e.id === 'plot-1');
-      const state = (await m.handlers.getElementState('scene:city:plot-1')) as unknown as {
-        data: { occludedBy?: string };
-      };
-      return { row: [row?.visibility, row?.occludedBy], element: state.data.occludedBy };
+      const state = await m.handlers.getElementState('scene:city:plot-1');
+      const element = fieldsOf(state.data, 'the element state').occludedBy;
+      return { row: [row?.visibility, row?.occludedBy], element };
     };
     const drop = async (m: Mounted) => {
       await m.renderer.unmount();

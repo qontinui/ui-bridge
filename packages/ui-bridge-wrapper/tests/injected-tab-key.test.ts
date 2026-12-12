@@ -17,10 +17,17 @@ type Inspectable = {
 };
 
 function transport(options: Record<string, unknown>): Inspectable {
-  return new InjectedTransport({
+  const t = new InjectedTransport({
     kind: 'injected',
     options: { targetUrl: 'https://app.example/login', ...options },
-  }) as unknown as Inspectable;
+  });
+  // `injectedConfig` is private and `pinnedTabId` protected; element access
+  // reaches them with their declared signatures, so a change to either is a
+  // type error here rather than a cast that keeps compiling.
+  return {
+    injectedConfig: () => t['injectedConfig'](),
+    pinnedTabId: () => t['pinnedTabId'](),
+  };
 }
 
 describe('InjectedTransport · tab key', () => {

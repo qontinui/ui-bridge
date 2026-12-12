@@ -14,6 +14,14 @@ import { describe, expect, it } from 'vitest';
 import type { DiscoveredElement } from '@qontinui/ui-bridge/control';
 import { diagnosePageHealth, SERVER_PAGE_HEALTH_PRODUCER_ID } from './page-health';
 import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
+import { fakeRegistryLike, makeControlSnapshot } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/action-executor';
+import {
+  makeElementRow,
+  makeElementState,
+  scrubbedText,
+  type ElementRowState,
+} from './__fixtures__/element-rows';
 
 const T = Date.UTC(2026, 8, 30, 12, 0, 0);
 
@@ -21,43 +29,28 @@ function visibleEl(
   id: string,
   rect: { x: number; y: number; width: number; height: number } | null
 ): DiscoveredElement {
-  return {
-    id,
+  return makeElementRow(id, {
     type: 'paragraph',
     tagName: 'p',
     actions: [],
-    registered: true,
     category: 'content',
-    state: {
-      visible: true,
-      enabled: true,
-      focused: false,
-      textContent: '',
+    state: makeElementState({
+      textContent: scrubbedText(''),
       ...(rect ? { normalizedRect: rect } : {}),
-    },
-  } as unknown as DiscoveredElement;
+    }),
+  });
 }
 
 function registry(components: unknown[] = []): RegistryLike {
-  return {
-    getAllElements: () => [],
-    getElement: () => undefined,
+  return fakeRegistryLike({
     getAllComponents: () => components,
-    getComponent: () => undefined,
     findElements: () => [],
-    createSnapshot: () =>
-      ({ elements: [], components, workflows: [], timestamp: T }) as unknown as ReturnType<
-        RegistryLike['createSnapshot']
-      >,
-  };
+    createSnapshot: () => makeControlSnapshot({ timestamp: T }),
+  });
 }
 
 function executorFinding(result: unknown): ActionExecutorLike {
-  return {
-    executeAction: async () => ({ success: true }) as never,
-    executeComponentAction: async () => ({ success: true }),
-    find: async () => result as never,
-  };
+  return makeActionExecutorLike({ find: async () => result });
 }
 
 describe('diagnosePageHealth (sdk-server) — the envelope', () => {
@@ -130,26 +123,24 @@ describe('diagnosePageHealth (sdk-server) — the envelope', () => {
 });
 
 /** Element states as the live 0.27.0 capture carries them: every element `visible: false`. */
-function hiddenEl(id: string, visibilityReason: string): DiscoveredElement {
-  return {
-    id,
-    type: 'button',
-    tagName: 'button',
+function hiddenEl(
+  id: string,
+  visibilityReason: NonNullable<ElementRowState['visibilityReason']>
+): DiscoveredElement {
+  return makeElementRow(id, {
     actions: [],
-    registered: true,
     category: 'interactive',
-    state: {
+    state: makeElementState({
       visible: false,
       visibilityReason,
-      enabled: true,
-      focused: false,
-      textContent: id,
+      textContent: scrubbedText(id),
       normalizedRect: { x: 0.004, y: 0.04, width: 0.095, height: 0.025 },
-    },
-  } as unknown as DiscoveredElement;
+    }),
+  });
 }
 
 function statelessEl(id: string): DiscoveredElement {
+  // type-boundary: the subject is a wire row with no `state` at all, which DiscoveredElement requires; page health must count it as unmeasured visibility, never throw
   return {
     id,
     type: 'paragraph',
@@ -193,10 +184,10 @@ describe('diagnosePageHealth (sdk-server) — elements exist, none can be placed
   });
 
   it('an interactive element with no `state` is counted, not a producer_failed throw', () => {
-    const interactiveNoState = {
+    const interactiveNoState: DiscoveredElement = {
       ...statelessEl('i'),
       category: 'interactive',
-    } as DiscoveredElement;
+    };
     const obs = diagnosePageHealth({
       elements: [visibleEl('a', { x: 0.3, y: 0.3, width: 0.3, height: 0.3 }), interactiveNoState],
       registeredComponents: 1,
@@ -269,13 +260,14 @@ describe('pageHealth handler (sdk-server)', () => {
   });
 
   it('a throwing discover → success + unknown{producer_failed} (an unknown is an answer)', async () => {
-    const handlers = createHandlers(registry([{ id: 'c' }]), {
-      executeAction: async () => ({ success: true }) as never,
-      executeComponentAction: async () => ({ success: true }),
-      find: async () => {
-        throw new Error('discover exploded');
-      },
-    });
+    const handlers = createHandlers(
+      registry([{ id: 'c' }]),
+      makeActionExecutorLike({
+        find: async () => {
+          throw new Error('discover exploded');
+        },
+      })
+    );
     const res = await handlers.pageHealth!();
     expect(res.success).toBe(true);
     expect(res.data?.status).toBe('unknown');

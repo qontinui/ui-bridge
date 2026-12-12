@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { runInThisContext } from 'node:vm';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { enableDevControls, getGlobalRegistry } from '@qontinui/ui-bridge';
+import type { InjectedRuntimeApi } from '@qontinui/ui-bridge/injected';
 import type { ControlBatchRequest, ControlBatchResponse } from '@qontinui/ui-bridge/server';
 import { enableSceneTimeControl } from '../dev';
 import type { SceneTimeControl } from '../dev/types';
@@ -51,12 +52,6 @@ afterEach(async () => {
   mounted = null;
 });
 
-/** The slice of the injected runtime's api these tests use. */
-interface InjectedRuntime {
-  ready: boolean;
-  execute(action: string, payload?: unknown): Promise<unknown>;
-}
-
 /**
  * The IIFE a driver injects: core's own build, which this suite's global setup keeps
  * fresh (`build-if-stale`). Read by path, as the headless package's tests read
@@ -71,14 +66,13 @@ const INJECTED_BUNDLE = resolve(
  * The page's runtime, from the IIFE a driver injects. Booting it once per realm
  * is what injecting it twice does: the second load finds the first.
  */
-function injectedRuntime(): InjectedRuntime {
-  const page = window as unknown as { __uiBridgeInjected?: InjectedRuntime };
-  if (!page.__uiBridgeInjected) {
+function injectedRuntime(): InjectedRuntimeApi {
+  if (!window.__uiBridgeInjected) {
     // A bundle that was not built says so, and what builds it, rather than ENOENT.
     expect(existsSync(INJECTED_BUNDLE), missingOutputMessage(INJECTED_BUNDLE)).toBe(true);
     runInThisContext(readFileSync(INJECTED_BUNDLE, 'utf8'), { filename: INJECTED_BUNDLE });
   }
-  const runtime = page.__uiBridgeInjected;
+  const runtime = window.__uiBridgeInjected;
   if (!runtime?.ready) throw new Error('the injected runtime did not boot');
   return runtime;
 }

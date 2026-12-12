@@ -501,7 +501,8 @@ describe('ui-bridge-density measure --targets', () => {
 describe('runDensityCli, in process', () => {
   /** An in-memory I/O: files by path, captured streams, recorded writes. */
   function memoryIo(files: Record<string, string>, stdin = '') {
-    const out = { stdout: '', stderr: '', written: {} as Record<string, string> };
+    const written: Record<string, string> = {};
+    const out = { stdout: '', stderr: '', written };
     const io: DensityCliIo = {
       readFile: (p) => {
         const text = files[p];

@@ -16,43 +16,41 @@
  */
 
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { UIBridgeRegistry } from '@qontinui/ui-bridge/core';
+import { UIBridgeRegistry, type ElementType } from '@qontinui/ui-bridge/core';
+import type { SemanticSearchCriteria } from '@qontinui/ui-bridge/ai';
 import {
   createHandlers as createEngineHandlers,
+  type ActionExecutorLike as EngineActionExecutorLike,
   type RegistryLike as EngineRegistryLike,
 } from '@qontinui/ui-bridge/server';
-import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
+import { createHandlers, type ActionExecutorLike } from './handlers';
+import { liveRegistryLike } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/action-executor';
+import { polyfillCssEscape } from './__fixtures__/css-escape';
 
 // jsdom has no `CSS.escape`, which the registry uses to build a selector for
 // the registered id; the engine package polyfills it in its test setup. The
 // ids here are plain word characters, so escaping them is the identity.
-beforeAll(() => {
-  const g = globalThis as unknown as { CSS?: { escape?: (s: string) => string } };
-  g.CSS ??= {};
-  g.CSS.escape ??= (s: string) => s;
-});
+beforeAll(polyfillCssEscape);
 
 afterEach(() => {
   document.body.innerHTML = '';
 });
 
-const executor: ActionExecutorLike = {
-  executeAction: async () => ({ success: true }) as never,
-  executeComponentAction: async () => ({ success: true }),
-};
+const executor: ActionExecutorLike = makeActionExecutorLike();
 
 function build(): UIBridgeRegistry {
   const reg = new UIBridgeRegistry();
   const add = (
     id: string,
     el: HTMLElement,
-    type: string,
+    type: ElementType,
     role?: string,
     parent: HTMLElement = document.body
   ): void => {
     el.textContent = `${id} item`;
     parent.appendChild(el);
-    reg.registerElement(id, el, { type: type as never, label: `${id} item`, role });
+    reg.registerElement(id, el, { type, label: `${id} item`, role });
   };
 
   // An unrecognised live role with a recognised hint: the row role is
@@ -107,15 +105,17 @@ function build(): UIBridgeRegistry {
 
 type Results = { success: boolean; data?: { results: Array<{ element: { id: string } }> } };
 
-async function ids(
-  handlers: { aiSemanticSearch?: (c: never) => Promise<unknown> },
-  role: string
-): Promise<string[]> {
+/** The one handler both surfaces are compared on. */
+type SemanticSearchSurface = {
+  aiSemanticSearch?: (criteria: SemanticSearchCriteria) => Promise<unknown>;
+};
+
+async function ids(handlers: SemanticSearchSurface, role: string): Promise<string[]> {
   const res = (await handlers.aiSemanticSearch!({
     query: 'item',
     threshold: 0,
     role,
-  } as never)) as Results;
+  })) as Results;
   expect(res.success).toBe(true);
   return res.data!.results.map((r) => r.element.id).sort();
 }
@@ -143,15 +143,15 @@ describe('engine and server aiSemanticSearch agree on role', () => {
       createSnapshot: () =>
         reg.createSnapshot() as ReturnType<EngineRegistryLike['createSnapshot']>,
     };
-    const engine = createEngineHandlers(
-      engineRegistry,
-      { executeAction: async () => ({ success: true }) } as never,
-      { consoleCapture: null as never, idleDetection: false } as never
-    );
-    const server = createHandlers(reg as unknown as RegistryLike, executor);
+    const engineExecutor: EngineActionExecutorLike = {
+      executeAction: async () => ({ success: true }),
+      executeComponentAction: async () => ({ success: true }),
+    };
+    const engine = createEngineHandlers(engineRegistry, engineExecutor, { idleDetection: false });
+    const server = createHandlers(liveRegistryLike(reg), executor);
 
-    const engineIds = await ids(engine as never, role);
-    const serverIds = await ids(server as never, role);
+    const engineIds = await ids(engine, role);
+    const serverIds = await ids(server, role);
     expect({ engine: engineIds, server: serverIds }).toEqual({
       engine: expected,
       server: expected,

@@ -36,6 +36,7 @@ import { scrubValueRequired, verdictOf } from './redaction';
 import type { GeometryReading, RegisteredElement } from './types';
 import { hashPixelRegion, PixelRegionHashError } from '../ai/media-snapshot';
 import { HOST_RECT, makeSceneHost as makeHost, reading } from './__fixtures__/geometry-scene';
+import { makeRegisteredElement } from './__fixtures__/element-builders';
 import * as root from '../index';
 
 function rowOf(registry: UIBridgeRegistry, id: string) {
@@ -271,7 +272,11 @@ describe('geometry-backed elements — registry', () => {
       },
     });
     registry.registerElement('plot-garbage', host, {
-      geometry: () => ({ rect: { x: Number.NaN, y: 0, width: 1, height: 1 } }) as never,
+      geometry: () => ({
+        rect: { x: Number.NaN, y: 0, width: 1, height: 1 },
+        visible: true,
+        inViewport: true,
+      }),
     });
     const unmeasured = {
       visible: false,
@@ -348,17 +353,22 @@ describe('geometry-backed elements — registry', () => {
     let dragDropPairs: Array<{ id: string }> = [];
     registry.setEnrichers({
       relationshipTracker: {
-        getSnapshotRelationshipContext: (pairs: Array<{ id: string }>) => {
+        getSnapshotRelationshipContext: (pairs = []) => {
           relationshipPairs = pairs;
-          return undefined;
+          return { relationships: [], count: 0, byOrigin: { declared: 0, aria: 0, html: 0 } };
         },
-      } as never,
+      },
       dragDropDetector: {
-        getSnapshotDragDropContext: (pairs: Array<{ id: string }>) => {
+        getSnapshotDragDropContext: (pairs = []) => {
           dragDropPairs = pairs;
-          return undefined;
+          return {
+            dragSources: [],
+            dropZones: [],
+            count: { dragSources: 0, dropZones: 0 },
+            byOrigin: { declared: 0, aria: 0, dom: 0 },
+          };
         },
-      } as never,
+      },
     });
     registry.createSnapshot();
     expect(relationshipPairs.map((p) => p.id)).toEqual(['scene-canvas']);
@@ -515,11 +525,19 @@ describe('geometry-backed elements — registry', () => {
 
 describe('geometry-element helpers', () => {
   it('readGeometry answers null for a reading that is not one', () => {
-    const entry = { geometry: () => ({ rect: 'nope', visible: true, inViewport: true }) };
-    expect(readGeometry(entry as never)).toBeNull();
-    expect(readGeometry({ geometry: () => reading({ rect: null }) } as never)).toEqual(
-      reading({ rect: null })
-    );
+    const host = makeHost();
+    const notAReading = makeRegisteredElement('not-a-reading', host, {
+      // type-boundary: the subject is a host reader answering a non-reading (a string rect), which `GeometryReading` forbids
+      geometry: () => ({ rect: 'nope', visible: true, inViewport: true }) as never,
+    });
+    const nullRect = makeRegisteredElement('null-rect', host, {
+      geometry: () => reading({ rect: null }),
+    });
+    if (!isGeometryElement(notAReading) || !isGeometryElement(nullRect)) {
+      throw new Error('both rows carry a geometry reader');
+    }
+    expect(readGeometry(notAReading)).toBeNull();
+    expect(readGeometry(nullRect)).toEqual(reading({ rect: null }));
   });
 
   it('geometryElementState maps a null reading to unmeasured', () => {

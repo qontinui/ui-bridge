@@ -24,6 +24,7 @@ import { getGlobalRegistry, resetGlobalRegistry, REDACTED_VALUE } from '../core/
 import { getElementDesignData } from '../ai/design-inspector';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { getGlobalBookmarkStore } from '../ai/bookmarks';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 
 const SECRET = 'Card 4111 1111 1111 1111';
 const PUBLIC = 'Save order';
@@ -31,8 +32,8 @@ const PUBLIC = 'Save order';
 function makeHandlers() {
   return createHandlers(
     makeRegistryLike(),
-    { executeAction: async () => ({ success: true }) } as never,
-    { consoleCapture: null as never, idleDetection: false } as never
+    makeActionExecutorLike({ executeAction: async () => ({ success: true }) }),
+    { idleDetection: false }
   );
 }
 

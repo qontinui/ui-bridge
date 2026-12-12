@@ -83,7 +83,7 @@ describe('spawnHeadless (Phase 4.1)', () => {
   });
 
   it('returns 503 when disabled by default', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.spawnHeadless({ url: 'http://localhost:3000/' });
     expect(resp.success).toBe(false);
     expect(resp.httpStatus).toBe(503);
@@ -96,14 +96,14 @@ describe('spawnHeadless (Phase 4.1)', () => {
 
   it('honors ENABLE_HEADLESS_SPAWN=1 env var', async () => {
     process.env.ENABLE_HEADLESS_SPAWN = '1';
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.spawnHeadless({ url: 'http://localhost:3000/' });
     expect(resp.code).not.toBe('HEADLESS_SPAWN_DISABLED');
     expect(resp.httpStatus).not.toBe(503);
   });
 
   it('honors enableHeadlessSpawn config option', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never, {
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor(), {
       enableHeadlessSpawn: true,
     });
     const resp = await handlers.spawnHeadless({ url: 'http://localhost:3000/' });
@@ -111,9 +111,10 @@ describe('spawnHeadless (Phase 4.1)', () => {
   });
 
   it('returns 400 when url is missing', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never, {
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor(), {
       enableHeadlessSpawn: true,
     });
+    // type-boundary: the subject is a wire body missing the url the request type requires; the handler must refuse it.
     const resp = await handlers.spawnHeadless({} as never);
     expect(resp.success).toBe(false);
     expect(resp.httpStatus).toBe(400);
@@ -123,7 +124,7 @@ describe('spawnHeadless (Phase 4.1)', () => {
   });
 
   it('returns 400 when url has bad scheme', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never, {
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor(), {
       enableHeadlessSpawn: true,
     });
     const resp = await handlers.spawnHeadless({ url: 'ftp://example.com/' });
@@ -141,7 +142,7 @@ describe('spawnHeadless (Phase 4.1)', () => {
     // path: launchHeadlessTab throws after a successful import. The
     // import-fail path itself is covered by the dedicated test below.
     mockState.launchShouldThrow = true;
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never, {
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor(), {
       enableHeadlessSpawn: true,
     });
     const resp = await handlers.spawnHeadless({ url: 'http://localhost:3000/' });
@@ -153,7 +154,7 @@ describe('spawnHeadless (Phase 4.1)', () => {
   });
 
   it('returns 200 with the documented shape on a successful launch', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never, {
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor(), {
       enableHeadlessSpawn: true,
     });
     const resp = await handlers.spawnHeadless({
@@ -184,7 +185,7 @@ describe('spawnHeadless (Phase 4.1)', () => {
   });
 
   it('clamps timeoutMs to the 60_000 ceiling', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never, {
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor(), {
       enableHeadlessSpawn: true,
     });
     await handlers.spawnHeadless({
@@ -197,7 +198,7 @@ describe('spawnHeadless (Phase 4.1)', () => {
   });
 
   it('closeAllSpawnedHeadlessTabs() awaits close() on every tracked tab', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never, {
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor(), {
       enableHeadlessSpawn: true,
     });
     // Disable the keep-alive auto-close so it doesn't race the assertion.
@@ -242,7 +243,7 @@ describe('spawnHeadless (Phase 4.1) — import failure', () => {
     });
     try {
       const isolated = await import('./handlers');
-      const handlers = isolated.createHandlers(makeRegistryLike(), makeActionExecutor() as never, {
+      const handlers = isolated.createHandlers(makeRegistryLike(), makeActionExecutor(), {
         enableHeadlessSpawn: true,
       });
       const resp = await handlers.spawnHeadless({ url: 'http://localhost:3000/' });

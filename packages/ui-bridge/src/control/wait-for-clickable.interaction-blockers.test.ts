@@ -60,18 +60,7 @@ function laidOut<T extends HTMLElement>(el: T): T {
     configurable: true,
     get: () => el.parentElement,
   });
-  el.getBoundingClientRect = () =>
-    ({
-      x: 0,
-      y: 0,
-      width: 80,
-      height: 24,
-      top: 0,
-      left: 0,
-      right: 80,
-      bottom: 24,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(0, 0, 80, 24);
   return el;
 }
 
@@ -84,8 +73,8 @@ const serverArm: Arm = async (id) => {
     {
       executeAction: async () => ({ success: true }),
       executeComponentAction: async () => ({ success: true }),
-    } as never,
-    { consoleCapture: null as never }
+    },
+    {}
   );
   const resp = await handlers.waitForElementByCondition({
     selector: { id },

@@ -29,6 +29,7 @@ import { computeDiff } from '../ai/semantic-diff';
 import { createSnapshotManager } from '../ai/semantic-snapshot';
 import { makeSemanticSnapshotManager } from '../ai/__fixtures__/semantic-snapshot-manager';
 import type { ControlSnapshot } from './types';
+import { makeControlSnapshot } from './__fixtures__/control-snapshot';
 import type { AIDiscoveredElement, SemanticSnapshot } from '../ai/types';
 import type { EffectSignature, PredictedDelta } from './effect-types';
 import type { SignatureLookup } from './effect-signatures';
@@ -306,7 +307,7 @@ describe('the background observer records every change past the display cap', ()
     observer = new BackgroundObserver(
       {
         snapshotManager: makeSemanticSnapshotManager(() => next),
-        createControlSnapshot: () => ({}) as ControlSnapshot,
+        createControlSnapshot: () => makeControlSnapshot(),
         onCapture: async () => {
           captured += 1;
         },

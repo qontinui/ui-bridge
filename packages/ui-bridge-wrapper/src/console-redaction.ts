@@ -17,8 +17,6 @@
  * costs a credential. When in doubt, this module redacts.
  */
 
-import type { BrowserContext } from 'playwright';
-
 /** The marker every redacted value is replaced with. */
 export const REDACTED = '<redacted>';
 
@@ -181,8 +179,15 @@ export function formatRedactedPageError(err: ForwardableWebError): string {
   return `${redactSecrets(`[browser.pageerror] ${message}`)}\n`;
 }
 
-/** The slice of a `BrowserContext` the forwarder subscribes to. */
-export type ForwardingContext = Pick<BrowserContext, 'on'>;
+/**
+ * The slice of a `BrowserContext` the forwarder subscribes to: its `console`
+ * and `weberror` events, each listener handed the event's one argument (read
+ * structurally as `ForwardableConsoleMessage` / `ForwardableWebError`). A
+ * Playwright `BrowserContext` satisfies it.
+ */
+export interface ForwardingContext {
+  on(event: 'console' | 'weberror', listener: (arg: unknown) => void): unknown;
+}
 
 /**
  * Forward every page's console messages and uncaught errors in `context` to
@@ -194,14 +199,10 @@ export type ForwardingContext = Pick<BrowserContext, 'on'>;
  * the first navigation's output.
  */
 export function installRedactedConsoleForwarder(context: ForwardingContext): void {
-  const on = context.on.bind(context) as (
-    event: string,
-    listener: (arg: unknown) => void
-  ) => unknown;
-  on('console', (msg) => {
+  context.on('console', (msg) => {
     process.stderr.write(formatRedactedConsoleLine(msg as ForwardableConsoleMessage));
   });
-  on('weberror', (err) => {
+  context.on('weberror', (err) => {
     process.stderr.write(formatRedactedPageError(err as ForwardableWebError));
   });
 }

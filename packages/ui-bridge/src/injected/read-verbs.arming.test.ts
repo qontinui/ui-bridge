@@ -21,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import { REDACTED_VALUE } from '../core/redaction';
 import { getGlobalEffectStore, resetGlobalEffectStore } from '../control/effect-store';
-import type { EffectRecordEntry } from '../control/effect-store';
+import { makeEffectRecordEntry } from '../react/__fixtures__/effect-record';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
 /** A fresh injected runtime over the current DOM. */
@@ -56,14 +56,7 @@ function withReactInternals<T extends HTMLElement>(el: T, props: Record<string, 
 function withBox<T extends HTMLElement>(el: T): T {
   const box = { x: 10, y: 20, width: 96, height: 32 };
   Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
-  el.getBoundingClientRect = () =>
-    ({
-      ...box,
-      top: box.y,
-      left: box.x,
-      right: box.x + box.width,
-      bottom: box.y + box.height,
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(box.x, box.y, box.width, box.height);
   return el;
 }
 
@@ -302,8 +295,8 @@ describe('injected execute("getElementHistory")', () => {
 describe('injected execute("getRecentEffects")', () => {
   it('{limit:"1"} returns the store\'s newest entry, the string limit coerced', async () => {
     const api = await bootRuntime();
-    const older = { action: 'click', elementId: 'dom-go', timestamp: 1 } as EffectRecordEntry;
-    const newer = { action: 'type', elementId: 'dom-go', timestamp: 2 } as EffectRecordEntry;
+    const older = makeEffectRecordEntry({ action: 'click', elementId: 'dom-go', timestamp: 1 });
+    const newer = makeEffectRecordEntry({ action: 'type', elementId: 'dom-go', timestamp: 2 });
     getGlobalEffectStore().record(older);
     getGlobalEffectStore().record(newer);
     const recent = await api.execute('getRecentEffects', { limit: '1' });
@@ -312,8 +305,8 @@ describe('injected execute("getRecentEffects")', () => {
 
   it('no limit returns every record, newest first', async () => {
     const api = await bootRuntime();
-    const older = { action: 'click', timestamp: 1 } as EffectRecordEntry;
-    const newer = { action: 'type', timestamp: 2 } as EffectRecordEntry;
+    const older = makeEffectRecordEntry({ action: 'click', timestamp: 1 });
+    const newer = makeEffectRecordEntry({ action: 'type', timestamp: 2 });
     getGlobalEffectStore().record(older);
     getGlobalEffectStore().record(newer);
     expect(await api.execute('getRecentEffects', {})).toEqual([newer, older]);

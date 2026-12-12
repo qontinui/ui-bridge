@@ -23,7 +23,7 @@ async function relayRowRoles(
   action: 'find' | 'discover'
 ): Promise<Record<string, string | undefined>> {
   const handlers = relayIntoListener();
-  const res = (await handlers[action]({ skipSettle: true } as never, {} as never)) as {
+  const res = (await handlers[action]({ skipSettle: true }, {})) as {
     success: boolean;
     data?: { elements?: Array<{ id: string; role?: string }> };
   };
@@ -40,7 +40,7 @@ beforeEach(() => {
   div.textContent = 'Div action';
   document.body.appendChild(div);
   reg.registerElement('xdiv', div, {
-    type: 'custom' as never,
+    type: 'custom',
     label: 'Div action',
     role: 'button',
   });

@@ -45,7 +45,7 @@ function call(
   if (options.body !== undefined) init.body = JSON.stringify(options.body);
   const nextUrl = new URL(url);
   const request = Object.assign(new Request(url, init), { nextUrl });
-  return routes[method](request as never, {
+  return routes[method](request, {
     params: { path: nextUrl.pathname.slice(BASE.length + 1).split('?')[0] },
   });
 }

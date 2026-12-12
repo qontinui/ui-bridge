@@ -30,6 +30,8 @@ import { createHandlers } from '../server/handlers';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { DefaultNativeActionExecutor } from '../native/control/action-executor';
 import { NativeUIBridgeRegistry } from '../native/core/registry';
+import type { NativeElementRef } from '../native/core/types';
+import type { RefObject } from 'react';
 
 /** Takes exactly `{ amount: integer }` and nothing else. */
 const AMOUNT_SCHEMA = {
@@ -303,7 +305,8 @@ describe('under enforce, every door refuses invalid params before the handler ru
 
   it('door 6 — the in-core native executor element custom action', async () => {
     const registry = new NativeUIBridgeRegistry();
-    registry.registerElement('wallet', { current: null } as never, {
+    const unmounted: RefObject<NativeElementRef> = { current: null };
+    registry.registerElement('wallet', unmounted, {
       type: 'button',
       actions: ['press'],
       customActions: { pay: schemaAction('pay', calls) },

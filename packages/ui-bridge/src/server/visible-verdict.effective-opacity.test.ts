@@ -42,18 +42,7 @@ let boxes: Box[] = [];
 const realElementFromPoint = document.elementFromPoint;
 
 function place<T extends HTMLElement>(el: T, x: number, y: number, w: number, h: number): T {
-  el.getBoundingClientRect = () =>
-    ({
-      x,
-      y,
-      width: w,
-      height: h,
-      top: y,
-      left: x,
-      right: x + w,
-      bottom: y + h,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(x, y, w, h);
   Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
   boxes.push({ el, rect: { x, y, w, h } });
   return el;
@@ -183,14 +172,10 @@ const emptyBridge: BridgeAccess = {
 };
 
 function handlers() {
-  return createHandlers(
-    makeRegistryLike(),
-    {
-      executeAction: async () => ({ success: true }),
-      executeComponentAction: async () => ({ success: true }),
-    } as never,
-    { consoleCapture: null as never }
-  );
+  return createHandlers(makeRegistryLike(), {
+    executeAction: async () => ({ success: true }),
+    executeComponentAction: async () => ({ success: true }),
+  });
 }
 
 type Condition = 'visible' | 'clickable';

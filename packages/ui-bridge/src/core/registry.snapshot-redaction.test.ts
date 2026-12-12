@@ -57,7 +57,7 @@ describe('§4.6 snapshot element label/content leak — EMISSION closure', () =>
     container.appendChild(boundary);
     registry.registerContentElement('secret-card', card, {
       contentType: 'content',
-      contentMetadata: { contentRole: 'text' } as never,
+      contentMetadata: { contentRole: 'body-text' },
       label: `card ${SECRET}`,
       content: `full text ${SECRET}`,
     });
@@ -100,7 +100,7 @@ describe('§4.6 snapshot element label/content leak — EMISSION closure', () =>
     container.appendChild(card); // NOT inside a boundary
     registry.registerContentElement('public-card', card, {
       contentType: 'content',
-      contentMetadata: { contentRole: 'text' } as never,
+      contentMetadata: { contentRole: 'body-text' },
       label: 'Order summary',
       content: 'Order summary — 3 items',
     });

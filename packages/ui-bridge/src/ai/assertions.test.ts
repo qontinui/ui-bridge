@@ -4,7 +4,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { AssertionExecutor, createAssertionExecutor, DEFAULT_ASSERTION_CONFIG } from './assertions';
-import type { AIDiscoveredElement } from './types';
+import type { AIDiscoveredElement, AssertionType } from './types';
 import {
   scrubContentRequired,
   scrubValueRequired,
@@ -16,6 +16,16 @@ import {
 // through the real §4.6 scrubbers with the verdict an element outside any
 // redaction boundary gets, exactly as production mints them.
 const NOT_REDACTED = verdictOf(document.createElement('div'));
+
+/**
+ * `el` as a registry row carrying its live node, the way the handlers hand
+ * registry elements to the executor: `element` is not a member of
+ * `AIDiscoveredElement`, and `updateElements` reads it off the row at run time.
+ */
+function withLiveNode(el: AIDiscoveredElement, node: Element): AIDiscoveredElement {
+  const row = { ...el, element: node };
+  return row;
+}
 
 // Helper to create mock AI discovered elements
 function createMockAIElement(
@@ -764,14 +774,14 @@ describe('AssertionExecutor', () => {
       document.body.append(named, bare, boundary);
       try {
         executor.updateElements([
-          { ...createMockAIElement('name-input', { type: 'input' }), element: named },
-          { ...createMockAIElement('bare-input', { type: 'input' }), element: bare },
-          { ...createMockAIElement('gone-input', { type: 'input' }), element: detached },
-          { ...createMockAIElement('card-input', { type: 'input' }), element: secret },
+          withLiveNode(createMockAIElement('name-input', { type: 'input' }), named),
+          withLiveNode(createMockAIElement('bare-input', { type: 'input' }), bare),
+          withLiveNode(createMockAIElement('gone-input', { type: 'input' }), detached),
+          withLiveNode(createMockAIElement('card-input', { type: 'input' }), secret),
           // Crossed a wire: no node. The placeholder handed in here is not what
           // the search projection carries for a DOM-less element.
           createMockAIElement('wire-input', { type: 'input', placeholder: 'Order name' }),
-        ] as AIDiscoveredElement[]);
+        ]);
         const check = (target: string) =>
           executor.assert({
             target,
@@ -878,6 +888,8 @@ describe('AssertionExecutor', () => {
       return el;
     }
 
+    // type-boundary: the subject is a wire request naming an assertion type the union forbids.
+    const UNKNOWN_TYPE: AssertionType = 'isPurple' as never;
     const rows: Array<{
       arm: string;
       request: Parameters<AssertionExecutor['assert']>[0];
@@ -965,7 +977,7 @@ describe('AssertionExecutor', () => {
       },
       {
         arm: 'an unknown type',
-        request: { target: 'Submit', type: 'isPurple' as never },
+        request: { target: 'Submit', type: UNKNOWN_TYPE },
         failureCode: 'UB-VALIDATION-ERROR',
         code: 'no_expectation',
         detail: '`type`',
@@ -974,7 +986,7 @@ describe('AssertionExecutor', () => {
       },
       {
         arm: 'an unknown type on a target that resolves nothing',
-        request: { target: 'nothing-here', type: 'isPurple' as never },
+        request: { target: 'nothing-here', type: UNKNOWN_TYPE },
         failureCode: 'UB-VALIDATION-ERROR',
         code: 'no_expectation',
         detail: '`type`',
@@ -985,8 +997,8 @@ describe('AssertionExecutor', () => {
       executor.updateElements([
         createMockAIElement('btn-1', { textContent: 'Submit' }),
         rectless('footer', 'Footer'),
-        { ...createMockAIElement('gone-btn', { textContent: 'Gone' }), element: detached },
-      ] as AIDiscoveredElement[]);
+        withLiveNode(createMockAIElement('gone-btn', { textContent: 'Gone' }), detached),
+      ]);
     });
 
     it.each(rows)('$arm', async ({ request, failureCode, code, detail, suggests, notSuggests }) => {

@@ -18,7 +18,7 @@ import { NativeUIBridgeRegistry, resetGlobalRegistry } from './registry';
 import type { NativeElementRef } from './types';
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: null } as React.RefObject<NativeElementRef>;
+  return { current: null };
 }
 
 describe('NativeUIBridgeRegistry bbox/visible parity', () => {

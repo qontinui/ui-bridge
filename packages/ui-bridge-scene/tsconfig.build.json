@@ -13,6 +13,7 @@
     "dist",
     "src/fixtures/**",
     "src/test-support/**",
+    "src/__fixtures__/**",
     "**/*.test.ts",
     "**/*.test.tsx",
     "**/*.test-d.ts"

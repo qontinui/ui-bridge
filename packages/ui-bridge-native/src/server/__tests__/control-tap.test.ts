@@ -24,7 +24,7 @@ interface ParsedResponse<T> {
 }
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 function setLayout(registry: NativeUIBridgeRegistry, id: string, layout: NativeLayout): void {
@@ -228,6 +228,7 @@ describe('POST /ui-bridge/control/tap — coord-based tap', () => {
       visible: true,
       enabled: true,
       focused: false,
+      // type-boundary: a layout missing pageX/pageY is the runtime-tolerance input under test
       layout: {
         x: 10,
         y: 20,

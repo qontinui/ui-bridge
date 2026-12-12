@@ -33,9 +33,7 @@ function registryLike(): RegistryLike {
 }
 
 function makeHandlers() {
-  return createHandlers(registryLike(), createActionExecutor(getGlobalRegistry()), {
-    consoleCapture: null as never,
-  });
+  return createHandlers(registryLike(), createActionExecutor(getGlobalRegistry()));
 }
 
 const emptyBridge: BridgeAccess = {

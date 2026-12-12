@@ -50,6 +50,8 @@ import { describe, it, expect } from 'vitest';
 import { NativeUIBridgeRegistry } from '../../core/registry';
 import { NativeUIBridgeServer } from '../http-server';
 import { UI_BRIDGE_NATIVE_ROUTES } from '../types';
+import { fakeExecutor, okAction, emptyFind } from '../../control/__fixtures__/action-executor';
+import type { NativeActionExecutor } from '../../control/types';
 
 interface ParsedResponse {
   success: boolean;
@@ -66,22 +68,18 @@ interface ParsedResponse {
  * not a route miss — so the reachability assertion would hold for the wrong
  * reason. The dispatch case below rejects INTERNAL_ERROR to close that off.
  */
-function stubExecutor() {
-  return {
-    executeAction: async () => ({ success: true, durationMs: 0, timestamp: 0 }),
-    executeComponentAction: async () => ({ success: true, durationMs: 0, timestamp: 0 }),
-    find: async () => ({ elements: [], count: 0, timestamp: 0 }),
-  };
+function stubExecutor(): NativeActionExecutor {
+  return fakeExecutor({
+    executeAction: async () => okAction(),
+    executeComponentAction: async () => okAction(),
+    find: async () => emptyFind(),
+  });
 }
 
 function server(testHooks: boolean): NativeUIBridgeServer {
-  return new NativeUIBridgeServer(
-    new NativeUIBridgeRegistry(),
-    stubExecutor() as never,
-    {
-      testHooks,
-    } as never
-  );
+  return new NativeUIBridgeServer(new NativeUIBridgeRegistry(), stubExecutor(), {
+    testHooks,
+  });
 }
 
 async function request(method: string, path: string, testHooks = true): Promise<ParsedResponse> {

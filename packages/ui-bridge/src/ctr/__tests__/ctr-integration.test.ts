@@ -11,7 +11,6 @@ import { CentralTargetRegistry, createCtrEntry, getGlobalCtr, resetGlobalCtr } f
 import type { CtrConfig } from '../types';
 import { resolveTarget } from '../../specs/executor';
 import type { SpecTarget } from '../../specs/types';
-import type { SearchCriteria } from '../../ai/types';
 import sampleConfig from './sample.ctr.uibridge.json';
 
 // =============================================================================
@@ -152,7 +151,7 @@ describe('CTR -> Spec Execution Pipeline (integration)', () => {
       const entry = createCtrEntry('test.search-selector', [
         {
           strategy: 'search',
-          value: { role: 'button', textContent: 'Submit' } as SearchCriteria,
+          value: { role: 'button', textContent: 'Submit' },
           priority: 0,
           confidence: 0.8,
         },

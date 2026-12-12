@@ -10,7 +10,7 @@ import { CompositeIdleDetector } from '../composite-idle';
 function box(visibility: string): HTMLElement {
   const el = document.createElement('div');
   el.style.visibility = visibility;
-  el.getBoundingClientRect = () => ({ width: 10, height: 10 }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(0, 0, 10, 10);
   document.body.appendChild(el);
   return el;
 }

@@ -69,6 +69,7 @@ import { scrubContentRequired, verdictFromState } from '../core/redaction';
 import { DefaultActionExecutor } from './action-executor';
 import { extractReactState } from './extract-react-state';
 import { SearchEngine } from '../ai/search-engine';
+import type { SearchCriteria } from '../ai/types';
 import type { DiscoveredElement } from './types';
 import type { MediaFacts, MediaObservation } from '../core/types';
 import { mediaFactsOf } from '../core/media-observation';
@@ -764,7 +765,7 @@ describe('SearchEngine §4.6 — DiscoveredElement arm', () => {
     // whereas a partial needle can fall under the fuzzy threshold and make
     // this test pass vacuously. Each probe is the precise value a client
     // would be guessing.
-    const probes = [
+    const probes: SearchCriteria[] = [
       { text: PASSWORD_VALUE },
       { accessibleName: PASSWORD_VALUE },
       { text: `API token ${SECRET}` },
@@ -775,7 +776,7 @@ describe('SearchEngine §4.6 — DiscoveredElement arm', () => {
       { textContains: PASSWORD_VALUE },
     ];
     for (const criteria of probes) {
-      const res = engine.search(criteria as never, els);
+      const res = engine.search(criteria, els);
       const hit = res.results.find((r) => r.element.id === 'input');
       // Either no hit at all, or a hit whose confidence is NOT the
       // exact-match score — the client must not be able to distinguish

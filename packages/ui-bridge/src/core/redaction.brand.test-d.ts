@@ -45,7 +45,15 @@ const snap: ControlSnapshot = {
       // @ts-expect-error raw string is not assignable to the branded `label`
       label: 'secret',
       actions: [],
-      state: {} as never,
+      state: {
+        visible: true,
+        enabled: true,
+        disabled: false,
+        ariaDisabled: false,
+        ariaBusy: false,
+        focused: false,
+        rect: { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 },
+      },
       registeredAt: 0,
       mounted: true,
       // @ts-expect-error raw string is not assignable to the branded `ariaLabel`

@@ -274,6 +274,7 @@ describe('DefaultActionExecutor — unknown action raised inside dispatch', () =
 
     const executor = new DefaultActionExecutor(new UIBridgeRegistry());
     for (const request of [undefined, {}, { action: 42 }]) {
+      // type-boundary: the subject is a request with no string verb (absent, empty, a number), which `ControlActionRequest` forbids
       const res = await executor.executeAction('exec.verbless', request as never);
       expect(res.success).toBe(false);
       expect(res.failureDetails?.errorCode).toBe('UB-UNSUPPORTED-ACTION');

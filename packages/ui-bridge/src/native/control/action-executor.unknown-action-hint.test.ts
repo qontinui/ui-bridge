@@ -13,11 +13,15 @@ import type { NativeStandardAction } from '../core/types';
 
 function executorWith(id: string, actions: NativeStandardAction[]): DefaultNativeActionExecutor {
   const registry = new NativeUIBridgeRegistry();
-  registry.registerElement(id, { current: null } as never, {
-    type: 'button',
-    actions,
-    props: { onPress: () => undefined },
-  });
+  registry.registerElement(
+    id,
+    { current: null },
+    {
+      type: 'button',
+      actions,
+      props: { onPress: () => undefined },
+    }
+  );
   return new DefaultNativeActionExecutor(registry);
 }
 

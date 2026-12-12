@@ -13,6 +13,7 @@
 
 import type { GeometryReading, RegisteredElement } from '../types';
 import type { UIBridgeRegistry } from '../registry';
+import type { ActionExecutorLike, CreateHandlersConfig, RegistryLike } from '../../server/handlers';
 
 /**
  * A scene's host canvas whose own reads are all distinctive: an 800x600 rect,
@@ -23,18 +24,7 @@ export function armingHost(): HTMLCanvasElement {
   canvas.setAttribute('aria-label', 'Scene');
   canvas.className = 'play-area fa-trash';
   canvas.id = 'arming-scene';
-  canvas.getBoundingClientRect = () =>
-    ({
-      x: 0,
-      y: 0,
-      width: 800,
-      height: 600,
-      top: 0,
-      left: 0,
-      right: 800,
-      bottom: 600,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
   document.body.appendChild(canvas);
   return canvas;
 }
@@ -54,7 +44,7 @@ export function addEntity(
   return registry.registerElement(id, host, {
     geometry: () => entityReading(),
     label,
-  } as Parameters<UIBridgeRegistry['registerElement']>[2]);
+  });
 }
 
 /** Register `el` as an ordinary DOM row under `id`; returns the row registered. */
@@ -67,15 +57,18 @@ export function addDomRow(
 }
 
 /** The three arguments `createHandlers` takes, over `registry`. */
-export function handlerArgs(registry: UIBridgeRegistry, executor: unknown): [never, never, never] {
-  const registryLike = {
+export function handlerArgs(
+  registry: UIBridgeRegistry,
+  executor: ActionExecutorLike
+): [RegistryLike, ActionExecutorLike, CreateHandlersConfig] {
+  const registryLike: RegistryLike = {
     getAllElements: () => registry.getAllElements(),
     getElement: (id: string) => registry.getElement(id),
     getAllComponents: () => registry.getAllComponents(),
     getComponent: (id: string) => registry.getComponent(id),
     createSnapshot: () => registry.createSnapshot(),
   };
-  return [registryLike as never, executor as never, { consoleCapture: null } as never];
+  return [registryLike, executor, {}];
 }
 
 /** Every DOM node a test appended, removed. */

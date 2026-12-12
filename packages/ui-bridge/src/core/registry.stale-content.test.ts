@@ -29,7 +29,8 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { UIBridgeRegistry } from './registry';
 import type { ContentMetadata } from './types';
 
-const EMPTY_METADATA = {} as ContentMetadata;
+/** The one required member, so the metadata plays no part in what is pinned. */
+const MINIMAL_METADATA: ContentMetadata = { contentRole: 'body-text' };
 
 function makeAllVisible(): void {
   document.body.querySelectorAll<HTMLElement>('*').forEach((el) => {
@@ -50,7 +51,7 @@ function registerScrapedParagraph(registry: UIBridgeRegistry, node: HTMLElement)
   };
   registry.registerContentElement('content-para', node, {
     contentType: 'paragraph',
-    contentMetadata: EMPTY_METADATA,
+    contentMetadata: MINIMAL_METADATA,
     label: derive(node),
     labelSource: () => derive(node),
     content: derive(node),
@@ -116,7 +117,7 @@ describe('stale content — DOM-scraped content is re-derived, not frozen at reg
     // No `contentSource` — this is the explicit, developer-authored shape.
     registry.registerContentElement('dev-content', document.getElementById('para')!, {
       contentType: 'paragraph',
-      contentMetadata: EMPTY_METADATA,
+      contentMetadata: MINIMAL_METADATA,
       content: 'Developer chosen content',
     });
 
@@ -143,7 +144,7 @@ describe('stale content — DOM-scraped content is re-derived, not frozen at reg
     const b = document.getElementById('b')!;
     registry.registerContentElement('c-a', a, {
       contentType: 'paragraph',
-      contentMetadata: EMPTY_METADATA,
+      contentMetadata: MINIMAL_METADATA,
       content: 'alpha',
       contentSource: () => {
         throw new Error('derivation blew up');

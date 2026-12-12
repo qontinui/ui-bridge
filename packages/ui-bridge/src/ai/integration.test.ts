@@ -15,8 +15,6 @@ import type {
   DiscoveredElement,
   ActionExecutor,
   ControlActionResponse,
-  WaitResult,
-  FindResponse,
   ControlSnapshot,
 } from '../control/types';
 import type { NLActionRequest } from './types';
@@ -104,23 +102,23 @@ function createMockActionExecutor(
       durationMs: 50,
       timestamp: Date.now(),
     }),
-    waitFor: vi.fn().mockResolvedValue({
+    waitFor: vi.fn<ActionExecutor['waitFor']>().mockResolvedValue({
       met: true,
       waitedMs: 100,
       state: createMockState(),
-    } as WaitResult),
-    find: vi.fn().mockResolvedValue({
+    }),
+    find: vi.fn<ActionExecutor['find']>().mockResolvedValue({
       elements: [],
       total: 0,
       durationMs: 10,
       timestamp: Date.now(),
-    } as FindResponse),
-    discover: vi.fn().mockResolvedValue({
+    }),
+    discover: vi.fn<ActionExecutor['discover']>().mockResolvedValue({
       elements: [],
       total: 0,
       durationMs: 10,
       timestamp: Date.now(),
-    } as FindResponse),
+    }),
     getSnapshot: vi.fn().mockResolvedValue(makeControlSnapshot({ timestamp: Date.now() })),
     // Not reached by the NL flows these tests drive; a call would reject loudly.
     predictComponentAction: vi
@@ -388,7 +386,9 @@ describe('AI Module Integration: NL Instruction Flow', () => {
       vi.mocked(mockActionExecutor.executeAction).mockResolvedValueOnce({
         success: false,
         error: 'scroll refused',
-      } as Awaited<ReturnType<ActionExecutor['executeAction']>>);
+        durationMs: 0,
+        timestamp: Date.now(),
+      });
       const response = await executor.execute({ instruction: 'scroll up' });
       expect(response.success).toBe(false);
       expect(response.error).toContain('scroll refused');

@@ -45,18 +45,7 @@ function buildFixture(): void {
     const y = row * H;
     const el = document.createElement('button');
     el.textContent = `Button ${i}`;
-    el.getBoundingClientRect = () =>
-      ({
-        x,
-        y,
-        width: W,
-        height: H,
-        top: y,
-        left: x,
-        right: x + W,
-        bottom: y + H,
-        toJSON: () => ({}),
-      }) as DOMRect;
+    el.getBoundingClientRect = () => new DOMRect(x, y, W, H);
     document.body.appendChild(el);
     grid.set(`${col},${row}`, el);
   }

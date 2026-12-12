@@ -29,11 +29,11 @@ import type { NativeElementRef, NativeLayout, NativeElementType } from '../../co
 const HEURISTIC_REASON = 'No style guide was provided in the request or loaded with loadStyleGuide';
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 function ctx(body: unknown): HandlerContext {
-  return { params: {}, query: {}, body } as unknown as HandlerContext;
+  return { params: {}, query: {}, body };
 }
 
 function layout(width: number, height: number): NativeLayout {

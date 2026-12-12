@@ -6,6 +6,7 @@ import { NativeUIBridgeServer } from '../http-server';
 import { createDesignHandlers, type StyleInferenceModule } from '../design-handlers';
 import type { HandlerContext } from '../types';
 import type { NativeElementRef } from '../../core/types';
+import { specsStyleInference } from '../__fixtures__/specs-modules';
 
 /**
  * The native mirror of `/design/style-guide/infer` and `/design/tokens/drift`.
@@ -20,7 +21,7 @@ import type { NativeElementRef } from '../../core/types';
  */
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 interface Calls {
@@ -32,7 +33,7 @@ interface Calls {
 /** The real specs functions, recording their inputs. */
 function recordingModule(): { module: StyleInferenceModule; calls: Calls } {
   const calls: Calls = { samples: [], declared: [], driftOptions: [] };
-  const real = specs as unknown as StyleInferenceModule;
+  const real = specsStyleInference();
   const module: StyleInferenceModule = {
     ...real,
     buildStyleInventory: (samples, options) => {
@@ -58,7 +59,7 @@ function registryWithStyles(): NativeUIBridgeRegistry {
 }
 
 function ctx(body: unknown): HandlerContext {
-  return { params: {}, query: {}, body } as unknown as HandlerContext;
+  return { params: {}, query: {}, body };
 }
 
 type InferData = {
@@ -247,7 +248,7 @@ describe('native review regressions (each threw or answered wrong before its fix
       fontWeight: 700,
       color: { semantic: ['labelColor'] },
       backgroundColor: '#ffffff',
-    } as never);
+    });
     const handlers = createDesignHandlers(registry, undefined, { styleInference: module });
     const res = await handlers.inferStyleGuide(ctx({}));
     expect(res.success).toBe(true);

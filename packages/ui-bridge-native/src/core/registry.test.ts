@@ -8,7 +8,7 @@ import type { NativeElementRef } from './types';
 import type { RouteProvider } from '../server/types';
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 describe('NativeUIBridgeRegistry.markRouteOffscreen', () => {
@@ -69,6 +69,7 @@ describe('NativeUIBridgeRegistry.markRouteOffscreen', () => {
     registry.updateElementState('global', { visible: true, layout: seed });
 
     // Calling with null must not match registrationRoute: null globals
+    // type-boundary: a null route from an untyped caller is the runtime-tolerance input under test
     // @ts-expect-error — deliberately passing an invalid route to test the guard
     registry.markRouteOffscreen(null);
     registry.markRouteOffscreen('');
@@ -429,7 +430,7 @@ describe('NativeUIBridgeRegistry.refreshMeasurements', () => {
     impl: (cb: (pageX: number, pageY: number, w: number, h: number) => void) => void
   ): React.RefObject<NativeElementRef> {
     return {
-      current: { measureInWindow: impl } as unknown as NativeElementRef,
+      current: { measureInWindow: impl },
     };
   }
 

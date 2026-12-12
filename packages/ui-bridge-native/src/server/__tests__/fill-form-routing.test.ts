@@ -14,7 +14,7 @@ import type { FillFormResponse } from '../types';
  */
 
 function makeInputRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 describe('POST /ui-bridge/ai/fill-form — routing smoke', () => {

@@ -35,6 +35,7 @@ import {
 } from '../pairing';
 import * as sha256Module from '../../core/sha256';
 import type { NativeServerConfig } from '../types';
+import { fakeExecutor, okAction, emptyFind } from '../../control/__fixtures__/action-executor';
 
 const DEVICE_ID = 'device-abc';
 const APP_INFO = {
@@ -80,7 +81,7 @@ function memoryStore(initial: string | null = null): MemoryStore {
 type TestAdapter = WebSocketServerAdapter & { http: RequestHandler };
 
 function fakeAdapter(): TestAdapter {
-  const adapter = {
+  const adapter: TestAdapter = {
     http: (async () => {
       throw new Error('start() was never called');
     }) as RequestHandler,
@@ -90,17 +91,17 @@ function fakeAdapter(): TestAdapter {
     async stop() {},
     isRunning: () => true,
   };
-  return adapter as unknown as TestAdapter;
+  return adapter;
 }
 
-const stubExecutor = {
-  executeAction: async () => ({ success: true, durationMs: 0, timestamp: 0 }),
-  executeComponentAction: async () => ({ success: true, durationMs: 0, timestamp: 0 }),
-  find: async () => ({ elements: [], count: 0, timestamp: 0 }),
-};
+const stubExecutor = fakeExecutor({
+  executeAction: async () => okAction(),
+  executeComponentAction: async () => okAction(),
+  find: async () => emptyFind(),
+});
 
 async function started(config: NativeServerConfig = {}) {
-  const server = new NativeUIBridgeServer(new NativeUIBridgeRegistry(), stubExecutor as never, {
+  const server = new NativeUIBridgeServer(new NativeUIBridgeRegistry(), stubExecutor, {
     appInfo: APP_INFO,
     deviceId: DEVICE_ID,
     ...config,
@@ -1457,6 +1458,7 @@ describe('what a signature check costs a peer that has proved nothing', () => {
     const { http } = await started({ pairingStore: memoryStore(TOKEN) });
     // Well formed with a made-up tag, so nothing but the cap can stop it reaching the hash.
     const header = `${Date.now()}.${'n'.repeat(32)}.${'a'.repeat(64)}`;
+    // type-boundary: a string-typed body that throws when read is the forged input that proves the cap check reads only its length
     const huge = new Proxy(
       { length: SIGNED_BODY_MAX_CHARS + 1 },
       {
@@ -1625,6 +1627,9 @@ describe('only a direct connection can pair', () => {
 
     beforeEach(() => {
       originalWebSocket = (globalThis as Record<string, unknown>).WebSocket;
+      const capture = (opened: RelaySocket): void => {
+        socket = opened;
+      };
       class FakeWebSocket {
         static readonly OPEN = 1;
         readyState = 1;
@@ -1634,7 +1639,7 @@ describe('only a direct connection can pair', () => {
         onclose: unknown = null;
         onerror: unknown = null;
         constructor() {
-          socket = this as unknown as RelaySocket;
+          capture(this);
         }
         send(data: string) {
           this.sent.push(data);
@@ -1723,6 +1728,7 @@ describe('a store that has not loaded, or none at all', () => {
 
   it('reads an undefined from an untyped store as not loaded, never as no token', async () => {
     const store = memoryStore();
+    // type-boundary: an untyped store's undefined read is the runtime-tolerance input under test
     store.get = (() => undefined) as unknown as PairingStore['get'];
     const { http } = await started({ pairingStore: store });
     expect((await http(cable({ method: 'POST', path: PAIR }))).status).toBe(503);
@@ -2355,6 +2361,7 @@ describe('revoke', () => {
       set: (token) => inner.set(token),
       clear: () => inner.clear(),
       randomBytes: (n) => inner.randomBytes(n),
+      // type-boundary: a primitive named as the store identity is the runtime-tolerance input under test
       [PAIRING_STORE_IDENTITY]: () => 'not-an-object' as unknown as PairingStore,
     };
     const { http, server } = await started({ pairingStore: wrapper });
@@ -2968,7 +2975,7 @@ describe('the header-only preflight', () => {
     expect(adapter.onNetworkRequestHead).toBeUndefined();
 
     const first = await started({ pairingStore: memoryStore(TOKEN) });
-    const second = new NativeUIBridgeServer(new NativeUIBridgeRegistry(), stubExecutor as never, {
+    const second = new NativeUIBridgeServer(new NativeUIBridgeRegistry(), stubExecutor, {
       appInfo: APP_INFO,
       deviceId: DEVICE_ID,
       pairingStore: memoryStore(TOKEN),
@@ -2981,7 +2988,7 @@ describe('the header-only preflight', () => {
   });
 
   it('takes the preflight off the adapter when the adapter fails to start', async () => {
-    const server = new NativeUIBridgeServer(new NativeUIBridgeRegistry(), stubExecutor as never, {
+    const server = new NativeUIBridgeServer(new NativeUIBridgeRegistry(), stubExecutor, {
       appInfo: APP_INFO,
       deviceId: DEVICE_ID,
       pairingStore: memoryStore(TOKEN),

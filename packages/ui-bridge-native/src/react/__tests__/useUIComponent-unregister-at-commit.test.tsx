@@ -24,7 +24,7 @@ vi.mock('../UIBridgeNativeProvider', () => ({
 // Imported AFTER the mock declaration so the hook picks it up.
 const { useUIComponent } = await import('../useUIComponent');
 
-const g = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+const g = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let savedAct: boolean | undefined;
 beforeAll(() => {
   savedAct = g.IS_REACT_ACT_ENVIRONMENT;

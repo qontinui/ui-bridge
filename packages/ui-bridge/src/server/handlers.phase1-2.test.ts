@@ -119,9 +119,7 @@ describe('getStateSummary (Phase 1.3)', () => {
     container.appendChild(btn);
     reg.registerElement('btn-1', btn);
 
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never, {
-      consoleCapture: null as never,
-    });
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
 
     const resp = await handlers.getStateSummary();
     expect(resp.success).toBe(true);
@@ -163,9 +161,7 @@ describe('getStateSummary (Phase 1.3)', () => {
     });
     reg.registerElement('hidden-btn', hidden);
 
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never, {
-      consoleCapture: null as never,
-    });
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.getStateSummary();
     expect(resp.success).toBe(true);
     // We don't pin the count exactly — jsdom rect handling varies — but the
@@ -176,9 +172,7 @@ describe('getStateSummary (Phase 1.3)', () => {
 
   it('reflects a modal when modalStack is enriched', async () => {
     const reg = getGlobalRegistry();
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never, {
-      consoleCapture: null as never,
-    });
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     // Inject a modalStack via a snapshot enricher, mirroring how the modal
     // detector wires itself in.
     reg.registerSnapshotEnricher('test-modal', () => ({
@@ -220,7 +214,7 @@ describe('expectElement (Phase 2.1)', () => {
     });
     reg.registerElement('save-btn', btn);
 
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.expectElement('save-btn', { state: 'present', timeout: 100 });
     expect(resp.success).toBe(true);
     expect(resp.data!.passed).toBe(true);
@@ -229,7 +223,7 @@ describe('expectElement (Phase 2.1)', () => {
   });
 
   it('returns httpStatus 422 + passed:false on timeout', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.expectElement('absent-id', {
       state: 'present',
       timeout: 50,
@@ -242,14 +236,14 @@ describe('expectElement (Phase 2.1)', () => {
   });
 
   it("absent: returns passed:true (HTTP 200) when the element isn't registered", async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.expectElement('not-here', { state: 'absent', timeout: 50 });
     expect(resp.httpStatus).toBeUndefined();
     expect(resp.data!.passed).toBe(true);
   });
 
   it('rejects unknown predicate states with VALIDATION_ERROR', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.expectElement('save-btn', {
       // type-boundary: the subject is a predicate state the type forbids; the
       // directive is itself the assertion that it does not compile.
@@ -264,7 +258,7 @@ describe('expectElement (Phase 2.1)', () => {
   });
 
   it("rejects missing 'state' with VALIDATION_ERROR", async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.expectElement(
       'save-btn',
       // type-boundary: the subject is a request missing a required field; the
