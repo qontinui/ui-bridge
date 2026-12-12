@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { chromium } from 'playwright';
 import { createTransport } from '../src/create-transport.js';
 import { buildTransportOptions, parseArgs } from '../src/inject-cli.js';
 import { chromiumAvailable } from '../../../test-support/chromium-gate.mjs';
