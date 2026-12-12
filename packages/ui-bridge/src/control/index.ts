@@ -149,6 +149,27 @@ export { fillFormFields } from './fill-form';
 
 // Workflow engine
 export { DefaultWorkflowEngine, createWorkflowEngine } from './workflow-engine';
+// The verdict of a run of the runner's unified workflow engine (the routes the
+// SDK servers proxy to it).
+export { runnerRunVerdict, runnerRunStatus, startedRunVerdict } from './runner-run-verdict';
+export type { RunnerRunPayload } from './runner-run-verdict';
+// A workflow run read as a relay / WebSocket command (only `passed` succeeds).
+export {
+  workflowCommandVerdict,
+  workflowCommandAnswer,
+  awaitWorkflowVerdict,
+  resolveWorkflowVerdictWait,
+  DEFAULT_WORKFLOW_VERDICT_TIMEOUT_MS,
+  DEFAULT_WORKFLOW_VERDICT_MAX_TIMEOUT_MS,
+  DEFAULT_WORKFLOW_VERDICT_FIRST_POLL_MS,
+  DEFAULT_WORKFLOW_VERDICT_POLL_MS,
+} from './workflow-command-answer';
+export type {
+  WorkflowCommandVerdict,
+  AwaitWorkflowVerdictOptions,
+  WorkflowRunAnswer,
+  WorkflowStatusReader,
+} from './workflow-command-answer';
 
 // D3 Effect Calculus — predict-then-verify subsystem
 export type {

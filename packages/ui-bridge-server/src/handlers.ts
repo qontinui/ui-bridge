@@ -16,6 +16,7 @@ import type {
   FindResponse,
   WorkflowRunResponse,
 } from '@qontinui/ui-bridge/control';
+import { runnerRunStatus, runnerRunVerdict, startedRunVerdict } from '@qontinui/ui-bridge/control';
 import { componentActionInvocation, withCheckedFields } from './component-action-request';
 import { diagnosePageHealth, pageHealthUnknown } from './page-health';
 import type { PageHealthObservation } from './page-health';
@@ -427,6 +428,57 @@ function buildScreenAnalysis(
     elementCounts: semanticSnapshot.elementCounts,
     timestamp: Date.now(),
   };
+}
+
+/**
+ * The runner's run payload with the run's three-state verdict (`outcome`,
+ * `outcomeCounts`, `unknownCodes`, read by `runnerRunVerdict`) laid over it.
+ * Built from the run itself — the runner's `data` when it wrapped the run in
+ * its `{success, data}` envelope, else the payload — as the SDK server's own
+ * proxy does, and with no boolean `success` at any level: the envelope's
+ * `success` says the runner ANSWERED, not that the run passed, and must never
+ * sit beside an `unknown` outcome for a reader to take as the verdict. The
+ * runner's `status` is mapped onto `WorkflowRunStatus` (`runnerRunStatus`).
+ *
+ * `start` marks the `runWorkflow` START route: its verdict is read by
+ * `startedRunVerdict` (a run that has only started is `failed` or
+ * `unknown(not_reported)`, never a pass) and, as on the SDK server, its
+ * `status` is `running` unless that verdict is `failed` — whatever the
+ * runner's start answer says, so nothing settles on it without a status
+ * poll. A `getWorkflowStatus` poll is read by `runnerRunVerdict`.
+ */
+function withRunnerRunVerdict(data: unknown, start = false): Record<string, unknown> {
+  const read = start ? startedRunVerdict : runnerRunVerdict;
+  const body = isRecord(data) ? data : {};
+  const run = isRecord(body.data) ? body.data : body;
+  // On the START route an envelope that says the start failed is read with
+  // the run. A status poll's failed envelope describes the READ, not the run:
+  // `getWorkflowStatus` answers it as an error before it gets here.
+  const { outcome, outcomeCounts, unknownCodes } = read(
+    start && body.success === false ? { ...run, success: false } : run
+  );
+  const out: Record<string, unknown> = { ...run };
+  delete out.success;
+  if (start) {
+    out.status = outcome === 'failed' ? 'failed' : 'running';
+    // As on the SDK server, a run that has only started has no steps yet:
+    // whatever step list the runner's start answer carries is not the run's.
+    out.steps = [];
+    out.totalSteps = 0;
+  } else out.status = runnerRunStatus(run.status);
+  // The run's id under the SDK's name, so a caller (and the WS
+  // `executeWorkflow`, which polls by it) always finds it at `runId`.
+  if (typeof out.runId !== 'string' || !out.runId) {
+    const id = [run.task_run_id, run.execution_id, run.id].find(
+      (v): v is string => typeof v === 'string' && v.length > 0
+    );
+    if (id) out.runId = id;
+  }
+  return { ...out, outcome, outcomeCounts, unknownCodes };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -913,7 +965,9 @@ export function createHandlers(
           );
         }
         const data = (await response.json()) as unknown;
-        return success(data) as APIResponse<WorkflowRunResponse>;
+        return success<unknown>(
+          withRunnerRunVerdict(data, true)
+        ) as APIResponse<WorkflowRunResponse>;
       } catch (err) {
         return error((err as Error).message, 'WORKFLOW_ERROR');
       }
@@ -940,7 +994,17 @@ export function createHandlers(
           );
         }
         const data = (await response.json()) as unknown;
-        return success(data) as APIResponse<WorkflowRunResponse>;
+        // A runner envelope reading `success: false` is a status read that
+        // failed — an unanswered poll, as on the SDK server — not a failed run.
+        if (isRecord(data) && data.success === false) {
+          return error<WorkflowRunResponse>(
+            typeof data.error === 'string' && data.error
+              ? data.error
+              : `Runner answered success:false for run ${runId}`,
+            'WORKFLOW_STATUS_ERROR'
+          );
+        }
+        return success<unknown>(withRunnerRunVerdict(data)) as APIResponse<WorkflowRunResponse>;
       } catch (err) {
         return error((err as Error).message, 'WORKFLOW_STATUS_ERROR');
       }

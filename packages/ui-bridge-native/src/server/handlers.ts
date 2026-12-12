@@ -24,6 +24,8 @@ import {
   projectBbox,
 } from '../core/registry';
 import { projectVisionFields } from '../core/vision-fields';
+import { foldOutcomes, type AssertionOutcome } from '../observation/outcome';
+import { isUnknownCode, type UnknownCode } from '../observation/observation';
 import type { NativeElementType, NativeLayout, NativeModalInfo, WorkflowStep } from '../core/types';
 import type {
   ControlActionRequest,
@@ -141,15 +143,79 @@ function resolveElementState(
 }
 
 /**
- * Result of executing a single workflow step
+ * Result of executing a single workflow step. Its verdict is three-state, as
+ * the SDK engine's: `passed` (the step ran and held), `failed` (it ran and did
+ * not hold), or `unknown` with `code` saying why it could not decide — an
+ * assert with no expectation (`no_expectation`), an assert over an empty
+ * registry (`producer_not_run`), a step type this build does not execute
+ * (`capability_unavailable_in_build`), or a step an earlier failure left
+ * unrun (`not_attempted_by_policy`).
  */
 interface WorkflowStepResult {
   stepId: string;
   type: string;
-  status: 'completed' | 'failed' | 'skipped';
+  /**
+   * The step's verdict. Absent only on a step that checks nothing (a `log`
+   * step), which says `inVerdict: false` instead and is left out of the
+   * run's fold.
+   */
+  outcome?: AssertionOutcome;
+  /** `false` on a step that checks nothing and so carries no `outcome`. */
+  inVerdict?: false;
+  /** Present iff `outcome === 'unknown'`. */
+  code?: UnknownCode;
+  /** Present iff `outcome === 'unknown'`: the human-readable why. */
+  unknownDetail?: string;
   result?: unknown;
   error?: string;
   durationMs: number;
+}
+
+/**
+ * The verdict a `custom` step's handler RESOLVED — the SDK engine's
+ * `customStepVerdict` (`@qontinui/ui-bridge` `control/workflow-engine.ts`),
+ * copied because native takes no runtime import from the SDK; keep the two
+ * in step. `{ success: false }` or `outcome: 'failed'` is a failure;
+ * `outcome: 'unknown'` is unknown with its `code` (`not_reported` when that
+ * is not an `UnknownCode`); any other `outcome` value is
+ * `unknown(not_reported)`; anything else is a pass — the handler ran and did
+ * not object.
+ */
+function customStepVerdict(
+  result: unknown
+):
+  | { outcome: 'failed'; error: string }
+  | { outcome: 'unknown'; code: UnknownCode; detail: string }
+  | null {
+  if (typeof result !== 'object' || result === null) return null;
+  const r = result as { success?: unknown; outcome?: unknown; code?: unknown; error?: unknown };
+  const error = typeof r.error === 'string' && r.error ? r.error : undefined;
+  if (r.success === false || r.outcome === 'failed') {
+    return {
+      outcome: 'failed',
+      error:
+        error ??
+        (r.success === false
+          ? 'Custom handler returned failure'
+          : 'Custom handler returned outcome failed'),
+    };
+  }
+  if (r.outcome === 'unknown') {
+    return {
+      outcome: 'unknown',
+      code: isUnknownCode(r.code) ? r.code : 'not_reported',
+      detail: error ?? 'Custom handler returned outcome unknown',
+    };
+  }
+  // A verdict the engine cannot read is not a handler that "did not object".
+  if (r.outcome !== undefined && r.outcome !== 'passed') {
+    return {
+      outcome: 'unknown',
+      code: 'not_reported',
+      detail: `Custom handler returned an unrecognised outcome: ${JSON.stringify(r.outcome) ?? String(r.outcome)}`,
+    };
+  }
+  return null;
 }
 
 /**
@@ -169,7 +235,7 @@ async function executeWorkflowStep(
           return {
             stepId: step.id,
             type: step.type,
-            status: 'failed',
+            outcome: 'failed',
             error: 'element-action step requires target and action',
             durationMs: Date.now() - startTime,
           };
@@ -184,7 +250,7 @@ async function executeWorkflowStep(
         return {
           stepId: step.id,
           type: step.type,
-          status: response.success ? 'completed' : 'failed',
+          outcome: response.success ? 'passed' : 'failed',
           result: response.result,
           error: response.error,
           durationMs: Date.now() - startTime,
@@ -196,7 +262,7 @@ async function executeWorkflowStep(
           return {
             stepId: step.id,
             type: step.type,
-            status: 'failed',
+            outcome: 'failed',
             error: 'component-action step requires target and action',
             durationMs: Date.now() - startTime,
           };
@@ -210,7 +276,7 @@ async function executeWorkflowStep(
         return {
           stepId: step.id,
           type: step.type,
-          status: response.success ? 'completed' : 'failed',
+          outcome: response.success ? 'passed' : 'failed',
           result: response.result,
           error: response.error,
           durationMs: Date.now() - startTime,
@@ -222,7 +288,7 @@ async function executeWorkflowStep(
           return {
             stepId: step.id,
             type: step.type,
-            status: 'failed',
+            outcome: 'failed',
             error: 'wait step requires target element id',
             durationMs: Date.now() - startTime,
           };
@@ -236,7 +302,7 @@ async function executeWorkflowStep(
         return {
           stepId: step.id,
           type: step.type,
-          status: waitResult.met ? 'completed' : 'failed',
+          outcome: waitResult.met ? 'passed' : 'failed',
           result: waitResult.state,
           error: waitResult.error,
           durationMs: Date.now() - startTime,
@@ -248,8 +314,46 @@ async function executeWorkflowStep(
           return {
             stepId: step.id,
             type: step.type,
-            status: 'failed',
+            outcome: 'failed',
             error: 'assert step requires target element id',
+            durationMs: Date.now() - startTime,
+          };
+        }
+
+        // An assert with NO `params` is a malformed step and fails, as in the
+        // SDK engine (an absent `expectedState`); one with EMPTY `params` is
+        // well-formed but has nothing to compare: `unknown(no_expectation)`,
+        // never a pass.
+        if (!step.params) {
+          return {
+            stepId: step.id,
+            type: step.type,
+            outcome: 'failed',
+            error: 'assert step requires params (the expected state)',
+            durationMs: Date.now() - startTime,
+          };
+        }
+        const expectations = Object.entries(step.params);
+        if (expectations.length === 0) {
+          return {
+            stepId: step.id,
+            type: step.type,
+            outcome: 'unknown',
+            code: 'no_expectation',
+            unknownDetail: `assert step on ${step.target} has empty params: there is nothing to judge`,
+            durationMs: Date.now() - startTime,
+          };
+        }
+
+        // Nothing registered: the assert could not look, so a missing target
+        // is not a failure. A target missing from a POPULATED registry is.
+        if (registry.getAllElements().length === 0) {
+          return {
+            stepId: step.id,
+            type: step.type,
+            outcome: 'unknown',
+            code: 'producer_not_run',
+            unknownDetail: `assert step on ${step.target} ran over an empty element registry`,
             durationMs: Date.now() - startTime,
           };
         }
@@ -259,18 +363,17 @@ async function executeWorkflowStep(
           return {
             stepId: step.id,
             type: step.type,
-            status: 'failed',
+            outcome: 'failed',
             error: `Element not found: ${step.target}`,
             durationMs: Date.now() - startTime,
           };
         }
 
         const state = element.getState();
-        const expected = step.params || {};
         const stateRecord = state as unknown as Record<string, unknown>;
         const mismatches: string[] = [];
 
-        for (const [key, value] of Object.entries(expected)) {
+        for (const [key, value] of expectations) {
           const actual = stateRecord[key];
           const isEqual =
             typeof value === 'object' && value !== null
@@ -286,7 +389,7 @@ async function executeWorkflowStep(
         return {
           stepId: step.id,
           type: step.type,
-          status: mismatches.length === 0 ? 'completed' : 'failed',
+          outcome: mismatches.length === 0 ? 'passed' : 'failed',
           result: { state, mismatches },
           error: mismatches.length > 0 ? `Assertion failed: ${mismatches.join('; ')}` : undefined,
           durationMs: Date.now() - startTime,
@@ -298,29 +401,41 @@ async function executeWorkflowStep(
           return {
             stepId: step.id,
             type: step.type,
-            status: 'failed',
+            outcome: 'failed',
             error: 'custom step requires a handler function',
             durationMs: Date.now() - startTime,
           };
         }
 
         const result = await step.handler();
-        // Allow handlers to signal failure by returning { success: false, error: '...' }
-        const failed =
-          result &&
-          typeof result === 'object' &&
-          'success' in result &&
-          (result as Record<string, unknown>).success === false;
-
+        // The handler's own verdict, when it resolved one (`customStepVerdict`).
+        const verdict = customStepVerdict(result);
+        if (verdict?.outcome === 'failed') {
+          return {
+            stepId: step.id,
+            type: step.type,
+            outcome: 'failed',
+            result,
+            error: verdict.error,
+            durationMs: Date.now() - startTime,
+          };
+        }
+        if (verdict?.outcome === 'unknown') {
+          return {
+            stepId: step.id,
+            type: step.type,
+            outcome: 'unknown',
+            code: verdict.code,
+            unknownDetail: verdict.detail,
+            result,
+            durationMs: Date.now() - startTime,
+          };
+        }
         return {
           stepId: step.id,
           type: step.type,
-          status: failed ? 'failed' : 'completed',
+          outcome: 'passed',
           result,
-          error: failed
-            ? ((result as Record<string, unknown>).error as string) ||
-              'Custom handler returned failure'
-            : undefined,
           durationMs: Date.now() - startTime,
         };
       }
@@ -329,10 +444,11 @@ async function executeWorkflowStep(
         const message = step.params?.message ?? step.params?.text ?? `[workflow] step ${step.id}`;
         console.log(`[ui-bridge-native] workflow log: ${message}`);
 
+        // A log step checks nothing: it records no verdict at all.
         return {
           stepId: step.id,
           type: step.type,
-          status: 'completed',
+          inVerdict: false,
           result: { message },
           durationMs: Date.now() - startTime,
         };
@@ -342,11 +458,15 @@ async function executeWorkflowStep(
       case 'branch':
       case 'loop':
       case 'extract':
+        // Not executed by this build: the step could not be decided, so it is
+        // `unknown` and folded into the run — not a spec author's "no
+        // opinion" skip, and never a pass.
         return {
           stepId: step.id,
           type: step.type,
-          status: 'skipped',
-          error: `Step type "${step.type}" is not yet supported in native workflow execution`,
+          outcome: 'unknown',
+          code: 'capability_unavailable_in_build',
+          unknownDetail: `Step type "${step.type}" is not yet supported in native workflow execution`,
           durationMs: Date.now() - startTime,
         };
 
@@ -354,7 +474,7 @@ async function executeWorkflowStep(
         return {
           stepId: step.id,
           type: step.type,
-          status: 'failed',
+          outcome: 'failed',
           error: `Unknown step type: ${step.type}`,
           durationMs: Date.now() - startTime,
         };
@@ -363,7 +483,7 @@ async function executeWorkflowStep(
     return {
       stepId: step.id,
       type: step.type,
-      status: 'failed',
+      outcome: 'failed',
       error: err instanceof Error ? err.message : String(err),
       durationMs: Date.now() - startTime,
     };
@@ -872,35 +992,75 @@ export function createServerHandlers(
         totalSteps: workflow.steps.length,
       });
 
-      for (const step of workflow.steps) {
+      // A FAILED step stops the run; an `unknown` one (no expectation, an
+      // empty registry, a step this build does not execute) does not — an
+      // unknown is not a failure. Steps a failure leaves unrun are recorded
+      // as `unknown(not_attempted_by_policy)`.
+      for (let i = 0; i < workflow.steps.length; i++) {
+        const step = workflow.steps[i];
         const stepResult = await executeWorkflowStep(step, registry, executor);
         stepResults.push(stepResult);
 
-        if (stepResult.status === 'completed' || stepResult.status === 'skipped') {
+        if (stepResult.outcome !== 'failed') {
+          // A step that ran without failing — `passed` or `unknown`; the
+          // event says which, so a listener never reads an unknown as done.
+          // A `log` step checks nothing and is left out of the run's fold, so
+          // its event carries no `outcome` and says `inVerdict: false` — a
+          // listener tallying outcomes counts exactly what the run counts.
           registry.emit('workflow:stepCompleted', {
             runId,
             workflowId: id,
+            ...(stepResult.inVerdict === false
+              ? { inVerdict: false }
+              : {
+                  outcome: stepResult.outcome,
+                  ...(stepResult.code ? { code: stepResult.code } : {}),
+                }),
             step: stepResult,
           });
+          continue;
         }
 
-        if (stepResult.status === 'failed') {
-          status = 'failed';
-          registry.emit('workflow:failed', {
-            runId,
-            workflowId: id,
-            failedStep: stepResult,
-            completedSteps: stepResults.length - 1,
-            totalSteps: workflow.steps.length,
+        status = 'failed';
+        registry.emit('workflow:failed', {
+          runId,
+          workflowId: id,
+          failedStep: stepResult,
+          completedSteps: stepResults.length - 1,
+          totalSteps: workflow.steps.length,
+        });
+        for (const unrun of workflow.steps.slice(i + 1)) {
+          stepResults.push({
+            stepId: unrun.id,
+            type: unrun.type,
+            outcome: 'unknown',
+            code: 'not_attempted_by_policy',
+            unknownDetail: `Step ${unrun.id} was not attempted: step ${step.id} failed`,
+            durationMs: 0,
           });
-          break;
         }
+        break;
       }
 
+      // The run's verdict is the fold of its steps' verdicts: a run with no
+      // steps is `unknown(no_results)`, an `unknown` step makes it `unknown`
+      // unless a step failed. `status` is the run's lifecycle only.
+      // A `log` step checks nothing, so it is not evidence either way: it is
+      // left out of the fold (and of `outcomeCounts`), and a run of only log
+      // steps folds nothing — `unknown(no_results)`, never a pass.
+      const { outcome, outcomeCounts, unknownCodes } = foldOutcomes(
+        stepResults.flatMap((r) => (r.outcome ? [{ outcome: r.outcome, code: r.code }] : []))
+      );
+
       if (status === 'completed') {
+        // `completed` is the lifecycle; the event carries the verdict too, so
+        // an empty or undecided run is not read as a pass.
         registry.emit('workflow:completed', {
           runId,
           workflowId: id,
+          outcome,
+          outcomeCounts,
+          unknownCodes,
           steps: stepResults,
           totalDurationMs: Date.now() - startTime,
         });
@@ -909,11 +1069,11 @@ export function createServerHandlers(
       return success({
         runId,
         status,
+        outcome,
+        outcomeCounts,
+        unknownCodes,
         steps: stepResults,
         totalSteps: workflow.steps.length,
-        completedSteps: stepResults.filter((s) => s.status === 'completed').length,
-        failedSteps: stepResults.filter((s) => s.status === 'failed').length,
-        skippedSteps: stepResults.filter((s) => s.status === 'skipped').length,
         durationMs: Date.now() - startTime,
       });
     },

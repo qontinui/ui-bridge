@@ -27,6 +27,10 @@ import type { CompositionStep } from './effect-composition';
 import type { SignatureLookup } from './effect-signatures';
 import { createDefaultSignatureRegistry } from './effect-signatures';
 import type { EffectVerification, ObservedDelta } from './effect-types';
+import { foldOutcomes } from '../observation/outcome';
+import type { Verdict } from '../observation/outcome';
+import type { UnknownCode } from '../observation/observation';
+import { isUnknownCode } from '../observation/observation';
 
 /**
  * Options controlling the workflow engine's D3 effect-composition behaviour.
@@ -150,6 +154,105 @@ function failedActionResponse(
 }
 
 /**
+ * The verdict a `custom` step's handler RESOLVED, when it resolved one. A
+ * handler that returns `{ success: false }` failed (as the native server reads
+ * it); one that returns a three-state `outcome` is taken at its word —
+ * `failed`, or `unknown` with its `code` (`not_reported` when that is not an
+ * `UnknownCode`); any other `outcome` value is `unknown(not_reported)`, a
+ * verdict the engine cannot read. `null` when the result carries none of
+ * these (or `outcome: 'passed'`), which is a pass: the handler ran and did
+ * not object.
+ */
+function customStepVerdict(
+  result: unknown
+):
+  | { outcome: 'failed'; error: string }
+  | { outcome: 'unknown'; code: UnknownCode; detail: string }
+  | null {
+  if (typeof result !== 'object' || result === null) return null;
+  const r = result as { success?: unknown; outcome?: unknown; code?: unknown; error?: unknown };
+  const error = typeof r.error === 'string' && r.error ? r.error : undefined;
+  if (r.success === false || r.outcome === 'failed') {
+    return {
+      outcome: 'failed',
+      error:
+        error ??
+        (r.success === false
+          ? 'Custom handler returned failure'
+          : 'Custom handler returned outcome failed'),
+    };
+  }
+  if (r.outcome === 'unknown') {
+    return {
+      outcome: 'unknown',
+      code: isUnknownCode(r.code) ? r.code : 'not_reported',
+      detail: error ?? 'Custom handler returned outcome unknown',
+    };
+  }
+  // A verdict the engine cannot read is not a handler that "did not object".
+  if (r.outcome !== undefined && r.outcome !== 'passed') {
+    return {
+      outcome: 'unknown',
+      code: 'not_reported',
+      detail: `Custom handler returned an unrecognised outcome: ${JSON.stringify(r.outcome) ?? String(r.outcome)}`,
+    };
+  }
+  return null;
+}
+
+/**
+ * Thrown by a step that could not decide — it neither passed nor failed. The
+ * step is recorded `unknown` with this `code`, never `failed`: an assert with
+ * no expectation, or one over an empty element registry, could not look.
+ */
+class StepUnknownError extends Error {
+  constructor(
+    readonly code: UnknownCode,
+    message: string
+  ) {
+    super(message);
+    this.name = 'StepUnknownError';
+  }
+}
+
+/**
+ * The response for a workflow that was never run (no such workflow, no bridge
+ * to run it on): `status: 'failed'` with `error` set, and the verdict
+ * `unknown(producer_not_run)` — nothing ran, so nothing was shown to hold or
+ * to fail. Every {@link WorkflowRunResponse} carries `outcome`, this one too.
+ */
+export function workflowNotRunResponse(
+  workflowId: string,
+  error: string,
+  runId = ''
+): WorkflowRunResponse {
+  const now = Date.now();
+  return {
+    workflowId,
+    runId,
+    status: 'failed',
+    outcome: 'unknown',
+    outcomeCounts: { passed: 0, failed: 0, unknown: 0 },
+    unknownCodes: ['producer_not_run'],
+    steps: [],
+    totalSteps: 0,
+    error,
+    startedAt: now,
+    completedAt: now,
+    durationMs: 0,
+  };
+}
+
+/**
+ * Whether `cancel()` has cancelled the run. A function rather than an inline
+ * comparison so the compiler does not narrow `status` across the awaits in
+ * the step loop, during which `cancel()` may change it.
+ */
+function isCancelled(state: WorkflowRunState): boolean {
+  return state.status === 'cancelled';
+}
+
+/**
  * Generate a unique run ID
  */
 function generateRunId(): string {
@@ -208,18 +311,11 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
   async run(workflowId: string, request?: WorkflowRunRequest): Promise<WorkflowRunResponse> {
     const workflow = this.registry.getWorkflow(workflowId);
     if (!workflow) {
-      return {
+      return workflowNotRunResponse(
         workflowId,
-        runId: generateRunId(),
-        status: 'failed',
-        steps: [],
-        totalSteps: 0,
-        success: false,
-        error: `Workflow not found: ${workflowId}`,
-        startedAt: Date.now(),
-        completedAt: Date.now(),
-        durationMs: 0,
-      };
+        `Workflow not found: ${workflowId}`,
+        generateRunId()
+      );
     }
 
     const runId = generateRunId();
@@ -239,15 +335,35 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
     try {
       await this.executeWorkflow(state);
     } catch (error) {
-      state.status = 'failed';
-      state.error = error instanceof Error ? error.message : String(error);
+      // The engine itself threw outside any step (a snapshot capture, the
+      // composition check): the run's verdict cannot be trusted as decided,
+      // so it is at best `unknown(producer_failed)`. Every step of the range
+      // the throw left unrun is recorded `unknown(not_attempted_by_policy)`,
+      // so `steps` and `outcomeCounts` agree. A cancelled run stays
+      // `cancelled`, with its cancellation message; a run a step already
+      // failed keeps that step's error first, the engine's appended.
+      const message = error instanceof Error ? error.message : String(error);
+      if (!isCancelled(state)) {
+        state.error =
+          state.status === 'failed' && state.error
+            ? `${state.error}; the workflow engine then failed: ${message}`
+            : message;
+        state.status = 'failed';
+      }
+      state.engineFailed = true;
+      this.recordUnrunSteps(
+        state,
+        (state.rangeSteps ?? workflow.steps).slice(state.steps.length),
+        `the workflow engine failed: ${message}`
+      );
     }
 
     state.completedAt = Date.now();
     state.durationMs = state.completedAt - state.startedAt;
-
-    // Determine overall success
-    state.success = state.status === 'completed' && state.steps.every((s) => s.success);
+    // Only now is the run's verdict in: until here a poll may see a status
+    // (`cancelled` included, which `cancel()` sets at once) beside steps that
+    // are still running or not yet recorded.
+    state.finished = true;
 
     // Clean up after a delay
     setTimeout(() => {
@@ -285,9 +401,13 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
    * List active runs
    */
   async listActiveRuns(): Promise<WorkflowRunResponse[]> {
-    return Array.from(this.activeRuns.values())
-      .filter((state) => state.status === 'running')
-      .map((state) => this.buildResponse(state));
+    return (
+      Array.from(this.activeRuns.values())
+        // A run is active until it has finished — including one `cancel()` has
+        // marked `cancelled` while a step is still in flight.
+        .filter((state) => !state.finished)
+        .map((state) => this.buildResponse(state))
+    );
   }
 
   /**
@@ -311,6 +431,8 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
       if (idx >= 0) stopIndex = idx + 1;
     }
 
+    state.rangeSteps = workflow.steps.slice(startIndex, stopIndex);
+
     // D3 Phase 3b: capture ONE workflow-level pre-snapshot before the first
     // step (only when composition is enabled). §6.4 — a single pre/post pair
     // for the whole run is the hot-loop mitigation vs N per-step captures.
@@ -322,10 +444,19 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
       compositionStartedAt = Date.now();
     }
 
-    // Execute steps
+    // Execute steps. A step that FAILED stops the run; one that could not
+    // decide (`unknown`) does not — an unknown is not a failure. A step a
+    // cancellation or a failure leaves unrun is still recorded, as
+    // `unknown(not_attempted_by_policy)`, so the run answers one result per
+    // step in its range and its fold cannot read the unrun ones as passes.
+    let executedEnd = stopIndex;
     for (let i = startIndex; i < stopIndex; i++) {
       // Check for cancellation
-      if (state.status === 'cancelled') break;
+      if (isCancelled(state)) {
+        executedEnd = i;
+        this.recordUnrunSteps(state, workflow.steps.slice(i, stopIndex), 'the run was cancelled');
+        break;
+      }
 
       state.currentStep = i;
       const step = workflow.steps[i];
@@ -334,9 +465,22 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
       state.steps.push(stepResult);
 
       // Stop on failure
-      if (!stepResult.success) {
-        state.status = 'failed';
-        state.error = stepResult.error;
+      if (stepResult.outcome === 'failed') {
+        // A run cancelled while this step ran stays `cancelled`; the step's
+        // error is appended to the cancellation's, not lost.
+        if (!isCancelled(state)) {
+          state.status = 'failed';
+          state.error = stepResult.error;
+        } else if (stepResult.error) {
+          state.error = state.error
+            ? `${state.error}; step ${step.id} then failed: ${stepResult.error}`
+            : stepResult.error;
+        }
+        this.recordUnrunSteps(
+          state,
+          workflow.steps.slice(i + 1, stopIndex),
+          `step ${step.id} failed`
+        );
         // Still attempt composition verification on the partial run so a drift
         // that caused the failure is surfaced.
         if (compositionEnabled && preSnapshot) {
@@ -352,18 +496,39 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
       }
     }
 
-    state.status = 'completed';
-
     // D3 Phase 3b: capture the post-snapshot AFTER the last step and verify the
     // composed prediction against the end-to-end observed delta.
     if (compositionEnabled && preSnapshot) {
       await this.verifyComposition(
         state,
-        workflow.steps.slice(startIndex, stopIndex),
+        workflow.steps.slice(startIndex, executedEnd),
         params,
         preSnapshot,
         compositionStartedAt
       );
+    }
+
+    // A cancelled run keeps `status: 'cancelled'`; only a run that went
+    // through its whole range completes — and only once its composition check
+    // is done, so a poll never sees a terminal `completed` before the run's
+    // verdict can be in (the caller sets `finished` right after).
+    if (!isCancelled(state)) state.status = 'completed';
+  }
+
+  /**
+   * Record steps the run never attempted as `unknown(not_attempted_by_policy)`.
+   */
+  private recordUnrunSteps(state: WorkflowRunState, steps: WorkflowStep[], why: string): void {
+    for (const step of steps) {
+      state.steps.push({
+        stepId: step.id,
+        stepType: step.type,
+        outcome: 'unknown',
+        code: 'not_attempted_by_policy',
+        unknownDetail: `Step ${step.id} was not attempted: ${why}`,
+        durationMs: 0,
+        timestamp: Date.now(),
+      });
     }
   }
 
@@ -474,7 +639,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
         return {
           stepId: step.id,
           stepType: step.type,
-          success: false,
+          outcome: 'failed',
           result,
           error: refused.error,
           failureDetails: refused.failureDetails,
@@ -484,10 +649,35 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
         };
       }
 
+      const custom = step.type === 'custom' ? customStepVerdict(result) : null;
+      if (custom?.outcome === 'failed') {
+        return {
+          stepId: step.id,
+          stepType: step.type,
+          outcome: 'failed',
+          result,
+          error: custom.error,
+          durationMs: performance.now() - startTime,
+          timestamp: Date.now(),
+        };
+      }
+      if (custom?.outcome === 'unknown') {
+        return {
+          stepId: step.id,
+          stepType: step.type,
+          outcome: 'unknown',
+          code: custom.code,
+          unknownDetail: custom.detail,
+          result,
+          durationMs: performance.now() - startTime,
+          timestamp: Date.now(),
+        };
+      }
+
       return {
         stepId: step.id,
         stepType: step.type,
-        success: true,
+        outcome: 'passed',
         result,
         ...(effectVerification ? { effectVerification } : {}),
         durationMs: performance.now() - startTime,
@@ -495,11 +685,22 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof StepUnknownError) {
+        return {
+          stepId: step.id,
+          stepType: step.type,
+          outcome: 'unknown',
+          code: error.code,
+          unknownDetail: message,
+          durationMs: performance.now() - startTime,
+          timestamp: Date.now(),
+        };
+      }
       const errorCode = classifyStepError(message);
       return {
         stepId: step.id,
         stepType: step.type,
-        success: false,
+        outcome: 'failed',
         error: message,
         failureDetails: buildActionFailureDetails(errorCode, message, {
           context: { stepId: step.id, stepType: step.type },
@@ -553,6 +754,8 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
       }
 
       case 'assert':
+        // An absent `expectedState` is a malformed step (a failure); an EMPTY
+        // one is a well-formed step with nothing to judge (`no_expectation`).
         if (!step.target || !step.expectedState) {
           throw new Error('Assert step requires target and expectedState');
         }
@@ -570,13 +773,31 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
   }
 
   /**
-   * Perform state assertion
+   * Perform state assertion. Throws a {@link StepUnknownError} when it cannot
+   * judge — no expectation (`no_expectation`), or nothing registered to look
+   * at (`producer_not_run`) — and a plain error when it looked and the state
+   * did not hold (a target missing from a populated registry, a mismatch).
    */
   private async performAssertion(
     target: string,
     expectedState: Record<string, unknown>
-  ): Promise<{ passed: boolean; differences: string[] }> {
+  ): Promise<{ checked: string[] }> {
+    const expectations = Object.entries(expectedState);
+    if (expectations.length === 0) {
+      throw new StepUnknownError(
+        'no_expectation',
+        `Assert step on ${target} has an empty expectedState: there is nothing to judge`
+      );
+    }
+
     const snapshot = await this.executor.getSnapshot();
+    if (snapshot.elements.length === 0) {
+      throw new StepUnknownError(
+        'producer_not_run',
+        `Assert step on ${target} ran over an empty element registry: nothing is registered to look at`
+      );
+    }
+
     const element = snapshot.elements.find((e) => e.id === target);
 
     if (!element) {
@@ -585,7 +806,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
 
     const differences: string[] = [];
 
-    for (const [key, expected] of Object.entries(expectedState)) {
+    for (const [key, expected] of expectations) {
       const actual = (element.state as unknown as Record<string, unknown>)[key];
       if (actual !== expected) {
         differences.push(`${key}: expected ${expected}, got ${actual}`);
@@ -596,7 +817,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
       throw new Error(`Assertion failed:\n${differences.join('\n')}`);
     }
 
-    return { passed: true, differences };
+    return { checked: expectations.map(([key]) => key) };
   }
 
   /**
@@ -625,15 +846,55 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
    * Build response from state
    */
   private buildResponse(state: WorkflowRunState): WorkflowRunResponse {
+    // The run's verdict is the fold of its steps' verdicts — no steps is
+    // `unknown(no_results)`. Three run-level states cap it at `unknown` (a
+    // failed step still decides `failed`) without adding a step to
+    // `outcomeCounts`: a run that has not finished (`not_reported` — its
+    // verdict is not in yet, whatever its status and its steps so far say), a
+    // cancelled run (`not_attempted_by_policy` — a run the user stopped did
+    // not establish the workflow, even if every step it ran passed), and an
+    // engine that threw outside any step (`producer_failed`).
+    const verdicts: Verdict[] = state.steps.map((s) => ({ outcome: s.outcome, code: s.code }));
+    const folded = foldOutcomes(verdicts);
+    const { outcomeCounts } = folded;
+    let { outcome, unknownCodes } = folded;
+    const runLevel: UnknownCode[] = [];
+    if (!state.finished) runLevel.push('not_reported');
+    if (state.status === 'cancelled') runLevel.push('not_attempted_by_policy');
+    if (state.engineFailed) runLevel.push('producer_failed');
+    // The workflow-level composition check (D3 Phase 3b) is the engine's own
+    // evidence about the WHOLE run, so it caps the verdict too: a composed
+    // prediction that did not hold (`Failure`, `Contradiction`) or that does
+    // not explain what the run did (`Surprise`: unpredicted changes, or a
+    // match the run cannot be credited with) makes the run `failed`; one whose
+    // predicted scope was partly unobservable (`Partial`) caps it at
+    // `unknown(input_missing)`. `Confirmed` leaves the steps' fold alone.
+    const composition = state.compositionVerification?.outcome;
+    const compositionFailed =
+      composition === 'Failure' || composition === 'Contradiction' || composition === 'Surprise';
+    if (composition === 'Partial') runLevel.push('input_missing');
+    if (runLevel.length > 0) {
+      if (outcome !== 'failed') outcome = 'unknown';
+      // A run with no step verdicts keeps `no_results` beside the caps.
+      unknownCodes = [...unknownCodes, ...runLevel.filter((c) => !unknownCodes.includes(c))];
+    }
+    let error = state.error;
+    if (compositionFailed) {
+      outcome = 'failed';
+      const why = `the workflow's composed effect verification read ${composition}`;
+      error = error ? `${error}; ${why}` : why;
+    }
     return {
       workflowId: state.workflowId,
       runId: state.runId,
       status: state.status,
+      outcome,
+      outcomeCounts,
+      unknownCodes,
       steps: [...state.steps],
       currentStep: state.currentStep,
       totalSteps: state.workflow.steps.length,
-      success: state.success,
-      error: state.error,
+      error,
       startedAt: state.startedAt,
       completedAt: state.completedAt,
       durationMs: state.durationMs,
@@ -658,8 +919,13 @@ interface WorkflowRunState {
   startedAt: number;
   completedAt?: number;
   durationMs?: number;
-  success?: boolean;
   error?: string;
+  /** Set when the engine threw outside any step: caps the run at `unknown(producer_failed)`. */
+  engineFailed?: boolean;
+  /** Set once `run()` has finished: until then the verdict is `not_reported`. */
+  finished?: boolean;
+  /** The steps the run's `startStep` / `stopStep` range selects, once resolved. */
+  rangeSteps?: WorkflowStep[];
   /** D3 Phase 3b workflow-level composition verification, when enabled. */
   compositionVerification?: EffectVerification;
 }

@@ -228,7 +228,7 @@ export type { PageSentinelId, PageSentinelState, PageSentinelUse } from './page-
 export { isMediaObservation, mediaFactsOf, unmeasuredMediaDimension } from './media-observation';
 
 // WebSocket client (web-specific)
-export { UIBridgeWSClient, createWSClient } from './websocket-client';
+export { UIBridgeWSClient, UIBridgeRequestError, createWSClient } from './websocket-client';
 
 // SVG-safe className helpers — always use instead of `.className.split(...)`.
 export { classString, classList } from './class-name';
