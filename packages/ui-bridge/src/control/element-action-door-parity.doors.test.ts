@@ -1,0 +1,539 @@
+/**
+ * One element-action request, one outcome, on both SDK doors: plan
+ * `2026-12-08-ui-bridge-element-action-door-parity-follow-ups`, Phase 1.
+ *
+ * The HTTP executor (`DefaultActionExecutor.executeAction`) and the React relay
+ * (`executeCommand('executeElementAction', …)`) read one request the same way
+ * since `./element-action-params.ts`, and eight places were left where they
+ * still read or answered it differently. Each `describe` below is one of them,
+ * named by its item and follow-up edge, and each case fails on the tree that
+ * plan builds on (ui-bridge 7eba2bec):
+ *   1. `type` reads `delay` (b374701a);
+ *   2. the relay's `drag` answers the sequence's warning (65d6be44);
+ *   3. the relay's NL `select` runs the `select` arm (be3c13a0);
+ *   4. `scroll` finds one container and settles without animation frames (46e532a4);
+ *   5. the relay reads or refuses every request field (251b65f8);
+ *   6. the server relay's `type` pre-check carries the shared message (42afbe50);
+ *   7. `executeWithDiff` lifts `fromSnapshotId` out of `params` (cd551043);
+ *   8. a non-object `params` beside a folded root key is refused (434fe986).
+ *
+ * Like `./element-action-params.doors.test.ts`, it observes the doors and
+ * imports no reader, except the request-field list item 5 iterates.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
+import { executeCommand, __resetRelayForTest, type BridgeAccess } from '../react/commandHandlers';
+import { CommandRelay } from '../server/command-relay';
+import { createRelayHandlers } from '../server/relay-handlers';
+import { createHandlers } from '../server/handlers';
+import { createNLActionExecutor } from '../ai/nl-action-executor';
+import { DefaultActionExecutor } from './action-executor';
+import { CONTROL_ACTION_REQUEST_FIELDS } from './request-fields';
+import {
+  resetDefaultParamValidationMode,
+  setDefaultParamValidationMode,
+} from '../core/param-schema';
+import { movingScrollBy } from './scroll-test-fixture';
+
+// jsdom has no DragEvent; the drag sequence builds the HTML5 events only where one exists.
+if (typeof (globalThis as { DragEvent?: unknown }).DragEvent === 'undefined') {
+  (globalThis as { DragEvent?: unknown }).DragEvent = class DragEvent extends MouseEvent {};
+}
+
+const emptyBridge: BridgeAccess = {
+  elements: [],
+  getElement: () => undefined,
+  components: [],
+  workflows: [],
+};
+
+type Outcome = Record<string, unknown> & { success?: boolean; error?: string; code?: string };
+
+type Door = 'executor' | 'relay';
+
+/** Each SDK door, reached the way a caller reaches it, with the same request. */
+const DOORS: Record<Door, (id: string, request: Record<string, unknown>) => Promise<Outcome>> = {
+  executor: async (id, request) => ({
+    // type-boundary: the requests here carry wire shapes the request type does
+    // not declare (flat root fields, a non-object `params`), which is the
+    // runtime tolerance under test.
+    ...(await new DefaultActionExecutor(getGlobalRegistry()).executeAction(id, request as never)),
+  }),
+  relay: async (id, request) =>
+    (await executeCommand('executeElementAction', { id, request }, emptyBridge)) as Outcome,
+};
+
+/** Runs `observe` on the executor, then on the relay, and answers both, keyed by door. */
+async function onBothDoors<T>(observe: (door: Door) => Promise<T>): Promise<Record<Door, T>> {
+  return { executor: await observe('executor'), relay: await observe('relay') };
+}
+
+/** A failure's codes: the top-level `code`, and `failureDetails.errorCode`. */
+function codesOf(result: Outcome): { code?: unknown; errorCode?: unknown } {
+  return {
+    code: result.code,
+    errorCode: (result.failureDetails as { errorCode?: unknown } | undefined)?.errorCode,
+  };
+}
+
+/** jsdom has no layout: stub `offsetParent` so the relay's render gate passes. */
+function visible<T extends HTMLElement>(el: T): T {
+  Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
+  document.body.appendChild(el);
+  return el;
+}
+
+/** A visible text `<input>` registered as `id`. */
+function textField(id = 'field'): HTMLInputElement {
+  const field = visible(document.createElement('input'));
+  getGlobalRegistry().registerElement(id, field, { type: 'input' });
+  return field;
+}
+
+/** Every relay `freshRelay()` built, destroyed after each test. */
+const relays: CommandRelay[] = [];
+
+function freshRelay(): CommandRelay {
+  const prefix = `__uiBridgeTest_${Math.random().toString(36).slice(2, 10)}`;
+  const relay = new CommandRelay({ globalPrefix: prefix, proactiveSnapshot: false });
+  relays.push(relay);
+  return relay;
+}
+
+beforeEach(() => {
+  if (!document.elementFromPoint) {
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => null });
+  }
+});
+
+afterEach(() => {
+  for (const relay of relays.splice(0)) relay.destroy();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  resetGlobalRegistry();
+  document.body.innerHTML = '';
+});
+
+describe('item 1 (b374701a): type reads delay on both doors', () => {
+  it('a type with a delay writes a text field one character at a time, each with its own input event, on both doors', async () => {
+    const field = textField();
+    const seen: string[] = [];
+    field.addEventListener('input', () => seen.push(field.value));
+
+    const typed = await onBothDoors(async (door) => {
+      field.value = '';
+      seen.length = 0;
+      const result = await DOORS[door]('field', {
+        action: 'type',
+        params: { text: 'abc', delay: 5 },
+      });
+      return { success: result.success, error: result.error, inputs: [...seen] };
+    });
+
+    const perCharacter = { success: true, inputs: ['a', 'ab', 'abc'] };
+    expect(typed).toEqual({ executor: perCharacter, relay: perCharacter });
+  });
+
+  it('a type with a delay writes a date input whole, on both doors', async () => {
+    const field = visible(document.createElement('input'));
+    field.type = 'date';
+    getGlobalRegistry().registerElement('when', field, { type: 'input' });
+    const seen: string[] = [];
+    field.addEventListener('input', () => seen.push(field.value));
+
+    const typed = await onBothDoors(async (door) => {
+      field.value = '';
+      seen.length = 0;
+      const result = await DOORS[door]('when', {
+        action: 'type',
+        params: { text: '2024-01-02', delay: 5 },
+      });
+      return { success: result.success, error: result.error, inputs: [...seen] };
+    });
+
+    const whole = { success: true, inputs: ['2024-01-02'] };
+    expect(typed).toEqual({ executor: whole, relay: whole });
+  });
+});
+
+describe('item 2 (65d6be44): the relay answers a drag warning as the executor does', () => {
+  it('a drag from a source that does not look draggable answers result.warning on both doors', async () => {
+    getGlobalRegistry().registerElement('src', visible(document.createElement('div')), {
+      type: 'generic',
+    });
+
+    const answered = await onBothDoors(async (door) => {
+      const result = await DOORS[door]('src', {
+        action: 'drag',
+        params: { targetPosition: { x: 5, y: 5 }, steps: 1, holdDelay: 0, releaseDelay: 0 },
+      });
+      return {
+        success: result.success,
+        error: result.error,
+        warning: (result.result as { warning?: unknown } | undefined)?.warning,
+      };
+    });
+
+    const warned = {
+      success: true,
+      warning: expect.stringContaining('does not appear to be draggable'),
+    };
+    expect(answered).toEqual({ executor: warned, relay: warned });
+  });
+
+  it('a drag from a draggable source answers no warning on either door', async () => {
+    const source = visible(document.createElement('div'));
+    source.setAttribute('draggable', 'true');
+    getGlobalRegistry().registerElement('src', source, { type: 'generic' });
+
+    const answered = await onBothDoors(async (door) => {
+      const result = await DOORS[door]('src', {
+        action: 'drag',
+        params: { targetPosition: { x: 5, y: 5 }, steps: 1, holdDelay: 0, releaseDelay: 0 },
+      });
+      return {
+        success: result.success,
+        error: result.error,
+        warning: (result.result as { warning?: unknown } | undefined)?.warning,
+      };
+    });
+
+    const quiet = { success: true };
+    expect(answered).toEqual({ executor: quiet, relay: quiet });
+  });
+});
+
+describe('item 3 (be3c13a0): an NL select runs the select arm on the relay', () => {
+  /** The two NL doors: `NLActionExecutor` over the executor, and the relay's `aiExecute`. */
+  async function nlOnBothDoors(instruction: string): Promise<Record<Door, unknown>> {
+    return onBothDoors(async (door) => {
+      if (door === 'executor') {
+        const nl = createNLActionExecutor();
+        nl.setActionExecutor(new DefaultActionExecutor(getGlobalRegistry()));
+        nl.updateElements(getGlobalRegistry().getAllElements());
+        const response = await nl.execute({ instruction });
+        return { success: response.success };
+      }
+      const result = (await executeCommand('aiExecute', { instruction }, emptyBridge)) as Outcome;
+      return { success: result.success };
+    });
+  }
+
+  it('an NL select on an element that is not a select is refused on both NL doors', async () => {
+    const button = visible(document.createElement('button'));
+    button.textContent = 'Colour';
+    getGlobalRegistry().registerElement('colour', button, {
+      type: 'button',
+      label: 'Colour',
+    });
+
+    const outcomes = await nlOnBothDoors("select 'red' from Colour");
+
+    // The relay used to answer success having written nothing.
+    expect(outcomes).toEqual({ executor: { success: false }, relay: { success: false } });
+  });
+
+  it('an NL select on a native select selects the option on the relay', async () => {
+    const select = visible(document.createElement('select'));
+    for (const v of ['blue', 'red']) {
+      const option = document.createElement('option');
+      option.value = v;
+      option.textContent = v;
+      select.appendChild(option);
+    }
+    getGlobalRegistry().registerElement('colour', select, { type: 'select', label: 'Colour' });
+
+    const result = (await executeCommand(
+      'aiExecute',
+      { instruction: "select 'red' from Colour" },
+      emptyBridge
+    )) as Outcome;
+
+    expect(result.success, String(result.error)).toBe(true);
+    expect(select.value).toBe('red');
+  });
+});
+
+describe('item 4 (46e532a4): scroll finds one container and settles without animation frames', () => {
+  const nativeScrollBy = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollBy');
+  const root = (): Element => document.scrollingElement ?? document.documentElement;
+
+  beforeEach(() => {
+    // jsdom scrolls nothing: a scrollBy that moves the offsets lets a scroll succeed.
+    HTMLElement.prototype.scrollBy = movingScrollBy as HTMLElement['scrollBy'];
+  });
+
+  afterEach(() => {
+    if (nativeScrollBy) Object.defineProperty(HTMLElement.prototype, 'scrollBy', nativeScrollBy);
+    else delete (HTMLElement.prototype as Partial<HTMLElement>).scrollBy;
+    // movingScrollBy defines the offsets on the element it scrolled.
+    for (const el of [document.documentElement, document.body]) {
+      delete (el as Partial<Record<'scrollTop' | 'scrollLeft', number>>).scrollTop;
+      delete (el as Partial<Record<'scrollTop' | 'scrollLeft', number>>).scrollLeft;
+    }
+  });
+
+  it('a scroll on an element with no scrollable ancestor, on a page that does not overflow, scrolls the page on both doors', async () => {
+    getGlobalRegistry().registerElement('plain', visible(document.createElement('div')), {
+      type: 'generic',
+    });
+    const scrolled = vi.spyOn(HTMLElement.prototype, 'scrollBy');
+
+    const targets = await onBothDoors(async (door) => {
+      scrolled.mockClear();
+      const result = await DOORS[door]('plain', {
+        action: 'scroll',
+        params: { direction: 'down', amount: 40 },
+      });
+      return {
+        success: result.success,
+        error: result.error,
+        scrolledThePage: scrolled.mock.contexts.map((el) => el === root()),
+      };
+    });
+
+    const page = { success: true, scrolledThePage: [true] };
+    expect(targets).toEqual({ executor: page, relay: page });
+  });
+
+  it('a scroll answers in a tab whose animation frames never fire, on both doors', async () => {
+    getGlobalRegistry().registerElement('plain', visible(document.createElement('div')), {
+      type: 'generic',
+    });
+    // A backgrounded tab: requestAnimationFrame never calls back.
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+
+    const answered = await onBothDoors(async (door) => {
+      const result = await Promise.race([
+        DOORS[door]('plain', { action: 'scroll', params: { direction: 'down', amount: 40 } }),
+        new Promise<'no answer'>((resolve) => setTimeout(() => resolve('no answer'), 2000)),
+      ]);
+      return result === 'no answer' ? result : { success: result.success, error: result.error };
+    });
+
+    const ran = { success: true };
+    expect(answered).toEqual({ executor: ran, relay: ran });
+  });
+});
+
+describe('item 5 (251b65f8): the relay reads or refuses every request field', () => {
+  // The fields the relay reads, with a value that asks for something and that
+  // it honours. Every other field of the list must be refused by name.
+  const READ_ON_THE_RELAY: Record<string, unknown> = {
+    action: 'focus',
+    params: {},
+    waitOptions: { visible: false, enabled: false, timeout: 100 },
+    // One no SDK minted: the freshness check reads it as indeterminate and runs.
+    fromSnapshotId: 'cited-elsewhere',
+    requestId: 'req-1',
+  };
+
+  it.each(Object.keys(CONTROL_ACTION_REQUEST_FIELDS))(
+    'request field %s is honoured or refused by name over the relay, never dropped',
+    async (field) => {
+      textField();
+      const asked = field in READ_ON_THE_RELAY ? READ_ON_THE_RELAY[field] : true;
+      const result = (await executeCommand(
+        'executeElementAction',
+        { id: 'field', request: { action: 'focus', [field]: asked } },
+        emptyBridge
+      )) as Outcome;
+
+      if (field in READ_ON_THE_RELAY) {
+        expect(result.success, String(result.error)).toBe(true);
+      } else {
+        expect(result.success).toBe(false);
+        expect(result.error).toContain(`'${field}'`);
+        expect(codesOf(result).errorCode).toBe('UB-VALIDATION-ERROR');
+        expect(
+          (result.failureDetails as { context?: { fields?: unknown } } | undefined)?.context?.fields
+        ).toEqual([field]);
+      }
+    }
+  );
+
+  it('a requestId is echoed on success and on failure, on both doors', async () => {
+    textField();
+
+    const echoed = await onBothDoors(async (door) => {
+      const ran = await DOORS[door]('field', { action: 'focus', requestId: 'req-ok' });
+      const refused = await DOORS[door]('field', {
+        action: 'type',
+        params: {},
+        requestId: 'req-refused',
+      });
+      return [ran.requestId, refused.success, refused.requestId];
+    });
+
+    const both = ['req-ok', false, 'req-refused'];
+    expect(echoed).toEqual({ executor: both, relay: both });
+  });
+
+  it('a field sent as false or null asks for nothing and is not refused over the relay', async () => {
+    textField();
+    const result = (await executeCommand(
+      'executeElementAction',
+      {
+        id: 'field',
+        request: { action: 'focus', captureAfter: false, verifyEffect: false, windowLabel: null },
+      },
+      emptyBridge
+    )) as Outcome;
+    expect(result.success, String(result.error)).toBe(true);
+  });
+});
+
+describe('item 6 (42afbe50): the server relay refuses a type without text with the shared message', () => {
+  it.each([
+    ['a string value in its place', { value: 'hi' }, 'WRONG_TYPE_PARAM'],
+    ['nothing in its place', {}, 'MISSING_PARAM'],
+  ])(
+    "a type with %s: the server relay answers the SDK doors' message, under its own code",
+    async (_case, params, code) => {
+      textField();
+      const request = { action: 'type', params };
+
+      const doors = await onBothDoors(async (door) => (await DOORS[door]('field', request)).error);
+      const relay = freshRelay();
+      const queued = vi.spyOn(relay, 'queueCommand');
+      const server = await createRelayHandlers(relay).executeElementAction('field', request);
+
+      expect(doors.executor).toBe(doors.relay);
+      expect({ success: server.success, code: server.code, error: server.error }).toEqual({
+        success: false,
+        code,
+        error: doors.executor,
+      });
+      expect(server.httpStatus).toBe(400);
+      expect(queued).not.toHaveBeenCalled();
+    }
+  );
+});
+
+describe('item 7 (cd551043): executeWithDiff lifts fromSnapshotId out of params', () => {
+  afterEach(() => __resetRelayForTest());
+
+  it('a custom action with a strict paramSchema under enforce runs an executeWithDiff that cites a snapshot, on both transports', async () => {
+    setDefaultParamValidationMode('enforce');
+    try {
+      const seen: unknown[] = [];
+      getGlobalRegistry().registerElement('gated', visible(document.createElement('div')), {
+        type: 'generic',
+        customActions: {
+          go: {
+            id: 'go',
+            paramSchema: {
+              type: 'object',
+              properties: { n: { type: 'number' } },
+              additionalProperties: false,
+            },
+            handler: (params: unknown) => {
+              seen.push(params);
+              return 'went';
+            },
+          },
+        },
+      });
+      const request = {
+        elementAction: {
+          elementId: 'gated',
+          action: 'go',
+          // One no SDK minted: indeterminate, so the action is not refused as stale.
+          params: { n: 1, fromSnapshotId: 'cited-elsewhere' },
+        },
+        settleTimeout: 50,
+        settleMinStable: 5,
+      };
+
+      const registry = getGlobalRegistry();
+      const direct = createHandlers(registry, new DefaultActionExecutor(registry));
+      seen.length = 0;
+      const http = await direct.executeWithDiff!(request);
+      const httpSeen = [...seen];
+      seen.length = 0;
+      const relayed = (await executeCommand('executeWithDiff', request, emptyBridge)) as {
+        actionSuccess?: unknown;
+      };
+
+      expect({
+        http: {
+          actionSuccess: (http.data as { actionSuccess?: unknown } | undefined)?.actionSuccess,
+          params: httpSeen,
+        },
+        relay: { actionSuccess: relayed.actionSuccess, params: [...seen] },
+      }).toEqual({
+        http: { actionSuccess: true, params: [{ n: 1 }] },
+        relay: { actionSuccess: true, params: [{ n: 1 }] },
+      });
+    } finally {
+      resetDefaultParamValidationMode();
+    }
+  });
+});
+
+describe('item 8 (434fe986): a non-object params beside a folded root key is refused', () => {
+  const REFUSAL = (kind: string) =>
+    `params must be an object when root fields are folded into it (found ${kind})`;
+
+  it.each([
+    ['array', ['a']],
+    ['string', 'hi'],
+    ['number', 3],
+    ['boolean', true],
+  ])('a %s params beside a root text is refused on both doors', async (kind, params) => {
+    const field = textField();
+
+    const outcomes = await onBothDoors(async (door) => {
+      field.value = '';
+      const result = await DOORS[door]('field', { action: 'type', text: 'hi', params });
+      return {
+        success: result.success,
+        error: result.error,
+        ...codesOf(result),
+        value: field.value,
+      };
+    });
+
+    const refused = {
+      success: false,
+      error: REFUSAL(kind),
+      code: 'INVALID_PARAMS',
+      errorCode: 'UB-VALIDATION-ERROR',
+      value: '',
+    };
+    expect(outcomes).toEqual({ executor: refused, relay: refused });
+  });
+
+  it('the server relay refuses it with HTTP 400 INVALID_PARAMS before relaying', async () => {
+    const relay = freshRelay();
+    const queued = vi.spyOn(relay, 'queueCommand');
+
+    const server = await createRelayHandlers(relay).executeElementAction('field', {
+      action: 'click',
+      text: 'hi',
+      params: ['a'],
+    } as never); // type-boundary: a non-object `params` and a root `text` are the input under test
+
+    expect({ success: server.success, code: server.code, error: server.error }).toEqual({
+      success: false,
+      code: 'INVALID_PARAMS',
+      error: REFUSAL('array'),
+    });
+    expect(server.httpStatus).toBe(400);
+    expect(queued).not.toHaveBeenCalled();
+  });
+
+  it('a null params is no params: a root text is typed on both doors', async () => {
+    const field = textField();
+
+    const typed = await onBothDoors(async (door) => {
+      field.value = '';
+      const result = await DOORS[door]('field', { action: 'type', text: 'hi', params: null });
+      return { success: result.success, error: result.error, value: field.value };
+    });
+
+    const wrote = { success: true, value: 'hi' };
+    expect(typed).toEqual({ executor: wrote, relay: wrote });
+  });
+});
