@@ -1750,6 +1750,11 @@ export function createRelayHandlers(
       // `text` param it is on every door. A `params` the root fields cannot be
       // folded into is refused here, with the code and message both SDK doors
       // answer it with, rather than relayed for the tab to refuse.
+      // A pre-check refusal's `data` is the refusal's detail, not a
+      // `ControlActionResponse`: the handler's response type names only the
+      // success shape, so each refusal's detail crosses that one cast here.
+      const refusalData = (detail: Record<string, unknown>) =>
+        detail as unknown as import('../control').ControlActionResponse;
       const reading = request ? elementActionParams(request) : undefined;
       // Echoed under `data` on each refusal below, as the HTTP route echoes it
       // on its own pre-check refusal (`server/handlers.ts`).
@@ -1763,10 +1768,10 @@ export function createRelayHandlers(
           success: false,
           error: reading.message,
           code: reading.code as APIResponse['code'],
-          data: {
+          data: refusalData({
             field: 'params',
             ...echo,
-          } as unknown as import('../control').ControlActionResponse,
+          }),
           httpStatus: 400,
           timestamp: Date.now(),
         };
@@ -1784,10 +1789,10 @@ export function createRelayHandlers(
               success: false,
               error: message,
               code: 'WRONG_TYPE_PARAM' as APIResponse['code'],
-              data: {
+              data: refusalData({
                 hint: { provided: ['value'], required: ['text'] },
                 ...echo,
-              } as unknown as import('../control').ControlActionResponse,
+              }),
               httpStatus: 400,
               timestamp: Date.now(),
             };
@@ -1796,10 +1801,10 @@ export function createRelayHandlers(
             success: false,
             error: message,
             code: 'MISSING_PARAM' as APIResponse['code'],
-            data: {
+            data: refusalData({
               required: ['text'],
               ...echo,
-            } as unknown as import('../control').ControlActionResponse,
+            }),
             httpStatus: 400,
             timestamp: Date.now(),
           };

@@ -1310,11 +1310,9 @@ export class DefaultActionExecutor implements ActionExecutor {
 
     // A request field this door cannot honour is refused by name, never
     // dropped: the one table both doors read (`./request-field-handling`).
-    const unhonoured = unhonouredRequestFields(
-      (request ?? {}) as unknown as Record<string, unknown>,
-      'executor',
-      { idleDetector: this.idleDetector !== undefined }
-    );
+    const unhonoured = unhonouredRequestFields(request ?? {}, 'executor', {
+      idleDetector: this.idleDetector !== undefined,
+    });
     if (unhonoured) {
       const message = unhonoured.message;
       return {
