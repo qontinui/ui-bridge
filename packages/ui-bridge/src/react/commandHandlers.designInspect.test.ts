@@ -524,8 +524,11 @@ describe('design-inspection routes · the browser path answers the full model', 
     if (report.mode !== 'style-guide') throw new Error('unreachable');
     expect(report.guideName).toBe('brand guide');
     expect(report.totalElements).toBe(3);
-    expect(report.failedCount).toBe(1);
-    expect(report.results).toEqual([expect.objectContaining({ elementId: 'save', passed: false })]);
+    expect(report.outcome).toBe('failed');
+    expect(report.outcomeCounts.failed).toBe(1);
+    expect(report.results).toEqual([
+      expect.objectContaining({ elementId: 'save', outcome: 'failed' }),
+    ]);
     // Counted, not listed a second time.
     expect(report.summary).toEqual({ errors: 1, warnings: 0, info: 0 });
     expect(report).toMatchObject({ limit: 2000, maxResults: 1000, resultsTruncated: false });
@@ -550,7 +553,7 @@ describe('design-inspection routes · the browser path answers the full model', 
     const report = await browser<DesignAuditResponse>('runDesignAudit', { guide, maxResults: 2 });
     if (report.mode !== 'style-guide') throw new Error('expected style-guide mode');
     expect(report.results).toHaveLength(2);
-    expect(report.failedCount).toBe(6);
+    expect(report.outcomeCounts.failed).toBe(6);
     expect(report).toMatchObject({ maxResults: 2, listableResults: 6, resultsTruncated: true });
   });
 
@@ -573,10 +576,14 @@ describe('design-inspection routes · the browser path answers the full model', 
     };
     const failures = await browser<DesignAuditResponse>('runDesignAudit', { guide });
     if (failures.mode !== 'style-guide') throw new Error('expected style-guide mode');
-    expect(failures.results.map((r) => [r.ruleId, r.passed])).toEqual([
-      ['button-primary-color', false],
+    expect(failures.results.map((r) => [r.ruleId, r.outcome])).toEqual([
+      ['button-primary-color', 'failed'],
     ]);
-    expect(failures).toMatchObject({ passedCount: 1, failedCount: 1, includePassed: false });
+    expect(failures).toMatchObject({
+      outcome: 'failed',
+      outcomeCounts: { passed: 1, failed: 1, unknown: 0 },
+      includePassed: false,
+    });
 
     const all = await browser<DesignAuditResponse>('runDesignAudit', {
       guide,

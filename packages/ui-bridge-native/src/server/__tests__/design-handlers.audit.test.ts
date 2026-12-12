@@ -258,8 +258,9 @@ describe('native /design/audit through the shared core', () => {
     expect(failures.results.map((r) => r.elementId)).toEqual(['bad']);
     expect(failures).toMatchObject({
       includePassed: false,
-      passedCount: 1,
-      failedCount: 1,
+      outcome: 'failed',
+      outcomeCounts: { passed: 1, failed: 1, unknown: 0 },
+      unknownCodes: [],
       summary: { errors: 1, warnings: 0, info: 0 },
     });
     const all = styleGuide(
@@ -267,6 +268,22 @@ describe('native /design/audit through the shared core', () => {
     );
     expect(all.results.map((r) => r.elementId)).toEqual(['good', 'bad']);
     expect(all.includePassed).toBe(true);
+  });
+
+  it('a property an element style does not set is unknown(input_missing), listed, never passed', async () => {
+    const handlers = handlersFor(
+      registryOf({ good: { style: { paddingTop: 8 } }, unset: { style: {} } })
+    );
+    const report = styleGuide(await handlers.runDesignAudit(ctx({ guide: padGuide })));
+    expect(report).toMatchObject({
+      outcome: 'unknown',
+      outcomeCounts: { passed: 1, failed: 0, unknown: 1 },
+      unknownCodes: ['input_missing'],
+      summary: { errors: 1, warnings: 0, info: 0 },
+    });
+    expect(report.results.map((r) => [r.elementId, r.outcome, r.code])).toEqual([
+      ['unset', 'unknown', 'input_missing'],
+    ]);
   });
 
   it('with no guide answers mode heuristic with the web reason, not NO_STYLE_GUIDE', async () => {
