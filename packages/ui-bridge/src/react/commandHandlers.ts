@@ -2403,6 +2403,32 @@ export async function executeCommand(
       }
       const { waitOptions } = waitOptionsReading;
 
+      // The verb, last of the request's own checks and before the stale-snapshot
+      // gate or any element is resolved, as on the executor: a verb this switch
+      // has no case for, and the element no custom action of, is refused here
+      // with the refusal its `default:` arm would give.
+      {
+        const owner = getElement(id);
+        if (
+          !RELAY_ELEMENT_ACTIONS.includes(request.action) &&
+          owner?.customActions?.[request.action] === undefined
+        ) {
+          const hint = describeUnknownAction(request.action, {
+            elementId: owner?.id,
+            accepted: relayAcceptedVerbs(owner),
+            keyboardEntry: isTypedWithKeys(owner?.type),
+          });
+          const failure = createActionFailure(id, 'UNSUPPORTED_ACTION', hint.message, startTime);
+          return {
+            ...failure,
+            failureDetails: {
+              ...failure.failureDetails,
+              context: { action: request.action, ...unknownActionContext(hint) },
+            },
+          };
+        }
+      }
+
       // Opt-in stale-snapshot precondition, on the INJECTED/RELAY path.
       //
       // This case is a wholly separate DOM implementation from
@@ -2922,7 +2948,10 @@ export async function executeCommand(
             // Cleared first only on `clear === true`, as on the executor: a
             // truthy `"true"` or `1` used to clear here and append there.
             // `delay` is read and bounded as there, and refused with its message.
-            const delay = readTypeDelay(request.params?.delay, text);
+            // A date, time or colour input never reads `delay`, as there.
+            const delay = arm.writesWhole
+              ? ({ ok: true, delayMs: 0 } as const)
+              : readTypeDelay(request.params?.delay, text);
             if (!delay.ok)
               return refuse(createActionFailure(id, 'UB-ACTION-FAILED', delay.message, startTime));
             await arm.apply(text, {

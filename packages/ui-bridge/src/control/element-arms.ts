@@ -112,9 +112,11 @@ export interface TypeApplyOptions {
  * focus → input → onChange → change sequence; no switch turns those events
  * off, because a page whose state missed them would drift from its DOM.
  */
-export function typeArm(
-  element: HTMLElement | SVGElement
-): ArmOutcome<{ apply: (text: string, options: TypeApplyOptions) => Promise<void> }> {
+export function typeArm(element: HTMLElement | SVGElement): ArmOutcome<{
+  /** A date, time or colour `<input>`: written whole, so `delay` means nothing to it. */
+  writesWhole: boolean;
+  apply: (text: string, options: TypeApplyOptions) => Promise<void>;
+}> {
   const control = typeControl(element);
   if (!control) {
     return refused('type', element, `${TEXT_ENTRY_TARGETS} or ${FORMATTED_VALUE_TARGETS}`);
@@ -122,6 +124,7 @@ export function typeArm(
   const whole = formattedValueInput(control) !== null;
   return {
     ok: true,
+    writesWhole: whole,
     apply: async (text, { clearFirst, delayMs }) => {
       if (whole || delayMs <= 0 || text.length <= 1) {
         applyValueMutation(control, {
