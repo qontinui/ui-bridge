@@ -86,8 +86,8 @@ describe('rem resolves against the root font size the caller measured', () => {
       },
     ]);
     const data = [designData({ paddingTop: '20px' })];
-    expect(runStyleAudit(data, guide, { rootFontSizePx: 20 }).failedCount).toBe(0);
-    expect(runStyleAudit(data, guide).failedCount).toBe(1);
+    expect(runStyleAudit(data, guide, { rootFontSizePx: 20 }).outcome).toBe('passed');
+    expect(runStyleAudit(data, guide).outcome).toBe('failed');
   });
 
   it('shadow and border lengths in rem resolve at the inventory root', () => {
@@ -121,7 +121,7 @@ describe('non-string style values', () => {
     ]);
     // type-boundary: the subject is a numeric computed value (a native bridge's fontWeight) the string-typed style forbids
     const data = [designData({ fontWeight: 700 as unknown as string })];
-    expect(runStyleAudit(data, guide).failedCount).toBe(0);
+    expect(runStyleAudit(data, guide).outcome).toBe('passed');
   });
 });
 

@@ -6,6 +6,8 @@
  */
 
 import type { QualityContext } from './quality-types';
+import type { UnknownCode } from '../observation/observation';
+import type { AssertionOutcome, OutcomeCounts } from '../observation/outcome';
 
 // ============================================================================
 // Design Tokens
@@ -133,11 +135,20 @@ export interface StyleGuideConfig {
  * Result of validating a single constraint
  */
 export interface StyleConstraintResult {
-  /** Whether the constraint passed */
-  passed: boolean;
+  /**
+   * The verdict, three-valued. `failed` = the value was read and it does not
+   * satisfy the constraint. `unknown` = the constraint could not be judged:
+   * its `tokenRef` names no token (`no_expectation`), or the element does not
+   * carry the property at all (`input_missing`). An `unknown` is never a pass.
+   */
+  outcome: AssertionOutcome;
+  /** Present iff `outcome === 'unknown'`: why the constraint could not be judged. */
+  code?: UnknownCode;
+  /** Present iff `outcome === 'unknown'`: the human-readable why, beside `code`. */
+  unknownDetail?: string;
   /** The constraint that was evaluated */
   constraint: StyleConstraint;
-  /** Actual CSS value */
+  /** Actual CSS value (`''` when the element does not carry the property — then `outcome` is `unknown`) */
   actualValue: string;
   /** Expected value (resolved) */
   expectedValue: string;
@@ -153,8 +164,14 @@ export interface StyleValidationResult {
   elementId: string;
   /** Rule that was applied */
   ruleId: string;
-  /** Whether all constraints passed */
-  passed: boolean;
+  /**
+   * The fold of `constraintResults` (`foldOutcomes`): any `failed` → `failed`;
+   * else any `unknown` → `unknown`; else `passed`. A rule with NO constraints
+   * checked nothing, so it is `unknown(no_expectation)` — never a pass.
+   */
+  outcome: AssertionOutcome;
+  /** Present iff `outcome === 'unknown'`: the first unknown code of the fold. */
+  code?: UnknownCode;
   /** Individual constraint results */
   constraintResults: StyleConstraintResult[];
   /** Severity from the rule */
@@ -171,13 +188,22 @@ export interface StyleAuditReport {
   totalElements: number;
   /** Total rules evaluated */
   totalRules: number;
-  /** Number of passed rules */
-  passedCount: number;
-  /** Number of failed rules */
-  failedCount: number;
+  /**
+   * The fold of every result's `outcome` (`foldOutcomes`). An audit that
+   * produced no result — no elements, or no rule matched — is
+   * `unknown(no_results)`, never a pass.
+   */
+  outcome: AssertionOutcome;
+  /** How many results landed in each outcome. */
+  outcomeCounts: OutcomeCounts;
+  /**
+   * The distinct codes of the `unknown` results, in first-seen order;
+   * `['no_results']` for an empty audit, `[]` when nothing was unknown.
+   */
+  unknownCodes: UnknownCode[];
   /** Validation results for each element */
   results: StyleValidationResult[];
-  /** Summary grouped by severity */
+  /** The results that did not pass (`failed` and `unknown`), grouped by severity */
   summary: {
     errors: StyleValidationResult[];
     warnings: StyleValidationResult[];

@@ -17,6 +17,8 @@ import type {
   StyleAuditReport,
 } from './style-types';
 import { styleValuesEquivalent } from './style-inference';
+import { foldOutcomes } from '../observation/outcome';
+import type { UnknownCode } from '../observation/observation';
 
 /** Options for a validation pass. */
 export interface StyleValidationOptions {
@@ -64,7 +66,52 @@ export function resolveTokenValue(tokenPath: string, tokens: DesignTokens): stri
 // ============================================================================
 
 /**
+ * Read the value a constraint judges: a custom property from
+ * `customProperties`, anything else from the computed styles. `null` when the
+ * element does not carry the property (absent, or the empty string an engine
+ * gives a property it computes no value for) — an unread value, which is never
+ * compared as if it were `''`.
+ */
+function readStyleValue(
+  property: string,
+  styles: ExtendedComputedStyles,
+  customProperties?: Record<string, string>
+): string | null {
+  const raw: unknown = property.startsWith('--')
+    ? customProperties?.[property]
+    : (styles as unknown as Record<string, unknown>)[property];
+  if (raw === undefined || raw === null) return null;
+  // A host may hand over a non-string (React Native's numeric font weight).
+  const value = typeof raw === 'string' ? raw : String(raw);
+  return value === '' ? null : value;
+}
+
+/** A constraint that could not be judged: `unknown` with its code, never a pass. */
+function unknownConstraint(
+  constraint: StyleConstraint,
+  code: UnknownCode,
+  detail: string,
+  actualValue: string,
+  expectedValue: string
+): StyleConstraintResult {
+  return {
+    outcome: 'unknown',
+    code,
+    unknownDetail: detail,
+    constraint,
+    actualValue,
+    expectedValue,
+    message: detail,
+  };
+}
+
+/**
  * Evaluate a single style constraint against an element's computed styles.
+ *
+ * Three-valued: `passed` / `failed` when the value was read and compared;
+ * `unknown(no_expectation)` when there is nothing to compare it with (a
+ * `tokenRef` naming no token, a `responsive` constraint with no breakpoint);
+ * `unknown(input_missing)` when the element does not carry the property.
  */
 export function evaluateConstraint(
   constraint: StyleConstraint,
@@ -73,13 +120,55 @@ export function evaluateConstraint(
   customProperties?: Record<string, string>,
   options: StyleValidationOptions = {}
 ): StyleConstraintResult {
-  const isCustomProp = constraint.property.startsWith('--');
-  const rawActual = isCustomProp
-    ? (customProperties?.[constraint.property] ?? '')
-    : styles[constraint.property as keyof ExtendedComputedStyles] || '';
-  // A host may hand over a non-string (React Native's numeric font weight).
-  const actualValue = typeof rawActual === 'string' ? rawActual : String(rawActual);
   const root = options.rootFontSizePx;
+
+  // The expectation first: a constraint with nothing to compare against is
+  // unknown whatever the element carries.
+  let tokenValue: string | null = null;
+  if (constraint.type === 'tokenRef') {
+    tokenValue = resolveTokenValue(constraint.tokenPath, tokens);
+    if (tokenValue === null) {
+      return unknownConstraint(
+        constraint,
+        'no_expectation',
+        `Token "${constraint.tokenPath}" not found in design tokens`,
+        readStyleValue(constraint.property, styles, customProperties) ?? '',
+        `token(${constraint.tokenPath})`
+      );
+    }
+  }
+  if (constraint.type === 'responsive') {
+    // For responsive constraints, just check the first breakpoint as a basic validation.
+    // Full responsive checking is done via captureResponsiveSnapshots.
+    const firstBreakpoint = Object.keys(constraint.breakpoints)[0];
+    if (firstBreakpoint === undefined) {
+      return unknownConstraint(
+        constraint,
+        'no_expectation',
+        `Responsive constraint on ${constraint.property} names no breakpoint`,
+        readStyleValue(constraint.property, styles, customProperties) ?? '',
+        'no breakpoint'
+      );
+    }
+    const expectedVal = constraint.breakpoints[firstBreakpoint];
+    if (typeof expectedVal !== 'string') {
+      // Nested constraint: it reads its own property.
+      return evaluateConstraint(expectedVal, styles, tokens, customProperties, options);
+    }
+  }
+
+  const expectedValue = expectedValueOf(constraint, tokenValue);
+  const read = readStyleValue(constraint.property, styles, customProperties);
+  if (read === null) {
+    return unknownConstraint(
+      constraint,
+      'input_missing',
+      `The element does not carry ${constraint.property}, so it could not be checked`,
+      '',
+      expectedValue
+    );
+  }
+  const actualValue = read;
 
   switch (constraint.type) {
     case 'exact': {
@@ -91,10 +180,10 @@ export function evaluateConstraint(
         root
       );
       return {
-        passed,
+        outcome: passed ? 'passed' : 'failed',
         constraint,
         actualValue,
-        expectedValue: constraint.value,
+        expectedValue,
         message: passed
           ? undefined
           : `Expected ${constraint.property} to be "${constraint.value}", got "${actualValue}"`,
@@ -106,10 +195,10 @@ export function evaluateConstraint(
         sameStyleValue(actualValue, v, constraint.property, styles, root)
       );
       return {
-        passed,
+        outcome: passed ? 'passed' : 'failed',
         constraint,
         actualValue,
-        expectedValue: `one of [${constraint.values.join(', ')}]`,
+        expectedValue,
         message: passed
           ? undefined
           : `Expected ${constraint.property} to be one of [${constraint.values.join(', ')}], got "${actualValue}"`,
@@ -117,25 +206,17 @@ export function evaluateConstraint(
     }
 
     case 'tokenRef': {
-      const tokenValue = resolveTokenValue(constraint.tokenPath, tokens);
-      if (tokenValue === null) {
-        return {
-          passed: false,
-          constraint,
-          actualValue,
-          expectedValue: `token(${constraint.tokenPath})`,
-          message: `Token "${constraint.tokenPath}" not found in design tokens`,
-        };
-      }
-      const passed = sameStyleValue(actualValue, tokenValue, constraint.property, styles, root);
+      // Resolved above: a null token already answered unknown(no_expectation).
+      const token = tokenValue as string;
+      const passed = sameStyleValue(actualValue, token, constraint.property, styles, root);
       return {
-        passed,
+        outcome: passed ? 'passed' : 'failed',
         constraint,
         actualValue,
-        expectedValue: `${tokenValue} (token: ${constraint.tokenPath})`,
+        expectedValue,
         message: passed
           ? undefined
-          : `Expected ${constraint.property} to match token "${constraint.tokenPath}" (${tokenValue}), got "${actualValue}"`,
+          : `Expected ${constraint.property} to match token "${constraint.tokenPath}" (${token}), got "${actualValue}"`,
       };
     }
 
@@ -143,10 +224,10 @@ export function evaluateConstraint(
       const numericValue = parseFloat(actualValue);
       if (isNaN(numericValue)) {
         return {
-          passed: false,
+          outcome: 'failed',
           constraint,
           actualValue,
-          expectedValue: `${constraint.min ?? '∞'} - ${constraint.max ?? '∞'}${constraint.unit || ''}`,
+          expectedValue,
           message: `Cannot parse "${actualValue}" as a number for range check on ${constraint.property}`,
         };
       }
@@ -154,10 +235,10 @@ export function evaluateConstraint(
       const belowMax = constraint.max === undefined || numericValue <= constraint.max;
       const passed = aboveMin && belowMax;
       return {
-        passed,
+        outcome: passed ? 'passed' : 'failed',
         constraint,
         actualValue,
-        expectedValue: `${constraint.min ?? '∞'} - ${constraint.max ?? '∞'}${constraint.unit || ''}`,
+        expectedValue,
         message: passed
           ? undefined
           : `Expected ${constraint.property} to be in range [${constraint.min ?? '∞'}, ${constraint.max ?? '∞'}], got ${numericValue}`,
@@ -165,24 +246,37 @@ export function evaluateConstraint(
     }
 
     case 'responsive': {
-      // For responsive constraints, just check the first breakpoint as a basic validation
-      // Full responsive checking is done via captureResponsiveSnapshots
+      // A string at the first breakpoint (a nested constraint recursed above).
       const firstBreakpoint = Object.keys(constraint.breakpoints)[0];
-      const expectedVal = constraint.breakpoints[firstBreakpoint];
-      if (typeof expectedVal === 'string') {
-        const passed = normalizeStyleValue(actualValue) === normalizeStyleValue(expectedVal);
-        return {
-          passed,
-          constraint,
-          actualValue,
-          expectedValue: `${expectedVal} (at ${firstBreakpoint})`,
-          message: passed
-            ? undefined
-            : `Expected ${constraint.property} to be "${expectedVal}" at ${firstBreakpoint}, got "${actualValue}"`,
-        };
-      }
-      // Nested constraint
-      return evaluateConstraint(expectedVal, styles, tokens, customProperties, options);
+      const expectedVal = constraint.breakpoints[firstBreakpoint] as string;
+      const passed = normalizeStyleValue(actualValue) === normalizeStyleValue(expectedVal);
+      return {
+        outcome: passed ? 'passed' : 'failed',
+        constraint,
+        actualValue,
+        expectedValue,
+        message: passed
+          ? undefined
+          : `Expected ${constraint.property} to be "${expectedVal}" at ${firstBreakpoint}, got "${actualValue}"`,
+      };
+    }
+  }
+}
+
+/** The human-readable expected value a result reports for a constraint. */
+function expectedValueOf(constraint: StyleConstraint, tokenValue: string | null): string {
+  switch (constraint.type) {
+    case 'exact':
+      return constraint.value;
+    case 'oneOf':
+      return `one of [${constraint.values.join(', ')}]`;
+    case 'tokenRef':
+      return `${tokenValue} (token: ${constraint.tokenPath})`;
+    case 'range':
+      return `${constraint.min ?? '∞'} - ${constraint.max ?? '∞'}${constraint.unit || ''}`;
+    case 'responsive': {
+      const firstBreakpoint = Object.keys(constraint.breakpoints)[0];
+      return `${String(constraint.breakpoints[firstBreakpoint])} (at ${firstBreakpoint})`;
     }
   }
 }
@@ -240,25 +334,27 @@ export function validateElement(
   for (const rule of rules) {
     if (!ruleMatchesElement(rule, data)) continue;
 
-    const constraintResults: StyleConstraintResult[] = [];
-    let allPassed = true;
+    const constraintResults: StyleConstraintResult[] = rule.constraints.map((constraint) =>
+      evaluateConstraint(constraint, data.styles, tokens, data.customProperties, options)
+    );
 
-    for (const constraint of rule.constraints) {
-      const result = evaluateConstraint(
-        constraint,
-        data.styles,
-        tokens,
-        data.customProperties,
-        options
-      );
-      constraintResults.push(result);
-      if (!result.passed) allPassed = false;
-    }
+    // A rule with no constraints checked nothing: it has no expectation, so
+    // it is unknown — never a pass (and not the fold's `no_results`, since
+    // the rule itself, not the run, is what is empty).
+    const verdict =
+      constraintResults.length === 0
+        ? { outcome: 'unknown' as const, code: 'no_expectation' as const }
+        : (() => {
+            const folded = foldOutcomes(constraintResults);
+            return folded.outcome === 'unknown'
+              ? { outcome: folded.outcome, code: folded.unknownCodes[0] }
+              : { outcome: folded.outcome };
+          })();
 
     results.push({
       elementId: data.elementId,
       ruleId: rule.id,
-      passed: allPassed,
+      ...verdict,
       constraintResults,
       severity: rule.severity || 'warning',
     });
@@ -287,20 +383,39 @@ export function runStyleAudit(
     allResults.push(...results);
   }
 
-  const passedCount = allResults.filter((r) => r.passed).length;
-  const failedCount = allResults.filter((r) => !r.passed).length;
+  // An audit with no result (no elements, or no rule matched) is
+  // unknown(no_results): nothing was checked, so nothing was shown to hold.
+  const { outcome, outcomeCounts, unknownCodes: ruleCodes } = foldOutcomes(allResults);
+  // A rule carries one code (its first), so the rule-level fold alone would
+  // hide a second cause inside the same rule — an unresolved token beside a
+  // value the element does not carry. Name every code of every unknown rule.
+  const unknownCodes = [...ruleCodes];
+  for (const result of allResults) {
+    if (result.outcome !== 'unknown') continue;
+    for (const constraint of result.constraintResults) {
+      if (
+        constraint.outcome === 'unknown' &&
+        constraint.code &&
+        !unknownCodes.includes(constraint.code)
+      ) {
+        unknownCodes.push(constraint.code);
+      }
+    }
+  }
+  const notPassed = allResults.filter((r) => r.outcome !== 'passed');
 
   return {
     guideName: guide.name,
     totalElements: elements.length,
     totalRules: guide.rules.length,
-    passedCount,
-    failedCount,
+    outcome,
+    outcomeCounts,
+    unknownCodes,
     results: allResults,
     summary: {
-      errors: allResults.filter((r) => !r.passed && r.severity === 'error'),
-      warnings: allResults.filter((r) => !r.passed && r.severity === 'warning'),
-      info: allResults.filter((r) => !r.passed && r.severity === 'info'),
+      errors: notPassed.filter((r) => r.severity === 'error'),
+      warnings: notPassed.filter((r) => r.severity === 'warning'),
+      info: notPassed.filter((r) => r.severity === 'info'),
     },
     timestamp: Date.now(),
     durationMs: Date.now() - startTime,
