@@ -11,8 +11,9 @@ New `unknown` answers that used to be verdicts:
 - An assertion run while nothing is registered is `unknown(producer_not_run)`, for every type: a `notExists` used to pass and a `count` of 0 used to match. A `document` page-sentinel read still runs, since it needs no registry.
 - The assertions `stopOnFailure` skips are recorded as `unknown(not_attempted_by_policy)`; they used to be dropped, so a batch answered fewer results than it was asked.
 - An `'any'` batch with no pass and at least one `unknown` is `unknown`, not `failed`.
+- `stopOnFailure` on an `'any'` batch now runs past a non-pass and stops at the first pass, which decides the verdict. It used to stop at the first non-pass, so an `'any'` batch whose first assertion failed could never pass.
 
-Python: `verify_page_state` returns `True` only when the batch's outcome is `"passed"`. An empty check list used to return `True` and now returns `False`.
+Python: `verify_page_state` returns `True` only when the batch's outcome is `"passed"`. An empty check list used to return `True` and now returns `False`. A `code` or `unknown_codes` entry this build does not know (one a newer SDK added) passes through as a `str` instead of failing validation.
 
 Breaking in this release:
 

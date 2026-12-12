@@ -346,9 +346,12 @@ export class AssertionExecutor {
     // at), so no search can resolve or rule out a target. Every check —
     // `notExists` and `count` included, which would otherwise read the empty
     // registry as "absent" — is unknown, never a verdict about the page.
-    // The `document` page sentinel below reads `<html>` live and needs no
-    // registry, so it is still answered.
-    if (this.elements.length === 0 && !this.pageSentinelOperand(request)) {
+    // The `document` page sentinel reads `<html>` live and needs no registry,
+    // so it is still answered.
+    // The `document` page sentinel names `<html>`, which has no registration:
+    // a style or attribute check reads it through the projection.
+    const page = this.pageSentinelOperand(request);
+    if (this.elements.length === 0 && !page) {
       const target =
         typeof request.target === 'string' ? request.target : JSON.stringify(request.target);
       const result = this.unknownResult(
@@ -368,9 +371,6 @@ export class AssertionExecutor {
       return result;
     }
 
-    // The `document` page sentinel names `<html>`, which has no registration:
-    // a style or attribute check reads it through the projection.
-    const page = this.pageSentinelOperand(request);
     if (page) {
       return this.withFailureCode(
         await this.executeAssertion(request, page, timeout, startTime),
@@ -468,9 +468,13 @@ export class AssertionExecutor {
   async assertBatch(request: BatchAssertionRequest): Promise<BatchAssertionResult> {
     const startTime = performance.now();
     const results: AssertionResult[] = [];
-    // `stopOnFailure` stops at the first result that did not pass (failed or
-    // unknown), in either mode, as it always has.
-    const stops = (result: AssertionResult): boolean => result.outcome !== 'passed';
+    // `stopOnFailure` stops once the batch's verdict can no longer become a
+    // pass by running more: in an 'all' batch, at the first result that did
+    // not pass (failed or unknown); in an 'any' batch, at the first pass,
+    // which already decides it. An 'any' batch never stops on a non-pass — a
+    // later assertion could still carry it.
+    const stops = (result: AssertionResult): boolean =>
+      request.mode === 'any' ? result.outcome === 'passed' : result.outcome !== 'passed';
 
     for (let index = 0; index < request.assertions.length; index++) {
       const result = await this.assert(request.assertions[index]);
@@ -511,7 +515,7 @@ export class AssertionExecutor {
       `${JSON.stringify(request.type) ?? String(request.type)} assertion`,
       {
         code: 'not_attempted_by_policy',
-        detail: 'the batch stopped at an earlier assertion that did not pass (stopOnFailure)',
+        detail: 'the batch stopped early (stopOnFailure): an earlier assertion decided its verdict',
         failureCode: UNKNOWN_CODE_DIAGNOSTICS.not_attempted_by_policy,
       },
       startTime,

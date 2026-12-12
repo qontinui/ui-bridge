@@ -340,6 +340,20 @@ class AssertionSearchDetails(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+def _coerce_unknown_code(v: Any) -> Any:
+    """A known ``UnknownCode`` as the enum; one this build does not know stays a ``str``.
+
+    A newer SDK may add a code. Refusing it would lose the whole verdict, so it
+    passes through, as ``failure_code`` does for a diagnostic code.
+    """
+    if isinstance(v, str):
+        try:
+            return UnknownCode(v)
+        except ValueError:
+            return v
+    return v
+
+
 class AssertionResult(BaseModel):
     """Assertion result."""
 
@@ -354,7 +368,7 @@ class AssertionResult(BaseModel):
     failure of the page and never a pass: it carries no ``actual``, and
     ``code`` / ``unknown_detail`` say why.
     """
-    code: UnknownCode | None = None
+    code: UnknownCode | str | None = None
     """Present iff ``outcome == "unknown"``: why the check could not look."""
     unknown_detail: str | None = Field(None, alias="unknownDetail")
     """Present iff ``outcome == "unknown"``: the human-readable why, beside ``code``."""
@@ -383,6 +397,12 @@ class AssertionResult(BaseModel):
     timestamp: int
 
     model_config = {"populate_by_name": True}
+
+    @field_validator("code", mode="before")
+    @classmethod
+    def _coerce_code(cls, v: Any) -> Any:
+        """Promote a known UnknownCode; pass one a newer SDK added through as ``str``."""
+        return _coerce_unknown_code(v)
 
     @field_validator("failure_code", mode="before")
     @classmethod
@@ -423,13 +443,21 @@ class BatchAssertionResult(BaseModel):
     ones are ``unknown`` / ``not_attempted_by_policy``."""
     outcome_counts: OutcomeCounts = Field(alias="outcomeCounts")
     """How many results landed in each outcome."""
-    unknown_codes: list[UnknownCode] = Field(alias="unknownCodes")
+    unknown_codes: list[UnknownCode | str] = Field(alias="unknownCodes")
     """The distinct ``code``s of the ``unknown`` results, in first-seen order;
     ``[no_results]`` for an empty batch, ``[]`` when nothing was unknown."""
     duration_ms: float = Field(alias="durationMs")
     timestamp: int
 
     model_config = {"populate_by_name": True}
+
+    @field_validator("unknown_codes", mode="before")
+    @classmethod
+    def _coerce_unknown_codes(cls, v: Any) -> Any:
+        """Promote each known UnknownCode; pass one a newer SDK added through as ``str``."""
+        if isinstance(v, list):
+            return [_coerce_unknown_code(code) for code in v]
+        return v
 
 
 # ============================================================================

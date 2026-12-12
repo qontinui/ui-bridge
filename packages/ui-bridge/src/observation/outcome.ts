@@ -65,7 +65,7 @@ function tally(verdicts: readonly Verdict[]): {
 }
 
 /**
- * Fold verdicts that must ALL hold (an `'all'` batch, a spec, a contract):
+ * Fold verdicts that must ALL hold (an `'all'` assertion batch):
  * any `failed` → `failed`; else any `unknown` → `unknown`; else `passed`.
  * Empty → `unknown(no_results)`: nothing was checked, so nothing was shown to
  * hold.

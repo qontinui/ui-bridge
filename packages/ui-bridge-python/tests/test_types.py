@@ -776,9 +776,9 @@ class TestAssertionResult:
             with pytest.raises(ValidationError):
                 AssertionResult.model_validate({**FAILED_WIRE, "outcome": retired})
 
-    def test_unknown_code_is_an_unknown_code(self):
-        with pytest.raises(ValidationError):
-            AssertionResult.model_validate({**UNKNOWN_WIRE, "code": "redacted"})
+    def test_a_known_unknown_code_is_promoted_to_the_enum(self):
+        result = AssertionResult.model_validate(UNKNOWN_WIRE)
+        assert isinstance(result.code, UnknownCode)
 
     def test_batch_reads_outcome_counts_and_unknown_codes(self):
         batch = BatchAssertionResult.model_validate(
@@ -838,3 +838,40 @@ class TestAssertionResult:
         unknown = [r for r in batch.results if r.outcome == "unknown"]
         assert batch.unknown_codes == [r.code for r in unknown] == [UnknownCode.INPUT_MISSING]
         assert all(r.actual is None and r.unknown_detail for r in unknown)
+
+
+def test_an_unknown_code_this_build_does_not_know_passes_through() -> None:
+    """A newer SDK's new UnknownCode must not make the whole verdict unreadable."""
+    from ui_bridge import BatchAssertionResult
+    from ui_bridge.observation import UnknownCode
+
+    batch = BatchAssertionResult.model_validate(
+        {
+            "outcome": "unknown",
+            "results": [
+                {
+                    "outcome": "unknown",
+                    "code": "a_code_from_the_future",
+                    "target": "t",
+                    "targetDescription": "t",
+                    "durationMs": 0,
+                    "timestamp": 0,
+                },
+                {
+                    "outcome": "unknown",
+                    "code": "input_missing",
+                    "target": "u",
+                    "targetDescription": "u",
+                    "durationMs": 0,
+                    "timestamp": 0,
+                },
+            ],
+            "outcomeCounts": {"passed": 0, "failed": 0, "unknown": 2},
+            "unknownCodes": ["a_code_from_the_future", "input_missing"],
+            "durationMs": 0,
+            "timestamp": 0,
+        }
+    )
+    assert batch.results[0].code == "a_code_from_the_future"
+    assert batch.results[1].code is UnknownCode.INPUT_MISSING
+    assert batch.unknown_codes == ["a_code_from_the_future", UnknownCode.INPUT_MISSING]

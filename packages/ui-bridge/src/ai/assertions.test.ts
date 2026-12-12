@@ -681,6 +681,22 @@ describe('AssertionExecutor', () => {
       }
     );
 
+    it('stopOnFailure in an "any" batch runs on past a non-pass and stops at the first pass', async () => {
+      const result = await executor.assertBatch({
+        assertions: [
+          { target: 'Cancel', type: 'enabled' }, // fails: an 'any' batch runs on
+          { target: 'Submit', type: 'visible' }, // passes: the verdict is decided
+          { target: 'Submit', type: 'hidden' }, // not attempted
+        ],
+        mode: 'any',
+        stopOnFailure: true,
+      });
+
+      expect(result.outcome).toBe('passed');
+      expect(result.results.map((r) => r.outcome)).toEqual(['failed', 'passed', 'unknown']);
+      expect(result.results[2].code).toBe('not_attempted_by_policy');
+    });
+
     it('records the assertions stopOnFailure skipped as unknown(not_attempted_by_policy)', async () => {
       const result = await executor.assertBatch({
         assertions: [
