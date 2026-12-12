@@ -130,6 +130,7 @@ const BOUNDARY_PINS: Record<string, Counts> = {
   'packages/ui-bridge/src/control/action-invocation.remediation.test.ts': { doubleCast: 7 },
   'packages/ui-bridge/src/control/component-effect-verification.phase5.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/control/control-batch.test.ts': { directive: 1 },
+  'packages/ui-bridge/src/control/element-action-door-parity.doors.test.ts': { asNever: 2 },
   'packages/ui-bridge/src/control/element-action-params.doors.test.ts': { asNever: 3 },
   'packages/ui-bridge/src/control/failure-details.phase1.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/core/composed-tree.effective-opacity.test.ts': { directive: 1 },
