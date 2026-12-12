@@ -69,8 +69,11 @@ registered again, in the commit that changes it, whenever another object
 replaces it: a `key` change, a conditional that renders another element, a
 child the ref is passed to swapping its own element, or R3F rebuilding the
 instance (a new `object` on `<primitive>`, or new `args`). Its row goes when the
-component unmounts, or when the object detaches and no object takes its place:
-a detach is heard in a microtask, after the commit that made it. So a ref
+component unmounts, or when the object detaches and no object takes its place,
+and only the hook's own registration goes: an entity another registration has
+since put under the id, another `useSceneEntity` or a glTF walk on the same
+object included, stays registered, and the hook's state changes never reach it.
+A detach is heard in a microtask, after the commit that made it. So a ref
 merged with a second one through an inline callback
 (`ref={(mesh) => { ref.current = mesh; otherRef.current = mesh; }}`), which
 React detaches with `null` and attaches again with the same object on every
