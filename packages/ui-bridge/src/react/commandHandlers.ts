@@ -77,6 +77,7 @@ import {
   SET_VALUE_REQUIRED_MESSAGE,
 } from '../control/action-executor';
 import { typeTextRequiredMessage } from '../control/type-text-message';
+import { readTypeDelay } from '../control/type-delay';
 import {
   MAX_ACTION_WAIT_TIMEOUT_MS,
   actionAcceptsAsEnabled,
@@ -144,7 +145,7 @@ import {
 } from '../core/geometry-element';
 import { performDragSequence } from '../control/drag-sequence';
 import { elementActionParams } from '../control/element-action-params';
-import { unhonouredRelayRequestFields } from './relay-request-fields';
+import { unhonouredRequestFields } from '../control/request-field-handling';
 import {
   findScrollContainer,
   pageScrollContainer,
@@ -2370,8 +2371,13 @@ export async function executeCommand(
       }
       const request = { ...parsed.request, params: paramsReading.params };
       // A request field this door cannot honour is refused by name, never
-      // dropped (`./relay-request-fields`).
-      const unhonoured = unhonouredRelayRequestFields(parsed.request);
+      // dropped: the one table both doors read
+      // (`../control/request-field-handling`). The request is checked in the
+      // executor's order: params, then request fields, then `waitOptions`,
+      // then (in the dispatch below) the verb.
+      const unhonoured = unhonouredRequestFields(parsed.request, 'relay', {
+        idleDetector: false,
+      });
       if (unhonoured) {
         const failure = createActionFailure(
           id,
@@ -2915,10 +2921,13 @@ export async function executeCommand(
               );
             // Cleared first only on `clear === true`, as on the executor: a
             // truthy `"true"` or `1` used to clear here and append there.
-            // `delay` is read by the shared arm, as there.
+            // `delay` is read and bounded as there, and refused with its message.
+            const delay = readTypeDelay(request.params?.delay, text);
+            if (!delay.ok)
+              return refuse(createActionFailure(id, 'UB-ACTION-FAILED', delay.message, startTime));
             await arm.apply(text, {
               clearFirst: request.params?.clear === true,
-              delay: request.params?.delay,
+              delayMs: delay.delayMs,
             });
             break;
           }

@@ -180,6 +180,8 @@ import type { ComponentSignatureArms, SignatureLookup } from './effect-signature
 import { performDragSequence } from './drag-sequence';
 import { elementActionParams } from './element-action-params';
 import { typeTextRequiredMessage } from './type-text-message';
+import { readTypeDelay } from './type-delay';
+import { unhonouredRequestFields } from './request-field-handling';
 import { readLiveValue, resetValueTracker, setNativeValue } from './value-mutation';
 import {
   describeUnknownAction,
@@ -1273,12 +1275,86 @@ export class DefaultActionExecutor implements ActionExecutor {
     // Echoed on every response below. See `validRequestId`.
     const requestId = validRequestId(request);
 
-    // Validate action name early — check built-in actions first. `request` is
-    // wire input: a batch step with no `action` object reaches here as
-    // `undefined`, and must be refused like any unknown verb, not crash the batch.
     const wireAction: unknown = (request as ControlActionRequest | undefined)?.action;
     const hasVerb = typeof wireAction === 'string';
     const actionName = hasVerb ? wireAction : '';
+    // The request is checked in one order on both doors (the React relay's
+    // `executeElementAction` checks it the same way): its params, then its
+    // request fields, then `waitOptions`, then its verb. The first defect is
+    // the one answered.
+    //
+    // The params every verb arm reads: `params`, with the request's flat root
+    // fields folded in, the same way as on the relay
+    // (`./element-action-params`). A `params` the root fields cannot be folded
+    // into is refused here, before anything is resolved, with the relay's
+    // code and message.
+    const paramsReading = elementActionParams(request ?? {});
+    if (!paramsReading.ok) {
+      const message = paramsReading.message;
+      return {
+        success: false,
+        error: message,
+        code: paramsReading.code,
+        failureDetails: buildActionFailureDetails('UB-VALIDATION-ERROR', message, {
+          elementId,
+          context: { action: actionName, field: 'params' },
+          durationMs: performance.now() - startTime,
+        }),
+        durationMs: performance.now() - startTime,
+        timestamp: Date.now(),
+        requestId,
+      };
+    }
+    const actionParams = paramsReading.params;
+
+    // A request field this door cannot honour is refused by name, never
+    // dropped: the one table both doors read (`./request-field-handling`).
+    const unhonoured = unhonouredRequestFields(
+      (request ?? {}) as unknown as Record<string, unknown>,
+      'executor',
+      { idleDetector: this.idleDetector !== undefined }
+    );
+    if (unhonoured) {
+      const message = unhonoured.message;
+      return {
+        success: false,
+        error: message,
+        failureDetails: buildActionFailureDetails('UB-VALIDATION-ERROR', message, {
+          elementId,
+          context: { action: actionName, fields: unhonoured.fields },
+          durationMs: performance.now() - startTime,
+        }),
+        durationMs: performance.now() - startTime,
+        timestamp: Date.now(),
+        requestId,
+      };
+    }
+
+    // `waitOptions` may come from any caller: its shape and sign are checked
+    // here, with the relay's rules, so the wait gets a typed value. The
+    // timeout cap is the wire doors' (the relay, `server/handlers.ts`): an
+    // in-process caller (a workflow, the NL executor) keeps any finite timeout.
+    const waitOptionsReading = readWaitOptions(request?.waitOptions);
+    if (!waitOptionsReading.ok) {
+      const message = waitOptionsReading.message;
+      return {
+        success: false,
+        error: message,
+        failureDetails: buildActionFailureDetails('UB-VALIDATION-ERROR', message, {
+          elementId,
+          context: { action: actionName, field: 'waitOptions' },
+          durationMs: performance.now() - startTime,
+        }),
+        durationMs: performance.now() - startTime,
+        timestamp: Date.now(),
+        requestId,
+      };
+    }
+    const waitOptions = waitOptionsReading.waitOptions;
+
+    // The verb: built-in actions first. `request` is wire input: a batch step
+    // with no `action` reaches here as `undefined`, and is refused like any
+    // unknown verb, not crash the batch.
     if (!SUPPORTED_ACTIONS.has(actionName)) {
       // Check if it could be a custom action (we'll verify on the element later).
       // Skip this check for CTR logical names since the element isn't resolved yet.
@@ -1321,52 +1397,6 @@ export class DefaultActionExecutor implements ActionExecutor {
         };
       }
     }
-
-    // `waitOptions` may come from any caller: its shape and sign are checked
-    // here, with the relay's rules, so the wait gets a typed value. The
-    // timeout cap is the wire doors' (the relay, `server/handlers.ts`): an
-    // in-process caller (a workflow, the NL executor) keeps any finite timeout.
-    const waitOptionsReading = readWaitOptions(request.waitOptions);
-    if (!waitOptionsReading.ok) {
-      const message = waitOptionsReading.message;
-      return {
-        success: false,
-        error: message,
-        failureDetails: buildActionFailureDetails('UB-VALIDATION-ERROR', message, {
-          elementId,
-          context: { action: actionName, field: 'waitOptions' },
-          durationMs: performance.now() - startTime,
-        }),
-        durationMs: performance.now() - startTime,
-        timestamp: Date.now(),
-        requestId,
-      };
-    }
-    const waitOptions = waitOptionsReading.waitOptions;
-
-    // The params every verb arm reads: `params`, with the request's flat root
-    // fields folded in, the same way as on the relay
-    // (`./element-action-params`). A `params` the root fields cannot be folded
-    // into is refused here, before anything is resolved, with the relay's
-    // code and message.
-    const paramsReading = elementActionParams(request);
-    if (!paramsReading.ok) {
-      const message = paramsReading.message;
-      return {
-        success: false,
-        error: message,
-        code: paramsReading.code,
-        failureDetails: buildActionFailureDetails('UB-VALIDATION-ERROR', message, {
-          elementId,
-          context: { action: actionName, field: 'params' },
-          durationMs: performance.now() - startTime,
-        }),
-        durationMs: performance.now() - startTime,
-        timestamp: Date.now(),
-        requestId,
-      };
-    }
-    const actionParams = paramsReading.params;
 
     // Opt-in stale-snapshot precondition. Runs BEFORE anything is resolved or
     // executed, because the question it answers is about the caller's
@@ -1688,13 +1718,16 @@ export class DefaultActionExecutor implements ActionExecutor {
 
       // Wait for idle after action if requested
       let idleWaitMs: number | undefined;
-      if (request.waitAfter && this.idleDetector) {
+      // Any `waitAfter` but `null` asks (`./request-field-handling`); with no
+      // idle detector it was refused above, before anything ran.
+      const waitAfter = request.waitAfter;
+      if (waitAfter != null && this.idleDetector) {
         const idleWaitStart = performance.now();
         const waitTimeout = request.waitAfterTimeout ?? 10000;
         const waitMinStable = request.waitAfterMinStable ?? 300;
 
         try {
-          await this.waitAfterAction(request.waitAfter, waitTimeout, waitMinStable);
+          await this.waitAfterAction(waitAfter, waitTimeout, waitMinStable);
         } catch {
           // Idle wait timeout is non-fatal — the action itself succeeded
         }
@@ -3323,7 +3356,11 @@ export class DefaultActionExecutor implements ActionExecutor {
     // full focus → input → onChange → change lifecycle is emitted on every
     // executor surface: appended to a text field (after emptying it under
     // `clear`), or written whole into a date, time or colour input.
-    await arm.apply(options.text, { clearFirst: options.clear === true, delay: options.delay });
+    // A `delay` it could not wait with, or whose waits add up past an
+    // action's budget, is refused before anything is written, on both doors.
+    const delay = readTypeDelay(options.delay, options.text);
+    if (!delay.ok) throw new ActionValidationError(delay.message);
+    await arm.apply(options.text, { clearFirst: options.clear === true, delayMs: delay.delayMs });
   }
 
   /**
