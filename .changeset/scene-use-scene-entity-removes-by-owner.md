@@ -1,4 +1,0 @@
----
----
-
-`@qontinui/ui-bridge-scene`: `useSceneEntity` removes and updates only the registration it made. Each object its ref holds is registered under an `owner` of its own, and the hook's cleanup removes the id, and its state effect writes the entity's state, only while `entityHeldBy(id, owner)` answers true for that owner, so an entity another registration has since put under the same id, another `useSceneEntity` or a glTF walk on the same object included, keeps its row and its state. `SceneRuntime.unregisterEntity` and `SceneRuntime.setEntityState` lose their `object` parameter: comparing objects cannot tell two registrations on one object apart, so a caller that registered an entity asks `entityHeldBy(id, owner)` first. No release: this change does not publish `@qontinui/ui-bridge-scene`; its first publish stays with the scene adapter plan's Phase 3.
