@@ -212,6 +212,23 @@ settle and id keys into `params`. A `drag` names its drop target with `target`
 or `targetPosition`: the React relay no longer reads a `targetId`, which the
 HTTP executor never read.
 
+`params` is an object. A `null` `params` is read as no `params`, on both doors
+and on the runner's control route. A `params` that is an array, a string, a
+number or a boolean, sent beside a root key that would be folded into it, is
+refused before anything runs: `code` `INVALID_PARAMS`, `failureDetails.errorCode`
+`UB-VALIDATION-ERROR`, and the message
+`params must be an object when root fields are folded into it (found array)`
+(naming the kind found). The root keys are never run alone in its place.
+
+Over the React relay, a request field the relay cannot honour is refused by
+name, `failureDetails.errorCode` `UB-VALIDATION-ERROR` with the fields in
+`failureDetails.context.fields`, rather than dropped: `windowLabel`,
+`captureAfter`, `retryOptions`, `waitAfter`, `waitAfterTimeout`,
+`waitAfterMinStable`, `verifyEffect` and `includeResolutionAlternates`, each
+when it carries a value other than `null` or `false`. The relay reads `action`,
+`params`, `waitOptions` and `fromSnapshotId`, and echoes `requestId` on every
+answer, as the HTTP executor does.
+
 **Response:**
 
 ```json
@@ -332,7 +349,9 @@ origin, and `params.offset` is not a click point: no pointer verb reads it.
 and `dragend` to its pointer and mouse events where the page has `DragEvent`.
 Unset or `null`, the HTTP executor leaves them out and the React relay adds
 them. Any other value decides on both, by JavaScript truthiness: `true` adds
-them and `false` leaves them out.
+them and `false` leaves them out. A drag whose source does not look draggable
+(no `draggable` attribute, `aria-grabbed`, or grab/move cursor) still runs, and
+answers `result: { "warning": "…" }` saying so, on both doors.
 
 `scroll` also reads `params.position`, with an unrelated meaning: it is not an
 aim point and not measured from the element's top-left. It is an absolute
@@ -354,6 +373,19 @@ yields to `toElement`, over the HTTP executor and the React relay alike. See
   }
 }
 ```
+
+`type` appends `text` to a text field, after emptying it when `clear` is
+`true`. `delay` is the wait in milliseconds between characters: above 0, the
+text is written one character at a time, each with its own focus, `input`,
+React `onChange` and `change`, with that wait between them; unset or 0, it is
+written at once. A date, time or colour `<input>` is written whole, its value
+replaced, and ignores `delay`. Every write fires the full event sequence: no
+param turns the events off. A `type` with no `text` string is refused, on the
+HTTP executor and the React relay alike, with
+`Type action requires a 'text' string parameter (the characters to type into the field).`,
+followed by a hint when a string `value` was sent in its place. The server
+relay answers the same message under its own codes: `WRONG_TYPE_PARAM` when a
+string `value` was sent, else `MISSING_PARAM` (HTTP 400 either way).
 
 **select**
 
@@ -397,6 +429,12 @@ the element it matches is scrolled into view, and a selector that matches
 nothing or is not a valid CSS selector is refused), else `position` (`{ "x", "y" }`, the absolute scroll
 offset described under **click**), else `deltaX` / `deltaY`, else `direction`
 and `amount` (100 when unset).
+
+Both scroll one element: the nearest scroll container, the element itself
+included (an `auto` or `scroll` overflow whose content overflows it), else the
+page's own scroll container, whether or not the page overflows. Both then wait,
+bounded, for the scroll position to settle, on timers rather than animation
+frames, so a scroll in a backgrounded tab still answers.
 
 ### Click by Text / Selector
 

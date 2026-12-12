@@ -311,6 +311,7 @@ $BASE/control/element/<id>/action  body:{"action":"click"}
 
 # Type / Clear / SetValue / Select
 # NOTE: `type` takes `{text: "string"}`; `setValue` / `select` take `{value: "string"}`. Not interchangeable.
+# `delay`: ms between characters (a date, time or colour input is written whole and ignores it)
 {"action":"type","params":{"text":"value","clear":true,"delay":50}}
 {"action":"clear"}
 {"action":"setValue","params":{"value":"new-value"}}

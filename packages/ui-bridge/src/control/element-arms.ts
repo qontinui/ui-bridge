@@ -44,6 +44,7 @@ import { isGeometryPointerVerb, type GeometryRegisteredElement } from '../core/g
 import type { CustomAction } from '../core/types';
 import { isComboboxLike } from './combobox-select';
 import { applyValueMutation } from './value-mutation';
+import { sleep } from './action-wait';
 
 /** The marker an element-kind refusal carries as `failureDetails.context.refusal`. */
 export const ELEMENT_KIND_REFUSAL = 'element-kind';
@@ -91,14 +92,29 @@ export function textEntryArm(
   return control ? { ok: true, control } : refused(action, element, TEXT_ENTRY_TARGETS);
 }
 
+/** How a `type` writes its text ({@link typeArm}). */
+export interface TypeApplyOptions {
+  /** Empty a text field before appending (`clear: true`). */
+  clearFirst: boolean;
+  /**
+   * Milliseconds between characters (`delay`). Above 0, a text field is
+   * written one character at a time, each with its full event sequence, with
+   * this wait between them. A date, time or colour `<input>` is written whole
+   * and ignores it. Anything but a finite number above 0 waits not at all.
+   */
+  delay?: unknown;
+}
+
 /**
  * `type`: append the text to a text field, or — on a date, time or colour
  * `<input>`, whose value the browser sanitizes whole — make the text its whole
- * value. `clearFirst` empties a text field before appending (`clear: true`).
+ * value. Every write runs through `applyValueMutation`, so each emits the full
+ * focus → input → onChange → change sequence; no switch turns those events
+ * off, because a page whose state missed them would drift from its DOM.
  */
 export function typeArm(
   element: HTMLElement | SVGElement
-): ArmOutcome<{ apply: (text: string, clearFirst: boolean) => void }> {
+): ArmOutcome<{ apply: (text: string, options: TypeApplyOptions) => Promise<void> }> {
   const control = typeControl(element);
   if (!control) {
     return refused('type', element, `${TEXT_ENTRY_TARGETS} or ${FORMATTED_VALUE_TARGETS}`);
@@ -106,12 +122,28 @@ export function typeArm(
   const whole = formattedValueInput(control) !== null;
   return {
     ok: true,
-    apply: (text, clearFirst) =>
-      applyValueMutation(control, {
-        value: text,
-        mode: whole ? 'replace' : clearFirst ? 'clear-then-append' : 'append',
-        blur: false,
-      }),
+    apply: async (text, { clearFirst, delay }) => {
+      const perCharacterMs =
+        typeof delay === 'number' && Number.isFinite(delay) && delay > 0 ? delay : 0;
+      if (whole || perCharacterMs === 0 || text.length <= 1) {
+        applyValueMutation(control, {
+          value: text,
+          mode: whole ? 'replace' : clearFirst ? 'clear-then-append' : 'append',
+          blur: false,
+        });
+        return;
+      }
+      // One character at a time, by code point, so a surrogate pair is never split.
+      const characters = Array.from(text);
+      for (let i = 0; i < characters.length; i++) {
+        if (i > 0) await sleep(perCharacterMs);
+        applyValueMutation(control, {
+          value: characters[i] ?? '',
+          mode: i === 0 && clearFirst ? 'clear-then-append' : 'append',
+          blur: false,
+        });
+      }
+    },
   };
 }
 

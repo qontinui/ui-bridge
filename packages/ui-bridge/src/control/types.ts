@@ -1289,10 +1289,12 @@ export interface TypeAction {
   text: string;
   /** Clear existing value first */
   clear?: boolean;
-  /** Delay between keystrokes (ms) */
+  /**
+   * Milliseconds between characters. Above 0, a text field is written one
+   * character at a time, each with its own focus → input → onChange → change
+   * sequence. A date, time or colour input is written whole and ignores it.
+   */
   delay?: number;
-  /** Trigger events (input, change) */
-  triggerEvents?: boolean;
 }
 
 /**

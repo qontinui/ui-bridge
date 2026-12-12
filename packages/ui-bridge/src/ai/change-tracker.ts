@@ -382,14 +382,20 @@ export class ChangeTracker {
       // a request field: the stale-snapshot gate reads it at the request root
       // and never in `params`. It is lifted here, once, so every transport's
       // `executeElementAction` hands its door the same request. The gate reads
-      // only a string, so only a string is lifted.
+      // only a string, so only a string is lifted, and a lifted one leaves
+      // `params`: it is not a param, and an action with a strict `paramSchema`
+      // under `enforce` would refuse it as one it never declared.
       const params = request.elementAction.params;
+      const fromSnapshotId = params?.fromSnapshotId;
+      let actionParams = params;
+      if (params && typeof fromSnapshotId === 'string') {
+        const { fromSnapshotId: _lifted, ...rest } = params;
+        actionParams = rest;
+      }
       const result = await this.deps.executeElementAction(request.elementAction.elementId, {
         action: request.elementAction.action,
-        params,
-        ...(typeof params?.fromSnapshotId === 'string'
-          ? { fromSnapshotId: params.fromSnapshotId }
-          : {}),
+        params: actionParams,
+        ...(typeof fromSnapshotId === 'string' ? { fromSnapshotId } : {}),
       });
       actionResult = result;
       actionSuccess =

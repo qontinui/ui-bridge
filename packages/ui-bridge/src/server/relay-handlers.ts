@@ -35,6 +35,7 @@ import {
 } from './live-answer';
 import { fitMediaOverrideBudget } from '../control/media-override-budget';
 import { elementActionParams } from '../control/element-action-params';
+import { typeTextRequiredMessage } from '../control/type-text-message';
 import {
   componentCaptureRefusalEnvelope,
   parseComponentCaptureRefusal,
@@ -1743,18 +1744,37 @@ export function createRelayHandlers(
       // callers see the documented literal `WRONG_TYPE_PARAM` / `MISSING_PARAM`
       // codes rather than the canonical-UB family bucket. These codes are
       // contract surface (manual-test report + docs reference them by name).
-      if (request && (request as { action?: string }).action === 'type') {
-        // The params the tab will run with: `params`, with the request's flat
-        // root fields folded in (`elementActionParams`), so a root `text` is
-        // the `text` param it is on every door.
-        const params = elementActionParams(request);
+      //
+      // The params the tab will run with: `params`, with the request's flat
+      // root fields folded in (`elementActionParams`), so a root `text` is the
+      // `text` param it is on every door. A `params` the root fields cannot be
+      // folded into is refused here, with the code and message both SDK doors
+      // answer it with, rather than relayed for the tab to refuse.
+      const reading = request ? elementActionParams(request) : undefined;
+      if (reading && !reading.ok) {
+        return {
+          success: false,
+          error: reading.message,
+          code: reading.code as APIResponse['code'],
+          data: {
+            field: 'params',
+          } as unknown as import('../control').ControlActionResponse,
+          httpStatus: 400,
+          timestamp: Date.now(),
+        };
+      }
+      if (reading && (request as { action?: string }).action === 'type') {
+        const params = reading.params;
         const hasText = params != null && typeof params['text'] === 'string';
         const hasValue = params != null && typeof params['value'] === 'string';
         if (!hasText) {
+          // Both arms carry the message every door refuses this request with
+          // (`typeTextRequiredMessage`); the codes stay this pre-check's own.
+          const message = typeTextRequiredMessage(params);
           if (hasValue) {
             return {
               success: false,
-              error: "type action takes 'text' parameter; got 'value'. Did you mean setValue?",
+              error: message,
               code: 'WRONG_TYPE_PARAM' as APIResponse['code'],
               data: {
                 hint: { provided: ['value'], required: ['text'] },
@@ -1765,7 +1785,7 @@ export function createRelayHandlers(
           }
           return {
             success: false,
-            error: "type action requires 'text' string parameter",
+            error: message,
             code: 'MISSING_PARAM' as APIResponse['code'],
             data: {
               required: ['text'],

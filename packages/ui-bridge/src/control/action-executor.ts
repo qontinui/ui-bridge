@@ -10,11 +10,12 @@
  */
 
 import { BUILT_IN_ACTION_VERBS } from '../core/action-verbs';
-import { pageScrollContainer } from './page-scroll-container';
+import { findScrollContainer } from './page-scroll-container';
 import {
   NO_SCROLL_EFFECT,
   scrollIntoViewVerified,
   noScrollIntoViewMessage,
+  settleScroll,
 } from './scroll-visibility';
 import type { UIBridgeRegistry } from '../core/registry';
 import { serializeRegisteredElement, serializeRegisteredComponent } from '../core/registry';
@@ -178,6 +179,7 @@ import type { SemanticSnapshot } from '../ai/types';
 import type { ComponentSignatureArms, SignatureLookup } from './effect-signatures';
 import { performDragSequence } from './drag-sequence';
 import { elementActionParams } from './element-action-params';
+import { typeTextRequiredMessage } from './type-text-message';
 import { readLiveValue, resetValueTracker, setNativeValue } from './value-mutation';
 import {
   describeUnknownAction,
@@ -815,20 +817,6 @@ export function applyKeyToTextField(
   }
 }
 
-/**
- * Why a `type` cannot run with `params`: it carries no `text` string. Names a
- * `value` sent in its place, the spelling `select` and `setValue` take. The
- * executor's `type` and the React relay's refuse with this one message.
- */
-export function typeTextRequiredMessage(params: unknown): string {
-  const sentValue =
-    params != null && typeof (params as Record<string, unknown>)['value'] === 'string';
-  const hint = sentValue
-    ? ' Got `value` — the `type` action expects `text` instead. (Tip: `select`/`setValue` use `value`, but `type` uses `text`.)'
-    : '';
-  return `Type action requires a 'text' string parameter (the characters to type into the field).${hint}`;
-}
-
 // The refusals below are the executor's, and the React relay answers the same
 // requests with the same words, so the two doors refuse one request one way.
 
@@ -1356,6 +1344,30 @@ export class DefaultActionExecutor implements ActionExecutor {
     }
     const waitOptions = waitOptionsReading.waitOptions;
 
+    // The params every verb arm reads: `params`, with the request's flat root
+    // fields folded in, the same way as on the relay
+    // (`./element-action-params`). A `params` the root fields cannot be folded
+    // into is refused here, before anything is resolved, with the relay's
+    // code and message.
+    const paramsReading = elementActionParams(request);
+    if (!paramsReading.ok) {
+      const message = paramsReading.message;
+      return {
+        success: false,
+        error: message,
+        code: paramsReading.code,
+        failureDetails: buildActionFailureDetails('UB-VALIDATION-ERROR', message, {
+          elementId,
+          context: { action: actionName, field: 'params' },
+          durationMs: performance.now() - startTime,
+        }),
+        durationMs: performance.now() - startTime,
+        timestamp: Date.now(),
+        requestId,
+      };
+    }
+    const actionParams = paramsReading.params;
+
     // Opt-in stale-snapshot precondition. Runs BEFORE anything is resolved or
     // executed, because the question it answers is about the caller's
     // reasoning, not about the target: an element that resolves perfectly well
@@ -1521,10 +1533,7 @@ export class DefaultActionExecutor implements ActionExecutor {
       // Capture UI state before action for impact assessment
       this.impactAssessor?.captureBeforeState();
 
-      // Execute the action with the params every verb arm reads: `params`, with
-      // the request's flat root fields folded in, the same way as on the relay
-      // (`./element-action-params`).
-      const actionParams = elementActionParams(request);
+      // Execute the action with the params read above.
       // D3 effect calculus: when enabled AND a signature resolves for this
       // (action, element), wrap the execution in a predict-then-verify cycle.
       // Default-off and signature-gated, so the common path is unchanged. The
@@ -3314,7 +3323,7 @@ export class DefaultActionExecutor implements ActionExecutor {
     // full focus → input → onChange → change lifecycle is emitted on every
     // executor surface: appended to a text field (after emptying it under
     // `clear`), or written whole into a date, time or colour input.
-    arm.apply(options.text, options.clear === true);
+    await arm.apply(options.text, { clearFirst: options.clear === true, delay: options.delay });
   }
 
   /**
@@ -3480,7 +3489,7 @@ export class DefaultActionExecutor implements ActionExecutor {
       changed: boolean;
     };
   }> {
-    const scrollTarget = this.findScrollableElement(element);
+    const scrollTarget = findScrollContainer(element);
     const isSmooth = !!options?.smooth;
 
     // Capture pre-scroll state
@@ -3524,37 +3533,10 @@ export class DefaultActionExecutor implements ActionExecutor {
       }
     }
 
-    // For smooth scrolling, wait for the animation to complete before capturing
-    if (isSmooth) {
-      await new Promise<void>((resolve) => {
-        let lastTop = scrollTarget.scrollTop;
-        let lastLeft = scrollTarget.scrollLeft;
-        let stableFrames = 0;
-        const check = () => {
-          if (scrollTarget.scrollTop === lastTop && scrollTarget.scrollLeft === lastLeft) {
-            stableFrames++;
-            if (stableFrames >= 3) {
-              resolve();
-              return;
-            }
-          } else {
-            stableFrames = 0;
-            lastTop = scrollTarget.scrollTop;
-            lastLeft = scrollTarget.scrollLeft;
-          }
-          requestAnimationFrame(check);
-        };
-        requestAnimationFrame(check);
-        // Safety timeout: don't wait more than 1s
-        setTimeout(resolve, 1000);
-      });
-    }
-
-    // For non-smooth (instant) scrolls, yield one frame so the browser
-    // applies the scroll position before we read it
-    if (!isSmooth) {
-      await new Promise<void>((r) => requestAnimationFrame(() => r()));
-    }
+    // Wait for the position to settle: bounded, and on `setTimeout`, so it
+    // answers in a backgrounded tab, where `requestAnimationFrame` never fires.
+    // The React relay settles with the same function.
+    await settleScroll(() => `${scrollTarget.scrollTop}:${scrollTarget.scrollLeft}`, isSmooth);
 
     // Capture post-scroll state
     const after = { scrollTop: scrollTarget.scrollTop, scrollLeft: scrollTarget.scrollLeft };
@@ -3570,27 +3552,6 @@ export class DefaultActionExecutor implements ActionExecutor {
       );
     }
     return { scrollInfo };
-  }
-
-  private findScrollableElement(element: HTMLElement | SVGElement): HTMLElement | SVGElement {
-    let current: HTMLElement | SVGElement | null = element;
-    while (current && current !== document.body) {
-      const style = getComputedStyle(current);
-      const overflowY = style.overflowY;
-      const overflowX = style.overflowX;
-      const isScrollable =
-        (overflowY === 'auto' ||
-          overflowY === 'scroll' ||
-          overflowX === 'auto' ||
-          overflowX === 'scroll') &&
-        (current.scrollHeight > current.clientHeight || current.scrollWidth > current.clientWidth);
-      if (isScrollable) return current;
-      current = current.parentElement;
-    }
-    // No scrollable ancestor: the page's own scroll container. That is the
-    // body only where it really scrolls itself (the Tauri/SPA layout), never
-    // merely because its content overflows it.
-    return pageScrollContainer();
   }
 
   private performCheck(element: HTMLElement | SVGElement, checked: boolean): void {
