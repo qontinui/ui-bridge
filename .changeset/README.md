@@ -15,8 +15,8 @@ not run here.
 
 ```markdown
 ---
-"@qontinui/ui-bridge": minor
-"@qontinui/ui-bridge-server": patch
+'@qontinui/ui-bridge': minor
+'@qontinui/ui-bridge-server': patch
 ---
 
 Add `foo()` to the control API, and serve it from the server's `/foo` route.

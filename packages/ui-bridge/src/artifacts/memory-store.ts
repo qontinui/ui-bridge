@@ -32,45 +32,12 @@ export class MemoryArtifactStore implements ArtifactStore {
   }
 
   async query(query: ArtifactQuery): Promise<ResultArtifact[]> {
-    let results = Array.from(this.artifacts.values());
-
-    // Apply filters
-    if (query.specId) {
-      results = results.filter((a) => a.source.specId === query.specId);
-    }
-    if (query.contractId) {
-      results = results.filter((a) => a.source.contractId === query.contractId);
-    }
-    if (query.runId) {
-      results = results.filter((a) => a.source.runId === query.runId);
-    }
-    if (query.dateRange) {
-      const from = new Date(query.dateRange.from).getTime();
-      const to = new Date(query.dateRange.to).getTime();
-      results = results.filter((a) => {
-        const ts = new Date(a.createdAt).getTime();
-        return ts >= from && ts <= to;
-      });
-    }
-    if (query.passedOnly) {
-      results = results.filter((a) => 'passed' in a.result && a.result.passed);
-    }
-    if (query.failedOnly) {
-      results = results.filter((a) => 'passed' in a.result && !a.result.passed);
-    }
-
-    // Sort by creation time (newest first)
-    results.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-
-    // Pagination
-    if (query.offset) {
-      results = results.slice(query.offset);
-    }
-    if (query.limit) {
-      results = results.slice(0, query.limit);
-    }
-
-    return results;
+    const matching = Array.from(this.artifacts.values()).filter((a) =>
+      matchesArtifactQuery(a, query)
+    );
+    // Newest first, then page.
+    matching.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    return pageArtifacts(matching, query);
   }
 
   async verify(artifactId: string): Promise<boolean> {
@@ -154,4 +121,27 @@ export function setGlobalArtifactStore(store: MemoryArtifactStore): void {
 
 export function resetGlobalArtifactStore(): void {
   delete (globalThis as Record<string, unknown>)[GLOBAL_KEY];
+}
+
+/**
+ * Whether one artifact satisfies every filter of `query` (paging aside). Shared
+ * by every store, so an IPC query and an in-memory query answer alike.
+ */
+export function matchesArtifactQuery(a: ResultArtifact, query: ArtifactQuery): boolean {
+  if (query.specId && a.source.specId !== query.specId) return false;
+  if (query.contractId && a.source.contractId !== query.contractId) return false;
+  if (query.runId && a.source.runId !== query.runId) return false;
+  if (query.dateRange) {
+    const ts = new Date(a.createdAt).getTime();
+    if (ts < new Date(query.dateRange.from).getTime()) return false;
+    if (ts > new Date(query.dateRange.to).getTime()) return false;
+  }
+  if (query.outcome && a.result.outcome !== query.outcome) return false;
+  return true;
+}
+
+/** Apply `offset` then `limit` to an already-ordered list. */
+export function pageArtifacts(results: ResultArtifact[], query: ArtifactQuery): ResultArtifact[] {
+  const start = query.offset ?? 0;
+  return results.slice(start, query.limit ? start + query.limit : undefined);
 }

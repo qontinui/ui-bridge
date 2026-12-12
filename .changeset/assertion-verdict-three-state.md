@@ -1,6 +1,6 @@
 ---
-"@qontinui/ui-bridge": minor
-"ui-bridge-python": minor
+'@qontinui/ui-bridge': minor
+'ui-bridge-python': minor
 ---
 
 An assertion's verdict is three-state, and no absence of evidence reads as a pass. `AssertionResult.outcome` is `'passed' | 'failed' | 'unknown'`, with `code` (an `UnknownCode`) and `unknownDetail` beside an `unknown` one, saying why the check could not look. `failed` means the check read what it judges and it was wrong; `unknown` means it could not read it. A batch's verdict is the fold of its results (`foldOutcomes` for `'all'`, `foldOutcomesAny` for `'any'`, both exported from `@qontinui/ui-bridge/ai` and the observation module), reported as `outcome`, `outcomeCounts` and `unknownCodes`. The fold answers the same golden vectors as qontinui-types and qontinui-vision-core (`rust-vision-core/tests/vectors/outcome-fold/`, vendored at schemas `68c0eec6`). One `AssertionOutcome` type now serves the AI assertions and the vision wire.

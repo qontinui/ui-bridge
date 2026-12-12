@@ -442,14 +442,22 @@ export async function responsiveSnapshotsOf(
   };
 }
 
+/**
+ * The part of a `StyleConstraint` the custom-property check reads, kept
+ * loose because a loaded guide is JSON: any constraint may carry `breakpoints`
+ * and a nested breakpoint value is any object.
+ */
+interface ConstraintPropertyReading {
+  property?: string;
+  breakpoints?: Record<string, unknown>;
+}
+
 /** Whether a style guide reads custom properties (a constraint on a `--*` property). */
 function guideReadsCustomProperties(guide: StyleGuideConfig): boolean {
-  const reads = (c: { property?: string; breakpoints?: Record<string, unknown> }): boolean =>
+  const reads = (c: ConstraintPropertyReading): boolean =>
     Boolean(c.property?.startsWith('--')) ||
-    Object.values(c.breakpoints ?? {}).some(
-      (b) => typeof b === 'object' && b !== null && reads(b as never)
-    );
-  return guide.rules.some((rule) => (rule.constraints ?? []).some((c) => reads(c as never)));
+    Object.values(c.breakpoints ?? {}).some((b) => typeof b === 'object' && b !== null && reads(b));
+  return guide.rules.some((rule) => (rule.constraints ?? []).some((c) => reads(c)));
 }
 
 /**

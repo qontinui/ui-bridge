@@ -157,6 +157,7 @@ import { applyValueMutation } from '../control/value-mutation';
 import { getEventStack } from '../debug/shared-utils';
 import { createStableRef, resolveStableRef } from '../core/stable-ref';
 import type { StableElementRef } from '../core/stable-ref';
+import type { WaitTarget } from '../idle/types';
 import type { AnyCapturedEvent } from '../debug/browser-capture-types';
 import { buildComponentNotFoundError } from '../server/component-not-found';
 import { componentActionRequestFromWire } from '../server/component-action-invocation';
@@ -4706,7 +4707,7 @@ export async function executeCommand(
 
           window.history.pushState = (data: unknown, unused: string, url?: string | URL | null) => {
             const from = window.location.pathname;
-            origPush(data as never, unused, url as never);
+            origPush(data, unused, url);
             const to = window.location.pathname;
             lastFrom = to;
             checkAndFire(from, to);
@@ -4717,7 +4718,7 @@ export async function executeCommand(
             url?: string | URL | null
           ) => {
             const from = window.location.pathname;
-            origReplace(data as never, unused, url as never);
+            origReplace(data, unused, url);
             const to = window.location.pathname;
             lastFrom = to;
             checkAndFire(from, to);
@@ -6561,7 +6562,10 @@ export async function executeCommand(
       const detector = await getIdleDetector();
       if (!detector) return noIdleDetector();
       const { targets, ...opts } = payload as { targets: unknown[]; [k: string]: unknown };
-      if (detector.waitFor) return detector.waitFor(targets as never[], opts);
+      // type-boundary: targets is unvalidated wire JSON from the command payload, and waitFor does
+      // not validate it: depending on its shape a malformed entry is skipped, reads idle, or rejects
+      // the wait. Typing it needs a payload validator (out of scope).
+      if (detector.waitFor) return detector.waitFor(targets as WaitTarget[], opts);
       return idleDetectorLacks('waitFor', 'the targets are idle');
     }
 

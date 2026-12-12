@@ -7,6 +7,7 @@
 
 import type { SpecExecutionResult, SpecGroupResult } from '../specs/types';
 import type { ContractExecutionResult } from '../contracts/types';
+import type { AssertionOutcome } from '../observation/outcome';
 
 // =============================================================================
 // Core Types
@@ -72,10 +73,11 @@ export interface ArtifactQuery {
   runId?: string;
   /** Filter by date range (ISO 8601). */
   dateRange?: { from: string; to: string };
-  /** Only include passed results. */
-  passedOnly?: boolean;
-  /** Only include failed results. */
-  failedOnly?: boolean;
+  /**
+   * Only include results whose folded `outcome` is this one. `'passed'` never
+   * matches an `unknown` result: a run that decided nothing is not a pass.
+   */
+  outcome?: AssertionOutcome;
   /** Maximum number of results. */
   limit?: number;
   /** Offset for pagination. */
