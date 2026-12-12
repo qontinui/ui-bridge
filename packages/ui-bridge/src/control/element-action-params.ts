@@ -13,11 +13,13 @@
  * decided differently on the two doors, and a field one list missed
  * (`stepDelay`, `modifiers`) worked on one door or on neither.
  *
- * Two parts of the rule are the runner's control route's
+ * Three parts of the rule are the runner's control route's
  * (`action_wire::control_element_action`), over the same compiler-checked
- * field list: a request field is never a param, and `params` wins over the
- * root. The runner folds every other root key into `params`, the routing,
- * addressing and settle keys included; these doors leave those out.
+ * field list: a request field is never a param, `params` wins over the root,
+ * and a `null` `params` is no `params` (the runner's `Option<Value>` cannot
+ * tell `null` from absent). The runner folds every other root key into
+ * `params`, the routing, addressing and settle keys included; these doors
+ * leave those out.
  * `componentActionInvocation` shares {@link ROUTING_FIELDS} for component
  * actions. In full:
  *   - a request field, a key of {@link CONTROL_ACTION_REQUEST_FIELDS}, is read
@@ -29,7 +31,11 @@
  *     command runs, and is never a param;
  *   - every other root key is a param, and a key `params` defines keeps its
  *     `params` value: `params` is the documented spelling, so a root field
- *     only fills in what `params` leaves out or leaves `undefined`.
+ *     only fills in what `params` leaves out or leaves `undefined`;
+ *   - a `params` that is an array, a string, a number or a boolean has no
+ *     keys a root field could join, so a request that sends one beside a
+ *     folded root key is REFUSED ({@link INVALID_PARAMS}), never run with the
+ *     root keys alone. Sent with nothing to fold, it is answered as sent.
  *
  * It lives in neither `./request-fields.ts`, whose text the runner's
  * `sdk_contract_pins` reads up to its first `};`, nor `./drag-sequence.ts`,
@@ -75,24 +81,45 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** The code a door answers a {@link ElementActionParamsRefusal} with. */
+export const INVALID_PARAMS = 'INVALID_PARAMS' as const;
+
+/** A request {@link elementActionParams} cannot read params off. */
+export interface ElementActionParamsRefusal {
+  readonly ok: false;
+  readonly code: typeof INVALID_PARAMS;
+  readonly message: string;
+}
+
+/** What {@link elementActionParams} answers. */
+export type ElementActionParamsReading =
+  | { readonly ok: true; readonly params: Record<string, unknown> | undefined }
+  | ElementActionParamsRefusal;
+
+/** The kind of a non-object `params`, as a refusal names it. */
+function kindOf(value: unknown): string {
+  return Array.isArray(value) ? 'array' : typeof value;
+}
+
 /**
  * The params `request` runs with: its `params`, with every flat root key
  * folded in under the rule in the module comment. A key whose value is
  * `undefined` carries nothing, at the root or in `params`: a root key so sent
  * is not folded, and a `params` key so sent does not hide a root key of the
- * same name.
+ * same name. A `null` `params` is no `params`.
  *
  * When nothing is folded, `request.params` is answered as it is, unchecked, so
  * a request in the documented spelling runs exactly as it was sent. When
  * something is, the answer is a new object, and the request is not written
- * to. A `params` that is not a plain object has no keys to keep, so the flat
- * keys stand alone, as on the runner's control route.
+ * to. A `params` that is not a plain object has no keys a root key could
+ * join: beside a folded root key it is refused, with {@link INVALID_PARAMS},
+ * rather than dropped for the root keys alone.
  *
  * Every key is DEFINED on the answer, never assigned (`Object.fromEntries`),
  * so a `"__proto__"` key that `JSON.parse` left on a request stays an own
  * param instead of becoming the answer's prototype.
  */
-export function elementActionParams(request: object): Record<string, unknown> | undefined {
+export function elementActionParams(request: object): ElementActionParamsReading {
   const fields = request as Record<string, unknown>;
   const flat = Object.entries(fields).filter(
     ([key, value]) =>
@@ -102,13 +129,20 @@ export function elementActionParams(request: object): Record<string, unknown> | 
       !ID_KEYS.has(key) &&
       !SETTLE_KEYS.has(key)
   );
-  const params = fields.params;
-  if (flat.length === 0) return params as Record<string, unknown> | undefined;
+  const params = fields.params === null ? undefined : fields.params;
+  if (flat.length === 0) {
+    return { ok: true, params: params as Record<string, unknown> | undefined };
+  }
+  if (params !== undefined && !isPlainObject(params)) {
+    return {
+      ok: false,
+      code: INVALID_PARAMS,
+      message: `params must be an object when root fields are folded into it (found ${kindOf(params)})`,
+    };
+  }
   // `params` last: on a key both define, its value is the one kept. An
   // undefined `params` entry is dropped, as an undefined root entry is, so
   // the root value fills it in.
-  const kept = isPlainObject(params)
-    ? Object.entries(params).filter(([, value]) => value !== undefined)
-    : [];
-  return Object.fromEntries([...flat, ...kept]);
+  const kept = params ? Object.entries(params).filter(([, value]) => value !== undefined) : [];
+  return { ok: true, params: Object.fromEntries([...flat, ...kept]) };
 }
