@@ -4706,7 +4706,7 @@ export async function executeCommand(
 
           window.history.pushState = (data: unknown, unused: string, url?: string | URL | null) => {
             const from = window.location.pathname;
-            origPush(data as never, unused, url as never);
+            origPush(data, unused, url);
             const to = window.location.pathname;
             lastFrom = to;
             checkAndFire(from, to);
@@ -4717,7 +4717,7 @@ export async function executeCommand(
             url?: string | URL | null
           ) => {
             const from = window.location.pathname;
-            origReplace(data as never, unused, url as never);
+            origReplace(data, unused, url);
             const to = window.location.pathname;
             lastFrom = to;
             checkAndFire(from, to);
