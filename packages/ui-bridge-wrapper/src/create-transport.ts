@@ -12,7 +12,7 @@ import { ApiTransport } from './transports/api.js';
 import { HeadlessTransport } from './transports/headless.js';
 import { HeadedTransport } from './transports/headed.js';
 import { InjectedTransport } from './transports/injected.js';
-import { LiveSessionTransport } from './transports/live.js';
+import { LiveSessionTransport, type WebSocketCtor } from './transports/live.js';
 import type { TransportConfig, WrapperTransport } from './types.js';
 import { WrapperTransportError } from './types.js';
 
@@ -50,7 +50,9 @@ export function createTransport(config: TransportConfig): WrapperTransport {
       const opts = (config.options ?? {}) as { webSocketCtor?: unknown };
       const injected =
         typeof opts.webSocketCtor === 'function'
-          ? { webSocketCtor: opts.webSocketCtor as never }
+          ? // type-boundary: `options` is an untyped Record; `typeof` proves only a
+            // function, and a constructor's signature cannot be checked at runtime.
+            { webSocketCtor: opts.webSocketCtor as WebSocketCtor }
           : undefined;
       return new LiveSessionTransport(config, undefined, injected);
     }

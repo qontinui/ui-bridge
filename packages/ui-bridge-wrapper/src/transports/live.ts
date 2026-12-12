@@ -96,7 +96,8 @@ interface MinimalWebSocket {
   addEventListener(type: 'message', listener: (ev: { data: unknown }) => void): void;
 }
 
-type WebSocketCtor = new (url: string, protocols?: string | string[]) => MinimalWebSocket;
+/** The WebSocket constructor shape the live transport dials with (`ws` or the global one). */
+export type WebSocketCtor = new (url: string, protocols?: string | string[]) => MinimalWebSocket;
 
 interface RegisterFrame {
   type: 'register';
