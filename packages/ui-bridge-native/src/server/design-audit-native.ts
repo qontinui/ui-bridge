@@ -40,6 +40,7 @@
 import type { NativeUIBridgeRegistry } from '../core/registry';
 import type { RegisteredNativeElement } from '../core/types';
 import type { ElementDesignData } from '../design/design-types';
+import type { UnknownCode } from '../observation/observation';
 import {
   getNativeElementDesignData,
   mapNativeStyleToExtended,
@@ -146,9 +147,21 @@ export type NativeStyleConstraint =
       breakpoints: Record<string, string | NativeStyleConstraint>;
     };
 
+/** A three-valued verdict (mirrors `AssertionOutcome`). `unknown` is never a pass. */
+export type NativeAssertionOutcome = 'passed' | 'failed' | 'unknown';
+
+/** How many verdicts landed in each outcome (mirrors `OutcomeCounts`). */
+export interface NativeOutcomeCounts {
+  passed: number;
+  failed: number;
+  unknown: number;
+}
+
 /** One constraint's verdict (mirrors `StyleConstraintResult`). */
 export interface NativeStyleConstraintResult {
-  passed: boolean;
+  outcome: NativeAssertionOutcome;
+  code?: UnknownCode;
+  unknownDetail?: string;
   constraint: NativeStyleConstraint;
   actualValue: string;
   expectedValue: string;
@@ -159,7 +172,8 @@ export interface NativeStyleConstraintResult {
 export interface NativeStyleValidationResult {
   elementId: string;
   ruleId: string;
-  passed: boolean;
+  outcome: NativeAssertionOutcome;
+  code?: UnknownCode;
   constraintResults: NativeStyleConstraintResult[];
   severity: 'error' | 'warning' | 'info';
 }
@@ -189,8 +203,9 @@ export interface NativeStyleGuideDesignAuditReport
   mode: 'style-guide';
   guideName: string;
   totalRules: number;
-  passedCount: number;
-  failedCount: number;
+  outcome: NativeAssertionOutcome;
+  outcomeCounts: NativeOutcomeCounts;
+  unknownCodes: UnknownCode[];
   results: NativeStyleValidationResult[];
   timestamp: number;
   durationMs: number;

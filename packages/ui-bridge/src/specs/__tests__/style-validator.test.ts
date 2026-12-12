@@ -228,7 +228,7 @@ describe('evaluateConstraint', () => {
         value: '16px',
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
       expect(result.message).toBeUndefined();
     });
 
@@ -240,7 +240,7 @@ describe('evaluateConstraint', () => {
         value: 'red',
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('passes when match ignores leading/trailing whitespace', () => {
@@ -251,7 +251,7 @@ describe('evaluateConstraint', () => {
         value: 'Inter, sans-serif',
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('fails when value does not match', () => {
@@ -262,7 +262,7 @@ describe('evaluateConstraint', () => {
         value: '16px',
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
       expect(result.actualValue).toBe('14px');
       expect(result.expectedValue).toBe('16px');
       expect(result.message).toContain('fontSize');
@@ -270,9 +270,7 @@ describe('evaluateConstraint', () => {
       expect(result.message).toContain('14px');
     });
 
-    it('uses empty string as actual value when property is missing/falsy', () => {
-      // ExtendedComputedStyles has all fields as string, but an empty string
-      // is falsy and the code uses `|| ''`
+    it('a property the engine computed no value for is unknown(input_missing), not compared as ""', () => {
       const styles = createMockStyles({ zIndex: '' });
       const constraint: StyleConstraint = {
         type: 'exact',
@@ -280,7 +278,8 @@ describe('evaluateConstraint', () => {
         value: '1',
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('unknown');
+      expect(result.code).toBe('input_missing');
       expect(result.actualValue).toBe('');
     });
   });
@@ -294,7 +293,7 @@ describe('evaluateConstraint', () => {
         values: ['block', 'flex', 'grid'],
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
       expect(result.message).toBeUndefined();
     });
 
@@ -306,7 +305,7 @@ describe('evaluateConstraint', () => {
         values: ['none', 'uppercase', 'lowercase'],
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('fails when value is not in allowed list', () => {
@@ -317,7 +316,7 @@ describe('evaluateConstraint', () => {
         values: ['block', 'flex', 'grid'],
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
       expect(result.actualValue).toBe('inline');
       expect(result.expectedValue).toContain('block');
       expect(result.expectedValue).toContain('flex');
@@ -333,7 +332,7 @@ describe('evaluateConstraint', () => {
         values: [],
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
   });
 
@@ -346,7 +345,7 @@ describe('evaluateConstraint', () => {
         tokenPath: 'colors.primary',
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
       expect(result.expectedValue).toContain('#3b82f6');
       expect(result.expectedValue).toContain('colors.primary');
     });
@@ -359,7 +358,7 @@ describe('evaluateConstraint', () => {
         tokenPath: 'colors.primary',
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('fails when actual value does not match token', () => {
@@ -370,13 +369,13 @@ describe('evaluateConstraint', () => {
         tokenPath: 'colors.primary',
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
       expect(result.actualValue).toBe('#ef4444');
       expect(result.message).toContain('colors.primary');
       expect(result.message).toContain('#3b82f6');
     });
 
-    it('fails when token path does not exist', () => {
+    it('an unresolved token is unknown(no_expectation), never a violation', () => {
       const styles = createMockStyles({ color: '#3b82f6' });
       const constraint: StyleConstraint = {
         type: 'tokenRef',
@@ -384,7 +383,9 @@ describe('evaluateConstraint', () => {
         tokenPath: 'colors.nonexistent',
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('unknown');
+      expect(result.code).toBe('no_expectation');
+      expect(result.unknownDetail).toContain('colors.nonexistent');
       expect(result.message).toContain('not found');
       expect(result.message).toContain('colors.nonexistent');
     });
@@ -397,7 +398,7 @@ describe('evaluateConstraint', () => {
         tokenPath: 'typography.fontSizes.lg',
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
   });
 
@@ -412,7 +413,7 @@ describe('evaluateConstraint', () => {
         unit: 'px',
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('passes when value equals the min boundary', () => {
@@ -424,7 +425,7 @@ describe('evaluateConstraint', () => {
         max: 24,
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('passes when value equals the max boundary', () => {
@@ -436,7 +437,7 @@ describe('evaluateConstraint', () => {
         max: 24,
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('passes with only min specified', () => {
@@ -447,7 +448,7 @@ describe('evaluateConstraint', () => {
         min: 0,
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('passes with only max specified', () => {
@@ -458,7 +459,7 @@ describe('evaluateConstraint', () => {
         max: 1,
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('fails when value is below min', () => {
@@ -471,7 +472,7 @@ describe('evaluateConstraint', () => {
         unit: 'px',
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
       expect(result.message).toContain('range');
       expect(result.message).toContain('10');
     });
@@ -485,7 +486,7 @@ describe('evaluateConstraint', () => {
         max: 24,
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
 
     it('fails when value is not parseable as a number', () => {
@@ -497,7 +498,7 @@ describe('evaluateConstraint', () => {
         max: 24,
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
       expect(result.message).toContain('Cannot parse');
       expect(result.message).toContain('auto');
     });
@@ -529,7 +530,7 @@ describe('evaluateConstraint', () => {
         },
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
       expect(result.expectedValue).toContain('14px');
       expect(result.expectedValue).toContain('sm');
     });
@@ -546,7 +547,7 @@ describe('evaluateConstraint', () => {
         },
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
       expect(result.message).toContain('14px');
       expect(result.message).toContain('sm');
     });
@@ -566,7 +567,7 @@ describe('evaluateConstraint', () => {
         },
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('fails when nested constraint fails', () => {
@@ -584,7 +585,7 @@ describe('evaluateConstraint', () => {
         },
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
 
     it('handles case-insensitive match on first breakpoint string', () => {
@@ -598,7 +599,7 @@ describe('evaluateConstraint', () => {
         },
       };
       const result = evaluateConstraint(constraint, styles, tokens);
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
   });
 });
@@ -622,7 +623,7 @@ describe('validateElement', () => {
       ];
       const results = validateElement(element, rules, tokens);
       expect(results).toHaveLength(1);
-      expect(results[0].passed).toBe(true);
+      expect(results[0].outcome).toBe('passed');
       expect(results[0].ruleId).toBe('btn-font-size');
       expect(results[0].elementId).toBe('btn-1');
     });
@@ -653,7 +654,7 @@ describe('validateElement', () => {
       ];
       const results = validateElement(element, rules, tokens);
       expect(results).toHaveLength(1);
-      expect(results[0].passed).toBe(true);
+      expect(results[0].outcome).toBe('passed');
     });
 
     it('skips class selector when element ID does not contain the class name', () => {
@@ -706,7 +707,7 @@ describe('validateElement', () => {
       ];
       const results = validateElement(element, rules, tokens);
       expect(results).toHaveLength(1);
-      expect(results[0].passed).toBe(true);
+      expect(results[0].outcome).toBe('passed');
     });
 
     it('skips plain tag selector when element type does not match', () => {
@@ -764,7 +765,7 @@ describe('validateElement', () => {
       ];
       const results = validateElement(element, rules, tokens);
       expect(results).toHaveLength(1);
-      expect(results[0].passed).toBe(true);
+      expect(results[0].outcome).toBe('passed');
     });
   });
 
@@ -786,10 +787,10 @@ describe('validateElement', () => {
       ];
       const results = validateElement(element, rules, tokens);
       expect(results).toHaveLength(1);
-      expect(results[0].passed).toBe(true);
+      expect(results[0].outcome).toBe('passed');
       expect(results[0].constraintResults).toHaveLength(2);
-      expect(results[0].constraintResults[0].passed).toBe(true);
-      expect(results[0].constraintResults[1].passed).toBe(true);
+      expect(results[0].constraintResults[0].outcome).toBe('passed');
+      expect(results[0].constraintResults[1].outcome).toBe('passed');
     });
 
     it('fails when any constraint fails', () => {
@@ -809,9 +810,9 @@ describe('validateElement', () => {
       ];
       const results = validateElement(element, rules, tokens);
       expect(results).toHaveLength(1);
-      expect(results[0].passed).toBe(false);
-      expect(results[0].constraintResults[0].passed).toBe(false);
-      expect(results[0].constraintResults[1].passed).toBe(true);
+      expect(results[0].outcome).toBe('failed');
+      expect(results[0].constraintResults[0].outcome).toBe('failed');
+      expect(results[0].constraintResults[1].outcome).toBe('passed');
     });
   });
 
@@ -879,10 +880,174 @@ describe('validateElement', () => {
       const results = validateElement(element, rules, tokens);
       expect(results).toHaveLength(2);
       expect(results[0].ruleId).toBe('font-rule');
-      expect(results[0].passed).toBe(true);
+      expect(results[0].outcome).toBe('passed');
       expect(results[1].ruleId).toBe('color-rule');
-      expect(results[1].passed).toBe(true);
+      expect(results[1].outcome).toBe('passed');
     });
+  });
+});
+
+// ============================================================================
+// Three-state verdicts — plan 2026-11-07-an-sdk-contract-never-counts-a-skipped-check-as-passed, Phase 3
+// ============================================================================
+
+describe('three-state style verdicts', () => {
+  const tokens = createMockTokens();
+
+  it('a rule with no constraints checked nothing: unknown(no_expectation), never passed', () => {
+    const data = createMockElementDesignData('btn-1', 'button');
+    const results = validateElement(data, [{ id: 'empty', constraints: [] }], tokens);
+    expect(results).toHaveLength(1);
+    expect(results[0].outcome).toBe('unknown');
+    expect(results[0].code).toBe('no_expectation');
+    expect(results[0].constraintResults).toEqual([]);
+  });
+
+  it('a rule whose only constraint names an unresolved token is unknown(no_expectation)', () => {
+    const data = createMockElementDesignData('btn-1', 'button', { color: '#3b82f6' });
+    const rule: StyleRule = {
+      id: 'missing-token',
+      constraints: [{ type: 'tokenRef', property: 'color', tokenPath: 'colors.nope' }],
+    };
+    const [result] = validateElement(data, [rule], tokens);
+    expect(result.outcome).toBe('unknown');
+    expect(result.code).toBe('no_expectation');
+    expect(result.constraintResults[0]).toMatchObject({
+      outcome: 'unknown',
+      code: 'no_expectation',
+    });
+  });
+
+  it('a computed property absent from the styles is unknown(input_missing) for every constraint type', () => {
+    // A partial style object (a host that reads fewer properties) lacks zIndex.
+    const { zIndex: _absent, ...partial } = createMockStyles();
+    const styles = partial as ExtendedComputedStyles;
+    const constraints: StyleConstraint[] = [
+      { type: 'exact', property: 'zIndex', value: '' },
+      { type: 'oneOf', property: 'zIndex', values: ['', '1'] },
+      { type: 'tokenRef', property: 'zIndex', tokenPath: 'colors.primary' },
+      { type: 'range', property: 'zIndex', min: 0 },
+      { type: 'responsive', property: 'zIndex', breakpoints: { sm: '' } },
+    ];
+    for (const constraint of constraints) {
+      const result = evaluateConstraint(constraint, styles, tokens);
+      expect(result.outcome, constraint.type).toBe('unknown');
+      expect(result.code, constraint.type).toBe('input_missing');
+      expect(result.actualValue, constraint.type).toBe('');
+    }
+  });
+
+  it('a custom property the element does not set is unknown(input_missing)', () => {
+    const styles = createMockStyles();
+    const constraint: StyleConstraint = { type: 'exact', property: '--brand', value: '' };
+    expect(evaluateConstraint(constraint, styles, tokens, {})).toMatchObject({
+      outcome: 'unknown',
+      code: 'input_missing',
+    });
+    expect(evaluateConstraint(constraint, styles, tokens, undefined)).toMatchObject({
+      outcome: 'unknown',
+      code: 'input_missing',
+    });
+    // Set, it is read and compared.
+    expect(
+      evaluateConstraint({ type: 'exact', property: '--brand', value: 'red' }, styles, tokens, {
+        '--brand': 'red',
+      }).outcome
+    ).toBe('passed');
+  });
+
+  it('a responsive constraint with no breakpoint is unknown(no_expectation)', () => {
+    const result = evaluateConstraint(
+      { type: 'responsive', property: 'display', breakpoints: {} },
+      createMockStyles(),
+      tokens
+    );
+    expect(result).toMatchObject({ outcome: 'unknown', code: 'no_expectation' });
+  });
+
+  it('an element result folds its constraints: failed beats unknown, unknown beats passed', () => {
+    const data = createMockElementDesignData('btn-1', 'button', { display: 'flex', zIndex: '' });
+    const passedAndUnknown: StyleRule = {
+      id: 'p-u',
+      constraints: [
+        { type: 'exact', property: 'display', value: 'flex' },
+        { type: 'exact', property: 'zIndex', value: '1' },
+      ],
+    };
+    const failedAndUnknown: StyleRule = {
+      id: 'f-u',
+      constraints: [
+        { type: 'exact', property: 'display', value: 'grid' },
+        { type: 'exact', property: 'zIndex', value: '1' },
+      ],
+    };
+    const [pu, fu] = validateElement(data, [passedAndUnknown, failedAndUnknown], tokens);
+    expect(pu).toMatchObject({ outcome: 'unknown', code: 'input_missing' });
+    expect(fu.outcome).toBe('failed');
+    expect(fu.code).toBeUndefined();
+  });
+
+  it('an audit over an empty elements list is unknown(no_results)', () => {
+    const guide: StyleGuideConfig = {
+      version: '1.0.0',
+      name: 'g',
+      tokens,
+      rules: [{ id: 'r', constraints: [{ type: 'exact', property: 'display', value: 'flex' }] }],
+    };
+    const report = runStyleAudit([], guide);
+    expect(report.outcome).toBe('unknown');
+    expect(report.unknownCodes).toEqual(['no_results']);
+    expect(report.outcomeCounts).toEqual({ passed: 0, failed: 0, unknown: 0 });
+  });
+
+  it('an audit with a passed and an unknown result is unknown, and the unknown is in the summary', () => {
+    const guide: StyleGuideConfig = {
+      version: '1.0.0',
+      name: 'g',
+      tokens,
+      rules: [
+        {
+          id: 'r',
+          severity: 'error',
+          constraints: [{ type: 'exact', property: 'display', value: 'flex' }],
+        },
+      ],
+    };
+    const report = runStyleAudit(
+      [
+        createMockElementDesignData('a', 'button', { display: 'flex' }),
+        createMockElementDesignData('b', 'button', { display: '' }),
+      ],
+      guide
+    );
+    expect(report.outcome).toBe('unknown');
+    expect(report.outcomeCounts).toEqual({ passed: 1, failed: 0, unknown: 1 });
+    expect(report.unknownCodes).toEqual(['input_missing']);
+    expect(report.summary.errors.map((r) => r.elementId)).toEqual(['b']);
+  });
+
+  it("an audit names every unknown code of an unknown rule, not only the rule's first", () => {
+    const guide: StyleGuideConfig = {
+      version: '1.0.0',
+      name: 'g',
+      tokens,
+      rules: [
+        {
+          id: 'r',
+          constraints: [
+            { type: 'exact', property: 'display', value: 'flex' },
+            { type: 'tokenRef', property: 'color', tokenPath: 'colors.absent' },
+          ],
+        },
+      ],
+    };
+    const report = runStyleAudit(
+      [createMockElementDesignData('a', 'button', { display: '', color: '#000' })],
+      guide
+    );
+    expect(report.outcome).toBe('unknown');
+    expect(report.results[0].code).toBe('input_missing');
+    expect(report.unknownCodes).toEqual(['input_missing', 'no_expectation']);
   });
 });
 
@@ -936,8 +1101,9 @@ describe('runStyleAudit', () => {
     // input-1: input-font passes, global-box-sizing passes => 2 passes
     // input-2: input-font fails, global-box-sizing passes => 1 pass, 1 fail
     // Total: 6 passed, 2 failed
-    expect(report.passedCount).toBe(6);
-    expect(report.failedCount).toBe(2);
+    expect(report.outcome).toBe('failed');
+    expect(report.outcomeCounts).toEqual({ passed: 6, failed: 2, unknown: 0 });
+    expect(report.unknownCodes).toEqual([]);
 
     expect(report.results.length).toBe(8);
 
@@ -974,8 +1140,10 @@ describe('runStyleAudit', () => {
     const report = runStyleAudit([], guide);
     expect(report.totalElements).toBe(0);
     expect(report.totalRules).toBe(1);
-    expect(report.passedCount).toBe(0);
-    expect(report.failedCount).toBe(0);
+    // Nothing was audited, so nothing was shown to hold.
+    expect(report.outcome).toBe('unknown');
+    expect(report.unknownCodes).toEqual(['no_results']);
+    expect(report.outcomeCounts).toEqual({ passed: 0, failed: 0, unknown: 0 });
     expect(report.results).toHaveLength(0);
     expect(report.summary.errors).toHaveLength(0);
     expect(report.summary.warnings).toHaveLength(0);
@@ -996,8 +1164,9 @@ describe('runStyleAudit', () => {
     const report = runStyleAudit(elements, guide);
     expect(report.totalElements).toBe(1);
     expect(report.totalRules).toBe(0);
-    expect(report.passedCount).toBe(0);
-    expect(report.failedCount).toBe(0);
+    expect(report.outcome).toBe('unknown');
+    expect(report.unknownCodes).toEqual(['no_results']);
+    expect(report.outcomeCounts).toEqual({ passed: 0, failed: 0, unknown: 0 });
     expect(report.results).toHaveLength(0);
   });
 
@@ -1034,8 +1203,8 @@ describe('runStyleAudit', () => {
     const report = runStyleAudit(elements, guide);
 
     // Each element matches all 3 rules, all fail
-    expect(report.failedCount).toBe(6);
-    expect(report.passedCount).toBe(0);
+    expect(report.outcome).toBe('failed');
+    expect(report.outcomeCounts).toEqual({ passed: 0, failed: 6, unknown: 0 });
 
     expect(report.summary.errors).toHaveLength(2);
     expect(report.summary.warnings).toHaveLength(2);
@@ -1067,8 +1236,8 @@ describe('runStyleAudit', () => {
     ];
 
     const report = runStyleAudit(elements, guide);
-    expect(report.passedCount).toBe(1);
-    expect(report.failedCount).toBe(1);
+    expect(report.outcome).toBe('failed');
+    expect(report.outcomeCounts).toEqual({ passed: 1, failed: 1, unknown: 0 });
 
     // Only the failed error result appears in summary
     expect(report.summary.errors).toHaveLength(1);

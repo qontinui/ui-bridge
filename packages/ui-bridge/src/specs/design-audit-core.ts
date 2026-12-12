@@ -28,7 +28,7 @@ import type { StyleAuditReport, StyleGuideConfig } from './style-types';
 
 /**
  * The default number of elements `/design/audit` checks. Its report carries
- * findings, not per-element design data — failures only, capped by
+ * findings, not per-element design data — the results that did not pass, capped by
  * `maxResults` — so its size does not follow the element count the way a
  * snapshot's does, and a whole page fits.
  */
@@ -112,11 +112,13 @@ export interface DesignAuditRequest {
 /**
  * `/design/audit` answer when a style guide was provided or loaded.
  *
- * `results` lists failures only unless `includePassed`, and at most
- * `maxResults` of them (`resultsTruncated`, `listableResults`).
- * `passedCount` / `failedCount` and the `summary` counts cover every result.
- * `summary` carries counts, not lists: the failures are already in `results`,
- * and listing them twice doubled the report.
+ * `results` lists the findings — every result that did not pass, `failed`
+ * and `unknown` alike — unless `includePassed` lists the passes too, and at
+ * most `maxResults` of them (`resultsTruncated`, `listableResults`).
+ * `outcome` / `outcomeCounts` / `unknownCodes` (the fold of every result; an
+ * audit with no result is `unknown(no_results)`) and the `summary` counts
+ * cover every result. `summary` carries counts, not lists: the findings are
+ * already in `results`, and listing them twice doubled the report.
  */
 export interface StyleGuideDesignAuditReport
   extends
@@ -124,7 +126,7 @@ export interface StyleGuideDesignAuditReport
     DesignAuditBounds,
     AuditResultBounds {
   mode: 'style-guide';
-  /** Failed results by severity. */
+  /** Findings (results that did not pass: `failed` and `unknown`) by severity. */
   summary: { errors: number; warnings: number; info: number };
   /** Whether passing results are listed. */
   includePassed: boolean;
@@ -134,7 +136,7 @@ export interface StyleGuideDesignAuditReport
 export interface AuditResultBounds {
   /** The bound applied to the listed findings (`results`, or `issues`). */
   maxResults: number;
-  /** Findings eligible for listing (all failures; with `includePassed`, passes too). */
+  /** Findings eligible for listing (every result that did not pass; with `includePassed`, passes too). */
   listableResults: number;
   /** `true` when `maxResults` cut the list. */
   resultsTruncated: boolean;
@@ -387,8 +389,8 @@ export function bounded<R>(
 // ============================================================================
 
 /**
- * The style-guide report: every record audited against `guide`, failures
- * listed unless `includePassed`, at most `maxResults` listed, the summary as
+ * The style-guide report: every record audited against `guide`, the results
+ * that did not pass (failed and unknown) listed unless `includePassed`, at most `maxResults` listed, the summary as
  * counts over every result.
  */
 function styleGuideAuditReport(
@@ -403,7 +405,10 @@ function styleGuideAuditReport(
     summary,
     ...audit
   } = runStyleAudit(records, guide, { rootFontSizePx: options.rootFontSizePx });
-  const listable = includePassed ? audit.results : audit.results.filter((r) => !r.passed);
+  // An unknown result is a finding: it was not shown to hold.
+  const listable = includePassed
+    ? audit.results
+    : audit.results.filter((r) => r.outcome !== 'passed');
   return {
     mode: 'style-guide',
     ...audit,
@@ -672,9 +677,10 @@ export interface DesignAuditAdapter<T extends { id: string }, R extends T = T> {
  * `runStyleAudit` yields one result per matched element x rule, passes
  * included, so an unbounded report grows with the page. Both modes therefore
  * check at most `limit` elements (default `DEFAULT_AUDIT_ELEMENT_LIMIT`) and
- * report the cut. The style-guide mode also lists only failed results unless
- * `includePassed` is set, and summarises by count rather than repeating the
- * failures (its counts always cover every result). Both modes list at most
+ * report the cut. The style-guide mode also lists only the results that did
+ * not pass (failed and unknown) unless `includePassed` is set, and summarises
+ * by count rather than repeating them (its counts and its folded `outcome`
+ * always cover every result). Both modes list at most
  * `maxResults` findings (default `DEFAULT_AUDIT_MAX_RESULTS`) and report
  * `listableResults` / `resultsTruncated`.
  *

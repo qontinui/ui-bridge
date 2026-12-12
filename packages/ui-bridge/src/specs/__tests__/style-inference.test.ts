@@ -588,23 +588,23 @@ describe('styleValuesEquivalent and the style validator', () => {
         { type: 'tokenRef', property: 'color', tokenPath: 'colors.primary' },
         styles,
         tokens
-      ).passed
-    ).toBe(true);
+      ).outcome
+    ).toBe('passed');
     expect(
       evaluateConstraint(
         { type: 'tokenRef', property: 'lineHeight', tokenPath: 'typography.lineHeights.body' },
         styles,
         tokens
-      ).passed
-    ).toBe(true);
+      ).outcome
+    ).toBe('passed');
     const other: ExtendedComputedStyles = { ...styles, color: 'rgb(59, 140, 246)' };
     expect(
       evaluateConstraint(
         { type: 'tokenRef', property: 'color', tokenPath: 'colors.primary' },
         other,
         tokens
-      ).passed
-    ).toBe(false);
+      ).outcome
+    ).toBe('failed');
   });
 });
 

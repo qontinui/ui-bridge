@@ -80,8 +80,12 @@ describe('createHandlers style routes', () => {
     );
     const report = await handlers.runDesignAudit!({ guide });
     expect(report.success).toBe(true);
-    expect(styleGuideReport(report.data).failedCount).toBe(0);
-    expect(styleGuideReport(report.data).passedCount).toBe(1);
+    expect(styleGuideReport(report.data).outcome).toBe('passed');
+    expect(styleGuideReport(report.data).outcomeCounts).toEqual({
+      passed: 1,
+      failed: 0,
+      unknown: 0,
+    });
   });
 
   it('a caller-supplied rootFontSizePx wins over the measured one', async () => {
@@ -94,7 +98,7 @@ describe('createHandlers style routes', () => {
       makeActionExecutorLike()
     );
     const report = await handlers.runDesignAudit!({ guide, rootFontSizePx: 16 });
-    expect(styleGuideReport(report.data).failedCount).toBe(1);
+    expect(styleGuideReport(report.data).outcome).toBe('failed');
   });
 });
 
