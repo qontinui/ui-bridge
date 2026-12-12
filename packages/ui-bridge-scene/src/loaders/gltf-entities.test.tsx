@@ -1246,9 +1246,13 @@ describe('useGltfEntities: labels and actions', () => {
 });
 
 describe('useGltfEntities: lifecycle and rows', () => {
-  // The redaction fixture: a town whose invalid node is named `name` with id
-  // `id`, three entities over a cap of 4, and two declarations sharing one
-  // object, walked inside a host that redacts unless `redact` is false.
+  // The redaction fixture shared by "serves only code and count of each refusal
+  // inside a data-bridge-redact host …" and "counts a redacting host's issues in
+  // the scene's AI contribution …": a town with an invalid node named `name`
+  // with id `id`, three more entities (six in all) over a cap of 4, and two
+  // declarations sharing one object, walked inside a host that redacts unless
+  // `redact` is false. One helper, so both tests walk the same tree and the
+  // digest assertions compare like with like.
   const redactionWalk = (name = 'Secret Vault', id = 'Bad:Id', redact = true): Promise<Mounted> => {
     const host = document.createElement('div');
     if (redact) host.setAttribute('data-bridge-redact', 'true');
