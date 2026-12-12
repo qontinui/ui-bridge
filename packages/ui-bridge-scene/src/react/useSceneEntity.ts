@@ -25,7 +25,7 @@
  * in place, never re-registering it, and only while the id still holds the
  * hook's own registration.
  */
-import { useLayoutEffect, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { Object3D } from 'three';
 import type { SceneEntityAction, SceneEntityState } from '../types';
 import { useSceneRuntime } from './SceneBridge';
@@ -69,12 +69,11 @@ export function useSceneEntity<T extends Object3D = Object3D>({
   // object on every commit.
   const [cell] = useState(() => objectRefCell<T>());
   const runtime = useSceneRuntime();
-  // The registration the follow listener holds: the object it registered and
-  // the `owner` it registered it under. Set by each registration, cleared when
-  // the listener removes it or its stop runs; the state effect reads it too.
-  const [held] = useState<{ current: { object: T; owner: object } | null }>(() => ({
-    current: null,
-  }));
+  // The `owner` of the registration the follow listener holds. Set before each
+  // registration runs, so a registration that throws after the runtime stored
+  // its record is still removed by the listener or its stop; cleared when the
+  // listener removes it or its stop runs; the state effect reads it too.
+  const heldRef = useRef<object | null>(null);
 
   // What this component's last commit rendered. The registration reads its
   // state, and each action's schema and handler, from here and never from a
@@ -122,6 +121,10 @@ export function useSceneEntity<T extends Object3D = Object3D>({
     >;
     const register = (object: T): void => {
       const owner = {};
+      // Held before the call: removal and state writes are gated on
+      // `entityHeldBy(id, owner)`, so holding an owner whose registration
+      // never stored a record is harmless.
+      heldRef.current = owner;
       runtime.registerEntity({
         id,
         kind,
@@ -149,28 +152,27 @@ export function useSceneEntity<T extends Object3D = Object3D>({
           },
         })),
       });
-      held.current = { object, owner };
     };
     return cell.follow((next, previous) => {
-      const mine = held.current;
+      const mine = heldRef.current;
       if (previous && mine) {
-        held.current = null;
+        heldRef.current = null;
         // The check and the removal run with nothing between them.
-        if (runtime.entityHeldBy(id, mine.owner)) runtime.unregisterEntity(id);
+        if (runtime.entityHeldBy(id, mine)) runtime.unregisterEntity(id);
       }
       if (next) register(next);
     });
-  }, [runtime, id, kind, label, gpuDriven, shape, committed, cell, held]);
+  }, [runtime, id, kind, label, gpuDriven, shape, committed, cell]);
 
   // A changed state only updates the row (D12), and only the registration this
   // hook holds, while the id still holds it: once another registration has
   // taken the id, even on the same object, nothing is written. A new object
   // needs no run here, because its registration carries the committed state.
   useLayoutEffect(() => {
-    const mine = held.current;
+    const mine = heldRef.current;
     if (!runtime || !mine) return;
-    if (runtime.entityHeldBy(id, mine.owner)) runtime.setEntityState(id, committed.state);
-  }, [runtime, id, stateKey, committed, held]);
+    if (runtime.entityHeldBy(id, mine)) runtime.setEntityState(id, committed.state);
+  }, [runtime, id, stateKey, committed]);
 
   return cell.ref;
 }
