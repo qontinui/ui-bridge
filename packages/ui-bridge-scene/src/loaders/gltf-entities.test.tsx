@@ -9,13 +9,16 @@
  */
 import { Component, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { UIBridgeRegistry } from '@qontinui/ui-bridge';
+import {
+  UIBridgeRegistry,
+  type SemanticContribution,
+  type SemanticSnapshot,
+} from '@qontinui/ui-bridge';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, type Object3D } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { SceneBridge, useSceneRuntime } from '../react/SceneBridge';
 import { mount, type Mounted } from '../test-support/mount';
 import { Box, Cam, CaptureRuntime } from '../test-support/scene-parts';
-import type { SemanticContribution, SemanticSnapshot } from '@qontinui/ui-bridge';
 import { sceneContribution } from '../registry/scene-digest';
 import type { SceneRuntime } from '../registry/scene-runtime';
 import type { SceneEntityAction, SceneEntry } from '../types';
@@ -1243,6 +1246,25 @@ describe('useGltfEntities: labels and actions', () => {
 });
 
 describe('useGltfEntities: lifecycle and rows', () => {
+  // The redaction fixture: a town whose invalid node is named `name` with id
+  // `id`, three entities over a cap of 4, and two declarations sharing one
+  // object, walked inside a host that redacts unless `redact` is false.
+  const redactionWalk = (name = 'Secret Vault', id = 'Bad:Id', redact = true): Promise<Mounted> => {
+    const host = document.createElement('div');
+    if (redact) host.setAttribute('data-bridge-redact', 'true');
+    const root = town();
+    root.add(node(name, { bridge: { id } }));
+    for (let i = 0; i < 3; i++) root.add(node(`Lot ${i}`, { bridge: {} }));
+    const tree = root.children[0].children[2];
+    const shared = (
+      <>
+        <Declare id="a" object={tree} />
+        <Declare id="b" object={tree} />
+      </>
+    );
+    return load(root, { assetId: 'town', cap: 4 }, shared, null, { host });
+  };
+
   it('unregisters every auto entity on unmount, and clears its issues', async () => {
     const root = town();
     root.add(node('Dup', { bridge: { id: 'plot-1' } }));
@@ -1522,19 +1544,7 @@ describe('useGltfEntities: lifecycle and rows', () => {
   });
 
   it('serves only code and count of each refusal inside a data-bridge-redact host, and the ids of a shared_object issue', async () => {
-    const host = document.createElement('div');
-    host.setAttribute('data-bridge-redact', 'true');
-    const root = town();
-    root.add(node('Secret Vault', { bridge: { id: 'Bad:Id' } }));
-    for (let i = 0; i < 3; i++) root.add(node(`Lot ${i}`, { bridge: {} }));
-    const tree = root.children[0].children[2];
-    const shared = (
-      <>
-        <Declare id="a" object={tree} />
-        <Declare id="b" object={tree} />
-      </>
-    );
-    const m = await load(root, { assetId: 'town', cap: 4 }, shared, null, { host });
+    const m = await redactionWalk();
     // Entity ids, which every row serves inside the boundary too.
     expect(m.scene().entities.map((e) => e.id)).toContain('a');
     expect(m.scene().registrationIssues).toEqual([
@@ -1550,23 +1560,7 @@ describe('useGltfEntities: lifecycle and rows', () => {
   });
 
   it("counts a redacting host's issues in the scene's AI contribution, which names no refused id or path and hashes none", async () => {
-    // The fixture of the test above, its invalid node named `name` with id `id`.
-    const walk = (name: string, id: string, redact = true) => {
-      const host = document.createElement('div');
-      if (redact) host.setAttribute('data-bridge-redact', 'true');
-      const root = town();
-      root.add(node(name, { bridge: { id } }));
-      for (let i = 0; i < 3; i++) root.add(node(`Lot ${i}`, { bridge: {} }));
-      const tree = root.children[0].children[2];
-      const shared = (
-        <>
-          <Declare id="a" object={tree} />
-          <Declare id="b" object={tree} />
-        </>
-      );
-      return load(root, { assetId: 'town', cap: 4 }, shared, null, { host });
-    };
-    const first = await walk('Secret Vault', 'Bad:Id');
+    const first = await redactionWalk();
     const refused = lastResult?.issues[0];
     const c = await aiContribution(first);
     expect(c.facts).toMatchObject({
@@ -1586,7 +1580,7 @@ describe('useGltfEntities: lifecycle and rows', () => {
     // refusal's `path` and `id`, gives the same digest.
     await first.renderer.unmount();
     mounted = [];
-    const second = await walk('Hidden Vault', 'Other:Id');
+    const second = await redactionWalk('Hidden Vault', 'Other:Id');
     expect([refused, lastResult?.issues[0]]).toEqual([
       { code: 'invalid_bridge_extras', id: 'Bad:Id', path: 'secret-vault' },
       { code: 'invalid_bridge_extras', id: 'Other:Id', path: 'hidden-vault' },
@@ -1597,12 +1591,13 @@ describe('useGltfEntities: lifecycle and rows', () => {
     // `path`, which the digest hashes, so the same two walks give two digests.
     await second.renderer.unmount();
     mounted = [];
-    const open = (await aiContribution(await walk('Secret Vault', 'Bad:Id', false))).digest;
+    const open = (await aiContribution(await redactionWalk('Secret Vault', 'Bad:Id', false)))
+      .digest;
     await mounted[0].renderer.unmount();
     mounted = [];
-    expect((await aiContribution(await walk('Hidden Vault', 'Other:Id', false))).digest).not.toBe(
-      open
-    );
+    expect(
+      (await aiContribution(await redactionWalk('Hidden Vault', 'Other:Id', false))).digest
+    ).not.toBe(open);
   });
 
   it('names a refused node that blocks an entity [REDACTED] inside a redacting host, so its name reaches no row and no digest', async () => {
