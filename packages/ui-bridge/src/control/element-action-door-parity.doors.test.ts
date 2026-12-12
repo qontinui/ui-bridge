@@ -974,6 +974,30 @@ describe('item 8 (434fe986): a non-object params beside a folded root key is ref
     expect(outcomes).toEqual({ executor: refused, relay: refused });
   });
 
+  it('an array params beside a root text is refused on both doors before anything is typed', async () => {
+    const field = textField();
+
+    const outcomes = await onBothDoors(async (door) => {
+      field.value = '';
+      const result = await DOORS[door]('field', { action: 'type', text: 'hi', params: ['a'] });
+      return {
+        success: result.success,
+        error: result.error,
+        ...codesOf(result),
+        value: field.value,
+      };
+    });
+
+    const refused = {
+      success: false,
+      error: REFUSAL('array'),
+      code: 'INVALID_PARAMS',
+      errorCode: 'UB-VALIDATION-ERROR',
+      value: '',
+    };
+    expect(outcomes).toEqual({ executor: refused, relay: refused });
+  });
+
   it('the server relay refuses it with HTTP 400 INVALID_PARAMS before relaying', async () => {
     const relay = freshRelay();
     const queued = vi.spyOn(relay, 'queueCommand');
