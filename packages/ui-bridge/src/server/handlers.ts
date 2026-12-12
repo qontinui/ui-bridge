@@ -41,7 +41,6 @@ import type {
   FindRequest,
   FindResponse,
   WorkflowRunResponse,
-  WorkflowRunStatus,
   PageNavigateRequest,
   PageNavigationResponse,
   FillFormRequest,
@@ -67,6 +66,11 @@ import {
 } from '../core/element-projection';
 import { isPageSentinelId, pageSentinelState, resolvePageSentinel } from '../core/page-sentinel';
 import { diagnoseSnapshotPageHealth } from './page-health';
+import {
+  runnerRunStatus,
+  runnerRunVerdict,
+  startedRunVerdict,
+} from '../control/runner-run-verdict';
 import { buildVisibilityReport } from './visibility-report';
 import {
   scanDOMForInteractiveElements,
@@ -3016,10 +3020,18 @@ export function createHandlers(
         }
 
         const data = result.data || result;
+        // The run has only started on the runner, so its verdict is read as a
+        // RUNNING run's: failed if the start answer says so, else
+        // unknown(not_reported) — never a pass taken from a start payload.
+        // Its status agrees: `failed` beside a failed verdict, else `running`.
+        const verdict = startedRunVerdict(data);
         return success({
-          runId: data.task_run_id || data.execution_id || `run-${Date.now()}`,
+          // The runner's id, or none: an invented id names no run, and a
+          // poll by it would wait out its whole budget on nothing.
+          runId: data.task_run_id || data.execution_id || '',
           workflowId: id,
-          status: 'running' as const,
+          status: verdict.outcome === 'failed' ? ('failed' as const) : ('running' as const),
+          ...verdict,
           startedAt: Date.now(),
           steps: [],
           totalSteps: 0,
@@ -3047,32 +3059,17 @@ export function createHandlers(
         }
 
         const data = result.data || result;
-        const statusMap: Record<string, string> = {
-          in_progress: 'running',
-          running: 'running',
-          completed: 'completed',
-          success: 'completed',
-          failed: 'failed',
-          error: 'failed',
-          cancelled: 'cancelled',
-          stopped: 'cancelled',
-        };
-
         return success({
           runId,
           workflowId: data.workflow_id || data.workflowId || '',
-          status: (statusMap[data.status] || 'pending') as WorkflowRunStatus,
+          status: runnerRunStatus(data.status),
           steps: data.steps || [],
           totalSteps: data.total_steps || data.totalSteps || 0,
           currentStep: data.current_step || data.currentStep,
           startedAt: data.created_at ? new Date(data.created_at).getTime() : Date.now(),
           completedAt: data.completed_at ? new Date(data.completed_at).getTime() : undefined,
           durationMs: data.duration_ms || data.durationMs,
-          success: ['completed', 'success', 'failed', 'error', 'cancelled', 'stopped'].includes(
-            data.status
-          )
-            ? data.status === 'completed' || data.status === 'success'
-            : undefined,
+          ...runnerRunVerdict(data),
           error: data.error,
         }) as APIResponse<WorkflowRunResponse>;
       } catch (err) {

@@ -25,8 +25,13 @@ export interface ActionHistoryEntry {
   target: string;
   /** Action name */
   action: string;
-  /** Whether the action succeeded */
+  /**
+   * Whether the action succeeded. For a `workflow-step` entry, true only when
+   * the step's `outcome` is `'passed'` — an `unknown` step did not succeed.
+   */
   success: boolean;
+  /** A `workflow-step` entry's three-state verdict (see `WorkflowStepResult`). */
+  outcome?: WorkflowStepResult['outcome'];
   /** Duration in milliseconds */
   durationMs: number;
   /** Error message if failed */
@@ -159,7 +164,8 @@ export class MetricsCollector {
       type: 'workflow-step',
       target: workflowId,
       action: result.stepId,
-      success: result.success,
+      success: result.outcome === 'passed',
+      outcome: result.outcome,
       durationMs: result.durationMs,
       error: result.error,
       response: result.result,

@@ -116,85 +116,152 @@ POST /control/workflow/:id/run
 
 **Response:**
 
+This route STARTS the run and answers at once: on the SDK servers
+(`@qontinui/ui-bridge`'s server handlers and `@qontinui/ui-bridge-server`),
+which proxy to the runner's unified workflow engine, the answer is the run as
+it started — `status: "running"`, no steps yet, and the verdict
+`unknown(not_reported)` (or `failed`, with `status: "failed"`, if the start
+already failed). It is never `passed`: poll
+[Get Workflow Status](#get-workflow-status) for the run's verdict, or use the
+WebSocket `executeWorkflow` command, which waits for it.
+
+The runner's own UI Bridge routes (`http://localhost:9876/ui-bridge/...`, as in
+the [examples](#examples) below) answer in the runner's shape — a boolean
+`success` and no `outcome` — not the SDK servers' run shape shown here.
+
 ```json
 {
   "success": true,
   "data": {
     "workflowId": "login-flow",
-    "runId": "run-abc123",
-    "status": "completed",
-    "steps": [
-      {
-        "stepId": "enter-email",
-        "stepType": "action",
-        "success": true,
-        "durationMs": 150,
-        "timestamp": 1234567890
-      },
-      {
-        "stepId": "enter-password",
-        "stepType": "action",
-        "success": true,
-        "durationMs": 120,
-        "timestamp": 1234567891
-      },
-      {
-        "stepId": "submit",
-        "stepType": "action",
-        "success": true,
-        "durationMs": 50,
-        "timestamp": 1234567892
-      },
-      {
-        "stepId": "wait-dashboard",
-        "stepType": "wait",
-        "success": true,
-        "durationMs": 800,
-        "timestamp": 1234567893
-      }
-    ],
-    "totalSteps": 4,
-    "success": true,
-    "startedAt": 1234567890,
-    "completedAt": 1234567894,
-    "durationMs": 1120
+    "runId": "tr-abc123",
+    "status": "running",
+    "outcome": "unknown",
+    "outcomeCounts": { "passed": 0, "failed": 0, "unknown": 1 },
+    "unknownCodes": ["not_reported"],
+    "steps": [],
+    "totalSteps": 0,
+    "startedAt": 1234567890
   }
 }
 ```
 
-### Failed Workflow Response
+The envelope's `success` says the route answered; the run's verdict is
+`outcome`. A run is three-state: `passed`, `failed` or `unknown`, and only
+`passed` is a pass. `status` is the run's lifecycle; `outcome` is whether it
+showed anything held.
+
+### In-page run shape (SDK engine)
+
+A workflow run by the SDK's own engine in the page — for example
+`useUIBridge().runWorkflow(id)` — answers the finished run with one result per
+step. Its `outcome` is the fold of its steps' outcomes: any `failed` step makes
+it `failed`; else any `unknown` step makes it `unknown`; else it is `passed`. A
+run with no steps is `unknown` with `unknownCodes: ["no_results"]` — never a
+pass. An `assert` step with an empty `expectedState` (`{}`) is `unknown`
+(`no_expectation`), one run while nothing is registered is `unknown`
+(`producer_not_run`), and one with no `expectedState` at all is a malformed
+step and fails.
 
 ```json
 {
-  "success": true,
-  "data": {
-    "workflowId": "login-flow",
-    "runId": "run-abc124",
-    "status": "failed",
-    "steps": [
-      {
-        "stepId": "enter-email",
-        "stepType": "action",
-        "success": true,
-        "durationMs": 150,
-        "timestamp": 1234567890
-      },
-      {
-        "stepId": "enter-password",
-        "stepType": "action",
-        "success": false,
-        "error": "Element not found",
-        "durationMs": 50,
-        "timestamp": 1234567891
-      }
-    ],
-    "totalSteps": 4,
-    "success": false,
-    "error": "Element not found",
-    "startedAt": 1234567890,
-    "completedAt": 1234567891,
-    "durationMs": 200
-  }
+  "workflowId": "login-flow",
+  "runId": "run-abc123",
+  "status": "completed",
+  "outcome": "passed",
+  "outcomeCounts": { "passed": 4, "failed": 0, "unknown": 0 },
+  "unknownCodes": [],
+  "steps": [
+    {
+      "stepId": "enter-email",
+      "stepType": "element-action",
+      "outcome": "passed",
+      "durationMs": 150,
+      "timestamp": 1234567890
+    },
+    {
+      "stepId": "enter-password",
+      "stepType": "element-action",
+      "outcome": "passed",
+      "durationMs": 120,
+      "timestamp": 1234567891
+    },
+    {
+      "stepId": "submit",
+      "stepType": "element-action",
+      "outcome": "passed",
+      "durationMs": 50,
+      "timestamp": 1234567892
+    },
+    {
+      "stepId": "wait-dashboard",
+      "stepType": "wait",
+      "outcome": "passed",
+      "durationMs": 800,
+      "timestamp": 1234567893
+    }
+  ],
+  "totalSteps": 4,
+  "startedAt": 1234567890,
+  "completedAt": 1234567894,
+  "durationMs": 1120
+}
+```
+
+### Failed in-page run
+
+A failed step stops the run. Every step it left unrun is still recorded, as
+`unknown` with `code: "not_attempted_by_policy"`, so the run answers one result
+per step.
+
+```json
+{
+  "workflowId": "login-flow",
+  "runId": "run-abc124",
+  "status": "failed",
+  "outcome": "failed",
+  "outcomeCounts": { "passed": 1, "failed": 1, "unknown": 2 },
+  "unknownCodes": ["not_attempted_by_policy"],
+  "steps": [
+    {
+      "stepId": "enter-email",
+      "stepType": "element-action",
+      "outcome": "passed",
+      "durationMs": 150,
+      "timestamp": 1234567890
+    },
+    {
+      "stepId": "enter-password",
+      "stepType": "element-action",
+      "outcome": "failed",
+      "error": "Element not found",
+      "durationMs": 50,
+      "timestamp": 1234567891
+    },
+    {
+      "stepId": "submit",
+      "stepType": "element-action",
+      "outcome": "unknown",
+      "code": "not_attempted_by_policy",
+      "unknownDetail": "Step submit was not attempted: step enter-password failed",
+      "durationMs": 0,
+      "timestamp": 1234567891
+    },
+    {
+      "stepId": "wait-dashboard",
+      "stepType": "wait",
+      "outcome": "unknown",
+      "code": "not_attempted_by_policy",
+      "unknownDetail": "Step wait-dashboard was not attempted: step enter-password failed",
+      "durationMs": 0,
+      "timestamp": 1234567891
+    }
+  ],
+  "totalSteps": 4,
+  "error": "Element not found",
+  "startedAt": 1234567890,
+  "completedAt": 1234567891,
+  "durationMs": 200
 }
 ```
 
@@ -204,7 +271,10 @@ POST /control/workflow/:id/run
 GET /control/workflow/:runId/status
 ```
 
-Get status of a running or completed workflow.
+Get status of a running or finished workflow run. On the SDK servers the
+answer carries the run's verdict beside its lifecycle `status`. The runner
+reports no per-step verdicts here, so `outcomeCounts` counts the run's one
+run-level verdict.
 
 **Response:**
 
@@ -215,6 +285,9 @@ Get status of a running or completed workflow.
     "workflowId": "checkout-flow",
     "runId": "run-xyz789",
     "status": "running",
+    "outcome": "unknown",
+    "outcomeCounts": { "passed": 0, "failed": 0, "unknown": 1 },
+    "unknownCodes": ["not_reported"],
     "steps": [...],
     "currentStep": 3,
     "totalSteps": 6,
@@ -224,15 +297,31 @@ Get status of a running or completed workflow.
 }
 ```
 
+A run reads `passed` only once it has finished (`completed`) and reported
+`outcome: "passed"`. A still-running, queued or cancelled run is `unknown`, and
+a failed one `failed`.
+
+:::note Runner-proxied runs read unknown for now
+
+The runner's run status carries no `outcome` today, so every run proxied to it
+— this route, and the WebSocket `executeWorkflow` that waits on it — reads
+`unknown(not_reported)` even when the run passed. That is deliberate: a run
+that reports no verdict is not a pass. It changes when the runner reports
+`outcome`.
+
+:::
+
 ### Status Values
 
-| Status      | Description           |
-| ----------- | --------------------- |
-| `pending`   | Not yet started       |
-| `running`   | Currently executing   |
-| `completed` | Successfully finished |
-| `failed`    | Failed with error     |
-| `cancelled` | Manually cancelled    |
+`status` is the run's lifecycle, not its verdict — read `outcome` for that.
+
+| Status      | Description                              |
+| ----------- | ---------------------------------------- |
+| `pending`   | Not yet started                          |
+| `running`   | Currently executing                      |
+| `completed` | Finished (see `outcome` for the verdict) |
+| `failed`    | Failed with error                        |
+| `cancelled` | Manually cancelled                       |
 
 ## Examples
 

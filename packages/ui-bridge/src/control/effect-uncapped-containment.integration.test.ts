@@ -181,7 +181,8 @@ describe('effect containment is uncapped', () => {
         signatureRegistry: lookup,
       });
       const res = await engine.run('wf-bulk');
-      expect(res.success).toBe(true);
+      // Every step passed; the run's own outcome is capped by the composition.
+      expect(res.steps.every((s) => s.outcome === 'passed')).toBe(true);
       return res.compositionVerification;
     }
 

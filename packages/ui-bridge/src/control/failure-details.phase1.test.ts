@@ -118,7 +118,7 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
     registry.registerWorkflow(wf);
 
     const run = await engine.run('wf-fail');
-    const failed = run.steps.find((s) => !s.success);
+    const failed = run.steps.find((s) => s.outcome === 'failed');
     expect(failed, 'expected a failed step').toBeDefined();
     expect(typeof failed?.error).toBe('string'); // prose retained (goal #3)
     expectValidFailureDetails(failed?.failureDetails);
@@ -147,9 +147,17 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
     try {
       const run = await engine.run('wf-refused-element');
       expect(run.status).toBe('failed');
-      expect(run.steps).toHaveLength(1);
-      const [step] = run.steps;
-      expect(step.success).toBe(false);
+      // The run stops at the refusal: the step after it is not attempted,
+      // and is recorded so (one result per step, plan 2026-11-07 Phase 2).
+      expect(run.steps).toHaveLength(2);
+      const [step, after] = run.steps;
+      expect(after).toMatchObject({
+        stepId: 'after',
+        outcome: 'unknown',
+        code: 'not_attempted_by_policy',
+      });
+      expect(run.outcome).toBe('failed');
+      expect(step.outcome).toBe('failed');
       expect(step.error).toContain('type was not dispatched');
       expect(run.error).toBe(step.error);
       expectValidFailureDetails(step.failureDetails);
@@ -173,7 +181,7 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
     const run = await engine.run('wf-refused-component');
     expect(run.status).toBe('failed');
     const [step] = run.steps;
-    expect(step.success).toBe(false);
+    expect(step.outcome).toBe('failed');
     expect(typeof step.error).toBe('string');
     expect(run.error).toBe(step.error);
     expectValidFailureDetails(step.failureDetails);
@@ -199,7 +207,7 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
       const run = await silentEngine.run('wf-silent-executor');
       expect(run.status).toBe('failed');
       const [step] = run.steps;
-      expect(step.success).toBe(false);
+      expect(step.outcome).toBe('failed');
       expect(step.error).toContain('not an action response');
       expectValidFailureDetails(step.failureDetails);
       expect(step.failureDetails?.errorCode).toBe('UB-ACTION-FAILED');
@@ -228,7 +236,7 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
       const run = await bareEngine.run('wf-bare-fail');
       expect(run.status).toBe('failed');
       const [step] = run.steps;
-      expect(step.success).toBe(false);
+      expect(step.outcome).toBe('failed');
       expect(step.error).toBe('nope');
       expect(run.error).toBe(step.error);
       expectValidFailureDetails(step.failureDetails);
@@ -274,7 +282,7 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
     try {
       const run = await returningEngine.run('wf-returned-fail');
       const [step] = run.steps;
-      expect(step.success).toBe(false);
+      expect(step.outcome).toBe('failed');
       expect(step.error).toBe(error);
       expect(run.error).toBe(error);
       expect(step.failureDetails?.errorCode).toBe(code);
@@ -306,7 +314,7 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
     const run = await returningEngine.run('wf-returned-component');
     const [step] = run.steps;
     expect(run.status).toBe('failed');
-    expect(step.success).toBe(false);
+    expect(step.outcome).toBe('failed');
     expect(step.error).toBe('Component c not found');
     expect(step.failureDetails?.errorCode).toBe('UB-ELEM-NOT-FOUND');
     expect(step.failureDetails?.context).toMatchObject({
@@ -323,7 +331,7 @@ describe('Phase 1 — WorkflowStepResult.failureDetails', () => {
     };
     registry.registerWorkflow(wf);
     const run = await engine.run('wf-wait');
-    const failed = run.steps.find((s) => !s.success);
+    const failed = run.steps.find((s) => s.outcome === 'failed');
     expect(failed).toBeDefined();
     expectValidFailureDetails(failed?.failureDetails);
   });

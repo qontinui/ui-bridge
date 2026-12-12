@@ -3218,7 +3218,8 @@ export type WSServerMessageType =
   | 'event'
   | 'response'
   | 'error'
-  | 'workflowProgress';
+  | 'workflowProgress'
+  | 'workflowStarted';
 
 /**
  * Base WebSocket message structure
@@ -3345,6 +3346,14 @@ export interface WSExecuteWorkflowMessage extends WSMessageBase {
     workflowId: string;
     params?: Record<string, unknown>;
     streamProgress?: boolean;
+    /**
+     * Longest wait, in ms, for the run's final verdict before the server
+     * answers it `unknown(not_reported)`. Defaults to the server's option
+     * (`DEFAULT_WORKFLOW_VERDICT_TIMEOUT_MS`, 25 s, unless configured). Read
+     * only when a finite number `>= 0`, clamped to the server's
+     * `maxTimeoutMs` (`DEFAULT_WORKFLOW_VERDICT_MAX_TIMEOUT_MS`, 10 min).
+     */
+    timeoutMs?: number;
   };
 }
 
@@ -3504,6 +3513,21 @@ export interface WSErrorMessage extends WSMessageBase {
 }
 
 /**
+ * Server message: the workflow an `executeWorkflow` request started is
+ * running on the runner, with its id. Sent once, before the server waits for
+ * the run's final verdict, so a client that gives up waiting still knows the
+ * run it started (`UIBridgeRequestError.runId`).
+ */
+export interface WSWorkflowStartedMessage extends WSMessageBase {
+  type: 'workflowStarted';
+  requestId: string;
+  payload: {
+    workflowId: string;
+    runId: string;
+  };
+}
+
+/**
  * Server message: Workflow progress update
  */
 export interface WSWorkflowProgressMessage extends WSMessageBase {
@@ -3534,7 +3558,8 @@ export type WSServerMessage =
   | WSEventMessage
   | WSResponseMessage
   | WSErrorMessage
-  | WSWorkflowProgressMessage;
+  | WSWorkflowProgressMessage
+  | WSWorkflowStartedMessage;
 
 /**
  * WebSocket connection state

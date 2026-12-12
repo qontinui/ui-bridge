@@ -85,7 +85,7 @@ describe('DefaultWorkflowEngine — D3 workflow composition', () => {
 
     const res = await engine.run('wf-two-step');
 
-    expect(res.success).toBe(true);
+    expect(res.outcome).toBe('passed');
     expect(res.compositionVerification).toBeDefined();
     expect(res.compositionVerification?.outcome).toBe('Confirmed');
     // The composed prediction unioned both reveals.
@@ -147,7 +147,9 @@ describe('DefaultWorkflowEngine — D3 workflow composition', () => {
 
     const res = await engine.run('wf-drift');
 
-    expect(res.success).toBe(true);
+    // Every step passed, but the engine saw the whole run drift: the run fails.
+    expect(res.steps.every((s) => s.outcome === 'passed')).toBe(true);
+    expect(res.outcome).toBe('failed');
     // Steps are [click btn-a, custom inject, click btn-b]. Each verified click
     // is still Confirmed individually (its own reveal appeared in its own
     // window; the injected element appeared OUTSIDE both click windows, in the
@@ -201,7 +203,7 @@ describe('DefaultWorkflowEngine — D3 workflow composition', () => {
 
     const res = await engine.run('wf-drift-div');
 
-    expect(res.success).toBe(true);
+    expect(res.outcome).toBe('failed');
     expect(res.compositionVerification?.outcome).toBe('Surprise');
     expect(res.compositionVerification?.containment.observedSubsetPredicted).toBe(false);
     expect(res.compositionVerification && 'outOfScope' in res.compositionVerification).toBe(false);
@@ -219,13 +221,13 @@ describe('DefaultWorkflowEngine — D3 workflow composition', () => {
 
     const res = await engine.run('wf-two-step');
 
-    expect(res.success).toBe(true);
+    expect(res.outcome).toBe('passed');
     expect(res.compositionVerification).toBeUndefined();
     expect(res.steps[0].effectVerification).toBeUndefined();
     expect(res.steps[1].effectVerification).toBeUndefined();
     // Baseline shape preserved.
     expect(res.totalSteps).toBe(2);
-    expect(res.steps.every((s) => s.success)).toBe(true);
+    expect(res.steps.every((s) => s.outcome === 'passed')).toBe(true);
   });
 
   it('setEffectCompositionEnabled toggles composition at runtime', async () => {
@@ -274,7 +276,7 @@ describe('DefaultWorkflowEngine — D3 workflow composition', () => {
 
     const res = await engine.run('wf-custom');
 
-    expect(res.success).toBe(true);
+    expect(res.outcome).toBe('passed');
     expect(res.compositionVerification).toBeUndefined();
   });
 });

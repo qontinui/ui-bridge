@@ -18,6 +18,11 @@ import type {
   WSResponseMessage,
   WSErrorMessage,
 } from '@qontinui/ui-bridge';
+import {
+  awaitWorkflowVerdict,
+  resolveWorkflowVerdictWait,
+  type AwaitWorkflowVerdictOptions,
+} from '@qontinui/ui-bridge/control';
 
 /**
  * WebSocket-like interface for compatibility
@@ -70,6 +75,10 @@ export class UIBridgeWSHandler {
   private clients = new Map<string, ConnectedClient>();
   private verbose: boolean;
   private log: (message: string) => void;
+  /** How `executeWorkflow` waits for a run's final verdict. */
+  private workflowVerdict: AwaitWorkflowVerdictOptions;
+  /** Each client's in-flight `executeWorkflow` waits, abandoned when it disconnects. */
+  private workflowWaits = new Map<string, Set<AbortController>>();
 
   /**
    * `handlers` may be partial, as the engine's `UIBridgeWSHandler` accepts: a
@@ -78,11 +87,21 @@ export class UIBridgeWSHandler {
    */
   constructor(
     handlers: Partial<UIBridgeServerHandlers>,
-    options: { verbose?: boolean; log?: (message: string) => void } = {}
+    options: {
+      verbose?: boolean;
+      log?: (message: string) => void;
+      /**
+       * How `executeWorkflow` waits for a run's final verdict (defaults:
+       * `DEFAULT_WORKFLOW_VERDICT_TIMEOUT_MS`, `DEFAULT_WORKFLOW_VERDICT_POLL_MS`
+       * from `@qontinui/ui-bridge/control`); a message's own `timeoutMs` wins.
+       */
+      workflowVerdict?: AwaitWorkflowVerdictOptions;
+    } = {}
   ) {
     this.handlers = handlers;
     this.verbose = options.verbose ?? false;
     this.log = options.log ?? console.log;
+    this.workflowVerdict = options.workflowVerdict ?? {};
   }
 
   /**
@@ -165,10 +184,27 @@ export class UIBridgeWSHandler {
       }
     }
     this.clients.delete(clientId);
+    // Stop waiting on verdicts nobody is left to receive.
+    for (const wait of this.workflowWaits.get(clientId) ?? []) wait.abort();
+    this.workflowWaits.delete(clientId);
 
     if (this.verbose) {
       this.log(`[WS] Client disconnected: ${clientId}`);
     }
+  }
+
+  /** Remember a client's in-flight `executeWorkflow` wait, so a disconnect can abandon it. */
+  private trackWait(clientId: string, wait: AbortController): void {
+    const waits = this.workflowWaits.get(clientId) ?? new Set<AbortController>();
+    waits.add(wait);
+    this.workflowWaits.set(clientId, waits);
+  }
+
+  private untrackWait(clientId: string, wait: AbortController): void {
+    const waits = this.workflowWaits.get(clientId);
+    if (!waits) return;
+    waits.delete(wait);
+    if (waits.size === 0) this.workflowWaits.delete(clientId);
   }
 
   /**
@@ -466,7 +502,7 @@ export class UIBridgeWSHandler {
     clientId: string,
     message: WSClientMessage & { type: 'executeWorkflow' }
   ): Promise<void> {
-    const { workflowId, params } = message.payload;
+    const { workflowId, params, timeoutMs } = message.payload;
 
     // Note: Progress streaming would need to be added to the handlers interface
     // For now, we just run the workflow without progress callbacks
@@ -480,9 +516,44 @@ export class UIBridgeWSHandler {
       );
       return;
     }
-    const result = await this.handlers.runWorkflow(workflowId, { params });
-
-    this.sendResponse(clientId, message.id, result.success, result.data, result.error);
+    // `runWorkflow` only STARTS the run; the command answers its FINAL
+    // verdict (only `passed` succeeds), polling `getWorkflowStatus` until the
+    // run is terminal or the wait times out (`awaitWorkflowVerdict`). The
+    // wait is counted from here, BEFORE the start, so the start's latency is
+    // inside it; a client that disconnects abandons it. The answer's `data`
+    // is the run, so the caller keeps its `runId` either way.
+    const startedAt = Date.now();
+    const abandon = new AbortController();
+    this.trackWait(clientId, abandon);
+    let answer: Awaited<ReturnType<typeof awaitWorkflowVerdict>>;
+    try {
+      const start = await this.handlers.runWorkflow(workflowId, { params });
+      // Called through `this.handlers`, never detached: a handlers object
+      // may be a class instance whose method reads `this`.
+      const getStatus = this.handlers.getWorkflowStatus
+        ? (runId: string) => this.handlers.getWorkflowStatus!(runId)
+        : undefined;
+      answer = await awaitWorkflowVerdict(start, getStatus, {
+        // The client's `timeoutMs` only as a finite, non-negative number,
+        // clamped to the server's ceiling.
+        ...resolveWorkflowVerdictWait(timeoutMs, this.workflowVerdict),
+        startedAt,
+        signal: abandon.signal,
+        // Announce the run before waiting on it, so a client that gives up
+        // first still knows which run it started.
+        onStarted: (runId) =>
+          this.sendToClient(clientId, {
+            id: generateId(),
+            type: 'workflowStarted',
+            timestamp: Date.now(),
+            requestId: message.id,
+            payload: { workflowId, runId },
+          }),
+      });
+    } finally {
+      this.untrackWait(clientId, abandon);
+    }
+    this.sendResponse(clientId, message.id, answer.success, answer.data, answer.error);
   }
 
   /**

@@ -16,7 +16,7 @@ import type {
   ActionRequest,
   ActionResponse,
 } from './types';
-import type { ComponentActionRequest } from '../control/types';
+import type { ComponentActionRequest, WorkflowRunResponse } from '../control/types';
 
 /**
  * Generate unique message ID
@@ -28,6 +28,39 @@ function generateId(): string {
 /**
  * WebSocket client for UI Bridge
  */
+/**
+ * A request the server answered `success: false`. `data` is what the server
+ * sent beside the failure — for `executeWorkflow`, the run itself — and
+ * `runId` is that run's id when it has one, so a caller that sees the run
+ * fail or time out still knows which run it started.
+ */
+export class UIBridgeRequestError extends Error {
+  readonly data?: unknown;
+  readonly runId?: string;
+
+  constructor(message: string, data?: unknown) {
+    super(message);
+    this.name = 'UIBridgeRequestError';
+    if (data !== undefined) this.data = data;
+    if (typeof data === 'object' && data !== null && 'runId' in data) {
+      const { runId } = data;
+      if (typeof runId === 'string' && runId) this.runId = runId;
+    }
+  }
+}
+
+/** How much longer than the server's verdict wait the client waits for its answer. */
+export const WORKFLOW_ANSWER_GRACE_MS = 5_000;
+/**
+ * The server's default verdict wait (`DEFAULT_WORKFLOW_VERDICT_TIMEOUT_MS`).
+ * A server configured to wait longer needs the caller to pass `timeoutMs`;
+ * if the client gives up first it still rejects with the run's id, which the
+ * server announces (`workflowStarted`) before it waits.
+ */
+const DEFAULT_WORKFLOW_WAIT_MS = 25_000;
+/** The longest delay `setTimeout` honours; anything larger fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 export class UIBridgeWSClient {
   private ws: WebSocket | null = null;
   private config: Required<WSClientConfig>;
@@ -36,6 +69,8 @@ export class UIBridgeWSClient {
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  /** Run ids a server announced (`workflowStarted`) for in-flight `executeWorkflow` requests. */
+  private startedRuns = new Map<string, string>();
   private pendingRequests = new Map<
     string,
     {
@@ -387,7 +422,12 @@ export class UIBridgeWSClient {
   }
 
   /**
-   * Execute workflow with optional progress streaming
+   * Execute a workflow and wait for its FINAL verdict, with optional progress
+   * streaming. Resolves with the run only when its `outcome` is `passed`; a
+   * failed, unknown or timed-out run rejects with a
+   * {@link UIBridgeRequestError} whose `data` is the run and `runId` its id.
+   * `options.timeoutMs` is how long the server waits for the verdict (its own
+   * default, 25 s, when omitted); the client waits that long plus 5 s.
    */
   async executeWorkflow(
     workflowId: string,
@@ -396,8 +436,9 @@ export class UIBridgeWSClient {
       currentStep: number;
       totalSteps: number;
       step: { id: string; status: string };
-    }) => void
-  ): Promise<{ success: boolean; results: unknown[] }> {
+    }) => void,
+    options?: { timeoutMs?: number }
+  ): Promise<WorkflowRunResponse> {
     const id = generateId();
 
     // Set up progress listener if provided
@@ -416,16 +457,55 @@ export class UIBridgeWSClient {
         }
       : undefined;
 
-    const response = await this.sendRequest<{ success: boolean; results: unknown[] }>(
-      {
-        id,
-        type: 'executeWorkflow',
-        timestamp: Date.now(),
-        payload: { workflowId, params, streamProgress: !!onProgress },
-      },
-      progressHandler
-    );
+    const timeoutMs = options?.timeoutMs;
+    const wait =
+      typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs >= 0
+        ? timeoutMs
+        : DEFAULT_WORKFLOW_WAIT_MS;
+    let response: WorkflowRunResponse;
+    try {
+      response = await this.sendRequest<WorkflowRunResponse>(
+        {
+          id,
+          type: 'executeWorkflow',
+          timestamp: Date.now(),
+          payload: {
+            workflowId,
+            params,
+            streamProgress: !!onProgress,
+            ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+          },
+        },
+        progressHandler,
+        wait + WORKFLOW_ANSWER_GRACE_MS
+      );
+    } catch (error) {
+      // The client gave up (or the request failed) without the run in hand:
+      // name the run the server announced, if it announced one.
+      // Any error that does not already name its run gets the announced one —
+      // a `UIBridgeRequestError` with no `runId` (an error frame) included.
+      const runId = this.startedRuns.get(id);
+      if (runId && !(error instanceof UIBridgeRequestError && error.runId)) {
+        const data =
+          error instanceof UIBridgeRequestError && typeof error.data === 'object' && error.data
+            ? { ...error.data, runId, workflowId }
+            : { runId, workflowId };
+        throw new UIBridgeRequestError(
+          `${error instanceof Error ? error.message : String(error)} [run ${runId}]`,
+          data
+        );
+      }
+      throw error;
+    } finally {
+      this.startedRuns.delete(id);
+    }
 
+    // Only a run whose outcome passed resolves. A server that predates the
+    // verdict wait answers the START (`success: true`) — that is not a pass.
+    if (response?.outcome !== 'passed') {
+      const outcome = typeof response?.outcome === 'string' ? response.outcome : 'missing';
+      throw new UIBridgeRequestError(`workflow outcome ${outcome}`, response);
+    }
     return response;
   }
 
@@ -526,6 +606,17 @@ export class UIBridgeWSClient {
       case 'workflowProgress':
         // Handled by progress callback in executeWorkflow
         break;
+
+      case 'workflowStarted': {
+        // Remembered so an `executeWorkflow` that times out or errors still
+        // names its run — only for a request still pending, and only a
+        // string id (a late or malformed announcement is dropped).
+        const runId: unknown = message.payload?.runId;
+        if (this.pendingRequests.has(message.requestId) && typeof runId === 'string' && runId) {
+          this.startedRuns.set(message.requestId, runId);
+        }
+        break;
+      }
     }
   }
 
@@ -540,7 +631,9 @@ export class UIBridgeWSClient {
       if (message.payload.success) {
         pending.resolve(message.payload.data);
       } else {
-        pending.reject(new Error(message.payload.error || 'Request failed'));
+        pending.reject(
+          new UIBridgeRequestError(message.payload.error || 'Request failed', message.payload.data)
+        );
       }
     }
   }
@@ -596,7 +689,8 @@ export class UIBridgeWSClient {
 
   private sendRequest<T>(
     message: WSClientMessage,
-    progressHandler?: (message: WSServerMessage) => void
+    progressHandler?: (message: WSServerMessage) => void,
+    timeoutMs = 30000
   ): Promise<T> {
     return new Promise((resolve, reject) => {
       if (!this.ws || this.state !== 'connected') {
@@ -604,10 +698,13 @@ export class UIBridgeWSClient {
         return;
       }
 
-      const timeout = setTimeout(() => {
-        this.pendingRequests.delete(message.id);
-        reject(new Error('Request timeout'));
-      }, 30000);
+      const timeout = setTimeout(
+        () => {
+          this.pendingRequests.delete(message.id);
+          reject(new Error('Request timeout'));
+        },
+        Math.min(Math.max(Number.isFinite(timeoutMs) ? timeoutMs : MAX_TIMER_MS, 0), MAX_TIMER_MS)
+      );
 
       this.pendingRequests.set(message.id, {
         resolve: resolve as (value: unknown) => void,

@@ -6,11 +6,15 @@
  * its ref attaches in, and registered again, in the commit that changes it,
  * when another object replaces it (a `key` change, a conditional, a child
  * swapping its element, or R3F rebuilding the instance). Its row goes when the
- * component unmounts, or when its object detaches and nothing takes its place:
- * a detach is heard in a microtask, after the commit that made it, because in
- * a commit that gives an element a new callback ref (an inline one, on every
- * commit of its owner) React calls the old one with `null` (or its cleanup)
- * and attaches the new one with the same object: that pair registers nothing.
+ * component unmounts, or when its object detaches and nothing takes its place,
+ * and only the row of the registration the hook made goes: each registration
+ * carries an `owner` of its own, so an entity another registration has since
+ * put under the id (another `useSceneEntity`, or a glTF walk, even on the same
+ * object) stays registered. A detach is heard in a microtask, after the
+ * commit that made it, because in a commit that gives an element a new
+ * callback ref (an inline one, on every commit of its owner) React calls the
+ * old one with `null` (or its cleanup) and attaches the new one with the same
+ * object: that pair registers nothing.
  * `ref.current` is always the live object, so `useFrame` can animate through
  * it. Each action's `effect` and `paramSchema` are required by the type: an
  * action with no declared safety class would resolve to unknown, and one with
@@ -18,9 +22,10 @@
  *
  * `state` is the entity's domain state, read from the app state the component
  * renders from (plan 2026-12-06 D12). A commit that changes it updates the row
- * in place, never re-registering it.
+ * in place, never re-registering it, and only while the id still holds the
+ * hook's own registration.
  */
-import { useLayoutEffect, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { Object3D } from 'three';
 import type { SceneEntityAction, SceneEntityState } from '../types';
 import { useSceneRuntime } from './SceneBridge';
@@ -64,6 +69,11 @@ export function useSceneEntity<T extends Object3D = Object3D>({
   // object on every commit.
   const [cell] = useState(() => objectRefCell<T>());
   const runtime = useSceneRuntime();
+  // The `owner` of the registration the follow listener holds. Set before each
+  // registration runs, so a registration that throws after the runtime stored
+  // its record is still removed by the listener or its stop; cleared when the
+  // listener removes it or its stop runs; the state effect reads it too.
+  const heldRef = useRef<object | null>(null);
 
   // What this component's last commit rendered. The registration reads its
   // state, and each action's schema and handler, from here and never from a
@@ -94,11 +104,14 @@ export function useSceneEntity<T extends Object3D = Object3D>({
   // joins the registration's dependencies.
   const stateKey = valueKey(state);
 
-  // Registers the object under the ref, then follows it: the listener
-  // unregisters the object it stood on and registers the one that replaced
-  // it, under the same id, and the stop unregisters the object it stands on.
-  // Given that object, the runtime removes nothing once another entity has
-  // registered the id. A changed declaration runs the effect again.
+  // Registers the object under the ref, then follows it: the listener removes
+  // the registration it made for the object it stood on and registers the one
+  // that replaced it, under the same id, and the stop removes the registration
+  // it made for the object it stands on. Each registration carries an `owner`
+  // of its own, and a removal runs only while `entityHeldBy(id, owner)`
+  // answers true, so it never takes an entity another registration made under
+  // the id, even on the same object. A changed declaration runs the effect
+  // again.
   useLayoutEffect(() => {
     if (!runtime) return;
     // The fifth slot is only the schema's key; the schema itself is read
@@ -107,11 +120,17 @@ export function useSceneEntity<T extends Object3D = Object3D>({
       [string, string | null, string | null, SceneEntityAction['effect'], unknown]
     >;
     const register = (object: T): void => {
+      const owner = {};
+      // Held before the call: removal and state writes are gated on
+      // `entityHeldBy(id, owner)`, so holding an owner whose registration
+      // never stored a record is harmless.
+      heldRef.current = owner;
       runtime.registerEntity({
         id,
         kind,
         label,
         object,
+        owner,
         state: committed.state,
         ...(gpuDriven ? { gpuDriven: true } : {}),
         actions: declared.map(([actionId, actionLabel, description, effect]) => ({
@@ -135,20 +154,25 @@ export function useSceneEntity<T extends Object3D = Object3D>({
       });
     };
     return cell.follow((next, previous) => {
-      if (previous) runtime.unregisterEntity(id, previous);
+      const mine = heldRef.current;
+      if (previous && mine) {
+        heldRef.current = null;
+        // The check and the removal run with nothing between them.
+        if (runtime.entityHeldBy(id, mine)) runtime.unregisterEntity(id);
+      }
       if (next) register(next);
     });
   }, [runtime, id, kind, label, gpuDriven, shape, committed, cell]);
 
-  // A changed state only updates the row (D12), and only while the id holds
-  // the live object: `setEntityState` changes nothing once another entity has
-  // registered the id. A new object needs no run here, because its
-  // registration carries the committed state.
+  // A changed state only updates the row (D12), and only the registration this
+  // hook holds, while the id still holds it: once another registration has
+  // taken the id, even on the same object, nothing is written. A new object
+  // needs no run here, because its registration carries the committed state.
   useLayoutEffect(() => {
-    const live = cell.ref.current;
-    if (!runtime || !live) return;
-    runtime.setEntityState(id, committed.state, live);
-  }, [runtime, id, stateKey, committed, cell]);
+    const mine = heldRef.current;
+    if (!runtime || !mine) return;
+    if (runtime.entityHeldBy(id, mine)) runtime.setEntityState(id, committed.state);
+  }, [runtime, id, stateKey, committed]);
 
   return cell.ref;
 }
