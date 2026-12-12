@@ -4,10 +4,10 @@
  * when another registration takes its id on the same object, the hook's stop
  * leaves that registration's row, and its state changes do not reach it.
  */
-import { useLayoutEffect } from 'react';
+import { Component, useLayoutEffect, type ReactNode } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, type Object3D } from 'three';
-import type { UIBridgeRegistry } from '@qontinui/ui-bridge';
+import { UIBridgeRegistry } from '@qontinui/ui-bridge';
 import { mount, type Mounted } from '../test-support/mount';
 import { Cam, CaptureRuntime } from '../test-support/scene-parts';
 import { SceneBridge } from '../react/SceneBridge';
@@ -17,6 +17,23 @@ import type { SceneRuntime } from './scene-runtime';
 import type { SceneEntityState } from '../types';
 
 let mounted: Mounted[] = [];
+
+/** Catches a child's throw, so the scene around it stays mounted. */
+class Boundary extends Component<
+  { children: ReactNode; onError: (error: unknown) => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: unknown) {
+    this.props.onError(error);
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 afterEach(async () => {
   for (const m of mounted) await m.renderer.unmount();
@@ -202,5 +219,48 @@ describe('useSceneEntity removes and updates only its own registration', () => {
     await s.update({ first: false, second: true, asset: false });
     expect(s.read()).toEqual({ label: 'Second x', object: true, registration: 'declared' });
     expect(s.m.scene().entities.map((e) => e.id)).toEqual(['x']);
+  });
+  it('removes the entity its registration stored before that registration threw, when the hook stops', async () => {
+    // A core onEvent hook is not isolated, so its throw escapes registerEntity
+    // after the runtime has stored the record.
+    let armed = false;
+    const registry = new UIBridgeRegistry({
+      onEvent: (event) => {
+        if (!armed || event.type !== 'element:registered') return;
+        throw new Error('onEvent boom');
+      },
+    } as ConstructorParameters<typeof UIBridgeRegistry>[0]);
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const a = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    const b = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+    const caught: unknown[] = [];
+    const tree = (reg: UIBridgeRegistry, object: Mesh) => (
+      <>
+        <Cam position={[0, 0, 6]} />
+        <SceneBridge id="city" registry={reg}>
+          <CaptureRuntime into={runtime} />
+          <primitive object={a} />
+          <primitive object={b} />
+          <Boundary onError={(e) => caught.push(e)}>
+            <EntityOn object={object} label="Thrown x" />
+          </Boundary>
+        </SceneBridge>
+      </>
+    );
+    const m = await mount((reg) => tree(reg, a), { registry });
+    mounted.push(m);
+    const rt = () => runtime.current as SceneRuntime;
+    expect(rt().entityInfo('x')?.object).toBe(a);
+    armed = true;
+    try {
+      // The ref moves to b; its registration stores b's record, then throws,
+      // and the boundary unmounts the hook.
+      await m.renderer.update(tree(m.registry, b));
+    } finally {
+      armed = false;
+    }
+    expect(caught.map((e) => (e as Error).message)).toContain('onEvent boom');
+    expect(rt().entityInfo('x')).toBeNull();
+    expect(m.registry.getElement('scene:city:x')).toBeUndefined();
   });
 });
