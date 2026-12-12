@@ -733,7 +733,16 @@ export async function launchHeadlessTab(
       ...(deviceScaleFactor !== undefined ? { deviceScaleFactor } : {}),
       ...(colorScheme !== undefined ? { colorScheme } : {}),
       userAgent,
-      ...(storageStateSeed ? { storageState: storageStateSeed as never } : {}),
+      ...(storageStateSeed
+        ? {
+            // type-boundary: the seed is file JSON (readStorageStateFile checks only
+            // that `cookies`/`origins` are arrays); Playwright validates the rest.
+            storageState: storageStateSeed as Exclude<
+              BrowserContextOptions['storageState'],
+              string | undefined
+            >,
+          }
+        : {}),
       ...(recordHar !== undefined ? { recordHar } : {}),
       ...(videoOptions !== undefined ? { recordVideo: videoOptions } : {}),
       ...(serviceWorkers !== undefined ? { serviceWorkers } : {}),

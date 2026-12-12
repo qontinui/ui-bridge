@@ -148,12 +148,12 @@ function setParents(root: TSESTree.Node): void {
       if (Array.isArray(value)) {
         for (const child of value) {
           if (child && typeof child === 'object' && 'type' in child) {
-            (child as TSESTree.Node).parent = node as never;
+            (child as TSESTree.Node).parent = node;
             visit(child as TSESTree.Node);
           }
         }
       } else if (value && typeof value === 'object' && 'type' in (value as object)) {
-        (value as TSESTree.Node).parent = node as never;
+        (value as TSESTree.Node).parent = node;
         visit(value as TSESTree.Node);
       }
     }
