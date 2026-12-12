@@ -613,7 +613,7 @@ describe('useGltfEntities: a registration that takes a walked id', () => {
     const declared = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
     r.registerEntity({ id: 'plot-1', kind: 'k', label: 'Declared', object: declared });
     expect(first.objects.has('plot-1')).toBe(false);
-    r.unregisterEntity('plot-1', declared);
+    r.unregisterEntity('plot-1');
     // A walk under another assetId registers plot-1, an authored id, on the same node.
     const second = registerGltfEntities(r, root, { assetId: 'village' });
     expect(second.entityIds).toContain('plot-1');

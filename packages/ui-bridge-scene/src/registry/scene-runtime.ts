@@ -166,8 +166,9 @@ export interface EntityRegistration {
    * `entityHeldBy(id, owner)` before it removes the id, so it removes only an
    * entity it registered. Another registration under the same id, even with
    * the same object, carries its own `owner` or none. `useGltfEntities`
-   * registers each walk's entities under one new owner, and its cleanup
-   * removes only what that owner still holds.
+   * registers each walk's entities under one new owner, and `useSceneEntity`
+   * each object its ref holds under a new owner of its own; the cleanup of
+   * each removes only what its owner still holds.
    */
   owner?: object;
 }
@@ -183,12 +184,10 @@ interface EntityRecord extends Omit<EntityRegistration, 'state'> {
    * id, say), and a change of its state writes `enabled` onto the row only
    * while the row carries it. A registration of the same entity id in this
    * runtime replaces the record itself, and the cleanups of the package's two
-   * registering hooks check what the id holds before they remove it.
-   * `useSceneEntity`'s passes
-   * `unregisterEntity` the object it registered, and with it
-   * `unregisterEntity` removes nothing while the id holds another object;
-   * `useGltfEntities`' calls `unregisterEntity(id)` only while
-   * `entityHeldBy(id, owner)` answers true for its walk's `owner`.
+   * registering hooks check what the id holds before they remove it: each
+   * calls `unregisterEntity(id)` only while `entityHeldBy(id, owner)` answers
+   * true for the `owner` it registered with (one per `useSceneEntity`
+   * registration, one per `useGltfEntities` walk).
    */
   geometry: () => GeometryReading;
 }
@@ -508,15 +507,12 @@ export class SceneRuntime implements MountedScene {
    * them. The call that finds the id held once they have calls the callbacks
    * of the holders it removed and throws without registering its entity, and
    * the id stays with the holder registered last; inside a callback, that
-   * throw is logged. The cleanups
-   * of the package's two registering hooks check what the id holds before
-   * they remove it. `useSceneEntity`'s
-   * passes `unregisterEntity` the object it registered, and with it
-   * `unregisterEntity` removes nothing while the id holds another object;
-   * `useGltfEntities`' calls `unregisterEntity(id)` only while
-   * `entityHeldBy(id, owner)` answers true for its walk's `owner`.
-   * `useSceneEntity`'s state effect passes `setEntityState` the same object,
-   * which then changes nothing while the id holds another.
+   * throw is logged. The cleanups of the package's two registering hooks
+   * check what the id holds before they remove it: each calls
+   * `unregisterEntity(id)` only while `entityHeldBy(id, owner)` answers true
+   * for the `owner` it registered with (one per `useSceneEntity`
+   * registration, one per `useGltfEntities` walk). `useSceneEntity`'s state
+   * effect calls `setEntityState` only while the same check answers true.
    */
   registerEntity(entity: EntityRegistration): string {
     const episode = this.replacing.get(entity.id) ?? { calls: 0, replaced: 0 };
@@ -649,16 +645,16 @@ export class SceneRuntime implements MountedScene {
    * `enabled` goes to the row through core's state overlay, while that row is
    * the one the entity registered (see `applyEnabled`), and `values` are
    * served by the next snapshot's scenes block. `undefined` clears it, and the
-   * row reads enabled again. Given `object`, the object the caller registered
-   * under `id`, it changes nothing while `id` holds another object: the state
-   * of a registration that has since been replaced is not the replacing
-   * entity's. Returns `false` when it changed nothing, because no such entity
-   * is registered or `id` holds another object.
+   * row reads enabled again. It writes onto whatever entity `id` holds: code
+   * that registered an entity calls it only while `entityHeldBy(id, owner)`
+   * answers true for the `owner` it registered with, because the state of a
+   * registration that has since been replaced, even by one on the same
+   * object, is not the replacing entity's. Returns `false` when it changed
+   * nothing, because no such entity is registered.
    */
-  setEntityState(id: string, state: SceneEntityState | undefined, object?: Object3D): boolean {
+  setEntityState(id: string, state: SceneEntityState | undefined): boolean {
     const record = this.entities.get(id);
     if (!record) return false;
-    if (object !== undefined && record.object !== object) return false;
     if (state) record.stored = storeEntityState(state);
     else delete record.stored;
     this.applyEnabled(record);
@@ -682,17 +678,16 @@ export class SceneRuntime implements MountedScene {
   }
 
   /**
-   * Remove an entity and its element row. Given `object`, the object the caller
-   * registered under `id`, it removes nothing while `id` holds another object:
-   * a registration that has since replaced the caller's is not the caller's to
-   * remove. Without `object` it removes whatever `id` holds. When other
-   * entities are registered with the same object, `entityOf` answers the last
-   * registered of them from then on.
+   * Remove an entity and its element row: whatever entity `id` holds. Code
+   * that registered an entity calls it only while `entityHeldBy(id, owner)`
+   * answers true for the `owner` it registered with, because a registration
+   * that has since replaced the caller's, even one on the same object, is not
+   * the caller's to remove. When other entities are registered with the same
+   * object, `entityOf` answers the last registered of them from then on.
    */
-  unregisterEntity(id: string, object?: Object3D): void {
+  unregisterEntity(id: string): void {
     const record = this.entities.get(id);
     if (!record) return;
-    if (object !== undefined && record.object !== object) return;
     this.entities.delete(id);
     if (this.byObject.get(record.object) === id) {
       // `entities` iterates in registration order (a re-registration moves to
