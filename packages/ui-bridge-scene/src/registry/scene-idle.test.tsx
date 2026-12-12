@@ -788,25 +788,32 @@ describe('the scene idle signal', () => {
     });
   }
 
-  it('a cleanup that removes nothing, its id holding another object, leaves the signal idle', async () => {
+  it('a cleanup that removes nothing, its id held under another owner, leaves the signal idle', async () => {
     const s = runningScene();
-    const replaced = new Mesh();
-    const holder = new Mesh();
+    const object = new Mesh();
+    const [o1, o2] = [{}, {}];
+    // A cleanup as the package's registering hooks run theirs: it removes the
+    // id only while the id is held under the owner it registered with.
+    const cleanup = (owner: object) => {
+      if (s.runtime.entityHeldBy('a', owner)) s.runtime.unregisterEntity('a');
+    };
     vi.useFakeTimers();
-    s.runtime.registerEntity({ id: 'a', kind: 'box', label: 'A', object: replaced });
-    s.runtime.registerEntity({ id: 'a', kind: 'box', label: 'A', object: holder });
+    s.runtime.registerEntity({ id: 'a', kind: 'box', label: 'A', object, owner: o1 });
+    s.runtime.registerEntity({ id: 'a', kind: 'box', label: 'A', object, owner: o2 });
     vi.advanceTimersByTime(SCENE_QUIET_MS);
     expect(await s.signal()).toMatchObject({ idle: true, entitySetSettled: true });
     const transitions: boolean[] = [];
     s.registry.getIdleSignals()[0]?.onTransition((idle) => transitions.push(idle));
 
-    // The replaced registration's cleanup: `a` holds another object now.
-    s.runtime.unregisterEntity('a', replaced);
+    // The replaced registration's cleanup: `a` is held under `o2` now.
+    cleanup(o1);
+    expect(s.runtime.hasEntity('a')).toBe(true);
     expect(await s.signal()).toMatchObject({ idle: true, entitySetSettled: true });
     expect(transitions).toEqual([]);
 
     // The cleanup of the registration `a` holds does remove it.
-    s.runtime.unregisterEntity('a', holder);
+    cleanup(o2);
+    expect(s.runtime.hasEntity('a')).toBe(false);
     expect(await s.signal()).toMatchObject({ idle: false, entitySetSettled: false });
     expect(transitions).toEqual([false]);
   });
