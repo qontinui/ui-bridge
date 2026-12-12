@@ -229,7 +229,7 @@ describe('useSceneEntity removes and updates only its own registration', () => {
         if (!armed || event.type !== 'element:registered') return;
         throw new Error('onEvent boom');
       },
-    } as ConstructorParameters<typeof UIBridgeRegistry>[0]);
+    });
     const runtime: { current: SceneRuntime | null } = { current: null };
     const a = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
     const b = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
