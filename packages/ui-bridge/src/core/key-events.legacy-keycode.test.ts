@@ -287,13 +287,16 @@ describe('call site 3 — the relay sendKeys arm', () => {
     expect(legacyTriple(downs[0])).toEqual({ keyCode: 13, which: 13, charCode: 0 });
   });
 
-  it('legacy string arm carries code AND the legacy triple', async () => {
+  // The relay's string arm (`keys: 'hi'`, typed character by character) is
+  // gone: a string `keys` is refused on both doors. The same characters sent
+  // as key names in an array take the array arm, which must carry the triple.
+  it('key-name array arm carries code AND the legacy triple', async () => {
     const downs: KeyboardEvent[] = [];
     const presses: KeyboardEvent[] = [];
     host.addEventListener('keydown', (e) => downs.push(e));
     host.addEventListener('keypress', (e) => presses.push(e));
 
-    const res = await act({ action: 'sendKeys', params: { keys: 'hi' } });
+    const res = await act({ action: 'sendKeys', params: { keys: ['h', 'i'] } });
     expect(
       readField(res, 'success'),
       `relay sendKeys failed: ${String(readField(res, 'error'))}`

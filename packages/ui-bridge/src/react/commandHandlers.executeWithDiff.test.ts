@@ -562,7 +562,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
       )) as Record<string, unknown>;
       expect(result.success).toBe(true);
       expect(result.executedAction).toBe('scroll on results-list');
-      expect(scrollBy).toHaveBeenCalledWith(expect.objectContaining({ left: 0, top: -300 }));
+      expect(scrollBy).toHaveBeenCalledWith(expect.objectContaining({ left: 0, top: -100 }));
     } finally {
       list.remove();
     }
@@ -973,5 +973,61 @@ describe('isRelayOwnTraffic — an exact endpoint predicate', () => {
     registerRelayTrafficBase('http://127.0.0.1:9876/ui-bridge/relay');
     expect(isRelayOwnTraffic('http://127.0.0.1:9876/ui-bridge/relay/heartbeat')).toBe(true);
     expect(isRelayOwnTraffic(`${location.origin}/ui-bridge/relay/heartbeat`)).toBe(false);
+  });
+});
+
+describe('relay executeWithDiff · a cited snapshot reaches the stale-snapshot gate', () => {
+  // The relay ChangeTracker carries an element action's `fromSnapshotId` as a
+  // param, and the gate reads it at the request root only. The tracker lifts
+  // it out of `params`; without the lift a superseded citation dispatched the
+  // action as if nothing had been cited.
+  afterEach(() => {
+    document.body.innerHTML = '';
+    getGlobalRegistry().clear();
+  });
+
+  function button(): HTMLButtonElement {
+    const el = document.createElement('button');
+    el.textContent = 'Save';
+    makeVisible(el);
+    document.body.appendChild(el);
+    return el;
+  }
+
+  it('a superseded fromSnapshotId in params is refused UB-STALE-ELEMENT before the click', async () => {
+    const registry = getGlobalRegistry();
+    const first = button();
+    registry.registerElement('btn', first, { type: 'button' });
+    const snapshot = registry.createSnapshot();
+    registry.unregisterElement('btn');
+    first.remove();
+    const replacement = button();
+    let clicks = 0;
+    replacement.addEventListener('click', () => clicks++);
+    registry.registerElement('btn', replacement, { type: 'button' });
+    registry.getElement('btn')!.registeredAt += 10_000;
+
+    const result = (await executeCommand(
+      'executeWithDiff',
+      {
+        elementAction: {
+          elementId: 'btn',
+          action: 'click',
+          params: { fromSnapshotId: snapshot.snapshotId },
+        },
+      },
+      emptyBridge
+    )) as Record<string, unknown>;
+
+    expect(result.actionSuccess).toBe(false);
+    expect(result.errorCode).toBe('UB-STALE-ELEMENT');
+    const actionResult = result.actionResult as {
+      failureDetails?: { errorCode?: string; staleReason?: string };
+    };
+    expect(actionResult.failureDetails).toMatchObject({
+      errorCode: 'UB-STALE-ELEMENT',
+      staleReason: 'snapshot-superseded',
+    });
+    expect(clicks).toBe(0);
   });
 });

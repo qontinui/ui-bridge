@@ -105,3 +105,61 @@ describe('direct executeWithDiff · a failed action is an OUTER failure', () => 
     expect((result.data as ActionDiffResult).actionSuccess).toBe(false);
   });
 });
+
+describe('direct executeWithDiff · a cited snapshot reaches the stale-snapshot gate', () => {
+  // An element action's `fromSnapshotId` travels in `params` on a
+  // ChangeTracker request, and the executor's gate reads it at the request
+  // root only. ChangeTracker lifts it to the root, so this transport refuses
+  // a superseded citation as the relay does; it used to click.
+  let registry: UIBridgeRegistry;
+  let handlers: ReturnType<typeof createHandlers>;
+
+  beforeEach(() => {
+    registry = new UIBridgeRegistry();
+    handlers = createHandlers(registry, new DefaultActionExecutor(registry));
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+    registry.clear();
+  });
+
+  function button(): HTMLButtonElement {
+    const el = document.createElement('button');
+    el.textContent = 'Save';
+    // jsdom has no layout: stub `offsetParent` so the visibility gate passes.
+    Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
+    document.body.appendChild(el);
+    return el;
+  }
+
+  it('a superseded fromSnapshotId in params is refused UB-STALE-ELEMENT before the click', async () => {
+    const first = button();
+    registry.registerElement('btn', first, { type: 'button' });
+    const snapshot = registry.createSnapshot();
+    registry.unregisterElement('btn');
+    first.remove();
+    const replacement = button();
+    let clicks = 0;
+    replacement.addEventListener('click', () => clicks++);
+    registry.registerElement('btn', replacement, { type: 'button' });
+    registry.getElement('btn')!.registeredAt += 10_000;
+
+    const result = await handlers.executeWithDiff!({
+      elementAction: {
+        elementId: 'btn',
+        action: 'click',
+        params: { fromSnapshotId: snapshot.snapshotId },
+      },
+      ...FAST,
+    });
+
+    const data = result.data as ActionDiffResult;
+    expect(data.actionSuccess).toBe(false);
+    expect(
+      (data.actionResult as { failureDetails?: { errorCode?: string; staleReason?: string } })
+        .failureDetails
+    ).toMatchObject({ errorCode: 'UB-STALE-ELEMENT', staleReason: 'snapshot-superseded' });
+    expect(clicks).toBe(0);
+  });
+});
