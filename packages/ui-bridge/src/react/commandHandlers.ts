@@ -6495,9 +6495,9 @@ export async function executeCommand(
       const detector = await getIdleDetector();
       if (!detector) return noIdleDetector();
       const { targets, ...opts } = payload as { targets: unknown[]; [k: string]: unknown };
-      // type-boundary: targets is unvalidated wire JSON from the command payload. waitFor does not
-      // check it: an unknown signal name is skipped and an entry that is neither a string nor
-      // { indicator } throws inside the poll. Typing it needs a payload validator (out of scope).
+      // type-boundary: targets is unvalidated wire JSON from the command payload, and waitFor does
+      // not validate it: depending on its shape a malformed entry is skipped, reads idle, or rejects
+      // the wait. Typing it needs a payload validator (out of scope).
       if (detector.waitFor) return detector.waitFor(targets as WaitTarget[], opts);
       return idleDetectorLacks('waitFor', 'the targets are idle');
     }
