@@ -1751,6 +1751,13 @@ export function createRelayHandlers(
       // folded into is refused here, with the code and message both SDK doors
       // answer it with, rather than relayed for the tab to refuse.
       const reading = request ? elementActionParams(request) : undefined;
+      // Echoed under `data` on each refusal below, as the HTTP route echoes it
+      // on its own pre-check refusal (`server/handlers.ts`).
+      const requestId =
+        typeof (request as { requestId?: unknown } | undefined)?.requestId === 'string'
+          ? (request as { requestId: string }).requestId
+          : undefined;
+      const echo = requestId !== undefined ? { requestId } : {};
       if (reading && !reading.ok) {
         return {
           success: false,
@@ -1758,6 +1765,7 @@ export function createRelayHandlers(
           code: reading.code as APIResponse['code'],
           data: {
             field: 'params',
+            ...echo,
           } as unknown as import('../control').ControlActionResponse,
           httpStatus: 400,
           timestamp: Date.now(),
@@ -1778,6 +1786,7 @@ export function createRelayHandlers(
               code: 'WRONG_TYPE_PARAM' as APIResponse['code'],
               data: {
                 hint: { provided: ['value'], required: ['text'] },
+                ...echo,
               } as unknown as import('../control').ControlActionResponse,
               httpStatus: 400,
               timestamp: Date.now(),
@@ -1789,6 +1798,7 @@ export function createRelayHandlers(
             code: 'MISSING_PARAM' as APIResponse['code'],
             data: {
               required: ['text'],
+              ...echo,
             } as unknown as import('../control').ControlActionResponse,
             httpStatus: 400,
             timestamp: Date.now(),

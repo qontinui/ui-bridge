@@ -97,12 +97,12 @@ export interface TypeApplyOptions {
   /** Empty a text field before appending (`clear: true`). */
   clearFirst: boolean;
   /**
-   * Milliseconds between characters (`delay`). Above 0, a text field is
-   * written one character at a time, each with its full event sequence, with
-   * this wait between them. A date, time or colour `<input>` is written whole
-   * and ignores it. Anything but a finite number above 0 waits not at all.
+   * Milliseconds between characters, as `readTypeDelay` (`./type-delay`) read
+   * `delay`. Above 0, a text field is written one character at a time, each
+   * with its full event sequence, with this wait between them. A date, time
+   * or colour `<input>` is written whole and ignores it.
    */
-  delay?: unknown;
+  delayMs: number;
 }
 
 /**
@@ -122,10 +122,8 @@ export function typeArm(
   const whole = formattedValueInput(control) !== null;
   return {
     ok: true,
-    apply: async (text, { clearFirst, delay }) => {
-      const perCharacterMs =
-        typeof delay === 'number' && Number.isFinite(delay) && delay > 0 ? delay : 0;
-      if (whole || perCharacterMs === 0 || text.length <= 1) {
+    apply: async (text, { clearFirst, delayMs }) => {
+      if (whole || delayMs <= 0 || text.length <= 1) {
         applyValueMutation(control, {
           value: text,
           mode: whole ? 'replace' : clearFirst ? 'clear-then-append' : 'append',
@@ -136,7 +134,7 @@ export function typeArm(
       // One character at a time, by code point, so a surrogate pair is never split.
       const characters = Array.from(text);
       for (let i = 0; i < characters.length; i++) {
-        if (i > 0) await sleep(perCharacterMs);
+        if (i > 0) await sleep(delayMs);
         applyValueMutation(control, {
           value: characters[i] ?? '',
           mode: i === 0 && clearFirst ? 'clear-then-append' : 'append',
