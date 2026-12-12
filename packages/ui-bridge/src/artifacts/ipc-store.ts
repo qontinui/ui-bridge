@@ -85,11 +85,11 @@ function toRunnerRow(artifact: ResultArtifact): RunnerArtifactRow {
 function fromRunnerRow(row: unknown): ResultArtifact | null {
   if (typeof row !== 'object' || row === null) return null;
   const r = row as Partial<RunnerArtifactRow>;
-  const parse = (json: unknown): Record<string, unknown> | null => {
+  const parse = (json: unknown): object | null => {
     if (typeof json !== 'string') return null;
     try {
       const v: unknown = JSON.parse(json);
-      return typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : null;
+      return typeof v === 'object' && v !== null ? v : null;
     } catch {
       return null;
     }
@@ -101,12 +101,24 @@ function fromRunnerRow(row: unknown): ResultArtifact | null {
   if (typeof r.artifactId !== 'string' || typeof r.createdAt !== 'string') return null;
   return {
     artifactId: r.artifactId,
-    source: source as unknown as ResultArtifact['source'],
-    result: result as unknown as ResultArtifact['result'],
-    environment: environment as unknown as ResultArtifact['environment'],
+    source: source as ResultArtifact['source'],
+    result: result as ResultArtifact['result'],
+    environment: environment as ResultArtifact['environment'],
     createdAt: r.createdAt,
     immutable: true,
   };
+}
+
+/**
+ * Whether an invoke rejection is the runner's own "no such artifact" answer
+ * for this id. Tauri rejects a `Result<_, String>` command with the bare
+ * string; match it exactly, because Tauri's own rejections (an absent plugin,
+ * an unknown command, an ACL denial) also say "not found" and must propagate
+ * rather than read as an absent artifact.
+ */
+function isRunnerNotFound(err: unknown, artifactId: string): boolean {
+  const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : '';
+  return msg === `Artifact '${artifactId}' not found`;
 }
 
 export class IpcArtifactStore implements ArtifactStore {
@@ -128,7 +140,16 @@ export class IpcArtifactStore implements ArtifactStore {
 
   async get(artifactId: string): Promise<ResultArtifact | null> {
     if (this.invoke) {
-      const row = await this.invoke('plugin:ui-bridge|get_artifact', { artifactId });
+      let row: unknown;
+      try {
+        row = await this.invoke('plugin:ui-bridge|get_artifact', { artifactId });
+      } catch (err) {
+        // The runner answers a missing id with an error, not a null row; the
+        // store contract is null for "no such artifact". Anything else is a
+        // real failure and propagates.
+        if (isRunnerNotFound(err, artifactId)) return null;
+        throw err;
+      }
       return fromRunnerRow(row);
     }
     return this.fallback.get(artifactId);
@@ -147,17 +168,24 @@ export class IpcArtifactStore implements ArtifactStore {
     };
     const want = query.limit ? (query.offset ?? 0) + query.limit : Infinity;
     const matching: ResultArtifact[] = [];
+    const seen = new Set<string>();
     for (let offset = 0; matching.length < want; offset += RUNNER_PAGE) {
       const rows = (await this.invoke('plugin:ui-bridge|query_artifacts', {
         query: { ...runnerQuery, limit: RUNNER_PAGE, offset },
       })) as unknown[];
       for (const row of rows) {
         const artifact = fromRunnerRow(row);
-        if (artifact && matchesArtifactQuery(artifact, query)) matching.push(artifact);
+        // OFFSET paging over a newest-first order can hand the same row back
+        // on the next page when a save lands mid-loop; count each id once.
+        if (!artifact || seen.has(artifact.artifactId)) continue;
+        seen.add(artifact.artifactId);
+        if (matchesArtifactQuery(artifact, query)) matching.push(artifact);
       }
-      // A short page is the last one. Rows inserted while paging can shift a
-      // row across a page boundary (the order is newest first); that window is
-      // accepted rather than read as completeness.
+      // A short page is the last one. A row saved while paging shifts older
+      // rows down a page (the duplicates are dropped above). Rows can still be
+      // missed: the runner orders by created_at alone, so rows sharing a
+      // timestamp may reorder between page requests, and a row stamped before
+      // rows already read can commit after them.
       if (rows.length < RUNNER_PAGE) break;
     }
     return pageArtifacts(matching, query);
@@ -165,16 +193,36 @@ export class IpcArtifactStore implements ArtifactStore {
 
   async verify(artifactId: string): Promise<boolean> {
     if (this.invoke) {
-      const result = await this.invoke('plugin:ui-bridge|verify_artifact', { artifactId });
-      return result as boolean;
+      // The runner answers { valid, computedHash, artifactId }, and rejects a
+      // missing id the way get_artifact does — which, like the in-memory
+      // store, is not a valid artifact.
+      let result: { valid?: unknown } | null;
+      try {
+        result = (await this.invoke('plugin:ui-bridge|verify_artifact', { artifactId })) as {
+          valid?: unknown;
+        } | null;
+      } catch (err) {
+        if (isRunnerNotFound(err, artifactId)) return false;
+        throw err;
+      }
+      if (typeof result?.valid !== 'boolean') {
+        throw new Error('verify_artifact answered without a boolean valid');
+      }
+      return result.valid;
     }
     return this.fallback.verify(artifactId);
   }
 
   async count(): Promise<number> {
     if (this.invoke) {
-      const result = await this.invoke('plugin:ui-bridge|count_artifacts', {});
-      return result as number;
+      // The runner answers { count }.
+      const result = (await this.invoke('plugin:ui-bridge|count_artifacts', {})) as {
+        count?: unknown;
+      } | null;
+      if (typeof result?.count !== 'number') {
+        throw new Error('count_artifacts answered without a numeric count');
+      }
+      return result.count;
     }
     return this.fallback.count();
   }

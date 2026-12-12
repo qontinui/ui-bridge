@@ -152,7 +152,22 @@ describe('MemoryArtifactStore', () => {
             return null;
           }
           if (cmd === 'plugin:ui-bridge|get_artifact') {
-            return rows.find((r) => r.artifactId === args?.artifactId) ?? null;
+            const found = rows.find((r) => r.artifactId === args?.artifactId);
+            // Tauri rejects a Result<_, String> command with the bare string.
+            if (!found) return Promise.reject(`Artifact '${String(args?.artifactId)}' not found`);
+            return found;
+          }
+          if (cmd === 'plugin:ui-bridge|verify_artifact') {
+            const found = rows.some((r) => r.artifactId === args?.artifactId);
+            if (!found) return Promise.reject(`Artifact '${String(args?.artifactId)}' not found`);
+            return {
+              valid: args?.artifactId !== 'tampered',
+              computedHash: 'x',
+              artifactId: args?.artifactId,
+            };
+          }
+          if (cmd === 'plugin:ui-bridge|count_artifacts') {
+            return { count: rows.length };
           }
           if (cmd === 'plugin:ui-bridge|query_artifacts') {
             const q = (args?.query ?? {}) as { specId?: string; limit?: number; offset?: number };
@@ -177,6 +192,73 @@ describe('MemoryArtifactStore', () => {
           await ipc.save(a);
           expect(rows[0]).toMatchObject({ artifactId: 'u', passed: null });
           expect(await ipc.get('u')).toEqual(a);
+          expect(await ipc.get('missing')).toBeNull();
+          expect(await ipc.verify('missing')).toBe(false);
+          expect(await ipc.verify('u')).toBe(true);
+          await ipc.save(makeArtifact({ artifactId: 'tampered' }));
+          expect(await ipc.verify('tampered')).toBe(false);
+          expect(await ipc.count()).toBe(2);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
+
+      it('a Tauri rejection that is not the runner not-found answer propagates', async () => {
+        const invoke = vi.fn(async () => Promise.reject('plugin ui-bridge not found'));
+        vi.stubGlobal('__TAURI__', { core: { invoke } });
+        try {
+          const ipc = new IpcArtifactStore();
+          await expect(ipc.get('x')).rejects.toBe('plugin ui-bridge not found');
+          await expect(ipc.verify('x')).rejects.toBe('plugin ui-bridge not found');
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
+
+      it('verify and count refuse an answer of the wrong shape; not-found matches only this id', async () => {
+        const answers: Record<string, unknown> = {
+          'plugin:ui-bridge|verify_artifact': { valid: 'yes' },
+          'plugin:ui-bridge|count_artifacts': { count: '3' },
+        };
+        const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+          if (cmd === 'plugin:ui-bridge|get_artifact') {
+            // An Error-shaped rejection for this id, a bare string for another.
+            if (args?.artifactId === 'a') throw new Error("Artifact 'a' not found");
+            return Promise.reject("Artifact 'other' not found");
+          }
+          return answers[cmd];
+        });
+        vi.stubGlobal('__TAURI__', { core: { invoke } });
+        try {
+          const ipc = new IpcArtifactStore();
+          await expect(ipc.verify('a')).rejects.toThrow('without a boolean valid');
+          await expect(ipc.count()).rejects.toThrow('without a numeric count');
+          expect(await ipc.get('a')).toBeNull();
+          await expect(ipc.get('b')).rejects.toBe("Artifact 'other' not found");
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
+
+      it('a row handed back again on the next page (a save landed mid-loop) is counted once', async () => {
+        const toRow = (id: string) => ({
+          artifactId: id,
+          sourceJson: JSON.stringify({ triggeredBy: 'manual' }),
+          resultJson: JSON.stringify(runResult('failed')),
+          environmentJson: JSON.stringify({ timestamp: 0, sdkVersion: '1' }),
+          createdAt: new Date().toISOString(),
+          passed: false,
+        });
+        const page1 = Array.from({ length: 500 }, (_, i) => toRow(`r${i}`));
+        const page2 = [toRow('r499'), toRow('r500')];
+        const invoke = vi.fn(async (_cmd: string, args?: Record<string, unknown>) =>
+          (args?.query as { offset?: number }).offset ? page2 : page1
+        );
+        vi.stubGlobal('__TAURI__', { core: { invoke } });
+        try {
+          const found = await new IpcArtifactStore().query({ outcome: 'failed' });
+          expect(found).toHaveLength(501);
+          expect(new Set(found.map((a) => a.artifactId)).size).toBe(501);
         } finally {
           vi.unstubAllGlobals();
         }
