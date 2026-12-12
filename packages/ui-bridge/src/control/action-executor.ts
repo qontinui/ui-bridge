@@ -3358,7 +3358,11 @@ export class DefaultActionExecutor implements ActionExecutor {
     // `clear`), or written whole into a date, time or colour input.
     // A `delay` it could not wait with, or whose waits add up past an
     // action's budget, is refused before anything is written, on both doors.
-    const delay = readTypeDelay(options.delay, options.text);
+    // A date, time or colour input is written whole and never reads `delay`,
+    // so it is not checked there.
+    const delay = arm.writesWhole
+      ? ({ ok: true, delayMs: 0 } as const)
+      : readTypeDelay(options.delay, options.text);
     if (!delay.ok) throw new ActionValidationError(delay.message);
     await arm.apply(options.text, { clearFirst: options.clear === true, delayMs: delay.delayMs });
   }

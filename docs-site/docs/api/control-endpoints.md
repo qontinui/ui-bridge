@@ -230,19 +230,23 @@ lists them in `failureDetails.context.fields`.
 | --- | --- | --- |
 | `action`, `params`, `waitOptions`, `fromSnapshotId` | read | read |
 | `requestId` | echoed on every answer | echoed on every answer |
-| `windowLabel` | refused (the runner's control route resolves it and does not forward it) | refused |
+| `windowLabel` | `''` or the default `'main'`: runs as a bare call; any other label refused (this door serves one window; send a window label to the runner's control route, which resolves the window) | the same |
 | `retryOptions` | refused (no door retries an element action) | refused |
 | `captureAfter` | honoured by this HTTP route, around the executor; refused by the bare executor | refused |
-| `waitAfter` | read with an idle detector (this HTTP route wires one), refused without | refused |
+| `waitAfter` | read with an idle detector (this HTTP route wires one), refused without; a shape no wait reads is refused | refused |
 | `waitAfterTimeout`, `waitAfterMinStable` | read with `waitAfter`; nothing without it | nothing without `waitAfter` |
 | `verifyEffect`, `includeResolutionAlternates` | read | refused |
 
 A field asks when it carries any value but `null` (`0`, `''` and `{}` ask), except
 the flags `captureAfter`, `verifyEffect` and `includeResolutionAlternates`,
-which ask only when `true`.
+which ask only when `true`, and `windowLabel`, where `''` and `'main'` ask for no
+particular window. A `waitAfter` is `'idle'` or another signal name, a non-empty
+array of signal names, or `{ "indicator": "<CSS selector>" }`; any other shape
+(`0`, `true`, `{}`) is refused by name on both doors before the action runs.
 
 Both doors check a request in one order, and answer the first defect: its
-`params`, then its request fields, then `waitOptions`, then its verb.
+`params`, then its request fields, then `waitOptions`, then its verb, then the
+freshness of a snapshot it cites, all before the element is resolved.
 
 **Response:**
 
@@ -397,7 +401,8 @@ written at once. A date, time or colour `<input>` is written whole, its value
 replaced, and ignores `delay`. Every write fires the full event sequence: no
 param turns the events off. A `delay` that is not a finite number, 0 or more, or
 whose waits between the characters add up past 29000 ms, is refused with
-`UB-ACTION-FAILED` before anything is written. A `type` with no `text` string is refused, on the
+`UB-ACTION-FAILED` before anything is written; a date, time or colour input
+never reads `delay`, and does not check it. A `type` with no `text` string is refused, on the
 HTTP executor and the React relay alike, with
 `Type action requires a 'text' string parameter (the characters to type into the field).`,
 followed by a hint when a string `value` was sent in its place. The server
