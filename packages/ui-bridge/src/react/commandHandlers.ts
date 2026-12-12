@@ -75,8 +75,8 @@ import {
   SELECT_VALUE_REQUIRED_MESSAGE,
   SEND_KEYS_KEYS_REQUIRED_MESSAGE,
   SET_VALUE_REQUIRED_MESSAGE,
-  typeTextRequiredMessage,
 } from '../control/action-executor';
+import { typeTextRequiredMessage } from '../control/type-text-message';
 import {
   MAX_ACTION_WAIT_TIMEOUT_MS,
   actionAcceptsAsEnabled,
@@ -144,7 +144,12 @@ import {
 } from '../core/geometry-element';
 import { performDragSequence } from '../control/drag-sequence';
 import { elementActionParams } from '../control/element-action-params';
-import { pageScrollContainer, pageViewportContext } from '../control/page-scroll-container';
+import { unhonouredRelayRequestFields } from './relay-request-fields';
+import {
+  findScrollContainer,
+  pageScrollContainer,
+  pageViewportContext,
+} from '../control/page-scroll-container';
 import {
   NO_SCROLL_EFFECT,
   scrollIntoViewVerified,
@@ -1920,12 +1925,19 @@ class ElementActionRun {
   waitDurationMs: number | undefined;
 }
 
-/** `answer` with the run's wait duration on it, as the executor reports it. */
-function withWaitDuration(answer: unknown, run: ElementActionRun): unknown {
-  if (run.waitDurationMs === undefined || answer === null || typeof answer !== 'object') {
-    return answer;
-  }
-  return { ...answer, waitDurationMs: run.waitDurationMs };
+/**
+ * `answer` with what the executor reports on every answer: the run's wait
+ * duration, and the request's `requestId` when it is a string.
+ */
+function withRunFields(answer: unknown, run: ElementActionRun, requestId: unknown): unknown {
+  if (answer === null || typeof answer !== 'object') return answer;
+  const echoed = typeof requestId === 'string';
+  if (run.waitDurationMs === undefined && !echoed) return answer;
+  return {
+    ...answer,
+    ...(run.waitDurationMs !== undefined ? { waitDurationMs: run.waitDurationMs } : {}),
+    ...(echoed ? { requestId } : {}),
+  };
 }
 
 export async function executeCommand(
@@ -1947,7 +1959,12 @@ export async function executeCommand(
         getGlobalRegistry(),
         parsed.id,
         parsed.request.action,
-        async () => withWaitDuration(await executeCommand(action, payload, bridge, run), run)
+        async () =>
+          withRunFields(
+            await executeCommand(action, payload, bridge, run),
+            run,
+            parsed.request.requestId
+          )
       );
     }
   }
@@ -2331,8 +2348,44 @@ export async function executeCommand(
       // Every arm below reads `params` only: the request's `params` with its
       // flat root fields folded in, the same way as on the HTTP executor
       // (`../control/element-action-params`). A new object, so the caller's
-      // request is never written to.
-      const request = { ...parsed.request, params: elementActionParams(parsed.request) };
+      // request is never written to. A `params` the root fields cannot be
+      // folded into is refused, with the executor's code and message.
+      const paramsReading = elementActionParams(parsed.request);
+      if (!paramsReading.ok) {
+        const failure = createActionFailure(
+          id,
+          'UB-VALIDATION-ERROR',
+          paramsReading.message,
+          startTime
+        );
+        return {
+          ...failure,
+          code: paramsReading.code,
+          failureDetails: {
+            ...failure.failureDetails,
+            context: { action: parsed.request.action, field: 'params' },
+          },
+        };
+      }
+      const request = { ...parsed.request, params: paramsReading.params };
+      // A request field this door cannot honour is refused by name, never
+      // dropped (`./relay-request-fields`).
+      const unhonoured = unhonouredRelayRequestFields(parsed.request);
+      if (unhonoured) {
+        const failure = createActionFailure(
+          id,
+          'UB-VALIDATION-ERROR',
+          unhonoured.message,
+          startTime
+        );
+        return {
+          ...failure,
+          failureDetails: {
+            ...failure.failureDetails,
+            context: { action: parsed.request.action, fields: unhonoured.fields },
+          },
+        };
+      }
       // `waitOptions` is checked here, before anything reads it: the request's
       // fields reach this case as sent, and the shared wait takes a typed value.
       const waitOptionsReading = readWaitOptions(parsed.request.waitOptions, {
@@ -2569,6 +2622,9 @@ export async function executeCommand(
       // reports the release on that response — failure responses included.
       let forcedHover: ForcedHoverActionReport | undefined;
       let heldRelease: ForcedPseudoReleaseReport | undefined;
+      // A drag's sequence warning, answered as `result: { warning }`, where the
+      // executor answers its `performDrag` result.
+      let dragWarning: string | undefined;
       let relayDispatched = true;
       let releaseSettled = false;
       const refuse = <T>(failure: T): T => {
@@ -2742,38 +2798,11 @@ export async function executeCommand(
                 }
               | undefined;
             const behavior = scrollParams?.smooth ? ('smooth' as const) : ('auto' as const);
-            // The nearest scroll container, the element itself included —
-            // the same walk as `DefaultActionExecutor.findScrollableElement`.
-            let scrollTarget: HTMLElement = dom;
-            let foundContainer = false;
-            let p: HTMLElement | null = dom;
-            while (p && p !== document.body) {
-              const st = getComputedStyle(p);
-              if (
-                (st.overflowY === 'auto' ||
-                  st.overflowY === 'scroll' ||
-                  st.overflowX === 'auto' ||
-                  st.overflowX === 'scroll') &&
-                (p.scrollHeight > p.clientHeight || p.scrollWidth > p.clientWidth)
-              ) {
-                scrollTarget = p;
-                foundContainer = true;
-                break;
-              }
-              p = p.parentElement;
-            }
-            // No scrollable ancestor and the page overflows (or the target is
-            // the page itself): scroll the page's own scroll container. That
-            // is the body only where it really scrolls itself — never merely
-            // because its content overflows it (see `pageScrollContainer`).
-            if (
-              !foundContainer &&
-              (dom === document.documentElement ||
-                dom === document.body ||
-                document.body.scrollHeight > document.body.clientHeight)
-            ) {
-              scrollTarget = pageScrollContainer();
-            }
+            // The nearest scroll container, the element itself included,
+            // else the page's: the one rule both doors read
+            // (`findScrollContainer`). This door used to keep the element
+            // itself when nothing scrolled it and the page did not overflow.
+            const scrollTarget = findScrollContainer(dom);
             const before = {
               scrollTop: scrollTarget.scrollTop,
               scrollLeft: scrollTarget.scrollLeft,
@@ -2885,7 +2914,11 @@ export async function executeCommand(
               );
             // Cleared first only on `clear === true`, as on the executor: a
             // truthy `"true"` or `1` used to clear here and append there.
-            arm.apply(text, request.params?.clear === true);
+            // `delay` is read by the shared arm, as there.
+            await arm.apply(text, {
+              clearFirst: request.params?.clear === true,
+              delay: request.params?.delay,
+            });
             break;
           }
           case 'clear': {
@@ -3121,7 +3154,7 @@ export async function executeCommand(
             // no-oped here while the HTTP executor drove it. It now runs the
             // shared sequence; `html5` defaults ON to keep emitting the
             // HTML5 events this path always sent.
-            await performDragSequence(
+            const dragOutcome = await performDragSequence(
               dom as HTMLElement,
               { ...dragOptions, html5: dragOptions.html5 ?? true },
               (t) => {
@@ -3133,6 +3166,7 @@ export async function executeCommand(
                 return t.selector ? document.querySelector<HTMLElement>(t.selector) : null;
               }
             );
+            dragWarning = dragOutcome.warning;
             break;
           }
           default: {
@@ -3196,6 +3230,9 @@ export async function executeCommand(
         // `hover` / `hoverClick` / `unhover`, and a write-class action that
         // released a held hover: what was forced and/or released.
         ...(forcedHover ? { forcedHover } : {}),
+        // A drag whose source does not look draggable: the sequence's warning,
+        // as the executor answers it.
+        ...(dragWarning !== undefined ? { result: { warning: dragWarning } } : {}),
         durationMs: performance.now() - startTime,
         timestamp: Date.now(),
       };
@@ -3939,12 +3976,6 @@ export async function executeCommand(
               applyValueMutation(dom, { value: parsed.value || '', mode: 'replace', blur: false });
             }
             break;
-          case 'select':
-            if (dom instanceof HTMLSelectElement) {
-              dom.value = parsed.value || '';
-              dom.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-            break;
           case 'wait':
           case 'assert':
             // No element-action verb exists for these; only the NLActionExecutor
@@ -3964,7 +3995,12 @@ export async function executeCommand(
             // `executeElementAction`, so `hover` forces the real CSS `:hover`
             // and `unhover` releases it, exactly as the direct verb does. A
             // fall-through `break` here used to answer `success: true` for a
-            // verb that was never dispatched.
+            // verb that was never dispatched. `select` runs the element
+            // action's `select` arm with the parsed value, so a native or a
+            // custom select is set, and anything else is refused, as
+            // NLActionExecutor's select is: this path used to set a native
+            // `<select>` alone and answer success, having written nothing, on
+            // any other element.
             // "scroll to X" (no direction) brings X into view, as
             // NLActionExecutor.performAction does.
             const elementAction =

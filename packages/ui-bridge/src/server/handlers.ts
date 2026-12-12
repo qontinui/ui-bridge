@@ -2295,11 +2295,14 @@ export function createHandlers(
           'success' in result &&
           (result as { success: boolean }).success
         ) {
+          // The params the executor ran with. A refused reading never gets
+          // here: the executor refused the same request, so it did not succeed.
+          const reading = elementActionParams(request);
           undoTracker.recordAction({
             id: `action-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
             target: id,
             action: request.action,
-            params: elementActionParams(request),
+            params: reading.ok ? reading.params : undefined,
           });
         }
 

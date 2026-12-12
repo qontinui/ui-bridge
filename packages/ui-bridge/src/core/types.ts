@@ -1901,6 +1901,11 @@ export interface ActionResponse {
    *
    * Absent for untyped errors — a plain `new Error('boom')` keeps the
    * historical generic shape.
+   *
+   * Also set, on both element-action doors, when the request itself is
+   * refused before any element is resolved: `INVALID_PARAMS` for a `params`
+   * the request's root fields cannot be folded into
+   * (`control/element-action-params.ts`).
    */
   code?: string;
   /** Stack trace if failed */

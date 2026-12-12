@@ -522,13 +522,13 @@ describe('the fold itself', () => {
   });
 
   // The fold's edges, pinned as they stand (and as the runner's control route
-  // reads them): a `params` that is not an object is dropped once a root key
-  // is folded, the routing and addressing keys never become params, and a key
-  // that only names an Object.prototype member is an ordinary param.
+  // reads them): a `null` `params` is no `params`, the routing and addressing
+  // keys never become params, and a key that only names an Object.prototype
+  // member is an ordinary param. A `params` that is not an object beside a
+  // folded root key is refused (`./element-action-door-parity.doors.test.ts`,
+  // item 8).
   it.each([
     ['a null params beside a root key', { params: null, note: 'flat' }, { note: 'flat' }],
-    ['an array params beside a root key', { params: ['a'], note: 'flat' }, { note: 'flat' }],
-    ['a string params beside a root key', { params: 'x', note: 'flat' }, { note: 'flat' }],
     ['a root tabId', { params: { data: 'x' }, tabId: 'tab-a' }, { data: 'x' }],
     ['a root __callerUserId', { params: { data: 'x' }, __callerUserId: 'u-1' }, { data: 'x' }],
     ['a root id', { params: { data: 'x' }, id: 'pane' }, { data: 'x' }],
