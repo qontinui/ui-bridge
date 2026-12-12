@@ -521,7 +521,7 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
   return census;
 }
 
-/** How many `.ts(x)` files (declarations aside) sit anywhere under `dir`. */
+/** Every `.ts(x)` file (declarations aside) anywhere under `dir`, as absolute paths. */
 function tsFilePaths(dir: string): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -881,7 +881,7 @@ describe('the test type-escape census', () => {
       .filter(
         (f) =>
           !walked.has(f) &&
-          /from ['"](?:vitest|@testing-library\/[\w-]+)['"]/.test(
+          /(?:\bfrom|\bimport)\s*\(?\s*['"](?:vitest|@testing-library\/[\w/-]+)['"]/.test(
             readFileSync(join(REPO_ROOT, f), 'utf8')
           )
       );
