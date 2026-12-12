@@ -74,6 +74,9 @@ const DOORS: Record<Door, (id: string, request: Record<string, unknown>) => Prom
   // Spread into a fresh object: the executor's ActionResponse is a closed
   // interface, and a fresh object literal is what carries the index signature.
   executor: async (id, request) => ({
+    // type-boundary: every request here carries flat root fields the request
+    // type does not declare (the JSON shape a wire caller sends), which is the
+    // runtime tolerance under test.
     ...(await new DefaultActionExecutor(getGlobalRegistry()).executeAction(id, request as never)),
   }),
   relay: async (id, request) =>
@@ -235,6 +238,7 @@ describe('each door alone, through an entry point that predates the shared reade
   it('createActionExecutor runs a drag with the stepDelay sent at the request root', async () => {
     // `stepDelay` is not a declared root field of the request type; a JSON
     // caller sends it there anyway, and `as never` does the same here.
+    // type-boundary: an undeclared root `stepDelay` is the runtime-tolerance input under test.
     const result = await createActionExecutor(getGlobalRegistry()).executeAction('drag-src', {
       action: 'drag',
       stepDelay: 7,
@@ -325,7 +329,7 @@ describe('the value and text verbs read params first on both doors', () => {
     const relayed = await handlers.executeElementAction('field', {
       action: 'type',
       text: 'hi',
-    } as never);
+    } as never); // type-boundary: a root `text` the request type does not declare is the input under test
     expect({
       success: relayed.success,
       code: relayed.code,
