@@ -134,24 +134,25 @@ export interface UnhonouredRequestFields {
  * `idleDetector` says whether the door has an idle detector to wait with.
  */
 export function unhonouredRequestFields(
-  request: Record<string, unknown>,
+  request: object,
   door: ElementActionDoor,
   options: { idleDetector: boolean }
 ): UnhonouredRequestFields | undefined {
+  const waitAfter = requestField(request, 'waitAfter');
   // A `waitAfter` that asks is checked for a shape any door could wait on
   // before whether this door can: a shape no wait reads is refused by name on
   // every door, rather than run with a wait that waits for nothing.
-  if (requestFieldAsks('value', request.waitAfter) && !isWaitAfterShape(request.waitAfter)) {
+  if (requestFieldAsks('value', waitAfter) && !isWaitAfterShape(waitAfter)) {
     return {
       fields: ['waitAfter'],
-      message: `The request field 'waitAfter' must be 'idle', a signal name, a non-empty array of signal names, or { indicator: '<CSS selector>' } (found ${describeKind(request.waitAfter)}). Send it in one of those shapes, or without it.`,
+      message: `The request field 'waitAfter' must be 'idle', a signal name, a non-empty array of signal names, or { indicator: '<CSS selector>' } (found ${describeKind(waitAfter)}). Send it in one of those shapes, or without it.`,
     };
   }
   const refused: Array<[string, string]> = [];
   for (const [field, rule] of Object.entries(REQUEST_FIELD_HANDLING) as Array<
     [string, RequestFieldRule]
   >) {
-    if (!requestFieldAsks(rule.asks, request[field])) continue;
+    if (!requestFieldAsks(rule.asks, requestField(request, field))) continue;
     const handling = rule[door];
     if (handling === 'read') continue;
     if (handling === 'read-with-idle-detector') {
@@ -169,6 +170,15 @@ export function unhonouredRequestFields(
     fields: refused.map(([field]) => field),
     message: `This element-action door cannot honour the request field${plural ? 's' : ''} ${named}. Send the request without ${plural ? 'them' : 'it'}.`,
   };
+}
+
+/**
+ * A request field, read from any object without a cast: every door's
+ * request type (`ControlActionRequest`, a parsed relay payload) is accepted
+ * as it is, and a field it does not carry reads `undefined`.
+ */
+function requestField(request: object, field: string): unknown {
+  return Reflect.get(request, field);
 }
 
 function isNonEmptyString(value: unknown): value is string {

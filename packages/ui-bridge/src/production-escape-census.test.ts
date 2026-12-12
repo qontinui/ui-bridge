@@ -172,7 +172,7 @@ const PRODUCTION_ESCAPE_BUDGET: Record<string, Counts> = {
   'packages/ui-bridge/src/server/handlers.ts': { doubleCast: 38, partialCast: 1 },
   'packages/ui-bridge/src/server/materialize-elements.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/server/nextjs.ts': { partialCast: 2 },
-  'packages/ui-bridge/src/server/relay-handlers.ts': { doubleCast: 17, partialCast: 6 },
+  'packages/ui-bridge/src/server/relay-handlers.ts': { doubleCast: 16, partialCast: 6 },
   'packages/ui-bridge/src/server/standalone.ts': { partialCast: 1 },
   'packages/ui-bridge/src/server/websocket-handler.ts': { doubleCast: 1, partialCast: 7 },
   'packages/ui-bridge/src/specs/design-audit-core.ts': { doubleCast: 1 },
