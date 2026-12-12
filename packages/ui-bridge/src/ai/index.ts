@@ -33,6 +33,7 @@ export type {
   AssertionRequest,
   AssertionResult,
   AssertionOutcome,
+  OutcomeCounts,
   BatchAssertionRequest,
   BatchAssertionResult,
 
@@ -165,6 +166,10 @@ export type {
   TableComparison,
   ContentComparison,
 } from './types';
+
+// The three-state verdict fold (D3), shared with the vision wire and the Rust crates.
+export { foldOutcomes, foldOutcomesAny } from '../observation/outcome';
+export type { FoldedOutcome, Verdict } from '../observation/outcome';
 
 // Fuzzy Matcher
 export {

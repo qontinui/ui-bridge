@@ -15,6 +15,7 @@ import type { DiscoveredElement } from '../control/types';
 import type { RecoverySuggestion, UiBridgeErrorCode } from '../diagnostics';
 import type { Scrubbed } from '../core/redaction';
 import type { Observation, UnknownCode } from '../observation/observation';
+import type { AssertionOutcome, OutcomeCounts } from '../observation/outcome';
 import type { DetectedAnimation } from '../idle/detected-animation';
 
 // Canonical recovery suggestion (D6). Re-exported here so existing
@@ -482,33 +483,32 @@ export interface AssertionRequest {
 }
 
 /**
- * The three-valued verdict of one assertion. `unmeasured` = the check could
- * not read the value it judges, so it neither passed nor failed.
+ * The verdict of one assertion: `passed | failed | unknown`. One type for the
+ * whole SDK, from `observation/outcome.ts` (the vision wire uses the same).
  */
-export type AssertionOutcome = 'passed' | 'failed' | 'unmeasured';
+export type { AssertionOutcome, OutcomeCounts };
 
 /**
  * Assertion result
  */
 export interface AssertionResult {
-  /** Whether the assertion passed. `true` iff `outcome === 'passed'`. */
-  passed: boolean;
   /**
-   * The verdict, three-valued. `unmeasured` means the check could not read the
-   * value it judges: an element with no live DOM node, an engine that computes
-   * no value for the property, a custom property the element does not set, a
-   * name the projection refuses (see `core/element-projection.ts`), or a value
-   * a `data-bridge-redact` boundary withholds (`not_attempted_by_policy`: the
-   * §4.6 sentinel is never compared as the page's value). An
-   * unmeasured check is NOT a failure of the page, and it is not a pass either:
-   * `passed` is `false`, so it never passes a gate (a batch counts it in
-   * `failedCount`, and again in the `unmeasuredCount` subset), `actual` is
-   * absent (never `''`), and `unmeasured` / `failureCode` say why. Absent only
-   * on results from an SDK build that predates it.
+   * The verdict, three-valued. `failed` = the check read the value it judges
+   * and the value was wrong. `unknown` = the check could NOT read what it
+   * judges, so it neither passed nor failed: nothing was registered to look
+   * at (`producer_not_run`), an element with no live DOM node or no layout
+   * rect (`input_missing`), an engine that computes no value for the
+   * property, a name the projection refuses or an assertion that names
+   * nothing to compare (`no_expectation`, `UB-VALIDATION-ERROR`), a value a
+   * `data-bridge-redact` boundary withholds or a check a batch's
+   * `stopOnFailure` skipped (`not_attempted_by_policy`). An `unknown` result
+   * is never a pass: `code` says why, `actual` is absent (never `''`).
    */
-  outcome?: AssertionOutcome;
-  /** Present iff `outcome === 'unmeasured'`: why the value could not be read. */
-  unmeasured?: { code: UnknownCode; detail: string };
+  outcome: AssertionOutcome;
+  /** Present iff `outcome === 'unknown'`: why the check could not look. */
+  code?: UnknownCode;
+  /** Present iff `outcome === 'unknown'`: the human-readable why, beside `code`. */
+  unknownDetail?: string;
   /** Element target that was checked */
   target: string;
   /** Human-readable description of the target */
@@ -520,13 +520,13 @@ export interface AssertionResult {
   /** Failure reason if assertion failed (human-readable, dual-audience — plan goal #3) */
   failureReason?: string;
   /**
-   * Stable machine-readable diagnostic code. Populated on every failure path
-   * (`passed: false`) — optional at the type level only because passing
-   * results omit it. One of the `UB-ASSERT-*` codes for a failed check — one
-   * that compared a value (enforced present on failure by the Phase 1 unit
-   * tests). An `unmeasured` one never carries a `UB-ASSERT-*` code: it carries
-   * the `UB-OBS-*` code of its `unmeasured.code` (no live node to read, no
-   * layout rect, a §4.6 boundary), or `UB-VALIDATION-ERROR` when the assertion
+   * Stable machine-readable diagnostic code. Populated on every result that
+   * did not pass — optional at the type level only because passing results
+   * omit it. One of the `UB-ASSERT-*` codes for a `failed` check — one that
+   * compared a value (enforced present on failure by the Phase 1 unit tests).
+   * An `unknown` one never carries a `UB-ASSERT-*` code: it carries the
+   * `UB-OBS-*` code of its `code` (nothing registered, no live node to read, no
+   * layout rect, a §4.6 boundary, a skipped check), or `UB-VALIDATION-ERROR` when the assertion
    * names nothing it could compare — a name the projection refuses, no class
    * for `hasClass`, no `relatedTarget` for `noOverlap` / `minSpacing`, or a
    * `type` the executor does not know.
@@ -561,30 +561,29 @@ export interface BatchAssertionRequest {
 }
 
 /**
- * Batch assertion result
+ * Batch assertion result. Its verdict is the fold of its results
+ * (`observation/outcome.ts`): an `'all'` batch folds with `foldOutcomes`
+ * (any failed → failed; else any unknown → unknown; else passed), an `'any'`
+ * batch with the dual `foldOutcomesAny` (any passed → passed; else any
+ * unknown → unknown; else failed). An EMPTY batch is `unknown` with
+ * `unknownCodes: ['no_results']` in either mode — never a pass.
  */
 export interface BatchAssertionResult {
-  /** Overall pass/fail */
-  passed: boolean;
-  /** Individual assertion results */
+  /** The folded verdict. Only `'passed'` passes a gate. */
+  outcome: AssertionOutcome;
+  /**
+   * Individual assertion results. Under `stopOnFailure`, the assertions after
+   * the first one that kept the batch from passing are recorded too, as
+   * `unknown(not_attempted_by_policy)`: one result per requested assertion.
+   */
   results: AssertionResult[];
-  /** Number of passed assertions */
-  passedCount: number;
+  /** How many results landed in each outcome. */
+  outcomeCounts: OutcomeCounts;
   /**
-   * Number of assertions that did not pass: `outcome: 'failed'` and
-   * `outcome: 'unmeasured'` alike. An `'all'` batch passes iff it is 0.
+   * The distinct `code`s of the `unknown` results, in first-seen order;
+   * `['no_results']` for an empty batch, `[]` when nothing was unknown.
    */
-  failedCount: number;
-  /**
-   * How many of the `failedCount` assertions could not read the value they
-   * judge (`outcome: 'unmeasured'`). A SUBSET of `failedCount`, never added
-   * to it: `failedCount - unmeasuredCount` checks read a value that failed.
-   * Every batch this SDK builds sets it. Optional at the type level so code
-   * that builds a `BatchAssertionResult` of its own (a fixture, a proxy)
-   * keeps compiling; absent, it says only that whoever built the result did
-   * not count — never that nothing was unmeasured.
-   */
-  unmeasuredCount?: number;
+  unknownCodes: UnknownCode[];
   /** Total duration */
   durationMs: number;
   /** Timestamp */

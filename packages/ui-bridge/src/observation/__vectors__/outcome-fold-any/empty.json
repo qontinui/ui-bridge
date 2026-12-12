@@ -1,0 +1,15 @@
+{
+    "description": "An empty any-batch is unknown(no_results), never passed or failed.",
+    "input": [],
+    "expected": {
+        "outcome": "unknown",
+        "outcomeCounts": {
+            "passed": 0,
+            "failed": 0,
+            "unknown": 0
+        },
+        "unknownCodes": [
+            "no_results"
+        ]
+    }
+}

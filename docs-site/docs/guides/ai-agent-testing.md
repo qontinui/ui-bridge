@@ -289,10 +289,12 @@ result = client.ai.assert_batch([
     ("submit", "enabled"),
 ], stop_on_failure=True)
 
-if not result.passed:
+if result.outcome != "passed":
     for r in result.results:
-        if not r.passed:
+        if r.outcome == "failed":
             print(f"Failed: {r.target_description}")
+        elif r.outcome == "unknown":
+            print(f"Could not check ({r.code}): {r.target_description}")
 ```
 
 ## Integration with Test Frameworks
@@ -311,7 +313,7 @@ def test_login(client):
     client.ai.type_text("email", "test@example.com")
     client.ai.type_text("password", "secret")
     client.ai.click("sign in")
-    assert client.ai.assert_visible("dashboard").passed
+    assert client.ai.assert_visible("dashboard").outcome == "passed"
 ```
 
 ### unittest
@@ -329,5 +331,5 @@ class LoginTests(unittest.TestCase):
         self.client.ai.type_text("password", "secret")
         self.client.ai.click("sign in")
         result = self.client.ai.assert_visible("dashboard")
-        self.assertTrue(result.passed)
+        self.assertEqual(result.outcome, "passed")
 ```

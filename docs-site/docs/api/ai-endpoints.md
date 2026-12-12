@@ -249,6 +249,17 @@ Each entry accepts either NL form (`{ assertion: "..." }`) or
 structured form (`{ target, type, expected }`). `mode` is `"all"`
 (default — all must pass) or `"any"` (one is enough).
 
+Each result carries `outcome: "passed" | "failed" | "unknown"`; an
+`unknown` one could not read what it judges and names why in `code`
+(with `unknownDetail`). The batch answers `{ outcome, results,
+outcomeCounts: { passed, failed, unknown }, unknownCodes }`. An `"all"`
+batch is `failed` if any result failed, else `unknown` if any is
+unknown, else `passed`; an `"any"` batch is `passed` if any passed, else
+`unknown` if any is unknown, else `failed`. An empty batch is `unknown`
+(`unknownCodes: ["no_results"]`), never a pass. With `stopOnFailure`,
+the assertions after the first one that did not pass are still answered,
+as `unknown` with `code: "not_attempted_by_policy"`.
+
 Through the `@qontinui/ui-bridge/server` adapters (relay and in-process —
 the sibling `@qontinui/ui-bridge-server` package does not make this
 refusal yet), an entry that is not an assertion object or a string (`null`, a number,

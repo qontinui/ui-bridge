@@ -185,10 +185,10 @@ describe('geometry-backed elements — the readers outside the registry and tran
         attributeName: 'aria-label',
         expected: 'Scene',
       });
-      expect(attribute.outcome).toBe('unmeasured');
-      expect(attribute.unmeasured).toEqual({
+      expect(attribute.outcome).toBe('unknown');
+      expect(attribute).toMatchObject({
         code: 'capability_unavailable_in_build',
-        detail:
+        unknownDetail:
           'attribute `aria-label` not available: this element has no live DOM node to read it from',
       });
 
@@ -197,10 +197,11 @@ describe('geometry-backed elements — the readers outside the registry and tran
         type: 'hasClass',
         expected: 'play-area',
       });
-      expect(cls.outcome).toBe('unmeasured');
-      expect(cls.unmeasured).toEqual({
+      expect(cls.outcome).toBe('unknown');
+      expect(cls).toMatchObject({
         code: 'capability_unavailable_in_build',
-        detail: 'class list not available: this element has no live DOM node to read it from',
+        unknownDetail:
+          'class list not available: this element has no live DOM node to read it from',
       });
     });
   });

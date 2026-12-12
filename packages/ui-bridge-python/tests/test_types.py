@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from ui_bridge.ai_types import AssertionResult, BatchAssertionResult
+from ui_bridge.ai_types import AssertionResult, BatchAssertionResult, OutcomeCounts
 from ui_bridge.observation import UnknownCode
 from ui_bridge.types import (
     ActionRequest,
@@ -709,21 +709,19 @@ class TestStateSnapshot:
 # A REAL reply captured from the TypeScript SDK: the `data` of
 # `POST /ai/assert/batch` (mode "all") on its in-process transport, over one
 # registered button in jsdom. A `cssProperty` check of `outline-offset` passes,
-# one of the unset custom property `--not-set` is unmeasured, and an `attribute`
-# check of `lang` fails. So the batch tests hold the Python mirror to the counts
-# the SDK actually sends: `failedCount` counts every result that did not pass,
-# `unmeasuredCount` is its unmeasured subset.
+# one of the unset custom property `--not-set` is unknown (it could not look),
+# and an `attribute` check of `lang` fails. So the batch tests hold the Python
+# mirror to the fold the SDK actually sends: one result per outcome, the batch
+# `failed` (an 'all' batch: any failed -> failed), and the unknown result's code
+# in `unknownCodes`.
 SDK_BATCH_FIXTURE = Path(__file__).parent / "fixtures" / "sdk_assert_batch_response.json"
 
-# What `POST /ai/assert` answers for a check that could not read its value: no
-# `actual` key at all (never `""`), the reason in `unmeasured`.
-UNMEASURED_WIRE = {
-    "passed": False,
-    "outcome": "unmeasured",
-    "unmeasured": {
-        "code": "not_attempted_by_policy",
-        "detail": "the element sits in a `data-bridge-redact` boundary",
-    },
+# What `POST /ai/assert` answers for a check that could not look: no `actual`
+# key at all (never `""`), the reason in top-level `code` / `unknownDetail`.
+UNKNOWN_WIRE = {
+    "outcome": "unknown",
+    "code": "not_attempted_by_policy",
+    "unknownDetail": "the element sits in a `data-bridge-redact` boundary",
     "target": "pay",
     "targetDescription": "button pay",
     "expected": "#123456",
@@ -734,7 +732,6 @@ UNMEASURED_WIRE = {
 }
 
 FAILED_WIRE = {
-    "passed": False,
     "outcome": "failed",
     "target": "document",
     "targetDescription": "the page (<html>)",
@@ -750,83 +747,131 @@ FAILED_WIRE = {
 class TestAssertionResult:
     """Tests for AssertionResult / BatchAssertionResult, as `/ai/assert` answers them."""
 
-    def test_unmeasured_result_parses_with_no_actual(self):
-        result = AssertionResult.model_validate(UNMEASURED_WIRE)
-        assert result.passed is False
-        assert result.outcome == "unmeasured"
+    def test_unknown_result_parses_with_no_actual(self):
+        result = AssertionResult.model_validate(UNKNOWN_WIRE)
+        assert result.outcome == "unknown"
         assert result.actual is None
-        assert result.unmeasured is not None
-        assert result.unmeasured.code is UnknownCode.NOT_ATTEMPTED_BY_POLICY
+        assert result.code is UnknownCode.NOT_ATTEMPTED_BY_POLICY
+        assert result.unknown_detail == "the element sits in a `data-bridge-redact` boundary"
 
     def test_result_whose_request_named_no_expectation_parses(self):
-        wire = {k: v for k, v in UNMEASURED_WIRE.items() if k != "expected"}
+        wire = {k: v for k, v in UNKNOWN_WIRE.items() if k != "expected"}
         assert AssertionResult.model_validate(wire).expected is None
 
     def test_measured_failure_keeps_its_value(self):
         result = AssertionResult.model_validate(FAILED_WIRE)
         assert result.outcome == "failed"
         assert result.actual == "ltr"
-        assert result.unmeasured is None
+        assert result.code is None
+        assert result.unknown_detail is None
 
-    def test_result_from_an_sdk_predating_outcome_parses(self):
-        wire = {
-            k: v for k, v in FAILED_WIRE.items() if k not in ("outcome", "failureCode")
-        }
-        assert AssertionResult.model_validate(wire).outcome is None
+    def test_outcome_is_required(self):
+        # The boolean `passed` is gone: a result with no verdict is not a result.
+        wire = {k: v for k, v in FAILED_WIRE.items() if k != "outcome"}
+        with pytest.raises(ValidationError):
+            AssertionResult.model_validate(wire)
 
     def test_outcome_is_the_closed_three_valued_set(self):
-        with pytest.raises(ValidationError):
-            AssertionResult.model_validate({**FAILED_WIRE, "outcome": "skipped"})
+        for retired in ("skipped", "unmeasured"):
+            with pytest.raises(ValidationError):
+                AssertionResult.model_validate({**FAILED_WIRE, "outcome": retired})
 
-    def test_unmeasured_code_is_an_unknown_code(self):
-        with pytest.raises(ValidationError):
-            AssertionResult.model_validate(
-                {**UNMEASURED_WIRE, "unmeasured": {"code": "redacted", "detail": "x"}}
-            )
+    def test_a_known_unknown_code_is_promoted_to_the_enum(self):
+        result = AssertionResult.model_validate(UNKNOWN_WIRE)
+        assert isinstance(result.code, UnknownCode)
 
-    def test_batch_counts_unmeasured_inside_failed(self):
+    def test_batch_reads_outcome_counts_and_unknown_codes(self):
         batch = BatchAssertionResult.model_validate(
             {
-                "passed": False,
-                "results": [UNMEASURED_WIRE, FAILED_WIRE],
-                "passedCount": 0,
-                "failedCount": 2,
-                "unmeasuredCount": 1,
+                "outcome": "failed",
+                "results": [UNKNOWN_WIRE, FAILED_WIRE],
+                "outcomeCounts": {"passed": 0, "failed": 1, "unknown": 1},
+                "unknownCodes": ["not_attempted_by_policy"],
                 "durationMs": 2.0,
                 "timestamp": 1234567890,
             }
         )
-        assert batch.failed_count == 2
-        assert batch.unmeasured_count == 1
-        assert [r.outcome for r in batch.results] == ["unmeasured", "failed"]
+        assert batch.outcome == "failed"
+        assert batch.outcome_counts == OutcomeCounts(passed=0, failed=1, unknown=1)
+        assert batch.unknown_codes == [UnknownCode.NOT_ATTEMPTED_BY_POLICY]
+        assert [r.outcome for r in batch.results] == ["unknown", "failed"]
 
-    def test_sdk_batch_failed_count_counts_every_result_that_did_not_pass(self):
-        # A REAL `/ai/assert/batch` reply from the TypeScript SDK: see SDK_BATCH_FIXTURE.
-        batch = BatchAssertionResult.model_validate(json.loads(SDK_BATCH_FIXTURE.read_text()))
-        assert [r.outcome for r in batch.results] == ["passed", "unmeasured", "failed"]
-        assert batch.passed is False
-        assert batch.passed_count == sum(1 for r in batch.results if r.passed)
-        assert batch.failed_count == sum(1 for r in batch.results if not r.passed) == 2
-
-    def test_sdk_batch_unmeasured_count_is_a_subset_of_failed_count(self):
-        batch = BatchAssertionResult.model_validate(json.loads(SDK_BATCH_FIXTURE.read_text()))
-        unmeasured = [r for r in batch.results if r.outcome == "unmeasured"]
-        assert batch.unmeasured_count == len(unmeasured) == 1
-        assert all(not r.passed for r in unmeasured)
-        assert batch.unmeasured_count is not None
-        assert batch.failed_count - batch.unmeasured_count == sum(
-            1 for r in batch.results if r.outcome == "failed"
-        )
-
-    def test_batch_from_an_sdk_predating_unmeasured_count_is_unknown_not_zero(self):
+    def test_empty_batch_is_unknown_no_results(self):
         batch = BatchAssertionResult.model_validate(
             {
-                "passed": False,
-                "results": [FAILED_WIRE],
-                "passedCount": 0,
-                "failedCount": 1,
-                "durationMs": 1.0,
+                "outcome": "unknown",
+                "results": [],
+                "outcomeCounts": {"passed": 0, "failed": 0, "unknown": 0},
+                "unknownCodes": ["no_results"],
+                "durationMs": 0.1,
                 "timestamp": 1234567890,
             }
         )
-        assert batch.unmeasured_count is None
+        assert batch.outcome == "unknown"
+        assert batch.unknown_codes == [UnknownCode.NO_RESULTS]
+
+    def test_batch_outcome_is_the_closed_three_valued_set(self):
+        with pytest.raises(ValidationError):
+            BatchAssertionResult.model_validate(
+                {
+                    "outcome": "unmeasured",
+                    "results": [],
+                    "outcomeCounts": {"passed": 0, "failed": 0, "unknown": 0},
+                    "unknownCodes": ["no_results"],
+                    "durationMs": 0.1,
+                    "timestamp": 1234567890,
+                }
+            )
+
+    def test_sdk_batch_outcome_counts_tally_its_results(self):
+        # A REAL `/ai/assert/batch` reply from the TypeScript SDK: see SDK_BATCH_FIXTURE.
+        batch = BatchAssertionResult.model_validate(json.loads(SDK_BATCH_FIXTURE.read_text()))
+        outcomes = [r.outcome for r in batch.results]
+        assert outcomes == ["passed", "unknown", "failed"]
+        assert batch.outcome == "failed"
+        assert batch.outcome_counts.passed == outcomes.count("passed") == 1
+        assert batch.outcome_counts.failed == outcomes.count("failed") == 1
+        assert batch.outcome_counts.unknown == outcomes.count("unknown") == 1
+
+    def test_sdk_batch_unknown_codes_are_its_unknown_results_codes(self):
+        batch = BatchAssertionResult.model_validate(json.loads(SDK_BATCH_FIXTURE.read_text()))
+        unknown = [r for r in batch.results if r.outcome == "unknown"]
+        assert batch.unknown_codes == [r.code for r in unknown] == [UnknownCode.INPUT_MISSING]
+        assert all(r.actual is None and r.unknown_detail for r in unknown)
+
+
+def test_an_unknown_code_this_build_does_not_know_passes_through() -> None:
+    """A newer SDK's new UnknownCode must not make the whole verdict unreadable."""
+    from ui_bridge import BatchAssertionResult
+    from ui_bridge.observation import UnknownCode
+
+    batch = BatchAssertionResult.model_validate(
+        {
+            "outcome": "unknown",
+            "results": [
+                {
+                    "outcome": "unknown",
+                    "code": "a_code_from_the_future",
+                    "target": "t",
+                    "targetDescription": "t",
+                    "durationMs": 0,
+                    "timestamp": 0,
+                },
+                {
+                    "outcome": "unknown",
+                    "code": "input_missing",
+                    "target": "u",
+                    "targetDescription": "u",
+                    "durationMs": 0,
+                    "timestamp": 0,
+                },
+            ],
+            "outcomeCounts": {"passed": 0, "failed": 0, "unknown": 2},
+            "unknownCodes": ["a_code_from_the_future", "input_missing"],
+            "durationMs": 0,
+            "timestamp": 0,
+        }
+    )
+    assert batch.results[0].code == "a_code_from_the_future"
+    assert batch.results[1].code is UnknownCode.INPUT_MISSING
+    assert batch.unknown_codes == ["a_code_from_the_future", UnknownCode.INPUT_MISSING]

@@ -7,6 +7,8 @@
  */
 
 import type { AssertionType, AssertionResult, SearchCriteria } from '../ai/types';
+import type { AssertionOutcome, OutcomeCounts } from '../observation/outcome';
+import type { UnknownCode } from '../observation/observation';
 
 // =============================================================================
 // Categories & Severity
@@ -48,7 +50,11 @@ export type SpecTarget =
 
 /**
  * A condition that must be met for an assertion to be evaluated.
- * If the condition is not met, the assertion is skipped (passes with no opinion).
+ * If the condition is not met, the assertion is skipped: it carries no verdict,
+ * is left out of the group's fold and is counted in `skippedCount` — it never
+ * counts as a pass. A condition that cannot be evaluated (nothing registered
+ * to look at, or a condition `type` the executor does not know) is NOT a skip:
+ * the assertion is recorded `unknown` and folded.
  *
  * Use case: "Button is disabled WHEN runner is not connected"
  * - The assertion only has an opinion when the runner is NOT connected
@@ -123,7 +129,8 @@ export interface SpecAssertion {
   precondition?: string;
   /**
    * Optional condition that must be met for this assertion to be evaluated.
-   * If condition is not met, the assertion is skipped (passes with no opinion).
+   * If condition is not met, the assertion is skipped (no verdict, counted in
+   * `skippedCount`, never folded as a pass).
    *
    * Example: "A is false when B is false" → condition checks if B is false,
    * and only then evaluates whether A is false. If B is true, skip.
@@ -566,27 +573,55 @@ export interface SpecAssertionResult {
   result: AssertionResult | null;
 }
 
+/**
+ * The result of one spec group. Its verdict is the fold (`foldOutcomes`, in
+ * `observation/outcome.ts`) of its non-skipped assertions: any `failed` →
+ * `failed`; else any `unknown` → `unknown`; else `passed`. Skipped assertions
+ * carry no verdict: they are left out of the fold and counted in
+ * `skippedCount`. A group that decided nothing (empty, or every assertion
+ * skipped) is `unknown` with `unknownCodes: ['no_results']` — never a pass.
+ */
 export interface SpecGroupResult {
   groupId: string;
   groupName: string;
+  /**
+   * One result per assertion in the group. Under `stopOnFailure`, the
+   * assertions after the first `failed` one are recorded too, as
+   * `unknown(not_attempted_by_policy)`.
+   */
   assertionResults: SpecAssertionResult[];
-  passedCount: number;
-  failedCount: number;
+  /** The folded verdict. Only `'passed'` passes a gate. */
+  outcome: AssertionOutcome;
+  /** How many non-skipped assertions landed in each outcome. */
+  outcomeCounts: OutcomeCounts;
+  /**
+   * The distinct `code`s of the `unknown` assertions, in first-seen order;
+   * `['no_results']` when nothing was folded, `[]` when nothing was unknown.
+   */
+  unknownCodes: UnknownCode[];
+  /** Assertions left out of the fold (disabled, filtered, or condition not met). */
   skippedCount: number;
-  passed: boolean;
   durationMs: number;
   timestamp: number;
 }
 
+/**
+ * The result of a whole spec run. Its verdict folds every non-skipped
+ * assertion of every group and every ungrouped assertion, by the same rule as
+ * {@link SpecGroupResult}; a run that decided nothing is `unknown` with
+ * `unknownCodes: ['no_results']`.
+ */
 export interface SpecExecutionResult {
   specVersion: string;
   groupResults: SpecGroupResult[];
   ungroupedResults: SpecAssertionResult[];
+  /** Every recorded assertion: the fold's count plus `skippedCount`. */
   totalAssertions: number;
-  passedCount: number;
-  failedCount: number;
+  /** The folded verdict. Only `'passed'` passes a gate. */
+  outcome: AssertionOutcome;
+  outcomeCounts: OutcomeCounts;
+  unknownCodes: UnknownCode[];
   skippedCount: number;
-  passed: boolean;
   durationMs: number;
   timestamp: number;
 }

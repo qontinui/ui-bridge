@@ -45,6 +45,7 @@
  */
 
 import type { Observation, ObservationProvenance, UnknownCode } from '../observation/observation';
+import type { AssertionOutcome } from '../observation/outcome';
 
 // ============================================================================
 // Shared geometry
@@ -447,7 +448,8 @@ export interface VisionAnalyzeResponse {
 // vision/assert
 // ============================================================================
 
-export type AssertionOutcome = 'passed' | 'failed' | 'unknown';
+/** One verdict type for the whole SDK: `observation/outcome.ts`. */
+export type { AssertionOutcome };
 
 export type TextMatchKind = 'contains' | 'exact' | 'regex';
 export type WcagLevel = 'aa' | 'aaa';

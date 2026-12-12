@@ -20,7 +20,7 @@ import type { AssertionRequest, AssertionResult, BatchAssertionResult } from '..
 import { relayIntoListener } from './__tests__/relay-into-listener';
 
 const PASSED: AssertionResult = {
-  passed: true,
+  outcome: 'passed',
   target: 'save',
   targetDescription: 'save',
   expected: undefined,
@@ -29,11 +29,12 @@ const PASSED: AssertionResult = {
   timestamp: 0,
 };
 
+/** What the spied executor answers: typed, so a reply-shape change fails to compile here. */
 const EMPTY_BATCH: BatchAssertionResult = {
-  passed: true,
+  outcome: 'unknown',
   results: [],
-  passedCount: 0,
-  failedCount: 0,
+  outcomeCounts: { passed: 0, failed: 0, unknown: 0 },
+  unknownCodes: ['no_results'],
   durationMs: 0,
   timestamp: 0,
 };

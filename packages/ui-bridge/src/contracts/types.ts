@@ -7,6 +7,8 @@
  */
 
 import type { SpecAssertion, SpecAssertionResult } from '../specs/types';
+import type { AssertionOutcome, FoldedOutcome } from '../observation/outcome';
+import type { UnknownCode } from '../observation/observation';
 
 // =============================================================================
 // Conditions
@@ -117,13 +119,24 @@ export interface ContractConfig {
 // Execution Results
 // =============================================================================
 
+/**
+ * The verdict of one pre- or postcondition. `unknown` means the condition
+ * could not be established — its assertion was skipped
+ * (`not_attempted_by_policy`) or could not look (the assertion's own code), or
+ * its request threw (`producer_failed`) — and it is never a pass.
+ */
 export interface ConditionResult {
   conditionId: string;
   description: string;
-  passed: boolean;
+  /** The verdict. Only `'passed'` establishes the condition. */
+  outcome: AssertionOutcome;
+  /** Present iff `outcome === 'unknown'`: why the condition could not be checked. */
+  code?: UnknownCode;
+  /** Present iff `outcome === 'unknown'`: the human-readable why, beside `code`. */
+  unknownDetail?: string;
   /** Only populated for 'assertion' checks. */
   assertionResult?: SpecAssertionResult;
-  /** Only populated for 'api' checks. */
+  /** Only populated for 'api' checks that received a response. */
   apiResult?: {
     status: number;
     ok: boolean;
@@ -136,23 +149,43 @@ export interface ConditionResult {
   durationMs: number;
 }
 
-export interface ContractExecutionResult {
+/**
+ * The result of one contract. Its `outcome` is decided in phase order:
+ * - a gating precondition (`onFailure: 'fail'`) that `failed` makes the
+ *   contract `failed`; one that is `unknown` makes it `unknown` with that
+ *   condition's code;
+ * - a `skip` precondition that did not pass makes it
+ *   `unknown(not_attempted_by_policy)`, with `skipped: true`;
+ * - otherwise the verification fold decides (skipped assertions are left out
+ *   and counted in `skippedCount`; an empty fold is `unknown(no_results)`),
+ *   and a gating postcondition — run only when the verification folded
+ *   `passed` — can only lower it;
+ * - a `warn` condition changes only `warnings`.
+ *
+ * `outcomeCounts` are the verification's, plus the one verdict that decided
+ * the contract when a condition did (a gating condition that failed counts one
+ * `failed`; one not established, a skip, or a verification that could not run
+ * counts one `unknown`) — so `outcome` is always what `outcomeCounts` fold to;
+ * `unknownCodes` are the codes behind an `unknown` outcome plus every code the
+ * verification reported.
+ */
+export interface ContractExecutionResult extends FoldedOutcome {
   contractId: string;
   contractName: string;
-  /** Precondition evaluation results. */
+  /** Precondition evaluation results (stops at the first gating or skip condition that did not pass). */
   preconditionResults: ConditionResult[];
-  /** Whether all preconditions passed (or were warnings). */
-  preconditionsPassed: boolean;
   /** Whether the contract was skipped due to a precondition with onFailure='skip'. */
   skipped: boolean;
-  /** Core verification results (null if skipped). */
+  /** Core verification results (null if verification did not run). */
   verificationResults: SpecAssertionResult[] | null;
-  verificationPassed: boolean;
-  /** Postcondition evaluation results (null if skipped or verification failed). */
+  /** The folded verdict. Only `'passed'` passes a gate. */
+  outcome: AssertionOutcome;
+  /** Present when `outcome === 'unknown'` was decided outside the verification fold. */
+  unknownDetail?: string;
+  /** Verification assertions left out of the fold (disabled, filtered, or condition not met). */
+  skippedCount: number;
+  /** Postcondition evaluation results (null unless the verification folded `passed`). */
   postconditionResults: ConditionResult[] | null;
-  postconditionsPassed: boolean;
-  /** Overall pass/fail. */
-  passed: boolean;
   /** Warnings from conditions with onFailure='warn'. */
   warnings: string[];
   durationMs: number;

@@ -4,7 +4,7 @@
  * Plan: 2026-05-18-ui-bridge-diagnostic-discipline-plan.md §8 (Phase 1).
  *
  * Fires every assertion failure path and asserts that the result carries a
- * `failureCode` that is (a) present whenever `passed: false`, and (b) a valid
+ * `failureCode` that is (a) present on every result that did not pass (`outcome` `failed` or `unknown`), and (b) a valid
  * `UiBridgeErrorCode` cross-checked against the generated catalog.
  */
 
@@ -133,16 +133,16 @@ describe('Phase 1 — AssertionResult.failureCode', () => {
 
     for (const { req } of failingCases) {
       const result = await executor.assert(req);
-      if (result.passed) continue; // only assert codes on actual failures
+      if (result.outcome === 'passed') continue; // only assert codes on actual failures
       expect(
         result.failureCode,
         `failed assertion ${JSON.stringify(req)} must carry a failureCode`
       ).toBeDefined();
       expect(VALID_CODES.has(result.failureCode as string)).toBe(true);
       // A check that compared a value fails with a UB-ASSERT-* code; one that
-      // could not compare anything is unmeasured, coded by why (UB-OBS-*, or
+      // could not compare anything is unknown, coded by why (UB-OBS-*, or
       // UB-VALIDATION-ERROR for an assertion that names nothing to compare).
-      if (result.outcome === 'unmeasured') {
+      if (result.outcome === 'unknown') {
         expect(result.failureCode).toMatch(/^UB-(OBS-|VALIDATION-ERROR$)/);
       } else {
         expect(result.failureCode).toMatch(/^UB-ASSERT-/);
@@ -153,16 +153,16 @@ describe('Phase 1 — AssertionResult.failureCode', () => {
   });
 
   it('element-not-found maps to UB-ASSERT-ELEMENT-MISSING', async () => {
-    executor.updateElements([]);
+    executor.updateElements([mockElement('other', { textContent: 'Unrelated', visible: true })]);
     const result = await executor.assert({ target: 'ghost', type: 'visible' });
-    expect(result.passed).toBe(false);
+    expect(result.outcome).toBe('failed');
     expect(result.failureCode).toBe('UB-ASSERT-ELEMENT-MISSING');
   });
 
   it('passing assertions omit failureCode', async () => {
     executor.updateElements([mockElement('ok', { textContent: 'Ready', visible: true })]);
     const result = await executor.assert({ target: 'Ready', type: 'visible' });
-    expect(result.passed).toBe(true);
+    expect(result.outcome).toBe('passed');
     expect(result.failureCode).toBeUndefined();
   });
 

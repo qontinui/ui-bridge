@@ -294,9 +294,12 @@ export async function withElementActionEvents<A>(
   return answer;
 }
 
+/** The request {@link recordingActionExecutor} reads: only its `action` verb. */
+export type RecordedActionRequest = { action?: unknown } | undefined;
+
 /** The one method {@link recordingActionExecutor} wraps. */
 export interface ElementActionExecutor {
-  executeAction(elementId: string, request: never): Promise<unknown>;
+  executeAction(elementId: string, request: RecordedActionRequest): Promise<unknown>;
 }
 
 /** Is `action` a verb an event can name? */
@@ -317,11 +320,11 @@ export function recordingActionExecutor<E extends object>(
   sink: ElementActionEventSink
 ): E {
   const target = executor as unknown as ElementActionExecutor;
-  const executeAction = (elementId: string, request: { action?: unknown } | undefined) => {
+  const executeAction = (elementId: string, request: RecordedActionRequest) => {
     const action = request?.action;
-    if (!isNamedAction(action)) return target.executeAction(elementId, request as never);
+    if (!isNamedAction(action)) return target.executeAction(elementId, request);
     return withElementActionEvents(sink, elementId, action, () =>
-      target.executeAction(elementId, request as never)
+      target.executeAction(elementId, request)
     );
   };
   return new Proxy(executor, {

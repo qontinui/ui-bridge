@@ -186,9 +186,9 @@ def _nl_action_response_data(
     return data
 
 
-def _assertion_result_data(passed: bool = True) -> dict[str, Any]:
+def _assertion_result_data(outcome: str = "passed") -> dict[str, Any]:
     return {
-        "passed": passed,
+        "outcome": outcome,
         "target": "btn-1",
         "targetDescription": "Submit button",
         "expected": True,
@@ -994,7 +994,7 @@ class TestAsyncAIClient:
         client._request = AsyncMock(return_value=_assertion_result_data())  # type: ignore[method-assign]
         result = await client.ai.assert_that("btn-1", "visible")
 
-        assert result.passed is True
+        assert result.outcome == "passed"
         client._request.assert_called_once()
         call_args = client._request.call_args
         assert call_args[0] == ("POST", "/ai/assert")

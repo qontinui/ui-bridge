@@ -242,8 +242,10 @@ result = client.ai.assert_batch([
     ("error message", "hidden"),
     ("email input", "enabled"),
 ])
-print(f"All passed: {result.passed}")
-print(f"Passed: {result.passed_count}, Failed: {result.failed_count}")
+print(f"Outcome: {result.outcome}")  # "passed" | "failed" | "unknown" -- only "passed" passes
+counts = result.outcome_counts
+print(f"Passed: {counts.passed}, Failed: {counts.failed}, Unknown: {counts.unknown}")
+print(f"Why unknown: {result.unknown_codes}")  # e.g. [UnknownCode.NO_RESULTS] for an empty batch
 
 # Wait for conditions
 client.ai.wait_for_visible("confirmation dialog", timeout=5000)

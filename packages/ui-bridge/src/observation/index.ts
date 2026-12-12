@@ -28,6 +28,15 @@ export {
 } from './observation';
 
 export {
+  foldOutcomes,
+  foldOutcomesAny,
+  type AssertionOutcome,
+  type OutcomeCounts,
+  type Verdict,
+  type FoldedOutcome,
+} from './outcome';
+
+export {
   diagnosePageHealth,
   diagnoseSnapshotPageHealth,
   pageHealthInputFromSnapshot,

@@ -5,7 +5,7 @@
  * to the existing AssertionExecutor from ui-bridge/ai.
  */
 
-import type { AssertionRequest, SearchCriteria } from '../ai/types';
+import type { AssertionRequest, AssertionResult, SearchCriteria } from '../ai/types';
 import { AssertionExecutor, type AssertionConfig } from '../ai/assertions';
 import type { DiscoveredElement } from '../control/types';
 import type { AIDiscoveredElement } from '../ai/types';
@@ -24,6 +24,9 @@ import { SPEC_CONFIG_VERSION } from './types';
 import { getGlobalCtr } from '../ctr/registry';
 import type { ArtifactStore } from '../artifacts/types';
 import { createArtifact, captureEnvironment } from '../artifacts/factory';
+import { foldOutcomes, type FoldedOutcome, type Verdict } from '../observation/outcome';
+import type { UnknownCode } from '../observation/observation';
+import { UNKNOWN_CODE_DIAGNOSTICS } from '../diagnostics';
 
 // =============================================================================
 // Target Resolution
@@ -73,6 +76,8 @@ export class SpecExecutor {
   private assertionExecutor: AssertionExecutor;
   private artifactStore?: ArtifactStore;
   private specId?: string;
+  /** How many elements the last {@link updateElements} registered. */
+  private registeredElementCount = 0;
 
   constructor(config?: Partial<AssertionConfig> | SpecExecutorConfig) {
     // Support both legacy (Partial<AssertionConfig>) and new (SpecExecutorConfig) signatures
@@ -92,6 +97,7 @@ export class SpecExecutor {
    * Update the element registry (pass-through to AssertionExecutor).
    */
   updateElements(elements: Array<DiscoveredElement | AIDiscoveredElement>): void {
+    this.registeredElementCount = elements.length;
     this.assertionExecutor.updateElements(elements);
   }
 
@@ -121,10 +127,31 @@ export class SpecExecutor {
 
   /**
    * Evaluate a condition to determine if an assertion should be executed.
-   * Returns true if the condition is met (assertion should run),
-   * false if condition is not met (assertion should skip/pass).
+   * `met` → run the assertion; `not_met` → skip it (no opinion, left out of
+   * the fold); an `unknown` answer means the condition could not be judged —
+   * nothing is registered to look at (`producer_not_run`) or the condition's
+   * `type` is not one the executor knows (`no_expectation`) — and the
+   * assertion is recorded `unknown` with that code, never skipped.
    */
-  private async evaluateCondition(condition: AssertionCondition): Promise<boolean> {
+  private async evaluateCondition(
+    condition: AssertionCondition
+  ): Promise<'met' | 'not_met' | UnknownAnswer> {
+    const type = (condition as { type: unknown }).type;
+    if (type !== 'exists' && type !== 'notExists' && type !== 'hasText') {
+      return {
+        code: 'no_expectation',
+        detail: `the assertion's condition has type ${JSON.stringify(type)}, which the spec executor does not know`,
+      };
+    }
+    // An empty registry rules nothing in or out: `exists` would read every
+    // target as absent and `notExists` as present.
+    if (this.registeredElementCount === 0) {
+      return {
+        code: 'producer_not_run',
+        detail: "no element is registered, so the assertion's condition could not be evaluated",
+      };
+    }
+
     const target = resolveTarget(condition.target);
     // Use non-fuzzy search for conditions to prevent false positives
     // (e.g. "Connected" fuzzy-matching "Disconnected")
@@ -132,11 +159,11 @@ export class SpecExecutor {
 
     switch (condition.type) {
       case 'exists':
-        return element !== null;
+        return element !== null ? 'met' : 'not_met';
       case 'notExists':
-        return element === null;
+        return element === null ? 'met' : 'not_met';
       case 'hasText': {
-        if (!element) return false;
+        if (!element) return 'not_met';
         // Check state.textContent first (actual element text), then accessible properties
         const textContent =
           element.state?.textContent ||
@@ -144,11 +171,8 @@ export class SpecExecutor {
           element.label ||
           element.description ||
           '';
-        return textContent.toLowerCase().includes(condition.text.toLowerCase());
+        return textContent.toLowerCase().includes(condition.text.toLowerCase()) ? 'met' : 'not_met';
       }
-      default:
-        // Unknown condition type - evaluate the assertion
-        return true;
     }
   }
 
@@ -162,6 +186,7 @@ export class SpecExecutor {
         severity: assertion.severity,
         category: assertion.category,
         skipped: true,
+        skipReason: 'disabled',
         result: null,
       };
     }
@@ -169,8 +194,19 @@ export class SpecExecutor {
     // Check condition if present - skip assertion if condition is not met
     // This implements "A when B" logic: only evaluate A if B is true
     if (assertion.condition) {
-      const conditionMet = await this.evaluateCondition(assertion.condition);
-      if (!conditionMet) {
+      const condition = await this.evaluateCondition(assertion.condition);
+      if (typeof condition === 'object') {
+        // The condition could not be judged: the assertion's verdict is
+        // unknown, and it is folded — not skipped as "no opinion".
+        return {
+          assertionId: assertion.id,
+          severity: assertion.severity,
+          category: assertion.category,
+          skipped: false,
+          result: unknownAssertionResult(assertion, condition),
+        };
+      }
+      if (condition === 'not_met') {
         // Condition not met - skip this assertion (no opinion)
         return {
           assertionId: assertion.id,
@@ -196,51 +232,34 @@ export class SpecExecutor {
   }
 
   /**
-   * Execute all assertions in a SpecGroup.
+   * Execute all assertions in a SpecGroup. The group's verdict folds its
+   * non-skipped assertions (see {@link SpecGroupResult}); under
+   * `stopOnFailure` the group stops at the first `failed` assertion (an
+   * `unknown` one is not a failure) and records the rest
+   * `unknown(not_attempted_by_policy)`.
    */
   async executeGroup(group: SpecGroup, options?: SpecExecutionOptions): Promise<SpecGroupResult> {
+    return this.runGroup(group, options, false);
+  }
+
+  private async runGroup(
+    group: SpecGroup,
+    options: SpecExecutionOptions | undefined,
+    alreadyStopped: boolean
+  ): Promise<SpecGroupResult> {
     const startTime = Date.now();
-    const assertionResults: SpecAssertionResult[] = [];
-    let passedCount = 0;
-    let failedCount = 0;
-    let skippedCount = 0;
-
-    for (const assertion of group.assertions) {
-      if (shouldSkip(assertion, options)) {
-        assertionResults.push({
-          assertionId: assertion.id,
-          groupId: group.id,
-          severity: assertion.severity,
-          category: assertion.category,
-          skipped: true,
-          result: null,
-        });
-        skippedCount++;
-        continue;
-      }
-
-      const result = await this.executeAssertion(assertion);
-      result.groupId = group.id;
-      assertionResults.push(result);
-
-      if (result.skipped) {
-        skippedCount++;
-      } else if (result.result?.passed) {
-        passedCount++;
-      } else {
-        failedCount++;
-        if (options?.stopOnFailure) break;
-      }
-    }
+    const assertionResults = await this.runAssertions(
+      group.assertions,
+      options,
+      alreadyStopped,
+      group.id
+    );
 
     const groupResult: SpecGroupResult = {
       groupId: group.id,
       groupName: group.name,
       assertionResults,
-      passedCount,
-      failedCount,
-      skippedCount,
-      passed: failedCount === 0,
+      ...foldSpecResults(assertionResults),
       durationMs: Date.now() - startTime,
       timestamp: Date.now(),
     };
@@ -250,69 +269,99 @@ export class SpecExecutor {
   }
 
   /**
-   * Execute a full SpecConfig.
+   * Run assertions in order. Filtered/disabled ones are recorded skipped;
+   * once `stopOnFailure` has stopped the run (here, or earlier when
+   * `alreadyStopped`), every remaining assertion that would have run is
+   * recorded `unknown(not_attempted_by_policy)`.
+   */
+  private async runAssertions(
+    assertions: SpecAssertion[],
+    options: SpecExecutionOptions | undefined,
+    alreadyStopped: boolean,
+    groupId?: string
+  ): Promise<SpecAssertionResult[]> {
+    const results: SpecAssertionResult[] = [];
+    let stopped = alreadyStopped;
+
+    for (const assertion of assertions) {
+      const groupField = groupId !== undefined ? { groupId } : {};
+      if (shouldSkip(assertion, options)) {
+        results.push({
+          assertionId: assertion.id,
+          ...groupField,
+          severity: assertion.severity,
+          category: assertion.category,
+          skipped: true,
+          skipReason: assertion.enabled ? 'filtered' : 'disabled',
+          result: null,
+        });
+        continue;
+      }
+
+      if (stopped) {
+        results.push({
+          assertionId: assertion.id,
+          ...groupField,
+          severity: assertion.severity,
+          category: assertion.category,
+          skipped: false,
+          result: unknownAssertionResult(assertion, {
+            code: 'not_attempted_by_policy',
+            detail:
+              'the run stopped early (stopOnFailure): an earlier assertion failed, so this one was not run',
+          }),
+        });
+        continue;
+      }
+
+      const result = await this.executeAssertion(assertion);
+      if (groupId !== undefined) result.groupId = groupId;
+      results.push(result);
+
+      if (options?.stopOnFailure && !result.skipped && result.result?.outcome === 'failed') {
+        stopped = true;
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * Execute a full SpecConfig. The run's verdict folds every non-skipped
+   * assertion (see {@link SpecExecutionResult}). Under `stopOnFailure`, the
+   * first `failed` assertion stops the run: the assertions of every later
+   * group, and every ungrouped assertion, are recorded
+   * `unknown(not_attempted_by_policy)`.
    */
   async execute(config: SpecConfig, options?: SpecExecutionOptions): Promise<SpecExecutionResult> {
     const startTime = Date.now();
+    let stopped = false;
 
     // Execute groups
     const groupResults: SpecGroupResult[] = [];
     for (const group of config.groups) {
       if (options?.groupIds && !options.groupIds.includes(group.id)) continue;
 
-      const groupResult = await this.executeGroup(group, options);
+      const groupResult = await this.runGroup(group, options, stopped);
       groupResults.push(groupResult);
 
-      if (options?.stopOnFailure && !groupResult.passed) break;
+      if (options?.stopOnFailure && groupResult.outcomeCounts.failed > 0) stopped = true;
     }
 
     // Execute ungrouped assertions
-    const ungroupedResults: SpecAssertionResult[] = [];
-    if (config.assertions) {
-      for (const assertion of config.assertions) {
-        if (shouldSkip(assertion, options)) {
-          ungroupedResults.push({
-            assertionId: assertion.id,
-            severity: assertion.severity,
-            category: assertion.category,
-            skipped: true,
-            result: null,
-          });
-          continue;
-        }
+    const ungroupedResults = config.assertions
+      ? await this.runAssertions(config.assertions, options, stopped)
+      : [];
 
-        const result = await this.executeAssertion(assertion);
-        ungroupedResults.push(result);
-
-        if (options?.stopOnFailure && !result.skipped && !result.result?.passed) break;
-      }
-    }
-
-    // Aggregate counts
-    let passedCount = 0;
-    let failedCount = 0;
-    let skippedCount = 0;
-
-    for (const gr of groupResults) {
-      passedCount += gr.passedCount;
-      failedCount += gr.failedCount;
-      skippedCount += gr.skippedCount;
-    }
-    for (const ur of ungroupedResults) {
-      if (ur.skipped) skippedCount++;
-      else if (ur.result?.passed) passedCount++;
-      else failedCount++;
-    }
+    const allResults = [...groupResults.flatMap((gr) => gr.assertionResults), ...ungroupedResults];
+    const folded = foldSpecResults(allResults);
 
     const executionResult: SpecExecutionResult = {
       specVersion: config.version ?? SPEC_CONFIG_VERSION,
       groupResults,
       ungroupedResults,
-      totalAssertions: passedCount + failedCount + skippedCount,
-      passedCount,
-      failedCount,
-      skippedCount,
-      passed: failedCount === 0,
+      totalAssertions: allResults.length,
+      ...folded,
       durationMs: Date.now() - startTime,
       timestamp: Date.now(),
     };
@@ -347,6 +396,55 @@ export class SpecExecutor {
 // =============================================================================
 // Helpers
 // =============================================================================
+
+/** Why a check could not look: an {@link UnknownCode} and its human-readable detail. */
+export interface UnknownAnswer {
+  code: UnknownCode;
+  detail: string;
+}
+
+/**
+ * The fold of spec assertion results: skipped ones carry no verdict and are
+ * counted apart; the rest fold through {@link foldOutcomes}, so an empty fold
+ * is `unknown(no_results)`. A non-skipped result with no assertion result is
+ * `unknown(not_reported)`.
+ */
+export function foldSpecResults(
+  results: readonly SpecAssertionResult[]
+): FoldedOutcome & { skippedCount: number } {
+  const verdicts: Verdict[] = [];
+  let skippedCount = 0;
+  for (const r of results) {
+    if (r.skipped) {
+      skippedCount++;
+      continue;
+    }
+    verdicts.push(r.result ?? { outcome: 'unknown', code: 'not_reported' });
+  }
+  return { ...foldOutcomes(verdicts), skippedCount };
+}
+
+/**
+ * The result of a spec assertion that could not be checked: `outcome:
+ * 'unknown'` with its code, no `actual`, and the code's `UB-OBS-*` diagnostic.
+ */
+function unknownAssertionResult(assertion: SpecAssertion, unknown: UnknownAnswer): AssertionResult {
+  const target = resolveTarget(assertion.target);
+  const targetStr = typeof target === 'string' ? target : JSON.stringify(target);
+  return {
+    outcome: 'unknown',
+    code: unknown.code,
+    unknownDetail: unknown.detail,
+    target: targetStr,
+    targetDescription: assertion.target.label ?? targetStr,
+    expected: assertion.expected,
+    actual: undefined,
+    failureReason: `Cannot check ${assertion.assertionType} assertion: ${unknown.detail}`,
+    failureCode: UNKNOWN_CODE_DIAGNOSTICS[unknown.code],
+    durationMs: 0,
+    timestamp: Date.now(),
+  };
+}
 
 function shouldSkip(assertion: SpecAssertion, options?: SpecExecutionOptions): boolean {
   if (!assertion.enabled) return true;

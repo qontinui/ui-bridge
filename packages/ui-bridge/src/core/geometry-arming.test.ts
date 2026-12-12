@@ -110,10 +110,10 @@ it('server aiAssert reads no class off a geometry entity host canvas', async () 
     expected: 'play-area',
     skipSettle: true,
   };
-  const res = (await handlers.aiAssert(request)) as { data: { outcome: string; passed: boolean } };
+  const res = (await handlers.aiAssert(request)) as { data: { outcome: string; code?: string } };
 
-  expect(res.data.outcome).toBe('unmeasured');
-  expect(res.data.passed).toBe(false);
+  expect(res.data.outcome).toBe('unknown');
+  expect(res.data).not.toHaveProperty('passed');
 });
 
 it('unregistering a geometry entity leaves no remount id for its host canvas', () => {

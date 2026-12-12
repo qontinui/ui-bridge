@@ -1,0 +1,20 @@
+{
+    "description": "One pass carries an any-batch over failures.",
+    "input": [
+        {
+            "outcome": "failed"
+        },
+        {
+            "outcome": "passed"
+        }
+    ],
+    "expected": {
+        "outcome": "passed",
+        "outcomeCounts": {
+            "passed": 1,
+            "failed": 1,
+            "unknown": 0
+        },
+        "unknownCodes": []
+    }
+}
