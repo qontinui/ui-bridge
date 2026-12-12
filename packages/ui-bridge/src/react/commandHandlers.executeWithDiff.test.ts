@@ -545,7 +545,12 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
     const list = document.createElement('div');
     list.textContent = 'Results';
     makeVisible(list);
-    // jsdom has no layout: model the movement (a scroll that moves nothing fails).
+    // A scroll container of its own, so the scroll moves the list itself.
+    // jsdom has no layout: model the overflow and the movement (a scroll that
+    // moves nothing fails).
+    list.style.overflowY = 'auto';
+    Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(list, 'clientHeight', { configurable: true, value: 200 });
     const scrollBy = vi.fn(movingScrollBy);
     Object.assign(list, { scrollBy });
     document.body.appendChild(list);

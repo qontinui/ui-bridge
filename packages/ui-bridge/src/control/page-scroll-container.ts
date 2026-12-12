@@ -35,6 +35,33 @@ export function pageScrollContainer(): HTMLElement {
 }
 
 /**
+ * The element a `scroll` action moves for `element`: the nearest scroll
+ * container, the element itself included — an `auto` / `scroll` overflow whose
+ * content overflows it — else the page's own scroll container
+ * ({@link pageScrollContainer}). The HTTP executor and the React relay both
+ * scroll this one element, so a scroll on an element with no scrollable
+ * ancestor moves the page on both, whether or not the page overflows.
+ */
+export function findScrollContainer(element: HTMLElement | SVGElement): HTMLElement | SVGElement {
+  let current: HTMLElement | SVGElement | null = element;
+  while (current && current !== document.body) {
+    const style = getComputedStyle(current);
+    const scrolls = (v: string) => v === 'auto' || v === 'scroll';
+    if (
+      (scrolls(style.overflowY) || scrolls(style.overflowX)) &&
+      (current.scrollHeight > current.clientHeight || current.scrollWidth > current.clientWidth)
+    ) {
+      return current;
+    }
+    current = current.parentElement;
+  }
+  // No scrollable ancestor: the page's own scroll container. That is the
+  // body only where it really scrolls itself (the Tauri/SPA layout), never
+  // merely because its content overflows it.
+  return pageScrollContainer();
+}
+
+/**
  * The page's viewport and scroll context, read from the container that
  * actually scrolls the page (see {@link pageScrollContainer}).
  *

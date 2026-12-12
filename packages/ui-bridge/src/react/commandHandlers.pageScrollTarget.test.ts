@@ -1,11 +1,11 @@
 /**
  * Which element the RELAY `executeElementAction` scroll moves.
  *
- * `react/commandHandlers.ts` carries its own scroll-target walk, separate from
- * `DefaultActionExecutor.findScrollableElement`. Both resolve "the page" via
- * `pageScrollContainer`, so a page whose body content merely overflows scrolls
- * the viewport rather than no-op scrolling the body, and both walks start at
- * the element itself, so a registered scroll container scrolls itself.
+ * The relay and the HTTP executor both read it through one walk,
+ * `findScrollContainer` (`control/page-scroll-container.ts`). It resolves "the
+ * page" via `pageScrollContainer`, so a page whose body content merely
+ * overflows scrolls the viewport rather than no-op scrolling the body, and it
+ * starts at the element itself, so a registered scroll container scrolls itself.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';

@@ -44,7 +44,9 @@ describe('relay-handlers · iter-3 Item A — type action contract', () => {
     expect(result.success).toBe(false);
     expect(result.code).toBe('WRONG_TYPE_PARAM');
     expect(result.httpStatus).toBe(400);
-    expect(result.error).toContain("type action takes 'text' parameter");
+    // The message every door refuses a `type` without `text` with
+    // (`control/type-text-message.ts`); the code is this pre-check's own.
+    expect(result.error).toContain("Type action requires a 'text' string parameter");
     expect(result.error).toContain('setValue');
     expect(
       (result.data as { hint?: { provided: string[]; required: string[] } } | undefined)?.hint
