@@ -147,7 +147,11 @@ describe('useUIComponent declaration freshness', () => {
   });
 
   it('publishes an action gaining a signature', () => {
-    const signature = { predicts: () => [] } as unknown as EffectSignature;
+    const signature: EffectSignature = {
+      predicts: () => ({}),
+      scope: {},
+      reversibility: 'idempotent',
+    };
     const { rerender } = render(<Harness id="sig" actions={[action('open')]} />);
     rerender(<Harness id="sig" actions={[action('open')]} />);
     rerender(<Harness id="sig" actions={[action('open', { signature })]} />);

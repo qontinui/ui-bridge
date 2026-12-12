@@ -26,7 +26,8 @@ describe('relay client · tab key', () => {
   beforeEach(() => {
     calls = [];
     stop = null;
-    globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    globalThis.fetch = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
       calls.push({
         url,
         method: init?.method ?? 'GET',
@@ -45,7 +46,7 @@ describe('relay client · tab key', () => {
         return new Response(body, { status: 200 });
       }
       return new Response(JSON.stringify({ tabRegistered: true }), { status: 200 });
-    }) as unknown as typeof fetch;
+    });
     (window as InjectedWindow).__uiBridgeInjectedConfig = { tabId: 't1', tabKey: KEY };
   });
 

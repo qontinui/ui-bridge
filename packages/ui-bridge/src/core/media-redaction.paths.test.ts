@@ -23,7 +23,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { getGlobalRegistry } from './registry';
 import { DefaultActionExecutor } from '../control/action-executor';
-import { createHandlers, type RegistryLike } from '../server/handlers';
+import { createHandlers } from '../server/handlers';
 import { createRelayHandlers } from '../server/relay-handlers';
 import { CommandRelay } from '../server/command-relay';
 import { NoLiveAnswer } from '../server/live-answer';
@@ -45,18 +45,12 @@ const PATHS: Record<string, () => Promise<string>> = {
   },
   async 'server find (materializeElements)'() {
     const registry = getGlobalRegistry();
-    const handlers = createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never
-    );
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
     return JSON.stringify(await handlers.find({ mediaOnly: true, skipSettle: true }));
   },
   async 'server getElement (materializeElements)'() {
     const registry = getGlobalRegistry();
-    const handlers = createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never
-    );
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
     const all = await Promise.all(
       registry.getAllMediaElements().map((e) => handlers.getElement(e.id))
     );
@@ -119,6 +113,7 @@ describe('§4.6 — a redacted media element ships no secret on any path', () =>
     svg.appendChild(title);
     stubBox(svg, 200, 100);
     boundary.appendChild(svg);
+    // type-boundary: the subject is an inline <svg> registered as media; the registry's element parameter admits only HTMLElement
     registerMedia(getGlobalRegistry(), 'media-chart', svg as unknown as HTMLElement);
   });
 

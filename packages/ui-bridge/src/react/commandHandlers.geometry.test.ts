@@ -270,7 +270,7 @@ describe('relay executeCommand — geometry-backed elements', () => {
     });
 
     it("getElementReactState never reads the canvas's React internals", async () => {
-      (host as unknown as Record<string, unknown>)['__reactProps$scene'] = { 'data-world': 'city' };
+      Object.assign(host, { __reactProps$scene: { 'data-world': 'city' } });
       getGlobalRegistry().registerElement('plot-r', host, { geometry: () => reading() });
 
       const res = await run('getElementReactState', { id: 'plot-r' });

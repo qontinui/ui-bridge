@@ -24,7 +24,9 @@ import type { SceneTimeControl } from '../dev/types';
 import { SceneBridge } from '../react/SceneBridge';
 import { invoke, mount, type Mounted } from '../test-support/mount';
 import { Box, Cam, CaptureRuntime } from '../test-support/scene-parts';
+import type { SceneRegistrationIssue } from '../types';
 import { registerSceneExtension, type SceneComponentAction } from './runtimes';
+import { sceneContribution } from './scene-digest';
 import { withFreshness } from './scene-freshness';
 import type { SceneRuntime } from './scene-runtime';
 
@@ -322,6 +324,125 @@ describe('the scene digest', () => {
     expect(c.summary).toContain('PerspectiveCamera at [');
     expect(c.summary).toContain('tick 0');
     expect(c.facts).toMatchObject({ sceneId: 'city', entities: 11, frozen: false, worldTick: 0 });
+  });
+
+  it('gives an issue-free scene no registration clause, registrationIssues 0 and no issue: fact', async () => {
+    const m = await city();
+    expect(m.scene().registrationIssues).toEqual([]);
+    const c = await contribution(m);
+    expect(c.summary).not.toContain('registration issue');
+    expect(c.facts.registrationIssues).toBe(0);
+    expect(Object.keys(c.facts).filter((k) => k.startsWith('issue:'))).toEqual([]);
+  });
+
+  it('GET /ai/diff names the registration-issue facts that move when two entities come to hold one object, and when one lets go', async () => {
+    const runtime: { current: SceneRuntime | null } = { current: null };
+    const m = await city(undefined, runtime);
+    const scene = runtime.current as SceneRuntime;
+    const plot3 = scene.entityInfo('plot-3');
+    if (!plot3) throw new Error('no entity plot-3');
+    const change = async () => {
+      const diff = (await m.handlers.getSemanticDiff()) as { data?: SemanticDiff | null };
+      return diff.data?.contributionChanges?.find((c) => c.name === 'scene:city');
+    };
+    const issueFacts = ['registrationIssues', 'issue:shared_object'];
+    await change();
+
+    // A second declared entity on plot-3's mesh, registered as useSceneEntity does.
+    scene.registerEntity({ id: 'twin', kind: 'plot', label: 'Twin', object: plot3.object });
+    const shared = await contribution(m);
+    expect(shared.facts).toMatchObject({ registrationIssues: 1, 'issue:shared_object': 1 });
+    expect((await change())?.changedFacts).toEqual(expect.arrayContaining(issueFacts));
+
+    scene.unregisterEntity('twin');
+    const alone = await contribution(m);
+    expect(alone.facts.registrationIssues).toBe(0);
+    expect(Object.keys(alone.facts).filter((k) => k.startsWith('issue:'))).toEqual([]);
+    expect((await change())?.changedFacts).toEqual(expect.arrayContaining(issueFacts));
+  });
+
+  it('digests the same registration issues alike: listed in any order, with their ids or keys in any order, and with an optional field undefined or absent', async () => {
+    const m = await city();
+    const entry = m.scene();
+    const refusal: SceneRegistrationIssue = {
+      code: 'duplicate_entity_id',
+      id: 'plot-1',
+      path: 'plot-1-copy',
+    };
+    const shared: SceneRegistrationIssue = { code: 'shared_object', ids: ['plot-2', 'twin'] };
+    const digest = (registrationIssues: SceneRegistrationIssue[]) =>
+      sceneContribution({ ...entry, registrationIssues }).digest;
+    expect(digest([shared, refusal])).toBe(digest([refusal, shared]));
+    // Two refusals with one code, as a re-walk re-files them, in either order.
+    const again: SceneRegistrationIssue = {
+      code: 'duplicate_entity_id',
+      id: 'plot-4',
+      path: 'plot-4-copy',
+    };
+    expect(digest([again, refusal, shared])).toBe(digest([shared, refusal, again]));
+    // A shared_object issue's ids in either order.
+    const reversed: SceneRegistrationIssue = { code: 'shared_object', ids: ['twin', 'plot-2'] };
+    expect(digest([reversed])).toBe(digest([shared]));
+    // An issue's keys in another order.
+    expect(digest([{ path: 'plot-1-copy', id: 'plot-1', code: 'duplicate_entity_id' }])).toBe(
+      digest([refusal])
+    );
+    // An optional field set to undefined, as when it is absent.
+    expect(
+      digest([{ code: 'duplicate_entity_id', id: 'plot-1', path: 'plot-1-copy', count: undefined }])
+    ).toBe(digest([refusal]));
+    // The control: the same entry without its issues.
+    expect(digest([refusal, shared])).not.toBe(digest([]));
+  });
+
+  it('counts the registration issues per entry in the facts and the summary, between its disabled and camera clauses: two of one code count 2, a cap counts 1', async () => {
+    const m = await city();
+    const entry = m.scene();
+    const c = sceneContribution({
+      ...entry,
+      // One entity disabled, so the summary carries the clause the issues follow.
+      entities: entry.entities.map((e, i) =>
+        i === 0 ? { ...e, state: { enabled: false, values: {} } } : e
+      ),
+      registrationIssues: [
+        { code: 'duplicate_entity_id', id: 'plot-1', path: 'plot-1-copy' },
+        { code: 'entity_cap_exceeded', count: 5 },
+        { code: 'duplicate_entity_id', id: 'plot-4', path: 'plot-4-copy' },
+        { code: 'shared_object', ids: ['plot-2', 'twin'] },
+      ],
+    });
+    expect(c.facts).toMatchObject({
+      registrationIssues: 4,
+      'issue:duplicate_entity_id': 2,
+      'issue:entity_cap_exceeded': 1,
+      'issue:shared_object': 1,
+    });
+    expect(c.summary).toContain(
+      '; 1 disabled; 4 registration issues (duplicate_entity_id 2, entity_cap_exceeded 1, shared_object 1); PerspectiveCamera at ['
+    );
+  });
+
+  it('moves the digest when an issue changes: a cap count, a refused id or path, a shared id', async () => {
+    const m = await city();
+    const entry = m.scene();
+    const digest = (registrationIssues: SceneRegistrationIssue[]) =>
+      sceneContribution({ ...entry, registrationIssues }).digest;
+    const refusal = (id: string, path: string): SceneRegistrationIssue => ({
+      code: 'duplicate_entity_id',
+      id,
+      path,
+    });
+    const cap = (count: number): SceneRegistrationIssue => ({ code: 'entity_cap_exceeded', count });
+    expect(digest([cap(2)])).not.toBe(digest([cap(3)]));
+    expect(digest([refusal('plot-1', 'plot-1-copy')])).not.toBe(
+      digest([refusal('plot-2', 'plot-1-copy')])
+    );
+    expect(digest([refusal('plot-1', 'plot-1-copy')])).not.toBe(
+      digest([refusal('plot-1', 'plot-1-twin')])
+    );
+    expect(digest([{ code: 'shared_object', ids: ['plot-2', 'twin'] }])).not.toBe(
+      digest([{ code: 'shared_object', ids: ['plot-3', 'twin'] }])
+    );
   });
 
   it("keeps a redacting host's labels and kinds out of the contribution", async () => {

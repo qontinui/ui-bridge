@@ -231,14 +231,13 @@ describe('executeCommand over a DOM-seeded registry (Tier 1)', () => {
     // Simulate a React-controlled input: install a _valueTracker and an
     // __reactProps$ onChange the dispatcher's `type` case targets.
     let observed = '';
-    (input as unknown as { _valueTracker: { setValue(v: string): void } })._valueTracker = {
-      setValue: () => {},
-    };
-    (input as unknown as Record<string, unknown>)['__reactProps$test'] = {
+    // React's own expando properties, which no DOM type declares.
+    Reflect.set(input, '_valueTracker', { setValue: () => {} });
+    Reflect.set(input, '__reactProps$test', {
       onChange: (e: { target: HTMLInputElement }) => {
         observed = e.target.value;
       },
-    };
+    });
 
     seedRegistryFromDom(registry, document.body);
     const bridge = bridgeAccessOver(registry);

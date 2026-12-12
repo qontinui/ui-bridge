@@ -5,19 +5,17 @@
  * Every expectation is a hand-written literal.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { UIBridgeWSClient } from './websocket-client';
 
 /** The message the client would put on the socket, captured before it is sent. */
 function captureSend(client: UIBridgeWSClient): Array<Record<string, unknown>> {
   const sent: Array<Record<string, unknown>> = [];
-  vi.spyOn(
-    client as unknown as { sendRequest: () => Promise<unknown> },
-    'sendRequest'
-  ).mockImplementation((async (message: Record<string, unknown>) => {
+  // `sendRequest` is private, so it is shadowed on the instance rather than spied.
+  Reflect.set(client, 'sendRequest', async (message: Record<string, unknown>) => {
     sent.push(message);
     return { success: true };
-  }) as never);
+  });
   return sent;
 }
 

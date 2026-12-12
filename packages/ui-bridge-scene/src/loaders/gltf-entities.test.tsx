@@ -15,6 +15,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { SceneBridge, useSceneRuntime } from '../react/SceneBridge';
 import { mount, type Mounted } from '../test-support/mount';
 import { Box, Cam, CaptureRuntime } from '../test-support/scene-parts';
+import type { SemanticContribution, SemanticSnapshot } from '@qontinui/ui-bridge';
+import { sceneContribution } from '../registry/scene-digest';
 import type { SceneRuntime } from '../registry/scene-runtime';
 import type { SceneEntityAction, SceneEntry } from '../types';
 import {
@@ -162,6 +164,14 @@ function ids(entry: SceneEntry): string[] {
   return entry.entities.map((e) => e.id).sort();
 }
 
+/** Scene `city`'s contribution, as `GET /ai/snapshot` serves it. */
+async function aiContribution(m: Mounted): Promise<SemanticContribution> {
+  const response = (await m.handlers.getSemanticSnapshot()) as { data?: SemanticSnapshot };
+  const c = response.data?.contributions?.['scene:city'];
+  if (!c) throw new Error('no contribution "scene:city"');
+  return c;
+}
+
 /** A minimal glTF 2.0 asset: one triangle mesh, its buffer embedded as a data URI. */
 function inlineGltf(): string {
   return JSON.stringify({
@@ -270,6 +280,23 @@ describe('useGltfEntities: refusals', () => {
     const plot1 = m.scene().entities.find((e) => e.id === 'plot-1');
     expect(plot1?.label).toBe('Plot One');
     expect(lastResult?.entityIds.filter((id) => id === 'plot-1')).toEqual(['plot-1']);
+  });
+
+  it("names a duplicate_entity_id refusal by its code in the scene's AI contribution, and moves its digest", async () => {
+    const root = town();
+    root.add(node('Plot 1 copy', { bridge: { id: 'plot-1', kind: 'plot', label: 'Impostor' } }));
+    const m = await load(root);
+    const c = await aiContribution(m);
+    expect(c.facts).toMatchObject({ registrationIssues: 1, 'issue:duplicate_entity_id': 1 });
+    expect(c.summary).toContain('; 1 registration issue (duplicate_entity_id 1); ');
+    // The summary and the facts name the issue by its code alone: neither the
+    // refused id nor the path, though this host serves both.
+    expect(JSON.stringify([c.summary, c.facts])).not.toContain('plot-1');
+    // The same entry without its issues is the control.
+    const entry = m.scene();
+    expect(sceneContribution(entry).digest).not.toBe(
+      sceneContribution({ ...entry, registrationIssues: [] }).digest
+    );
   });
 
   it('refuses a duplicate of an entity the app declared, leaving the declared one', async () => {
@@ -607,6 +634,62 @@ describe('useGltfEntities: lifecycle and rows', () => {
       id: 'Bad:Id',
       path: 'secret-vault',
     });
+  });
+
+  it("counts a redacting host's issues in the scene's AI contribution, which names no refused id or path and hashes none", async () => {
+    // The fixture of the test above, its invalid node named `name` with id `id`.
+    const walk = (name: string, id: string, redact = true) => {
+      const host = document.createElement('div');
+      if (redact) host.setAttribute('data-bridge-redact', 'true');
+      const root = town();
+      root.add(node(name, { bridge: { id } }));
+      for (let i = 0; i < 3; i++) root.add(node(`Lot ${i}`, { bridge: {} }));
+      const tree = root.children[0].children[2];
+      const shared = (
+        <>
+          <Declare id="a" object={tree} />
+          <Declare id="b" object={tree} />
+        </>
+      );
+      return load(root, { assetId: 'town', cap: 4 }, shared, null, { host });
+    };
+    const first = await walk('Secret Vault', 'Bad:Id');
+    const refused = lastResult?.issues[0];
+    const c = await aiContribution(first);
+    expect(c.facts).toMatchObject({
+      registrationIssues: 3,
+      'issue:invalid_bridge_extras': 1,
+      'issue:entity_cap_exceeded': 1,
+      'issue:shared_object': 1,
+    });
+    expect(c.summary).toContain(
+      '; 3 registration issues (entity_cap_exceeded 1, invalid_bridge_extras 1, shared_object 1); '
+    );
+    const text = JSON.stringify([c.summary, c.facts]);
+    expect(text).not.toContain('Bad:Id');
+    expect(text).not.toContain('secret-vault');
+
+    // A second walk whose invalid node differs in name and id, and so in the
+    // refusal's `path` and `id`, gives the same digest.
+    await first.renderer.unmount();
+    mounted = [];
+    const second = await walk('Hidden Vault', 'Other:Id');
+    expect([refused, lastResult?.issues[0]]).toEqual([
+      { code: 'invalid_bridge_extras', id: 'Bad:Id', path: 'secret-vault' },
+      { code: 'invalid_bridge_extras', id: 'Other:Id', path: 'hidden-vault' },
+    ]);
+    expect((await aiContribution(second)).digest).toBe(c.digest);
+
+    // The control: a host that does not redact serves the refusal's `id` and
+    // `path`, which the digest hashes, so the same two walks give two digests.
+    await second.renderer.unmount();
+    mounted = [];
+    const open = (await aiContribution(await walk('Secret Vault', 'Bad:Id', false))).digest;
+    await mounted[0].renderer.unmount();
+    mounted = [];
+    expect((await aiContribution(await walk('Hidden Vault', 'Other:Id', false))).digest).not.toBe(
+      open
+    );
   });
 
   it("reads registration 'auto' on hook rows and 'declared' on useSceneEntity rows", async () => {

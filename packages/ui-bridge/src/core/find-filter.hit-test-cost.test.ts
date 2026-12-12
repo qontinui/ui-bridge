@@ -162,7 +162,7 @@ describe('registry arms read each kept row once', () => {
     const all = await countHitTests(() => handlers.find({ skipSettle: true } as never));
     const visibleOnly = await countHitTests(async () => {
       const reply = await handlers.find({ skipSettle: true, include_hidden: false } as never);
-      const rows = (reply.data as unknown as { elements: unknown[] }).elements;
+      const rows = reply.data?.elements;
       expect(rows).toHaveLength(REGISTERED);
     });
     expect(all).toBeGreaterThan(0);

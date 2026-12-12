@@ -26,7 +26,7 @@ import { startRelayClient, parseSSEDataBlock } from './relay-client';
 
 /** A stream we can push SSE frames into by hand. */
 function controllableStream(): {
-  body: { getReader: () => ReadableStreamDefaultReader<Uint8Array> };
+  body: ReadableStream<Uint8Array>;
   push: (frame: string) => void;
 } {
   let controller: ReadableStreamDefaultController<Uint8Array>;
@@ -36,7 +36,7 @@ function controllableStream(): {
     },
   });
   return {
-    body: { getReader: () => stream.getReader() },
+    body: stream,
     push: (frame: string) => controller.enqueue(new TextEncoder().encode(frame)),
   };
 }
@@ -65,16 +65,13 @@ describe('relay client · ping-driven heartbeat (throttle-immune)', () => {
     vi.stubGlobal('fetch', (input: unknown) => {
       const url = String(input);
       if (url.includes('/commands/stream')) {
-        return Promise.resolve({ ok: true, body: stream.body } as unknown as Response);
+        return Promise.resolve(new Response(stream.body));
       }
       if (url.includes('/heartbeat')) {
         heartbeats++;
-        return Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve({ tabRegistered: true }),
-        } as unknown as Response);
+        return Promise.resolve(new Response(JSON.stringify({ tabRegistered: true })));
       }
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) } as unknown as Response);
+      return Promise.resolve(new Response('{}'));
     });
   });
 

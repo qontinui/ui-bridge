@@ -9,17 +9,23 @@
 import { describe, expect, it, vi } from 'vitest';
 import { windowScope } from './window-scope';
 import type { UIBridgeServerHandlers } from './types';
+import { makeServerHandlers } from './__fixtures__/server-handlers';
+
+type H = UIBridgeServerHandlers;
+
+/** A success with no data: every stub answers it (the tests read the calls, not the answers). */
+const ok = { success: true, timestamp: 0 };
 
 function stubHandlers() {
-  const pageEvaluate = vi.fn().mockResolvedValue({ success: true, data: 'ok' });
-  const getElements = vi.fn().mockResolvedValue({ success: true, data: [] });
-  const executeElementAction = vi.fn().mockResolvedValue({ success: true, data: {} });
-  const readValue = vi.fn().mockResolvedValue({ success: true, data: { value: '', length: 0 } });
-  const typeInto = vi.fn().mockResolvedValue({ success: true, data: { typed: true } });
-  const clickByText = vi.fn().mockResolvedValue({ success: true, data: { clicked: true } });
-  const clickBySelector = vi.fn().mockResolvedValue({ success: true, data: { clicked: true } });
-  const findByText = vi.fn().mockResolvedValue({ success: true, data: [] });
-  const handlers = {
+  const pageEvaluate = vi.fn<H['pageEvaluate']>().mockResolvedValue(ok);
+  const getElements = vi.fn<H['getElements']>().mockResolvedValue(ok);
+  const executeElementAction = vi.fn<H['executeElementAction']>().mockResolvedValue(ok);
+  const readValue = vi.fn<H['readValue']>().mockResolvedValue(ok);
+  const typeInto = vi.fn<H['typeInto']>().mockResolvedValue(ok);
+  const clickByText = vi.fn<H['clickByText']>().mockResolvedValue(ok);
+  const clickBySelector = vi.fn<H['clickBySelector']>().mockResolvedValue(ok);
+  const findByText = vi.fn<H['findByText']>().mockResolvedValue(ok);
+  const handlers = makeServerHandlers({
     pageEvaluate,
     getElements,
     executeElementAction,
@@ -28,7 +34,7 @@ function stubHandlers() {
     clickByText,
     clickBySelector,
     findByText,
-  } as unknown as UIBridgeServerHandlers;
+  });
   return {
     handlers,
     pageEvaluate,

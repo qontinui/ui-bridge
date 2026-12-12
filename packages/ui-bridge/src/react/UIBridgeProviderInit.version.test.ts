@@ -11,27 +11,27 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { exposeProviderOnWindow, type UIBridgeInternals } from './UIBridgeProviderInit';
-import { bridgeGlobal } from '../core/__fixtures__/bridge-global';
+import { exposeProviderOnWindow } from './UIBridgeProviderInit';
+import { bridgeGlobal, setBridgeGlobal } from '../core/__fixtures__/bridge-global';
+import { makeUIBridgeInternals } from './__fixtures__/bridge-context';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const pkg = require('../../package.json') as { version: string };
 
 describe('exposeProviderOnWindow · version reflection', () => {
   beforeEach(() => {
     // Start each test from a clean slate so version assertion is unambiguous.
-    delete (window as unknown as Record<string, unknown>).__UI_BRIDGE__;
+    setBridgeGlobal(undefined);
   });
 
   afterEach(() => {
-    delete (window as unknown as Record<string, unknown>).__UI_BRIDGE__;
+    setBridgeGlobal(undefined);
   });
 
   it('publishes window.__UI_BRIDGE__.version matching package.json', () => {
-    // We pass a deliberately-minimal internals stub: the version-reflection
-    // path doesn't read any tracker fields, only assigns them. Other tests
-    // cover the tracker exposure surface.
-    const stub = {} as unknown as UIBridgeInternals;
-    exposeProviderOnWindow(stub);
+    // Real, uninstalled internals: the version-reflection path doesn't read
+    // any tracker fields, only assigns them. Other tests cover the tracker
+    // exposure surface.
+    exposeProviderOnWindow(makeUIBridgeInternals());
 
     const root = bridgeGlobal();
     expect(root).toBeDefined();
@@ -48,18 +48,13 @@ describe('exposeProviderOnWindow · version reflection', () => {
   it('preserves an existing __UI_BRIDGE__ object when assigning version', () => {
     // Simulate diagnostic flags written by useAutoRegister before the
     // provider's exposeProviderOnWindow runs (real init order).
-    (window as unknown as Record<string, unknown>).__UI_BRIDGE__ = {
-      autoRegisterActive: true,
-    };
-    const stub = {} as unknown as UIBridgeInternals;
-    exposeProviderOnWindow(stub);
+    setBridgeGlobal({ autoRegisterActive: true });
+    exposeProviderOnWindow(makeUIBridgeInternals());
 
-    const root = (
-      window as unknown as {
-        __UI_BRIDGE__?: { version?: string; autoRegisterActive?: boolean };
-      }
-    ).__UI_BRIDGE__;
-    expect(root?.autoRegisterActive).toBe(true);
-    expect(root?.version).toBe(pkg.version);
+    const root = bridgeGlobal();
+    const field = (name: string): unknown =>
+      typeof root === 'object' && root !== null ? Reflect.get(root, name) : undefined;
+    expect(field('autoRegisterActive')).toBe(true);
+    expect(field('version')).toBe(pkg.version);
   });
 });

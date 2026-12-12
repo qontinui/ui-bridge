@@ -73,7 +73,7 @@
  * with `by` naming that object (the centre's, else the first found) and
  * `through` the object its hit met.
  */
-import { Raycaster, type Object3D } from 'three';
+import { Raycaster, type Intersection, type Object3D } from 'three';
 import type { GeometryPointerVerb } from '@qontinui/ui-bridge';
 import { SceneActionRefusal } from '../registry/refusal';
 import type { SceneComponentAction } from '../registry/runtimes';
@@ -84,7 +84,6 @@ import {
   isPointerVerb,
   sceneHasReceivers,
   type Interception,
-  type InterceptorRays,
 } from './r3f-delivery';
 import {
   centroidPoints,
@@ -217,9 +216,7 @@ export function pointerTargetFor(
   const raycaster = new Raycaster();
   // R3F's cast, only where something in the scene carries a handler the verb
   // fires: with none, R3F calls nothing anywhere.
-  const rays: InterceptorRays | null = sceneHasReceivers(ctx.scene, verb)
-    ? { camera: raycaster, r3f: new Raycaster() }
-    : null;
+  const r3f: Raycaster | null = sceneHasReceivers(ctx.scene, verb) ? new Raycaster() : null;
   /** What covers the centre, or a pixel a click there is read at: a 3D blocker, else a DOM element; the first one found. */
   let centreBy: string | undefined;
   /** What covers the first candidate found covered, centre or not. */
@@ -232,10 +229,18 @@ export function pointerTargetFor(
   let centreIntercept: Interception | undefined;
   /** Who R3F would hand the events to first at the first candidate found intercepted, centre or not. */
   let firstIntercept: Interception | undefined;
-  /** The visibility rule at canvas point `c`: `null` when the entity's own surface is hit there first, else what covers it, if anything. */
-  const blocked = (c: { x: number; y: number }) => {
+  /**
+   * The visibility rule at canvas point `c`: `null` when the entity's own
+   * surface is hit there first, else what covers it, if anything. Where it is
+   * `null`, the entity's own hit is pushed onto `ownHits`, when given, so the
+   * R3F check at that read reuses it rather than casting again.
+   */
+  const blocked = (c: { x: number; y: number }, ownHits?: Intersection[]) => {
     const result = classifyPoint(ctx, root, c.x, c.y, raycaster);
-    if (result.kind === 'visible') return null;
+    if (result.kind === 'visible') {
+      ownHits?.push(result.hit);
+      return null;
+    }
     return { by: result.kind === 'blocked' ? ctx.nameOf(result.by) : undefined };
   };
   for (const candidate of candidates(ctx, root, rect, measurement)) {
@@ -251,13 +256,15 @@ export function pointerTargetFor(
       { x: Math.floor(client.x) - ctx.frame.left, y: Math.floor(client.y) - ctx.frame.top },
       { x: Math.round(x), y: Math.round(y) },
     ].filter((c, k, all) => all.findIndex((o) => o.x === c.x && o.y === c.y) === k);
-    const atPoint = blocked(reads[0]!);
+    /** The entity's own hit at each read, in read order, while every read so far shows it. */
+    const ownHits: Intersection[] = [];
+    const atPoint = blocked(reads[0]!, ownHits);
     // The page is probed at the point alone: a dispatched event is not
     // hit-tested, and a trusted click is hit-tested at the fractional point.
     const dom = atPoint ? null : (ctx.domProbe?.(client.x, client.y) ?? null);
     let failed = atPoint ?? (dom?.covered ? { by: dom.by } : null);
     let next = 1;
-    while (!failed && next < reads.length) failed = blocked(reads[next++]!);
+    while (!failed && next < reads.length) failed = blocked(reads[next++]!, ownHits);
     if (failed) {
       if (!atPoint && dom === null) pageUnmeasured = true;
       if (candidate.sample === 'centre' && failed.by !== undefined) centreBy = failed.by;
@@ -268,8 +275,15 @@ export function pointerTargetFor(
     // The point shows the entity at every read; R3F raycasts a click at
     // these reads too, and must hand its events to the entity first there.
     let intercepted: Interception | null = null;
-    for (let k = 0; rays && !intercepted && k < reads.length; k++) {
-      intercepted = interceptorAt(ctx, root, reads[k]!.x, reads[k]!.y, verb, rays);
+    // Every read was found visible, each pushing its own hit, in read order.
+    if (r3f && ownHits.length !== reads.length) {
+      throw new Error(
+        'pointerTargetFor: an own hit is missing for a read the visibility rule passed'
+      );
+    }
+    for (let k = 0; r3f && !intercepted && k < reads.length; k++) {
+      const read = reads[k]!;
+      intercepted = interceptorAt(ctx, root, ownHits[k]!, read.x, read.y, verb, r3f);
     }
     if (intercepted) {
       if (candidate.sample === 'centre') centreIntercept = intercepted;

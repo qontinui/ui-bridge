@@ -244,18 +244,8 @@ describe('under enforce, every door refuses invalid params before the handler ru
     });
     registry.registerElement('wallet-alias', el, { type: 'custom' });
     const alias = registry.getElement('wallet-alias');
-    const performAction = (
-      executor as unknown as {
-        performAction(
-          element: HTMLElement,
-          action: string,
-          params: Record<string, unknown>,
-          registered: unknown
-        ): Promise<unknown>;
-      }
-    ).performAction.bind(executor);
-
-    await expect(performAction(el, 'pay', BAD_PARAMS, alias)).rejects.toMatchObject({
+    // Element access reaches the private door without widening the executor's type.
+    await expect(executor['performAction'](el, 'pay', BAD_PARAMS, alias)).rejects.toMatchObject({
       refusal: { errorCode: 'UB-ACTION-REJECTED' },
     });
     expect(calls).toEqual([]);

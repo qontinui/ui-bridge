@@ -6,6 +6,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { useKeyboardShortcuts } from '../useKeyboardShortcuts';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
+import { ShortcutTracker } from '../../shortcuts';
 
 // Mock the UIBridgeProvider module to control what useUIBridgeOptional returns
 const mockUseUIBridgeOptional = vi.fn<() => UIBridgeContextValue | null>();
@@ -13,47 +15,16 @@ vi.mock('../UIBridgeProvider', () => ({
   useUIBridgeOptional: () => mockUseUIBridgeOptional(),
 }));
 
+/** A real (uninstalled) tracker whose two registration methods are spies. */
 function createMockShortcutTracker() {
-  return {
-    registerShortcuts: vi.fn(),
-    unregisterShortcuts: vi.fn(),
-    install: vi.fn(),
-    uninstall: vi.fn(),
-    getShortcuts: vi.fn().mockReturnValue([]),
-    getSnapshotShortcutContext: vi.fn(),
-    rescan: vi.fn(),
-  };
+  return Object.assign(new ShortcutTracker(), {
+    registerShortcuts: vi.fn<ShortcutTracker['registerShortcuts']>(),
+    unregisterShortcuts: vi.fn<ShortcutTracker['unregisterShortcuts']>(),
+  });
 }
 
-function createMockBridgeContext(
-  shortcutTracker: ReturnType<typeof createMockShortcutTracker>
-): UIBridgeContextValue {
-  return {
-    shortcutTracker,
-    // Minimal stubs — not used by useKeyboardShortcuts
-    navigationTracker: {} as UIBridgeContextValue['navigationTracker'],
-    features: {},
-    config: {},
-    registry: {} as UIBridgeContextValue['registry'],
-    executor: {} as UIBridgeContextValue['executor'],
-    workflowEngine: {} as UIBridgeContextValue['workflowEngine'],
-    wsConnectionState: 'disconnected',
-    getElements: () => [],
-    getComponents: () => [],
-    createSnapshot: () =>
-      ({}) as UIBridgeContextValue extends { createSnapshot: () => infer R } ? R : never,
-    createSnapshotAsync: async () =>
-      ({}) as UIBridgeContextValue extends { createSnapshotAsync: () => Promise<infer R> }
-        ? R
-        : never,
-    on: () => () => {},
-    off: () => {},
-    initialized: true,
-    wsConnect: async () => {},
-    wsDisconnect: () => {},
-    wsSubscribe: async () => [],
-    onWsEvent: () => () => {},
-  } as unknown as UIBridgeContextValue;
+function createMockBridgeContext(shortcutTracker: ShortcutTracker): UIBridgeContextValue {
+  return makeUIBridgeContextValue({ shortcutTracker });
 }
 
 describe('useKeyboardShortcuts', () => {

@@ -16,14 +16,14 @@ import { startRelayClient } from './relay-client';
 import { UNREGISTERED_BEFORE_RECONNECT } from './heartbeat';
 
 /** A stream that sends its `connected` event and then stays open. */
-function openStreamBody(n: number): { getReader: () => ReadableStreamDefaultReader<Uint8Array> } {
+function openStreamBody(n: number): ReadableStream<Uint8Array> {
   const frame = `data: ${JSON.stringify({ type: 'connected', streamId: `stream-${n}` })}\n\n`;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(new TextEncoder().encode(frame));
     },
   });
-  return { getReader: () => stream.getReader() };
+  return stream;
 }
 
 async function flush(): Promise<void> {
@@ -50,22 +50,17 @@ describe('relay client · reconnect hysteresis on tabRegistered: false (D4)', ()
       const url = String(input);
       if (url.includes('/commands/stream')) {
         streamOpens++;
-        return Promise.resolve({
-          ok: true,
-          body: openStreamBody(streamOpens),
-        } as unknown as Response);
+        return Promise.resolve(new Response(openStreamBody(streamOpens)));
       }
       if (url.includes('/heartbeat')) {
         const answer = answers[beats++] ?? true;
         const data: Record<string, unknown> = { received: true };
         if (answer !== 'omitted') data.tabRegistered = answer;
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          json: () => Promise.resolve({ success: true, data }),
-        } as unknown as Response);
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: true, data }), { status: 200 })
+        );
       }
-      return Promise.resolve({ ok: true, json: () => Promise.resolve({}) } as unknown as Response);
+      return Promise.resolve(new Response('{}'));
     });
   });
 

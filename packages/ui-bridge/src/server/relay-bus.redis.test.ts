@@ -340,7 +340,10 @@ describe('createRedisRelayBus — the consumer injects the Redis constructor', (
   it('(2) an untyped caller that passes no Redis constructor is refused with RelayBusInitError, and ioredis is never loaded', async () => {
     const { createRedisRelayBus, RedisRelayBus, RelayBusInitError } = await loadRelayBus();
     type Untyped = (url: string, options?: unknown) => Promise<unknown>;
+    // type-boundary: the subject is an untyped caller passing options the type
+    // forbids (no Redis constructor), which must be refused at run time.
     const untypedCreate = createRedisRelayBus as unknown as Untyped;
+    // type-boundary: the same untyped caller, through the static door.
     const untypedStatic = RedisRelayBus.create.bind(RedisRelayBus) as unknown as Untyped;
 
     for (const options of [
@@ -365,6 +368,8 @@ describe('createRedisRelayBus — the consumer injects the Redis constructor', (
   it('(3) a one-argument call does not type-check, and is refused at run time', async () => {
     const { createRedisRelayBus, RelayBusInitError } = await loadRelayBus();
 
+    // type-boundary: the directive is itself the assertion that a call without
+    // the Redis constructor does not compile.
     // @ts-expect-error -- the Redis constructor is required (plan D1); `npm run typecheck` enforces this line.
     const refusal = createRedisRelayBus('redis://h:1');
 
@@ -775,24 +780,19 @@ describe('RedisRelayBus — the review follow-ups', () => {
   it('a duplicate() that throws leaves the publisher with an error listener before it quits', async () => {
     const { createRedisRelayBus } = await loadRelayBus();
     const fake = fakeRedis();
-    const original = fake.Redis;
-    let publisher: FakeClient | undefined;
-    const Throwing = function (this: unknown, url: string, options?: Record<string, unknown>) {
-      const client = new (original as unknown as new (
-        u: string,
-        o?: Record<string, unknown>
-      ) => FakeClient)(url, options);
-      client.duplicate = () => {
+    class Throwing extends fake.Redis {
+      duplicate(): FakeClient {
         throw new Error('duplicate refused');
-      };
-      publisher = client;
-      return client;
-    } as unknown as RedisConstructorLike;
+      }
+    }
 
     // Refused with the bus's sanitised init error, never the client's own (it can carry the URL).
     await expect(createRedisRelayBus('redis://h:1', { Redis: Throwing })).rejects.toThrow(
       /^Redis relay bus init failed$/
     );
+    // The only client constructed is the publisher (`duplicate()` threw).
+    expect(fake.clients).toHaveLength(1);
+    const publisher = fake.clients[0];
     if (!publisher) throw new Error('expected a publisher');
     // ioredis prints an "Unhandled error event" with the raw, host-bearing message when
     // an 'error' fires with no listener; the bus must have attached one.

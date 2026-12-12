@@ -19,7 +19,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { executeCommand, type BridgeAccess } from './commandHandlers';
 import { getGlobalRegistry, resetGlobalRegistry, REDACTED_VALUE } from '../core/registry';
 import type { ElementDesignData, ElementType } from '../core/types';
-import { createHandlers, type RegistryLike } from '../server/handlers';
+import { createHandlers } from '../server/handlers';
 import { createRelayHandlers } from '../server/relay-handlers';
 import { CommandRelay } from '../server/command-relay';
 import { DefaultActionExecutor } from '../control/action-executor';
@@ -54,11 +54,7 @@ const emptyBridge: BridgeAccess = {
 
 function serverHandlers(): ReturnType<typeof createHandlers> {
   const registry = getGlobalRegistry();
-  return createHandlers(
-    registry as unknown as RegistryLike,
-    new DefaultActionExecutor(registry) as never,
-    { idleDetection: false }
-  );
+  return createHandlers(registry, new DefaultActionExecutor(registry), { idleDetection: false });
 }
 
 const openRelays: Array<{ relay: CommandRelay; unsubscribe: () => void }> = [];
@@ -283,6 +279,7 @@ describe('design-inspection routes · the browser path answers the full model', 
   it('getDesignSnapshot reports unknown ids and elements it could not read', async () => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     container.appendChild(svg);
+    // type-boundary: the subject is an SVG element in the registry, which registerElement's HTMLElement parameter forbids
     getGlobalRegistry().registerElement('chart', svg as unknown as HTMLElement, {
       type: 'generic',
     });

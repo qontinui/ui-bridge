@@ -195,6 +195,7 @@ describe('the relay predict arm (predictComponentAction)', () => {
     );
     const dropped = overTheWire(
       await handlers.predictComponentAction('plain', 'go', {
+        // type-boundary: the subject is a non-string requestId off the wire, which the request type forbids
         requestId: 42 as unknown as string,
       })
     );

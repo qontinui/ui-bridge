@@ -247,6 +247,7 @@ describe('timeoutMs is validated at the executor (review #1)', () => {
   it('refuses a non-numeric timeout', async () => {
     const res = await executor.executeComponentAction('cmp', {
       action: 'go',
+      // type-boundary: the subject is a string timeout from an untyped caller, which `timeoutMs: number` forbids
       timeoutMs: '5000' as unknown as number,
     });
 
@@ -340,6 +341,7 @@ describe('requestId is validated at the executor', () => {
   it('drops a non-string requestId instead of echoing it back', async () => {
     const res = await executor.executeComponentAction('cmp', {
       action: 'go',
+      // type-boundary: the subject is a numeric requestId from an untyped caller, which `requestId: string` forbids
       requestId: 42 as unknown as string,
     });
 
@@ -349,6 +351,7 @@ describe('requestId is validated at the executor', () => {
   });
 
   it('drops it on the failure paths too', async () => {
+    // type-boundary: the subject is an object requestId from an untyped caller, which `requestId: string` forbids
     const malformed = { not: 'a string' } as unknown as string;
 
     const missing = await executor.executeComponentAction('cmp', {
@@ -394,6 +397,7 @@ describe('requestId is validated at the executor', () => {
     it('drops a non-string requestId on success', async () => {
       const res = await executor.executeAction('btn', {
         action: 'summon',
+        // type-boundary: the subject is a numeric requestId from an untyped caller, which `requestId: string` forbids
         requestId: 42 as unknown as string,
       });
 
@@ -403,6 +407,7 @@ describe('requestId is validated at the executor', () => {
     });
 
     it('drops it when the verb is unknown and when the element is missing', async () => {
+      // type-boundary: the subject is an object requestId from an untyped caller, which `requestId: string` forbids
       const malformed = { not: 'a string' } as unknown as string;
 
       const unknownVerb = await executor.executeAction('btn', {
@@ -433,9 +438,11 @@ describe('requestId is validated at the executor', () => {
 
     it('drops a non-string requestId on an answer and on a refusal', async () => {
       const answered = await executor.predictComponentAction('cmp', 'go', {
+        // type-boundary: the subject is a numeric requestId from an untyped caller, which `requestId: string` forbids
         requestId: 42 as unknown as string,
       });
       const refused = await executor.predictComponentAction('no-such-component', 'go', {
+        // type-boundary: the subject is a numeric requestId from an untyped caller, which `requestId: string` forbids
         requestId: 42 as unknown as string,
       });
 

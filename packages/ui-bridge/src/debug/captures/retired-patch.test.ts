@@ -60,6 +60,15 @@ class FakeSocket {
   }
 }
 
+/**
+ * A socket created through the patched constructor slot is the stub the slot
+ * wraps; narrow it back at runtime rather than asserting the type.
+ */
+function asFake(socket: unknown): FakeSocket {
+  if (!(socket instanceof FakeSocket)) throw new Error('expected a FakeSocket');
+  return socket;
+}
+
 const HMR_ERROR = JSON.stringify({ action: 'built', errors: [{ message: 'boom' }], warnings: [] });
 
 let events: AnyCapturedEvent[];
@@ -85,7 +94,7 @@ describe.each([
 
   it('uninstall detaches: the page-owned socket is not closed, stays open, and records nothing more', () => {
     const uninstall = installHmrCapture(emit);
-    const socket = new (window[ctor] as unknown as new (u: string) => FakeSocket)(url);
+    const socket = asFake(new window[ctor](url));
     socket.message(HMR_ERROR);
     expect(events).toHaveLength(1);
 
@@ -100,17 +109,19 @@ describe.each([
 
   it('a third party that wrapped the constructor after install keeps its wrapper, and the inert patch records nothing', () => {
     const uninstall = installHmrCapture(emit);
-    const under = window[ctor] as unknown as new (u: string) => FakeSocket;
+    const under = window[ctor];
     let thirdPartyCalls = 0;
-    const thirdParty = function (u: string) {
-      thirdPartyCalls++;
-      return new under(u);
-    } as unknown as (typeof window)[typeof ctor];
+    const thirdParty = new Proxy(under, {
+      construct(target, args) {
+        thirdPartyCalls++;
+        return Reflect.construct(target, args);
+      },
+    });
     vi.stubGlobal(ctor, thirdParty);
 
     uninstall();
     expect(window[ctor]).toBe(thirdParty);
-    const socket = new (window[ctor] as unknown as new (u: string) => FakeSocket)(url);
+    const socket = asFake(new window[ctor](url));
     expect(thirdPartyCalls).toBe(1);
     expect(socket).toBeInstanceOf(FakeSocket);
     // The inert patch attaches nothing to a socket created through it.
@@ -121,7 +132,7 @@ describe.each([
 
   it('the patched constructor honours new.target: a subclass keeps its methods and is still listened to', () => {
     const uninstall = installHmrCapture(emit);
-    const Base = window[ctor] as unknown as new (u: string) => FakeSocket;
+    const Base = window[ctor];
     class Sub extends Base {
       hello() {
         return 'hi';
@@ -130,22 +141,21 @@ describe.each([
     const sub = new Sub(url);
     expect(sub).toBeInstanceOf(Sub);
     expect(sub.hello()).toBe('hi');
-    sub.message(HMR_ERROR);
+    asFake(sub).message(HMR_ERROR);
     expect(events).toHaveLength(1);
     uninstall();
   });
 
   it('the patched constructor throws a TypeError without new, as the native one does', () => {
     const uninstall = installHmrCapture(emit);
-    const call = window[ctor] as unknown as (u: string) => unknown;
-    expect(() => call(url)).toThrow(TypeError);
+    // Called as a plain function (no `new`), which the type does not allow.
+    expect(() => Reflect.apply(window[ctor], undefined, [url])).toThrow(TypeError);
     uninstall();
   });
 
   it('the patched constructor forwards every argument', () => {
     const uninstall = installHmrCapture(emit);
-    const Patched = window[ctor] as unknown as new (...a: unknown[]) => FakeSocket;
-    const socket = new Patched(url, 'proto', 'extra');
+    const socket = asFake(Reflect.construct(window[ctor], [url, 'proto', 'extra']));
     expect(socket.args).toEqual([url, 'proto', 'extra']);
     uninstall();
   });
@@ -263,17 +273,11 @@ describe('network capture · the observed report is decided per call', () => {
       if (response.status >= 400) recordObservedReport(statusReportKey(url, response.status));
       return response;
     }) as typeof fetch;
-    (oldInner as unknown as Record<symbol, unknown>)[
-      Symbol.for('qontinui.ui-bridge.network-capture')
-    ] = true;
+    Reflect.set(oldInner, Symbol.for('qontinui.ui-bridge.network-capture'), true);
     window.fetch = oldInner;
     const outerOff = installNetworkCapture(emit);
     // And the new capture marks its own patch the same way.
-    expect(
-      (window.fetch as unknown as Record<symbol, unknown>)[
-        Symbol.for('qontinui.ui-bridge.network-capture')
-      ]
-    ).toBe(true);
+    expect(Reflect.get(window.fetch, Symbol.for('qontinui.ui-bridge.network-capture'))).toBe(true);
     await window.fetch(url);
     expect(reported()).toBe(true);
     expect(reported()).toBe(false);
