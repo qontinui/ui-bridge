@@ -56,11 +56,10 @@
  * non-empty) sits on the site's first or last line, or anywhere in the
  * contiguous block of comment-only lines directly above the site's first line
  * — which includes the `-- <description>` of an `eslint-disable-next-line`
- * directive. A boundary is legitimate only where the test's SUBJECT is a value
- * the type forbids (a runtime-tolerance input, a deliberately forged brand, a
- * directive that is itself the type assertion). Convenience — "the fake is
- * missing members" — is never a boundary: write a typed builder instead
- * (`core/__fixtures__/`, `control/__fixtures__/`, `server/__fixtures__/`).
+ * directive. What makes a boundary legitimate is each census's to say: in a
+ * test, a value the type forbids is the test's SUBJECT
+ * (`test-escape-census.test.ts`); in production, a value from outside the type
+ * system (`production-escape-census.test.ts`).
  *
  * Test-only module: it imports `typescript` (a devDependency), so it lives in
  * `__fixtures__/`, which no build entry reaches and both censuses classify as

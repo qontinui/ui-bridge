@@ -24,8 +24,15 @@
  *   empty reason;
  * - the walk covers every `packages/*` directory: each one with a `src/` holds
  *   at least its population floor, and each one without (`ui-bridge-python`) is
- *   listed by name. `examples/*` and `e2e/` are not walked: they are demo and
- *   end-to-end harness code, not published packages.
+ *   listed by name;
+ * - every top-level tree outside `packages/` that holds TypeScript is named in
+ *   `NOT_WALKED` (demo, docs, end-to-end harness and build-script code, none of
+ *   it a published package), so a new one is a reviewed edit there.
+ *
+ * Scope: "complement" means within each package's `src/`. Files at a package's
+ * root (`tsup.config.ts`, `vitest.config.ts`) and its `tests/` / `__tests__/`
+ * trees are build and test tooling, walked by neither census or (for the test
+ * trees) by the test census alone.
  *
  * Plan `2026-12-11-ui-bridge-production-as-never-casts-have-no-census` (Phase 1
  * typed the 12 production `as never` casts; Phase 2 armed this census).
@@ -40,6 +47,7 @@ import {
   censusOf,
   pick,
   productionFiles,
+  tsFilesUnder,
   type Category,
   type Counts,
 } from './__fixtures__/escape-census';
@@ -70,8 +78,11 @@ const POPULATION_FLOORS: Record<string, number> = {
 /** Packages with no `src/` directory, listed so one is never skipped silently. */
 const PACKAGES_WITHOUT_SRC: readonly string[] = ['packages/ui-bridge-python'];
 
-/** Trees outside `packages/` that hold TypeScript and are deliberately not walked. */
-const NOT_WALKED: readonly string[] = ['examples', 'e2e'];
+/**
+ * Every top-level tree outside `packages/` that holds TypeScript, deliberately
+ * not walked: demo apps, the docs site, the end-to-end harness, build scripts.
+ */
+const NOT_WALKED: readonly string[] = ['docs-site', 'e2e', 'examples', 'scripts'];
 
 /**
  * Unmarked `doubleCast` / `partialCast` / `any` per production file, EXACTLY.
@@ -204,9 +215,17 @@ describe('the production type-escape census', () => {
     for (const [pkg, floor] of Object.entries(POPULATION_FLOORS)) {
       expect(filesByPackage.get(pkg)?.length ?? 0, pkg).toBeGreaterThanOrEqual(floor);
     }
-    for (const tree of NOT_WALKED) {
-      expect(existsSync(join(REPO_ROOT, tree)), `${tree} is named as not walked`).toBe(true);
-    }
+    const treesWithTs = readdirSync(REPO_ROOT, { withFileTypes: true })
+      .filter(
+        (d) =>
+          d.isDirectory() &&
+          !d.name.startsWith('.') &&
+          !['node_modules', 'packages'].includes(d.name) &&
+          tsFilesUnder(join(REPO_ROOT, d.name)) > 0
+      )
+      .map((d) => d.name)
+      .sort();
+    expect(treesWithTs, 'a TypeScript tree outside packages/').toEqual([...NOT_WALKED].sort());
     // The two walks are complements: a test helper is never production, and a
     // production module is.
     expect(files).not.toContain('packages/ui-bridge-scene/src/test-support/mount.tsx');
