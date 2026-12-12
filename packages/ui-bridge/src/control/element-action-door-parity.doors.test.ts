@@ -277,6 +277,30 @@ describe('item 1 (b374701a): type reads delay on both doors', () => {
     expect(outcomes).toEqual({ executor: refused, relay: refused });
   });
 
+  it.each([
+    ['an invalid delay', -1],
+    ['a delay over the budget', 100_000],
+  ])(
+    'a date input, which ignores delay, is typed whole with %s on both doors',
+    async (_case, delay) => {
+      const field = visible(document.createElement('input'));
+      field.type = 'date';
+      getGlobalRegistry().registerElement('when', field, { type: 'input' });
+
+      const typed = await onBothDoors(async (door) => {
+        field.value = '';
+        const result = await DOORS[door]('when', {
+          action: 'type',
+          params: { text: '2024-01-02', delay },
+        });
+        return { success: result.success, error: result.error, value: field.value };
+      });
+
+      const whole = { success: true, value: '2024-01-02' };
+      expect(typed).toEqual({ executor: whole, relay: whole });
+    }
+  );
+
   it('a type with a delay writes a date input whole, on both doors', async () => {
     const field = visible(document.createElement('input'));
     field.type = 'date';
@@ -545,14 +569,78 @@ describe('item 5 (251b65f8): both doors read or refuse every request field', () 
     textField();
 
     const handled = await onBothDoors(async (door) => [
-      handlingOf(await DOORS[door]('field', { action: 'focus', windowLabel: '' }), 'windowLabel'),
       handlingOf(await DOORS[door]('field', { action: 'focus', retryOptions: {} }), 'retryOptions'),
-      handlingOf(await DOORS[door]('field', { action: 'focus', waitAfter: 0 }), 'waitAfter'),
+      handlingOf(await DOORS[door]('field', { action: 'focus', retryOptions: 0 }), 'retryOptions'),
+      handlingOf(await DOORS[door]('field', { action: 'focus', retryOptions: '' }), 'retryOptions'),
     ]);
 
     const refused = ['refused', 'refused', 'refused'];
     expect(handled).toEqual({ executor: refused, relay: refused });
   });
+
+  it.each([
+    ['an empty', ''],
+    ["the default 'main'", 'main'],
+  ])(
+    'a windowLabel of %s window asks for no particular window, so the action runs on both doors',
+    async (_case, windowLabel) => {
+      textField();
+
+      const ran = await onBothDoors(async (door) => {
+        const result = await DOORS[door]('field', { action: 'focus', windowLabel });
+        return { success: result.success, error: result.error };
+      });
+
+      expect(ran).toEqual({ executor: { success: true }, relay: { success: true } });
+    }
+  );
+
+  it.each([
+    ['an empty object', {}],
+    ['0', 0],
+    ['true', true],
+    ['an empty array', []],
+    ['an indicator that is not a string', { indicator: 3 }],
+  ])(
+    'a waitAfter of %s, a shape no wait reads, is refused by name before the action runs, by an executor with an idle detector and by the relay',
+    async (_case, waitAfter) => {
+      const field = textField();
+      const focused: string[] = [];
+      field.addEventListener('focus', () => focused.push('focus'));
+      const waitForIdle = vi.fn(async () => undefined);
+      const waitFor = vi.fn(async () => undefined);
+      const waitForSignal = vi.fn(async () => undefined);
+      const executor = new DefaultActionExecutor(getGlobalRegistry());
+      // type-boundary: a stand-in detector with the three waits a `waitAfter` may call.
+      executor.setIdleDetector({ waitForIdle, waitFor, waitForSignal } as never);
+
+      const request: Record<string, unknown> = { action: 'focus', waitAfter };
+      const executed: Outcome = {
+        // type-boundary: a `waitAfter` of a shape the request type excludes is the input under test.
+        ...(await executor.executeAction('field', request as never)),
+      };
+      const outcomes = {
+        executor: executed,
+        relay: (await executeCommand(
+          'executeElementAction',
+          { id: 'field', request },
+          emptyBridge
+        )) as Outcome,
+      };
+
+      const seen = {
+        executor: handlingOf(outcomes.executor, 'waitAfter'),
+        relay: handlingOf(outcomes.relay, 'waitAfter'),
+      };
+      expect(seen).toEqual({ executor: 'refused', relay: 'refused' });
+      expect(outcomes.executor.error).toBe(outcomes.relay.error);
+      expect(outcomes.executor.error).toContain("must be 'idle'");
+      expect(focused).toEqual([]);
+      expect([waitForIdle, waitFor, waitForSignal].map((w) => w.mock.calls.length)).toEqual([
+        0, 0, 0,
+      ]);
+    }
+  );
 
   it('a null value field, and a flag that is not true, ask for nothing on either door', async () => {
     textField();
@@ -610,7 +698,7 @@ describe('item 5 (251b65f8): both doors read or refuse every request field', () 
   });
 });
 
-describe('one check order on both doors: params, then request fields, then waitOptions, then the verb', () => {
+describe('one check order on both doors: params, then request fields, then waitOptions, then the verb, then the stale-snapshot gate', () => {
   it.each([
     ['a bad params and an unknown verb', { action: 'bogus', text: 'x', params: [1] }, 'params'],
     [
@@ -643,6 +731,38 @@ describe('one check order on both doors: params, then request fields, then waitO
     } else {
       expect(outcomes.executor.error).toContain("'retryOptions'");
     }
+  });
+
+  it('an unknown verb and a superseded snapshot: both doors refuse the verb, before the stale-snapshot gate', async () => {
+    const registry = getGlobalRegistry();
+    const first = visible(document.createElement('input'));
+    registry.registerElement('field', first, { type: 'input' });
+    const snapshot = registry.createSnapshot();
+    // A same-id remount supersedes the snapshot.
+    registry.unregisterElement('field');
+    first.remove();
+    registry.registerElement('field', visible(document.createElement('input')), { type: 'input' });
+    registry.getElement('field')!.registeredAt += 10_000;
+
+    const outcomes = await onBothDoors(async (door) => {
+      const result = await DOORS[door]('field', {
+        action: 'bogus',
+        fromSnapshotId: snapshot.snapshotId,
+      });
+      return {
+        success: result.success,
+        error: result.error,
+        staleReason: (result.failureDetails as { staleReason?: unknown } | undefined)?.staleReason,
+      };
+    });
+
+    const verbRefused = {
+      success: false,
+      error: expect.stringContaining('bogus'),
+      staleReason: undefined,
+    };
+    expect(outcomes).toEqual({ executor: verbRefused, relay: verbRefused });
+    expect(outcomes.executor.error).toBe(outcomes.relay.error);
   });
 });
 
