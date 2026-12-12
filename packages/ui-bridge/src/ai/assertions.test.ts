@@ -131,7 +131,7 @@ describe('AssertionExecutor', () => {
       executor.updateElements(elements);
 
       const result = await executor.assertVisible('Submit');
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
   });
 
@@ -142,7 +142,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertVisible('Submit');
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
       expect(result.expected).toBe(true);
       expect(result.actual).toBe(true);
     });
@@ -153,17 +153,18 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertVisible('Submit');
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
       expect(result.actual).toBe(false);
       expect(result.failureReason).toBeDefined();
     });
 
     it('should fail when element is not found', async () => {
-      executor.updateElements([]);
+      // A registry that holds other elements: the absence is measured.
+      executor.updateElements([createMockAIElement('other-1', { textContent: 'Unrelated' })]);
 
       const result = await executor.assertVisible('NonExistent');
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
       expect(result.failureReason).toContain('could not be found');
     });
 
@@ -184,7 +185,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertHidden('Modal');
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('should fail when element is visible', async () => {
@@ -193,7 +194,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertHidden('Modal');
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
   });
 
@@ -204,7 +205,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertEnabled('Submit');
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('should fail when element is disabled', async () => {
@@ -213,7 +214,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertEnabled('Submit');
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
   });
 
@@ -224,7 +225,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertDisabled('Submit');
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('should fail when element is enabled', async () => {
@@ -233,7 +234,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertDisabled('Submit');
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
   });
 
@@ -250,7 +251,7 @@ describe('AssertionExecutor', () => {
       // Search by text content
       const result = await executor.assertHasText('Submit Form', 'Submit Form');
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('should fail when text does not match exactly', async () => {
@@ -264,7 +265,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertHasText('Submit Form', 'Submit');
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
 
     it('should include expected and actual text', async () => {
@@ -296,7 +297,7 @@ describe('AssertionExecutor', () => {
       // Search by the full text content
       const result = await executor.assertContainsText('Submit Form Now', 'Form');
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('should fail when element does not contain text', async () => {
@@ -310,7 +311,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertContainsText('Submit Form', 'Cancel');
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
   });
 
@@ -327,7 +328,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertHasValue('Email', 'test@example.com');
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('should fail when value does not match', async () => {
@@ -342,7 +343,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertHasValue('Email', 'expected@example.com');
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
   });
 
@@ -353,25 +354,62 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertExists('Submit');
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('should fail when element does not exist', async () => {
-      executor.updateElements([]);
+      // A registry that holds other elements: the absence is measured.
+      executor.updateElements([createMockAIElement('other-1', { textContent: 'Unrelated' })]);
 
       const result = await executor.assertExists('NonExistent');
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
+    });
+  });
+
+  describe('an empty registry', () => {
+    // Nothing is registered: no search can resolve or rule out a target, so
+    // every check is unknown(producer_not_run) — `notExists` and `count`
+    // included, which would otherwise read "nothing registered" as "absent".
+    it.each([
+      { type: 'visible' as const },
+      { type: 'exists' as const },
+      { type: 'notExists' as const },
+      { type: 'count' as const, expected: 0 },
+      { type: 'hasText' as const, expected: 'x' },
+    ])('$type is unknown(producer_not_run), not a verdict', async (req) => {
+      executor.updateElements([]);
+      const result = await executor.assert({ target: 'NonExistent', ...req });
+      expect(result).toMatchObject({
+        outcome: 'unknown',
+        code: 'producer_not_run',
+        failureCode: 'UB-OBS-PRODUCER-NOT-RUN',
+      });
+      expect(result.actual).toBeUndefined();
+      expect(result.searchDetails?.candidateCount).toBe(0);
+    });
+
+    it('folds a batch over an empty registry to unknown, never passed', async () => {
+      executor.updateElements([]);
+      const result = await executor.assertBatch({
+        assertions: [{ target: 'Spinner', type: 'notExists' }],
+        mode: 'all',
+      });
+      expect(result).toMatchObject({
+        outcome: 'unknown',
+        unknownCodes: ['producer_not_run'],
+      });
     });
   });
 
   describe('assertNotExists', () => {
     it('should pass when element does not exist', async () => {
-      executor.updateElements([]);
+      // A registry that holds other elements: the absence is measured.
+      executor.updateElements([createMockAIElement('other-1', { textContent: 'Unrelated' })]);
 
       const result = await executor.assertNotExists('NonExistent');
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('should fail when element exists', async () => {
@@ -380,7 +418,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertNotExists('Submit');
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
   });
 
@@ -397,7 +435,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertChecked('Accept Terms');
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('should fail when checkbox is unchecked', async () => {
@@ -412,7 +450,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertChecked('Accept Terms');
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
   });
 
@@ -429,7 +467,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertUnchecked('Newsletter');
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('should fail when checkbox is checked', async () => {
@@ -444,7 +482,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertUnchecked('Newsletter');
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
   });
 
@@ -459,7 +497,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertCount({ type: 'button' }, 3);
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('should fail when count does not match', async () => {
@@ -471,7 +509,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executor.assertCount({ type: 'button' }, 5);
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
       expect(result.expected).toBe(5);
       expect(result.actual).toBe(2);
     });
@@ -493,7 +531,7 @@ describe('AssertionExecutor', () => {
         type: 'visible',
       });
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('should support fuzzy matching in criteria', async () => {
@@ -511,7 +549,7 @@ describe('AssertionExecutor', () => {
         type: 'visible',
       });
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
   });
 
@@ -533,9 +571,12 @@ describe('AssertionExecutor', () => {
         mode: 'all',
       });
 
-      expect(result.passed).toBe(true);
-      expect(result.passedCount).toBe(2);
-      expect(result.failedCount).toBe(0);
+      expect(result).toMatchObject({
+        outcome: 'passed',
+        outcomeCounts: { passed: 2, failed: 0, unknown: 0 },
+        unknownCodes: [],
+      });
+      expect(result).not.toHaveProperty('passed');
     });
 
     it('should fail when any assertion fails in "all" mode', async () => {
@@ -547,8 +588,8 @@ describe('AssertionExecutor', () => {
         mode: 'all',
       });
 
-      expect(result.passed).toBe(false);
-      expect(result.failedCount).toBeGreaterThan(0);
+      expect(result.outcome).toBe('failed');
+      expect(result.outcomeCounts.failed).toBeGreaterThan(0);
     });
 
     it('should pass when any assertion passes in "any" mode', async () => {
@@ -560,8 +601,8 @@ describe('AssertionExecutor', () => {
         mode: 'any',
       });
 
-      expect(result.passed).toBe(true);
-      expect(result.passedCount).toBeGreaterThan(0);
+      expect(result.outcome).toBe('passed');
+      expect(result.outcomeCounts.passed).toBeGreaterThan(0);
     });
 
     it('should fail when no assertions pass in "any" mode', async () => {
@@ -573,13 +614,13 @@ describe('AssertionExecutor', () => {
         mode: 'any',
       });
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
 
-    it('counts an unmeasured check in failedCount, and again in the unmeasuredCount subset', async () => {
+    it('folds an unknown check apart from a failure, in both modes', async () => {
       // No live node and no computed style for `color`: the check cannot read
-      // its value, so it is unmeasured — it did not pass.
-      const unmeasured = {
+      // its value, so it is unknown — it neither passed nor failed.
+      const unknown = {
         target: 'Submit',
         type: 'cssProperty' as const,
         propertyName: 'color',
@@ -587,32 +628,60 @@ describe('AssertionExecutor', () => {
       };
       const failed = { target: 'Submit', type: 'hidden' as const };
       const all = await executor.assertBatch({
-        assertions: [{ target: 'Submit', type: 'visible' }, unmeasured, failed],
+        assertions: [{ target: 'Submit', type: 'visible' }, unknown, failed],
         mode: 'all',
       });
-      expect(all.results.map((r) => r.outcome)).toEqual(['passed', 'unmeasured', 'failed']);
+      expect(all.results.map((r) => r.outcome)).toEqual(['passed', 'unknown', 'failed']);
+      // A failure beats the unknown, and the unknown's code is still reported.
       expect(all).toMatchObject({
-        passed: false,
-        passedCount: 1,
-        failedCount: 2,
-        unmeasuredCount: 1,
+        outcome: 'failed',
+        outcomeCounts: { passed: 1, failed: 1, unknown: 1 },
       });
+      expect(all.unknownCodes).toHaveLength(1);
 
       const any = await executor.assertBatch({
-        assertions: [unmeasured, { target: 'Submit', type: 'visible' }],
+        assertions: [unknown, { target: 'Submit', type: 'visible' }],
         mode: 'any',
       });
-      expect(any).toMatchObject({ passed: true, failedCount: 1, unmeasuredCount: 1 });
+      expect(any).toMatchObject({
+        outcome: 'passed',
+        outcomeCounts: { passed: 1, failed: 0, unknown: 1 },
+      });
 
-      // An 'all' batch whose only non-passing check is unmeasured does not pass.
-      const onlyUnmeasured = await executor.assertBatch({
-        assertions: [{ target: 'Submit', type: 'visible' }, unmeasured],
+      // An 'all' batch whose only non-passing check is unknown is unknown:
+      // not a pass, and not a failure of the page either.
+      const onlyUnknown = await executor.assertBatch({
+        assertions: [{ target: 'Submit', type: 'visible' }, unknown],
         mode: 'all',
       });
-      expect(onlyUnmeasured).toMatchObject({ passed: false, failedCount: 1, unmeasuredCount: 1 });
+      expect(onlyUnknown).toMatchObject({
+        outcome: 'unknown',
+        outcomeCounts: { passed: 1, failed: 0, unknown: 1 },
+      });
+
+      // An 'any' batch with no pass and an unknown is unknown, not failed:
+      // the check that could not look might have been the one that held.
+      const anyUnknown = await executor.assertBatch({
+        assertions: [failed, unknown],
+        mode: 'any',
+      });
+      expect(anyUnknown.outcome).toBe('unknown');
     });
 
-    it('should stop on first failure when stopOnFailure is true', async () => {
+    it.each(['all', 'any'] as const)(
+      'an empty "%s" batch is unknown(no_results), never a pass',
+      async (mode) => {
+        const result = await executor.assertBatch({ assertions: [], mode });
+        expect(result).toMatchObject({
+          outcome: 'unknown',
+          outcomeCounts: { passed: 0, failed: 0, unknown: 0 },
+          unknownCodes: ['no_results'],
+          results: [],
+        });
+      }
+    );
+
+    it('records the assertions stopOnFailure skipped as unknown(not_attempted_by_policy)', async () => {
       const result = await executor.assertBatch({
         assertions: [
           { target: 'Cancel', type: 'enabled' }, // fails first
@@ -623,8 +692,16 @@ describe('AssertionExecutor', () => {
         stopOnFailure: true,
       });
 
-      expect(result.passed).toBe(false);
-      expect(result.results.length).toBe(1); // Only first assertion executed
+      expect(result.outcome).toBe('failed');
+      // One result per assertion asked: the first evaluated, the rest skipped.
+      expect(result.results.map((r) => r.outcome)).toEqual(['failed', 'unknown', 'unknown']);
+      expect(result.results.slice(1).map((r) => r.code)).toEqual([
+        'not_attempted_by_policy',
+        'not_attempted_by_policy',
+      ]);
+      expect(result.results[1].failureCode).toBe('UB-OBS-NOT-ATTEMPTED-BY-POLICY');
+      expect(result.outcomeCounts).toEqual({ passed: 0, failed: 1, unknown: 2 });
+      expect(result.unknownCodes).toEqual(['not_attempted_by_policy']);
     });
 
     it('should include duration and timestamp', async () => {
@@ -734,7 +811,7 @@ describe('AssertionExecutor', () => {
       expect(result.target).toBeDefined();
     });
 
-    it('inside a redaction boundary, placeholder and title are UNMEASURED by policy, not failed', async () => {
+    it('inside a redaction boundary, placeholder and title are UNKNOWN by policy, not failed', async () => {
       // An element that crossed a wire: no live node, its state stamped with the
       // §4.6 verdict. The search projection drops its placeholder and title, so
       // a comparison would read the page as failing with nothing to show.
@@ -750,17 +827,17 @@ describe('AssertionExecutor', () => {
           expected: 'Card number',
         });
         expect(result, attributeName).toMatchObject({
-          outcome: 'unmeasured',
-          passed: false,
+          outcome: 'unknown',
           failureCode: 'UB-OBS-NOT-ATTEMPTED-BY-POLICY',
-          unmeasured: { code: 'not_attempted_by_policy' },
+          code: 'not_attempted_by_policy',
         });
+        expect(result, attributeName).not.toHaveProperty('passed');
         // No value at all (the wire then carries no `actual` key).
         expect(result.actual, attributeName).toBeUndefined();
       }
     });
 
-    it('placeholder is read off the live node; with no node, or a detached one, it is UNMEASURED', async () => {
+    it('placeholder is read off the live node; with no node, or a detached one, it is UNKNOWN', async () => {
       const named = document.createElement('input');
       named.setAttribute('placeholder', 'Order name');
       const bare = document.createElement('input');
@@ -801,21 +878,21 @@ describe('AssertionExecutor', () => {
         });
         // A detached node can no longer see a boundary it sat in: not read.
         expect(await check('gone-input')).toMatchObject({
-          outcome: 'unmeasured',
+          outcome: 'unknown',
           failureCode: 'UB-OBS-INPUT-MISSING',
-          unmeasured: { code: 'input_missing' },
+          code: 'input_missing',
         });
         expect(await check('card-input')).toMatchObject({
-          outcome: 'unmeasured',
+          outcome: 'unknown',
           failureCode: 'UB-OBS-NOT-ATTEMPTED-BY-POLICY',
         });
         const wire = await check('wire-input');
         expect(wire).toMatchObject({
-          outcome: 'unmeasured',
-          passed: false,
+          outcome: 'unknown',
           failureCode: 'UB-OBS-CAPABILITY-UNAVAILABLE-IN-BUILD',
-          unmeasured: { code: 'capability_unavailable_in_build' },
+          code: 'capability_unavailable_in_build',
         });
+        expect(wire).not.toHaveProperty('passed');
         // Never a failure against `undefined`: no value at all.
         expect(wire.actual).toBeUndefined();
       } finally {
@@ -825,7 +902,7 @@ describe('AssertionExecutor', () => {
       }
     });
 
-    it('should fail for unsupported attributes', async () => {
+    it('an attribute it cannot read is unknown, not failed', async () => {
       const elements = [
         createMockAIElement('btn-1', { textContent: 'Submit', aliases: ['btn-1', 'submit'] }),
       ];
@@ -838,7 +915,12 @@ describe('AssertionExecutor', () => {
         expected: 'value',
       });
 
-      expect(result.passed).toBe(false);
+      // Nothing was compared: the value could not be read, so it is not a
+      // failure of the page.
+      expect(result.outcome).toBe('unknown');
+      expect(result.code).toBe('no_expectation');
+      expect(result.failureCode).toBe('UB-VALIDATION-ERROR');
+      expect(result.actual).toBeUndefined();
       expect(result.failureReason).toContain('Cannot check attribute');
     });
   });
@@ -857,12 +939,11 @@ describe('AssertionExecutor', () => {
         executor.updateElements([withNode]);
         expect(
           await executor.assert({ target: 'btn-1', type: 'hasClass', expected: 'btn-primary' })
-        ).toMatchObject({ outcome: 'passed', passed: true, actual: 'btn btn-primary' });
+        ).toMatchObject({ outcome: 'passed', actual: 'btn btn-primary' });
         expect(
           await executor.assert({ target: 'btn-1', type: 'hasClass', expected: 'btn-danger' })
         ).toMatchObject({
           outcome: 'failed',
-          passed: false,
           actual: 'btn btn-primary',
           failureCode: 'UB-ASSERT-LAYOUT',
         });
@@ -875,10 +956,10 @@ describe('AssertionExecutor', () => {
   /**
    * The arms that compared nothing — a hasClass with no node to read, a
    * spatial check whose rect is missing or whose `relatedTarget` was never
-   * named, and a type the executor does not know — answer UNMEASURED with
+   * named, and a type the executor does not know — answer UNKNOWN with
    * the code that says why, never a UB-ASSERT-* failure of the page.
    */
-  describe('an arm that compares nothing answers unmeasured', () => {
+  describe('an arm that compares nothing answers unknown', () => {
     const detached = document.createElement('button');
     detached.className = 'btn-primary';
 
@@ -1004,13 +1085,13 @@ describe('AssertionExecutor', () => {
     it.each(rows)('$arm', async ({ request, failureCode, code, detail, suggests, notSuggests }) => {
       const result = await executor.assert(request);
       expect(result).toMatchObject({
-        outcome: 'unmeasured',
-        passed: false,
+        outcome: 'unknown',
         failureCode,
-        unmeasured: { code },
+        code,
       });
+      expect(result).not.toHaveProperty('passed');
       expect(result.actual).toBeUndefined();
-      if (detail) expect(result.unmeasured!.detail).toContain(detail);
+      if (detail) expect(result.unknownDetail!).toContain(detail);
       if (suggests) expect(result.suggestion).toContain(suggests);
       if (notSuggests) expect(result.suggestion).not.toContain(notSuggests);
     });
@@ -1024,28 +1105,33 @@ describe('AssertionExecutor', () => {
       });
       expect(all.results.map((r) => r.outcome)).toEqual([
         'passed',
-        ...rows.map(() => 'unmeasured'),
+        ...rows.map(() => 'unknown'),
         'failed',
       ]);
-      // Main's convention (f67a17d): failedCount counts every non-passing
-      // check; unmeasuredCount is the subset that could not be read.
+      // A measured failure outranks the unknowns: the 'all' batch is failed,
+      // and each outcome is tallied on its own — unknown is not a failure.
       expect(all).toMatchObject({
-        passed: false,
-        passedCount: 1,
-        failedCount: rows.length + 1,
-        unmeasuredCount: rows.length,
+        outcome: 'failed',
+        outcomeCounts: { passed: 1, failed: 1, unknown: rows.length },
+        unknownCodes: [...new Set(rows.map((r) => r.code))],
       });
+      expect(all).not.toHaveProperty('passed');
 
-      const onlyUnmeasured = await executor.assertBatch({
+      // With no measured failure, what could not be read keeps the batch
+      // from passing: it is unknown, never passed.
+      const onlyUnknown = await executor.assertBatch({
         mode: 'all',
         assertions: [passing, ...rows.map((r) => r.request)],
       });
-      expect(onlyUnmeasured).toMatchObject({ passed: false, unmeasuredCount: rows.length });
+      expect(onlyUnknown).toMatchObject({
+        outcome: 'unknown',
+        outcomeCounts: { passed: 1, failed: 0, unknown: rows.length },
+      });
     });
   });
 
   describe('cssProperty assertion', () => {
-    it('should fail when computed styles not available', async () => {
+    it('is unknown, not failed, when computed styles are not available', async () => {
       const elements = [createMockAIElement('btn-1', { textContent: 'Submit' })];
       executor.updateElements(elements);
 
@@ -1056,7 +1142,9 @@ describe('AssertionExecutor', () => {
         expected: 'red',
       });
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('unknown');
+      expect(result.code).toBe('capability_unavailable_in_build');
+      expect(result.actual).toBeUndefined();
       expect(result.failureReason).toContain('not available');
     });
   });
@@ -1073,7 +1161,7 @@ describe('AssertionExecutor', () => {
         type: 'focused',
       });
 
-      expect(result.passed).toBe(true);
+      expect(result.outcome).toBe('passed');
     });
 
     it('should fail when element is not focused', async () => {
@@ -1087,7 +1175,7 @@ describe('AssertionExecutor', () => {
         type: 'focused',
       });
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
     });
   });
 
@@ -1102,7 +1190,7 @@ describe('AssertionExecutor', () => {
         message: 'Submit button should be visible after form load',
       });
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
       expect(result.failureReason).toBe('Submit button should be visible after form load');
     });
   });
@@ -1115,7 +1203,7 @@ describe('AssertionExecutor', () => {
 
       const result = await executorNoSuggestions.assertVisible('Submit');
 
-      expect(result.passed).toBe(false);
+      expect(result.outcome).toBe('failed');
       expect(result.suggestion).toBeUndefined();
     });
   });

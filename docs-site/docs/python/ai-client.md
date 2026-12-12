@@ -248,10 +248,9 @@ result = client.ai.assert_batch([
     ("email input", "enabled"),
 ])
 
-print(result.passed)            # True if all passed
-print(result.passed_count)      # Number that passed
-print(result.failed_count)      # Number that did not pass, unmeasured ones included
-print(result.unmeasured_count)  # How many of those could not read their value (None: an older SDK)
+print(result.outcome)         # "passed", "failed" or "unknown"; only "passed" is a pass
+print(result.outcome_counts)  # passed / failed / unknown counts
+print(result.unknown_codes)   # why the unknown checks could not look; ["no_results"] for an empty batch
 
 # Stop on first failure
 result = client.ai.assert_batch(
@@ -266,19 +265,20 @@ result = client.ai.assert_batch(
 )
 ```
 
-A check that could not read the value it judges — a style or attribute check
-on an element with no live DOM node, or on a value a `data-bridge-redact`
-boundary withholds — has `outcome == "unmeasured"`, no `actual`, and the reason
-in `unmeasured` (`code`, `detail`). It is not a pass, so it keeps an `all`
-batch from passing: `failed_count` counts it with every other check that did
-not pass, and `unmeasured_count` counts it again as the subset that could not
-read a value, so `failed_count - unmeasured_count` checks read a value that
-failed.
+A check that could not look — nothing registered yet, a style or attribute
+check on an element with no live DOM node, a value a `data-bridge-redact`
+boundary withholds, or a check `stop_on_failure` skipped — has
+`outcome == "unknown"`, no `actual`, and the reason in `code` (an
+`UnknownCode`) and `unknown_detail`. It is neither a pass nor a failure of the
+page. An `all` batch folds any `failed` to `failed`, else any `unknown` to
+`unknown`, else `passed`; an `any` batch folds any `passed` to `passed`, else
+any `unknown` to `unknown`, else `failed`. An empty batch is `unknown` with
+`unknown_codes == ["no_results"]`.
 
 ### Verify Page State
 
 ```python
-# Returns True if all conditions pass
+# True only if the folded outcome is "passed" (unknown and an empty list are False)
 ready = client.ai.verify_page_state([
     ("login form", "visible"),
     ("email input", "enabled"),

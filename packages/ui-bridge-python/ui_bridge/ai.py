@@ -637,11 +637,14 @@ class AIClient:
             checks: List of (target, assertion_type) tuples
 
         Returns:
-            True if all checks pass, False otherwise
+            True only if the batch's folded outcome is ``"passed"``. A check that
+            failed, a check that could not look (``unknown``), and an EMPTY
+            check list (``unknown`` / ``no_results``: nothing was shown to
+            hold) all return False.
         """
         assertions: list[tuple[str, str, Any] | tuple[str, str]] = list(checks)
         result = self.assert_batch(assertions, mode="all")
-        return result.passed
+        return result.outcome == "passed"
 
     # =========================================================================
     # Intent-Based Actions

@@ -71,7 +71,7 @@ export class ContractExecutor {
     if (!skipped && preconditionsPassed) {
       verificationResults = await this.runVerification(contract, options?.specOptions);
       verificationPassed = verificationResults.every(
-        (r) => r.skipped || (r.result?.passed ?? false)
+        (r) => r.skipped || r.result?.outcome === 'passed'
       );
     }
 
@@ -126,7 +126,7 @@ export class ContractExecutor {
     switch (condition.check.type) {
       case 'assertion': {
         const result = await this.specExecutor.executeAssertion(condition.check.assertion);
-        const passed = result.skipped || (result.result?.passed ?? false);
+        const passed = result.skipped || result.result?.outcome === 'passed';
         return {
           conditionId: condition.id,
           description: condition.description,

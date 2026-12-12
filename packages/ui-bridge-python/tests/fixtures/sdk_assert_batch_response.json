@@ -1,8 +1,7 @@
 {
-  "passed": false,
+  "outcome": "failed",
   "results": [
     {
-      "passed": true,
       "outcome": "passed",
       "target": "save",
       "targetDescription": "\"save\" button",
@@ -82,8 +81,7 @@
       }
     },
     {
-      "passed": false,
-      "outcome": "unmeasured",
+      "outcome": "unknown",
       "target": "save",
       "targetDescription": "\"save\" button",
       "expected": "x",
@@ -148,10 +146,8 @@
       },
       "durationMs": 0.8621000000002823,
       "timestamp": 1794565298368,
-      "unmeasured": {
-        "code": "input_missing",
-        "detail": "custom property `--not-set` is not set on this element"
-      },
+      "code": "input_missing",
+      "unknownDetail": "custom property `--not-set` is not set on this element",
       "failureCode": "UB-OBS-INPUT-MISSING",
       "searchDetails": {
         "confidence": 1,
@@ -168,7 +164,6 @@
       }
     },
     {
-      "passed": false,
       "outcome": "failed",
       "target": "save",
       "targetDescription": "\"save\" button",
@@ -250,9 +245,14 @@
       "failureCode": "UB-ASSERT-TEXT-MISMATCH"
     }
   ],
-  "passedCount": 1,
-  "failedCount": 2,
-  "unmeasuredCount": 1,
+  "outcomeCounts": {
+    "passed": 1,
+    "failed": 1,
+    "unknown": 1
+  },
+  "unknownCodes": [
+    "input_missing"
+  ],
   "durationMs": 5.569899999999961,
   "timestamp": 1794565298368
 }

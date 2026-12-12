@@ -19,6 +19,7 @@ import type {
 } from './types';
 import { UNKNOWN_CODE_DIAGNOSTICS, type UiBridgeErrorCode } from '../diagnostics';
 import type { UnknownCode } from '../observation/observation';
+import { foldOutcomes, foldOutcomesAny } from '../observation/outcome';
 import {
   cssPropertyName,
   isProjectionRequestError,
@@ -38,8 +39,8 @@ import { trustDeveloperContent, verdictFromState, verdictOf } from '../core/reda
  *
  * Plan Phase 1 / §2.1: every non-passing `AssertionResult` carries a machine
  * code alongside its prose `failureReason`. A check that could not compare
- * anything is not a failure of the page: it is `outcome: 'unmeasured'`, and
- * its code is set where it is produced (`unmeasuredResult`), never here — the
+ * anything is not a failure of the page: it is `outcome: 'unknown'`, and
+ * its code is set where it is produced (`unknownResult`), never here — the
  * `UB-OBS-*` code of why the value could not be read (no live node, no layout
  * rect, a §4.6 boundary), or `UB-VALIDATION-ERROR` for an assertion that names
  * nothing to compare (no `relatedTarget` for a spatial check, no class, a
@@ -148,7 +149,7 @@ export const DEFAULT_ASSERTION_CONFIG: AssertionConfig = {
  * Why a style or attribute check could not read the value it judges: the
  * observation `code`, the prose, and the diagnostic code the result carries.
  */
-interface UnmeasuredRead {
+interface UnknownRead {
   code: UnknownCode;
   detail: string;
   failureCode: UiBridgeErrorCode;
@@ -171,7 +172,7 @@ const PROJECTED_CHECKS: ReadonlySet<AssertionType> = new Set<AssertionType>([
 /**
  * Every type the executor checks. A `Record` over the union, so a type added to
  * `AssertionType` without a key here fails to compile. A request whose `type`
- * is not a key compares nothing: it is refused before dispatch, unmeasured.
+ * is not a key compares nothing: it is refused before dispatch, unknown.
  */
 const ASSERTION_TYPES: Readonly<Record<AssertionType, true>> = {
   visible: true,
@@ -231,7 +232,7 @@ function namedRelatedTarget(request: AssertionRequest): string | SearchCriteria 
  * `relatedTarget`. Checked before dispatch, so the answer is the same whether
  * or not the target resolves — the request itself is what is wrong.
  */
-function invalidRequest(request: AssertionRequest): UnmeasuredRead | null {
+function invalidRequest(request: AssertionRequest): UnknownRead | null {
   const type: unknown = request.type;
   if (typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(ASSERTION_TYPES, type)) {
     return {
@@ -258,9 +259,9 @@ function invalidRequest(request: AssertionRequest): UnmeasuredRead | null {
 
 /**
  * A spatial check whose operand has no layout rect: there is no geometry to
- * compare, so the check is unmeasured, not a failure of the page.
+ * compare, so the check is unknown, not a failure of the page.
  */
-function rectMissing(which: string): UnmeasuredRead {
+function rectMissing(which: string): UnknownRead {
   return {
     code: 'input_missing',
     detail: `no layout rect for ${which}, so there is no geometry to compare`,
@@ -280,7 +281,7 @@ function computedStylesKey(cssName: string): string {
  * page as failing a check nobody could measure, with `actual: "[REDACTED]"`.
  * The policy withheld the comparison: `not_attempted_by_policy`.
  */
-function withheldByRedaction(what: string): UnmeasuredRead {
+function withheldByRedaction(what: string): UnknownRead {
   return {
     code: 'not_attempted_by_policy',
     detail:
@@ -337,9 +338,35 @@ export class AssertionExecutor {
     const timeout = request.timeout ?? this.config.defaultTimeout;
 
     // A request that names nothing to compare is refused before dispatch, the
-    // same whether or not its target resolves: unmeasured, never a failure.
+    // same whether or not its target resolves: unknown, never a failure.
     const invalid = invalidRequest(request);
     if (invalid) return this.invalidResult(request, invalid, startTime);
+
+    // Nothing is registered: discovery has not run (or found nothing to look
+    // at), so no search can resolve or rule out a target. Every check —
+    // `notExists` and `count` included, which would otherwise read the empty
+    // registry as "absent" — is unknown, never a verdict about the page.
+    // The `document` page sentinel below reads `<html>` live and needs no
+    // registry, so it is still answered.
+    if (this.elements.length === 0 && !this.pageSentinelOperand(request)) {
+      const target =
+        typeof request.target === 'string' ? request.target : JSON.stringify(request.target);
+      const result = this.unknownResult(
+        { id: target },
+        target,
+        request.type === 'exists' ? true : request.expected,
+        `${request.type} assertion`,
+        {
+          code: 'producer_not_run',
+          detail: 'no element is registered, so there was nothing to look at',
+          failureCode: UNKNOWN_CODE_DIAGNOSTICS.producer_not_run,
+        },
+        startTime,
+        'Wait for the page to register its elements (discovery found none) and assert again'
+      );
+      result.searchDetails = { confidence: 0, matchReasons: [], candidateCount: 0 };
+      return result;
+    }
 
     // The `document` page sentinel names `<html>`, which has no registration:
     // a style or attribute check reads it through the projection.
@@ -424,11 +451,12 @@ export class AssertionExecutor {
 
   /**
    * Ensure a failed assertion result carries a stable `UB-ASSERT-*` code
-   * (plan Phase 1 — required whenever `passed: false`). Passing results are
-   * returned unchanged. Idempotent: an already-set `failureCode` is kept.
+   * (plan Phase 1 — required on every `failed` result). Passing results are
+   * returned unchanged, and an `unknown` one already carries the code of why
+   * it could not look. Idempotent: an already-set `failureCode` is kept.
    */
   private withFailureCode(result: AssertionResult, type: AssertionType): AssertionResult {
-    if (!result.passed && !result.failureCode) {
+    if (result.outcome === 'failed' && !result.failureCode) {
       result.failureCode = resolveAssertionFailureCode(type, result.failureReason);
     }
     return result;
@@ -440,45 +468,55 @@ export class AssertionExecutor {
   async assertBatch(request: BatchAssertionRequest): Promise<BatchAssertionResult> {
     const startTime = performance.now();
     const results: AssertionResult[] = [];
-    let passedCount = 0;
-    let failedCount = 0;
-    let unmeasuredCount = 0;
+    // `stopOnFailure` stops at the first result that did not pass (failed or
+    // unknown), in either mode, as it always has.
+    const stops = (result: AssertionResult): boolean => result.outcome !== 'passed';
 
-    for (const assertion of request.assertions) {
-      const result = await this.assert(assertion);
+    for (let index = 0; index < request.assertions.length; index++) {
+      const result = await this.assert(request.assertions[index]);
       results.push(result);
-
-      if (result.passed) {
-        passedCount++;
-      } else {
-        // `failedCount` counts every result that did not pass, an unmeasured
-        // one included; `unmeasuredCount` says how many of those could not
-        // read the value they judge. A subset, never a second tally.
-        failedCount++;
-        if (result.outcome === 'unmeasured') unmeasuredCount++;
-
-        // Stop on the first result that keeps an 'all' batch from passing.
-        if (request.stopOnFailure) {
-          // Mark remaining assertions as skipped
-          break;
+      if (request.stopOnFailure && stops(result)) {
+        // The rest are recorded, not dropped: each is unknown because the
+        // batch's own policy did not attempt it, so the result list still
+        // answers every assertion asked.
+        for (const skipped of request.assertions.slice(index + 1)) {
+          results.push(this.skippedResult(skipped, performance.now()));
         }
+        break;
       }
     }
 
-    // Determine overall pass/fail. An unmeasured check is in `failedCount`, so
-    // it never passes an 'all' batch: what could not be read was not shown to
-    // hold.
-    const passed = request.mode === 'all' ? failedCount === 0 : passedCount > 0;
+    const folded = request.mode === 'any' ? foldOutcomesAny(results) : foldOutcomes(results);
 
     return {
-      passed,
+      outcome: folded.outcome,
       results,
-      passedCount,
-      failedCount,
-      unmeasuredCount,
+      outcomeCounts: folded.outcomeCounts,
+      unknownCodes: folded.unknownCodes,
       durationMs: performance.now() - startTime,
       timestamp: Date.now(),
     };
+  }
+
+  /**
+   * An assertion `stopOnFailure` skipped: `unknown(not_attempted_by_policy)`.
+   */
+  private skippedResult(request: AssertionRequest, startTime: number): AssertionResult {
+    const target =
+      typeof request.target === 'string' ? request.target : JSON.stringify(request.target);
+    return this.unknownResult(
+      { id: target },
+      target,
+      request.expected,
+      `${JSON.stringify(request.type) ?? String(request.type)} assertion`,
+      {
+        code: 'not_attempted_by_policy',
+        detail: 'the batch stopped at an earlier assertion that did not pass (stopOnFailure)',
+        failureCode: UNKNOWN_CODE_DIAGNOSTICS.not_attempted_by_policy,
+      },
+      startTime,
+      'Run the batch without stopOnFailure to check every assertion'
+    );
   }
 
   /**
@@ -878,7 +916,7 @@ export class AssertionExecutor {
         const rectA = element!.state.rect;
         const rectB = relatedResult.element.state.rect;
         if (!rectA || !rectB) {
-          return this.unmeasuredResult(
+          return this.unknownResult(
             element!,
             elementDescription,
             'no overlap',
@@ -930,7 +968,7 @@ export class AssertionExecutor {
         const rA = element!.state.rect;
         const rB = relatedResult2.element.state.rect;
         if (!rA || !rB) {
-          return this.unmeasuredResult(
+          return this.unknownResult(
             element!,
             elementDescription,
             `min gap ${request.minGap ?? 0}px`,
@@ -1179,7 +1217,7 @@ export class AssertionExecutor {
    *
    * `placeholder` is not on the projection's allow-list: `readPlaceholder`
    * reads it off the live node, UNMEASURED by policy inside a redaction
-   * boundary (§4.6), and unmeasured, never compared with nothing, when there is
+   * boundary (§4.6), and unknown, never compared with nothing, when there is
    * no node in the document to read it from. Every other name is read through
    * the request-scoped projection (`core/element-projection.ts`) off the
    * element's live node — the same allow-list and the same scrub as
@@ -1199,26 +1237,26 @@ export class AssertionExecutor {
     let actualValue: unknown;
     if (attributeName?.toLowerCase() === 'placeholder') {
       const read = this.readPlaceholder(element);
-      if ('unmeasured' in read) {
-        return this.unmeasuredResult(
+      if ('unknown' in read) {
+        return this.unknownResult(
           element,
           description,
           expectedValue,
           'attribute "placeholder"',
-          read.unmeasured,
+          read.unknown,
           startTime
         );
       }
       actualValue = read.value;
     } else {
       const read = this.readProjected(element, 'attribute', attributeName);
-      if ('unmeasured' in read) {
-        return this.unmeasuredResult(
+      if ('unknown' in read) {
+        return this.unknownResult(
           element,
           description,
           expectedValue,
           `attribute "${attributeName ?? ''}"`,
-          read.unmeasured,
+          read.unknown,
           startTime
         );
       }
@@ -1249,9 +1287,9 @@ export class AssertionExecutor {
    * The class list is read off the element's live node, by the rules
    * {@link readLiveNode} applies: withheld by policy inside a redaction
    * boundary (§4.6 — `class` is not one of the structural attributes the
-   * scrub keeps), unmeasured with no node to read (an element that crossed a
+   * scrub keeps), unknown with no node to read (an element that crossed a
    * wire) or a node out of the document. A request naming no class compares
-   * nothing: unmeasured, `UB-VALIDATION-ERROR`.
+   * nothing: unknown, `UB-VALIDATION-ERROR`.
    */
   private assertHasClass(
     element: AIDiscoveredElement,
@@ -1262,7 +1300,7 @@ export class AssertionExecutor {
   ): AssertionResult {
     const wanted = typeof className === 'string' ? className.trim() : '';
     if (wanted === '' || /\s/.test(wanted)) {
-      return this.unmeasuredResult(
+      return this.unknownResult(
         element,
         description,
         className,
@@ -1277,13 +1315,13 @@ export class AssertionExecutor {
       );
     }
     const read = this.readLiveNode(element, 'class list', (node) => node.getAttribute('class'));
-    if ('unmeasured' in read) {
-      return this.unmeasuredResult(
+    if ('unknown' in read) {
+      return this.unknownResult(
         element,
         description,
         wanted,
         `CSS class "${wanted}"`,
-        read.unmeasured,
+        read.unknown,
         startTime
       );
     }
@@ -1322,11 +1360,11 @@ export class AssertionExecutor {
     element: AIDiscoveredElement,
     kind: 'property' | 'attribute',
     name: string | undefined
-  ): { value: string | null } | { unmeasured: UnmeasuredRead } {
+  ): { value: string | null } | { unknown: UnknownRead } {
     const option = kind === 'property' ? 'propertyName' : 'attributeName';
     if (typeof name !== 'string' || name === '') {
       return {
-        unmeasured: {
+        unknown: {
           code: 'no_expectation',
           detail: `the assertion names no \`${option}\``,
           failureCode: 'UB-VALIDATION-ERROR',
@@ -1342,9 +1380,9 @@ export class AssertionExecutor {
     } catch (err) {
       if (!isProjectionRequestError(err)) throw err;
       // A name the projection refuses cannot be judged: the assertion itself is
-      // malformed. Unmeasured, coded as the validation failure it is.
+      // malformed. Unknown, coded as the validation failure it is.
       return {
-        unmeasured: { code: 'no_expectation', detail: err.message, failureCode: err.code },
+        unknown: { code: 'no_expectation', detail: err.message, failureCode: err.code },
       };
     }
 
@@ -1354,7 +1392,7 @@ export class AssertionExecutor {
       const miss = projection.unmeasured[0];
       if (miss) {
         return {
-          unmeasured: {
+          unknown: {
             code: miss.code,
             detail: miss.detail,
             failureCode: UNKNOWN_CODE_DIAGNOSTICS[miss.code],
@@ -1364,7 +1402,7 @@ export class AssertionExecutor {
       // A value the scrub replaced is the sentinel, not the page's: the
       // projection names it, so it is never read here as measured.
       if (projection.redacted?.some((r) => r.kind === kind && r.name === name)) {
-        return { unmeasured: withheldByRedaction(`${kind} \`${name}\``) };
+        return { unknown: withheldByRedaction(`${kind} \`${name}\``) };
       }
       const value =
         kind === 'property' ? projection.properties?.[name] : projection.attributes?.[name];
@@ -1380,12 +1418,12 @@ export class AssertionExecutor {
     } else if (name.toLowerCase() === 'title') {
       // The search projection drops a content-redacted element's title.
       if (this.contentRedacted(element)) {
-        return { unmeasured: withheldByRedaction('attribute `title`') };
+        return { unknown: withheldByRedaction('attribute `title`') };
       }
       if (typeof element.title === 'string') return { value: element.title };
     }
     return {
-      unmeasured: {
+      unknown: {
         code: 'capability_unavailable_in_build',
         detail:
           `${kind === 'property' ? 'computed style' : 'attribute'} \`${name}\` not available: ` +
@@ -1408,29 +1446,29 @@ export class AssertionExecutor {
    */
   private readPlaceholder(
     element: AIDiscoveredElement
-  ): { value: string | null } | { unmeasured: UnmeasuredRead } {
+  ): { value: string | null } | { unknown: UnknownRead } {
     return this.readLiveNode(element, 'attribute `placeholder`', readPlaceholderAttr);
   }
 
   /**
    * Read `what` off `element`'s live node with `read`, by the projection's
    * rules for a value that can carry page content: withheld by policy inside a
-   * redaction boundary (§4.6), unmeasured with no node to read it from (an
-   * element that crossed a wire), and unmeasured off a node out of the
+   * redaction boundary (§4.6), unknown with no node to read it from (an
+   * element that crossed a wire), and unknown off a node out of the
    * document, which can no longer see the boundary it sat in.
    */
   private readLiveNode<T>(
     element: AIDiscoveredElement,
     what: string,
     read: (node: Element) => T
-  ): { value: T } | { unmeasured: UnmeasuredRead } {
+  ): { value: T } | { unknown: UnknownRead } {
     if (this.contentRedacted(element)) {
-      return { unmeasured: withheldByRedaction(what) };
+      return { unknown: withheldByRedaction(what) };
     }
     const node = this.operandNodes.get(element) ?? this.liveNodes.get(element.id);
     if (!node) {
       return {
-        unmeasured: {
+        unknown: {
           code: 'capability_unavailable_in_build',
           detail: `${what} not available: this element has no live DOM node to read it from`,
           failureCode: UNKNOWN_CODE_DIAGNOSTICS.capability_unavailable_in_build,
@@ -1439,7 +1477,7 @@ export class AssertionExecutor {
     }
     if (!node.isConnected) {
       return {
-        unmeasured: {
+        unknown: {
           code: 'input_missing',
           detail:
             'the element is not in the document, so the redaction boundary it sat in cannot be seen from it',
@@ -1463,15 +1501,16 @@ export class AssertionExecutor {
 
   /**
    * The result of a check that could not read its value: `outcome:
-   * 'unmeasured'`, `passed: false` (it never passes a gate), no `actual`, and
-   * the code that says why — never a failure with `actual: ''`.
+   * 'unknown'` (it never passes a gate, and it is not a failure of the page),
+   * no `actual`, and the `code` that says why — never a failure with
+   * `actual: ''`.
    */
-  private unmeasuredResult(
+  private unknownResult(
     element: { id: string; state?: ElementState },
     description: string,
     expected: unknown,
     what: string,
-    unmeasured: UnmeasuredRead,
+    unknown: UnknownRead,
     startTime: number,
     suggestion?: string
   ): AssertionResult {
@@ -1481,35 +1520,36 @@ export class AssertionExecutor {
       description,
       expected,
       undefined,
-      `Cannot check ${what}: ${unmeasured.detail}`,
+      `Cannot check ${what}: ${unknown.detail}`,
       suggestion ??
-        (unmeasured.failureCode === 'UB-VALIDATION-ERROR'
+        (unknown.failureCode === 'UB-VALIDATION-ERROR'
           ? 'Name a CSS property or an allow-listed attribute (lang, dir, id, role, title, alt, href, aria-*)'
-          : unmeasured.code === 'not_attempted_by_policy'
+          : unknown.code === 'not_attempted_by_policy'
             ? 'The page withholds this value (§4.6 data-bridge-redact): check a structural value — a colour, a length, an ARIA token — or an element outside the boundary'
             : 'The value could not be read here: assert against an element with a live DOM node'),
       startTime,
       element.state
     );
-    result.outcome = 'unmeasured';
-    result.unmeasured = { code: unmeasured.code, detail: unmeasured.detail };
-    result.failureCode = unmeasured.failureCode;
+    result.outcome = 'unknown';
+    result.code = unknown.code;
+    result.unknownDetail = unknown.detail;
+    result.failureCode = unknown.failureCode;
     return result;
   }
 
   /**
-   * The answer to a request {@link invalidRequest} refuses: unmeasured,
+   * The answer to a request {@link invalidRequest} refuses: unknown,
    * `UB-VALIDATION-ERROR`, with no operand — nothing was compared, so no
    * element was looked at. In a batch it is one result among the others.
    */
   private invalidResult(
     request: AssertionRequest,
-    invalid: UnmeasuredRead,
+    invalid: UnknownRead,
     startTime: number
   ): AssertionResult {
     const target =
       typeof request.target === 'string' ? request.target : JSON.stringify(request.target);
-    return this.unmeasuredResult(
+    return this.unknownResult(
       { id: target },
       target,
       request.expected,
@@ -1532,13 +1572,13 @@ export class AssertionExecutor {
     startTime: number = performance.now()
   ): AssertionResult {
     const read = this.readProjected(element, 'property', propertyName);
-    if ('unmeasured' in read) {
-      return this.unmeasuredResult(
+    if ('unknown' in read) {
+      return this.unknownResult(
         element,
         description,
         allowedValues,
         `CSS property "${propertyName ?? ''}"`,
-        read.unmeasured,
+        read.unknown,
         startTime
       );
     }
@@ -1574,13 +1614,13 @@ export class AssertionExecutor {
     startTime: number = performance.now()
   ): AssertionResult {
     const read = this.readProjected(element, 'property', propertyName);
-    if ('unmeasured' in read) {
-      return this.unmeasuredResult(
+    if ('unknown' in read) {
+      return this.unknownResult(
         element,
         description,
         range,
         `CSS property "${propertyName ?? ''}"`,
-        read.unmeasured,
+        read.unknown,
         startTime
       );
     }
@@ -1650,13 +1690,13 @@ export class AssertionExecutor {
     }
 
     const read = this.readProjected(element, 'property', propertyName);
-    if ('unmeasured' in read) {
-      return this.unmeasuredResult(
+    if ('unknown' in read) {
+      return this.unknownResult(
         element,
         description,
         expectedTokenValue,
         `CSS property "${propertyName ?? ''}"`,
-        read.unmeasured,
+        read.unknown,
         startTime
       );
     }
@@ -1692,13 +1732,13 @@ export class AssertionExecutor {
     startTime: number = performance.now()
   ): AssertionResult {
     const read = this.readProjected(element, 'property', propertyName);
-    if ('unmeasured' in read) {
-      return this.unmeasuredResult(
+    if ('unknown' in read) {
+      return this.unknownResult(
         element,
         description,
         expectedValue,
         `CSS property "${propertyName ?? ''}"`,
-        read.unmeasured,
+        read.unknown,
         startTime
       );
     }
@@ -1736,7 +1776,6 @@ export class AssertionExecutor {
     elementState?: ElementState
   ): AssertionResult {
     return {
-      passed,
       outcome: passed ? 'passed' : 'failed',
       target,
       targetDescription,

@@ -1,0 +1,23 @@
+{
+    "description": "A pass beats an unknown in an any-batch; the unknown code is still reported.",
+    "input": [
+        {
+            "outcome": "unknown",
+            "code": "input_missing"
+        },
+        {
+            "outcome": "passed"
+        }
+    ],
+    "expected": {
+        "outcome": "passed",
+        "outcomeCounts": {
+            "passed": 1,
+            "failed": 0,
+            "unknown": 1
+        },
+        "unknownCodes": [
+            "input_missing"
+        ]
+    }
+}

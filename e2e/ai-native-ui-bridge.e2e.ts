@@ -504,7 +504,7 @@ describe('Success Criteria 3: Assertions work for page state verification', () =
   it('should assert element is visible', async () => {
     const result = await assertionExecutor.assertVisible('Start Extraction');
 
-    expect(result.passed).toBe(true);
+    expect(result.outcome).toBe('passed');
     expect(result.expected).toBe(true);
     expect(result.actual).toBe(true);
     expect(result.target).toBeDefined();
@@ -513,7 +513,7 @@ describe('Success Criteria 3: Assertions work for page state verification', () =
   it('should assert element is hidden', async () => {
     const result = await assertionExecutor.assertHidden('Hidden Content');
 
-    expect(result.passed).toBe(true);
+    expect(result.outcome).toBe('passed');
     expect(result.expected).toBe(false);
     expect(result.actual).toBe(false);
   });
@@ -521,7 +521,7 @@ describe('Success Criteria 3: Assertions work for page state verification', () =
   it('should assert element is enabled', async () => {
     const result = await assertionExecutor.assertEnabled('Start Extraction');
 
-    expect(result.passed).toBe(true);
+    expect(result.outcome).toBe('passed');
     expect(result.expected).toBe(true);
     expect(result.actual).toBe(true);
   });
@@ -529,7 +529,7 @@ describe('Success Criteria 3: Assertions work for page state verification', () =
   it('should assert element is disabled', async () => {
     const result = await assertionExecutor.assertDisabled('Disabled Action');
 
-    expect(result.passed).toBe(true);
+    expect(result.outcome).toBe('passed');
     expect(result.expected).toBe(false);
     expect(result.actual).toBe(false);
   });
@@ -541,7 +541,7 @@ describe('Success Criteria 3: Assertions work for page state verification', () =
       'Extraction completed successfully!'
     );
 
-    expect(result.passed).toBe(true);
+    expect(result.outcome).toBe('passed');
     expect(result.expected).toBe('Extraction completed successfully!');
     expect(result.actual).toBe('Extraction completed successfully!');
   });
@@ -550,7 +550,7 @@ describe('Success Criteria 3: Assertions work for page state verification', () =
     // Use text content to find the element
     const result = await assertionExecutor.assertContainsText('Extraction completed', 'completed');
 
-    expect(result.passed).toBe(true);
+    expect(result.outcome).toBe('passed');
   });
 
   it('should assert checkbox is checked', async () => {
@@ -560,7 +560,7 @@ describe('Success Criteria 3: Assertions work for page state verification', () =
       fuzzy: true,
     });
 
-    expect(result.passed).toBe(true);
+    expect(result.outcome).toBe('passed');
     expect(result.expected).toBe(true);
     expect(result.actual).toBe(true);
   });
@@ -573,7 +573,7 @@ describe('Success Criteria 3: Assertions work for page state verification', () =
       expected: 'https://example.com',
     });
 
-    expect(result.passed).toBe(true);
+    expect(result.outcome).toBe('passed');
     expect(result.expected).toBe('https://example.com');
     expect(result.actual).toBe('https://example.com');
   });
@@ -581,19 +581,19 @@ describe('Success Criteria 3: Assertions work for page state verification', () =
   it('should assert element exists', async () => {
     const result = await assertionExecutor.assertExists('Start Extraction');
 
-    expect(result.passed).toBe(true);
+    expect(result.outcome).toBe('passed');
   });
 
   it('should assert element does not exist', async () => {
     const result = await assertionExecutor.assertNotExists('Nonexistent Element');
 
-    expect(result.passed).toBe(true);
+    expect(result.outcome).toBe('passed');
   });
 
   it('should fail assertion with helpful message', async () => {
     const result = await assertionExecutor.assertHasText('Extraction completed', 'Wrong text');
 
-    expect(result.passed).toBe(false);
+    expect(result.outcome).toBe('failed');
     expect(result.failureReason).toBeDefined();
     // The failure reason will explain what happened
     expect(result.failureReason!.length).toBeGreaterThan(0);
@@ -610,9 +610,9 @@ describe('Success Criteria 3: Assertions work for page state verification', () =
       mode: 'all',
     });
 
-    expect(result.passed).toBe(true);
-    expect(result.passedCount).toBe(3);
-    expect(result.failedCount).toBe(0);
+    expect(result.outcome).toBe('passed');
+    expect(result.outcomeCounts).toEqual({ passed: 3, failed: 0, unknown: 0 });
+    expect(result.unknownCodes).toEqual([]);
     expect(result.results.length).toBe(3);
   });
 
@@ -627,9 +627,14 @@ describe('Success Criteria 3: Assertions work for page state verification', () =
       stopOnFailure: true,
     });
 
-    expect(result.passed).toBe(false);
-    expect(result.failedCount).toBe(1);
-    expect(result.results.length).toBe(2); // Stopped after failure
+    // The measured failure decides the batch; the assertion stopOnFailure
+    // skipped is still answered, as unknown — not run, so neither a pass nor
+    // a failure.
+    expect(result.outcome).toBe('failed');
+    expect(result.outcomeCounts).toEqual({ passed: 1, failed: 1, unknown: 1 });
+    expect(result.unknownCodes).toEqual(['not_attempted_by_policy']);
+    expect(result.results.map((r) => r.outcome)).toEqual(['passed', 'failed', 'unknown']);
+    expect(result.results[2].code).toBe('not_attempted_by_policy');
   });
 });
 
@@ -739,11 +744,7 @@ describe('Success Criteria 4: Error messages are actionable with suggestions', (
   });
 
   it('should include timestamp in error context', () => {
-    const errorContext = createErrorContext(
-      'UB-ELEM-NOT-FOUND',
-      'test action',
-      testElements
-    );
+    const errorContext = createErrorContext('UB-ELEM-NOT-FOUND', 'test action', testElements);
 
     expect(errorContext.timestamp).toBeDefined();
     expect(typeof errorContext.timestamp).toBe('number');

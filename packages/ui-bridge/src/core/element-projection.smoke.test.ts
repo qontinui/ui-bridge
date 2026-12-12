@@ -381,7 +381,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
     await page.close();
   }, 60_000);
 
-  it('ai/assert: a token the boundary withholds is unmeasured by policy, its colour still judged', async () => {
+  it('ai/assert: a token the boundary withholds is unknown by policy, its colour still judged', async () => {
     const page = await openPage();
     const result = await page.evaluate(async () =>
       window.UBP.executeCommand(
@@ -407,10 +407,15 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
         r.failureCode,
       ])
     ).toEqual([
-      ['unmeasured', 'UB-OBS-NOT-ATTEMPTED-BY-POLICY'],
+      ['unknown', 'UB-OBS-NOT-ATTEMPTED-BY-POLICY'],
       ['passed', undefined],
     ]);
-    expect(result).toMatchObject({ passed: false, failedCount: 1, unmeasuredCount: 1 });
+    // Nothing failed, but what the boundary withheld was not shown to hold.
+    expect(result).toMatchObject({
+      outcome: 'unknown',
+      outcomeCounts: { passed: 1, failed: 0, unknown: 1 },
+      unknownCodes: ['not_attempted_by_policy'],
+    });
     await page.close();
   }, 60_000);
 
@@ -447,7 +452,11 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
       'passed',
       'passed',
     ]);
-    expect(result).toMatchObject({ passed: true, failedCount: 0, unmeasuredCount: 0 });
+    expect(result).toMatchObject({
+      outcome: 'passed',
+      outcomeCounts: { passed: 4, failed: 0, unknown: 0 },
+      unknownCodes: [],
+    });
     await page.close();
   }, 60_000);
 
@@ -500,7 +509,11 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
     };
     expect(inProcess).toEqual(expected);
     expect(relay).toEqual(expected);
-    expect(asserted).toMatchObject({ passed: true, passedCount: 2, unmeasuredCount: 0 });
+    expect(asserted).toMatchObject({
+      outcome: 'passed',
+      outcomeCounts: { passed: 2, failed: 0, unknown: 0 },
+      unknownCodes: [],
+    });
     // <html> is read through the sentinel, never registered.
     expect(registered).toBe(false);
     await page.close();

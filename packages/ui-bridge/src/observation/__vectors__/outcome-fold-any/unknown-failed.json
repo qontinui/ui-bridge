@@ -1,0 +1,27 @@
+{
+    "description": "With no pass, an unknown beats failures: the item that could not be read might have been the one that passed.",
+    "input": [
+        {
+            "outcome": "failed"
+        },
+        {
+            "outcome": "unknown",
+            "code": "producer_not_run"
+        },
+        {
+            "outcome": "unknown",
+            "code": "producer_not_run"
+        }
+    ],
+    "expected": {
+        "outcome": "unknown",
+        "outcomeCounts": {
+            "passed": 0,
+            "failed": 1,
+            "unknown": 2
+        },
+        "unknownCodes": [
+            "producer_not_run"
+        ]
+    }
+}

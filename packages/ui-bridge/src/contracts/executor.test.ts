@@ -40,14 +40,13 @@ import { ContractExecutor } from './executor';
 describe('ContractExecutor', () => {
   let executor: ContractExecutor;
 
-  /** A spec result whose underlying assertion passed or failed; the executor reads only `passed`. */
+  /** A spec result whose underlying assertion passed or failed; the executor reads only `outcome`. */
   const specResult = (passed: boolean): SpecAssertionResult => ({
     assertionId: 'mock',
     severity: 'info',
     category: 'element-presence',
     skipped: false,
     result: {
-      passed,
       outcome: passed ? 'passed' : 'failed',
       target: 'mock',
       targetDescription: 'mock element',

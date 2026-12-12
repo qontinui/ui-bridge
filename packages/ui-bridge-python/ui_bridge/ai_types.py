@@ -304,7 +304,7 @@ class AssertionRequest(BaseModel):
     """The second element a spatial check (``noOverlap``, ``minSpacing``) compares with.
 
     Required for those two: the SDK refuses a spatial check without one (or with
-    search criteria that select nothing) as ``unmeasured`` / ``UB-VALIDATION-ERROR``.
+    search criteria that select nothing) as ``unknown`` / ``UB-VALIDATION-ERROR``.
     A ``SearchCriteria`` here sends ``fuzzy: true`` unless set, as for every target.
     """
     min_gap: float | None = Field(default=None, alias="minGap")
@@ -313,19 +313,21 @@ class AssertionRequest(BaseModel):
     model_config = {"populate_by_name": True}
 
 
-AssertionOutcome = Literal["passed", "failed", "unmeasured"]
-"""The three-valued verdict of one assertion (TS ``AssertionOutcome``).
+AssertionOutcome = Literal["passed", "failed", "unknown"]
+"""The three-valued verdict of one check (TS ``AssertionOutcome``).
 
-``unmeasured`` = the check could not read the value it judges, so it neither
-passed nor failed.
+``failed`` = the check read the value it judges and the value was wrong.
+``unknown`` = the check could NOT look, so it neither passed nor failed; it is
+never a pass. Only ``passed`` passes a gate.
 """
 
 
-class AssertionUnmeasured(BaseModel):
-    """Why an ``unmeasured`` assertion could not read the value it judges."""
+class OutcomeCounts(BaseModel):
+    """How many verdicts landed in each outcome (TS ``OutcomeCounts``)."""
 
-    code: UnknownCode
-    detail: str
+    passed: int
+    failed: int
+    unknown: int
 
 
 class AssertionSearchDetails(BaseModel):
@@ -341,30 +343,33 @@ class AssertionSearchDetails(BaseModel):
 class AssertionResult(BaseModel):
     """Assertion result."""
 
-    passed: bool
-    outcome: AssertionOutcome | None = None
-    """The verdict, three-valued; ``passed`` is ``True`` iff it is ``passed``.
+    outcome: AssertionOutcome
+    """The verdict, three-valued. Only ``"passed"`` is a pass.
 
-    An ``unmeasured`` check could not read the value it judges (no live DOM
-    node, a property the engine does not compute, a value a redaction boundary
-    withholds, ...): it is not a failure of the page and never a pass, it
-    carries no ``actual``, and ``unmeasured`` says why. ``None`` only on a
-    result from an SDK build that predates the field.
+    An ``unknown`` check could not look: nothing was registered
+    (``producer_not_run``), no live DOM node or layout rect (``input_missing``),
+    a property the engine does not compute, a request naming nothing to compare
+    (``no_expectation``), a value a redaction boundary withholds or a check a
+    batch's ``stopOnFailure`` skipped (``not_attempted_by_policy``). It is not a
+    failure of the page and never a pass: it carries no ``actual``, and
+    ``code`` / ``unknown_detail`` say why.
     """
-    unmeasured: AssertionUnmeasured | None = None
-    """Present iff ``outcome == "unmeasured"``: why the value could not be read."""
+    code: UnknownCode | None = None
+    """Present iff ``outcome == "unknown"``: why the check could not look."""
+    unknown_detail: str | None = Field(None, alias="unknownDetail")
+    """Present iff ``outcome == "unknown"``: the human-readable why, beside ``code``."""
     target: str
     target_description: str = Field(alias="targetDescription")
     expected: Any = None
     """What the check expected. Absent on the wire when the request named none."""
     actual: Any = None
-    """What was measured. Absent on the wire for an ``unmeasured`` check, which has no value."""
+    """What was measured. Absent on the wire for an ``unknown`` check, which has no value."""
     failure_reason: str | None = Field(None, alias="failureReason")
     failure_code: ActionErrorCodeValue | None = Field(None, alias="failureCode")
-    """Stable machine-readable diagnostic code, set on every ``passed == False`` result.
+    """Stable machine-readable diagnostic code, set on every result that did not pass.
 
-    A ``UB-ASSERT-*`` code for a check that compared a value and failed; the
-    ``UB-OBS-*`` code of ``unmeasured.code`` for an unmeasured one; or
+    A ``UB-ASSERT-*`` code for a ``failed`` check (one that compared a value); the
+    ``UB-OBS-*`` code of ``code`` for an ``unknown`` one; or
     ``UB-VALIDATION-ERROR`` when the request named nothing it could compare
     (e.g. ``noOverlap`` / ``minSpacing`` without a ``related_target``). A known
     code is promoted to ``UiBridgeErrorCode``; one this build does not know
@@ -402,24 +407,25 @@ class BatchAssertionRequest(BaseModel):
 
 
 class BatchAssertionResult(BaseModel):
-    """Batch assertion result."""
+    """Batch assertion result: the fold of its results.
 
-    passed: bool
+    An ``all`` batch folds any ``failed`` -> ``failed``; else any ``unknown`` ->
+    ``unknown``; else ``passed``. An ``any`` batch folds any ``passed`` ->
+    ``passed``; else any ``unknown`` -> ``unknown``; else ``failed``. An EMPTY
+    batch is ``unknown`` with ``unknown_codes == [no_results]`` in either mode:
+    nothing was checked, so nothing was shown to hold.
+    """
+
+    outcome: AssertionOutcome
+    """The folded verdict. Only ``"passed"`` passes a gate."""
     results: list[AssertionResult]
-    passed_count: int = Field(alias="passedCount")
-    failed_count: int = Field(alias="failedCount")
-    """Assertions that did not pass: ``outcome == "failed"`` and ``"unmeasured"`` alike.
-
-    An ``all`` batch passes iff it is 0.
-    """
-    unmeasured_count: int | None = Field(None, alias="unmeasuredCount")
-    """How many of the ``failed_count`` assertions could not read the value they judge.
-
-    A SUBSET of ``failed_count`` (``outcome == "unmeasured"``), never added to
-    it: ``failed_count - unmeasured_count`` checks read a value that failed.
-    ``None`` only on a result from an SDK build that predates the field:
-    unknown, not zero.
-    """
+    """One result per requested assertion; under ``stopOnFailure`` the skipped
+    ones are ``unknown`` / ``not_attempted_by_policy``."""
+    outcome_counts: OutcomeCounts = Field(alias="outcomeCounts")
+    """How many results landed in each outcome."""
+    unknown_codes: list[UnknownCode] = Field(alias="unknownCodes")
+    """The distinct ``code``s of the ``unknown`` results, in first-seen order;
+    ``[no_results]`` for an empty batch, ``[]`` when nothing was unknown."""
     duration_ms: float = Field(alias="durationMs")
     timestamp: int
 

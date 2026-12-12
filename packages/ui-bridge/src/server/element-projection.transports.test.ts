@@ -401,11 +401,11 @@ describe.each(transports)('the $name transport', ({ mount }) => {
         ['passed', 3],
       ]);
       expect(reply.data).toMatchObject({
-        passed: true,
-        passedCount: 5,
-        failedCount: 0,
-        unmeasuredCount: 0,
+        outcome: 'passed',
+        outcomeCounts: { passed: 5, failed: 0, unknown: 0 },
+        unknownCodes: [],
       });
+      expect(reply.data).not.toHaveProperty('passed');
     });
 
     it('the batch passes the rest of each assertion through whole, and stopOnFailure', async () => {
@@ -449,7 +449,7 @@ describe.each(transports)('the $name transport', ({ mount }) => {
       });
     });
 
-    it('an arm that compares nothing answers unmeasured, and the batch still answers the rest', async () => {
+    it('an arm that compares nothing answers unknown, and the batch still answers the rest', async () => {
       await mount();
       const reply = await post('/ai/assert/batch', {
         skipSettle: true,
@@ -472,24 +472,27 @@ describe.each(transports)('the $name transport', ({ mount }) => {
         ['passed', undefined],
         ['passed', undefined],
         ['failed', 'UB-ASSERT-LAYOUT'],
-        ['unmeasured', 'UB-OBS-NOT-ATTEMPTED-BY-POLICY'],
-        ['unmeasured', 'UB-VALIDATION-ERROR'],
-        ['unmeasured', 'UB-VALIDATION-ERROR'],
-        ['unmeasured', 'UB-VALIDATION-ERROR'],
+        ['unknown', 'UB-OBS-NOT-ATTEMPTED-BY-POLICY'],
+        ['unknown', 'UB-VALIDATION-ERROR'],
+        ['unknown', 'UB-VALIDATION-ERROR'],
+        ['unknown', 'UB-VALIDATION-ERROR'],
       ]);
-      expect((results[4]!.unmeasured as { detail: string }).detail).toContain('`relatedTarget`');
-      expect((results[5]!.unmeasured as { detail: string }).detail).toContain('`relatedTarget`');
-      expect((results[6]!.unmeasured as { detail: string }).detail).toContain('`type`');
+      expect(results[3]!.code).toBe('not_attempted_by_policy');
+      for (const r of results.slice(4)) expect(r.code).toBe('no_expectation');
+      expect(results[4]!.unknownDetail as string).toContain('`relatedTarget`');
+      expect(results[5]!.unknownDetail as string).toContain('`relatedTarget`');
+      expect(results[6]!.unknownDetail as string).toContain('`type`');
       for (const r of results.slice(3)) expect(r).not.toHaveProperty('actual');
+      // The one measured failure decides the 'all' batch; the unknowns are
+      // tallied on their own, not as failures.
       expect(reply.data).toMatchObject({
-        passed: false,
-        passedCount: 2,
-        failedCount: 5,
-        unmeasuredCount: 4,
+        outcome: 'failed',
+        outcomeCounts: { passed: 2, failed: 1, unknown: 4 },
+        unknownCodes: ['not_attempted_by_policy', 'no_expectation'],
       });
     });
 
-    it('a value that could not be read is UNMEASURED, apart from a real failure', async () => {
+    it('a value that could not be read is UNKNOWN, apart from a real failure', async () => {
       await mount();
       const reply = await post('/ai/assert/batch', {
         skipSettle: true,
@@ -503,30 +506,31 @@ describe.each(transports)('the $name transport', ({ mount }) => {
       });
       expect(reply.success, reply.error).toBe(true);
       const results = reply.data!.results as Array<Record<string, unknown>>;
-      expect(results.map((r) => [r.outcome, r.passed, r.failureCode])).toEqual([
-        ['unmeasured', false, 'UB-OBS-INPUT-MISSING'],
-        ['unmeasured', false, 'UB-OBS-CAPABILITY-UNAVAILABLE-IN-BUILD'],
-        ['unmeasured', false, 'UB-VALIDATION-ERROR'],
-        ['failed', false, 'UB-ASSERT-TEXT-MISMATCH'],
+      expect(results.map((r) => [r.outcome, r.code, r.failureCode])).toEqual([
+        ['unknown', 'input_missing', 'UB-OBS-INPUT-MISSING'],
+        ['unknown', 'capability_unavailable_in_build', 'UB-OBS-CAPABILITY-UNAVAILABLE-IN-BUILD'],
+        ['unknown', 'no_expectation', 'UB-VALIDATION-ERROR'],
+        ['failed', undefined, 'UB-ASSERT-TEXT-MISMATCH'],
       ]);
-      // Unmeasured carries no value at all — never `actual: ''`.
+      for (const r of results) expect(r).not.toHaveProperty('passed');
+      // Unknown carries no value at all — never `actual: ''`.
       for (const r of results.slice(0, 3)) expect(r).not.toHaveProperty('actual');
-      expect(results[0]!.unmeasured).toEqual({
-        code: 'input_missing',
-        detail: 'custom property `--not-set` is not set on this element',
-      });
+      expect(results[0]!.unknownDetail).toBe(
+        'custom property `--not-set` is not set on this element'
+      );
+      // A measured failure carries no unknown fields.
+      expect(results[3]).not.toHaveProperty('code');
+      expect(results[3]).not.toHaveProperty('unknownDetail');
       expect(results[3]!.actual).toBe('de');
-      // `failedCount` counts every result that did not pass; the unmeasured
-      // ones are a subset of it, not a second tally beside it.
+      // Each outcome is its own tally: the unknowns are not counted as failures.
       expect(reply.data).toMatchObject({
-        passed: false,
-        passedCount: 0,
-        failedCount: 4,
-        unmeasuredCount: 3,
+        outcome: 'failed',
+        outcomeCounts: { passed: 0, failed: 1, unknown: 3 },
+        unknownCodes: ['input_missing', 'capability_unavailable_in_build', 'no_expectation'],
       });
     });
 
-    it('a value a redaction boundary withholds is UNMEASURED by policy — the sentinel is never compared', async () => {
+    it('a value a redaction boundary withholds is UNKNOWN by policy — the sentinel is never compared', async () => {
       await mount();
       const reply = await post('/ai/assert/batch', {
         skipSettle: true,
@@ -554,23 +558,24 @@ describe.each(transports)('the $name transport', ({ mount }) => {
       expect(reply.success, reply.error).toBe(true);
       const results = reply.data!.results as Array<Record<string, unknown>>;
       expect(results.map((r) => [r.outcome, r.failureCode])).toEqual([
-        ['unmeasured', 'UB-OBS-NOT-ATTEMPTED-BY-POLICY'],
-        ['unmeasured', 'UB-OBS-NOT-ATTEMPTED-BY-POLICY'],
-        ['unmeasured', 'UB-OBS-NOT-ATTEMPTED-BY-POLICY'],
+        ['unknown', 'UB-OBS-NOT-ATTEMPTED-BY-POLICY'],
+        ['unknown', 'UB-OBS-NOT-ATTEMPTED-BY-POLICY'],
+        ['unknown', 'UB-OBS-NOT-ATTEMPTED-BY-POLICY'],
         ['passed', undefined],
         ['passed', undefined],
       ]);
       for (const r of results.slice(0, 3)) {
         // Neither a failure of the page nor a value: no `actual` at all.
         expect(r).not.toHaveProperty('actual');
-        expect(r.passed).toBe(false);
-        expect(r.unmeasured).toMatchObject({ code: 'not_attempted_by_policy' });
+        expect(r).not.toHaveProperty('passed');
+        expect(r.code).toBe('not_attempted_by_policy');
       }
+      // Nothing measured failed, but what was withheld was not shown to hold:
+      // the 'all' batch is unknown, never passed.
       expect(reply.data).toMatchObject({
-        passed: false,
-        passedCount: 2,
-        failedCount: 3,
-        unmeasuredCount: 3,
+        outcome: 'unknown',
+        outcomeCounts: { passed: 2, failed: 0, unknown: 3 },
+        unknownCodes: ['not_attempted_by_policy'],
       });
     });
 
@@ -586,7 +591,6 @@ describe.each(transports)('the $name transport', ({ mount }) => {
       expect(reply.success, reply.error).toBe(true);
       expect(reply.data).toMatchObject({
         outcome: 'failed',
-        passed: false,
         actual: null,
         failureReason: 'Attribute "placeholder" is absent but expected "Order name"',
       });
@@ -690,7 +694,8 @@ describe.each(transports)('the $name transport', ({ mount }) => {
         type: 'notExists',
       });
       expect(reply.success, reply.error).toBe(true);
-      expect(reply.data).toMatchObject({ outcome: 'failed', passed: false });
+      expect(reply.data).toMatchObject({ outcome: 'failed' });
+      expect(reply.data).not.toHaveProperty('code');
     });
 
     it('a single assertion reads through the projection and keeps its message', async () => {
@@ -706,7 +711,6 @@ describe.each(transports)('the $name transport', ({ mount }) => {
       expect(reply.success, reply.error).toBe(true);
       expect(reply.data).toMatchObject({
         outcome: 'failed',
-        passed: false,
         actual: 'rgb(10, 11, 12)',
         failureReason: 'left border is off-brand',
         failureCode: 'UB-ASSERT-LAYOUT',

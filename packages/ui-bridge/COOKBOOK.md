@@ -932,16 +932,19 @@ than 4160 characters, a repeated key's values together.
 
 The same read backs the `ai/assert` style and attribute checks
 (`cssProperty`, `cssPropertyInSet`, `cssPropertyRange`, `tokenCompliance`,
-`attribute`), on both transports. A check that cannot read its value answers
-`outcome: "unmeasured"` with the reason in `unmeasured` — `passed` is `false`,
-so it never passes a gate. A batch counts it in `failedCount`, which counts
-every assertion that did not pass, and again in `unmeasuredCount`, the subset
-of those that could not read their value. A value a redaction boundary
-withholds is one of those (`not_attempted_by_policy`): `[REDACTED]` is never
-compared as the page's value. An `attribute` check of `placeholder` (not on the
-projection's allow-list) reads the element's live node, so an absent
-placeholder is a measured `null`; an element with no live node, or one no
-longer in the document, is unmeasured, never judged against nothing.
+`attribute`), on both transports. Every result carries `outcome: "passed" |
+"failed" | "unknown"`. A check that cannot read its value answers
+`outcome: "unknown"`, with the reason in `code` (and the prose in
+`unknownDetail`) — it is not a failure of the page, and it never passes a gate.
+A batch answers its own `outcome`, folded from its results (an `"all"` batch:
+any failed → failed, else any unknown → unknown, else passed), with
+`outcomeCounts: { passed, failed, unknown }` and the distinct `unknownCodes`.
+A value a redaction boundary withholds is unknown (`not_attempted_by_policy`):
+`[REDACTED]` is never compared as the page's value. An `attribute` check of
+`placeholder` (not on the projection's allow-list) reads the element's live
+node, so an absent placeholder is a measured `null`; an element with no live
+node, or one no longer in the document, is unknown, never judged against
+nothing.
 
 ## 10. Address the elements a page hides from the registry
 

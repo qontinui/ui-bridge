@@ -148,7 +148,7 @@ every returned row, answered in the row's `projection`:
 - Every name whose value was scrubbed is listed in `redacted` as
   `{ kind, name }`, so `[REDACTED]` is never mistaken for what the page holds.
   The list is present only when something was scrubbed. The `ai/assert` style
-  and attribute checks answer such a value `outcome: "unmeasured"`
+  and attribute checks answer such a value `outcome: "unknown"`
   (`not_attempted_by_policy`), never a failure.
 - The projection needs a live DOM. The relay's cached snapshot has none, so
   when the relay falls back to it a projection is refused with

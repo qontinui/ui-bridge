@@ -225,7 +225,7 @@ export class SpecExecutor {
 
       if (result.skipped) {
         skippedCount++;
-      } else if (result.result?.passed) {
+      } else if (result.result?.outcome === 'passed') {
         passedCount++;
       } else {
         failedCount++;
@@ -284,7 +284,7 @@ export class SpecExecutor {
         const result = await this.executeAssertion(assertion);
         ungroupedResults.push(result);
 
-        if (options?.stopOnFailure && !result.skipped && !result.result?.passed) break;
+        if (options?.stopOnFailure && !result.skipped && result.result?.outcome !== 'passed') break;
       }
     }
 
@@ -300,7 +300,7 @@ export class SpecExecutor {
     }
     for (const ur of ungroupedResults) {
       if (ur.skipped) skippedCount++;
-      else if (ur.result?.passed) passedCount++;
+      else if (ur.result?.outcome === 'passed') passedCount++;
       else failedCount++;
     }
 

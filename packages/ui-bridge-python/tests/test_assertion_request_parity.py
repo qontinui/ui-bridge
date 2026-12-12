@@ -26,6 +26,7 @@ from ui_bridge import (
     BatchAssertionResult,
     SearchCriteria,
     UiBridgeErrorCode,
+    UnknownCode,
 )
 from ui_bridge.ai import AIClient
 from ui_bridge.async_ai import AsyncAIClient
@@ -43,7 +44,7 @@ def _ts_source() -> str:
 
 def _result_data() -> dict[str, Any]:
     return {
-        "passed": True,
+        "outcome": "passed",
         "target": "a",
         "targetDescription": "a",
         "expected": None,
@@ -55,10 +56,10 @@ def _result_data() -> dict[str, Any]:
 
 def _batch_data() -> dict[str, Any]:
     return {
-        "passed": True,
+        "outcome": "unknown",
         "results": [],
-        "passedCount": 0,
-        "failedCount": 0,
+        "outcomeCounts": {"passed": 0, "failed": 0, "unknown": 0},
+        "unknownCodes": ["no_results"],
         "durationMs": 1.0,
         "timestamp": 1,
     }
@@ -106,7 +107,6 @@ class TestResultDecoding:
         result = AssertionResult.model_validate(
             {
                 **_result_data(),
-                "passed": False,
                 "outcome": "failed",
                 "failureCode": "UB-VALIDATION-ERROR",
                 "searchDetails": {
@@ -123,7 +123,7 @@ class TestResultDecoding:
 
     def test_unknown_failure_code_passes_through_as_str(self) -> None:
         result = AssertionResult.model_validate(
-            {**_result_data(), "passed": False, "failureCode": "UB-FUTURE-CODE"}
+            {**_result_data(), "outcome": "failed", "failureCode": "UB-FUTURE-CODE"}
         )
         assert result.failure_code == "UB-FUTURE-CODE"
 
@@ -342,3 +342,65 @@ class TestHelpersAcceptSearchCriteria:
             "expected": 0,
             "timeout": 100,
         }
+
+
+def _folded_batch(outcome: str, counts: dict[str, int], codes: list[str]) -> dict[str, Any]:
+    return {
+        **_batch_data(),
+        "outcome": outcome,
+        "outcomeCounts": counts,
+        "unknownCodes": codes,
+    }
+
+
+# What `verify_page_state` reads: only a folded `passed` is True. An empty check
+# list is the SDK's `unknown` / `no_results` batch (nothing was shown to hold),
+# and it used to read as True through the deleted `passed` boolean.
+_VERIFY_CASES = [
+    pytest.param(
+        _folded_batch("passed", {"passed": 2, "failed": 0, "unknown": 0}, []),
+        [("a", "visible"), ("b", "enabled")],
+        True,
+        id="all-passed",
+    ),
+    pytest.param(
+        _folded_batch("failed", {"passed": 1, "failed": 1, "unknown": 0}, []),
+        [("a", "visible"), ("b", "enabled")],
+        False,
+        id="failed",
+    ),
+    pytest.param(
+        _folded_batch("unknown", {"passed": 1, "failed": 0, "unknown": 1}, ["input_missing"]),
+        [("a", "visible"), ("b", "enabled")],
+        False,
+        id="unknown",
+    ),
+    pytest.param(_batch_data(), [], False, id="empty-check-list-is-unknown-no-results"),
+]
+
+
+class TestVerifyPageStateReadsTheFoldedOutcome:
+    def test_empty_batch_fixture_is_unknown_no_results(self) -> None:
+        batch = BatchAssertionResult.model_validate(_batch_data())
+        assert batch.outcome == "unknown"
+        assert batch.unknown_codes == [UnknownCode.NO_RESULTS]
+        assert batch.outcome_counts.model_dump() == {"passed": 0, "failed": 0, "unknown": 0}
+
+    @pytest.mark.parametrize(("reply", "checks", "expected"), _VERIFY_CASES)
+    def test_sync(
+        self, reply: dict[str, Any], checks: list[tuple[str, str]], expected: bool
+    ) -> None:
+        client = UIBridgeClient(base_url="http://localhost:9876")
+        client._request = MagicMock(return_value=reply)  # type: ignore[method-assign]
+        assert client.ai.verify_page_state(checks) is expected
+        assert client._request.call_args.kwargs["json"]["mode"] == "all"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("reply", "checks", "expected"), _VERIFY_CASES)
+    async def test_async(
+        self, reply: dict[str, Any], checks: list[tuple[str, str]], expected: bool
+    ) -> None:
+        client = AsyncUIBridgeClient(base_url="http://localhost:9876")
+        client._request = AsyncMock(return_value=reply)  # type: ignore[method-assign]
+        assert await client.ai.verify_page_state(checks) is expected
+        assert client._request.call_args.kwargs["json"]["mode"] == "all"
