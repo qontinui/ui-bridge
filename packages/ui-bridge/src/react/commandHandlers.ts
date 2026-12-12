@@ -157,6 +157,7 @@ import { applyValueMutation } from '../control/value-mutation';
 import { getEventStack } from '../debug/shared-utils';
 import { createStableRef, resolveStableRef } from '../core/stable-ref';
 import type { StableElementRef } from '../core/stable-ref';
+import type { WaitTarget } from '../idle/types';
 import type { AnyCapturedEvent } from '../debug/browser-capture-types';
 import { buildComponentNotFoundError } from '../server/component-not-found';
 import { componentActionRequestFromWire } from '../server/component-action-invocation';
@@ -6561,7 +6562,10 @@ export async function executeCommand(
       const detector = await getIdleDetector();
       if (!detector) return noIdleDetector();
       const { targets, ...opts } = payload as { targets: unknown[]; [k: string]: unknown };
-      if (detector.waitFor) return detector.waitFor(targets as never[], opts);
+      // type-boundary: targets is unvalidated wire JSON from the command payload. waitFor does not
+      // check it: an unknown signal name is skipped and an entry that is neither a string nor
+      // { indicator } throws inside the poll. Typing it needs a payload validator (out of scope).
+      if (detector.waitFor) return detector.waitFor(targets as WaitTarget[], opts);
       return idleDetectorLacks('waitFor', 'the targets are idle');
     }
 
