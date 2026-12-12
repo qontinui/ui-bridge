@@ -26,6 +26,8 @@ import type { SnapshotRelationshipContext } from '../relationships/types';
 import type { SnapshotDragDropContext } from '../drag-drop/types';
 import type { SnapshotUndoContext } from '../undo/types';
 import type { EffectVerification } from './effect-types';
+import type { AssertionOutcome, OutcomeCounts } from '../observation/outcome';
+import type { UnknownCode } from '../observation/observation';
 // Phase 6 (plan 2026-09-04-effect-calculus-joins-the-component-action-registry).
 import type {
   ComponentActionPredictRequest,
@@ -319,21 +321,33 @@ export interface WorkflowRunRequest {
 }
 
 /**
- * Workflow step result
+ * Workflow step result. Its verdict is three-state (the `Verdict` shape of
+ * `observation/outcome.ts`):
+ * `passed` — the step ran and held (an action that succeeded, an assert whose
+ * expectation matched); `failed` — it ran and did not hold (an action that
+ * failed or threw, an assert that read a mismatch or found no target in a
+ * populated registry); `unknown` — it could not decide, with `code` saying
+ * why: an assert with no expectation (`no_expectation`), an assert over an
+ * empty element registry (`producer_not_run`), or a step a cancellation or an
+ * earlier failure left unrun (`not_attempted_by_policy`).
  */
 export interface WorkflowStepResult {
   /** Step ID */
   stepId: string;
   /** Step type */
   stepType: string;
-  /** Whether the step succeeded */
-  success: boolean;
+  /** The step's verdict. Only `'passed'` is a pass. */
+  outcome: AssertionOutcome;
+  /** Present iff `outcome === 'unknown'`: why the step could not decide. */
+  code?: UnknownCode;
+  /** Present iff `outcome === 'unknown'`: the human-readable why, beside `code`. */
+  unknownDetail?: string;
   /** Step result */
   result?: unknown;
   /** Error if failed (human-readable, dual-audience — plan goal #3) */
   error?: string;
   /**
-   * Structured failure details. Populated on every `success: false` path
+   * Structured failure details. Populated on every `outcome: 'failed'` path
    * (plan Phase 1 — required on failure; optional at the type level only
    * because successful steps omit it). `errorCode` is a canonical
    * `UiBridgeErrorCode`; `suggestedActions` is `RecoverySuggestion[]` (D6).
@@ -358,7 +372,22 @@ export interface WorkflowStepResult {
 export type WorkflowRunStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
 
 /**
- * Workflow run response
+ * Workflow run response. Its verdict is the fold of its steps' verdicts
+ * (`foldOutcomes`, `observation/outcome.ts`): any `failed` step → `failed`;
+ * else any `unknown` → `unknown`; else `passed`. A run with NO steps is
+ * `unknown` with `unknownCodes: ['no_results']` — never a pass. Three run-level
+ * states cap the verdict at `unknown` (a failed step still decides `failed`)
+ * and add their code to `unknownCodes` without adding a step to
+ * `outcomeCounts`: a run that has not finished, whatever its `status`
+ * (`not_reported`); a cancelled run, even one whose every run step passed
+ * (`not_attempted_by_policy`); and an engine that threw outside any step
+ * (`producer_failed`). The workflow-level composition check, when enabled,
+ * caps it as well: a `Failure`, `Contradiction` or `Surprise` composition makes
+ * the run `failed` (the engine saw the whole run not do only what its steps
+ * predicted), a `Partial` one `unknown(input_missing)`. `status` is the
+ * run's lifecycle (a cancelled run stays `'cancelled'`); `outcome` is whether
+ * it showed anything held. Every response carries `outcome`, including one for
+ * a workflow that was never run (`unknown(producer_not_run)`).
  */
 export interface WorkflowRunResponse {
   /** Workflow ID */
@@ -367,14 +396,35 @@ export interface WorkflowRunResponse {
   runId: string;
   /** Current status */
   status: WorkflowRunStatus;
-  /** Step results */
+  /** The folded verdict of the run. Only `'passed'` is a pass. */
+  outcome: AssertionOutcome;
+  /**
+   * How many of `steps` landed in each outcome (run-level caps — unfinished,
+   * cancelled, engine error, composition — change `outcome` and
+   * `unknownCodes`, never these counts). A run proxied to the RUNNER's unified
+   * engine (the SDK servers' `runWorkflow` / `getWorkflowStatus`) instead
+   * counts its ONE run-level verdict (`runnerRunVerdict`), since the runner
+   * sends no per-step outcomes; its `steps`, if any, are the runner's own and
+   * are not counted here.
+   */
+  outcomeCounts: OutcomeCounts;
+  /**
+   * The distinct `code`s of the `unknown` steps, in first-seen order, then any
+   * run-level code (`not_reported`, `not_attempted_by_policy`,
+   * `producer_failed`, `input_missing`). A run with no step verdicts starts
+   * with `no_results` (alone for a finished run with no steps, beside any
+   * run-level code otherwise); `[]` when nothing was unknown.
+   */
+  unknownCodes: UnknownCode[];
+  /**
+   * Step results: one per step in the run's range. Steps a cancellation or a
+   * failure left unrun are recorded as `unknown(not_attempted_by_policy)`.
+   */
   steps: WorkflowStepResult[];
   /** Current step index */
   currentStep?: number;
   /** Total steps */
   totalSteps: number;
-  /** Overall success */
-  success?: boolean;
   /** Error message if failed */
   error?: string;
   /** Start timestamp */

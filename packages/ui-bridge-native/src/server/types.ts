@@ -15,6 +15,8 @@ import type { ElementDesignData, StateStyles, ResponsiveSnapshot } from '../desi
 import type { PageHealthObservation } from './page-health';
 import type { NativeDesignAuditResponse } from './design-audit-native';
 import type { PairingStore } from './pairing';
+import type { AssertionOutcome, OutcomeCounts } from '../observation/outcome';
+import type { UnknownCode } from '../observation/observation';
 
 /**
  * Navigation provider for React Native apps.
@@ -833,21 +835,31 @@ export interface NativeServerHandlers {
 
   // Workflows
   getWorkflows: HandlerFunction<{ workflows: unknown[] }>;
+  /**
+   * Run a registered workflow. `status` is the run's lifecycle; `outcome` is
+   * its three-state verdict, the fold (`foldOutcomes`) of its steps'
+   * verdicts — a run with no steps is `unknown` with
+   * `unknownCodes: ['no_results']`, never a pass.
+   */
   runWorkflow: HandlerFunction<{
     runId: string;
     status: string;
+    outcome: AssertionOutcome;
+    outcomeCounts: OutcomeCounts;
+    unknownCodes: UnknownCode[];
     steps: Array<{
       stepId: string;
       type: string;
-      status: string;
+      /** Absent only on a step that checks nothing (a `log` step: `inVerdict: false`). */
+      outcome?: AssertionOutcome;
+      inVerdict?: false;
+      code?: UnknownCode;
+      unknownDetail?: string;
       result?: unknown;
       error?: string;
       durationMs: number;
     }>;
     totalSteps: number;
-    completedSteps: number;
-    failedSteps: number;
-    skippedSteps: number;
     durationMs: number;
   }>;
 

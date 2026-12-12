@@ -697,6 +697,20 @@ function jsonRpcIdOf(rawMessage: string): number | string {
 }
 
 /**
+ * Whether a `sequence` step ran a workflow whose verdict is not `'passed'`.
+ * Only a workflow-run step is read this way, and on that route anything other
+ * than `data.outcome === 'passed'` — a failed or unknown run, an unreadable
+ * outcome, no outcome, no data — is not passed (it fails closed). Any other
+ * step is judged by its envelope alone.
+ */
+function workflowRunNotPassed(method: string, data: unknown): boolean {
+  // The same match the router uses for the `runWorkflow` route.
+  if (!parsePath('control/workflow/:id/run', method)) return false;
+  if (typeof data !== 'object' || data === null || !('outcome' in data)) return true;
+  return data.outcome !== 'passed';
+}
+
+/**
  * Native UI Bridge HTTP Server
  */
 export class NativeUIBridgeServer {
@@ -1728,7 +1742,10 @@ export class NativeUIBridgeServer {
       try {
         const stepResult = await this.routeMethodToHandler(step.method, step.params ?? {});
         results.push({ step: i, method: step.method, result: stepResult });
-        if (!stepResult.success) {
+        // A step whose answer carries a three-state verdict (a workflow run's
+        // `outcome`) succeeded only if that verdict passed: the envelope's
+        // `success` says the handler answered, not that the run held.
+        if (!stepResult.success || workflowRunNotPassed(step.method, stepResult.data)) {
           allSuccess = false;
           break;
         }

@@ -25,6 +25,7 @@ import type {
 } from '../control/types';
 import { useUIBridgeContext, useUIBridgeOptional } from './UIBridgeProvider';
 import { computeSnapshotIdentity } from '../core/snapshot-signature';
+import { workflowNotRunResponse } from '../control/workflow-engine';
 
 /**
  * useUIBridge return value
@@ -268,18 +269,7 @@ export function useUIBridge(): UseUIBridgeReturn {
   const runWorkflow = useCallback(
     async (workflowId: string, request?: WorkflowRunRequest): Promise<WorkflowRunResponse> => {
       if (!context) {
-        return {
-          workflowId,
-          runId: '',
-          status: 'failed',
-          steps: [],
-          totalSteps: 0,
-          success: false,
-          error: 'UI Bridge not available',
-          startedAt: Date.now(),
-          completedAt: Date.now(),
-          durationMs: 0,
-        };
+        return workflowNotRunResponse(workflowId, 'UI Bridge not available');
       }
       return context.workflowEngine.run(workflowId, request);
     },

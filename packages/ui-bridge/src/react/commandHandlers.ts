@@ -116,6 +116,7 @@ import type {
   DragAction,
   MouseAction,
 } from '../control/types';
+import { workflowCommandAnswer } from '../control/workflow-command-answer';
 import { autocompleteSelect, comboboxSelect } from '../control/combobox-select';
 import { selectNativeOptions } from '../control/native-select';
 import { findScrollToElement } from '../control/scroll-to-element';
@@ -3767,7 +3768,7 @@ export async function executeCommand(
       const { id, request } = payload as { id: string; request?: unknown };
       if (bridge.runWorkflow) {
         try {
-          return await bridge.runWorkflow(id, request);
+          return workflowCommandAnswer(await bridge.runWorkflow(id, request));
         } catch (err) {
           return { success: false, error: (err as Error).message };
         }
@@ -3780,7 +3781,7 @@ export async function executeCommand(
       if (bridge.getWorkflowStatus) {
         try {
           const status = await bridge.getWorkflowStatus(statusRunId);
-          if (status) return status;
+          if (status) return workflowCommandAnswer(status);
           return { success: false, error: `Run not found: ${statusRunId}` };
         } catch (err) {
           return { success: false, error: (err as Error).message };
