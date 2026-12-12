@@ -18,7 +18,8 @@
  *   8. a non-object `params` beside a folded root key is refused (434fe986).
  *
  * Like `./element-action-params.doors.test.ts`, it observes the doors and
- * imports no reader, except the request-field list item 5 iterates.
+ * imports no reader, except the request-field list item 5 iterates and the
+ * `type` arm whose pacing one case reads under fake timers.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,6 +30,7 @@ import { createRelayHandlers } from '../server/relay-handlers';
 import { createHandlers } from '../server/handlers';
 import { createNLActionExecutor } from '../ai/nl-action-executor';
 import { DefaultActionExecutor } from './action-executor';
+import { typeArm } from './element-arms';
 import { CONTROL_ACTION_REQUEST_FIELDS } from './request-fields';
 import {
   resetDefaultParamValidationMode,
@@ -133,6 +135,146 @@ describe('item 1 (b374701a): type reads delay on both doors', () => {
 
     const perCharacter = { success: true, inputs: ['a', 'ab', 'abc'] };
     expect(typed).toEqual({ executor: perCharacter, relay: perCharacter });
+  });
+
+  it('a type with clear and a delay empties the field, then writes one character at a time, on both doors', async () => {
+    const field = textField();
+    const seen: string[] = [];
+    field.addEventListener('input', () => seen.push(field.value));
+
+    const typed = await onBothDoors(async (door) => {
+      field.value = 'old';
+      seen.length = 0;
+      const result = await DOORS[door]('field', {
+        action: 'type',
+        params: { text: 'ab', clear: true, delay: 5 },
+      });
+      return { success: result.success, error: result.error, inputs: [...seen] };
+    });
+
+    // The clear is a write of its own, with its own input event, as it is
+    // without a delay (`clear-then-append`).
+    const cleared = { success: true, inputs: ['', 'a', 'ab'] };
+    expect(typed).toEqual({ executor: cleared, relay: cleared });
+  });
+
+  it('a type with a delay never splits a surrogate pair, on both doors', async () => {
+    const field = textField();
+    const seen: string[] = [];
+    field.addEventListener('input', () => seen.push(field.value));
+
+    const typed = await onBothDoors(async (door) => {
+      field.value = '';
+      seen.length = 0;
+      const result = await DOORS[door]('field', {
+        action: 'type',
+        params: { text: '\u{1F600}x', delay: 5 },
+      });
+      return { success: result.success, error: result.error, inputs: [...seen] };
+    });
+
+    const twoCharacters = { success: true, inputs: ['\u{1F600}', '\u{1F600}x'] };
+    expect(typed).toEqual({ executor: twoCharacters, relay: twoCharacters });
+  });
+
+  it('a type waits at least the delay between characters, on both doors', async () => {
+    const field = textField();
+    const at: number[] = [];
+    field.addEventListener('input', () => at.push(performance.now()));
+
+    const gaps = await onBothDoors(async (door) => {
+      field.value = '';
+      at.length = 0;
+      const result = await DOORS[door]('field', {
+        action: 'type',
+        params: { text: 'abc', delay: 20 },
+      });
+      return {
+        success: result.success,
+        // Timers fire no earlier than asked; 1ms of slack for clock rounding.
+        waited: at.slice(1).map((t, i) => t - (at[i] ?? t) >= 19),
+      };
+    });
+
+    const paced = { success: true, waited: [true, true] };
+    expect(gaps).toEqual({ executor: paced, relay: paced });
+  });
+
+  it('typeArm writes the next character only once the delay has passed (fake timers)', async () => {
+    const field = textField();
+    const arm = typeArm(field);
+    if (!arm.ok) throw new Error(arm.message);
+    vi.useFakeTimers();
+    try {
+      field.value = '';
+      const done = arm.apply('abc', { clearFirst: false, delayMs: 50 });
+      expect(field.value).toBe('a');
+      await vi.advanceTimersByTimeAsync(49);
+      expect(field.value).toBe('a');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(field.value).toBe('ab');
+      await vi.advanceTimersByTimeAsync(50);
+      await done;
+      expect(field.value).toBe('abc');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['a negative delay', -1, 'found -1'],
+    ['a NaN delay', Number.NaN, 'found NaN'],
+    ['an infinite delay', Number.POSITIVE_INFINITY, 'found Infinity'],
+    ['a string delay', '5', 'found string'],
+  ])('%s is refused before anything is written, on both doors', async (_case, delay, found) => {
+    const field = textField();
+
+    const outcomes = await onBothDoors(async (door) => {
+      field.value = 'kept';
+      const result = await DOORS[door]('field', { action: 'type', params: { text: 'ab', delay } });
+      return {
+        success: result.success,
+        error: result.error,
+        ...codesOf(result),
+        value: field.value,
+      };
+    });
+
+    const refused = {
+      success: false,
+      error: expect.stringContaining(found),
+      errorCode: 'UB-ACTION-FAILED',
+      value: 'kept',
+    };
+    expect(outcomes).toEqual({ executor: refused, relay: refused });
+    expect(outcomes.executor.error).toBe(outcomes.relay.error);
+  });
+
+  it('a delay whose waits add up past an action budget is refused before anything is written, on both doors', async () => {
+    const field = textField();
+
+    const outcomes = await onBothDoors(async (door) => {
+      field.value = 'kept';
+      // 31 characters, 30 waits of 1000ms: 30000ms, over the 29000ms budget.
+      const result = await DOORS[door]('field', {
+        action: 'type',
+        params: { text: 'x'.repeat(31), delay: 1000 },
+      });
+      return {
+        success: result.success,
+        error: result.error,
+        ...codesOf(result),
+        value: field.value,
+      };
+    });
+
+    const refused = {
+      success: false,
+      error: expect.stringContaining('waits 30000ms, over the 29000ms'),
+      errorCode: 'UB-ACTION-FAILED',
+      value: 'kept',
+    };
+    expect(outcomes).toEqual({ executor: refused, relay: refused });
   });
 
   it('a type with a delay writes a date input whole, on both doors', async () => {
@@ -317,39 +459,68 @@ describe('item 4 (46e532a4): scroll finds one container and settles without anim
   });
 });
 
-describe('item 5 (251b65f8): the relay reads or refuses every request field', () => {
-  // The fields the relay reads, with a value that asks for something and that
-  // it honours. Every other field of the list must be refused by name.
-  const READ_ON_THE_RELAY: Record<string, unknown> = {
-    action: 'focus',
-    params: {},
-    waitOptions: { visible: false, enabled: false, timeout: 100 },
+describe('item 5 (251b65f8): both doors read or refuse every request field', () => {
+  type Handling = 'read' | 'refused';
+  /**
+   * Per request field: a value that asks for something, and what each door
+   * does with it. Written out here, not read from the doors' table, so the
+   * test states the contract. The executor is a bare one, with no idle
+   * detector, so it cannot honour `waitAfter`.
+   */
+  const EXPECTED: Record<string, { sample: unknown; executor: Handling; relay: Handling }> = {
+    action: { sample: 'focus', executor: 'read', relay: 'read' },
+    params: { sample: {}, executor: 'read', relay: 'read' },
+    waitOptions: {
+      sample: { visible: false, enabled: false, timeout: 100 },
+      executor: 'read',
+      relay: 'read',
+    },
     // One no SDK minted: the freshness check reads it as indeterminate and runs.
-    fromSnapshotId: 'cited-elsewhere',
-    requestId: 'req-1',
+    fromSnapshotId: { sample: 'cited-elsewhere', executor: 'read', relay: 'read' },
+    requestId: { sample: 'req-1', executor: 'read', relay: 'read' },
+    windowLabel: { sample: 'term-2', executor: 'refused', relay: 'refused' },
+    captureAfter: { sample: true, executor: 'refused', relay: 'refused' },
+    retryOptions: {
+      sample: { maxRetries: 3, retryDelay: 10 },
+      executor: 'refused',
+      relay: 'refused',
+    },
+    waitAfter: { sample: 'idle', executor: 'refused', relay: 'refused' },
+    // Modifiers of `waitAfter`: with no `waitAfter` they change nothing on either door.
+    waitAfterTimeout: { sample: 500, executor: 'read', relay: 'read' },
+    waitAfterMinStable: { sample: 50, executor: 'read', relay: 'read' },
+    verifyEffect: { sample: true, executor: 'read', relay: 'refused' },
+    includeResolutionAlternates: { sample: true, executor: 'read', relay: 'refused' },
   };
 
+  /** What a door answered, reduced to the contract: ran, or refused naming exactly `field`. */
+  function handlingOf(result: Outcome, field: string): Handling | Outcome {
+    if (result.success === true) return 'read';
+    const fields = (result.failureDetails as { context?: { fields?: unknown } } | undefined)
+      ?.context?.fields;
+    const named =
+      typeof result.error === 'string' &&
+      result.error.includes(`'${field}'`) &&
+      codesOf(result).errorCode === 'UB-VALIDATION-ERROR' &&
+      JSON.stringify(fields) === JSON.stringify([field]);
+    return named ? 'refused' : result;
+  }
+
   it.each(Object.keys(CONTROL_ACTION_REQUEST_FIELDS))(
-    'request field %s is honoured or refused by name over the relay, never dropped',
+    'request field %s is honoured or refused by name on both doors, never dropped',
     async (field) => {
       textField();
-      const asked = field in READ_ON_THE_RELAY ? READ_ON_THE_RELAY[field] : true;
-      const result = (await executeCommand(
-        'executeElementAction',
-        { id: 'field', request: { action: 'focus', [field]: asked } },
-        emptyBridge
-      )) as Outcome;
+      const expected = EXPECTED[field];
+      // A field added to the request type with no expectation here fails, so
+      // its handling on both doors has to be decided.
+      expect(expected, `no expectation for request field '${field}'`).toBeDefined();
+      if (!expected) return;
 
-      if (field in READ_ON_THE_RELAY) {
-        expect(result.success, String(result.error)).toBe(true);
-      } else {
-        expect(result.success).toBe(false);
-        expect(result.error).toContain(`'${field}'`);
-        expect(codesOf(result).errorCode).toBe('UB-VALIDATION-ERROR');
-        expect(
-          (result.failureDetails as { context?: { fields?: unknown } } | undefined)?.context?.fields
-        ).toEqual([field]);
-      }
+      const handled = await onBothDoors(async (door) =>
+        handlingOf(await DOORS[door]('field', { action: 'focus', [field]: expected.sample }), field)
+      );
+
+      expect(handled).toEqual({ executor: expected.executor, relay: expected.relay });
     }
   );
 
@@ -370,17 +541,108 @@ describe('item 5 (251b65f8): the relay reads or refuses every request field', ()
     expect(echoed).toEqual({ executor: both, relay: both });
   });
 
-  it('a field sent as false or null asks for nothing and is not refused over the relay', async () => {
+  it('a value field asks with 0, an empty string or an empty object, and is refused on both doors', async () => {
     textField();
-    const result = (await executeCommand(
-      'executeElementAction',
-      {
-        id: 'field',
-        request: { action: 'focus', captureAfter: false, verifyEffect: false, windowLabel: null },
-      },
-      emptyBridge
-    )) as Outcome;
+
+    const handled = await onBothDoors(async (door) => [
+      handlingOf(await DOORS[door]('field', { action: 'focus', windowLabel: '' }), 'windowLabel'),
+      handlingOf(await DOORS[door]('field', { action: 'focus', retryOptions: {} }), 'retryOptions'),
+      handlingOf(await DOORS[door]('field', { action: 'focus', waitAfter: 0 }), 'waitAfter'),
+    ]);
+
+    const refused = ['refused', 'refused', 'refused'];
+    expect(handled).toEqual({ executor: refused, relay: refused });
+  });
+
+  it('a null value field, and a flag that is not true, ask for nothing on either door', async () => {
+    textField();
+
+    const ran = await onBothDoors(
+      async (door) =>
+        (
+          await DOORS[door]('field', {
+            action: 'focus',
+            windowLabel: null,
+            retryOptions: null,
+            waitAfter: null,
+            captureAfter: false,
+            verifyEffect: 'yes',
+            includeResolutionAlternates: false,
+          })
+        ).success
+    );
+
+    expect(ran).toEqual({ executor: true, relay: true });
+  });
+
+  it('an executor with an idle detector honours waitAfter and its modifiers', async () => {
+    textField();
+    const waitForIdle = vi.fn(async () => undefined);
+    const executor = new DefaultActionExecutor(getGlobalRegistry());
+    // type-boundary: a stand-in detector with the one method a `waitAfter: 'idle'` calls.
+    executor.setIdleDetector({ waitForIdle } as never);
+
+    const result = await executor.executeAction('field', {
+      action: 'focus',
+      waitAfter: 'idle',
+      waitAfterTimeout: 1234,
+      waitAfterMinStable: 56,
+    });
+
     expect(result.success, String(result.error)).toBe(true);
+    expect(waitForIdle).toHaveBeenCalledWith({ timeout: 1234, minStableMs: 56 });
+  });
+
+  it('the HTTP route honours captureAfter itself and does not hand it to the executor', async () => {
+    textField();
+    const registry = getGlobalRegistry();
+    const executor = new DefaultActionExecutor(registry);
+    const handed = vi.spyOn(executor, 'executeAction');
+
+    const result = await createHandlers(registry, executor).executeElementAction('field', {
+      action: 'focus',
+      captureAfter: true,
+    });
+
+    expect(result.success, String(result.error)).toBe(true);
+    expect((result.data as { changes?: unknown } | undefined)?.changes).toBeDefined();
+    expect(handed.mock.calls[0]?.[1]).not.toHaveProperty('captureAfter');
+  });
+});
+
+describe('one check order on both doors: params, then request fields, then waitOptions, then the verb', () => {
+  it.each([
+    ['a bad params and an unknown verb', { action: 'bogus', text: 'x', params: [1] }, 'params'],
+    [
+      'a bad params and a bad waitOptions',
+      { action: 'click', text: 'x', params: [1], waitOptions: { timeout: -1 } },
+      'params',
+    ],
+    [
+      'an unhonoured request field and a bad waitOptions',
+      { action: 'focus', retryOptions: { maxRetries: 1 }, waitOptions: { timeout: -1 } },
+      'field',
+    ],
+    [
+      'an unhonoured request field and an unknown verb',
+      { action: 'bogus', retryOptions: { maxRetries: 1 } },
+      'field',
+    ],
+  ])('%s: both doors answer the first defect alike', async (_case, request, first) => {
+    textField();
+
+    const outcomes = await onBothDoors(async (door) => {
+      const result = await DOORS[door]('field', request);
+      return { success: result.success, error: result.error, ...codesOf(result) };
+    });
+
+    expect(outcomes.executor).toEqual(outcomes.relay);
+    expect(outcomes.executor.success).toBe(false);
+    if (first === 'params') {
+      expect(outcomes.executor.code).toBe('INVALID_PARAMS');
+    } else {
+      expect(outcomes.executor.error).toContain("'retryOptions'");
+    }
   });
 });
 
@@ -409,6 +671,24 @@ describe('item 6 (42afbe50): the server relay refuses a type without text with t
       expect(queued).not.toHaveBeenCalled();
     }
   );
+});
+
+describe('the server relay echoes a string requestId on its own refusals', () => {
+  it.each([
+    ['INVALID_PARAMS', { action: 'click', text: 'hi', params: ['a'] }],
+    ['WRONG_TYPE_PARAM', { action: 'type', params: { value: 'hi' } }],
+    ['MISSING_PARAM', { action: 'type', params: {} }],
+  ])('%s carries the requestId under data', async (code, request) => {
+    const server = await createRelayHandlers(freshRelay()).executeElementAction('field', {
+      ...request,
+      requestId: 'req-9',
+    } as never); // type-boundary: the wire shapes under test are not all the request type's
+
+    expect({
+      code: server.code,
+      requestId: (server.data as { requestId?: unknown }).requestId,
+    }).toEqual({ code, requestId: 'req-9' });
+  });
 });
 
 describe('item 7 (cd551043): executeWithDiff lifts fromSnapshotId out of params', () => {
